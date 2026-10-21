@@ -35,6 +35,7 @@ fn request(task: &str) -> TaskRequest {
         unattended: false,
         run_without_asking: false,
         allow: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 
@@ -541,7 +542,7 @@ async fn messages_and_progress_reach_the_task_s_run() {
     let unknown = BackendError::NotFound("no Leviath run for task nope".into());
     let nope = || TaskId("nope".into());
     assert_eq!(
-        backend.send_message(nope(), "hi".into()).await,
+        backend.send_message(nope(), "hi".into(), Vec::new()).await,
         Err(unknown.clone())
     );
     assert_eq!(backend.progress(nope()).await, Err(unknown));
@@ -561,7 +562,9 @@ async fn messages_and_progress_reach_the_task_s_run() {
         .await
         .expect("started");
     assert_eq!(
-        backend.send_message(t1(), "use port 3000".into()).await,
+        backend
+            .send_message(t1(), "use port 3000".into(), Vec::new())
+            .await,
         Ok(polywright_core::MessageDelivery::Delivered)
     );
     assert_eq!(
@@ -575,7 +578,10 @@ async fn messages_and_progress_reach_the_task_s_run() {
     // With the sidecar gone, neither reaches it.
     backend.sidecar.stop();
     for gone in [
-        format!("{:?}", backend.send_message(t1(), "hi".into()).await),
+        format!(
+            "{:?}",
+            backend.send_message(t1(), "hi".into(), Vec::new()).await
+        ),
         format!("{:?}", backend.progress(t1()).await),
     ] {
         assert!(gone.starts_with("Err(Unavailable("), "{gone}");
@@ -752,6 +758,13 @@ async fn follow_subscribes_to_a_run_and_follows_it_to_the_end() {
                 result: Some(polywright_core::task::TaskResult {
                     summary: "Did it".into(),
                     artifacts: vec!["notes.md".into()],
+                    outputs: vec![polywright_core::task::RunOutput {
+                        name: "notes".into(),
+                        path: "notes.md".into(),
+                        mime: "text/markdown".into(),
+                        sha256: None,
+                        size: None,
+                    }],
                     cost_micros: Some(250_000),
                     ..Default::default()
                 }),

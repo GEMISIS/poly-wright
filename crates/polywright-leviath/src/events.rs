@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
 use polywright_core::progress::{sentence, tool_phrase};
-use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use serde_json::Value;
 
 use crate::agents::{AgentBook, Fetched};
@@ -139,6 +139,18 @@ pub fn task_result(result: &RunResult) -> TaskResult {
             .results
             .iter()
             .map(|artifact| artifact.path.clone())
+            .collect(),
+        outputs: result
+            .artifacts
+            .results
+            .iter()
+            .map(|artifact| RunOutput {
+                name: artifact.name.clone(),
+                path: artifact.path.clone(),
+                mime: artifact.mime_type.clone(),
+                sha256: artifact.sha256.clone(),
+                size: artifact.size,
+            })
             .collect(),
         cost_micros: result.cost.cost_usd.as_deref().and_then(cost_micros),
     }

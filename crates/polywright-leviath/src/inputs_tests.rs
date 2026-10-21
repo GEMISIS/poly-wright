@@ -43,6 +43,7 @@ pub fn request(graph: Value) -> TaskRequest {
         unattended: true,
         run_without_asking: false,
         allow: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 
@@ -376,6 +377,60 @@ fn the_filters_for_runs_below_match_leviath_s_schema() {
     // The check bites here too.
     let bad = json!({ "id": "r1", "below": { "ancestorIds": { "contains": "r1" } } });
     assert!(check_variables(crate::ops::RUN, &bad).is_err());
+}
+
+fn attachments() -> Vec<TaskAttachment> {
+    vec![
+        TaskAttachment {
+            name: "mira.png".into(),
+            content: AttachmentContent::Path("art/mira.png".into()),
+            mime: "image/png".into(),
+            sha256: Some("ab".repeat(32)),
+            region: Some("references".into()),
+            caption: Some("character/mira: sheet".into()),
+        },
+        TaskAttachment {
+            name: "dropped.webp".into(),
+            content: AttachmentContent::Bytes(b"RIFF".to_vec()),
+            mime: "image/webp".into(),
+            sha256: None,
+            region: None,
+            caption: None,
+        },
+    ]
+}
+
+#[test]
+fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
+    let mut req = request(coder());
+    assert_eq!(spawn_request(&req, "w1").get("attachments"), None);
+    req.attachments = attachments();
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["attachments"],
+        json!([
+            {
+                "name": "mira.png", "content": { "path": "art/mira.png" },
+                "mimeType": "image/png", "region": { "name": "references" },
+                "caption": "character/mira: sheet",
+            },
+            { "name": "dropped.webp", "content": { "base64": "UklGRg==" }, "mimeType": "image/webp" },
+        ])
+    );
+    let variables = json!({ "request": spawn });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+}
+
+#[test]
+fn a_message_s_attachments_match_leviath_s_schema() {
+    let files = message_attachments(&attachments()[..1]).unwrap();
+    let variables = json!({ "request": { "runId": "r1", "text": "see", "attachments": files } });
+    assert_eq!(
+        check_variables(crate::messages::SEND, &variables),
+        Ok(()),
+        "{variables}"
+    );
+    assert!(message_attachments(&attachments()).is_err());
 }
 
 #[test]

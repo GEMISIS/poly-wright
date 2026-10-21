@@ -55,6 +55,7 @@ fn message_task_delivers_or_says_why_it_could_not() {
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Message {
         task: task.clone(),
         text: "use port 3000 instead".to_string(),
+        attachments: Vec::new(),
     }));
     h.until("the delivery and the task's activity", &|seen| {
         seen.contains(&told(&task, "use port 3000 instead", MessageDelivery::Delivered))

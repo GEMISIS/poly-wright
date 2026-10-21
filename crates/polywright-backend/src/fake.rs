@@ -13,8 +13,8 @@ use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    McpServer, Providers, Reasoner, ReasonerError, StageTime, TaskEvent, TaskRequest, TaskSink,
-    TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    McpServer, Providers, Reasoner, ReasonerError, RunFile, StageTime, TaskAttachment, TaskEvent,
+    TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -58,6 +58,8 @@ pub enum FakeBackendCall {
         task: TaskId,
         /// What it was told.
         text: String,
+        /// What was sent with it.
+        attachments: Vec<TaskAttachment>,
     },
     /// `progress`, for the task.
     Progress(TaskId),
@@ -105,6 +107,13 @@ pub enum FakeBackendCall {
     },
     /// `stage_times`, with the run.
     StageTimes(String),
+    /// `run_file`, with the run and the file.
+    RunFile {
+        /// The run.
+        run_id: String,
+        /// The file.
+        file: RunFile,
+    },
     /// `agent_detail`, with the run.
     AgentDetail(String),
 }
@@ -135,6 +144,8 @@ pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 pub type MessageReply = Result<MessageDelivery, BackendError>;
 /// What `progress` answers.
 pub type ProgressReply = Result<String, BackendError>;
+/// What `run_file` answers.
+pub type RunFileReply = Result<Vec<u8>, BackendError>;
 
 /// What `share_key` and `prefer_provider` answer when nothing was queued.
 const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
@@ -160,6 +171,7 @@ struct Replies {
     details: VecDeque<AgentDetailReply>,
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
+    files: VecDeque<RunFileReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -188,7 +200,8 @@ impl FakeBackend {
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
     /// `providers`, `validate_graph`, `mcp_servers`, `worker_outputs`,
-    /// `run_region` and `stage_times` find nothing, `cancel_run` succeeds,
+    /// `run_region` and `stage_times` find nothing, `run_file` finds no such
+    /// file, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
     /// answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
@@ -307,6 +320,12 @@ impl FakeBackend {
         self
     }
 
+    /// Queue an answer for `run_file`.
+    pub fn on_run_file(&self, reply: RunFileReply) -> &Self {
+        self.replies().files.push_back(reply);
+        self
+    }
+
     /// Every call so far.
     pub fn calls(&self) -> Vec<FakeBackendCall> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -404,8 +423,17 @@ impl Backend for FakeBackend {
         Box::pin(async { Ok(()) })
     }
 
-    fn send_message(&self, task: TaskId, text: String) -> BoxFuture<'_, MessageReply> {
-        self.record(FakeBackendCall::Message { task, text });
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+        attachments: Vec<TaskAttachment>,
+    ) -> BoxFuture<'_, MessageReply> {
+        self.record(FakeBackendCall::Message {
+            task,
+            text,
+            attachments,
+        });
         let reply = next(&mut self.replies().messages, Ok(MessageDelivery::Delivered));
         Box::pin(async move { reply })
     }
@@ -490,6 +518,13 @@ impl Backend for FakeBackend {
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, StageTimesReply> {
         self.record(FakeBackendCall::StageTimes(run_id));
         let reply = next(&mut self.replies().stage_times, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn run_file(&self, run_id: String, file: RunFile) -> BoxFuture<'_, RunFileReply> {
+        let missing = Err(BackendError::NotFound(format!("{run_id} has no {file:?}")));
+        self.record(FakeBackendCall::RunFile { run_id, file });
+        let reply = next(&mut self.replies().files, missing);
         Box::pin(async move { reply })
     }
 

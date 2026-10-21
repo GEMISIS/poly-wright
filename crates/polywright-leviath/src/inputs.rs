@@ -5,7 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use polywright_backend::{InteractionAnswer, TaskRequest};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use polywright_backend::{AttachmentContent, InteractionAnswer, TaskAttachment, TaskRequest};
 use polywright_core::TaskId;
 use serde_json::{Map, Value, json};
 
@@ -104,11 +106,64 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
         "workdir".into(),
         Value::String(request.workdir.to_string_lossy().into_owned()),
     );
+    if !request.attachments.is_empty() {
+        let attached = request.attachments.iter().map(spawn_attachment).collect();
+        spawn.insert("attachments".into(), Value::Array(attached));
+    }
     if let Some(launch) = launch(request) {
         spawn.insert("launch".into(), launch);
     }
     spawn.insert("delivery".into(), json!({ "metadata": metadata }));
     Value::Object(spawn)
+}
+
+/// The fields every attachment write shares: its type, the region it goes
+/// in and its caption, each left out when it has none.
+fn placed(attachment: &TaskAttachment) -> Map<String, Value> {
+    let mut write = Map::new();
+    write.insert("mimeType".into(), json!(attachment.mime));
+    if let Some(region) = &attachment.region {
+        write.insert("region".into(), json!({ "name": region }));
+    }
+    if let Some(caption) = &attachment.caption {
+        write.insert("caption".into(), json!(caption));
+    }
+    write
+}
+
+/// One `SpawnAttachmentWrite`: a file in the task's workspace by its path,
+/// or the bytes themselves, base64 encoded.
+pub fn spawn_attachment(attachment: &TaskAttachment) -> Value {
+    let content = match &attachment.content {
+        AttachmentContent::Path(path) => json!({ "path": path }),
+        AttachmentContent::Bytes(bytes) => json!({ "base64": BASE64.encode(bytes) }),
+    };
+    let mut write = placed(attachment);
+    write.insert("name".into(), json!(attachment.name));
+    write.insert("content".into(), content);
+    Value::Object(write)
+}
+
+/// The `attachments` of `sendMessage`, which takes files in the run's
+/// working directory alone: an attachment held as bytes is refused, saying
+/// which.
+pub fn message_attachments(attachments: &[TaskAttachment]) -> Result<Vec<Value>, String> {
+    attachments
+        .iter()
+        .map(|attachment| match &attachment.content {
+            AttachmentContent::Path(path) => {
+                let mut write = placed(attachment);
+                write.insert("name".into(), json!(attachment.name));
+                write.insert("path".into(), json!(path));
+                Ok(Value::Object(write))
+            }
+            AttachmentContent::Bytes(_) => Err(format!(
+                "\"{}\" can't go with a message: Leviath takes a message's files only from \
+                 the task's own folder",
+                attachment.name
+            )),
+        })
+        .collect()
 }
 
 /// The `launch` of a spawn: how much of the run goes ahead without the

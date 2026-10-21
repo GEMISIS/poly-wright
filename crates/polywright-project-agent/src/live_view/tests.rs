@@ -12,6 +12,8 @@ fn args(live_view: bool) -> DispatchArgs {
         constraints: Vec::new(),
         acceptance: Vec::new(),
         live_view,
+        items: Vec::new(),
+        target: None,
         new_panels: Vec::new(),
     }
 }

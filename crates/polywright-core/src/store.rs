@@ -140,8 +140,8 @@ pub enum StoreError {
     },
 }
 
-/// Reads and writes a project's state.
-pub trait StateStore: Send + Sync {
+/// Reads and writes a project's state, its kinds and items included.
+pub trait StateStore: ItemStore + Send + Sync {
     /// Whether the project has state yet.
     fn exists(&self) -> bool;
     /// Create the state directory with `manifest`. Idempotent: an existing
@@ -572,7 +572,7 @@ impl StateStore for FsStateStore {
 
 /// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,
 /// as every generated id is. Anything else (a separator, `..`) is refused.
-fn is_record_id(id: &str) -> bool {
+pub(crate) fn is_record_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()

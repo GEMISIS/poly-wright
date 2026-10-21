@@ -5,7 +5,7 @@
 use polywright_backend::TaskEvent;
 use polywright_core::TaskId;
 use polywright_core::agents::{AgentNode, AgentState, AgentTree};
-use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use serde_json::Value;
 
 use super::*;
@@ -526,6 +526,13 @@ fn finished_ok() -> TaskEvent {
             notes: Vec::new(),
             artifacts: vec!["notes.md".into()],
             cost_micros: Some(250_000),
+            outputs: vec![RunOutput {
+                name: "notes".into(),
+                path: "notes.md".into(),
+                mime: "text/markdown".into(),
+                sha256: None,
+                size: None,
+            }],
         }),
     }
 }

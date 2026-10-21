@@ -26,7 +26,8 @@ pub enum Direction {
 /// One content type a task needs a model to handle.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ContentNeed {
-    /// The mime type, lowercase `type/subtype`, such as `model/obj`.
+    /// The mime type, lowercase `type/subtype`, such as `model/obj`, or a
+    /// family such as `image/*` when any type of it will do.
     pub mime: String,
     /// Whether the model reads it or writes it.
     pub direction: Direction,
@@ -222,6 +223,14 @@ pub fn matches(pattern: &str, mime: &str) -> bool {
     }
 }
 
+/// Whether a model whose types include `pattern` handles a need for
+/// `need`: `pattern` covers it ([`matches()`]), or `need` is a family such as
+/// `image/*` and `pattern` is in it, so the model handles some type of that
+/// family.
+pub fn overlaps(pattern: &str, need: &str) -> bool {
+    matches(pattern, need) || (essence(need).ends_with("/*") && matches(need, pattern))
+}
+
 /// `mime` without parameters or surrounding space, in lowercase.
 fn essence(mime: &str) -> String {
     let bare = mime.split(';').next().unwrap_or_default();
@@ -229,13 +238,13 @@ fn essence(mime: &str) -> String {
 }
 
 /// Whether `model` can handle every one of `needs`.
-fn fits(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
+pub fn handles(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
     needs.iter().all(|need| {
         let patterns = match need.direction {
             Direction::Read => &model.input_types,
             Direction::Write => &model.output_types,
         };
-        patterns.iter().any(|pattern| matches(pattern, &need.mime))
+        patterns.iter().any(|pattern| overlaps(pattern, &need.mime))
     })
 }
 
@@ -262,7 +271,7 @@ fn ranked<'a>(
 ) -> Vec<&'a ModelInfo> {
     let mut fitting: Vec<&ModelInfo> = models
         .iter()
-        .filter(|model| keep(model) && fits(model, needs))
+        .filter(|model| keep(model) && handles(model, needs))
         .collect();
     fitting.sort_by_key(|model| rank(model, provider_order, uses_tools));
     fitting

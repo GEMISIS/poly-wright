@@ -35,6 +35,8 @@ pipeui-surface = { workspace = true }
 pipeui-sys = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
+# Mime types and part references, for the items a task works from and makes.
+leviath-core = { workspace = true }
 
 [dev-dependencies]
 pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }

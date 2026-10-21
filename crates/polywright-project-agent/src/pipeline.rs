@@ -458,6 +458,7 @@ impl Service {
             unattended: !self.catalog.panel_builder.read_only,
             run_without_asking: self.user_settings().run_without_asking,
             allow,
+            attachments: Vec::new(),
         };
         record.status = TaskStatus::Starting;
         let mut building = Building::new(briefs.len(), storage, scope);

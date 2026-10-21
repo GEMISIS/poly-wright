@@ -18,6 +18,8 @@ mod errors;
 mod evidence;
 mod existing;
 mod flow;
+mod kind_agents;
+pub(crate) mod kinds;
 pub(crate) mod lander;
 mod landing;
 mod panel_files;

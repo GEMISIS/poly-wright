@@ -3,11 +3,20 @@
 //!
 //! A project specialist is dispatched exactly like a built-in one: its
 //! [`ProjectSpecialist::graph`] is a Leviath inline graph in the same format.
+//!
+//! A specialist is a workflow from the project's kinds to its kinds: it
+//! [consumes](ProjectSpecialist::consumes) items of some and
+//! [produces](ProjectSpecialist::produces) items of others. What its models
+//! have to read and write follows from those kinds' parts
+//! ([`ProjectSpecialist::content_needs`]), beside any `needs` it names
+//! itself.
 
 use chrono::{DateTime, Utc};
+use leviath_core::mime::{MimeRegistry, MimeType};
 use serde::{Deserialize, Serialize};
 
-use crate::capability::{CapabilityStatus, ContentNeed, ModelRoute};
+use crate::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
+use crate::kind::{KindCatalog, KindRef};
 
 /// The project specialist file's current format version.
 pub const SPECIALIST_SCHEMA: u32 = 1;
@@ -33,6 +42,13 @@ pub struct ProjectSpecialist {
     /// again first.
     #[serde(default)]
     pub needs: Vec<ContentNeed>,
+    /// The kinds of items it takes in, such as a `character`'s `sheet`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumes: Vec<KindRef>,
+    /// The kinds of items it hands back, such as a `shot`'s `frame`: the
+    /// files its run hands back become items of these kinds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub produces: Vec<KindRef>,
     /// The model its stages try first, chosen by the capability check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<ModelRoute>,
@@ -51,6 +67,57 @@ pub struct ProjectSpecialist {
     pub graph: serde_json::Value,
     /// When it was accepted.
     pub created_at: DateTime<Utc>,
+}
+
+impl ProjectSpecialist {
+    /// What its models have to read and write: its own `needs`, then what
+    /// reading the kinds it consumes and writing the kinds it produces
+    /// takes in `catalog`. A slot's types count unless `registry` says they
+    /// are text, which every model reads and writes, or the slot takes
+    /// anything (`*/*`), which names no type. Each need is listed once.
+    pub fn content_needs(
+        &self,
+        catalog: &KindCatalog,
+        registry: &MimeRegistry,
+    ) -> Vec<ContentNeed> {
+        let mut needs = self.needs.clone();
+        let sides = [
+            (&self.consumes, Direction::Read, "it reads"),
+            (&self.produces, Direction::Write, "it makes"),
+        ];
+        for (kinds, direction, verb) in sides {
+            for kind in kinds {
+                for slot in kind.slots(catalog) {
+                    let why = format!("{verb} a {}'s {}", kind.kind, slot.name);
+                    for pattern in &slot.accepts {
+                        let known = needs
+                            .iter()
+                            .any(|need| need.mime == *pattern && need.direction == direction);
+                        if !known && needs_a_model(pattern, registry) {
+                            needs.push(ContentNeed {
+                                mime: pattern.clone(),
+                                direction,
+                                why: why.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        needs
+    }
+}
+
+/// Whether handling `pattern` takes a model that says it can: it names a
+/// type or a family, not anything (`*/*`), and `registry` does not say its
+/// bytes are text.
+fn needs_a_model(pattern: &str, registry: &MimeRegistry) -> bool {
+    let typed = match pattern.split_once('/') {
+        Some(("*", _)) => return false,
+        Some((family, "*")) => format!("{family}/x"),
+        _ => pattern.to_owned(),
+    };
+    MimeType::parse(&typed).is_ok_and(|mime| !registry.info(&mime).text)
 }
 
 /// One agent the Agents page lists: a built-in specialist or a project one.
@@ -93,6 +160,8 @@ mod tests {
                 direction: Direction::Read,
                 why: "it reads the meshes".to_string(),
             }],
+            consumes: Vec::new(),
+            produces: Vec::new(),
             model_reason: String::new(),
             route: Some(ModelRoute {
                 provider: "acme".to_string(),
@@ -128,10 +197,99 @@ mod tests {
         assert_eq!(specialist.description, "");
         assert!(!specialist.read_only);
         assert_eq!(specialist.needs, vec![]);
+        assert_eq!(specialist.consumes, vec![]);
+        assert_eq!(specialist.produces, vec![]);
         assert_eq!(specialist.route, None);
         assert_eq!(specialist.graph, serde_json::Value::Null);
         let out = toml::to_string(&specialist).unwrap();
         assert!(!out.contains("route"), "{out}");
+        assert!(!out.contains("consumes"), "{out}");
+        assert!(!out.contains("produces"), "{out}");
+    }
+
+    /// A story project's kinds: characters with a sheet picture, scenes in
+    /// Markdown, shots with a frame and a clip, and notes of any type.
+    fn story() -> KindCatalog {
+        let kinds = [
+            r#"
+id = "character"
+name = "Character"
+[[parts]]
+name = "sheet"
+accepts = ["image/*"]
+"#,
+            r#"
+id = "scene"
+name = "Scene"
+[[parts]]
+name = "script"
+accepts = ["text/markdown"]
+"#,
+            r#"
+id = "shot"
+name = "Shot"
+[[parts]]
+name = "frame"
+accepts = ["image/png", "image/*"]
+[[parts]]
+name = "clip"
+accepts = ["video/mp4"]
+"#,
+            r#"
+id = "note"
+name = "Note"
+[[parts]]
+name = "any"
+accepts = ["*/*", "text/*"]
+"#,
+        ];
+        let kinds = kinds
+            .iter()
+            .map(|text| toml::from_str(text).unwrap())
+            .collect();
+        let (catalog, problems) = KindCatalog::with_project(kinds);
+        assert_eq!(problems, vec![]);
+        catalog
+    }
+
+    fn kind_ref(text: &str) -> KindRef {
+        let (kind, slot) = match text.split_once('.') {
+            Some((kind, slot)) => (kind, Some(slot.to_string())),
+            None => (text, None),
+        };
+        KindRef {
+            kind: crate::kind::KindId::new(kind).unwrap(),
+            slot,
+        }
+    }
+
+    #[test]
+    fn its_needs_follow_from_the_kinds_it_consumes_and_produces() {
+        let mut agent = specialist();
+        agent.consumes = ["character", "scene", "note"].map(kind_ref).to_vec();
+        agent.produces = ["shot.frame", "shot", "nope"].map(kind_ref).to_vec();
+        let registry = MimeRegistry::builtin();
+        let listed: Vec<(String, Direction, String)> = agent
+            .content_needs(&story(), &registry)
+            .into_iter()
+            .map(|need| (need.mime, need.direction, need.why))
+            .collect();
+        let row = |mime: &str, direction, why: &str| (mime.to_string(), direction, why.to_string());
+        assert_eq!(
+            listed,
+            vec![
+                row("model/obj", Direction::Read, "it reads the meshes"),
+                row("image/*", Direction::Read, "it reads a character's sheet"),
+                row("image/png", Direction::Write, "it makes a shot's frame"),
+                row("image/*", Direction::Write, "it makes a shot's frame"),
+                row("video/mp4", Direction::Write, "it makes a shot's clip"),
+            ]
+        );
+        agent.needs.clear();
+        agent.consumes.clear();
+        agent.produces = vec![kind_ref("scene")];
+        assert_eq!(agent.content_needs(&story(), &registry), vec![]);
+        assert!(!needs_a_model("not a type", &registry));
     }
 
     #[test]

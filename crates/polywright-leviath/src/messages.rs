@@ -8,12 +8,13 @@
 
 use std::time::Duration;
 
-use polywright_backend::BackendError;
+use polywright_backend::{BackendError, TaskAttachment};
 use polywright_core::MessageDelivery;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::gql::{Client, GqlError, backend_error, decode};
+use crate::inputs::message_attachments;
 use crate::ops::StatusOnly;
 
 /// Send a message to a run that is going.
@@ -55,15 +56,22 @@ pub struct ProgressData {
     pub run: Option<Logs>,
 }
 
-/// Tell the run `run` `text`. A refusal is read for what it means: the run
-/// has finished, or the stage it is on does not take messages.
+/// Tell the run `run` `text`, with `attachments`, which must be files in
+/// its working directory. A refusal is read for what it means: the run has
+/// finished, or the stage it is on does not take messages.
 pub async fn send(
     client: &Client,
     run: &str,
     text: &str,
+    attachments: &[TaskAttachment],
     timeout: Duration,
 ) -> Result<MessageDelivery, BackendError> {
-    let variables = json!({ "request": { "runId": run, "text": text } });
+    let mut request = json!({ "runId": run, "text": text });
+    if !attachments.is_empty() {
+        let files = message_attachments(attachments).map_err(BackendError::Rejected)?;
+        request["attachments"] = Value::Array(files);
+    }
+    let variables = json!({ "request": request });
     match client.request(SEND, variables, timeout).await {
         Ok(_) => Ok(MessageDelivery::Delivered),
         Err(GqlError::Graphql { code, .. }) if code == "CONFLICT" => {

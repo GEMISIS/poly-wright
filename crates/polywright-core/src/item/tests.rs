@@ -378,3 +378,20 @@ fn an_item_ref_names_the_item_it_links_to() {
     );
     assert_eq!(Provenance::default().from, vec![]);
 }
+
+#[test]
+fn an_item_key_reads_and_writes_as_kind_slash_id() {
+    let key = ItemKey::parse(" shot/opening_1 ").unwrap();
+    assert_eq!(
+        key,
+        ItemKey {
+            kind: kind("shot"),
+            id: ItemId("opening_1".to_string()),
+        }
+    );
+    assert_eq!(key.to_string(), "shot/opening_1");
+    for bad in ["shot", "Shot/x", "shot/", "shot/a/b", "shot/../x", "/x"] {
+        let error = ItemKey::parse(bad).unwrap_err();
+        assert!(error.contains("kind/id"), "{bad}: {error}");
+    }
+}

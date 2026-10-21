@@ -6,16 +6,17 @@
 //! window as it stands, region by region. A stage's time is read from its
 //! record (when the run first entered it and last left it) and from the
 //! run's model calls, each tagged with the stage it served, so the logs can
-//! say where a run's minutes went.
+//! say where a run's minutes went. A run's files, what it handed back
+//! and the parts its context holds, are read as bytes from the sidecar.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use polywright_backend::{BackendError, StageTime};
+use polywright_backend::{BackendError, RunFile, StageTime};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::gql::{Client, backend_error, decode};
+use crate::gql::{Client, GqlError, backend_error, decode, segment};
 
 /// A run's context window, region by region.
 pub const REGION: &str = "query PolywrightRegion($id: ID!) {
@@ -190,6 +191,31 @@ pub async fn stage_times(
             }
         })
         .collect())
+}
+
+/// The bytes of `file`, one of `run`'s, from the sidecar's byte routes:
+/// `/api/runs/{id}/artifacts/{name}` for a file it handed back, which
+/// Leviath reads from the run's part store or its working directory, and
+/// `/api/runs/{id}/blobs/{sha256}` for a part its context holds. A file the
+/// sidecar does not have is [`BackendError::NotFound`], with its reason.
+pub async fn run_file(
+    client: &Client,
+    run: &str,
+    file: &RunFile,
+    timeout: Duration,
+) -> Result<Vec<u8>, BackendError> {
+    let (route, key) = match file {
+        RunFile::Artifact(name) => ("artifacts", name),
+        RunFile::Blob(sha256) => ("blobs", sha256),
+    };
+    let path = format!("/api/runs/{}/{route}/{}", segment(run), segment(key));
+    client
+        .get_bytes(&path, timeout)
+        .await
+        .map_err(|error| match error {
+            GqlError::Http { status: 404, body } => BackendError::NotFound(body),
+            other => backend_error(other),
+        })
 }
 
 /// The error for a run Leviath does not have.

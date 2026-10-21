@@ -51,6 +51,8 @@ fn specialist() -> ProjectSpecialist {
         model_reason: "its content needs one".to_string(),
         graph: json!({"entry": "check"}),
         created_at: at(5),
+        consumes: Vec::new(),
+        produces: Vec::new(),
     }
 }
 
@@ -331,6 +333,45 @@ impl Failing {
             true => Err(StoreError::NotInitialized),
             false => Ok(()),
         }
+    }
+}
+
+impl crate::store::ItemStore for Failing {
+    fn load_kinds(&self) -> Result<Vec<crate::kind::KindDef>, StoreError> {
+        self.inner.load_kinds()
+    }
+    fn save_kind(&self, kind: &crate::kind::KindDef) -> Result<(), StoreError> {
+        self.inner.save_kind(kind)
+    }
+    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
+        self.inner.remove_kind(id)
+    }
+    fn load_item(&self, key: &crate::item::ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        self.inner.load_item(key)
+    }
+    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.inner.load_items(kind)
+    }
+    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.inner.load_all_items()
+    }
+    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+        self.inner.save_item(item)
+    }
+    fn remove_item(&self, key: &crate::item::ItemKey) -> Result<(), StoreError> {
+        self.inner.remove_item(key)
+    }
+    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+        self.inner.put_blob(sha256, bytes)
+    }
+    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.load_blob(sha256)
+    }
+    fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+        self.inner.load_mime_rows()
+    }
+    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
+        self.inner.save_mime_rows(rows)
     }
 }
 
