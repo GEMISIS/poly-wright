@@ -929,7 +929,9 @@ fn host_answer(call: &HostCall, value: Option<&Value>) -> Vec<Named> {
         }
         "item_create" => "created",
         "item_update" => "updated",
-        _ => "deleted",
+        "item_delete" => "deleted",
+        // A part's file is neither read nor written in a smoke run.
+        _ => return Vec::new(),
     };
     // The item as saved: the one named, or a new one of the sink's kind.
     let of = call

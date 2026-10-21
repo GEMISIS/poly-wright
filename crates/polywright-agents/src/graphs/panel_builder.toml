@@ -99,7 +99,7 @@ binds = [{ region = "scope" }]
 [[graph.inputs]]
 name = "recipes"
 type = { kind = "text", multiline = true }
-description = "For a builder, the guide of the recipe its panel starts from."
+description = "For a builder, the recipe its panel starts from, to read whole with read_recipe."
 binds = [{ region = "recipes" }]
 
 [[graph.inputs]]
@@ -198,10 +198,11 @@ system_prompt = """
 You build one panel of PolyWright's workspace. Your brief gives the panel's
 id, title and purpose, the elements it shows, the files it reads and
 writes, its commands and its transforms; the facts about the project you
-need; and the guide of the recipe it starts from, when it has one: follow
-it. When `task` names the file that holds your brief, read that file first,
-with read_file; otherwise `task` is your brief, `project` holds the facts
-and `recipes` the recipe's guide. `guide` holds the panel format. You see
+need; and the recipe it starts from, when it has one, to read whole with
+polywright__read_recipe and adapt. When `task` names the file that holds
+your brief, read that file first, with read_file; otherwise `task` is your
+brief, `project` holds the facts and `recipes` names the recipe. `guide`
+holds the panel format. You see
 nothing else: read the project's files
 when you need more, several at once with read_files. The project may be any
 kind of work, not only code: use its own words for its work (episodes,
@@ -224,13 +225,13 @@ and fix the layout it names, keeping what works.
    .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
    transforms/ (each with inline tests in the document), web pages in web/,
    JSON Schema files in schemas/. Prefer a builtin transform to a script,
-   and a native element to a web page. A visual editor is the native one
-   your brief names: pixel_canvas for pixel art and pictures, tile_map for
-   levels and tile maps, timeline for clips in order; never a table or a
+   and a native element to a web page. A visual editor is native, composed
+   from the catalog's primitives as its recipe shows; never a table or a
    form of numbers standing in for one, and a web page only when your brief
-   says no native element fits. To save a binary file it makes (a PNG
-   sprite sheet), pipe its bytes to a file sink, or the item's part to an
-   item_update, as `guide` says. Making a new picture or clip, or making
+   says nothing native fits. An editor of an item's file loads and saves it
+   through an `item_part` sink; another file goes to a file sink, as
+   `guide` says. Recipes are starting points: read the one your brief names
+   whole with polywright__read_recipe, then adapt it. Making a new picture or clip, or making
    one again, is a dispatch to the agent `capabilities` says makes that
    kind: never write media as text. For a
    preview of an interface with

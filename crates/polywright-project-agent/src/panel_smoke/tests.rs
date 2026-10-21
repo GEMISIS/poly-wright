@@ -204,6 +204,9 @@ fn every_item_recipe_passes_the_smoke_test() {
         let (compiled, assets) = recipe_panel(recipe);
         let smoke = smoke(&compiled, &assets, runner(), &world);
         assert!(smoke.report.is_ok(), "{}:\n{}", recipe.name, smoke.report);
+        // Their scripts' own tests pass in the real sandbox.
+        let checked = pipeui_core::check(&recipe.document(), &catalog(), &assets, Some(runner()));
+        assert!(checked.is_ok(), "{}:\n{checked}", recipe.name);
     }
 }
 

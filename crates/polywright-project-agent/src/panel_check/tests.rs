@@ -338,6 +338,39 @@ impl Write for Refusing {
 }
 
 #[test]
+fn a_builder_reads_a_recipe_whole_when_it_needs_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_recipe","arguments":{"id":"item-board"}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_recipe","arguments":{"id":"nope"}}}"#,
+    ]
+    .join("\n");
+    let mut output = Vec::new();
+    serve(&validator(), None, &site, input.as_bytes(), &mut output).unwrap();
+    let answers: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let tools = &answers[0]["result"]["tools"];
+    assert_eq!(tools[1]["name"], RECIPE_TOOL);
+    let whole = answers[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(whole.starts_with("item-board: "), "{whole}");
+    assert!(whole.contains("A complete panel in this recipe:"));
+    assert_eq!(answers[1]["result"]["isError"], false);
+    let missing = answers[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        missing.starts_with("There is no recipe \"nope\""),
+        "{missing}"
+    );
+    assert!(missing.contains("item-board"));
+    assert_eq!(answers[2]["result"]["isError"], true);
+    assert_eq!(recipe_tool_name(), "polywright__read_recipe");
+}
+
+#[test]
 fn the_server_stops_when_its_streams_fail() {
     let temp = tempfile::tempdir().unwrap();
     let site = site(temp.path(), PanelStorage::Committed);

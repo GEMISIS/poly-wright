@@ -245,6 +245,37 @@ pub const DISPATCH: HostKind = HostKind {
     category: Some(CommandCategory::Edit),
 };
 
+/// Reads and writes the file of one of an item's parts.
+pub const ITEM_PART: HostKind = HostKind {
+    kind: "item_part",
+    summary: "Reads and writes the file of one of an item's parts, for a native editor: send it the part to edit, and the editor's saves; each save is recorded on the item.",
+    fields: &[OF],
+    accepts: &[
+        port(
+            "target",
+            JSON,
+            PortMode::Value,
+            "The part to edit: {\"key\": \"kind/id\", \"slot\"}, or the item itself (its kind's first slot that takes the file is used); a JSON part's file comes back on content.",
+        ),
+        port(
+            "write",
+            &["*/*"],
+            PortMode::Event,
+            "The edited file, of its own type: a native editor's save. It is written where the part's file is (or where the kind keeps it) and recorded on the item.",
+        ),
+    ],
+    emits: &[
+        port(
+            "content",
+            JSON,
+            PortMode::Value,
+            "The part's file, when it is JSON (a map, an edit list), for the editor's value; nothing while the part has no file.",
+        ),
+        port("written", ONE_ITEM, PortMode::Event, "The item as saved."),
+    ],
+    category: None,
+};
+
 /// One of the project's agents as it stands, live.
 pub const AGENT_STATUS: HostKind = HostKind {
     kind: "agent_status",
@@ -284,7 +315,7 @@ pub const AGENT_STATUS: HostKind = HostKind {
 pub const HOST_SOURCES: [HostKind; 2] = [ITEMS_SOURCE, AGENT_STATUS];
 
 /// The sinks PolyWright adds.
-pub const HOST_SINKS: [HostKind; 4] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, DISPATCH];
+pub const HOST_SINKS: [HostKind; 5] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, ITEM_PART, DISPATCH];
 
 /// The baseline catalog, opening [`OPEN_TARGETS`], with the project's
 /// items as sources and sinks.

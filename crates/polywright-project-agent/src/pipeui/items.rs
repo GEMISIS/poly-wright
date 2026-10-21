@@ -6,7 +6,7 @@
 //! first (`item_delete` always, `dispatch` as the autonomy setting says)
 //! by the time a value reaches it here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,7 +22,9 @@ use pipeui_core::wellknown::STATUS;
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemRecord, PartRef, PartStatus};
 use polywright_core::kind::KindCatalog;
-use polywright_core::pipe_items::{self, Dispatch, ITEM, ITEMS, ItemNew, ItemPatch, ItemView};
+use polywright_core::pipe_items::{
+    self, Dispatch, ITEM, ITEMS, ItemNew, ItemPatch, ItemView, PartTarget, PartWrite,
+};
 use polywright_core::pipe_status::{AgentStatus, DispatchState};
 use polywright_core::store::{ITEMS_DIR, ItemStore};
 use serde_json::{Map, Value, json};
@@ -70,6 +72,8 @@ pub(crate) struct PolyItems {
     pub(crate) host: Arc<dyn ItemHost>,
     /// The live `agent_status` sources.
     pub(crate) statuses: Arc<StatusHub>,
+    /// The part each `item_part` sink saves, by panel and node, once told.
+    pub(crate) targets: Mutex<BTreeMap<(String, String), PartTarget>>,
 }
 
 /// How a part's file compares with its record, by its size alone, so no
@@ -374,9 +378,52 @@ impl HostNodes for PolyItems {
     }
 
     fn send(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError> {
+        if call.kind == "item_part" {
+            return self.part(call, input);
+        }
         let value = json_of(&input.payload)?;
         self.act(call, value)
     }
+}
+
+impl PolyItems {
+    /// Act for the `item_part` sink `call` on `input`: a part to edit,
+    /// remembered for the sink, its JSON file's content sent back; or an
+    /// editor's save, written as that part's file and recorded.
+    fn part(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError> {
+        let at = (call.panel.clone(), call.node.clone());
+        let kinds = self.kinds()?;
+        let store = self.store.as_ref();
+        if input.port == "target" {
+            let target = pipe_items::part_target(&json_of(&input.payload)?).map_err(invalid)?;
+            let read =
+                pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
+            lock(&self.targets).insert(at, target);
+            let content = read.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let content = content.map(|value| Named {
+                port: "content".to_owned(),
+                payload: Payload::json(&value),
+            });
+            return Ok(content.into_iter().collect());
+        }
+        let target = lock(&self.targets).get(&at).cloned().ok_or_else(|| {
+            invalid("pick the item first: nothing told this sink which item's file it saves")
+        })?;
+        let write = PartWrite {
+            target: &target,
+            mime: &input.payload.mime.essence(),
+            bytes: &input.payload.data,
+        };
+        let of = text(call, "of");
+        let saved = pipe_items::write_part(store, &kinds, &self.root, write, of, Utc::now())
+            .map_err(invalid)?;
+        Ok(vec![self.item("written", &saved)])
+    }
+}
+
+/// Lock `mutex`; a poisoned one is still used.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

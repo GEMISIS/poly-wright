@@ -66,12 +66,17 @@ fn each_brief_is_written_whole_and_its_item_points_at_it() {
     assert!(
         whole.starts_with(
             "# Your brief\n\nThe architecture (architecture)\n\nShow the architecture.\n\n\
-             # The project\n\nA todo app.\n\n# The recipe your panel starts from: follow it\n\n\
-             check-runner: "
+             # The project\n\nA todo app.\n\n# Where to start\n\n\
+             Your panel starts from the recipe `check-runner`"
         ),
         "{whole}"
     );
-    assert!(whole.contains(&recipe_guide("check-runner")), "{whole}");
+    assert!(whole.contains(&recipe_pointer("check-runner")), "{whole}");
+    assert!(
+        !whole.contains("\"pipeui\""),
+        "no recipe is copied in whole"
+    );
+    assert!(recipe_guide("check-runner").starts_with("check-runner: "));
     // A panel with no recipe, and no facts, has neither section.
     let bare = PanelBrief {
         facts: " ".to_string(),
@@ -116,12 +121,7 @@ fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
     );
     assert_eq!(items[0]["inputs"]["project"], "A todo app.");
     let guide = items[0]["inputs"]["recipes"].as_str().unwrap();
-    assert!(guide.starts_with("check-runner: "), "{guide}");
-    assert!(
-        guide.contains("A complete panel in this recipe:\n{"),
-        "{guide}"
-    );
-    assert!(guide.contains("Its asset transforms/"), "{guide}");
+    assert_eq!(guide, recipe_pointer("check-runner"));
     // A panel with no recipe has no guide.
     assert_eq!(items[1]["inputs"]["recipes"], "");
 }
@@ -710,7 +710,8 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     assert_eq!(left, "Show the tests.");
     // Its builders can check their panels, in its copy, without asking.
     let tool = crate::panel_check::tool_name();
-    assert_eq!(request.allow, std::slice::from_ref(&tool));
+    let recipe = crate::panel_check::recipe_tool_name();
+    assert_eq!(request.allow, [tool.clone(), recipe]);
     let server = &request.graph["mcp_servers"][0];
     assert_eq!(server["name"], crate::panel_check::SERVER);
     assert_eq!(server["args"][2], request.workdir.display().to_string());

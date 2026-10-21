@@ -89,6 +89,7 @@ accepts = ["image/*"]
         runtime: runtime.handle().clone(),
         host: host.clone(),
         statuses: Arc::default(),
+        targets: Mutex::default(),
     };
     Setup {
         temp,
@@ -473,4 +474,58 @@ fn an_agent_status_source_sends_its_agent_s_status_on_every_port() {
     source.cancel();
     let unnamed = setup.items.subscribe(&call("agent_status", json!({})), out);
     assert_eq!(unnamed.err().unwrap().message, "n needs \"agent\"");
+}
+
+#[test]
+fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
+    let setup = setup();
+    let sink = call("item_part", json!({"of": "card"}));
+    let named = |port: &str, payload: Payload| Named {
+        port: port.to_owned(),
+        payload,
+    };
+    let png = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&b"edited"[..]));
+    // Nothing is saved before the sink knows which part.
+    let early = setup.items.send(&sink, &named("write", png.clone()));
+    assert_eq!(early.unwrap_err().kind, PortErrorKind::Invalid);
+    // A picture's part has no JSON to hand back.
+    let told = setup
+        .items
+        .send(
+            &sink,
+            &named("target", Payload::json(&json!({"key": "card/a"}))),
+        )
+        .unwrap();
+    assert!(told.is_empty());
+    let saved = setup.items.send(&sink, &named("write", png)).unwrap();
+    assert_eq!(saved[0].port, "written");
+    assert_eq!(saved[0].payload.mime.essence(), ITEM);
+    let file = setup.temp.path().join("art/a.png");
+    assert_eq!(std::fs::read(&file).unwrap(), b"edited");
+    // A part whose file is JSON hands it back, for an editor's value.
+    std::fs::write(&file, r#"{"tiles": []}"#).unwrap();
+    let content = setup
+        .items
+        .send(
+            &sink,
+            &named(
+                "target",
+                Payload::json(&json!({"key": "card/a", "slot": "picture"})),
+            ),
+        )
+        .unwrap();
+    assert_eq!(content[0].port, "content");
+    assert_eq!(content[0].payload.as_json().unwrap(), json!({"tiles": []}));
+    // A part that isn't named, or can't be, is refused.
+    let unnamed = setup
+        .items
+        .send(&sink, &named("target", Payload::json(&json!({}))));
+    assert!(unnamed.is_err());
+    let missing = setup.items.send(
+        &sink,
+        &named("target", Payload::json(&json!({"key": "card/zz"}))),
+    );
+    assert!(missing.is_err());
+    let wrong = Payload::new(Mime::parse("audio/wav").unwrap(), Arc::from(&b"x"[..]));
+    assert!(setup.items.send(&sink, &named("write", wrong)).is_err());
 }

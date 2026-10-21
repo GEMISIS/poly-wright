@@ -14,6 +14,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+
 use crate::ItemId;
 use crate::item::{ItemKey, ItemRecord, ItemRef, PartRef, PartStatus, Provenance};
 use crate::kind::{KindCatalog, KindId};
@@ -449,6 +451,137 @@ pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
         prompt,
         target,
     })
+}
+
+/// The part an `item_part` sink reads and writes: an item, and one of its
+/// kind's slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartTarget {
+    /// The item.
+    pub key: ItemKey,
+    /// The slot; the kind's first that takes the file when absent.
+    pub slot: Option<String>,
+}
+
+/// The part `value` names: `{"key": "kind/id", "slot"}`, or an item (its
+/// key, and the slot it says).
+pub fn part_target(value: &Value) -> Result<PartTarget, String> {
+    let key = value.get("key").and_then(Value::as_str).ok_or_else(|| {
+        "say which item's file: {\"key\": \"kind/id\", \"slot\": \"slot\"}".to_owned()
+    })?;
+    Ok(PartTarget {
+        key: parse_key(key)?,
+        slot: value.get("slot").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+/// The slot `target` fills in `catalog`: the one it names, or its kind's
+/// first that takes `mime` (its first at all, with none).
+fn slot_of(
+    target: &PartTarget,
+    catalog: &KindCatalog,
+    mime: Option<&MimeType>,
+) -> Result<String, String> {
+    let kind = target.key.kind.as_str();
+    let slots = catalog
+        .get(kind)
+        .map(|def| def.parts.as_slice())
+        .unwrap_or_default();
+    let fits =
+        |slot: &&crate::kind::PartSlot| mime.is_none_or(|mime| mime.matches_any(&slot.accepts));
+    let found = match &target.slot {
+        Some(named) => slots.iter().find(|slot| slot.name == *named),
+        None => slots.iter().find(fits),
+    };
+    let slot = found.ok_or_else(|| format!("{kind} has no slot for this file"))?;
+    match fits(&slot) {
+        true => Ok(slot.name.clone()),
+        false => Err(format!("{kind}'s {} doesn't take this file", slot.name)),
+    }
+}
+
+/// The bytes of the file of the part `target` names, in the project at
+/// `root`; `None` while the item has no such part, or its file is gone.
+pub fn read_part(
+    store: &dyn ItemStore,
+    catalog: &KindCatalog,
+    root: &std::path::Path,
+    target: &PartTarget,
+) -> Result<Option<Vec<u8>>, String> {
+    let record = load(store, &target.key)?;
+    let slot = slot_of(target, catalog, None)?;
+    let part = record.parts.iter().find(|part| part.slot == slot);
+    Ok(part.and_then(|part| std::fs::read(root.join(part.path.as_str())).ok()))
+}
+
+/// A file to write as one of an item's parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartWrite<'a> {
+    /// The part.
+    pub target: &'a PartTarget,
+    /// The file's type.
+    pub mime: &'a str,
+    /// Its bytes.
+    pub bytes: &'a [u8],
+}
+
+/// Write `write`'s bytes as the file of the part it names, in the project
+/// at `root`: where that part's file is, or where its kind keeps it; then
+/// record it on the item, checked against `catalog`, at `now`. A sink held
+/// to the kind `of` writes no other.
+pub fn write_part(
+    store: &dyn ItemStore,
+    catalog: &KindCatalog,
+    root: &std::path::Path,
+    write: PartWrite<'_>,
+    of: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<ItemRecord, String> {
+    let PartWrite {
+        target,
+        mime,
+        bytes,
+    } = write;
+    held_to(&target.key, of)?;
+    let mime: MimeType = mime
+        .parse()
+        .map_err(|_| format!("{mime:?} is not a file type"))?;
+    let mut record = load(store, &target.key)?;
+    let slot = slot_of(target, catalog, Some(&mime))?;
+    let registry = MimeRegistry::builtin();
+    let at = record.parts.iter().position(|part| part.slot == slot);
+    let path = match at {
+        Some(at) => record.parts[at].path.clone(),
+        None => {
+            let kind = target.key.kind.as_str();
+            let layout = catalog.get(kind).and_then(|def| def.layout.as_ref());
+            let layout = layout.ok_or_else(|| format!("{kind} keeps no folder for its files"))?;
+            let info = registry.info(&mime);
+            let ext = info.extensions.first().map_or("bin", String::as_str);
+            layout.path_for(&target.key.id.0, &slot, 1, ext)?
+        }
+    };
+    let file = root.join(path.as_str());
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, bytes));
+    written.map_err(|error| format!("couldn't write {}: {error}", path.as_str()))?;
+    let part = PartRef::describe(&slot, path, &Blob::new(mime, bytes.to_vec()), &registry);
+    match at {
+        Some(at) => record.parts[at] = part,
+        None => record.parts.push(part),
+    }
+    record.updated = Some(now);
+    save(store, fits(record, catalog)?)
+}
+
+/// The item `key` in `store`.
+fn load(store: &dyn ItemStore, key: &ItemKey) -> Result<ItemRecord, String> {
+    store
+        .load_item(key)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("there is no item {}", key_text(key)))
 }
 
 #[cfg(test)]

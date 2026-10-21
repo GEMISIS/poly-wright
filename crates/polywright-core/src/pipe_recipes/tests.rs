@@ -72,3 +72,32 @@ fn polywright_offers_pipeui_s_recipes_and_its_own() {
         assert!(brief.contains(&format!("- {name}: ")), "{name}");
     }
 }
+
+#[test]
+fn every_recipe_has_categories_and_the_index_puts_the_project_s_first() {
+    for recipe in recipes() {
+        assert!(!categories(recipe.name).is_empty(), "{}", recipe.name);
+    }
+    assert!(categories("nope").is_empty());
+    let index = recipe_index("A 2D platformer GAME with pixel-art sprites");
+    let lines: Vec<&str> = index.lines().collect();
+    assert_eq!(lines.len(), recipes().len());
+    // Game and art recipes, and those for any project, before software's.
+    let at = |name: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(&format!("- {name} (")))
+            .unwrap()
+    };
+    assert!(at("level-editor") < at("check-runner"));
+    assert!(at("sprite-editor") < at("log-tail"));
+    assert!(at("roadmap") < at("app-mock"));
+    // Each line is short: no panel, no long summary.
+    assert!(lines.iter().all(|line| !line.contains("\"pipeui\"")));
+    let board = lines[at("item-board")];
+    assert_eq!(
+        board,
+        "- item-board (items): Every item of one kind in a table beside a preview of the \
+         picked one's first picture and clip."
+    );
+}

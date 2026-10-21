@@ -424,7 +424,10 @@ impl Service {
         };
         with_check_tool(&mut graph, &own_program(), &site);
         // PolyWright's own check only reads, so it never waits on the user.
-        let allow = vec![crate::panel_check::tool_name()];
+        let allow = vec![
+            crate::panel_check::tool_name(),
+            crate::panel_check::recipe_tool_name(),
+        ];
         let request = TaskRequest {
             task: task.clone(),
             specialist: record.specialist.clone(),

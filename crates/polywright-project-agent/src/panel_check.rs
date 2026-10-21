@@ -84,6 +84,49 @@ pub fn tool_name() -> String {
     format!("{SERVER}__{TOOL}")
 }
 
+/// The recipe tool, as the server names it: a recipe's whole panel and
+/// assets, read when a builder needs it rather than given to every one.
+pub const RECIPE_TOOL: &str = "read_recipe";
+
+/// The recipe tool's name as a builder's stage lists it.
+pub fn recipe_tool_name() -> String {
+    format!("{SERVER}__{RECIPE_TOOL}")
+}
+
+/// The recipe tool as `tools/list` describes it.
+pub fn recipe_tool_spec() -> Value {
+    json!({
+        "name": RECIPE_TOOL,
+        "description": "Read a recipe whole: what it is for, its complete, checked panel \
+            document and its assets. Recipes are starting points to adapt; the `recipes` \
+            index names them.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "The recipe's id, as the index names it."}},
+            "required": ["id"]
+        }
+    })
+}
+
+/// The recipe `args` names, whole, and whether it is an error: one that
+/// isn't there says which there are.
+pub fn read_recipe(args: &Value) -> (String, bool) {
+    let id = args["id"].as_str().unwrap_or_default();
+    let guide = crate::builder_briefs::recipe_guide(id);
+    if !guide.is_empty() {
+        return (guide, false);
+    }
+    let names: Vec<&str> = polywright_core::pipe_recipes::recipes()
+        .iter()
+        .map(|recipe| recipe.name)
+        .collect();
+    let known = names.join(", ");
+    (
+        format!("There is no recipe {id:?}. The recipes are: {known}."),
+        true,
+    )
+}
+
 /// Where a check reads a panel's assets from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckSite {
@@ -416,7 +459,11 @@ fn answer(
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": [tool_spec()]})),
+        "tools/list" => Ok(json!({"tools": [tool_spec(), recipe_tool_spec()]})),
+        "tools/call" if params["name"] == RECIPE_TOOL => {
+            let (text, error) = read_recipe(&params["arguments"]);
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
+        }
         "tools/call" if params["name"] == TOOL => {
             let (text, error) = check(validate, runner, site, &params["arguments"]);
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
@@ -444,12 +491,14 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
         "command": program.display().to_string(),
         "args": site.args(),
     }]);
-    let tool = tool_name();
-    graph["tool_permissions"][&tool] = json!("allow");
+    let names = [tool_name(), recipe_tool_name()];
+    for name in &names {
+        graph["tool_permissions"][name] = json!("allow");
+    }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
-            tools.push(json!(tool));
+            tools.extend(names.iter().map(|name| json!(name)));
         }
     }
 }

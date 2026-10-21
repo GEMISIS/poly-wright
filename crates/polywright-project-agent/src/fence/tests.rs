@@ -322,7 +322,10 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
     );
     assert_eq!(designer.context[6].1, CAPABILITIES_HEAD);
     assert!(designer.context[1].1.contains("at most 1"));
-    assert_eq!(designer.context[2].1, recipe_brief());
+    assert_eq!(
+        designer.context[2].1.lines().count(),
+        polywright_core::pipe_recipes::recipes().len()
+    );
     assert_eq!(designer.context[3].1, "committed");
     assert!(
         designer.context[4]
@@ -383,16 +386,14 @@ fn a_new_panel_named_that_exists_already_is_one_to_change() {
 
 #[test]
 fn the_recipes_name_every_starting_recipe() {
-    let brief = recipe_brief();
+    let brief = recipe_index("");
     for recipe in polywright_core::pipe_recipes::recipes() {
         assert!(
-            brief.contains(&format!("- {}: ", recipe.name)),
+            brief.contains(&format!("- {} (", recipe.name)),
             "{}",
             recipe.name
         );
     }
-    assert!(brief.contains("- check-runner: "));
-    assert!(brief.contains("- item-board: "));
 }
 
 #[test]

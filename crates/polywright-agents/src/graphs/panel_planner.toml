@@ -89,7 +89,7 @@ binds = [{ region = "scope" }]
 [[graph.inputs]]
 name = "recipes"
 type = { kind = "text", multiline = true }
-description = "The recipes panels start from."
+description = "An index of the recipes panels may start from, those suiting the project first."
 binds = [{ region = "recipes" }]
 
 [[graph.inputs]]
@@ -270,11 +270,10 @@ by that agent's model: never plan a control that writes media as text, and
 never route making media through the Project Agent or an `agent` sink. An
 agent's state is always live: an `agent_status` source feeds the panel's
 badge and its buttons' busy and disabled ports, never static words like
-"being set up". Start it from the item-board recipe (a kind's items with
-previews, generate and regenerate), item-editor (one item's fields and
-files), timeline (an ordered sequence of clips that plays through), or a
-recipe for its native editor (sprite-editor, map-editor) when `recipes`
-lists one, whichever fits the stage. A workflow step done by a
+"being set up". `recipes` indexes starting points, by the kind of project
+each suits (item-board, item-editor and timeline for a kind's items; an
+editor's for pictures, maps or clips): name the one closest to the stage,
+to adapt, or none and compose from the catalog. A workflow step done by a
 command is a button that runs it, with its exact argv and category (make,
 for a program that writes the project's files). Never plan a panel of
 Markdown templates standing in for a kind, and never write "Commands: none"
@@ -298,9 +297,10 @@ no more new panels than it allows. Every other panel is read-only context:
 don't plan changes to it or to the files it reads or writes. PolyWright drops a panel
 outside the scope, and puts back any file outside docs/ and the panel files.
 
-Start each panel from a recipe in `recipes` when one fits. Compose a panel
-from the catalog in `guide` when none does, and then say in its plan entry
-why none did.
+Start each panel from a recipe in `recipes` when one fits: recipes are
+starting points to adapt, never templates to copy, and the ones suiting
+this kind of project come first. Compose a panel from the catalog in
+`guide` when none does, and then say in its plan entry why none did.
 
 For each panel decide, in a few lines:
 - its id (lowercase letters, digits and dashes; it names the panel's file),
@@ -314,8 +314,8 @@ For each panel decide, in a few lines:
     never a fixed first item), edit it (in the native editor or a form),
     save it (item_update), and generate or regenerate it (a dispatch with
     that item as items and target; New dispatches with none);
-  - the element at its core: pixel_canvas, tile_map, timeline, or form,
-    table, image or video when no editor fits, and why;
+  - the element at its core: a native editor for pictures, maps or clips,
+    or a form, table, image or video when no editor fits, and why;
   - its states: busy (the agent's run going: buttons busy, the badge
     working), error (a refused dispatch or save, said in a caption) and
     empty; every status is bound to a live source (agent_status, a
@@ -353,21 +353,17 @@ one under .git/ or .polywright/.
 
 Prefer the native elements. A 3D model file in the project goes in a
 model3d, a site in the project in a webview that serves its folder. A
-visual editor is a native editor, never a table or a form of numbers:
-pixel_canvas for pixel art, sprites, tiles and touching up a picture (it
-loads a part's PNG and saves the edited PNG); tile_map for a level, map or
-grid of tiles over a tileset, with entity markers (its JSON is the level);
-timeline for clips, sounds and pictures in order, trimmed and played
-through (its edit list is JSON). The editor is for the user's own edits;
-making a new picture or clip, or making one again, is still a dispatch to
-the agent that makes that kind. Only when no native element can show what
-a panel needs (a node canvas, waveform editing, image annotation) plan a
-webview: a page in the panel's own folder, web/, with typed ports (the
-document in, each edit or save out) and native controls around it, and a
-note saying why nothing native fit: that note is a request for an element
-PolyWright does not have yet. When an editor saves a binary file (a PNG
-sprite sheet, a WAV), plan a port typed with that file's media type piped
-to a file sink, or an item_update of the item's part, for it.
+visual editor is native, never a table or a form of numbers: compose it
+from the catalog's primitives in `guide`, starting from the editor recipe
+`recipes` lists for pictures (sprite-editor), tile maps (tile-map) or clips
+in order (clip-timeline). The editor is for the user's own edits; making a
+new picture or clip, or making one again, is still a dispatch to the agent
+that makes that kind. An editor of an item's file loads and saves it
+through an `item_part` sink. Only when nothing native can show what a
+panel needs plan a webview: a page in the panel's own folder, web/, with
+typed ports (the document in, each edit or save out) and native controls
+around it, and a note saying why nothing native fit: that note is a
+request for an element PolyWright does not have yet.
 To preview an interface with no web UI (a desktop app, a device screen, a
 plugin's window, built in code), plan a faithful mock from the app-mock
 recipe: name the source files to read (layouts, widgets, sizes, labels,
