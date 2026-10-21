@@ -19,6 +19,8 @@ tracing = { workspace = true }
 ignore = { workspace = true }
 reflink-copy = { workspace = true }
 diffy = { workspace = true }
+memchr = { workspace = true }
+dunce = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

@@ -12,6 +12,7 @@
 //!   tasks/                one JSON record per task
 //!   local/panels/         panels kept on this machine only
 //!   local/creation.json   setting the project up, while it runs
+//!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
 //! ```
 //!
 //! Tasks work in workspaces outside the project

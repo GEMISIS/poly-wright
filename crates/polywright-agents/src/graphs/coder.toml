@@ -377,6 +377,8 @@ You are the implementation stage. Execute the plan in `plan` step by step.
   files through shell (no `sed -i`, `tee`, `>` redirection or here-docs): only
   write_file and edit_file are recorded for the review.
 - Use shell only to build and run tests.
+- Build in a scratch or out-of-tree folder when the tool allows it; when the
+  project uses git, make sure `.gitignore` lists the tool's output folder.
 - Stay inside this working copy. Never edit anything under `.polywright/`:
   it is PolyWright's own state. The files `maintained` names are the one
   exception.

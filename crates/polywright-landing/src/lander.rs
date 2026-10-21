@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use polywright_core::TaskId;
 use polywright_core::landing::{FileChange, LandError, LandRecord, Lander, Landing, Workspace};
 
+use crate::bound::{CHUNK, Needles, SCAN_CAP, bound};
 use crate::history::{self, Entry, Record, changed_path};
 use crate::layout::{BASE, WORK};
 use crate::merge::{self, Outcome};
@@ -325,11 +326,22 @@ impl Lander for FsLander {
         let folders = self.require(workspace)?;
         let changes = tree::private_dir(&self.dir).and_then(|()| self.changes(workspace))?;
         let mut record = history::load(&self.dir, task)?.unwrap_or_else(|| Record::new(task));
-        let mut landing = Landing::default();
-        changes
+        let wanted: Vec<&str> = changes
             .iter()
             .map(changed_path)
             .filter(|path| paths.is_none_or(|paths| paths.iter().any(|wanted| wanted == path)))
+            .collect();
+        // Tool state the task generated in its copy, holding the copy's own
+        // path, works nowhere else: it stays behind.
+        let needles = Needles::of(&[&workspace.dir, &folders.0]);
+        let left_out = bound(&folders.0, &wanted, &needles, CHUNK, SCAN_CAP);
+        let mut landing = Landing {
+            left_out: left_out.iter().cloned().collect(),
+            ..Landing::default()
+        };
+        wanted
+            .into_iter()
+            .filter(|path| !left_out.contains(*path))
             .try_for_each(|path| self.land_one(&folders, path, &mut record, &mut landing))
             .map(|()| landing)
     }

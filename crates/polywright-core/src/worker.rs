@@ -21,6 +21,7 @@ use crate::diagnostics::{BugDraft, BundleResult};
 use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
+use crate::panel_versions::PanelVersion;
 use crate::progress::Doing;
 use crate::project_file::FileContent;
 use crate::secret::Secret;
@@ -240,6 +241,26 @@ pub enum Command {
         storage: PanelStorage,
         /// The bound files to move with it, as the panel names them.
         files: Vec<String>,
+    },
+    /// Read a panel's kept versions; answers with [`Event::PanelVersions`].
+    LoadPanelVersions(String),
+    /// Read what restoring one of a panel's versions would change; answers
+    /// with [`Event::PanelVersionPreview`].
+    LoadPanelVersion {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
+    },
+    /// Put one of a panel's versions back. The panel as it was is kept as
+    /// a version first, so a restore can be undone. Answers with
+    /// [`Event::Workspace`] and [`Event::PanelVersions`], or refuses with
+    /// [`Subject::View`].
+    RestorePanelVersion {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
     },
     /// Keep new panels' files committed with the project, or on this machine
     /// only: the user's default, for projects that do not choose for
@@ -669,6 +690,24 @@ pub enum Event {
         /// when the task changes it, under the committed panel file's path
         /// (`.polywright/panels/<id>.json`) wherever the panel is kept.
         files: BTreeMap<String, String>,
+    },
+    /// A panel's kept versions, newest first.
+    PanelVersions {
+        /// The panel.
+        panel: String,
+        /// Its versions.
+        versions: Vec<PanelVersion>,
+    },
+    /// What restoring one of a panel's versions would change, as a unified
+    /// diff from the panel as it is to that version (empty when they are
+    /// the same); `None` when the version is gone.
+    PanelVersionPreview {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
+        /// The diff.
+        diff: Option<String>,
     },
     /// A panel designer task's panels as they are built: how many it
     /// planned, and which have landed in the project so far. Sent when its

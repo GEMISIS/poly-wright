@@ -25,6 +25,7 @@ pub(crate) mod settings_view;
 pub(crate) mod setup_checklist;
 pub(crate) mod table;
 pub(crate) mod task_card;
+pub(crate) mod versions;
 
 use std::collections::BTreeMap;
 
@@ -193,6 +194,8 @@ pub(crate) struct UiState {
     /// A panel's move waiting for the user to say whether its files go
     /// with it.
     pub(crate) panel_move: Option<panel_frame::PanelMove>,
+    /// The versions dialog of a panel, while it is open.
+    pub(crate) versions: Option<versions::VersionsDialog>,
     /// Whether the user hid the nav, from View > Hide Panels.
     pub(crate) nav_hidden: bool,
     /// What the Settings sections remember: fields being saved, the key

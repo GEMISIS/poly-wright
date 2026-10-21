@@ -83,18 +83,13 @@ fn a_turn_that_runs_long_is_told_to_hand_off() {
 
 #[test]
 fn propose_panel_takes_a_document_sent_as_a_string() {
+    let first = panel("todos", json!(r#"{"pipeui": 1, "ui": {"kind": "text"}}"#));
+    let mut broken = panel("todos", json!(r#"{"pipeui": 1,"#));
+    broken["base"] = json!(version_of(&first));
     let mut h = Rig::new(vec![
         calls(vec![
-            call(
-                "s",
-                PROPOSE_PANEL,
-                panel("todos", json!(r#"{"pipeui": 1, "ui": {"kind": "text"}}"#)),
-            ),
-            call(
-                "broken",
-                PROPOSE_PANEL,
-                panel("todos", json!(r#"{"pipeui": 1,"#)),
-            ),
+            call("s", PROPOSE_PANEL, first),
+            call("broken", PROPOSE_PANEL, broken),
         ]),
         reply("Proposed."),
     ])

@@ -243,6 +243,10 @@ tempfile = "3"
 reflink-copy = "0.1.30"
 ignore = "0.4.33"
 diffy = "0.5.2"
+# Landing leaves out files that hold the task workspace's own path (tool
+# state generated in that copy), found by a streaming substring search.
+# Already in the tree through ignore and regex.
+memchr = "2"
 # Edition 2024 makes `std::env::set_var` unsafe, and unsafe is forbidden.
 temp-env = "0.3"
 # Installs `.cargo-husky/hooks/pre-commit` into `.git/hooks` when xtask's tests

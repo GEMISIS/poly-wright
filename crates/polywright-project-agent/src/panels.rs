@@ -45,6 +45,9 @@ pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope
 /// What the summary says after the files it kept out.
 pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
 
+/// What the summary says of a panel the builder's own check rejected.
+pub(crate) const REJECTED: &str = "the builder's check rejected it";
+
 /// The note when a designer task's workspace could not be checked.
 pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
 
@@ -58,6 +61,20 @@ pub(crate) struct Gathered {
     /// The panels written into the worktree, as their id and title, in the
     /// order the builders answered.
     pub(crate) added: Vec<(String, String)>,
+    /// Those of them that landed while their siblings were built: new
+    /// panels, which pop in.
+    pub(crate) landed: Vec<(String, String)>,
+    /// The panels a later builder built again, in the repair round.
+    pub(crate) repaired: BTreeSet<String>,
+    /// The version each existing panel it rebuilt was at when it started.
+    pub(crate) bases: std::collections::BTreeMap<String, String>,
+    /// Where the run's panels are kept.
+    pub(crate) storage: PanelStorage,
+    /// The panels built that the builder's own check rejected
+    /// ([`crate::verdict`]), and why: none of them lands.
+    pub(crate) rejected: Vec<(String, String)>,
+    /// Those of them that had landed already, and were taken out again.
+    pub(crate) taken_out: Vec<String>,
     /// The panels that could not be used: their id (or [`UNNAMED`]), and why.
     pub(crate) refused: Vec<(String, String)>,
     /// Why the builders' answers could not be read, when they could not.
@@ -82,10 +99,15 @@ pub(crate) struct Gathered {
 }
 
 impl Service {
-    /// For a panel designer task that ended: what its builder built, read
-    /// as it worked ([`crate::pipeline`]), with its workspace fenced. `None`
-    /// for any other task.
-    pub(crate) fn gather_panels(&self, record: &TaskRecord) -> Option<Gathered> {
+    /// For a panel designer task that ended with `result`: what its builder
+    /// built, read as it worked ([`crate::pipeline`]), less what its own
+    /// check rejected ([`crate::verdict`]), taken out again if it had
+    /// landed, with its workspace fenced. `None` for any other task.
+    pub(crate) fn gather_panels(
+        &self,
+        record: &TaskRecord,
+        result: Option<&TaskResult>,
+    ) -> Option<Gathered> {
         if record.specialist != PANEL_DESIGNER {
             return None;
         }
@@ -95,6 +117,19 @@ impl Service {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),
         };
+        let mut rejected = self.verdict(record, &gathered.added, &gathered.repaired, result);
+        rejected.extend(self.moved_on(&gathered, &rejected));
+        gathered.reject(rejected);
+        let landed: Vec<String> = gathered
+            .rejected
+            .iter()
+            .filter(|(id, _)| gathered.landed.iter().any(|(landed, _)| landed == id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        gathered.taken_out = self.take_out(record, gathered.storage, &landed);
+        if !gathered.taken_out.is_empty() {
+            self.load_workspace();
+        }
         self.fence(record, &mut gathered);
         self.designer_gathered(record, &gathered);
         Some(gathered)
@@ -124,6 +159,16 @@ pub(crate) fn checked<R: AssetReader>(
     content: &str,
     assets: impl FnOnce(&str) -> R,
 ) -> Result<PanelFile, (String, String)> {
+    checked_with_report(validate, content, assets).map(|(panel, _)| panel)
+}
+
+/// [`checked`], with the whole report on a panel that checks: its
+/// warnings and hints.
+pub(crate) fn checked_with_report<R: AssetReader>(
+    validate: &PanelValidator,
+    content: &str,
+    assets: impl FnOnce(&str) -> R,
+) -> Result<(PanelFile, pipeui_core::Report), (String, String)> {
     let named = |why: String| (answer_id(content), why);
     let built: Built = serde_json::from_str(content.trim())
         .map_err(|error| named(format!("not a panel: {error}")))?;
@@ -135,12 +180,13 @@ pub(crate) fn checked<R: AssetReader>(
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
     }
-    Ok(PanelFile {
+    let panel = PanelFile {
         id: built.id,
         title: built.title,
         description: built.description,
         doc: document,
-    })
+    };
+    Ok((panel, report))
 }
 
 /// A panel document as a call sent it: an object as it is, or a string
@@ -231,6 +277,17 @@ pub(crate) fn write(
 }
 
 impl Gathered {
+    /// Take the `rejected` panels, each with why, out of those added, and
+    /// keep only the added panels' folders: nothing a panel that is not
+    /// added wrote in its folder lands.
+    pub(crate) fn reject(&mut self, rejected: Vec<(String, String)>) {
+        let out: BTreeSet<&str> = rejected.iter().map(|(id, _)| id.as_str()).collect();
+        self.added.retain(|(id, _)| !out.contains(id.as_str()));
+        let added: BTreeSet<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+        self.owned.retain(|id| added.contains(id.as_str()));
+        self.rejected = rejected;
+    }
+
     /// Hold `record`'s landing to what the fence lets through, when the
     /// fence could not put back what the run may not keep: only
     /// [`Gathered::allowed`] lands, or, when even that could not be told,
@@ -266,7 +323,22 @@ impl Gathered {
         let mut missing: Vec<String> = self
             .refused
             .iter()
-            .map(|(id, why)| format!("- {id}: {why}"))
+            .map(|(id, why)| format!("- {id}: refused: {why}"))
+            .collect();
+        missing.extend(
+            self.rejected
+                .iter()
+                .map(|(id, why)| match self.taken_out.contains(id) {
+                    true => format!("- {id}: {REJECTED}, so it was taken out again: {why}"),
+                    false => format!("- {id}: {REJECTED}: {why}"),
+                }),
+        );
+        // Each panel is said once: what PolyWright found comes first.
+        let said: BTreeSet<&str> = self
+            .refused
+            .iter()
+            .chain(&self.rejected)
+            .map(|(id, _)| id.as_str())
             .collect();
         // What PolyWright accepted wins over what the designer says: a
         // panel it says failed but that was added is not missing, and its
@@ -283,6 +355,7 @@ impl Gathered {
             missing.extend(
                 failed
                     .into_iter()
+                    .filter(|failed| !said.contains(failed.id.as_str()))
                     .map(|failed| format!("- {}: {}", failed.id, failed.why)),
             );
         }

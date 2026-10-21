@@ -23,6 +23,7 @@ use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::{
     Out, Page, Unsent, agents, decisions, editor, history, notices, panel_frame, project_start,
+    versions,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
@@ -202,6 +203,8 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         }
     });
     panel_frame::move_dialog(ui, ctx.ui_state, ctx.outbox);
+    let panel_versions = &mut ctx.model.panel_versions;
+    versions::dialog(ui, panel_versions, ctx.ui_state, ctx.outbox, ctx.wall);
 }
 
 /// Fade the bottom of `area` into the page, so content scrolling under
@@ -299,7 +302,8 @@ fn updated_tag(ui: &mut Ui, panel: &str, now: f64) {
 }
 
 /// What a generated panel's "…" menu offers: rename it in the nav, move
-/// it, ask the Project Agent to change it, or remove it.
+/// it, see and restore its versions, ask the Project Agent to change it,
+/// or remove it.
 fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm: Id) {
     ui.set_max_width(nav::MENU_WIDTH + 40.0);
     let workspace = &ctx.model.workspace;
@@ -315,6 +319,10 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm:
     }
     if menu_item(ui, None, "Rename…", false).clicked() {
         ctx.ui_state.renaming = Some(nav::Renaming::of(panel, title));
+    }
+    if menu_item(ui, None, versions::VERSIONS, false).clicked() {
+        let dialog = versions::VersionsDialog::open(panel, title, ctx.outbox);
+        ctx.ui_state.versions = Some(dialog);
     }
     let workspace = &ctx.model.workspace;
     panel_frame::storage_item(ui, workspace, panel, title, ctx.ui_state, ctx.outbox);
