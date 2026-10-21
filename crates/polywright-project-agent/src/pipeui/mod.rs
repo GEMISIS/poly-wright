@@ -9,7 +9,9 @@
 //!   each run an activity; "Always allow" in [`approvals`];
 //! - state ([`state::PolyState`]), written once changes settle;
 //! - transforms, through the runner [`crate::ServiceParts::transforms`]
-//!   brings.
+//!   brings;
+//! - live app views ([`ports::NoSurfaces`]), not hosted yet: a command
+//!   with `surface` runs with no view and says so.
 //!
 //! The driver starts with the workspace ([`polywright_core::Command::LoadWorkspace`])
 //! or the first [`PipeCommand`], and stops when the service closes. Every
@@ -47,7 +49,7 @@ use crate::service::{Service, Target};
 use approvals::Approvals;
 use assets::PanelAssets;
 use panels::{Known, Step};
-use ports::{BlockingSpawner, Fence, PolyFs};
+use ports::{BlockingSpawner, Fence, NoSurfaces, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
 use watch::{Hub, Seen};
@@ -222,6 +224,7 @@ impl Service {
                 runtime: pipeui.runtime.clone(),
             }),
             assets: pipeui.assets.clone(),
+            surfaces: Arc::new(NoSurfaces),
         };
         *lock(&pipeui.hub) = Some(hub);
         *lock(&pipeui.driver) = Some(Driver::start(ports, driver_sink(weak)));

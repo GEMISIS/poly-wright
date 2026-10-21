@@ -47,6 +47,7 @@ pub(crate) fn piped(element: Value, ports: &[&str]) -> Harness<'static, Bench> {
             debounce_ms: None,
             min_interval_ms: None,
             pointer: String::new(),
+            fast: false,
         })
         .collect();
     bench(PanelView::new(&doc), StandaloneHost::default())

@@ -115,6 +115,7 @@ fn issues_show_on_their_element_and_downstream_with_ask_fix() {
         debounce_ms: None,
         min_interval_ms: None,
         pointer: String::new(),
+        fast: false,
     };
     doc.edges = vec![
         edge("src", "mid"),

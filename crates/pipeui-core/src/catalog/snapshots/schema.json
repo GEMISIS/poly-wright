@@ -89,8 +89,71 @@
         },
         {
           "$ref": "#/$defs/element-webview"
+        },
+        {
+          "$ref": "#/$defs/element-app_view"
         }
       ]
+    },
+    "element-app_view": {
+      "additionalProperties": false,
+      "description": "A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages.",
+      "properties": {
+        "fill": {
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
+          "type": "boolean"
+        },
+        "fit": {
+          "description": "How the frame fills its box (default contain).",
+          "enum": [
+            "contain",
+            "cover",
+            "stretch",
+            "pixel"
+          ]
+        },
+        "focus_on": {
+          "description": "What gives it keyboard focus (default click).",
+          "enum": [
+            "click",
+            "hover"
+          ]
+        },
+        "height": {
+          "description": "Height in points; a web surface or app_view needs this or fill.",
+          "maximum": 2000,
+          "minimum": 120,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "interactive": {
+          "description": "Send input to the app (default true); false is a view-only mirror.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "app_view"
+        },
+        "placeholder": {
+          "description": "What it says before the first frame.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "\"auto\" (default) renders at the view's size; \"WxH\" fixes it.",
+          "type": "string"
+        },
+        "src": {
+          "description": "A command with surface, by id: pipes its surface here and this input and size back.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
     },
     "element-audio": {
       "additionalProperties": false,
@@ -101,11 +164,11 @@
           "type": "boolean"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface needs this or height.",
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface needs this or fill.",
+          "description": "Height in points; a web surface or app_view needs this or fill.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -554,7 +617,7 @@
       "description": "Streaming text output, ANSI colors kept, following the end.",
       "properties": {
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface needs this or height.",
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
           "type": "boolean"
         },
         "follow": {
@@ -628,11 +691,11 @@
           "description": "Per-part notes: {\"arm\": {\"text\": \"...\"}}."
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface needs this or height.",
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface needs this or fill.",
+          "description": "Height in points; a web surface or app_view needs this or fill.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -1073,7 +1136,7 @@
           "type": "boolean"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface needs this or height.",
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
           "type": "boolean"
         },
         "fit": {
@@ -1084,7 +1147,7 @@
           ]
         },
         "height": {
-          "description": "Height in points; a web surface needs this or fill.",
+          "description": "Height in points; a web surface or app_view needs this or fill.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -1143,11 +1206,11 @@
           "type": "object"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface needs this or height.",
+          "description": "Take the rest of the panel's height; a web surface or app_view needs this or height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface needs this or fill.",
+          "description": "Height in points; a web surface or app_view needs this or fill.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -1172,7 +1235,7 @@
               "additionalProperties": {
                 "$ref": "#/$defs/port"
               },
-              "description": "What the page accepts (pipeui.on).",
+              "description": "What it accepts, by name: a media type, or {\"mime\", \"mode\"}.",
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_-]{0,63}$"
               },
@@ -1182,7 +1245,7 @@
               "additionalProperties": {
                 "$ref": "#/$defs/port"
               },
-              "description": "What the page emits (pipeui.emit).",
+              "description": "What it emits, by name, likewise.",
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_-]{0,63}$"
               },
@@ -1420,6 +1483,79 @@
             "propertyNames": {
               "pattern": "^[a-z][a-z0-9_-]{0,63}$"
             },
+            "type": "object"
+          },
+          "ports": {
+            "additionalProperties": false,
+            "description": "The app's own data ports, only with surface: what the panel sends it and what it emits.",
+            "properties": {
+              "in": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/port"
+                },
+                "description": "What it accepts, by name: a media type, or {\"mime\", \"mode\"}.",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "type": "object"
+              },
+              "out": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/port"
+                },
+                "description": "What it emits, by name, likewise.",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "type": "object"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "surface": {
+            "additionalProperties": false,
+            "description": "The app renders live into an app_view: adds the surface, title and cursor ports it emits and the input and size it accepts.",
+            "properties": {
+              "connect_timeout_s": {
+                "description": "How long the app has to connect after it starts (default 20).",
+                "maximum": 600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "hidden": {
+                "description": "While the panel is hidden: throttle (default) withholds frames, pause also tells the app, stop ends the run.",
+                "enum": [
+                  "throttle",
+                  "pause",
+                  "stop"
+                ]
+              },
+              "max_fps": {
+                "description": "The most frames a second shown; the display's rate when absent.",
+                "maximum": 240,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "profiles": {
+                "description": "Frame paths to try, in order: gpu (shared GPU surfaces), file (a shared file); both when absent.",
+                "items": {
+                  "enum": [
+                    "gpu",
+                    "file"
+                  ]
+                },
+                "type": "array"
+              },
+              "restart": {
+                "description": "manual (default), or on_crash: start again after a crash, with backoff, under the same approval.",
+                "enum": [
+                  "manual",
+                  "on_crash"
+                ]
+              }
+            },
+            "required": [],
             "type": "object"
           },
           "timeout_s": {

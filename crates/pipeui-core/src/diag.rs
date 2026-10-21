@@ -107,6 +107,15 @@ pub enum Code {
     /// Code in a webview's page its content security policy never runs:
     /// an inline event handler (`onclick=`) or a `javascript:` URL.
     WebBlocked,
+    /// A live view descriptor (`vnd.pipeui.surface+json`) that comes from
+    /// anything but a command's `surface` port or a transform passing one
+    /// on.
+    SurfaceOrigin,
+    /// More than one `app_view` sends input to the same command.
+    SurfaceInput,
+    /// A command's declared `ports` without `surface`, or one that reuses a
+    /// command port's name.
+    CommandPorts,
 }
 
 impl Code {
@@ -154,6 +163,9 @@ impl Code {
             Self::Secret => "secret",
             Self::Runtime => "runtime",
             Self::WebBlocked => "web-blocked",
+            Self::SurfaceOrigin => "surface-origin",
+            Self::SurfaceInput => "surface-input",
+            Self::CommandPorts => "command-ports",
         }
     }
 }
@@ -418,6 +430,9 @@ mod tests {
             Code::Secret,
             Code::Runtime,
             Code::WebBlocked,
+            Code::SurfaceOrigin,
+            Code::SurfaceInput,
+            Code::CommandPorts,
         ];
         for code in all {
             let json = serde_json::to_value(code).unwrap();

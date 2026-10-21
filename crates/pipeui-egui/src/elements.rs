@@ -165,6 +165,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("select", inputs::select, Click::Own),
     ("form", form::form, Click::Own),
     ("webview", media::surface, Click::Own),
+    ("app_view", media::app_view, Click::Own),
 ];
 
 /// The renderer for `kind`.

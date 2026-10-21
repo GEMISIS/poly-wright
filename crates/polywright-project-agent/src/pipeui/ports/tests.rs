@@ -257,6 +257,25 @@ fn a_listing_never_follows_a_linked_folder() {
 }
 
 #[test]
+fn live_views_refuse_to_open_until_they_are_hosted() {
+    let request = SurfaceRequest {
+        panel: "game-preview".to_owned(),
+        node: "game".to_owned(),
+        run: RunId(1),
+        options: pipeui_core::doc::SurfaceOptions::default(),
+        ports: pipeui_core::doc::DeclaredPorts::default(),
+    };
+    let sink: SurfaceSink = Arc::new(|_| {});
+    let error = NoSurfaces.open(&request, sink).unwrap_err();
+    assert_eq!(
+        error,
+        PortError::new(PortErrorKind::Unsupported, NO_LIVE_VIEWS)
+    );
+    NoSurfaces.send(RunId(1), "input", &Payload::text("x"));
+    NoSurfaces.close(RunId(1));
+}
+
+#[test]
 fn jobs_run_on_the_blocking_pool() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let spawner = BlockingSpawner {

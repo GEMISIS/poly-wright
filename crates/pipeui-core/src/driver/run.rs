@@ -16,8 +16,8 @@ use crate::doc::TransformEngine;
 use crate::engine::{Effect, Engine, EngineMode, Input, RunId, RunIds};
 use crate::host::{
     Approval, ApprovalAnswer, ApprovalRequest, CancelToken, ChangeSink, Named, PortError,
-    ResolvedCommand, RunHandle, StreamEvent, StreamSink, Subscription, Transform, TransformError,
-    TransformErrorKind,
+    ResolvedCommand, RunHandle, StreamEvent, StreamSink, Subscription, SurfaceEvent,
+    SurfaceRequest, SurfaceSink, Transform, TransformError, TransformErrorKind,
 };
 
 /// How many data entries one turn of the loop handles before it looks at
@@ -87,8 +87,8 @@ pub(super) struct Loop {
     cancelled: BTreeSet<RunId>,
     /// Runs that ended before their process was known to have started.
     exited: BTreeSet<RunId>,
-    /// Runs waiting for the user, with their panel.
-    approvals: BTreeMap<RunId, (String, ApprovalRequest)>,
+    /// Runs waiting for the user, with their panel and live view.
+    approvals: BTreeMap<RunId, (String, ApprovalRequest, Option<SurfaceRequest>)>,
     /// Live watches, by panel and node.
     watches: BTreeMap<(String, String), Box<dyn Subscription>>,
     /// Prepared transforms by panel and node; `None` while one runs.
@@ -293,7 +293,7 @@ impl Loop {
         if entry.get().0 != panel {
             return;
         }
-        let (panel, request) = entry.remove();
+        let (panel, request, surface) = entry.remove();
         let closed = DriverEvent::ApprovalClosed {
             panel: panel.clone(),
             run,
@@ -322,7 +322,7 @@ impl Loop {
                 approval: Approval::Allow,
             },
         );
-        self.spawn(&panel, run, request.command);
+        self.spawn(&panel, run, request.command, surface);
     }
 
     /// Something came back on the data inbox.
@@ -414,8 +414,17 @@ impl Loop {
         );
     }
 
-    /// Start `command`'s process for `run`.
-    fn spawn(&self, panel: &str, run: RunId, command: ResolvedCommand) {
+    /// Start `command`'s process for `run`, opening its live view first
+    /// when it has one: the view's variables join the environment here,
+    /// after approval, and a view that can't open is reported while the
+    /// process still starts.
+    fn spawn(
+        &self,
+        panel: &str,
+        run: RunId,
+        mut command: ResolvedCommand,
+        surface: Option<SurfaceRequest>,
+    ) {
         let tx = self.tx.clone();
         let owner = panel.to_owned();
         let sink: StreamSink = Arc::new(move |event| {
@@ -425,11 +434,24 @@ impl Loop {
             };
             let _ = tx.send(Data::Input(owner.clone(), input));
         });
+        let tx = self.tx.clone();
+        let owner = panel.to_owned();
+        let view: SurfaceSink = Arc::new(move |event| {
+            let input = Input::Surface { run, event };
+            let _ = tx.send(Data::Input(owner.clone(), input));
+        });
         let runner = self.ports.runner.clone();
+        let surfaces = self.ports.surfaces.clone();
         let panel = panel.to_owned();
         self.job(
             "pipeui command",
             Box::new(move || {
+                if let Some(request) = surface {
+                    match surfaces.open(&request, view.clone()) {
+                        Ok(env) => command.env.extend(env),
+                        Err(error) => view(SurfaceEvent::Error(error)),
+                    }
+                }
                 let result = runner.spawn(run, &command, sink);
                 Some(Data::Spawned(panel, run, result))
             }),
@@ -528,8 +550,16 @@ impl Loop {
                     }),
                 );
             }
-            Effect::RequestRun { run, command } => self.request(panel, run, command),
+            Effect::RequestRun {
+                run,
+                command,
+                surface,
+            } => self.request(panel, run, command, surface),
             Effect::CancelRun { run } => self.cancel(run),
+            Effect::SurfaceSend { run, port, payload } => {
+                self.ports.surfaces.send(run, &port, &payload);
+            }
+            Effect::CloseSurface { run } => self.ports.surfaces.close(run),
             Effect::PrepareTransform(spec) => {
                 let runner = self.ports.transforms.clone();
                 let assets = self.ports.assets.clone();
@@ -609,12 +639,18 @@ impl Loop {
 
     /// Ask the runner about `run`: start it, surface the request, or tell
     /// the engine it was denied.
-    fn request(&mut self, panel: &str, run: RunId, command: ResolvedCommand) {
+    fn request(
+        &mut self,
+        panel: &str,
+        run: RunId,
+        command: ResolvedCommand,
+        surface: Option<SurfaceRequest>,
+    ) {
         let request = ApprovalRequest { run, command };
         let approval = self.ports.runner.approve(&request);
         if approval == Approval::Ask {
-            self.approvals
-                .insert(run, (panel.to_owned(), request.clone()));
+            let pending = (panel.to_owned(), request.clone(), surface.clone());
+            self.approvals.insert(run, pending);
             (self.sink)(DriverEvent::Approval {
                 panel: panel.to_owned(),
                 request: request.clone(),
@@ -623,14 +659,14 @@ impl Loop {
         let allowed = approval == Approval::Allow;
         self.feed(panel, Input::Approval { run, approval });
         if allowed {
-            self.spawn(panel, run, request.command);
+            self.spawn(panel, run, request.command, surface);
         }
     }
 
     /// Stop `run`, whatever it is: a pending approval, a transform call, or
     /// a process (now, or as soon as it is known to have started).
     fn cancel(&mut self, run: RunId) {
-        if let Some((panel, _)) = self.approvals.remove(&run) {
+        if let Some((panel, _, _)) = self.approvals.remove(&run) {
             (self.sink)(DriverEvent::ApprovalClosed { panel, run });
         } else if let Some(token) = self.tokens.get(&run) {
             token.cancel();

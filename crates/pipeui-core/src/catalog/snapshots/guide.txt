@@ -202,8 +202,8 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
-  height (integer 120-2000): Height in points; a web surface needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
   fit (contain | cover): How it fills its box.
   loop (bool): Start again at the end.
   autoplay (bool): Start playing once loaded.
@@ -230,8 +230,8 @@ emits:
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
   meter (bool): Show a level meter and emit level.
-  height (integer 120-2000): Height in points; a web surface needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
   autoplay (bool): Start playing once loaded.
 example: {"kind": "audio", "id": "take", "src": "audio/take-3.flac", "meter": true, "height": 120}
 
@@ -246,8 +246,8 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
-  height (integer 120-2000): Height in points; a web surface needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
   toolbar (bool): Show the view toolbar (default true).
   details (json): Per-part notes: {"arm": {"text": "..."}}.
 example: {"kind": "model3d", "src": "models/robot.glb", "height": 420}
@@ -329,7 +329,7 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   height (integer 40-2000): Height in points.
-  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
   max_lines (integer 100-1000000): Lines kept before the oldest are dropped (default 10000).
   follow (bool): Keep the end in view (default true).
   wrap (bool): Wrap long lines.
@@ -451,9 +451,33 @@ props (* required):
   serve (json): Serve a project folder instead: {"dir": "site", "page": "index.html", "live": true}.
   note (string): Why no catalog element fits (needed with src).
   capabilities (json): {"network": ["https://..."], "files": ["data/*.json"]}.
-  height (integer 120-2000): Height in points; a web surface needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
 example: {"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}
+
+## app_view
+A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages.
+A live surface: give it height or fill; never inside a scroll.
+accepts:
+  src (value: application/vnd.pipeui.surface+json): The live view: a surface command's surface.
+  focus (event: */*): Take keyboard focus.
+  capture (event: */*): Take a snapshot of the frame.
+emits:
+  input (stream: application/vnd.pipeui.surface-input+json): The user's pointer, wheel, key and text input, in frame pixels.
+  size (value: application/vnd.pipeui.surface-size+json): The frame size it offers: how a resize reaches the app.
+  focus (value: application/json): Whether it has keyboard focus (true/false).
+  snapshot (value: image/png): The frame, for capture.
+  state (value: application/vnd.pipeui.surface-state+json): How the view is doing: status, fps, dropped frames, profile, size.
+props (* required):
+  src (string): A command with surface, by id: pipes its surface here and this input and size back.
+  fit (contain | cover | stretch | pixel): How the frame fills its box (default contain).
+  resolution (string): "auto" (default) renders at the view's size; "WxH" fixes it.
+  focus_on (click | hover): What gives it keyboard focus (default click).
+  placeholder (string): What it says before the first frame.
+  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  interactive (bool): Send input to the app (default true); false is a view-only mirror.
+example: {"kind": "app_view", "id": "view", "src": "game", "fill": true}
 
 # Sources
 
@@ -558,6 +582,7 @@ Ports are declared in "in" and "out". JS: export function run(inputs) where each
 - category decides approval: testing, build, code and lint follow the project's autonomy (the user may "always allow" them); external, spending and destructive always ask.
 - Anything can run a command: a click, a trigger (a file change, a timer, another command's exit). Triggers from anything but an element wait min_interval_ms (default 1000) between runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a run signal does while it runs: ignore (default), restart, or queue one more.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe state to a button's busy or a progress element.
+- With "surface" (see Live app views) it also emits surface, title and cursor, accepts input and size, and takes its app's own "ports": {"in": {...}, "out": {...}}, declared like a webview's. ports without surface is an error.
 
 Command fields:
 - title (non-empty string): What the approval strip calls it; its id when absent.
@@ -576,6 +601,15 @@ Command fields:
   - from* (node.port): The port whose signals run the command.
   - min_interval_ms (integer 0-3600000): The least time between runs it starts (default 1000): the feedback-loop guard.
   - debounce_ms (integer 0-3600000): Wait this long after the last signal before running.
+- surface (object): The app renders live into an app_view: adds the surface, title and cursor ports it emits and the input and size it accepts.
+  - profiles (list of gpu | file): Frame paths to try, in order: gpu (shared GPU surfaces), file (a shared file); both when absent.
+  - max_fps (integer 1-240): The most frames a second shown; the display's rate when absent.
+  - hidden (throttle | pause | stop): While the panel is hidden: throttle (default) withholds frames, pause also tells the app, stop ends the run.
+  - restart (manual | on_crash): manual (default), or on_crash: start again after a crash, with backoff, under the same approval.
+  - connect_timeout_s (integer 1-600): How long the app has to connect after it starts (default 20).
+- ports (object): The app's own data ports, only with surface: what the panel sends it and what it emits.
+  - in (id -> port): What it accepts, by name: a media type, or {"mime", "mode"}.
+  - out (id -> port): What it emits, by name, likewise.
 
 # Sinks
 
@@ -649,6 +683,10 @@ A project file, scrolled to a line and column when given.
 - application/vnd.pipeui.open+json: {"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"}
 - application/vnd.pipeui.graph+json: {"properties":{"direction":{"enum":["LR","TD","RL","BT"]},"edges":{"items":{"properties":{"data":{},"deletable":{"type":"boolean"},"from":{"minLength":1,"type":"string"},"id":{"type":"string"},"label":{"type":"string"},"style":{"properties":{"arrows":{"enum":["none","end","start","both"]},"line":{"enum":["solid","dashed","dotted","thick"]}},"type":"object"},"to":{"minLength":1,"type":"string"}},"required":["from","to"],"type":"object"},"type":"array"},"groups":{"items":{"properties":{"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"parent":{"type":"string"}},"required":["id"],"type":"object"},"type":"array"},"nodes":{"items":{"properties":{"actions":{"items":{"properties":{"id":{"type":"string"},"label":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"},"data":{},"deletable":{"type":"boolean"},"group":{"type":"string"},"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"locked":{"type":"boolean"},"open":{"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"},"position":{"properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"type":"object"},"shape":{"enum":["rect","round","stadium","circle","diamond","hexagon","cylinder","subroutine"]},"style":{"properties":{"fill":{"type":"string"},"stroke":{"type":"string"}},"type":"object"},"text":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"}},"required":["nodes"],"type":"object"}
 - application/vnd.pipeui.tree+json: {"$defs":{"item":{"properties":{"badge":{"type":"string"},"children":{"items":{"$ref":"#/$defs/item"},"type":"array"},"detail":{"type":"string"},"expanded":{"type":"boolean"},"icon":{"enum":["folder","file","file-code","file-text","file-data","file-config","file-image","file-media"]},"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"open":{"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"}},"required":["id","label"],"type":"object"}},"properties":{"items":{"items":{"$ref":"#/$defs/item"},"type":"array"}},"required":["items"],"type":"object"}
+- application/vnd.pipeui.surface+json: {"properties":{"error":{"properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"type":"object"},"format":{"enum":["bgra8","rgba8"]},"generation":{"minimum":0,"type":"integer"},"height":{"minimum":0,"type":"integer"},"panel":{"type":"string"},"producer":{"type":"string"},"profile":{"enum":["file","iosurface","dxgi","dmabuf"]},"scale":{"minimum":0,"type":"number"},"status":{"enum":["waiting","live","stalled","ended"]},"surface":{"type":"string"},"width":{"minimum":0,"type":"integer"}},"required":["surface","panel","producer","profile","width","height","scale","format","generation","status"],"type":"object"}
+- application/vnd.pipeui.surface-input+json: {"oneOf":[{"properties":{"button":{"enum":["left","right","middle","back","forward"]},"buttons":{"items":{"enum":["left","right","middle","back","forward"]},"type":"array"},"kind":{"enum":["move","down","up","enter","leave","cancel"]},"mods":{"items":{"enum":["shift","ctrl","alt","meta"]},"type":"array"},"t":{"const":"pointer"},"x":{"type":"number"},"y":{"type":"number"}},"required":["t","kind","x","y"],"type":"object"},{"properties":{"dx":{"type":"number"},"dy":{"type":"number"},"mods":{"items":{"enum":["shift","ctrl","alt","meta"]},"type":"array"},"t":{"const":"wheel"},"unit":{"enum":["lines","pixels"]},"x":{"type":"number"},"y":{"type":"number"}},"required":["t","dx","dy","unit","x","y"],"type":"object"},{"properties":{"code":{"type":"string"},"kind":{"enum":["down","up"]},"mods":{"items":{"enum":["shift","ctrl","alt","meta"]},"type":"array"},"repeat":{"type":"boolean"},"t":{"const":"key"}},"required":["t","kind","code"],"type":"object"},{"properties":{"t":{"const":"text"},"text":{"type":"string"}},"required":["t","text"],"type":"object"},{"properties":{"focused":{"type":"boolean"},"t":{"const":"focus"}},"required":["t","focused"],"type":"object"},{"properties":{"t":{"const":"visible"},"visible":{"type":"boolean"}},"required":["t","visible"],"type":"object"}],"required":["t"],"type":"object"}
+- application/vnd.pipeui.surface-size+json: {"properties":{"height":{"minimum":1,"type":"integer"},"scale":{"minimum":0,"type":"number"},"width":{"minimum":1,"type":"integer"}},"required":["width","height","scale"],"type":"object"}
+- application/vnd.pipeui.surface-state+json: {"properties":{"dropped":{"minimum":0,"type":"integer"},"fps":{"minimum":0,"type":"number"},"height":{"minimum":0,"type":"integer"},"profile":{"enum":["file","iosurface","dxgi","dmabuf"]},"status":{"enum":["waiting","live","stalled","ended"]},"width":{"minimum":0,"type":"integer"}},"required":["status"],"type":"object"}
 
 # Webviews
 
@@ -660,3 +698,10 @@ A project file, scrolled to a line and column when given.
 - To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock recipe, with ports for its interactive parts; never reduce it to a text summary.
 - Use bundled libraries by name; there's no network unless declared in "capabilities" and the user allows it.
 - Give it a "height" or "fill"; a web surface never sits inside a scroll.
+
+# Live app views
+
+- Use an app_view only for an app the project builds that renders itself (a game engine, a GPU or immediate-mode canvas, a native UI toolkit), when the user wants to see or drive it live: a game preview, a level or scene editor, a simulation viewport, a live render. For pictures use image, for models model3d, for clips video, for data table, chart, graph or tree, and for a web app a webview with serve.
+- Declare "surface": {} on the command that runs the app (category build, on_busy restart, a panel.open trigger to start it with the panel), and show it with {"kind": "app_view", "id": "view", "src": "<command>", "fill": true}: src pipes the command's surface to the view and the view's input and size back. Declare the app's data ports in the command's "ports" and pipe tree, form or select values in and its emits out like any port. Pipe the command's output to a log.
+- The app needs a small client, written in its own language from the PolyWright app view protocol spec you are given, that does nothing unless PolyWright launches it. It is a change to the user's project: ask the user before adding it, and never offer a live view to a project with no such app.
+- Start from the game-preview or level-editor recipe.

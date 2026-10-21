@@ -69,6 +69,31 @@ runs, so a command that rewrites the files that trigger it can't loop. on_busy s
 run signal does while it runs: ignore (default), restart, or queue one more.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe \
 state to a button's busy or a progress element.
+- With \"surface\" (see Live app views) it also emits surface, title and cursor, accepts \
+input and size, and takes its app's own \"ports\": {\"in\": {...}, \"out\": {...}}, declared \
+like a webview's. ports without surface is an error.
+";
+
+/// When and how to show a running app live.
+const LIVE_VIEWS: &str = "\
+# Live app views
+
+- Use an app_view only for an app the project builds that renders itself (a game engine, a \
+GPU or immediate-mode canvas, a native UI toolkit), when the user wants to see or drive it \
+live: a game preview, a level or scene editor, a simulation viewport, a live render. For \
+pictures use image, for models model3d, for clips video, for data table, chart, graph or \
+tree, and for a web app a webview with serve.
+- Declare \"surface\": {} on the command that runs the app (category build, on_busy restart, \
+a panel.open trigger to start it with the panel), and show it with {\"kind\": \"app_view\", \
+\"id\": \"view\", \"src\": \"<command>\", \"fill\": true}: src pipes the command's surface to \
+the view and the view's input and size back. Declare the app's data ports in the command's \
+\"ports\" and pipe tree, form or select values in and its emits out like any port. Pipe the \
+command's output to a log.
+- The app needs a small client, written in its own language from the PolyWright app view \
+protocol spec you are given, that does nothing unless PolyWright launches it. It is a change \
+to the user's project: ask the user before adding it, and never offer a live view to a \
+project with no such app.
+- Start from the game-preview or level-editor recipe.
 ";
 
 /// The open targets section, before the generated targets.
@@ -176,6 +201,8 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     }
     out.push('\n');
     out.push_str(WEBVIEWS);
+    out.push('\n');
+    out.push_str(LIVE_VIEWS);
     out
 }
 
@@ -184,6 +211,8 @@ fn element(out: &mut String, spec: &ElementSpec) {
     let _ = writeln!(out, "\n## {}\n{}", spec.kind, spec.summary);
     if let Surface::Web(_) = spec.surface {
         out.push_str("A web surface: give it height or fill; never inside a scroll.\n");
+    } else if spec.kind == "app_view" {
+        out.push_str("A live surface: give it height or fill; never inside a scroll.\n");
     }
     for (side, ports) in [("accepts", spec.accepts), ("emits", spec.emits)] {
         if ports.is_empty() {

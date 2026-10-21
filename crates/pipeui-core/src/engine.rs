@@ -22,6 +22,21 @@
 //! every case it feeds [`Input::Approval`] back (`Ask` = waiting, `Allow` =
 //! started, `Deny` = refused) so the command's `state` port is right.
 //!
+//! # Live app views
+//!
+//! A command with `surface` asks for its session with its
+//! [`Effect::RequestRun`]; the host opens it as the run spawns and reports
+//! back with [`Input::Surface`]. Its first descriptor makes the run live:
+//! the latest value on `size` and on each value-mode declared `ports.in` is
+//! sent then ([`Effect::SurfaceSend`]), and every later value, input event
+//! and `ports.in` signal as it arrives. The app's emits are checked against
+//! its `ports.out` (type and schema, an issue on the command otherwise);
+//! its log lines join the command's `stderr` and `output` streams, so a
+//! `log` element shows them beside its process output; a session error is
+//! an issue on the command. When the run ends the last descriptor is sent
+//! again as `ended` and [`Effect::CloseSurface`] follows, as it does for a
+//! running command when the panel closes.
+//!
 //! # Preview
 //!
 //! An engine made with [`Engine::preview`] (an unaccepted panel) reads
@@ -65,7 +80,7 @@ use crate::diag::Diagnostic;
 use crate::doc::PortRef;
 use crate::host::{
     Approval, Base, FileChange, Named, OutStream, PortError, ResolvedCommand, StateKey,
-    TransformCall, TransformError, TransformSpec, WriteError,
+    SurfaceEvent, SurfaceRequest, TransformCall, TransformError, TransformSpec, WriteError,
 };
 use crate::open::OpenRequest;
 use crate::path::ProjectPath;
@@ -191,6 +206,14 @@ pub enum Input {
         /// The outputs, or why not.
         result: Result<Vec<Named>, TransformError>,
     },
+    /// A run's live view session reported something (from the
+    /// [`crate::host::SurfaceSink`] its [`Effect::RequestRun`] opened).
+    Surface {
+        /// The run.
+        run: RunId,
+        /// What happened.
+        event: SurfaceEvent,
+    },
     /// The user cancelled a command or transform node's current run.
     Cancel {
         /// The node.
@@ -270,9 +293,30 @@ pub enum Effect {
         run: RunId,
         /// What to run.
         command: ResolvedCommand,
+        /// For a command with `surface`: the live view to open
+        /// ([`crate::host::SurfaceHost::open`]) when it spawns, whose
+        /// variables join the environment after approval.
+        surface: Option<SurfaceRequest>,
     },
     /// Cancel a run.
     CancelRun {
+        /// The run.
+        run: RunId,
+    },
+    /// Deliver a value that reached a surface command's `input`, `size` or
+    /// a declared `ports.in` to its running app
+    /// ([`crate::host::SurfaceHost::send`]).
+    SurfaceSend {
+        /// The run.
+        run: RunId,
+        /// The command's port.
+        port: String,
+        /// What arrived.
+        payload: Payload,
+    },
+    /// End a run's live view session: the run ended, or its panel closed
+    /// ([`crate::host::SurfaceHost::close`]).
+    CloseSurface {
         /// The run.
         run: RunId,
     },
@@ -611,6 +655,7 @@ impl Engine {
             Input::CommandExit { run, exit } => self.command_exit(run, exit),
             Input::TransformReady { node, error } => self.transform_ready(&node, error),
             Input::TransformDone { run, result } => self.transform_done(run, result),
+            Input::Surface { run, event } => self.surface_event(run, event),
             Input::Cancel { node } => self.cancel(&node),
         }
         self.settle();
@@ -651,6 +696,7 @@ mod flow;
 mod lifecycle;
 mod sinks;
 mod sources;
+mod surface;
 mod transforms;
 
 #[cfg(test)]

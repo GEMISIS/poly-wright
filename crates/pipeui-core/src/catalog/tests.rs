@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 29] = [
+const PLAN_KINDS: [&str; 30] = [
     "column",
     "row",
     "grid",
@@ -39,6 +39,7 @@ const PLAN_KINDS: [&str; 29] = [
     "select",
     "form",
     "webview",
+    "app_view",
 ];
 
 #[test]
@@ -168,6 +169,22 @@ fn web_surfaces_and_containers() {
 }
 
 #[test]
+fn app_view_is_a_native_input_sized_like_a_web_surface() {
+    let catalog = Catalog::baseline();
+    let view = catalog.get("app_view").unwrap();
+    assert_eq!(view.surface, Surface::Native);
+    assert!(INPUT_KINDS.contains(&view.kind) && view.emit("click").is_none());
+    assert!(view.prop("height").is_some() && view.prop("fill").is_some());
+    assert_eq!(
+        view.accept("src").unwrap().mimes,
+        [crate::wellknown::SURFACE]
+    );
+    let names = |ports: &[PortSpec]| ports.iter().map(|p| p.name).collect::<Vec<_>>();
+    assert_eq!(names(nodes::SURFACE_ACCEPTS), ["input", "size"]);
+    assert_eq!(names(nodes::SURFACE_EMITS), ["surface", "title", "cursor"]);
+}
+
+#[test]
 fn hosts_extend_and_override() {
     const DIAGRAM: ElementSpec = ElementSpec {
         kind: "diagram",
@@ -238,7 +255,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        29
+        30
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -267,6 +284,10 @@ fn generated_outputs_name_every_kind() {
         "Use a webview only when no catalog element fits, and always include a \"note\" saying why.",
         "Style with the --pw-* variables.",
         "a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
+        "ask the user before adding it",
+        "app view protocol spec",
+        "Start from the game-preview or level-editor recipe.",
+        "A live surface: give it height or fill; never inside a scroll.",
     ] {
         assert!(guide.contains(line), "{line}");
     }

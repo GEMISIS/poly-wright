@@ -159,8 +159,7 @@ pub(super) fn nodes(ctx: &mut Ctx<'_>) {
     }
     let commands = ctx.doc.commands.clone();
     for (id, command) in commands {
-        let accepts = fixed_ports(fixed::COMMAND_ACCEPTS);
-        let emits = fixed_ports(fixed::COMMAND_EMITS);
+        let (accepts, emits) = super::surface::command_ports(ctx, &id, &command);
         add(
             ctx,
             &id,
@@ -298,7 +297,7 @@ fn spec_port(spec: &PortSpec) -> ResolvedPort {
 }
 
 /// A list of catalog ports, resolved.
-fn fixed_ports(specs: &[PortSpec]) -> Vec<ResolvedPort> {
+pub(super) fn fixed_ports(specs: &[PortSpec]) -> Vec<ResolvedPort> {
     specs.iter().map(spec_port).collect()
 }
 
@@ -506,6 +505,7 @@ pub(super) fn edges(ctx: &mut Ctx<'_>) {
                 debounce_ms: if hop == 0 { pipe.debounce_ms } else { None },
                 min_interval_ms,
                 pointer: here.clone(),
+                fast: false,
             });
         }
     }
@@ -533,6 +533,7 @@ pub(super) fn edges(ctx: &mut Ctx<'_>) {
                 debounce_ms: trigger.debounce_ms,
                 min_interval_ms: Some(trigger.min_interval()),
                 pointer: here,
+                fast: false,
             });
         }
     }

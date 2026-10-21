@@ -200,8 +200,13 @@ impl Engine {
     /// Stop one node: cancel its run, drop its watch and transform, and
     /// forget its values.
     fn drop_node(&mut self, id: &str) {
-        if let Some(run) = self.commands.remove(id).and_then(|command| command.run) {
+        if let Some(command) = self.commands.remove(id)
+            && let Some(run) = command.run
+        {
             self.out.push(Effect::CancelRun { run });
+            if command.def.surface.is_some() {
+                self.out.push(Effect::CloseSurface { run });
+            }
         }
         if let Some(transform) = self.transforms.remove(id) {
             if let Some(run) = transform.in_flight {

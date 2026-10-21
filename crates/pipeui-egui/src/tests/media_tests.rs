@@ -166,6 +166,23 @@ fn a_surface_inbox_is_capped_while_off_screen() {
 }
 
 #[test]
+fn an_app_view_shows_its_placeholder_and_the_views_status() {
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "app_view", "id": "view", "placeholder": "Press Run", "height": 200},
+        {"kind": "app_view", "id": "bare", "fill": true}
+    ]}));
+    harness.get_by_label("Press Run");
+    harness.get_by_label(crate::media::NO_APP);
+    let live = typed(
+        pipeui_core::wellknown::SURFACE,
+        r#"{"surface": "s1", "status": "live"}"#,
+    );
+    apply(&mut harness, vec![value("view", "src", live)]);
+    harness.get_by_label("Press Run (live)");
+    assert!(take(&mut harness).is_empty());
+}
+
+#[test]
 fn unknown_kinds_go_to_the_host() {
     let mut harness = harness(json!({"kind": "column", "children": [
         {"kind": "diagram", "id": "d"}

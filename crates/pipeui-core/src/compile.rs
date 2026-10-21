@@ -34,6 +34,14 @@
 //!   so it gets only what the pipe sets.
 //! - An edge into a `debounce` builtin carries its `config.ms` (default
 //!   300) as `debounce_ms` unless the pipe sets one.
+//! - A command with `surface` has the live-view ports
+//!   ([`crate::catalog::nodes::SURFACE_ACCEPTS`] and `SURFACE_EMITS`) and
+//!   its declared `ports` after its fixed ones. An `app_view` whose `src`
+//!   prop names such a command gains the edges `<command>.surface ->
+//!   <view>.src` and, unless `interactive` is false, `<view>.input ->
+//!   <command>.input` and `<view>.size -> <command>.size`, each unless a
+//!   pipe already makes it. A direct `app_view.input -> command.input` edge
+//!   is marked [`Edge::fast`].
 //! - A collected stream whose type the consumer doesn't take is labelled
 //!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
 //!   collected into an `application/json` input is parsed as JSON).
@@ -50,6 +58,7 @@ mod commands;
 mod graph;
 mod prepare;
 mod structure;
+mod surface;
 mod types;
 mod ui;
 mod usage;
@@ -170,6 +179,10 @@ pub struct Edge {
     pub min_interval_ms: Option<u64>,
     /// A JSON Pointer to the pipe or trigger it came from.
     pub pointer: String,
+    /// An `app_view`'s `input` straight into its command's `input`: a host
+    /// may deliver it to the app itself, beside the engine, and then
+    /// doesn't also send it as an element event.
+    pub fast: bool,
 }
 
 /// Compile `doc`, reading the panel's assets (transform sources, web pages,
@@ -197,8 +210,10 @@ pub fn compile(
     graph::nodes(&mut ctx);
     types::schema_names(&mut ctx);
     graph::edges(&mut ctx);
+    surface::expand(&mut ctx);
     commands::check(&mut ctx);
     types::edges(&mut ctx);
+    surface::check(&mut ctx);
     let order = graph::order(&mut ctx);
     assets::check(&mut ctx, assets);
     usage::check(&mut ctx);
