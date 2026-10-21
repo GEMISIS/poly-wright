@@ -193,3 +193,77 @@ fn empty_tabs_and_dividers_draw() {
         [ev("d", "click", pointer("click", None))]
     );
 }
+
+#[test]
+fn a_toolbar_row_on_a_scrolling_page_is_one_line_tall() {
+    for alignment in ["start", "center", "end", "stretch"] {
+        let compiled = compiled(json!({"kind": "column", "children": [
+            {"kind": "row", "id": "bar", "align": alignment, "children": [
+                {"kind": "button", "id": "go", "label": "Generate"},
+                {"kind": "badge", "id": "state", "text": "Ready", "level": "ok"},
+                {"kind": "progress", "id": "busy", "label": "Work"}
+            ]},
+            {"kind": "text", "text": "Below the bar"}
+        ]}));
+        let mut harness = super::bounds_tests::paged(&compiled, 900.0);
+        // A stretched row settles on its tallest child's height.
+        harness.run_ok();
+        let badge = harness.get_by_label("Ready").rect();
+        assert!(badge.height() < 40.0, "{alignment}: badge {badge:?}");
+        let bar = harness.get_by_label("Work 0%").rect();
+        assert!(
+            bar.width() <= crate::text::BAR_IN_ROW,
+            "{alignment}: {bar:?}"
+        );
+        let button = harness.get_by_label("Generate").rect();
+        let below = harness.get_by_label("Below the bar").rect();
+        assert!(below.top() < button.top() + 80.0, "{alignment}: {below:?}");
+    }
+}
+
+#[test]
+fn a_stretched_row_stretches_to_its_tallest_child_and_follows_its_width() {
+    let compiled = compiled(json!({"kind": "row", "align": "stretch", "children": [
+        {"kind": "button", "label": "Short"},
+        {"kind": "code", "text": "one\ntwo\nthree\nfour"}
+    ]}));
+    let mut harness = super::bounds_tests::paged(&compiled, 600.0);
+    let short = harness.get_by_label("Short").rect();
+    assert!(short.height() > 60.0, "{short:?}");
+    harness.set_size(egui::vec2(500.0, 2400.0));
+    harness.run_ok();
+    let short = harness.get_by_label("Short").rect();
+    assert!(short.height() > 60.0, "{short:?}");
+}
+
+#[test]
+fn a_progress_in_a_column_takes_the_columns_width() {
+    let compiled = compiled(json!({"kind": "progress", "label": "Wide"}));
+    let harness = super::bounds_tests::paged(&compiled, 900.0);
+    let bar = harness.get_by_label("Wide 0%").rect();
+    assert!(bar.width() > crate::text::BAR_IN_ROW, "{bar:?}");
+}
+
+#[test]
+fn a_side_by_side_split_on_a_scrolling_page_has_a_finite_height() {
+    let compiled = compiled(json!({"kind": "column", "children": [
+        {"kind": "text", "text": "Above"},
+        {"kind": "split", "children": [
+            {"kind": "video", "id": "left", "fill": true},
+            {"kind": "split", "direction": "vertical", "children": [
+                {"kind": "video", "id": "top", "fill": true},
+                {"kind": "text", "text": "Detail"}
+            ]}
+        ]},
+        {"kind": "text", "text": "After"}
+    ]}));
+    let harness = super::bounds_tests::paged(&compiled, 900.0);
+    let surfaces = &harness.state().host.surfaces;
+    let (left, top) = (surfaces["left"], surfaces["top"]);
+    let above = harness.get_by_label("Above").rect();
+    assert!(left.top() > above.bottom(), "{left:?}");
+    assert!(left.bottom() <= 2400.0, "{left:?}");
+    assert!(top.bottom() <= left.bottom() + 0.5, "{top:?} {left:?}");
+    let after = harness.get_by_label("After").rect();
+    assert!(after.top() >= left.bottom(), "{after:?}");
+}
