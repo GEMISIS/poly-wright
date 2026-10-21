@@ -53,6 +53,7 @@ mod editor;
 mod evidence;
 mod fence;
 mod generate;
+mod json_error;
 mod kept;
 mod land;
 mod live_view;

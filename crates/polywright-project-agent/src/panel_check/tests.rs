@@ -17,18 +17,17 @@ fn site(root: &Path, storage: PanelStorage) -> CheckSite {
     }
 }
 
-/// A panel whose transform reads `src`, described as `description`.
-fn panel(src: &str, description: &str) -> Value {
-    json!({
-        "id": "board",
-        "title": "Board",
-        "description": description,
-        "pipeui": {
-            "pipeui": 1,
-            "ui": {"kind": "text", "id": "t"},
-            "transforms": {"count": {"kind": "js", "src": src}}
-        }
-    })
+/// The check's arguments for the panel `board`, described as
+/// `description`, whose file at `site` its transform reads `src` from.
+fn panel(site: &CheckSite, src: &str, description: &str) -> Value {
+    let document = json!({
+        "pipeui": 1,
+        "ui": {"kind": "text", "id": "t"},
+        "transforms": {"count": {"kind": "js", "src": src}}
+    });
+    let file = crate::pipeline::panel_file(site.storage, "board");
+    put(&site.work, &file, &document.to_string());
+    json!({"id": "board", "title": "Board", "description": description})
 }
 
 #[test]
@@ -51,20 +50,24 @@ fn a_panel_is_checked_against_its_assets_as_they_will_land() {
         ".polywright/panels/board/transforms/old.js",
         "x",
     );
-    let (text, error) = check(&validate, &site, &panel("transforms/count.js", ""));
+    let (text, error) = check(&validate, &site, &panel(&site, "transforms/count.js", ""));
     assert_eq!(
         (text.as_str(), error),
         (format!("board: {CLEAN}").as_str(), false)
     );
     // From the project when the workspace has none of it.
-    let (_, error) = check(&validate, &site, &panel("transforms/old.js", ""));
+    let (_, error) = check(&validate, &site, &panel(&site, "transforms/old.js", ""));
     assert!(!error);
     // A file that would not land is not read from the workspace.
-    let (text, error) = check(&validate, &site, &panel("transforms/tool.exe", ""));
+    let (text, error) = check(&validate, &site, &panel(&site, "transforms/tool.exe", ""));
     assert!(error, "{text}");
     assert!(text.starts_with(&format!("board: {NOT_CLEAN}\n")), "{text}");
     assert!(text.contains("/transforms/count/src"), "{text}");
-    let (text, error) = check(&validate, &site, &panel("transforms/count.js", "warn"));
+    let (text, error) = check(
+        &validate,
+        &site,
+        &panel(&site, "transforms/count.js", "warn"),
+    );
     assert!(!error);
     let worth = format!("board: {CLEAN} Worth fixing first:\n");
     assert!(
@@ -72,7 +75,111 @@ fn a_panel_is_checked_against_its_assets_as_they_will_land() {
         "{text}"
     );
     let (text, error) = check(&validate, &site, &json!("not a panel"));
-    assert!(error && text.contains("not a panel"), "{text}");
+    assert!(error && text.starts_with(ASK_BY_ID), "{text}");
+}
+
+#[test]
+fn a_check_is_asked_by_id_or_path_and_says_where_the_json_slips() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let validate = validator();
+    let document = json!({"pipeui": 1, "title": "Its own", "ui": {"kind": "text", "id": "t"}});
+    put(
+        &site.work,
+        ".polywright/panels/board.json",
+        &format!("{document}}}"),
+    );
+    let (text, error) = check(&validate, &site, &json!({"id": "board"}));
+    assert!(error, "{text}");
+    assert!(text.contains("isn't JSON: line 1, column"), "{text}");
+    assert!(text.contains("an extra closing `}` at the end"), "{text}");
+    // Fixed, it checks, with its file's own title when none is given.
+    put(
+        &site.work,
+        ".polywright/panels/board.json",
+        &document.to_string(),
+    );
+    assert_eq!(
+        check(&validate, &site, &json!({"id": "board"})),
+        (format!("board: {CLEAN}"), false)
+    );
+    // Another file, by its path: its id is its name.
+    put(&site.work, "drafts/chart.json", &document.to_string());
+    let (text, error) = check(&validate, &site, &json!({"path": "drafts/chart.json"}));
+    assert_eq!((text, error), (format!("chart: {CLEAN}"), false));
+    for path in ["../out.json", "/etc/x.json", ""] {
+        let (text, error) = check(&validate, &site, &json!({"path": path}));
+        assert!(
+            error && text.contains("not a path inside the workspace"),
+            "{text}"
+        );
+    }
+    let (text, error) = check(&validate, &site, &json!({}));
+    assert_eq!((text.as_str(), error), (ASK_BY_ID, true));
+}
+
+#[test]
+fn a_panel_far_smaller_than_its_brief_is_warned_about_as_a_placeholder() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let stub = json!({"pipeui": 1, "ui": {"kind": "text", "text": "hi"}});
+    put(
+        &site.work,
+        ".polywright/panels/editor.json",
+        &stub.to_string(),
+    );
+    let brief = PanelBrief {
+        id: "editor".to_string(),
+        title: "Editor".to_string(),
+        brief: "A level editor: a table of tiles, Buttons to save and load, a graph of the \
+                rooms and some text."
+            .to_string(),
+        facts: String::new(),
+        recipe: String::new(),
+    };
+    let bad = PanelBrief {
+        id: "Bad Id".to_string(),
+        ..brief.clone()
+    };
+    write_briefs(&site.work, &[brief.clone(), bad]);
+    assert!(!site.work.join(BRIEFS_DIR).join("Bad Id.md").exists());
+    let (text, error) = check(&validator(), &site, &json!({"id": "editor"}));
+    assert!(!error, "a warning, never an error");
+    assert!(
+        text.starts_with(
+            "editor: This looks like a placeholder; the brief asked for `table`, `button` and \
+             `graph`, but the panel has 1 element (`text`)."
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with(CLEAN), "{text}");
+    // A panel that shows what was asked is not.
+    let full = json!({"ui": {"kind": "tabs", "children": [
+        {"kind": "table"}, {"kind": "button"}, {"kind": "graph"}, [{"kind": "nothing"}]
+    ]}});
+    assert_eq!(placeholder(&full, "a table, a button and a graph"), None);
+    // Nor is a brief that names fewer than two elements.
+    assert_eq!(placeholder(&stub, "Some text and a table."), None);
+    let two = placeholder(&json!({"ui": 3}), "a chart, a form, and charts").unwrap();
+    assert!(two.contains("asked for `chart` and `form`,"), "{two}");
+    assert!(two.contains("the panel has no elements."), "{two}");
+    let some = json!({"ui": {"kind": "row", "children": [{"kind": "badge"}]}});
+    let some = placeholder(&some, "a chart, a form, a table and a graph").unwrap();
+    assert!(
+        some.contains("the panel has 2 elements (`row`, `badge`)"),
+        "{some}"
+    );
+    // A brief that can't be written leaves the check without it.
+    let blocked = tempfile::tempdir().unwrap();
+    put(blocked.path(), ".polywright/local/panel-check", "");
+    write_briefs(blocked.path(), &[brief]);
+    assert!(
+        blocked
+            .path()
+            .join(".polywright/local/panel-check")
+            .is_file()
+    );
+    assert!(BRIEFS_DIR.starts_with(crate::verdict::CHECK_DIR));
 }
 
 #[test]
@@ -89,7 +196,11 @@ fn local_panels_are_checked_in_their_own_folder() {
         found.into_iter().collect::<Vec<_>>(),
         [".polywright/local/panels/board/transforms/deep/count.js"]
     );
-    let (_, error) = check(&validator(), &site, &panel("transforms/deep/count.js", ""));
+    let (_, error) = check(
+        &validator(),
+        &site,
+        &panel(&site, "transforms/deep/count.js", ""),
+    );
     assert!(!error);
 }
 
@@ -111,7 +222,7 @@ fn served(lines: &[&str]) -> Vec<Value> {
 fn the_server_speaks_mcp_over_lines() {
     let call = json!({
         "jsonrpc": "2.0", "id": 4, "method": "tools/call",
-        "params": {"name": TOOL, "arguments": panel("transforms/none.js", "")}
+        "params": {"name": TOOL, "arguments": {"id": "board"}}
     })
     .to_string();
     let answers = served(&[
@@ -135,7 +246,7 @@ fn the_server_speaks_mcp_over_lines() {
     let result = &answers[3]["result"];
     assert_eq!(result["isError"], true);
     let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("no transforms/none.js"), "{text}");
+    assert!(text.contains("board.json, isn't there"), "{text}");
     assert_eq!(answers[4]["error"]["code"], -32602);
     assert_eq!(answers[5]["error"]["code"], -32601);
     assert_eq!(answers[6]["error"]["code"], -32700);

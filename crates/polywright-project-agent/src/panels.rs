@@ -1,14 +1,16 @@
 //! The panel designer's panels: from its builders' answers to panel files in
 //! its task's workspace, and what the task's summary says about them.
 //!
-//! The panel builder fans out, one builder per panel, and each builder's
-//! final output is the panel as its file holds it. PolyWright reads those
-//! answers through the backend (the runs directly below the builder's run)
-//! while it works ([`crate::pipeline`]), checks each panel's pipeui
-//! document against the assets its builder wrote into its folder, as the
-//! project will hold them once it lands (running the inline transform
-//! tests), and writes the valid
-//! ones there with [`polywright_core::panel::write_panel`]. When the task
+//! The panel builder fans out, one builder per panel, and each builder
+//! writes its panel's document to the panel's file in the task's workspace
+//! ([`PanelAt`]), then answers with the panel's id, title and description
+//! alone: a large panel sent as JSON inside a JSON answer slips a brace too
+//! easily. PolyWright reads those answers through the backend (the runs
+//! directly below the builder's run) while it works ([`crate::pipeline`]),
+//! reads each panel's file, checks its pipeui document against the assets
+//! its builder wrote into its folder, as the project will hold them once it
+//! lands (running the inline transform tests), and writes the valid ones
+//! back with [`polywright_core::panel::write_panel`]. When the task
 //! finishes, its summary says what was added. A panel that cannot be used is
 //! reported there, for the Project Agent to fix with propose_panel.
 //!
@@ -26,7 +28,8 @@ use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
 use crate::PanelValidator;
-use crate::pipeline::Phase;
+use crate::json_error;
+use crate::pipeline::{Phase, panel_file};
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -136,7 +139,10 @@ impl Service {
     }
 }
 
-/// A builder's answer: the panel, with its pipeui document under `pipeui`.
+/// A builder's answer: the panel's id, title and description, and its
+/// pipeui document under `pipeui` when the answer carries it, as an answer
+/// from before builders wrote their panel files does; otherwise the
+/// document is in its panel file, which the builder wrote in its workspace.
 #[derive(Debug, serde::Deserialize)]
 struct Built {
     /// The panel's id.
@@ -146,20 +152,77 @@ struct Built {
     /// What it is for.
     #[serde(default)]
     description: String,
-    /// Its pipeui document.
-    pipeui: Value,
+    /// Its pipeui document, when the answer carries it.
+    #[serde(default)]
+    pipeui: Option<Value>,
 }
 
-/// The panel in a builder's answer `content`, `{id, title, description,
-/// pipeui}`, when its document checks with `validate` against its assets,
-/// read through what `assets` makes of its id; otherwise its id and why
-/// not.
+/// Where a builder wrote its panel file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PanelAt<'a> {
+    /// The task's workspace.
+    pub(crate) work: &'a Path,
+    /// Where the run keeps its panels.
+    pub(crate) storage: PanelStorage,
+    /// The file, by path in the workspace, when it is not the panel's own
+    /// file there.
+    pub(crate) path: Option<&'a str>,
+}
+
+impl PanelAt<'_> {
+    /// The panel's file in the workspace at `work`, kept in `storage`.
+    pub(crate) fn own(work: &Path, storage: PanelStorage) -> PanelAt<'_> {
+        PanelAt {
+            work,
+            storage,
+            path: None,
+        }
+    }
+
+    /// The panel `id`'s file, by path in the workspace.
+    pub(crate) fn file(&self, id: &str) -> String {
+        self.path
+            .map_or_else(|| panel_file(self.storage, id), str::to_string)
+    }
+
+    /// The text of the panel `id`'s file, when it can be read.
+    pub(crate) fn text(&self, id: &str) -> Option<String> {
+        std::fs::read_to_string(self.work.join(self.file(id))).ok()
+    }
+
+    /// The panel document in the panel `id`'s file, or why it can't be had,
+    /// saying where its JSON goes wrong. A file that holds a whole answer
+    /// (`{id, title, pipeui: {...}}`) gives the document under `pipeui`.
+    pub(crate) fn document(&self, id: &str) -> Result<Value, String> {
+        let file = self.file(id);
+        let read = std::fs::read_to_string(self.work.join(&file));
+        let text = read.map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => format!(
+                "its panel file, {file}, isn't there: write the panel document to it, check it \
+                 with polywright__check_panel, then submit"
+            ),
+            _ => format!("its panel file, {file}, can't be read: {error}"),
+        })?;
+        let document: Value = json_error::parse(&text)
+            .map_err(|error| format!("its panel file, {file}, isn't JSON: {error}"))?;
+        Ok(match document.get(panel::PIPEUI_KEY) {
+            Some(inner @ Value::Object(_)) => inner.clone(),
+            _ => document,
+        })
+    }
+}
+
+/// The panel in a builder's answer `content`, `{id, title, description}`
+/// with its document in its file `at` (or under `pipeui` in the answer),
+/// when the document checks with `validate` against its assets, read
+/// through what `assets` makes of its id; otherwise its id and why not.
 pub(crate) fn checked<R: AssetReader>(
     validate: &PanelValidator,
     content: &str,
+    at: PanelAt<'_>,
     assets: impl FnOnce(&str) -> R,
 ) -> Result<PanelFile, (String, String)> {
-    checked_with_report(validate, content, assets).map(|(panel, _)| panel)
+    checked_with_report(validate, content, at, assets).map(|(panel, _)| panel)
 }
 
 /// [`checked`], with the whole report on a panel that checks: its
@@ -167,15 +230,22 @@ pub(crate) fn checked<R: AssetReader>(
 pub(crate) fn checked_with_report<R: AssetReader>(
     validate: &PanelValidator,
     content: &str,
+    at: PanelAt<'_>,
     assets: impl FnOnce(&str) -> R,
 ) -> Result<(PanelFile, pipeui_core::Report), (String, String)> {
     let named = |why: String| (answer_id(content), why);
-    let built: Built = serde_json::from_str(content.trim())
+    let built: Built = json_error::parse(content.trim())
         .map_err(|error| named(format!("not a panel: {error}")))?;
     if !panel::valid_panel_id(&built.id) {
         return Err(named(panel::PanelError::Id(built.id).to_string()));
     }
-    let document = panel_document(built.pipeui, &built.id, &built.title, &built.description);
+    let document = match built.pipeui {
+        Some(document) => document,
+        None => at
+            .document(&built.id)
+            .map_err(|why| (built.id.clone(), why))?,
+    };
+    let document = panel_document(document, &built.id, &built.title, &built.description);
     let report = validate(&document, &assets(&built.id));
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
@@ -196,9 +266,9 @@ pub(crate) fn document_of(pipeui: Value) -> Result<Value, String> {
     let Value::String(text) = pipeui else {
         return Ok(pipeui);
     };
-    serde_json::from_str(&text).map_err(|error| {
+    json_error::parse(&text).map_err(|error| {
         format!(
-            "`pipeui` was sent as a string, and it is not JSON: {error}. Send the panel \
+            "`pipeui` was sent as a string, and it is not JSON: {error}\nSend the panel \
              document as a JSON object, not a string, and call propose_panel again."
         )
     })

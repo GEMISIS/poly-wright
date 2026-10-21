@@ -257,6 +257,19 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "live_view": false
         }),
     );
+    holds::<DispatchArgs>(
+        &tools,
+        DISPATCH_SPECIALIST,
+        json!({
+            "specialist": "panel_designer",
+            "title": "Level and sprite editors",
+            "task": "A level editor and a sprite editor for the game's assets.",
+            "constraints": [],
+            "acceptance": [],
+            "live_view": false,
+            "new_panels": ["level-editor", "sprite-editor"]
+        }),
+    );
     holds::<FollowUpTaskArgs>(
         &tools,
         FOLLOW_UP_TASK,
@@ -267,9 +280,22 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "task": "Point the app preview panel at dist/index.html.",
             "constraints": ["Keep the panel's id"],
             "acceptance": ["The preview shows the built app"],
-            "live_view": true
+            "live_view": true,
+            "new_panels": ["app-preview"]
         }),
     );
+    // A dispatch names at most six new panels, each by a panel id.
+    let dispatch = tools
+        .iter()
+        .find(|tool| tool.name == DISPATCH_SPECIALIST)
+        .unwrap();
+    let new_panels = &dispatch.parameters["properties"]["new_panels"];
+    assert_eq!(new_panels["maxItems"], 6);
+    let says = new_panels["description"].as_str().unwrap();
+    assert!(says.contains("one per distinct tool or editor"), "{says}");
+    let seven = json!({"specialist": "panel_designer", "title": "t", "task": "t",
+        "new_panels": ["a", "b", "c", "d", "e", "f", "g"]});
+    assert!(check(&dispatch.parameters, &seven, "seven").is_err());
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
     holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
     holds::<MessageTaskArgs>(
@@ -2242,6 +2268,9 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     let plan = prompt_words(designer_stage(graph, "plan"));
     for phrase in [
         "2-4 for a new project",
+        "Plan one panel per distinct tool or editor the task asks for",
+        "never one tabbed panel",
+        "When `constraints` names the new panels the task asks for, plan each of them",
         "docs/architecture.md",
         "Each file belongs to one panel",
         // What a brief must settle: files and schemas, commands, transforms.
@@ -2406,7 +2435,11 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let words = prompt_words(worker);
     for phrase in [
         "`recipes` holds the guide of the recipe",
-        "Write nothing outside docs/ and your panel's folder",
+        "Write nothing outside docs/, your panel's file and your panel's folder",
+        "Write the panel document to the panel's file, .polywright/panels/<id>.json",
+        "never the document, which PolyWright reads from the panel's file",
+        "saying the line and column where it goes wrong",
+        "If it says the panel looks like a placeholder, build what the brief asks for",
         "PolyWright puts your panel in the project as soon as it is accepted, and stops you only if you keep going",
         "The project may be any kind of work, not only code",
         "only when the project is software",
@@ -2414,7 +2447,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "web pages in web/",
         "JSON Schema files in schemas/",
         "running each transform's inline tests",
-        "Check the panel with polywright__check_panel, passing exactly the JSON you will submit",
+        "Check the panel with polywright__check_panel, passing its id",
         "until it says the panel is clean",
         "Never submit a panel the check has not called clean",
         "the submission it refused is in .polywright/local/panel-check/<id>.json",
@@ -2446,7 +2479,16 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         .expect("an inline validator");
     assert!(validator.contains("fn validate(content)"), "{validator}");
     assert!(validator.contains("parse_json(content)"), "{validator}");
-    assert!(validator.contains("panel.pipeui.ui == ()"), "{validator}");
+    assert!(validator.contains("panel.pipeui != ()"), "{validator}");
+    // The repair round starts from the panel's file.
+    let split = designer_stage(graph, "repair")["mode"]["fan_out"]["split_prompt"]
+        .as_str()
+        .expect("a split prompt");
+    let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        split.contains("fix what is wrong in the panel's file") && split.contains("submit its id"),
+        "{split}"
+    );
     // The repair round: one more fan-out of builders, entered only with
     // something in `repairs`, ending at the summary.
     let repair = &designer_stage(graph, "repair")["mode"]["fan_out"];
@@ -2471,13 +2513,10 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     );
     let summary = prompt_words(terminal(graph));
     assert!(summary.contains("`repair_reports`"), "{summary}");
-    // Its answer is a panel around the catalog's document schema; the
-    // summary's is PanelsDesigned.
+    // Its answer is the panel's id, title and description, its document
+    // being in its file; the summary's is PanelsDesigned.
     assert_eq!(worker["output"]["format"], "json");
-    assert_eq!(
-        worker["output"]["schema"],
-        panels::panel_built(pipe_catalog::catalog().json_schema())
-    );
+    assert_eq!(worker["output"]["schema"], panels::panel_built());
     assert_eq!(
         terminal(graph)["output"]["schema"],
         panels::panels_designed()
@@ -2583,24 +2622,23 @@ struct BuiltPanel {
     title: String,
     #[serde(default)]
     description: String,
-    pipeui: Value,
 }
 
 #[test]
 fn the_panel_designer_s_answers_match_their_types() {
+    let built = output_spec("panel", panels::panel_built());
     holds::<BuiltPanel>(
-        &output_spec(
-            "panel",
-            panels::panel_built(pipe_catalog::catalog().json_schema()),
-        ),
+        &built,
         "panel",
         json!({
             "id": "open-todos",
             "title": "Open todos",
-            "description": "What is left to do",
-            "pipeui": small_panel()
+            "description": "What is left to do"
         }),
     );
+    // The document goes in the panel's file, never in the answer.
+    let inline = json!({"id": "open-todos", "title": "Open todos", "pipeui": small_panel()});
+    assert!(check(&panels::panel_built(), &inline, "inline").is_err());
     holds::<PanelsDesigned>(
         &output_spec("designed", panels::panels_designed()),
         "designed",
@@ -2635,29 +2673,4 @@ fn the_panel_designer_s_answers_match_their_types() {
     let planned = json!({"id": "a", "title": "A", "brief": "Do it"});
     assert_eq!(check(brief, &planned, "brief"), Ok(()));
     assert!(check(brief, &json!({"id": "a", "title": "A"}), "brief").is_err());
-}
-
-#[test]
-fn a_document_schema_s_definitions_move_up_beside_the_panel() {
-    let view = json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {"bound": {"type": "string"}},
-        "type": "object",
-        "properties": {"text": {"$ref": "#/$defs/bound"}}
-    });
-    let panel = panels::panel_built(view);
-    assert_eq!(panel["$defs"], json!({"bound": {"type": "string"}}));
-    assert_eq!(
-        panel["$schema"],
-        "https://json-schema.org/draft/2020-12/schema"
-    );
-    let pipeui = &panel["properties"]["pipeui"];
-    assert!(pipeui.get("$schema").is_none() && pipeui.get("$defs").is_none());
-    assert_eq!(pipeui["properties"]["text"]["$ref"], "#/$defs/bound");
-    // A document schema without definitions adds none.
-    let plain = panels::panel_built(json!({"type": "object"}));
-    assert!(plain.get("$defs").is_none());
-    assert_eq!(plain["properties"]["pipeui"], json!({"type": "object"}));
-    // Nor does a schema that is not an object.
-    assert_eq!(panels::with_defs(json!(true), Some(json!({}))), json!(true));
 }

@@ -17,6 +17,7 @@
 //! Details ([`polywright_core::worker::with_details`]); raw tool output never
 //! leads.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use polywright_core::MARKER_DIR;
@@ -180,6 +181,16 @@ impl Service {
         // says how much, and where.
         if let Some(note) = polywright_landing::left_out_note(&landing.left_out) {
             entry.left_out = Some(note);
+        }
+        // Its changed files are what landed, or waits to be settled: what
+        // stayed behind, left out or held back by its fence, is not among
+        // them.
+        let settling = landing.conflicts.iter().map(|conflict| &conflict.path);
+        let reached: BTreeSet<&String> = entry.files.iter().chain(settling).collect();
+        if let Some(result) = &mut record.result {
+            result
+                .changed_files
+                .retain(|file| reached.contains(&file.path));
         }
         self.reload_panels(&landing);
         if landing.conflicts.is_empty() {

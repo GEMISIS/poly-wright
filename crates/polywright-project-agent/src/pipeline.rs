@@ -10,8 +10,9 @@
 //! panels, whose planner starts as soon as the scaffolder has a plan.
 //!
 //! While the builder runs, PolyWright reads its workers' answers every
-//! [`BUILDERS_EVERY_MS`]. Each panel inside the run's scope that can be
-//! drawn is written into the task's workspace and, when there is a landing
+//! [`BUILDERS_EVERY_MS`], and the panel file each answer stands for. Each
+//! panel inside the run's scope that can be drawn is written back into the
+//! task's workspace as PolyWright keeps panels and, when there is a landing
 //! engine, landed in the project at once with the files it binds, so it
 //! shows in the workspace while the others are still being built. With a
 //! landing engine, a panel is checked against its assets as the project
@@ -46,8 +47,8 @@ use serde_json::{Value, json};
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
 use crate::panel_assets::{FolderAssets, panel_folder};
-use crate::panel_check::{CheckSite, own_program, with_check_tool};
-use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, bound_files, checked, write};
+use crate::panel_check::{CheckSite, own_program, with_check_tool, write_briefs};
+use crate::panels::{Gathered, PANEL_DESIGNER, PanelAt, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
 use crate::version_tools::panel_body;
@@ -155,6 +156,9 @@ pub(crate) enum Answer {
     Refused {
         /// The answer, which a worker still going may replace.
         content: String,
+        /// Its panel file's text when it was refused, which a worker still
+        /// going may fix and submit again with the same answer.
+        panel: Option<String>,
         /// The panel's id, or what it is called before PolyWright can tell.
         id: String,
         /// Why.
@@ -188,7 +192,8 @@ impl Building {
     }
 
     /// The panels refused so far and not built since, inside the run's
-    /// scope: each one's id, why, and what its builder submitted.
+    /// scope: each one's id, why, and what its builder submitted (its panel
+    /// file, or its answer when it had none).
     pub(crate) fn refusals(&self) -> Vec<(String, String, String)> {
         let built: BTreeSet<&str> = self.built.iter().map(|(id, _)| id.as_str()).collect();
         self.workers
@@ -196,12 +201,14 @@ impl Building {
             .filter_map(|answer| match answer {
                 Answer::Refused {
                     content,
+                    panel,
                     id,
                     why,
                     outside: false,
                     ..
                 } if !built.contains(id.as_str()) => {
-                    Some((id.clone(), why.clone(), content.clone()))
+                    let submitted = panel.as_ref().unwrap_or(content);
+                    Some((id.clone(), why.clone(), submitted.clone()))
                 }
                 _ => None,
             })
@@ -412,6 +419,7 @@ impl Service {
             })
             .collect();
         self.fresh_workspace(&mut record)?;
+        write_briefs(&record.workdir, &briefs);
         let storage = self.panel_storage();
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let conversation = record
@@ -645,6 +653,9 @@ impl Service {
         output: &WorkerOutput,
     ) -> News {
         let ended = !output.running;
+        let root = &record.workdir;
+        let at = PanelAt::own(root, building.storage);
+        let id = answer_id(&output.content);
         let known = building.workers.get_mut(&output.run_id);
         match known {
             Some(Answer::Built) => {
@@ -653,9 +664,10 @@ impl Service {
             }
             Some(Answer::Refused {
                 content,
+                panel,
                 ended: was,
                 ..
-            }) if *content == output.content => {
+            }) if *content == output.content && *panel == at.text(&id) => {
                 let changed = *was != ended;
                 *was = ended;
                 return News {
@@ -665,8 +677,6 @@ impl Service {
             }
             _ => {}
         }
-        let root = &record.workdir;
-        let id = answer_id(&output.content);
         let first = building.first.entry(id.clone());
         let again = *first.or_insert_with(|| output.run_id.clone()) != output.run_id;
         let mut owned = building.owned.clone();
@@ -678,7 +688,7 @@ impl Service {
                     .and_then(|(lander, workspace)| landing_assets(lander, workspace, &id, &owned));
                 let storage = building.storage;
                 let project = &self.project.root;
-                checked(&self.validate_panel, &output.content, |id| {
+                checked(&self.validate_panel, &output.content, at, |id| {
                     LandingAssets::new(root, project, storage, id, assets.as_ref())
                 })
                 .and_then(|panel| write(root, building.storage, panel))
@@ -692,6 +702,7 @@ impl Service {
                 tracing::warn!(%task, panel = %id, outside, ended, %why, "a builder's panel was refused");
                 let answer = Answer::Refused {
                     content: output.content.clone(),
+                    panel: at.text(&id),
                     id,
                     why,
                     outside,

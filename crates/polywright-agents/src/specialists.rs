@@ -52,7 +52,6 @@
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
-use polywright_core::pipe_catalog;
 use serde_json::Value;
 
 use crate::{
@@ -112,8 +111,9 @@ fn panel_designer() -> SpecialistDefinition {
 
 /// The panel builder, which a panel designer task runs on its plan. Its
 /// `guide` region is seeded with the panel format
-/// ([`crate::guide::panel_guide`]); its builders answer with a panel around
-/// the catalog's document schema, and its summary with a `PanelsDesigned`.
+/// ([`crate::guide::panel_guide`]); its builders write each panel's file and
+/// answer with its id, title and description, and its summary with a
+/// `PanelsDesigned`.
 pub(crate) fn panel_builder() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_BUILDER_ID,
@@ -124,8 +124,8 @@ pub(crate) fn panel_builder() -> SpecialistDefinition {
         PANEL_BUILDER,
     );
     seed(&mut definition.graph, "guide", crate::guide::panel_guide());
-    let builder = crate::panels::panel_built(pipe_catalog::catalog().json_schema());
-    stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] = builder;
+    stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] =
+        crate::panels::panel_built();
     set_schema(&mut definition.graph, crate::panels::panels_designed());
     definition
 }

@@ -1,60 +1,37 @@
 //! The panel designer's answers, as Leviath checks them.
 //!
 //! The planner hands back a brief per panel
-//! ([`polywright_backend::tools::PanelsPlanned`]). A builder submits one
-//! panel as `{id, title, description, pipeui}`, with the pipeui catalog's
-//! document schema for `pipeui`, so Leviath refuses a malformed panel and
-//! the builder fixes it before PolyWright ever reads it. The panel builder
-//! ends with a [`polywright_backend::tools::PanelsDesigned`].
+//! ([`polywright_backend::tools::PanelsPlanned`]). A builder writes its
+//! panel's document to the panel's file in the task's workspace, checks it
+//! there with PolyWright's own check, and submits only `{id, title,
+//! description}`: PolyWright reads the file. A large panel sent as JSON
+//! inside a JSON answer slips a brace too easily. The panel builder ends
+//! with a [`polywright_backend::tools::PanelsDesigned`].
 
 use serde_json::{Value, json};
 
 /// The JSON Schema dialect of both answers.
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// `document`, a schema resource of its own, ready to sit under a property
-/// of another schema: without its `$schema` (only a resource's root may name
-/// its dialect) and its `$defs`, which come back to move up to the new root,
-/// where its `#/$defs/...` references still find them.
-pub(crate) fn hoisted(mut document: Value) -> (Value, Option<Value>) {
-    let defs = document.as_object_mut().and_then(|fields| {
-        fields.remove("$schema");
-        fields.remove("$defs")
-    });
-    (document, defs)
-}
-
-/// `schema` with `defs`, when there are any, as its `$defs`.
-pub(crate) fn with_defs(mut schema: Value, defs: Option<Value>) -> Value {
-    if let (Some(fields), Some(defs)) = (schema.as_object_mut(), defs) {
-        fields.insert("$defs".to_string(), defs);
-    }
-    schema
-}
-
-/// A builder's answer: `{id, title, description, pipeui}`, where `pipeui`
-/// is a panel document as `document`, the catalog's document schema,
-/// describes it.
-pub(crate) fn panel_built(document: Value) -> Value {
-    let (document, defs) = hoisted(document);
+/// A builder's answer: `{id, title, description}`, its panel's document
+/// being in the panel's file, never in the answer.
+pub(crate) fn panel_built() -> Value {
     let text = |description: &str| json!({"type": "string", "description": description});
-    let schema = json!({
+    json!({
         "$schema": DIALECT,
         "type": "object",
         "properties": {
             "id": {
                 "type": "string",
                 "pattern": "^[a-z0-9-]{1,64}$",
-                "description": "The id the brief gives: 1-64 lowercase letters, digits and dashes."
+                "description": "The id the brief gives: 1-64 lowercase letters, digits and dashes. It names the panel's file, which holds its document."
             },
             "title": text("The title the brief gives, shown in the panel list."),
-            "description": text("What the panel is for, in one line."),
-            "pipeui": document
+            "description": text("What the panel is for, in one line.")
         },
-        "required": ["id", "title", "pipeui"],
+        "required": ["id", "title"],
         "additionalProperties": false
-    });
-    with_defs(schema, defs)
+    })
 }
 
 /// The planner's answer: a `PanelsPlanned`, a brief for each panel.

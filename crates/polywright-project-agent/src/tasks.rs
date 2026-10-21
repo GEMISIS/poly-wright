@@ -723,6 +723,9 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        // Landing keeps only what reached the project among its changed
+        // files.
+        let result = record.result.clone().unwrap_or(result);
         let finished = MessageContent::TaskFinished {
             task: task.clone(),
             status: record.status.clone(),

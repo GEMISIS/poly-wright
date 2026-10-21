@@ -33,6 +33,7 @@ use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
 use serde_json::Value;
 
 use crate::conversation::{Asked, Outstanding, Purpose, tool_result};
+use crate::json_error;
 use crate::panel_assets::{
     FolderAssets, ProposedAssets, assets_problem, panel_folder, write_assets,
 };
@@ -100,9 +101,13 @@ impl Service {
         let Some(spec) = agent.tools.iter().find(|tool| tool.name == name) else {
             return Err(unknown_tool(name, agent));
         };
+        // Arguments the provider could not parse come as their text: say
+        // where it goes wrong, rather than echo a whole panel back.
         if let Value::String(raw) = &call.arguments {
+            let parsed = serde_json::from_str::<Value>(raw).err();
+            let why = parsed.map_or_else(|| raw.clone(), |error| json_error::explain(raw, &error));
             return Err(format!(
-                "The arguments for {name} are not a JSON object: {raw}. Call {name} again with \
+                "The arguments for {name} are not a JSON object: {why}\nCall {name} again with \
                  a JSON object that matches its schema: {}",
                 spec.parameters
             ));

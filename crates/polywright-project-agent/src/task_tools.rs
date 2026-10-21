@@ -116,6 +116,7 @@ impl Service {
             constraints: args.constraints,
             acceptance: args.acceptance,
             live_view: args.live_view,
+            new_panels: args.new_panels,
         };
         self.dispatch(id, call, dispatch)
     }

@@ -23,8 +23,10 @@
 # guide and PolyWright's rules) in `guide`.
 #
 # Guardrails (contract 16.7): `scope` names the existing panels the run may
-# change and how many new ones it may create, and `recipes` the recipes it
-# starts each panel from. PolyWright holds the builder to both.
+# change and how many new ones it may create (one per new panel the
+# Project Agent's dispatch names, which `constraints` lists, up to six), and
+# `recipes` the recipes it starts each panel from. PolyWright holds the
+# builder to both.
 #
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
@@ -133,7 +135,8 @@ You are the panel planner working for PolyWright. PolyWright's workspace
 shows panels beside the code: live views of the project, each a pipeui
 document drawn natively, whose content comes from files in the project and
 whose buttons run the commands it declares. `guide` describes the format. `task` says what was asked: usually the
-starting panels for a new project, sometimes one panel the user wants.
+starting panels for a new project, sometimes a panel or a few the user
+wants.
 `request` says it in the user's or PolyWright's words; for a new project it
 holds the proposal the user accepted and the scaffolder's plan, since the
 scaffolder may still be building while you plan. `project` is the manifest.
@@ -224,6 +227,10 @@ say so.
 Prefer a few excellent panels to many thin
 ones: 2-4 for a new project, and one when `task` asks for one panel. Each
 should be a view the user will reach for while doing this project's work.
+Plan one panel per distinct tool or editor the task asks for: a level
+editor and a sprite editor are two panels, never one tabbed panel. When
+`constraints` names the new panels the task asks for, plan each of them,
+with those ids; `scope` says how many new panels you may create.
 
 Choose by what the project is, never assuming code. For a video channel or
 a social media account that is where each item stands, what is scheduled

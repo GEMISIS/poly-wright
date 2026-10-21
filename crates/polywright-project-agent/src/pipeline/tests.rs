@@ -83,6 +83,7 @@ fn the_count_down_leaves_out_what_is_built_and_what_failed_for_good() {
         .push(("roadmap".to_string(), "Roadmap".to_string()));
     let refused = |ended: bool| Answer::Refused {
         content: "{}".to_string(),
+        panel: None,
         id: "a panel".to_string(),
         why: "not a panel".to_string(),
         outside: false,
@@ -639,6 +640,10 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     track(&unit, plan(), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     assert!(request.workdir.exists());
+    // Its check weighs each panel against its brief, left in its copy.
+    let left = request.workdir.join(crate::panel_check::BRIEFS_DIR);
+    let left = std::fs::read_to_string(left.join("tests.md")).unwrap();
+    assert_eq!(left, "Show the tests.");
     // Its builders can check their panels, in its copy, without asking.
     let tool = crate::panel_check::tool_name();
     assert_eq!(request.allow, std::slice::from_ref(&tool));
@@ -978,6 +983,7 @@ fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
         "run_x".to_string(),
         Answer::Refused {
             content: "{}".to_string(),
+            panel: None,
             id: "board".to_string(),
             why: "broken".to_string(),
             outside: false,
@@ -1095,4 +1101,49 @@ fn a_rebuild_lands_only_on_the_version_it_built_on() {
     );
     gathered.bases.clear();
     assert!(unit.service.moved_on(&gathered, &[]).is_empty());
+}
+
+#[test]
+fn a_builder_s_panel_comes_from_its_file_and_is_read_again_once_fixed() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let workspace = lander.open(&task()).unwrap();
+    let dir = &workspace.dir;
+    live(&unit, record(dir, Some("run_build")));
+    track(&unit, building(1), false);
+    let document = json!({"pipeui": 1, "ui": {"kind": "text", "text": "Cards"}}).to_string();
+    // One closing brace too many: refused, saying where.
+    let file = ".polywright/panels/board.json";
+    let broken = format!("{document}}}");
+    put(dir, file, &broken);
+    let named = WorkerOutput {
+        run_id: "run_board".to_string(),
+        stage: PANEL_BUILDER_STAGE.to_string(),
+        content: json!({"id": "board", "title": "Board", "description": "Cards"}).to_string(),
+        running: true,
+    };
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Ok(vec![named]));
+    unit.service.pop_in(&task());
+    let refused = known(&unit).refusals();
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].1.contains("an extra closing `}`"), "{refused:?}");
+    assert_eq!(refused[0].2, broken, "its file, as it was");
+    let copy = dir.join(crate::verdict::CHECK_DIR).join("board.json");
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), broken);
+    // The same answer and file again: nothing new.
+    assert!(!told(&unit.events()).is_empty());
+    unit.service.pop_in(&task());
+    assert!(told(&unit.events()).is_empty());
+    // Fixed, the same answer is read again, and the panel lands.
+    put(dir, file, &document);
+    unit.service.pop_in(&task());
+    let now = known(&unit);
+    assert_eq!(now.built, [("board".to_string(), "Board".to_string())]);
+    let landed = std::fs::read_to_string(unit.rig.project.root.join(file)).unwrap();
+    let landed: Value = serde_json::from_str(&landed).unwrap();
+    assert_eq!(
+        (landed["title"].as_str(), landed["description"].as_str()),
+        (Some("Board"), Some("Cards"))
+    );
 }

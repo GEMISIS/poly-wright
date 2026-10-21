@@ -220,6 +220,7 @@ impl Service {
                     constraints: Vec::new(),
                     acceptance: Vec::new(),
                     live_view: false,
+                    new_panels: Vec::new(),
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
                     Ok(_) => return Ok(()),

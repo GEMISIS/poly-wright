@@ -212,8 +212,10 @@ fn git_and_polywright_state_are_never_read_or_walked() {
         "./.polywright/worktrees",
     ] {
         let shown = path.trim_start_matches("./");
-        let refused =
-            format!("{shown} is inside .polywright/, which the Project Agent does not read");
+        let refused = format!(
+            "{shown} is inside .polywright/, which the Project Agent does not read. For its \
+             panels: {PANEL_TOOLS}"
+        );
         let list = ListDirArgs {
             path: path.to_string(),
         };
@@ -227,8 +229,31 @@ fn git_and_polywright_state_are_never_read_or_walked() {
     };
     assert_eq!(
         search_files(&root, &inside, &LIMITS).unwrap_err(),
-        ".polywright is inside .polywright/, which the Project Agent does not read"
+        format!(
+            ".polywright is inside .polywright/, which the Project Agent does not read. For its \
+             panels: {PANEL_TOOLS}"
+        )
     );
+    // Its panels, committed or local, send it to its panel tools.
+    for path in [
+        ".polywright/panels",
+        ".polywright/panels/board.json",
+        ".polywright/local/panels",
+        ".polywright/local/notes",
+    ] {
+        std::fs::create_dir_all(root.join(path)).unwrap();
+        let list = ListDirArgs {
+            path: path.to_string(),
+        };
+        let refused = list_dir(&root, &list, &LIMITS).unwrap_err();
+        let panels = path.contains("panels");
+        assert_eq!(
+            refused.starts_with(&format!("{path} holds the project's panels. ")),
+            panels,
+            "{refused}"
+        );
+        assert!(refused.ends_with(PANEL_TOOLS), "{refused}");
+    }
     // In any letter case, and at any depth.
     let temp = TempProject::new()
         .with_file(".GIT/config", "[core]\n")

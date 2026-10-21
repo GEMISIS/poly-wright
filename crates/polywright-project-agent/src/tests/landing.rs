@@ -207,9 +207,23 @@ fn what_stayed_behind_as_generated_in_the_task_s_copy_is_on_its_card() {
         ..Landing::default()
     });
     let mut task = record("t1", TaskStatus::Succeeded);
+    let changed = |path: &str| ChangedFile {
+        path: path.to_string(),
+        change: FileChange::Added,
+    };
+    task.result.as_mut().unwrap().changed_files = vec![
+        changed("src/main.c"),
+        changed("build/CMakeCache.txt"),
+        changed("build/Makefile"),
+    ];
     unit.service.settle(&mut task);
     let note = "Left out 2 generated files tied to the task's copy (build/…).";
     assert_eq!(task.disposition, TaskDisposition::Landed);
+    assert_eq!(
+        task.result.as_ref().unwrap().changed_files,
+        [changed("src/main.c")],
+        "its changed files are what landed"
+    );
     assert_eq!(
         task.landing.as_ref().unwrap().left_out.as_deref(),
         Some(note)

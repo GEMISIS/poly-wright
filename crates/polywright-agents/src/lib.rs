@@ -36,9 +36,9 @@
 //! ([`polywright_backend::tools::PanelsPlanned`]). Its task then runs the
 //! panel builder ([`AgentCatalog::panel_builder`]) on those briefs: its
 //! `build` stage fans out to [`polywright_backend::tools::PANEL_BUILDER_STAGE`],
-//! one worker per panel, each worker's answer is a panel,
-//! `{id, title, description, pipeui}`, checked by Leviath against the pipeui
-//! catalog's document schema (its assets it writes into the panel's folder),
+//! one worker per panel, each worker writes its panel's document to the
+//! panel's file and its assets into the panel's folder, and answers with
+//! `{id, title, description}` alone, which PolyWright reads the file for;
 //! and it ends with a
 //! [`polywright_backend::tools::PanelsDesigned`].
 //!

@@ -173,6 +173,10 @@ pub struct DispatchArgs {
     /// then given the live view protocol to write it from.
     #[serde(default)]
     pub live_view: bool,
+    /// For the panel designer: the ids of the new panels the task asks
+    /// for, which it may create; one new panel when there are none.
+    #[serde(default)]
+    pub new_panels: Vec<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -223,6 +227,9 @@ pub struct FollowUpTaskArgs {
     /// [`DispatchArgs::live_view`].
     #[serde(default)]
     pub live_view: bool,
+    /// The new panels it asks for, as for [`DispatchArgs::new_panels`].
+    #[serde(default)]
+    pub new_panels: Vec<String>,
 }
 
 /// The most bytes one asset of a [`PROPOSE_PANEL`] call may have.
@@ -631,6 +638,7 @@ mod tests {
                 constraints: vec![],
                 acceptance: vec![],
                 live_view: false,
+                new_panels: Vec::new(),
             }
         );
     }
@@ -810,6 +818,7 @@ mod tests {
                 constraints: vec![],
                 acceptance: vec![],
                 live_view: false,
+                new_panels: Vec::new(),
             }
         );
     }
@@ -1039,6 +1048,7 @@ mod tests {
             constraints: vec!["no deps".to_string()],
             acceptance: vec!["tests pass".to_string()],
             live_view: true,
+            new_panels: vec!["level-editor".to_string()],
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

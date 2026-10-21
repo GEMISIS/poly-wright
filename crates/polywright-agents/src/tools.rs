@@ -50,6 +50,12 @@ const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the us
     render live into a panel's live_view: the specialist is then given the live view protocol to \
     write the client from, and checks it with `polywright surface-test`. False otherwise.";
 
+/// What `new_panels` on a dispatch means.
+const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
+    one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
+    tabbed panel), at most 6. It may create that many new panels, and one when this is left out; \
+    an existing panel it may change is named by its id in the task.";
+
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
@@ -345,6 +351,12 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
+                },
+                "new_panels": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+                    "maxItems": 6,
+                    "description": NEW_PANELS_HELP
                 }
             },
             "required": ["specialist", "title", "task"],
@@ -394,6 +406,12 @@ fn follow_up_task(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
+                },
+                "new_panels": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+                    "maxItems": 6,
+                    "description": NEW_PANELS_HELP
                 }
             },
             "required": ["from", "title", "task"],

@@ -314,6 +314,16 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
          have been removed)."
     );
     assert!(requests[2].context.iter().all(|b| b.label != "panel"));
+    // Every turn lists the panels, each with its version.
+    let line = version_line_of(&panel("roadmap", json!({"items": ["ship v1"]})));
+    let hash = line.split_whitespace().nth(1).unwrap();
+    assert_eq!(
+        block(&requests[2], "panels"),
+        format!(
+            "{}\n- roadmap · roadmap panel · {hash}",
+            crate::context::PANELS_HEAD
+        )
+    );
     let none = ViewSpec {
         doc: json!({"pipeui": 1}),
         ..panel("roadmap", json!(null))

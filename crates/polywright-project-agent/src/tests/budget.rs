@@ -105,7 +105,8 @@ fn propose_panel_takes_a_document_sent_as_a_string() {
         broken.starts_with("`pipeui` was sent as a string, and it is not JSON: "),
         "{broken}"
     );
-    assert!(broken.contains("at line 1 column 13"), "{broken}");
+    assert!(broken.contains("line 1, column 13: EOF"), "{broken}");
+    assert!(broken.contains("it is cut short"), "{broken}");
     let saved = h.rig.store.inner.load_workspace().unwrap();
     assert_eq!(saved.views[0].doc["ui"], json!({"kind": "text"}));
     h.stop();
