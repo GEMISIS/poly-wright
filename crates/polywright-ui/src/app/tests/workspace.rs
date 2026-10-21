@@ -383,6 +383,7 @@ fn the_ask_bar_marks_hover_and_focus() {
             conversation: crate::tests::fixtures::conv(),
             text: "Why?".to_string(),
             panel: Some("a".to_string()),
+            attachments: Vec::new(),
         }]
     );
 }
@@ -561,6 +562,7 @@ fn the_drawer_sends_from_the_panel_the_page_shows() {
             conversation: crate::tests::fixtures::conv(),
             text: "Change the B panel: make it blue".to_string(),
             panel: Some("b".to_string()),
+            attachments: Vec::new(),
         }]
     );
     // Away from any panel, the drawer asks about the whole project.
@@ -573,6 +575,7 @@ fn the_drawer_sends_from_the_panel_the_page_shows() {
             conversation: crate::tests::fixtures::conv(),
             text: "And overall?".to_string(),
             panel: None,
+            attachments: Vec::new(),
         }]
     );
 }

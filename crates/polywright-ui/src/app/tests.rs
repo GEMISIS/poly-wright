@@ -6,6 +6,7 @@
 
 mod about;
 mod agents;
+mod attachments;
 mod attention;
 mod background;
 mod banners;

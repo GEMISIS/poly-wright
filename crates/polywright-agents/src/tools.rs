@@ -8,10 +8,10 @@
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
-    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP, PANEL_ASSET_EXTENSIONS,
-    PANEL_ASSETS_CAP, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
-    READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, SEARCH_FILES, STOP_TASK,
-    TASK_STATUS,
+    FOLLOW_UP_TASK, KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP,
+    PANEL_ASSET_EXTENSIONS, PANEL_ASSETS_CAP, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
+    SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -89,6 +89,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         stop_task(),
         create_specialist(),
         check_capability(),
+        keep_attachment(),
         propose_panel(),
         read_panel(),
         panel_versions(),
@@ -933,6 +934,29 @@ fn check_capability() -> ToolSpec {
                 "needs": content_needs("The content a model must read or write, one item each.")
             },
             "required": ["needs"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn keep_attachment() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    spec(
+        KEEP_ATTACHMENT,
+        "Keep something the user attached as part of the project: its file is written where \
+         the kind keeps its items' files, and the item gets it as one of its parts, with its \
+         record saying it came from the attachment. An existing item is updated; a new id \
+         makes one. A two-way door: follow the user's autonomy setting. The result says where \
+         the file went, or why it can't be kept.",
+        json!({
+            "type": "object",
+            "properties": {
+                "attachment": text("The attachment, as attachment/<id> from the `attachments` context."),
+                "kind": text("The project kind to keep it as, such as \"character\"."),
+                "item": text("The item's id, such as \"mira\": an existing item of the kind is updated, and a new id makes one."),
+                "slot": text("The kind's part it fills, such as \"sheet\". Leave it out to use the first part that takes its type.")
+            },
+            "required": ["attachment", "kind", "item"],
             "additionalProperties": false
         }),
     )

@@ -370,6 +370,7 @@ fn every_command() -> Vec<Command> {
             conversation: conv(),
             text: "hi".to_string(),
             panel: None,
+            attachments: Vec::new(),
         },
         Command::AnswerQuestion {
             conversation: conv(),

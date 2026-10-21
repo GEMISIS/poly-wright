@@ -86,6 +86,7 @@ pub(crate) fn show(
         }))
         .show_separator_line(false)
         .show(ui, |ui| composer::composer(ui, model, ui_state, out));
+    super::attachments::viewer(ui, model, &mut ui_state.attachments, out);
     if is_empty(model, ui_state) {
         // The empty chat reads from the top; only a conversation sticks to
         // its latest message.
@@ -270,7 +271,11 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
                 file: message.file.as_deref(),
                 state: None,
             };
-            messages::user_message(ui, text, meta);
+            if !text.is_empty() || message.attachments.is_empty() {
+                messages::user_message(ui, text, meta);
+            }
+            let attachments = &message.attachments;
+            super::attachments::in_message(ui, model, &mut ui_state.attachments, out, attachments);
         }
         (MessageContent::Text { text }, Role::Agent) if shown.labelled => {
             messages::agent_message(ui, shown.name, &mut |ui| messages::markdown(ui, text));
@@ -461,34 +466,51 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
 /// shows one, or keep it until a conversation opens.
 pub(crate) fn send(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, text: String) {
     let file = ui_state.attached.take();
+    let attachments = super::attachments::take(model, &mut ui_state.attachments);
     let panel = match &ui_state.page {
         Page::Panel(id) => Some(id.clone()),
         _ => None,
     };
     match &model.conversation.id {
-        Some(id) => out.outbox.push(message(id, text, panel, file)),
-        None => ui_state.unsent.push(Unsent { text, panel, file }),
+        Some(id) => out.outbox.push(message(
+            id,
+            Unsent {
+                text,
+                panel,
+                file,
+                attachments,
+            },
+        )),
+        None => ui_state.unsent.push(Unsent {
+            text,
+            panel,
+            file,
+            attachments,
+        }),
     }
 }
 
-/// The command that sends `text` in the conversation `id`: from the panel
-/// `panel`, or about `file`, or neither.
-fn message(
-    id: &ConversationId,
-    text: String,
-    panel: Option<String>,
-    file: Option<polywright_core::conversation::FileContext>,
-) -> Command {
+/// The command that sends `unsent` in the conversation `id`: from its
+/// panel, or about its file, or neither, with what it attached.
+fn message(id: &ConversationId, unsent: Unsent) -> Command {
+    let Unsent {
+        text,
+        panel,
+        file,
+        attachments,
+    } = unsent;
     match file {
         Some(file) => Command::AskAboutFile {
             conversation: id.clone(),
             text,
             file,
+            attachments,
         },
         None => Command::SendMessage {
             conversation: id.clone(),
             text,
             panel,
+            attachments,
         },
     }
 }
@@ -511,7 +533,7 @@ pub(crate) fn return_refused(conversation: &mut Conversation, ui_state: &mut UiS
 pub(crate) fn flush_unsent(model: &Model, ui_state: &mut UiState, outbox: &mut Vec<Command>) {
     if let Some(id) = &model.conversation.id {
         for unsent in ui_state.unsent.drain(..) {
-            outbox.push(message(id, unsent.text, unsent.panel, unsent.file));
+            outbox.push(message(id, unsent));
         }
     }
 }

@@ -226,6 +226,7 @@ pub(crate) fn error(ui: &mut Ui, spec: &ViewSpec, message: &str, ui_state: &mut 
             text,
             panel: Some(spec.id.clone()),
             file: None,
+            attachments: Vec::new(),
         });
         ui_state.ask_agent(None);
     }

@@ -4892,6 +4892,7 @@ dependencies = [
  "chrono",
  "eframe",
  "egui_kittest",
+ "leviath-core",
  "pipeui-core",
  "pipeui-egui",
  "pipeui-surface",

@@ -497,11 +497,13 @@ fn ask(ctx: &mut Ctx<'_>, key: &str) {
             conversation: conversation.clone(),
             text,
             panel,
+            attachments: Vec::new(),
         }),
         None => ctx.ui_state.unsent.push(Unsent {
             text,
             panel,
             file: None,
+            attachments: Vec::new(),
         }),
     }
 }

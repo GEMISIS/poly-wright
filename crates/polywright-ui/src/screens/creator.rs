@@ -217,6 +217,7 @@ fn send_brief(flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
             text,
             panel: None,
             file: None,
+            attachments: Vec::new(),
         });
     }
 }

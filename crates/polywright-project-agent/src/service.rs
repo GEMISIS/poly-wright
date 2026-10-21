@@ -364,7 +364,12 @@ impl Service {
                 conversation,
                 text,
                 panel,
-            } => self.send_message(&conversation, text, panel, None),
+                attachments,
+            } => self.send_attached(&conversation, text, panel, None, attachments),
+            Command::StageAttachment { id, source } => self.stage_attachment(id, source),
+            Command::LoadAttachmentPicture { sha256, path } => {
+                self.load_attachment_picture(sha256, path);
+            }
             Command::AnswerQuestion {
                 conversation,
                 question,
@@ -454,7 +459,8 @@ impl Service {
                 conversation,
                 text,
                 file,
-            } => self.send_message(&conversation, text, None, Some(file)),
+                attachments,
+            } => self.send_attached(&conversation, text, None, Some(file), attachments),
             Command::Pipe(command) => self.pipe(command),
             Command::Browse(command) => self.browse(command),
         }

@@ -6,14 +6,15 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
-    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FieldType, FollowUpTaskArgs, LIST_DIR,
-    ListDirArgs, MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PANEL,
-    PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs, PanelsDesigned, PanelsPlanned,
-    ProposePanelArgs, ProposeProjectArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField,
-    ProposedKind, ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG,
-    RESTORE_PANEL, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs,
-    SEARCH_FILES, STOP_TASK, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
-    TASK_STATUS, TaskStatusArgs, WorkflowStep,
+    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FieldType, FollowUpTaskArgs,
+    KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MESSAGE_TASK, MessageTaskArgs,
+    PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    PanelIdArgs, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
+    ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind, ProposedRef,
+    ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK,
+    ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS,
+    TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -324,6 +325,11 @@ fn every_project_agent_tool_matches_its_argument_type() {
         &tools,
         CHECK_CAPABILITY,
         json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws sprites"}]}),
+    );
+    holds::<KeepAttachmentArgs>(
+        &tools,
+        KEEP_ATTACHMENT,
+        json!({"attachment": "attachment/drop", "kind": "character", "item": "mira", "slot": "sheet"}),
     );
     holds::<ProposePanelArgs>(
         &tools,
@@ -760,6 +766,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             STOP_TASK,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
+            KEEP_ATTACHMENT,
             PROPOSE_PANEL,
             READ_PANEL,
             PANEL_VERSIONS,

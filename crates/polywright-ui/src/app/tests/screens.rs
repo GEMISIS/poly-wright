@@ -151,6 +151,7 @@ fn without_a_model_the_creator_asks_to_connect_one_and_then_starts() {
             conversation: conv(),
             text: "A planning app.".to_string(),
             panel: None,
+            attachments: Vec::new(),
         }]
     );
 }
@@ -406,6 +407,7 @@ fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
                 conversation: conv(),
                 text: expected.to_string(),
                 panel: None,
+                attachments: Vec::new(),
             }),
             "{expected}"
         );

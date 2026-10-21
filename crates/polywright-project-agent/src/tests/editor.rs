@@ -54,6 +54,7 @@ fn a_message_about_part_of_a_file_shows_the_file_and_tells_the_agent_the_selecti
         conversation,
         text: "What does this do?".to_owned(),
         file: file.clone(),
+        attachments: Vec::new(),
     });
     let shown = h.message(
         "the question",

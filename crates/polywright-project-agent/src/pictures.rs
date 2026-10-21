@@ -49,10 +49,16 @@ pub(crate) fn decode(path: &str, bytes: &[u8]) -> PictureLoad {
     if !DECODED.contains(&kind.as_str()) {
         return PictureLoad::Failed(format!("PolyWright can't show .{kind} pictures yet."));
     }
+    decode_image(path, bytes)
+}
+
+/// `bytes`, a picture called `name`, decoded whatever its kind and scaled
+/// down to [`MAX_SIDE`].
+pub(crate) fn decode_image(name: &str, bytes: &[u8]) -> PictureLoad {
     let decoded = match image::load_from_memory(bytes) {
         Ok(decoded) => decoded,
         Err(error) => {
-            return PictureLoad::Failed(format!("{path} couldn't be read as a picture: {error}."));
+            return PictureLoad::Failed(format!("{name} couldn't be read as a picture: {error}."));
         }
     };
     let fitted = match decoded.width().max(decoded.height()) > MAX_SIDE {
