@@ -89,9 +89,7 @@ fn a_saved_conversation_reopens_and_an_old_question_can_still_be_answered() {
         category: DecisionCategory::Design,
         impact: Impact::Low,
     };
-    let user = TurnItem::User {
-        text: "Make it pretty".to_string(),
-    };
+    let user = TurnItem::user("Make it pretty".to_string());
     let asked = call("c_old", ASK_USER, json!({}));
     for record in [
         TranscriptRecord::Message {
@@ -143,9 +141,7 @@ fn a_saved_conversation_reopens_and_an_old_question_can_still_be_answered() {
                 output: INTERRUPTED.to_string(),
                 is_error: true
             },
-            TurnItem::User {
-                text: "About your earlier question \"Which colour?\": Blue".to_string()
-            },
+            TurnItem::user("About your earlier question \"Which colour?\": Blue".to_string()),
         ]
     );
     h.stop();

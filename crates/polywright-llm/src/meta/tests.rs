@@ -7,8 +7,11 @@ use std::future::Future;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
+use leviath_core::region::Volatility;
 use polywright_backend::fake::FakeCredentials;
-use polywright_backend::{ContextBlock, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage};
+use polywright_backend::{
+    BlobSource, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage, text_region,
+};
 use polywright_core::settings::{MemorySettingsStore, SettingsError, UserSettings};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -231,15 +234,16 @@ fn reasoner(url: &str, key: Option<&str>) -> MetaReasoner {
 fn request() -> TurnRequest {
     TurnRequest {
         instructions: "Be brief.".to_string(),
-        context: vec![ContextBlock {
-            label: "project".to_string(),
-            text: "todo".to_string(),
-        }],
-        history: vec![TurnItem::User {
-            text: "hi".to_string(),
-        }],
+        context: vec![text_region(
+            "project",
+            Volatility::Stable,
+            "todo".to_string(),
+        )],
+        history: vec![TurnItem::user("hi")],
         tools: Vec::new(),
         model: "muse-spark-1.3".to_string(),
+        input_types: Vec::new(),
+        blobs: BlobSource::default(),
         effort: Some("low".to_string()),
         max_output_tokens: Some(8192),
         cancel: CancelToken::new(),
@@ -458,7 +462,7 @@ async fn a_text_turn_posts_the_body_with_the_key_and_streams_the_reply() {
             "max_output_tokens": 8192,
             "input": [
                 { "type": "message", "role": "developer",
-                  "content": [{ "type": "input_text", "text": "## project\n\ntodo" }] },
+                  "content": [{ "type": "input_text", "text": "## project\ntodo" }] },
                 { "type": "message", "role": "user",
                   "content": [{ "type": "input_text", "text": "hi" }] },
             ],

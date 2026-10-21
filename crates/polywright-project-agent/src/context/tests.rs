@@ -75,6 +75,7 @@ fn message(role: Role, content: MessageContent) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: None,
             at: Utc::now(),
             content,
@@ -331,9 +332,7 @@ fn the_decisions_block_lists_the_latest_thirty_accepted() {
 
 #[test]
 fn history_replays_model_items_and_drops_what_no_longer_parses() {
-    let user = TurnItem::User {
-        text: "hi".to_string(),
-    };
+    let user = TurnItem::user("hi".to_string());
     let opaque = TurnItem::Opaque {
         item: json!({"type": "reasoning", "id": "r1"}),
     };
@@ -366,9 +365,7 @@ fn dangling_calls_are_the_ones_without_a_result() {
         is_error: false,
     };
     let history = vec![
-        TurnItem::User {
-            text: "go".to_string(),
-        },
+        TurnItem::user("go".to_string()),
         call("a"),
         call("b"),
         result("a"),
@@ -425,9 +422,7 @@ fn output_of(items: &[TurnItem], id: &str) -> String {
 #[test]
 fn tool_results_older_than_six_rounds_are_trimmed_in_the_request() {
     let long = "a".repeat(OLD_RESULT_BYTES + 10);
-    let mut history = vec![TurnItem::User {
-        text: "go".to_string(),
-    }];
+    let mut history = vec![TurnItem::user("go".to_string())];
     // The oldest round has a long and a short result; then seven rounds of
     // one long result each.
     history.push(result("old-long", long.clone()));
@@ -625,5 +620,122 @@ fn every_landing_state_has_words() {
             "a file waits for the user",
             "undone",
         ]
+    );
+}
+
+fn attachment(n: usize) -> polywright_core::conversation::Attachment {
+    let blob = leviath_core::mime::Blob::new("image/png".parse().unwrap(), vec![n as u8])
+        .named(format!("pic{n}.png"))
+        .describe(&leviath_core::mime::MimeRegistry::builtin());
+    polywright_core::conversation::Attachment {
+        item: polywright_core::ItemId(format!("pic{n}")),
+        name: format!("pic{n}.png"),
+        path: pipeui_core::path::ProjectPath::new(&format!(
+            ".polywright/local/blobs/{}",
+            blob.sha256
+        ))
+        .unwrap(),
+        blob,
+    }
+}
+
+fn with_attachments(
+    text: &str,
+    attachments: Vec<polywright_core::conversation::Attachment>,
+) -> TranscriptRecord {
+    let TranscriptRecord::Message { mut message } =
+        message(Role::User, MessageContent::Text { text: text.into() })
+    else {
+        unreachable!("message makes a message")
+    };
+    message.attachments = attachments;
+    TranscriptRecord::Message { message }
+}
+
+#[test]
+fn the_attachments_region_lists_the_latest_by_item_oldest_first() {
+    assert_eq!(attachments_block(&[]), None);
+    let records: Vec<TranscriptRecord> = (0..RECENT_ATTACHMENTS + 2)
+        .map(|n| with_attachments("look", vec![attachment(n)]))
+        .collect();
+    let text = attachments_block(&records).unwrap();
+    let lines: Vec<&str> = text.lines().skip(1).collect();
+    assert_eq!(lines.len(), RECENT_ATTACHMENTS);
+    assert!(
+        lines[0].starts_with("- attachment/pic2: [image/png"),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[0].ends_with("pic2.png"), "{}", lines[0]);
+}
+
+#[test]
+fn the_kinds_region_adds_the_agents_that_work_on_items() {
+    let mut artist = crate::tests::kinds::artist();
+    assert_eq!(kinds_block("- shot (Shot)", &[]), "- shot (Shot)");
+    let mut plain = artist.clone();
+    plain.consumes.clear();
+    plain.produces.clear();
+    assert_eq!(kinds_block("- shot (Shot)", &[plain]), "- shot (Shot)");
+    artist.consumes.clear();
+    assert_eq!(
+        kinds_block("- shot (Shot)", &[artist]),
+        "- shot (Shot)\n\nThe project's agents that work on items:\n- storyboard-artist \
+         (Storyboard artist): consumes nothing; produces shot.frame"
+    );
+}
+
+#[test]
+fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() {
+    use crate::tests::kinds::*;
+    use crate::tests::support::Rig;
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.backend.inner.on_models(Ok(vec![muse()]));
+    let unit = rig.unit();
+    let pic = attachment(1);
+    unit.service.store.put_blob(&pic.blob.sha256, &[1]).unwrap();
+    let records = [
+        with_attachments("what is this, next to @character/mira?", vec![pic.clone()]),
+        TranscriptRecord::ModelItems {
+            items: vec![
+                serde_json::to_value(TurnItem::User {
+                    text: "what is this?".into(),
+                    parts: vec![pic.part()],
+                })
+                .unwrap(),
+            ],
+        },
+    ];
+    let agent = unit
+        .service
+        .agent(polywright_core::conversation::ConversationKind::ProjectAgent);
+    let turn = request(&unit.service, agent, &records, CancelToken::new());
+    assert_eq!(turn.input_types, muse().input_types);
+    let names: Vec<&str> = turn.context.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "project",
+            "kinds",
+            "files",
+            "decisions",
+            "tasks",
+            "panels",
+            "attachments",
+            "focus"
+        ]
+    );
+    assert_eq!(turn.blobs.fetch(&pic.blob).as_deref(), Some(&[1u8][..]));
+    let sheet = crate::tests::kinds::part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    assert_eq!(turn.blobs.fetch(&sheet).as_deref(), Some(&b"mira"[..]));
+    let plain = [message(
+        Role::User,
+        MessageContent::Text { text: "hi".into() },
+    )];
+    let text_only = request(&unit.service, agent, &plain, CancelToken::new());
+    assert!(
+        text_only.input_types.is_empty(),
+        "never asked for text alone"
     );
 }

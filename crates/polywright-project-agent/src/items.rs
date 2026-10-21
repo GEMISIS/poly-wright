@@ -262,7 +262,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
 
 /// One line about `item` into `text`, after `lead`: its key, its fields,
 /// its files and its links.
-fn describe(text: &mut String, item: &ItemRecord, lead: &str) {
+pub(crate) fn describe(text: &mut String, item: &ItemRecord, lead: &str) {
     let _ = write!(text, "{lead}{}", item.key());
     if !item.fields.is_empty() {
         let fields = Value::Object(item.fields.clone());

@@ -163,6 +163,7 @@ fn said(role: Role, text: &str) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: None,
             at: stamp(),
             content: MessageContent::Text {

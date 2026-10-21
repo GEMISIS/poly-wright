@@ -1,0 +1,416 @@
+//! Which of the project's items a Project Agent turn sees, in its `focus`
+//! context: chosen by structure, never by guessing what is relevant.
+//!
+//! An item is in focus when the user's latest message
+//!
+//! - mentions it as `@kind/id`, such as `@shot/opening` ([`mentions`]);
+//! - has it attached, such as a picture dropped into the composer;
+//! - was written from a panel that shows it: the kinds the panel `edits`,
+//!   the items its `items` sources read, and the items whose files its
+//!   `file` sources and sinks are bound to;
+//! - names its kind, such as "the shots" for a project kind `shot`.
+//!
+//! Items those first three reach through a ref, one hop out, are in focus
+//! too, since they are what keeps the work consistent: the character a shot
+//! shows. Each item is one entry of the region, keyed by `kind/id`, with
+//! its fields and links as text and its files as stored parts, which go to
+//! the model as pictures or clips when it takes them and as their stand-in
+//! text when it does not. The region has budgets of items, of text and of
+//! files, and says what it left out when it is full.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use leviath_core::mime::{Part, sha256_hex};
+use leviath_core::region::{EntryContent, Region, RegionKind, Volatility};
+use pipeui_core::path::ProjectPath;
+use polywright_backend::BlobSource;
+use polywright_core::conversation::{Message, MessageContent, Role};
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::{KindCatalog, KindId};
+use polywright_core::pipe_items;
+use polywright_core::store::TranscriptRecord;
+use serde_json::Value;
+
+use crate::context::{clipped, messages};
+use crate::items::describe;
+use crate::service::Service;
+
+/// The region the selected items are in.
+pub(crate) const FOCUS: &str = "focus";
+/// The most items in focus.
+pub(crate) const MAX_ITEMS: usize = 12;
+/// The most bytes of text the items in focus carry together.
+pub(crate) const MAX_BYTES: usize = 8 * 1024;
+/// The most bytes of text one item in focus carries.
+pub(crate) const ITEM_BYTES: usize = 1024;
+/// The most files the items in focus carry together, so one turn can't
+/// flood the model with pictures.
+pub(crate) const MAX_FILES: usize = 8;
+/// The most items one panel or one named kind brings into focus before
+/// the budget is even reached.
+pub(crate) const PER_SOURCE: usize = 24;
+/// What marks the end of the `focus` region when it left items out.
+pub(crate) const LEFT_OUT: &str = "Left out to keep the context small";
+
+/// Why an item is in focus, the strongest reason first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Why {
+    /// The user mentioned it as `@kind/id`.
+    Mentioned,
+    /// The user attached it.
+    Attached,
+    /// The panel the user asked from shows it.
+    Panel,
+    /// An item in focus for one of the reasons above links to it.
+    Linked,
+    /// The user named its kind.
+    KindNamed,
+}
+
+impl Why {
+    /// Why, in words.
+    fn words(self) -> &'static str {
+        match self {
+            Self::Mentioned => "the user mentioned it",
+            Self::Attached => "the user attached it",
+            Self::Panel => "the panel the user asked from shows it",
+            Self::Linked => "an item in focus links to it",
+            Self::KindNamed => "the user named its kind",
+        }
+    }
+}
+
+/// What the user's latest message gives the selection: what it says, what
+/// it attached, and the panel it was written from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// The text.
+    pub(crate) text: String,
+    /// The attachment items, as keys.
+    pub(crate) attached: Vec<ItemKey>,
+    /// The panel's id.
+    pub(crate) panel: Option<String>,
+}
+
+impl Asked {
+    /// The latest message the user wrote in `records`; empty when there is
+    /// none.
+    pub(crate) fn latest(records: &[TranscriptRecord]) -> Self {
+        let latest = messages(records)
+            .into_iter()
+            .rev()
+            .find(|message| message.role == Role::User && text_of(message).is_some());
+        let Some(message) = latest else {
+            return Self::default();
+        };
+        let attached = message
+            .attachments
+            .iter()
+            .map(|attachment| ItemKey {
+                kind: KindId::new(polywright_core::kind::ATTACHMENT)
+                    .expect("a core kind's id is valid"),
+                id: attachment.item.clone(),
+            })
+            .collect();
+        Self {
+            text: text_of(&message).unwrap_or_default(),
+            attached,
+            panel: message.panel,
+        }
+    }
+}
+
+/// The text of a message the user wrote.
+fn text_of(message: &Message) -> Option<String> {
+    match &message.content {
+        MessageContent::Text { text } => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// The items `text` mentions as `@kind/id`, in order, each once. An `@`
+/// inside a word, as in an email address, mentions nothing.
+pub(crate) fn mentions(text: &str) -> Vec<ItemKey> {
+    let mut found: Vec<ItemKey> = Vec::new();
+    let mut previous = ' ';
+    for (at, c) in text.char_indices() {
+        let starts = c == '@' && !(previous.is_alphanumeric() || previous == '_');
+        previous = c;
+        if !starts {
+            continue;
+        }
+        let rest = text.get(at + 1..).unwrap_or_default();
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/')))
+            .unwrap_or(rest.len());
+        let word = rest.get(..end).unwrap_or_default().trim_end_matches('/');
+        if let Ok(key) = ItemKey::parse(word)
+            && !found.contains(&key)
+        {
+            found.push(key);
+        }
+    }
+    found
+}
+
+/// The project's own kinds `text` names, by id or by name, singular or
+/// plural ("shot", "shots", "Storyboard frames" for a kind named
+/// "Storyboard frame"). Core kinds are common words, so they never count.
+pub(crate) fn named_kinds(text: &str, catalog: &KindCatalog) -> Vec<KindId> {
+    let lower = format!(" {} ", words(text).join(" "));
+    catalog
+        .kinds()
+        .into_iter()
+        .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+        .filter(|kind| {
+            let id = kind.id.as_str().replace(['-', '_'], " ");
+            let name = words(&kind.name).join(" ");
+            [id, name].iter().any(|said| {
+                lower.contains(&format!(" {said} ")) || lower.contains(&format!(" {said}s "))
+            })
+        })
+        .map(|kind| kind.id.clone())
+        .collect()
+}
+
+/// The words of `text`, lowercase.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The kinds a panel document `edits`, and the kinds its `items` sources
+/// read, each with the source's query when it has one.
+pub(crate) fn panel_kinds(
+    document: &Value,
+) -> Vec<(String, Option<serde_json::Map<String, Value>>)> {
+    let edits = document["edits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|kind| (kind.to_string(), None));
+    let sources = document["sources"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter(|node| node["kind"] == "items")
+        .filter_map(|node| {
+            let kind = node["of"].as_str()?;
+            Some((kind.to_string(), node["query"].as_object().cloned()))
+        });
+    edits.chain(sources).collect()
+}
+
+/// The `focus` region and where its files' bytes are.
+#[derive(Debug, Default)]
+pub(crate) struct Focus {
+    /// The region; `None` when no item is in focus.
+    pub(crate) region: Option<Region>,
+    /// Each file in it, by SHA-256: where it is in the project.
+    pub(crate) paths: BTreeMap<String, ProjectPath>,
+}
+
+impl Service {
+    /// The items in focus for `asked`, as the `focus` region. Files whose
+    /// bytes `sent` already carries (what the user attached, which goes
+    /// with their message) go as text only, so no picture is sent twice.
+    pub(crate) fn focus(&self, asked: &Asked, sent: &BTreeSet<String>) -> Focus {
+        let chosen = self.focus_items(asked);
+        if chosen.is_empty() {
+            return Focus::default();
+        }
+        let mut region = Region::new(
+            FOCUS.to_string(),
+            RegionKind::HashMap { max_entries: None },
+            usize::MAX,
+        );
+        region.volatility = Volatility::Rewritten;
+        let mut paths = BTreeMap::new();
+        let mut bytes = 0;
+        let mut files = 0;
+        let mut left: Vec<String> = Vec::new();
+        for (index, (item, why)) in chosen.iter().enumerate() {
+            let key = item.key().to_string();
+            let mut text = String::new();
+            describe(&mut text, item, "");
+            let text = clipped(
+                &format!("{} ({})", text.trim_end(), why.words()),
+                ITEM_BYTES,
+            );
+            if index >= MAX_ITEMS || bytes + text.len() > MAX_BYTES {
+                left.push(key);
+                continue;
+            }
+            bytes += text.len();
+            let mut parts = vec![Part::text(text)];
+            for part in &item.parts {
+                let sha = &part.blob.sha256;
+                if files >= MAX_FILES || sent.contains(sha) || part.is_orphaned(&self.project.root)
+                {
+                    continue;
+                }
+                files += 1;
+                paths.insert(sha.clone(), part.path.clone());
+                parts.push(Part::stored(part.blob.clone()).named(part.path.as_str()));
+            }
+            let content = EntryContent::from_parts(parts);
+            let tokens = content.tokens(None);
+            region
+                .add_keyed_entry(&key, content, tokens)
+                .expect("a region with no budget or accepts list takes any entry");
+        }
+        if !left.is_empty() {
+            let note = format!("{LEFT_OUT}: {}.", left.join(", "));
+            let tokens = leviath_core::estimate_tokens(&note);
+            region
+                .add_entry(note, tokens)
+                .expect("a region with no budget or accepts list takes any entry");
+        }
+        Focus {
+            region: Some(region),
+            paths,
+        }
+    }
+
+    /// The items in focus for `asked`, each once, for its strongest reason,
+    /// strongest first.
+    fn focus_items(&self, asked: &Asked) -> Vec<(ItemRecord, Why)> {
+        let mut chosen: Vec<(ItemRecord, Why)> = Vec::new();
+        let add = |item: ItemRecord, why: Why, chosen: &mut Vec<(ItemRecord, Why)>| {
+            if !chosen.iter().any(|(had, _)| had.key() == item.key()) {
+                chosen.push((item, why));
+            }
+        };
+        for key in mentions(&asked.text) {
+            self.load(&key)
+                .into_iter()
+                .for_each(|item| add(item, Why::Mentioned, &mut chosen));
+        }
+        for key in &asked.attached {
+            self.load(key)
+                .into_iter()
+                .for_each(|item| add(item, Why::Attached, &mut chosen));
+        }
+        for item in self.panel_items(asked.panel.as_deref()) {
+            add(item, Why::Panel, &mut chosen);
+        }
+        let linked: Vec<ItemKey> = chosen
+            .iter()
+            .flat_map(|(item, _)| item.refs.iter().map(|link| link.key()))
+            .collect();
+        for key in linked {
+            self.load(&key)
+                .into_iter()
+                .for_each(|item| add(item, Why::Linked, &mut chosen));
+        }
+        if let Ok((catalog, _)) = self.kinds() {
+            for kind in named_kinds(&asked.text, &catalog) {
+                for item in self.of_kind(&kind, None) {
+                    add(item, Why::KindNamed, &mut chosen);
+                }
+            }
+        }
+        chosen
+    }
+
+    /// The item `key`, when it has a record that can be read.
+    fn load(&self, key: &ItemKey) -> Option<ItemRecord> {
+        self.store.load_item(key).ok().flatten()
+    }
+
+    /// The first [`PER_SOURCE`] items of `kind` that pass `query`.
+    fn of_kind(
+        &self,
+        kind: &KindId,
+        query: Option<&serde_json::Map<String, Value>>,
+    ) -> Vec<ItemRecord> {
+        let mut items = self.store.load_items(kind).unwrap_or_default();
+        items.retain(|item| pipe_items::matches(item, query));
+        items.truncate(PER_SOURCE);
+        items
+    }
+
+    /// The items the panel `panel` shows: the kinds it edits and its items
+    /// sources read, then the items whose files it is bound to.
+    fn panel_items(&self, panel: Option<&str>) -> Vec<ItemRecord> {
+        let Some(panel) = panel else {
+            return Vec::new();
+        };
+        let workspace = self.store.load_workspace().unwrap_or_default();
+        let Some(view) = workspace.views.iter().find(|view| view.id == panel) else {
+            return Vec::new();
+        };
+        let mut items: Vec<ItemRecord> = panel_kinds(&view.doc)
+            .into_iter()
+            .filter_map(|(kind, query)| Some((KindId::new(&kind).ok()?, query)))
+            .flat_map(|(kind, query)| self.of_kind(&kind, query.as_ref()))
+            .collect();
+        let files = crate::panels::bound_files(&view.doc);
+        if !files.is_empty() {
+            let bound = self.store.load_all_items().unwrap_or_default();
+            let shown = bound.into_iter().filter(|item| {
+                item.parts
+                    .iter()
+                    .any(|part| files.contains(part.path.as_str()))
+            });
+            items.extend(shown.take(PER_SOURCE));
+        }
+        items
+    }
+
+    /// Where a request's stored parts get their bytes: the project file a
+    /// part in focus was recorded from (in `paths`, while it still holds
+    /// those bytes), or else the blob cache, which holds what the user
+    /// attached.
+    pub(crate) fn blob_source(&self, paths: BTreeMap<String, ProjectPath>) -> BlobSource {
+        let root = self.project.root.clone();
+        let store = Arc::clone(&self.store);
+        BlobSource::new(move |blob| {
+            let from_file = paths
+                .get(&blob.sha256)
+                .and_then(|path| std::fs::read(root.join(path.as_str())).ok())
+                .filter(|bytes| sha256_hex(bytes) == blob.sha256);
+            from_file
+                .or_else(|| store.load_blob(&blob.sha256).ok().flatten())
+                .map(Arc::from)
+        })
+    }
+
+    /// The input types of the model `model`, as the backend's catalog lists
+    /// them (Meta's row first, since the Project Agent runs there), asked
+    /// once per model and kept. Empty, so every stored part goes as its
+    /// stand-in, while the catalog can't be read or doesn't list it; that
+    /// is asked again next time.
+    pub(crate) fn model_inputs(&self, model: &str) -> Vec<String> {
+        let kept = self
+            .model_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(model)
+            .cloned();
+        if let Some(inputs) = kept {
+            return inputs;
+        }
+        let models = self
+            .runtime
+            .block_on(self.backend.models())
+            .unwrap_or_default();
+        let mut rows: Vec<_> = models.iter().filter(|row| row.model == model).collect();
+        rows.sort_by_key(|row| row.provider != "meta");
+        let Some(row) = rows.first() else {
+            return Vec::new();
+        };
+        self.model_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(model.to_string(), row.input_types.clone());
+        row.input_types.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests;

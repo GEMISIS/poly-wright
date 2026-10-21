@@ -7,7 +7,7 @@ use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_testkit::{Recorder, with_silenced_panics};
 
 use super::*;
-use crate::reasoner::{CancelToken, StopReason, TurnItem, Usage};
+use crate::reasoner::{BlobSource, CancelToken, StopReason, TurnItem, Usage};
 
 /// Panic while holding `mutex`, so every later lock sees it poisoned: the
 /// fakes are shared across test threads and must keep working after one of
@@ -83,11 +83,11 @@ fn turn_request(text: &str) -> TurnRequest {
     TurnRequest {
         instructions: "Be the Project Agent".to_string(),
         context: vec![],
-        history: vec![TurnItem::User {
-            text: text.to_string(),
-        }],
+        history: vec![TurnItem::user(text)],
         tools: vec![],
         model: "muse-spark-1.3".to_string(),
+        input_types: vec![],
+        blobs: BlobSource::default(),
         effort: Some("low".to_string()),
         max_output_tokens: Some(8192),
         cancel: CancelToken::new(),

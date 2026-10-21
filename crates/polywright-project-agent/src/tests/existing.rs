@@ -82,12 +82,7 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
             .starts_with("You are the Project Creator, for an existing project.")
     );
     assert_eq!(first.tools, h.rig.catalog.existing_project_creator.tools);
-    assert_eq!(
-        first.history,
-        vec![TurnItem::User {
-            text: READ_FIRST.to_string()
-        }]
-    );
+    assert_eq!(first.history, vec![TurnItem::user(READ_FIRST.to_string())]);
     answer_first(&mut h, &creator);
     let question = h.question();
     assert_eq!(

@@ -335,9 +335,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     );
     assert_eq!(
         last_item(fourth),
-        TurnItem::User {
-            text: "How did it go?".to_string()
-        }
+        TurnItem::user("How did it go?".to_string())
     );
     assert_eq!(block(fourth, "decisions"), "- Which accent colour?: Blue");
     // It landed in the project through the lander; git was never asked.
@@ -356,17 +354,18 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             .contains("- investigator: does investigator work (read-only)\n")
     );
     assert!(first.instructions.contains("Autonomy: Balanced."));
-    let labels: Vec<&str> = first.context.iter().map(|b| b.label.as_str()).collect();
-    assert_eq!(labels, ["project", "files", "tasks", "decisions", "panels"]);
+    let labels: Vec<&str> = first.context.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["project", "kinds", "files", "decisions", "tasks", "panels"]
+    );
     assert_eq!(block(first, "files"), "src/\n  app.js\nindex.html");
     assert_eq!(block(first, "tasks"), "No tasks yet.");
     assert_eq!(block(first, "decisions"), "No decisions recorded yet.");
     assert_eq!(block(first, "panels"), crate::context::NO_PANELS);
     assert_eq!(
         first.history,
-        vec![TurnItem::User {
-            text: "Make the accent nicer".to_string()
-        }]
+        vec![TurnItem::user("Make the accent nicer".to_string())]
     );
     assert_eq!(first.model, DEFAULT_MODEL);
     assert_eq!(first.effort.as_deref(), Some("low"));

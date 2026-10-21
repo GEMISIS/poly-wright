@@ -1,21 +1,80 @@
 //! Reasoners: where the Project Agent's turns run (Meta's Model API, at first).
+//!
+//! A turn's context is a list of Leviath [`Region`]s, laid out the way a
+//! Leviath run lays out its own: each region is labelled with its name, the
+//! stable ones go first so providers can cache the prefix, and the stored
+//! parts they hold (pictures, clips, documents, by [`BlobRef`]) travel beside
+//! the text. A request names bytes only by reference; the reasoner asks the
+//! request's [`BlobSource`] for them right before it sends, and sends each
+//! one natively or as its stand-in text, depending on what the model takes.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use leviath_core::mime::{BlobRef, Part};
+use leviath_core::region::{Region, RegionKind, Volatility};
 use serde::{Deserialize, Serialize};
 
 use crate::BoxFuture;
 
-/// A named piece of context for a turn, such as the project manifest or the
-/// file tree. Blocks are sent in order; keep the stable ones first so
-/// providers can cache the prefix.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextBlock {
-    /// What it is, such as `project`.
-    pub label: String,
-    /// Its text.
-    pub text: String,
+/// A region of `name` holding `text` as one entry, never evicted: how most
+/// of a turn's context is given. `volatility` says how much it moves between
+/// turns, which decides where it goes: stable ones first.
+pub fn text_region(name: &str, volatility: Volatility, text: String) -> Region {
+    let mut region = Region::new(name.to_string(), RegionKind::Pinned, usize::MAX);
+    region.volatility = volatility;
+    let tokens = leviath_core::estimate_tokens(&text);
+    region
+        .add_entry(text, tokens)
+        .expect("a region with no budget or accepts list takes any entry");
+    region
+}
+
+/// The text `region` reads as: its entries in order, each stored part as
+/// its stand-in.
+pub fn region_text(region: &Region) -> String {
+    let entries: Vec<&str> = region
+        .content
+        .iter()
+        .map(|entry| entry.content.as_str())
+        .collect();
+    entries.join("\n\n")
+}
+
+/// Fetches the bytes a stored part's reference names, or `None` when they
+/// can't be found.
+pub type FetchBlob = dyn Fn(&BlobRef) -> Option<Arc<[u8]>> + Send + Sync;
+
+/// Where a request's stored parts get their bytes: the project's blob cache,
+/// or the project file a part was recorded from. Asked on the blocking pool
+/// right before a request is sent, never while one is built, so a transcript
+/// or a request in memory holds references only.
+#[derive(Clone)]
+pub struct BlobSource(Arc<FetchBlob>);
+
+impl BlobSource {
+    /// A source that fetches with `fetch`.
+    pub fn new(fetch: impl Fn(&BlobRef) -> Option<Arc<[u8]>> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(fetch))
+    }
+
+    /// The bytes `blob` names, or `None` when they can't be found.
+    pub fn fetch(&self, blob: &BlobRef) -> Option<Arc<[u8]>> {
+        (self.0)(blob)
+    }
+}
+
+impl Default for BlobSource {
+    /// A source with no bytes: every stored part is sent as its stand-in.
+    fn default() -> Self {
+        Self::new(|_| None)
+    }
+}
+
+impl std::fmt::Debug for BlobSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BlobSource")
+    }
 }
 
 /// A tool the model may call.
@@ -38,6 +97,10 @@ pub enum TurnItem {
     User {
         /// The text.
         text: String,
+        /// What they attached to it, such as pictures, by reference: the
+        /// bytes stay in the project's blob cache.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parts: Vec<Part>,
     },
     /// The agent said this.
     Agent {
@@ -70,6 +133,16 @@ pub enum TurnItem {
     },
 }
 
+impl TurnItem {
+    /// The user said `text`, with nothing attached.
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User {
+            text: text.into(),
+            parts: Vec::new(),
+        }
+    }
+}
+
 /// A signal to stop a turn, shared between the caller and the reasoner.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
@@ -100,18 +173,25 @@ impl PartialEq for CancelToken {
 impl Eq for CancelToken {}
 
 /// Everything a reasoner needs for one turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TurnRequest {
     /// The agent's instructions.
     pub instructions: String,
-    /// Context, stable blocks first.
-    pub context: Vec<ContextBlock>,
+    /// Context, as regions (see [`text_region`]), sent most stable first
+    /// whatever their order here.
+    pub context: Vec<Region>,
     /// The conversation so far, oldest first, ending with the newest input.
     pub history: Vec<TurnItem>,
     /// The tools the agent may call.
     pub tools: Vec<ToolSpec>,
     /// The model to use.
     pub model: String,
+    /// The mime patterns the model takes, such as `image/*`, as Leviath's
+    /// catalog describes it. A stored part of a type outside them is sent as
+    /// its stand-in text; when this is empty, every one is.
+    pub input_types: Vec<String>,
+    /// Where stored parts' bytes come from.
+    pub blobs: BlobSource,
     /// The reasoning effort, such as `low`.
     pub effort: Option<String>,
     /// A cap on the reply's length.
@@ -241,8 +321,10 @@ mod tests {
     #[test]
     fn turn_items_round_trip_with_a_type_tag() {
         let items = [
+            TurnItem::user("Add a button"),
             TurnItem::User {
-                text: "Add a button".to_string(),
+                text: "Like this".to_string(),
+                parts: vec![Part::stored(picture())],
             },
             TurnItem::Agent {
                 text: "On it".to_string(),
@@ -261,13 +343,65 @@ mod tests {
                 item: serde_json::json!({"type": "reasoning", "encrypted_content": "x"}),
             },
         ];
-        let tags = ["user", "agent", "tool_call", "tool_result", "opaque"];
+        let tags = [
+            "user",
+            "user",
+            "agent",
+            "tool_call",
+            "tool_result",
+            "opaque",
+        ];
         for (item, tag) in items.into_iter().zip(tags) {
             let json = serde_json::to_value(&item).unwrap();
             assert_eq!(json["type"], tag);
             let back: TurnItem = serde_json::from_value(json).unwrap();
             assert_eq!(back, item);
         }
+    }
+
+    fn picture() -> BlobRef {
+        leviath_core::mime::Blob::new("image/png".parse().unwrap(), b"png".to_vec())
+            .named("cat.png")
+            .describe(&leviath_core::mime::MimeRegistry::builtin())
+    }
+
+    #[test]
+    fn a_user_item_keeps_references_to_what_was_attached_never_the_bytes() {
+        let item = TurnItem::User {
+            text: "Like this".to_string(),
+            parts: vec![Part::stored(picture())],
+        };
+        let json = serde_json::to_value(&item).unwrap();
+        assert_eq!(json["parts"][0]["body"]["sha256"], picture().sha256);
+        assert!(!json.to_string().contains("cG5n"), "no base64 bytes");
+        let plain = serde_json::to_value(TurnItem::user("hi")).unwrap();
+        assert!(plain.get("parts").is_none(), "{plain}");
+        let older: TurnItem = serde_json::from_value(serde_json::json!({
+            "type": "user", "text": "hi"
+        }))
+        .unwrap();
+        assert_eq!(older, TurnItem::user("hi"));
+    }
+
+    #[test]
+    fn a_text_region_holds_its_text_as_one_entry() {
+        let region = text_region("project", Volatility::Stable, "name = \"demo\"".into());
+        assert_eq!(region.name, "project");
+        assert_eq!(region.volatility, Volatility::Stable);
+        assert_eq!(region.kind, RegionKind::Pinned);
+        assert_eq!(region_text(&region), "name = \"demo\"");
+        let mut two = region.clone();
+        two.add_entry("more", 1).unwrap();
+        assert_eq!(region_text(&two), "name = \"demo\"\n\nmore");
+    }
+
+    #[test]
+    fn a_blob_source_fetches_with_its_function_and_the_default_has_nothing() {
+        let blob = picture();
+        let source = BlobSource::new(|blob: &BlobRef| Some(Arc::from(blob.sha256.as_bytes())));
+        assert_eq!(source.fetch(&blob).as_deref(), Some(blob.sha256.as_bytes()));
+        assert_eq!(BlobSource::default().fetch(&blob), None);
+        assert_eq!(format!("{:?}", source.clone()), "BlobSource");
     }
 
     #[test]

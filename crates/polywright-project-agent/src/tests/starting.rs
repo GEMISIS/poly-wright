@@ -467,7 +467,7 @@ fn a_game_that_exists_keeps_its_kinds_where_its_files_are_and_its_panels_edit_th
 /// The text of `request`'s last user item.
 fn last_user(request: &TurnRequest) -> String {
     match last_item(request) {
-        TurnItem::User { text } => text,
+        TurnItem::User { text, .. } => text,
         other => unreachable!("{other:?}"),
     }
 }

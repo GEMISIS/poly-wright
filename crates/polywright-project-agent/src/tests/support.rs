@@ -1509,8 +1509,7 @@ pub(crate) fn block(request: &TurnRequest, label: &str) -> String {
     request
         .context
         .iter()
-        .find(|block| block.label == label)
+        .find(|region| region.name == label)
+        .map(polywright_backend::region_text)
         .unwrap()
-        .text
-        .clone()
 }

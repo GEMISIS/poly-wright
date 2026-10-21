@@ -1,0 +1,384 @@
+//! Choosing the items in focus: mentions, attachments, the panel asked
+//! from, links one hop out, kinds named, and the budgets.
+
+use chrono::Utc;
+use leviath_core::mime::{BlobRef, MimeRegistry};
+use polywright_backend::{BackendError, region_text};
+use polywright_core::conversation::{Answer, Attachment};
+use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
+use polywright_core::{ItemId, MessageId, QuestionId};
+use serde_json::json;
+
+use super::*;
+use crate::tests::kinds::*;
+use crate::tests::support::*;
+
+fn rig() -> Rig {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig
+}
+
+fn asking(text: &str) -> Asked {
+    Asked {
+        text: text.to_string(),
+        ..Asked::default()
+    }
+}
+
+/// The keys of the focus region's entries, and the text of each.
+fn entries(focus: &Focus) -> Vec<(Option<String>, String)> {
+    focus
+        .region
+        .as_ref()
+        .unwrap()
+        .content
+        .iter()
+        .map(|entry| (entry.key.clone(), entry.content.inline_text()))
+        .collect()
+}
+
+fn keys(focus: &Focus) -> Vec<String> {
+    entries(focus)
+        .into_iter()
+        .filter_map(|(key, _)| key)
+        .collect()
+}
+
+#[test]
+fn mentions_are_at_kind_slash_id_each_once_and_never_inside_a_word() {
+    let text = "Look at @shot/opening, then @character/mira. Mail a@shot/x, not @Shot/x \
+                or @shot/ or @nothing; again @shot/opening/ (@location/dock)";
+    let found: Vec<String> = mentions(text).iter().map(ToString::to_string).collect();
+    assert_eq!(found, ["shot/opening", "character/mira", "location/dock"]);
+    assert!(mentions("").is_empty());
+}
+
+#[test]
+fn a_project_kind_is_named_by_id_or_name_singular_or_plural() {
+    let (catalog, _) = KindCatalog::with_project(story_kinds());
+    let named = |text: &str| -> Vec<String> {
+        named_kinds(text, &catalog)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert_eq!(named("Redraw the Shots"), ["shot"]);
+    assert_eq!(
+        named("which characters, at what location?"),
+        ["character", "location"]
+    );
+    assert!(named("a file, a task and a panel").is_empty(), "core kinds");
+    assert!(named("shotgun").is_empty());
+}
+
+#[test]
+fn a_panel_shows_the_kinds_it_edits_and_its_items_sources_read() {
+    let doc = json!({
+        "edits": ["shot", 3],
+        "sources": {
+            "cast": {"kind": "items", "of": "character", "query": {"id": "mira"}},
+            "all": {"kind": "items"},
+            "notes": {"kind": "file", "path": "notes.md"}
+        }
+    });
+    let kinds = panel_kinds(&doc);
+    assert_eq!(kinds[0], ("shot".to_string(), None));
+    assert_eq!(kinds[1].0, "character");
+    assert_eq!(kinds[1].1.as_ref().unwrap()["id"], "mira");
+    assert_eq!(kinds.len(), 2);
+    assert!(panel_kinds(&json!({})).is_empty());
+}
+
+fn record(message: Message) -> TranscriptRecord {
+    TranscriptRecord::Message { message }
+}
+
+fn user(text: &str, panel: Option<&str>, attachments: Vec<Attachment>) -> Message {
+    Message {
+        id: MessageId::generate(),
+        role: Role::User,
+        author: None,
+        panel: panel.map(str::to_string),
+        attachments,
+        file: None,
+        at: Utc::now(),
+        content: MessageContent::Text {
+            text: text.to_string(),
+        },
+    }
+}
+
+fn dropped() -> Attachment {
+    let blob = part(
+        "content",
+        ".polywright/local/blobs/dropped",
+        "image/webp",
+        b"drop",
+    )
+    .blob;
+    Attachment {
+        item: ItemId("drop".to_string()),
+        name: "dropped.webp".to_string(),
+        path: ProjectPath::new(".polywright/local/blobs/dropped").unwrap(),
+        blob,
+    }
+}
+
+#[test]
+fn the_latest_message_the_user_wrote_is_what_is_asked() {
+    assert_eq!(Asked::latest(&[]), Asked::default());
+    let answer = Message {
+        content: MessageContent::Answer {
+            question: QuestionId("q".to_string()),
+            answer: Answer::Option(0),
+        },
+        ..user("", None, Vec::new())
+    };
+    let records = [
+        record(user("first", None, Vec::new())),
+        record(user("this one", Some("board"), vec![dropped()])),
+        record(answer),
+    ];
+    let asked = Asked::latest(&records);
+    assert_eq!(asked.text, "this one");
+    assert_eq!(asked.panel.as_deref(), Some("board"));
+    assert_eq!(asked.attached, vec![key("attachment/drop")]);
+}
+
+#[test]
+fn a_mentioned_item_and_what_it_links_to_are_in_focus_with_their_files() {
+    let unit = rig().unit();
+    let focus = unit
+        .service
+        .focus(&asking("Redraw @shot/opening please"), &BTreeSet::new());
+    let region = focus.region.as_ref().unwrap();
+    assert_eq!(region.name, FOCUS);
+    assert_eq!(region.volatility, Volatility::Rewritten);
+    assert_eq!(keys(&focus), ["shot/opening", "character/mira"]);
+    let text = entries(&focus);
+    assert!(text[0].1.contains("the user mentioned it"), "{}", text[0].1);
+    assert!(text[1].1.contains("an item in focus links to it"));
+    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    assert_eq!(
+        focus.paths.get(&sheet.sha256).map(ProjectPath::as_str),
+        Some("art/mira.png")
+    );
+    let stored: Vec<&BlobRef> = region.content[1]
+        .content
+        .stored()
+        .filter_map(Part::blob)
+        .collect();
+    assert_eq!(stored, [&sheet]);
+    assert!(region_text(region).contains("art/mira.png"));
+}
+
+#[test]
+fn nothing_named_brings_nothing_into_focus() {
+    let unit = rig().unit();
+    let focus = unit.service.focus(&asking("hello"), &BTreeSet::new());
+    assert!(focus.region.is_none());
+    assert!(focus.paths.is_empty());
+    let missing = unit.service.focus(&asking("@prop/gone"), &BTreeSet::new());
+    assert!(missing.region.is_none());
+}
+
+#[test]
+fn an_attached_item_is_in_focus_without_sending_its_file_twice() {
+    let unit = rig().unit();
+    let asked = Asked {
+        attached: vec![key("attachment/drop")],
+        ..asking("what is this")
+    };
+    let sent = BTreeSet::from([dropped().blob.sha256]);
+    let focus = unit.service.focus(&asked, &sent);
+    assert_eq!(keys(&focus), ["attachment/drop"]);
+    assert!(entries(&focus)[0].1.contains("the user attached it"));
+    assert!(focus.paths.is_empty());
+}
+
+#[test]
+fn a_named_kind_brings_its_items() {
+    let unit = rig().unit();
+    let focus = unit
+        .service
+        .focus(&asking("how are the shots?"), &BTreeSet::new());
+    assert_eq!(keys(&focus), ["shot/opening"]);
+    assert!(entries(&focus)[0].1.contains("the user named its kind"));
+    unit.rig.store.fail.set("load_kinds");
+    let unread = unit
+        .service
+        .focus(&asking("how are the shots?"), &BTreeSet::new());
+    assert!(
+        unread.region.is_none(),
+        "kinds that can't be read name none"
+    );
+}
+
+fn with_panel(rig: &Rig, doc: Value) {
+    let workspace = WorkspaceManifest {
+        views: vec![ViewSpec {
+            id: "board".to_string(),
+            title: "Board".to_string(),
+            description: String::new(),
+            doc,
+            accepted: true,
+            storage: Default::default(),
+            error: None,
+        }],
+    };
+    rig.store.inner.save_workspace(&workspace).unwrap();
+}
+
+#[test]
+fn the_panel_asked_from_brings_the_items_it_shows() {
+    let rig = rig();
+    with_panel(
+        &rig,
+        json!({
+            "edits": ["shot", "Not A Kind"],
+            "sources": {
+                "sheet": {"kind": "file", "path": "art/mira.png"},
+                "cast": {"kind": "items", "of": "character", "query": {"id": "nobody"}}
+            }
+        }),
+    );
+    let unit = rig.unit();
+    let from = |panel: &str| Asked {
+        panel: Some(panel.to_string()),
+        ..asking("tidy this")
+    };
+    let focus = unit.service.focus(&from("board"), &BTreeSet::new());
+    assert_eq!(keys(&focus), ["shot/opening", "character/mira"]);
+    assert!(
+        entries(&focus)[1]
+            .1
+            .contains("the panel the user asked from shows it")
+    );
+    let gone = unit.service.focus(&from("gone"), &BTreeSet::new());
+    assert!(gone.region.is_none());
+}
+
+#[test]
+fn a_panel_bound_to_no_files_brings_only_its_kinds() {
+    let rig = rig();
+    with_panel(&rig, json!({"edits": ["character"]}));
+    let unit = rig.unit();
+    let asked = Asked {
+        panel: Some("board".to_string()),
+        ..asking("tidy this")
+    };
+    assert_eq!(
+        keys(&unit.service.focus(&asked, &BTreeSet::new())),
+        ["character/mira"]
+    );
+}
+
+#[test]
+fn the_budgets_leave_out_items_and_files_and_say_so() {
+    let rig = rig();
+    let store = &rig.store.inner;
+    let root = rig.project.root.clone();
+    let mut text = String::new();
+    for n in 0..MAX_ITEMS + 2 {
+        let id = format!("extra{n:02}");
+        let path = format!("art/{id}.png");
+        std::fs::write(root.join(&path), id.as_bytes()).unwrap();
+        let mut extra = item(&format!("character/{id}"));
+        extra
+            .parts
+            .push(part("sheet", &path, "image/png", id.as_bytes()));
+        store.save_item(&extra).unwrap();
+        text.push_str(&format!("@character/{id} "));
+    }
+    let mut ghost = item("location/ghost");
+    ghost
+        .parts
+        .push(part("plate", "art/none.png", "image/png", b"x"));
+    store.save_item(&ghost).unwrap();
+    text.push_str("@location/ghost");
+    let unit = rig.unit();
+    let focus = unit.service.focus(&asking(&text), &BTreeSet::new());
+    let all = entries(&focus);
+    assert_eq!(keys(&focus).len(), MAX_ITEMS);
+    assert_eq!(focus.paths.len(), MAX_FILES);
+    let (key, note) = all.last().unwrap();
+    assert_eq!(*key, None);
+    assert!(note.starts_with(LEFT_OUT), "{note}");
+    assert!(note.contains("character/extra12, character/extra13, location/ghost"));
+}
+
+#[test]
+fn an_item_over_the_text_budget_is_cut_and_the_region_stops_at_its_total() {
+    let rig = rig();
+    let store = &rig.store.inner;
+    let mut text = String::new();
+    for n in 0..MAX_ITEMS {
+        let mut long = item(&format!("location/long{n:02}"));
+        long.fields
+            .insert("notes".into(), json!("x".repeat(ITEM_BYTES)));
+        store.save_item(&long).unwrap();
+        text.push_str(&format!("@location/long{n:02} "));
+    }
+    let unit = rig.unit();
+    let focus = unit.service.focus(&asking(&text), &BTreeSet::new());
+    let all = entries(&focus);
+    assert!(all[0].1.ends_with(crate::context::CUT), "{}", all[0].1);
+    let kept = keys(&focus).len();
+    assert_eq!(kept, MAX_BYTES / (ITEM_BYTES + crate::context::CUT.len()));
+    assert!(all.last().unwrap().1.starts_with(LEFT_OUT));
+}
+
+#[test]
+fn bytes_come_from_the_recorded_file_while_it_holds_them_or_else_the_blob_cache() {
+    let rig = rig();
+    let unit = rig.unit();
+    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    let cached = part("content", "x.png", "image/png", b"cached").blob;
+    unit.service
+        .store
+        .put_blob(&cached.sha256, b"cached")
+        .unwrap();
+    let paths = BTreeMap::from([
+        (
+            sheet.sha256.clone(),
+            ProjectPath::new("art/mira.png").unwrap(),
+        ),
+        (
+            cached.sha256.clone(),
+            ProjectPath::new("art/gone.png").unwrap(),
+        ),
+    ]);
+    let source = unit.service.blob_source(paths);
+    assert_eq!(source.fetch(&sheet).as_deref(), Some(&b"mira"[..]));
+    assert_eq!(source.fetch(&cached).as_deref(), Some(&b"cached"[..]));
+    std::fs::write(unit.rig.project.root.join("art/mira.png"), b"changed").unwrap();
+    assert_eq!(source.fetch(&sheet), None, "a changed file is not its part");
+    unit.rig.store.fail.set("load_blob");
+    assert_eq!(source.fetch(&cached), None);
+}
+
+#[test]
+fn the_models_input_types_come_from_the_catalog_and_are_kept() {
+    let unit = rig().unit();
+    let backend = &unit.rig.backend.inner;
+    let mut elsewhere = muse();
+    elsewhere.provider = "gateway".to_string();
+    elsewhere.input_types = vec!["text/*".to_string()];
+    backend.on_models(Err(BackendError::Unavailable("down".to_string())));
+    backend.on_models(Ok(vec![elsewhere, brush(), muse()]));
+    backend.on_models(Ok(Vec::new()));
+    assert!(unit.service.model_inputs("muse-spark-1.3").is_empty());
+    assert_eq!(
+        unit.service.model_inputs("muse-spark-1.3"),
+        muse().input_types
+    );
+    assert_eq!(
+        unit.service.model_inputs("muse-spark-1.3"),
+        muse().input_types,
+        "kept, not asked again"
+    );
+    assert!(unit.service.model_inputs("unlisted").is_empty());
+    let _ = MimeRegistry::builtin();
+}

@@ -104,6 +104,7 @@ fn message(seconds: i64) -> TranscriptRecord {
             role: Role::User,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: None,
             at: at(seconds),
             content: MessageContent::Text {

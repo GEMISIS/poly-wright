@@ -193,11 +193,17 @@ impl MetaReasoner {
         turn: &mut Turn,
         key: &Secret,
     ) -> Result<TurnOutcome, ReasonerError> {
+        // Built on the blocking pool: the body reads the bytes of the
+        // pictures and files it sends.
+        let owned = request.clone();
+        let body = tokio::task::spawn_blocking(move || crate::request::body(&owned))
+            .await
+            .expect("building a request body does not panic");
         let response = self
             .client
             .post(self.endpoint())
             .bearer_auth(key.expose())
-            .json(&crate::request::body(request))
+            .json(&body)
             .send()
             .await
             .map_err(|error| transport("could not send the request", &error))?;
