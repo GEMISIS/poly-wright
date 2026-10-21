@@ -133,6 +133,14 @@ impl Walk<'_> {
                 }
             }
             Ty::Tagged(variants) => self.tagged(value, at, name, variants),
+            Ty::Source => {
+                let variants = self.catalog.source_variants();
+                self.tagged(value, at, name, &variants);
+            }
+            Ty::Sink => {
+                let variants = self.catalog.sink_variants();
+                self.tagged(value, at, name, &variants);
+            }
             Ty::PortDecl => match value {
                 Value::String(_) => self.value(Ty::Mime, value, at, name),
                 Value::Object(map) => self.fields(map, at, PORT_DECL, name),

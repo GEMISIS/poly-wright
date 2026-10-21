@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use super::shape::{self, Field, Key, Ty, Variant};
-use super::{Catalog, ElementSpec, PortSpec, PropType, Surface, nodes};
+use super::{Catalog, ElementSpec, HostKind, PortSpec, PropType, Surface, nodes};
 use crate::builtins::{self, Builtin};
 use crate::doc::TransformMode;
 use crate::wellknown;
@@ -175,10 +175,14 @@ pub(super) fn guide(catalog: &Catalog) -> String {
         element(&mut out, spec);
     }
     out.push_str("\n# Sources\n");
-    variants(&mut out, shape::SOURCES, &|variant| {
-        let source = source_for(variant.kind);
-        port_list(nodes::source_emits(&source))
-    });
+    variants(
+        &mut out,
+        &catalog.source_variants(),
+        &|variant| match host_kind(catalog.host_sources(), variant.kind) {
+            Some(host) => port_list(host.emits),
+            None => port_list(nodes::source_emits(&source_for(variant.kind))),
+        },
+    );
     out.push_str("\n# Transforms\n");
     variants(&mut out, shape::TRANSFORMS, &|_| String::new());
     out.push_str(
@@ -196,11 +200,24 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     out.push_str("\nCommand fields:\n");
     field_lines(&mut out, shape::COMMAND, "");
     out.push_str("\n# Sinks\n");
-    variants(&mut out, shape::SINKS, &|variant| {
-        let sink = sink_for(variant.kind);
-        let mut text = format!("accepts {}", port_list(nodes::sink_accepts(&sink)));
-        if !nodes::sink_emits(&sink).is_empty() {
-            let _ = write!(text, "; emits {}", port_list(nodes::sink_emits(&sink)));
+    variants(&mut out, &catalog.sink_variants(), &|variant| {
+        let (accepts, emits, category) = match host_kind(catalog.host_sinks(), variant.kind) {
+            Some(host) => (host.accepts, host.emits, host.category),
+            None => {
+                let sink = sink_for(variant.kind);
+                (nodes::sink_accepts(&sink), nodes::sink_emits(&sink), None)
+            }
+        };
+        let mut text = format!("accepts {}", port_list(accepts));
+        if !emits.is_empty() {
+            let _ = write!(text, "; emits {}", port_list(emits));
+        }
+        if let Some(category) = category {
+            let _ = write!(
+                text,
+                "; a {} action, so it asks first as a {0} command does",
+                category.as_str()
+            );
         }
         text
     });
@@ -349,7 +366,7 @@ fn ty_name(ty: Ty) -> String {
         Ty::Map(Key::Id, item) => format!("id -> {}", ty_name(*item)),
         Ty::Map(Key::Env, item) => format!("NAME -> {}", ty_name(*item)),
         Ty::Shape(_) => "object".to_owned(),
-        Ty::Tagged(_) => "object by kind".to_owned(),
+        Ty::Tagged(_) | Ty::Source | Ty::Sink => "object by kind".to_owned(),
         Ty::PortDecl => "port".to_owned(),
         Ty::TestValue => "{json|text|lines}".to_owned(),
         Ty::Element => "element".to_owned(),
@@ -396,6 +413,11 @@ fn builtin_entry(out: &mut String, builtin: &Builtin) {
         outs.join(", "),
         builtin.config
     );
+}
+
+/// The host's source or sink of `kind` in `list`, if it is one.
+fn host_kind<'a>(list: &'a [HostKind], kind: &str) -> Option<&'a HostKind> {
+    list.iter().find(|host| host.kind == kind)
 }
 
 /// A source of `kind` with default fields, for its ports.
@@ -452,9 +474,9 @@ pub(super) fn markdown(catalog: &Catalog) -> String {
     }
     out.push_str("\n## Nodes\n\n| Section | Kind | Summary |\n|---|---|---|\n");
     for (section, list) in [
-        ("sources", shape::SOURCES),
-        ("transforms", shape::TRANSFORMS),
-        ("sinks", shape::SINKS),
+        ("sources", catalog.source_variants()),
+        ("transforms", shape::TRANSFORMS.to_vec()),
+        ("sinks", catalog.sink_variants()),
     ] {
         for variant in list {
             let _ = writeln!(

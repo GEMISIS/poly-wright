@@ -1,0 +1,189 @@
+{
+  "pipeui": 1,
+  "id": "timeline",
+  "title": "Timeline",
+  "description": "A kind's items in order (by their order field, else by id) with their clips and sounds: play one, play through to the next, and move one earlier or later (the kind's fields need a numeric order).",
+  "edits": ["entry"],
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "button", "id": "play", "label": "Play"},
+      {"kind": "button", "id": "pause", "label": "Pause"},
+      {"kind": "button", "id": "earlier", "label": "Earlier"},
+      {"kind": "button", "id": "later", "label": "Later"},
+      {"kind": "text", "id": "now", "style": "caption"}
+    ]},
+    {"kind": "video", "id": "player", "height": 320, "autoplay": true},
+    {"kind": "audio", "id": "sound", "height": 120, "autoplay": true},
+    {"kind": "table", "id": "rows", "empty": "Nothing on the timeline yet"}
+  ]},
+  "sources": {
+    "entries": {"kind": "items", "of": "entry"},
+    "at": {"kind": "state", "initial": ""}
+  },
+  "transforms": {
+    "sequence": {
+      "kind": "js",
+      "src": "transforms/sequence.js",
+      "in": {"items": "application/vnd.polywright.items+json"},
+      "out": {
+        "order": "application/json",
+        "table": "application/vnd.pipeui.table+json"
+      },
+      "tests": [
+        {"name": "ordered by the order field, the rest by id",
+         "inputs": {"items": {"json": {"kind": "entry", "items": [
+           {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "A", "order": 2}, "parts": [], "refs": []},
+           {"key": "entry/b", "kind": "entry", "id": "b", "fields": {"name": "B"},
+            "parts": [{"path": "clips/b.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present", "duration_ms": 2500}],
+            "refs": []},
+           {"key": "entry/c", "kind": "entry", "id": "c", "fields": {"order": 0}, "parts": [], "refs": []}
+         ]}}},
+         "expect": {
+           "order": {"json": [
+             {"key": "entry/c", "name": "c"},
+             {"key": "entry/b", "name": "B",
+              "video": {"path": "clips/b.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present", "duration_ms": 2500}},
+             {"key": "entry/a", "name": "A"}
+           ]},
+           "table": {"json": {
+             "columns": [{"key": "at", "label": "#"}, {"key": "name", "label": "Name"}, {"key": "media", "label": "Media"}, {"key": "seconds", "label": "Seconds"}],
+             "rows": [
+               {"at": 1, "name": "c", "media": "", "seconds": ""},
+               {"at": 2, "name": "B", "media": "video", "seconds": "2.5"},
+               {"at": 3, "name": "A", "media": "", "seconds": ""}
+             ]}}}}
+      ]
+    },
+    "pick-row": {
+      "kind": "js",
+      "src": "transforms/pick-row.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "order": {"mime": "application/json", "optional": true}
+      },
+      "out": {"at": "application/json"},
+      "fire": ["select"],
+      "tests": [
+        {"name": "the picked row's item",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 1}}},
+                    "order": {"json": [{"key": "entry/c"}, {"key": "entry/b"}]}},
+         "expect": {"at": {"json": "entry/b"}}}
+      ]
+    },
+    "playing": {
+      "kind": "js",
+      "src": "transforms/playing.js",
+      "in": {
+        "order": "application/json",
+        "at": {"mime": "application/json", "optional": true}
+      },
+      "out": {
+        "video": "application/vnd.pipeui.file-ref+json",
+        "audio": "application/vnd.pipeui.file-ref+json",
+        "now": "text/plain"
+      },
+      "tests": [
+        {"name": "the current item's clip, the first when none is current",
+         "inputs": {"at": {"json": ""}, "order": {"json": [
+           {"key": "entry/c", "name": "c", "audio": {"path": "voice/c.wav", "mime": "audio/wav"}},
+           {"key": "entry/b", "name": "B"}
+         ]}},
+         "expect": {"audio": {"json": {"path": "voice/c.wav", "mime": "audio/wav"}},
+                    "now": {"text": "c (1 of 2)"}}}
+      ]
+    },
+    "next": {
+      "kind": "js",
+      "src": "transforms/next.js",
+      "in": {
+        "state": "application/json",
+        "order": {"mime": "application/json", "optional": true},
+        "at": {"mime": "application/json", "optional": true}
+      },
+      "out": {"at": "application/json"},
+      "fire": ["state"],
+      "tests": [
+        {"name": "an ended clip moves on to the next item",
+         "inputs": {"state": {"json": "ended"}, "at": {"json": "entry/c"},
+                    "order": {"json": [{"key": "entry/c"}, {"key": "entry/b"}]}},
+         "expect": {"at": {"json": "entry/b"}}}
+      ]
+    },
+    "move-earlier": {
+      "kind": "js",
+      "src": "transforms/move.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "order": {"mime": "application/json", "optional": true},
+        "at": {"mime": "application/json", "optional": true}
+      },
+      "out": {
+        "a": {"mime": "application/json", "mode": "event"},
+        "b": {"mime": "application/json", "mode": "event"}
+      },
+      "fire": ["click"],
+      "config": {"step": -1},
+      "tests": [
+        {"name": "swaps places with the item before",
+         "inputs": {"click": {"json": {"type": "click"}}, "at": {"json": "entry/b"},
+                    "order": {"json": [{"key": "entry/c"}, {"key": "entry/b"}]}},
+         "expect": {"a": {"json": {"key": "entry/b", "fields": {"order": 0}}},
+                    "b": {"json": {"key": "entry/c", "fields": {"order": 1}}}}}
+      ]
+    },
+    "move-later": {
+      "kind": "js",
+      "src": "transforms/move.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "order": {"mime": "application/json", "optional": true},
+        "at": {"mime": "application/json", "optional": true}
+      },
+      "out": {
+        "a": {"mime": "application/json", "mode": "event"},
+        "b": {"mime": "application/json", "mode": "event"}
+      },
+      "fire": ["click"],
+      "config": {"step": 1},
+      "tests": [
+        {"name": "the last item can't move later",
+         "inputs": {"click": {"json": {"type": "click"}}, "at": {"json": "entry/b"},
+                    "order": {"json": [{"key": "entry/c"}, {"key": "entry/b"}]}},
+         "expect": {}}
+      ]
+    }
+  },
+  "sinks": {
+    "at-set": {"kind": "state", "key": "at"},
+    "move-a": {"kind": "item_update", "of": "entry"},
+    "move-b": {"kind": "item_update", "of": "entry"}
+  },
+  "pipes": [
+    {"from": "entries.value", "to": "sequence.items"},
+    {"from": "sequence.table", "to": "rows.value"},
+    {"from": "rows.select", "to": "pick-row.select"},
+    {"from": "sequence.order", "to": "pick-row.order"},
+    {"from": "pick-row.at", "to": "at-set.set"},
+    {"from": "sequence.order", "to": "playing.order"},
+    {"from": "at.value", "to": "playing.at"},
+    {"from": "playing.video", "to": "player.src"},
+    {"from": "playing.audio", "to": "sound.src"},
+    {"from": "playing.now", "to": "now.value"},
+    {"from": "play.click", "to": "player.play"},
+    {"from": "pause.click", "to": "player.pause"},
+    {"from": "player.state", "to": "next.state"},
+    {"from": "sequence.order", "to": "next.order"},
+    {"from": "at.value", "to": "next.at"},
+    {"from": "next.at", "to": "at-set.set"},
+    {"from": "earlier.click", "to": "move-earlier.click"},
+    {"from": "sequence.order", "to": "move-earlier.order"},
+    {"from": "at.value", "to": "move-earlier.at"},
+    {"from": "later.click", "to": "move-later.click"},
+    {"from": "sequence.order", "to": "move-later.order"},
+    {"from": "at.value", "to": "move-later.at"},
+    {"from": "move-earlier.a", "to": "move-a.update"},
+    {"from": "move-later.a", "to": "move-a.update"},
+    {"from": "move-earlier.b", "to": "move-b.update"},
+    {"from": "move-later.b", "to": "move-b.update"}
+  ]
+}

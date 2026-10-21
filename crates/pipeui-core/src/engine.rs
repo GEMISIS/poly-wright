@@ -70,6 +70,18 @@
 //! - A `state` sink's value reaches the `state` sources with the same key
 //!   on the next round of the same input.
 //!
+//! # Host sources and sinks
+//!
+//! A host source is subscribed when it opens ([`Effect::Subscribe`]) and
+//! ended like a watch; what it delivers ([`Input::Host`]) is emitted on
+//! the ports it names, each checked against the source's declared ports.
+//! A host sink hands every value that reaches it to the host
+//! ([`Effect::HostSend`]); one whose kind has a category asks the runner
+//! first, as a command of that category does, and a call still waiting
+//! for the user can be cancelled. What a call returns ([`Input::HostDone`])
+//! is emitted on the sink's ports; a failure or a denial is an issue on
+//! the sink. A preview engine subscribes but never sends.
+//!
 //! # Opening
 //!
 //! An `open` sink asks with [`Effect::Open`] only while the engine handles
@@ -88,7 +100,7 @@ use crate::compile::{Compiled, NodeKind};
 use crate::diag::Diagnostic;
 use crate::doc::{AgentMode, PortRef};
 use crate::host::{
-    Approval, Base, FileChange, Named, OutStream, PortError, ResolvedCommand, StateKey,
+    Approval, Base, FileChange, HostCall, Named, OutStream, PortError, ResolvedCommand, StateKey,
     SurfaceEvent, SurfaceRequest, TransformCall, TransformError, TransformSpec, WriteError,
 };
 use crate::open::OpenRequest;
@@ -223,7 +235,23 @@ pub enum Input {
         /// What happened.
         event: SurfaceEvent,
     },
-    /// The user cancelled a command or transform node's current run.
+    /// A host source emitted, or failed ([`Effect::Subscribe`]).
+    Host {
+        /// The source node.
+        node: String,
+        /// What it emitted, or why it failed.
+        result: Result<Vec<Named>, PortError>,
+    },
+    /// A [`Effect::HostSend`] finished: what the sink emits, or why it
+    /// failed.
+    HostDone {
+        /// The call.
+        run: RunId,
+        /// What it emits, or why it failed.
+        result: Result<Vec<Named>, PortError>,
+    },
+    /// The user cancelled a command or transform node's current run, or a
+    /// host sink's calls still waiting for approval.
     Cancel {
         /// The node.
         node: String,
@@ -257,7 +285,10 @@ pub enum Effect {
         /// Paths or globs.
         globs: Vec<String>,
     },
-    /// Stop a node's watch.
+    /// Start a host source ([`crate::host::HostNodes::subscribe`]); what it
+    /// emits comes as [`Input::Host`], until [`Effect::Unwatch`] ends it.
+    Subscribe(HostCall),
+    /// Stop a node's watch, or a host source's subscription.
     Unwatch {
         /// The node.
         node: String,
@@ -311,6 +342,21 @@ pub enum Effect {
         /// spawns it without asking the runner, so it never asks again and
         /// never escalates.
         approved: bool,
+    },
+    /// Hand a value to a host sink ([`crate::host::HostNodes::send`]);
+    /// answer with [`Input::HostDone`]. With `approval`, the runner is
+    /// asked first, exactly as for a command's [`Effect::RequestRun`], and
+    /// the decision fed back as [`Input::Approval`]; the call is made only
+    /// once it is allowed.
+    HostSend {
+        /// The call, unique like a run.
+        run: RunId,
+        /// The sink.
+        call: HostCall,
+        /// What reached it, on which port.
+        input: Named,
+        /// What the approval strip shows, for a sink that asks first.
+        approval: Option<ResolvedCommand>,
     },
     /// Cancel a run.
     CancelRun {
@@ -529,6 +575,9 @@ pub struct Engine {
     commands: BTreeMap<String, commands::CommandState>,
     /// `file` sinks.
     file_sinks: BTreeMap<String, sinks::FileSinkState>,
+    /// Host sinks' calls not yet done: their sink, and whether they were
+    /// allowed (a call waiting for approval can still be cancelled).
+    host_runs: BTreeMap<RunId, (String, bool)>,
     /// Elements that said they have unsaved edits ([`DIRTY_PORT`]).
     dirty: BTreeSet<String>,
     /// Whether the input being handled is the user's doing: an element
@@ -576,6 +625,7 @@ impl Engine {
             transforms: BTreeMap::new(),
             commands: BTreeMap::new(),
             file_sinks: BTreeMap::new(),
+            host_runs: BTreeMap::new(),
             dirty: BTreeSet::new(),
             by_user: false,
             issues: BTreeMap::new(),
@@ -678,6 +728,8 @@ impl Engine {
             Input::TransformReady { node, error } => self.transform_ready(&node, error),
             Input::TransformDone { run, result } => self.transform_done(run, result),
             Input::Surface { run, event } => self.surface_event(run, event),
+            Input::Host { node, result } => self.host_emitted(&node, result),
+            Input::HostDone { run, result } => self.host_done(run, result),
             Input::Cancel { node } => self.cancel(&node),
         }
         self.settle();
@@ -707,6 +759,7 @@ fn target(input: &Input) -> Option<&str> {
         | Input::FileWritten { node, .. }
         | Input::StateLoaded { node, .. }
         | Input::TransformReady { node, .. }
+        | Input::Host { node, .. }
         | Input::Cancel { node } => Some(node),
         Input::Element(event) => Some(&event.node),
         _ => None,
@@ -715,6 +768,7 @@ fn target(input: &Input) -> Option<&str> {
 
 mod commands;
 mod flow;
+mod hosted;
 mod lifecycle;
 mod restart;
 mod sinks;

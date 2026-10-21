@@ -7,7 +7,9 @@
 //! Each batch of changes goes three ways: to the panels' watches whose
 //! globs match ([`Watcher`]); as the project files that changed, for web
 //! surfaces' live reload; and as the panels whose file or folder changed
-//! (or `workspace.toml`), so the driver reloads them. Changes inside
+//! (or `workspace.toml`), so the driver reloads them. Items' records
+//! (`.polywright/items/`) go only to PolyWright's own watches
+//! ([`HubWatcher::watch_owned`], the `items` sources'). Changes inside
 //! `.git`, `node_modules` and the rest of `.polywright/` (where panel
 //! state is written) go nowhere.
 
@@ -26,6 +28,7 @@ use pipeui_core::host::{ChangeKind, ChangeSink, FileChange, PortError, Subscript
 use pipeui_core::path::{ProjectPath, glob_matches};
 use polywright_core::panel::{self, PanelStorage, valid_panel_id};
 use polywright_core::project_file::{self, Stamp};
+use polywright_core::store::ITEMS_DIR;
 
 use super::ports::{host_owned, matching};
 
@@ -58,6 +61,8 @@ enum Class {
     Panel(String),
     /// The workspace's order and acceptance.
     Workspace,
+    /// An item's record, which only PolyWright's own watches see.
+    Item,
     /// A project file.
     File,
 }
@@ -76,6 +81,7 @@ fn classify(path: &str) -> Class {
     }
     let file = match parts.as_slice() {
         [_, "workspace.toml"] => return Class::Workspace,
+        [_, ITEMS_DIR, _, _] => return Class::Item,
         [_, "panels", file, ..] | [_, "local", "panels", file, ..] => *file,
         _ => return Class::Ignored,
     };
@@ -152,6 +158,9 @@ struct Sub {
     globs: Vec<String>,
     /// Where its changes go.
     sink: ChangeSink,
+    /// Whether it is PolyWright's own (an `items` source's), which also
+    /// sees items' records; a panel's never does.
+    owned: bool,
 }
 
 /// What the hub's notification and polling threads share.
@@ -191,10 +200,11 @@ impl Shared {
                         seen.panels.insert(id);
                     }
                     Class::Workspace => seen.workspace = true,
-                    Class::Ignored | Class::File => {}
+                    Class::Ignored | Class::Item | Class::File => {}
                 }
             }
-            if classify(&path) != Class::File {
+            let item = classify(&path) == Class::Item;
+            if !item && classify(&path) != Class::File {
                 continue;
             }
             let Ok(project_path) = ProjectPath::new(&path) else {
@@ -209,11 +219,14 @@ impl Shared {
                     Err(_) => ChangeKind::Created,
                 },
             };
-            seen.files.push(path);
-            changes.push(FileChange {
+            if !item {
+                seen.files.push(path);
+            }
+            let change = FileChange {
                 path: project_path,
                 kind,
-            });
+            };
+            changes.push((change, item));
         }
         let deliveries: Vec<(ChangeSink, Vec<FileChange>)> = self
             .subs()
@@ -221,8 +234,8 @@ impl Shared {
             .filter_map(|sub| {
                 let mine: Vec<FileChange> = changes
                     .iter()
-                    .filter(|change| watched(&sub.globs, change))
-                    .cloned()
+                    .filter(|(change, item)| (sub.owned || !item) && watched(&sub.globs, change))
+                    .map(|(change, _)| change.clone())
                     .collect();
                 (!mine.is_empty()).then(|| (Arc::clone(&sub.sink), mine))
             })
@@ -326,8 +339,8 @@ impl Hub {
     }
 }
 
-/// Every file polling looks at: the files the panels watch, and the
-/// panels' own files and folders.
+/// Every file polling looks at: the files the panels watch, the panels'
+/// own files and folders, and items' records.
 fn polled(shared: &Shared) -> BTreeMap<String, Stamp> {
     let root = &shared.root;
     let globs: Vec<String> = shared
@@ -339,8 +352,10 @@ fn polled(shared: &Shared) -> BTreeMap<String, Stamp> {
         .into_iter()
         .map(|file| file.path)
         .collect();
-    for storage in [PanelStorage::Committed, PanelStorage::Local] {
-        let dir = panel::panels_dir(Path::new(""), storage);
+    let panels = [PanelStorage::Committed, PanelStorage::Local]
+        .map(|storage| panel::panels_dir(Path::new(""), storage));
+    let items = Path::new(polywright_core::MARKER_DIR).join(ITEMS_DIR);
+    for dir in panels.into_iter().chain([items]) {
         let prefix = format!("{}/", dir.to_string_lossy().replace('\\', "/"));
         let mut found = Vec::new();
         super::ports::walk(&root.join(&dir), &prefix, &mut found);
@@ -408,22 +423,38 @@ impl Subscription for Watch {
     }
 }
 
+impl HubWatcher {
+    /// Deliver changes to files matching any of `globs` to `sink`, whose
+    /// changes also take in items' records when it is `owned`.
+    fn add(&self, globs: &[String], sink: ChangeSink, owned: bool) -> Box<dyn Subscription> {
+        let id = self.0.next.fetch_add(1, Ordering::SeqCst);
+        let sub = Sub {
+            globs: globs.to_vec(),
+            sink,
+            owned,
+        };
+        self.0.subs().insert(id, sub);
+        Box::new(Watch {
+            shared: Arc::clone(&self.0),
+            id,
+        })
+    }
+
+    /// A watch of PolyWright's own, like a panel's but also seeing items'
+    /// records (`.polywright/items/<kind>/<id>.toml`), which a panel's
+    /// never does: for the `items` sources.
+    pub(crate) fn watch_owned(&self, globs: &[String], sink: ChangeSink) -> Box<dyn Subscription> {
+        self.add(globs, sink, true)
+    }
+}
+
 impl Watcher for HubWatcher {
     fn watch(
         &self,
         globs: &[String],
         sink: ChangeSink,
     ) -> Result<Box<dyn Subscription>, PortError> {
-        let id = self.0.next.fetch_add(1, Ordering::SeqCst);
-        let sub = Sub {
-            globs: globs.to_vec(),
-            sink,
-        };
-        self.0.subs().insert(id, sub);
-        Ok(Box::new(Watch {
-            shared: Arc::clone(&self.0),
-            id,
-        }))
+        Ok(self.add(globs, sink, false))
     }
 }
 

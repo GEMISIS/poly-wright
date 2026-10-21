@@ -363,7 +363,7 @@ pub(crate) fn new_panels_in(texts: &[&str]) -> BTreeSet<String> {
 /// The recipes, in brief, for the designer's `recipes` input: each by name
 /// with what it is for; a builder is handed its recipe whole.
 pub(crate) fn recipe_brief() -> String {
-    pipeui_core::recipes::recipe_brief()
+    polywright_core::pipe_recipes::recipe_brief()
 }
 
 #[cfg(test)]

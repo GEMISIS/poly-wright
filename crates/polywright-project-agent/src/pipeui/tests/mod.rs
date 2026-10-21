@@ -6,6 +6,7 @@
 #[cfg(unix)]
 mod commands;
 mod files;
+mod items;
 mod lifecycle;
 mod surfaces;
 

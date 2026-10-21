@@ -8,6 +8,9 @@
 //! - commands ([`runner::PolyRunner`]) under the project's autonomy rules,
 //!   each run an activity; "Always allow" in [`approvals`];
 //! - state ([`state::PolyState`]), written once changes settle;
+//! - the project's items ([`items::PolyItems`]) as `items` sources and
+//!   item sinks, and `dispatch` sinks that start the project's agents on
+//!   them ([`Service::dispatch_items`]);
 //! - transforms, through the runner [`crate::ServiceParts::transforms`]
 //!   brings;
 //! - live app views ([`surfaces::PolySurfaceHost`]) over one
@@ -25,7 +28,9 @@
 mod agent_sink;
 mod approvals;
 mod assets;
+mod dispatch;
 mod image;
+mod items;
 mod panels;
 mod ports;
 mod runner;
@@ -56,7 +61,11 @@ use crate::policy::EffectivePreferences;
 use crate::service::{Service, Target};
 use approvals::Approvals;
 use assets::PanelAssets;
+pub(crate) use items::PanelDispatch;
+use items::{ItemHost, PolyItems};
 use panels::{Known, Step};
+use polywright_core::TaskId;
+use polywright_core::store::ItemStore;
 use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
@@ -208,6 +217,16 @@ impl RunHost for ServiceHost {
     }
 }
 
+impl ItemHost for ServiceHost {
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String> {
+        let mut started = Err("PolyWright is closing this project.".to_owned());
+        with_service(&self.0, |service| {
+            started = service.dispatch_items(panel, dispatch);
+        });
+        started
+    }
+}
+
 impl Service {
     /// Start the project's driver and watch, once, and sync its panels.
     pub(crate) fn start_pipeui(self: &Arc<Self>) {
@@ -234,6 +253,13 @@ impl Service {
             nodes: Arc::clone(&pipeui.nodes),
             launched: Arc::new(move |run, pid| launched.started(run, pid)),
         };
+        let items = PolyItems {
+            root: root.clone(),
+            store: Arc::clone(&self.store) as Arc<dyn ItemStore>,
+            watcher: hub.watcher(),
+            runtime: pipeui.runtime.clone(),
+            host: Arc::new(ServiceHost(weak.clone())),
+        };
         let ports = Ports {
             fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),
             watcher: Arc::new(hub.watcher()),
@@ -246,6 +272,7 @@ impl Service {
             }),
             assets: pipeui.assets.clone(),
             surfaces: surfaces.clone(),
+            host: Arc::new(items),
         };
         *lock(&pipeui.hub) = Some(hub);
         *lock(&pipeui.driver) = Some(Driver::start(ports, driver_sink(weak)));

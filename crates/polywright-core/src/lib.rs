@@ -24,6 +24,8 @@ pub mod manifest;
 pub mod panel;
 pub mod panel_versions;
 pub mod pipe_catalog;
+pub mod pipe_items;
+pub mod pipe_recipes;
 pub mod pipeline;
 pub mod process;
 pub mod profile;

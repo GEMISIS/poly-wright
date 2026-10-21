@@ -15,12 +15,13 @@ use crate::host::{
 };
 use crate::payload::{PortMode, Signal};
 use crate::test_support::{
-    FakeAssets, FakeClock, FakeFs, FakeRunner, FakeState, FakeSurfaces, FakeTransforms,
+    FakeAssets, FakeClock, FakeFs, FakeHost, FakeRunner, FakeState, FakeSurfaces, FakeTransforms,
     FakeWatcher, InlineSpawner, TransformFn, exited, stderr, stdout,
 };
 use crate::wellknown::Exit;
 
 mod backpressure;
+mod hosted;
 mod scenarios;
 mod surface;
 
@@ -44,6 +45,8 @@ pub(super) struct Rig {
     pub(super) transforms: Arc<FakeTransforms>,
     /// Live views.
     pub(super) surfaces: FakeSurfaces,
+    /// Host sources and sinks.
+    pub(super) host: Arc<FakeHost>,
     /// The latest JSON presented on each element port.
     latest: std::cell::RefCell<std::collections::BTreeMap<(String, String), Value>>,
 }
@@ -76,6 +79,7 @@ pub(super) fn rig_full(
     let surfaces = FakeSurfaces::new();
     let clock = Arc::new(FakeClock::new(0));
     let transforms = Arc::new(transforms);
+    let host = Arc::new(FakeHost::new());
     let ports = Ports {
         fs: fs.clone(),
         watcher: watcher.clone(),
@@ -86,6 +90,7 @@ pub(super) fn rig_full(
         spawner,
         assets: Arc::new(FakeAssets::new()),
         surfaces: Arc::new(surfaces.clone()),
+        host: host.clone(),
     };
     let sink: DriverSink = Arc::new(move |event| {
         let _ = tx.send(event);
@@ -100,6 +105,7 @@ pub(super) fn rig_full(
         clock,
         transforms,
         surfaces,
+        host,
         latest: Default::default(),
     }
 }

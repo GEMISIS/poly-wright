@@ -17,12 +17,19 @@
 //! Each run is boxed in ([`crate::fence`]): a panel outside its scope is not
 //! added, and its workspace keeps only docs and the panel files it may
 //! write.
+//!
+//! A panel that edits the project's items is also held to the project's
+//! kinds ([`kind_problems`]): what its `edits` name, and the kind of each
+//! `items` source and item sink, must be kinds the project has.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use pipeui_core::diag::did_you_mean;
 use pipeui_core::host::AssetReader;
+use pipeui_core::{Code, Diagnostic, Report};
 use polywright_backend::tools::{PanelsDesigned, PanelsPlanned};
+use polywright_core::kind::KindCatalog;
 use polywright_core::panel::{self, PanelFile, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
@@ -319,6 +326,62 @@ pub(crate) fn rebind(document: &mut Value, from: &str, to: &str) {
             if file && node.get("path").and_then(Value::as_str) == Some(from) {
                 node["path"] = Value::String(to.to_string());
             }
+        }
+    }
+}
+
+/// Every kind `document` names that `kinds` doesn't have: in its `edits`,
+/// and the `of` of its `items` sources and item sinks, each pointing at
+/// where it is named.
+pub(crate) fn kind_problems(document: &Value, kinds: &KindCatalog) -> Vec<Diagnostic> {
+    let known: Vec<&str> = kinds.kinds().iter().map(|kind| kind.id.as_str()).collect();
+    let mut named: Vec<(String, &str)> = Vec::new();
+    let edits = document.get("edits").and_then(Value::as_array);
+    for (at, kind) in edits.into_iter().flatten().enumerate() {
+        named.extend(kind.as_str().map(|kind| (format!("/edits/{at}"), kind)));
+    }
+    for section in ["sources", "sinks"] {
+        let nodes = document.get(section).and_then(Value::as_object);
+        for (id, node) in nodes.into_iter().flatten() {
+            let of = node.get("of").and_then(Value::as_str);
+            named.extend(of.map(|kind| (format!("/{section}/{id}/of"), kind)));
+        }
+    }
+    named
+        .into_iter()
+        .filter(|(_, kind)| kinds.get(kind).is_none())
+        .map(|(at, kind)| {
+            let message = format!(
+                "the project has no kind {kind:?}; its kinds are {}",
+                known.join(", ")
+            );
+            let diagnostic = Diagnostic::new(Code::BadValue, &at, message);
+            match did_you_mean(kind, &known) {
+                Some(hint) => diagnostic.with_hint(hint),
+                None => diagnostic,
+            }
+        })
+        .collect()
+}
+
+impl Service {
+    /// Add to `report` the kinds `document` names that the project doesn't
+    /// have; only the core kinds count when the project's can't be read.
+    pub(crate) fn check_kinds(&self, document: &Value, report: &mut Report) {
+        let kinds = self.kinds().map(|(kinds, _)| kinds).unwrap_or_default();
+        for problem in kind_problems(document, &kinds) {
+            report.error(problem);
+        }
+    }
+
+    /// `panel`, when every kind it names is the project's; its id and why
+    /// not otherwise.
+    pub(crate) fn kinds_fit(&self, panel: PanelFile) -> Result<PanelFile, (String, String)> {
+        let mut report = Report::new();
+        self.check_kinds(&panel.doc, &mut report);
+        match report.is_ok() {
+            true => Ok(panel),
+            false => Err((panel.id, format!("its panel doesn't check:\n{report}"))),
         }
     }
 }

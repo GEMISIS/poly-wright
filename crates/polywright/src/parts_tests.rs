@@ -308,3 +308,24 @@ fn the_test_doubles_answer_as_documented() {
     assert!(vcs.remove_worktree(here).is_err());
     assert!(Vars(BTreeMap::new()).current_dir().is_err());
 }
+
+/// The item recipes' scripts pass their inline tests in the real sandbox,
+/// as the panel check the composition root builds runs them.
+#[test]
+fn every_item_recipe_passes_its_transform_tests_in_the_sandbox() {
+    let runner = pipeui_wasm::WasmRunner::new(Default::default());
+    let catalog = polywright_core::pipe_catalog::catalog();
+    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES {
+        let report = pipeui_core::check(
+            &recipe.document(),
+            &catalog,
+            &recipe.reader(),
+            Some(&runner),
+        );
+        assert!(
+            report.is_ok() && report.warnings.is_empty(),
+            "{}:\n{report}",
+            recipe.name
+        );
+    }
+}

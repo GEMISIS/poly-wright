@@ -56,6 +56,40 @@ fn the_fake_watcher_matches_renames_from_their_old_path() {
 }
 
 #[test]
+fn the_fake_host_delivers_to_live_subscriptions_and_answers_in_order() {
+    let host = FakeHost::new();
+    let call = |node: &str| HostCall {
+        panel: "p".to_owned(),
+        node: node.to_owned(),
+        kind: "records".to_owned(),
+        config: serde_json::Map::new(),
+    };
+    host.fail_subscribe(PortError::new(PortErrorKind::Io, "down"));
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let output: HostOutput = Arc::new(move |result| {
+        let _ = tx.send(result);
+    });
+    assert!(host.subscribe(&call("a"), output.clone()).is_err());
+    let a = host.subscribe(&call("a"), output.clone()).unwrap();
+    let _b = host.subscribe(&call("b"), output).unwrap();
+    host.emit("a", Ok(Vec::new()));
+    assert_eq!(rx.try_recv(), Ok(Ok(Vec::new())));
+    a.cancel();
+    host.emit("a", Ok(Vec::new()));
+    assert!(rx.try_recv().is_err());
+    assert_eq!(host.subscribed(), vec![call("b")]);
+    let input = Named {
+        port: "save".to_owned(),
+        payload: Payload::json(&json!(1)),
+    };
+    let error = PortError::new(PortErrorKind::Invalid, "no");
+    host.answer(Err(error.clone()));
+    assert_eq!(host.send(&call("s"), &input), Err(error));
+    assert_eq!(host.send(&call("s"), &input), Ok(Vec::new()));
+    assert_eq!(host.sent().len(), 2);
+}
+
+#[test]
 fn the_fake_runner_streams_held_runs() {
     let runner = FakeRunner::new();
     runner.hold(&["serve"], Vec::new());

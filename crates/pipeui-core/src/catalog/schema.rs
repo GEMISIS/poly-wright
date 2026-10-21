@@ -47,6 +47,12 @@ pub(super) fn document(catalog: &Catalog) -> Value {
             ]
         }),
     );
+    let mut sources = tagged(&catalog.source_variants());
+    sources["description"] = json!("Where values come from: a source, by kind.");
+    defs.insert("source".to_owned(), sources);
+    let mut sinks = tagged(&catalog.sink_variants());
+    sinks["description"] = json!("Where values go: a sink, by kind.");
+    defs.insert("sink".to_owned(), sinks);
     let targets: Vec<Value> = catalog
         .open_targets()
         .iter()
@@ -132,6 +138,8 @@ fn ty(of: Ty) -> Value {
         }
         Ty::Shape(list) => fields(list),
         Ty::Tagged(variants) => tagged(variants),
+        Ty::Source => json!({"$ref": "#/$defs/source"}),
+        Ty::Sink => json!({"$ref": "#/$defs/sink"}),
         Ty::PortDecl => json!({"$ref": "#/$defs/port"}),
         Ty::TestValue => json!({"$ref": "#/$defs/test-value"}),
         Ty::Element => json!({"$ref": "#/$defs/element"}),

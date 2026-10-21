@@ -25,6 +25,25 @@ fn one_way_categories_always_ask() {
     }
 }
 
+#[test]
+fn a_host_that_adds_no_nodes_refuses_them() {
+    let call = HostCall {
+        panel: "p".to_owned(),
+        node: "n".to_owned(),
+        kind: "records".to_owned(),
+        config: Map::new(),
+    };
+    let output: HostOutput = Arc::new(|_| {});
+    let refused = NoHostNodes.subscribe(&call, output).err().unwrap();
+    assert_eq!(refused.kind, PortErrorKind::Unsupported);
+    assert_eq!(refused.message, "this app has no records node");
+    let input = Named {
+        port: "save".to_owned(),
+        payload: Payload::json(&serde_json::json!(1)),
+    };
+    assert!(NoHostNodes.send(&call, &input).is_err());
+}
+
 fn request(category: CommandCategory) -> ApprovalRequest {
     ApprovalRequest {
         run: RunId(1),

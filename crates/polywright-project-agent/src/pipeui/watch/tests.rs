@@ -215,6 +215,58 @@ fn a_batch_reaches_the_watches_that_match_and_says_what_else_changed() {
 }
 
 #[test]
+fn items_records_reach_only_polywright_s_own_watches() {
+    assert_eq!(classify(".polywright/items/shot/a.toml"), Class::Item);
+    assert_eq!(classify(".polywright/items/shot"), Class::Ignored);
+    let (on_seen, seens) = recorder();
+    let shared = shared(Path::new("/p"), on_seen);
+    let watcher = HubWatcher(shared.clone());
+    let (panel_sink, panel) = batches();
+    let (own_sink, own) = batches();
+    let _panel = watcher.watch(&["**".to_owned()], panel_sink).unwrap();
+    let _own = watcher.watch_owned(&["**".to_owned()], own_sink);
+    shared.deliver(vec![
+        (
+            ".polywright/items/shot/a.toml".to_owned(),
+            RawKind::Modified,
+        ),
+        ("art/a.png".to_owned(), RawKind::Modified),
+    ]);
+    let paths = |got: &Batches| -> Vec<String> {
+        got.lock().unwrap()[0]
+            .iter()
+            .map(|change| change.path.to_string())
+            .collect()
+    };
+    assert_eq!(paths(&panel), ["art/a.png"]);
+    assert_eq!(paths(&own), [".polywright/items/shot/a.toml", "art/a.png"]);
+    // A record isn't a project file for the web surfaces.
+    assert_eq!(seens.lock().unwrap()[0].files, ["art/a.png"]);
+}
+
+#[test]
+fn a_polling_hub_sees_items_records() {
+    let _trace = tracing_guard();
+    let temp = TempProject::named("t").with_file(".polywright/items/shot/a.toml", "id = 'a'");
+    let (on_seen, _) = recorder();
+    let hub = Hub::start(temp.path(), on_seen, Some(Duration::from_millis(20)));
+    let (sink, got) = batches();
+    let _watch = hub
+        .watcher()
+        .watch_owned(&[".polywright/items/shot/*.toml".to_owned()], sink);
+    std::thread::sleep(Duration::from_millis(80));
+    std::fs::write(
+        temp.path().join(".polywright/items/shot/a.toml"),
+        "id = 'a'\nkind = 'shot'",
+    )
+    .unwrap();
+    wait_until("the record's change is polled", &mut || {
+        !got.lock().unwrap().is_empty()
+    });
+    hub.stop();
+}
+
+#[test]
 fn nothing_is_delivered_for_noise_an_empty_batch_or_a_stopped_hub() {
     let (on_seen, seens) = recorder();
     let shared = shared(Path::new("/p"), on_seen);

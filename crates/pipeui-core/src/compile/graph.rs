@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Edge, Node, NodeKind, ResolvedPort};
 use crate::builtins;
-use crate::catalog::{Catalog, PortSpec, nodes as fixed};
+use crate::catalog::{Catalog, HostKind, PortSpec, nodes as fixed};
 use crate::diag::{Code, Diagnostic, Report, did_you_mean};
 use crate::doc::{
     DEFAULT_MIN_INTERVAL_MS, Document, Element, PortDecl, PortRef, Sink, Source, Transform,
@@ -93,7 +93,7 @@ pub(super) fn nodes(ctx: &mut Ctx<'_>) {
     }
     let sources = ctx.doc.sources.clone();
     for (id, source) in sources {
-        let emits = source_ports(&source);
+        let emits = source_ports(ctx, &source);
         add(
             ctx,
             &id,
@@ -168,6 +168,16 @@ pub(super) fn nodes(ctx: &mut Ctx<'_>) {
             accepts,
             emits,
         );
+    }
+    let catalog = ctx.catalog;
+    for sink in ctx.doc.sinks.values_mut() {
+        if let Sink::Host(host) = sink {
+            let kind = catalog
+                .host_sinks()
+                .iter()
+                .find(|kind| kind.kind == host.kind);
+            host.category = kind.and_then(|kind| kind.category);
+        }
     }
     let sinks = ctx.doc.sinks.clone();
     for (id, sink) in sinks {
@@ -335,11 +345,21 @@ fn element_ports(ctx: &Ctx<'_>, element: &Element) -> (Vec<ResolvedPort>, Vec<Re
     (accepts, emits)
 }
 
-/// A source's ports, `file` typed by its `mime` or extension and `state`
-/// by its schema.
-fn source_ports(source: &Source) -> Vec<ResolvedPort> {
+/// The ports a host's source or sink of `kind` in `list` accepts and
+/// emits, as its catalog declares them.
+fn host_ports(list: &[HostKind], kind: &str) -> (Vec<ResolvedPort>, Vec<ResolvedPort>) {
+    list.iter()
+        .find(|host| host.kind == kind)
+        .map(|host| (fixed_ports(host.accepts), fixed_ports(host.emits)))
+        .unwrap_or_default()
+}
+
+/// A source's ports, `file` typed by its `mime` or extension, `state` by
+/// its schema, and a host's as its catalog declares them.
+fn source_ports(ctx: &Ctx<'_>, source: &Source) -> Vec<ResolvedPort> {
     let mut ports = fixed_ports(fixed::source_emits(source));
     match source {
+        Source::Host(host) => ports = host_ports(ctx.catalog.host_sources(), &host.kind).1,
         Source::File { path, mime, .. } => {
             let mime = mime
                 .clone()
@@ -386,6 +406,7 @@ fn sink_ports(ctx: &Ctx<'_>, id: &str, sink: &Sink) -> (Vec<ResolvedPort>, Vec<R
                         _ => None,
                     });
         }
+        Sink::Host(host) => (accepts, emits) = host_ports(ctx.catalog.host_sinks(), &host.kind),
         Sink::Agent { .. } | Sink::Notify { .. } | Sink::Open {} => {}
     }
     (accepts, emits)

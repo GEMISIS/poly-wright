@@ -32,6 +32,8 @@
 //!   A pipe into a command's `run` carries `min_interval_ms` (the same
 //!   default) unless the pipe starts at an element: a click is deliberate,
 //!   so it gets only what the pipe sets.
+//! - A host's source or sink has the ports its catalog declares, and a
+//!   host sink's [`crate::doc::HostNode::category`] is its kind's.
 //! - An edge into a `debounce` builtin carries its `config.ms` (default
 //!   300) as `debounce_ms` unless the pipe sets one.
 //! - A command with `surface` has the live-view ports

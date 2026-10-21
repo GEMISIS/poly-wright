@@ -178,6 +178,7 @@ impl Engine {
                 let visible = Payload::json(&Value::Bool(self.visible));
                 self.emit(id, "visible", Signal::Value(visible));
             }
+            Source::Host(host) => self.subscribe(id, host),
         }
     }
 
@@ -219,6 +220,7 @@ impl Engine {
             let node = id.to_owned();
             self.out.push(Effect::Unwatch { node });
         }
+        self.drop_host(id);
         self.timers.remove(id);
         self.files.remove(id);
         self.file_sinks.remove(id);
@@ -306,6 +308,8 @@ impl Engine {
     pub(super) fn cancel(&mut self, node: &str) {
         if self.commands.contains_key(node) {
             self.cancel_command(node);
+        } else if self.is_host_sink(node) {
+            self.cancel_host(node);
         } else {
             self.cancel_transform(node);
         }

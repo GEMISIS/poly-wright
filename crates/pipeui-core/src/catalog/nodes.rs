@@ -199,6 +199,8 @@ pub fn source_emits(source: &Source) -> &'static [PortSpec] {
         Source::State { .. } => STATE_SOURCE_EMITS,
         Source::Timer { .. } => TIMER_SOURCE_EMITS,
         Source::Panel {} => PANEL_SOURCE_EMITS,
+        // A host's source has the ports its catalog declares.
+        Source::Host(_) => &[],
     }
 }
 
@@ -210,6 +212,8 @@ pub fn sink_accepts(sink: &Sink) -> &'static [PortSpec] {
         Sink::Agent { .. } => AGENT_SINK_ACCEPTS,
         Sink::Notify { .. } => NOTIFY_SINK_ACCEPTS,
         Sink::Open {} => OPEN_SINK_ACCEPTS,
+        // A host's sink has the ports its catalog declares.
+        Sink::Host(_) => &[],
     }
 }
 
@@ -217,6 +221,10 @@ pub fn sink_accepts(sink: &Sink) -> &'static [PortSpec] {
 pub fn sink_emits(sink: &Sink) -> &'static [PortSpec] {
     match sink {
         Sink::File { .. } => FILE_SINK_EMITS,
-        Sink::State { .. } | Sink::Agent { .. } | Sink::Notify { .. } | Sink::Open {} => &[],
+        Sink::State { .. }
+        | Sink::Agent { .. }
+        | Sink::Notify { .. }
+        | Sink::Open {}
+        | Sink::Host(_) => &[],
     }
 }

@@ -1,6 +1,7 @@
 //! Sinks: `file` (validated, type- and size-checked, debounced,
-//! conflict-checked writes, text or binary), `state`, `agent`, `notify`
-//! and `open`. A preview engine's sinks do nothing.
+//! conflict-checked writes, text or binary), `state`, `agent`, `notify`,
+//! `open` and the host's (see [`super::hosted`]). A preview engine's sinks
+//! do nothing.
 
 use std::sync::Arc;
 
@@ -92,6 +93,13 @@ fn refusal(path: &ProjectPath, mime: &Mime, payload: &Payload) -> Option<String>
     None
 }
 
+/// The payloads `deliveries` carry, in order (a stream's end carries none).
+fn payloads(deliveries: Vec<(String, Signal)>) -> impl DoubleEndedIterator<Item = Payload> {
+    deliveries
+        .into_iter()
+        .filter_map(|(_, signal)| signal.payload().cloned())
+}
+
 impl Engine {
     /// Signals reached a sink.
     pub(super) fn sink_inputs(
@@ -103,12 +111,9 @@ impl Engine {
         if self.mode == EngineMode::Preview {
             return;
         }
-        let mut payloads = deliveries
-            .into_iter()
-            .filter_map(|(_, signal)| signal.payload().cloned());
         match sink {
             Sink::File { .. } => {
-                if let Some(last) = payloads.next_back() {
+                if let Some(last) = payloads(deliveries).next_back() {
                     self.queue_write(node, &last);
                 }
             }
@@ -117,13 +122,13 @@ impl Engine {
                 storage,
                 attach,
             } => {
-                if let Some(last) = payloads.next_back() {
+                if let Some(last) = payloads(deliveries).next_back() {
                     let key = self.key_for(node, key.as_ref(), *storage, attach.as_ref());
                     self.save_state(node, key, &last);
                 }
             }
             Sink::Agent { mode, .. } => {
-                for message in payloads {
+                for message in payloads(deliveries) {
                     let node = node.to_owned();
                     let mode = *mode;
                     self.out.push(Effect::Agent {
@@ -134,15 +139,16 @@ impl Engine {
                 }
             }
             Sink::Notify { title } => {
-                for payload in payloads {
+                for payload in payloads(deliveries) {
                     self.notify(node, title.as_deref(), &payload);
                 }
             }
             Sink::Open {} => {
-                for payload in payloads {
+                for payload in payloads(deliveries) {
                     self.open_request(node, &payload);
                 }
             }
+            Sink::Host(host) => self.host_sink_inputs(node, host, deliveries),
         }
     }
 

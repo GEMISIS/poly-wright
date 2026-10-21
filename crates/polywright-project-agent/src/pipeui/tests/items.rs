@@ -1,0 +1,296 @@
+//! Panels as editors of the project's items: an `items` source's value
+//! reaching an element, an `item_update` saving a record, and a `dispatch`
+//! asking under the autonomy level, then starting a task on the items.
+
+use polywright_core::ItemId;
+use polywright_core::item::ItemRecord;
+use polywright_core::kind::{KindDef, KindId};
+use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::worker::PipeVerdict;
+use polywright_testkit::wait_until;
+
+use super::*;
+use crate::pipeui::{ItemHost, PanelDispatch, ServiceHost};
+use crate::tests::support::Rig as TestRig;
+
+/// A board of cards: their table, a save of the first one's title, and a
+/// button that starts the coder on it.
+fn board() -> Value {
+    json!({
+        "pipeui": 1, "id": "board", "title": "Board", "edits": ["card"],
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "button", "id": "rename", "label": "Rename"},
+            {"kind": "button", "id": "make", "label": "Make"},
+            {"kind": "text", "id": "status"}
+        ]},
+        "sources": {"cards": {"kind": "items", "of": "card"}},
+        "transforms": {
+            "rows": {"kind": "builtin", "name": "pick",
+                     "in": {"in": "application/json"}, "out": {"out": "application/json"},
+                     "config": {"pointer": "/items"}},
+            "renamed": {"kind": "builtin", "name": "template",
+                        "in": {"in": "application/json"}, "out": {"out": "text/plain"},
+                        "config": {"template": "{{key}}"}}
+        },
+        "sinks": {
+            "save": {"kind": "item_update", "of": "card"},
+            "start": {"kind": "dispatch", "agent": "coder", "title": "Make cards"}
+        },
+        "pipes": [
+            {"from": "cards.value", "to": "list.value", "via": ["rows"]},
+            {"from": "rename.click", "to": "save.update"},
+            {"from": "save.updated", "to": "status.value", "via": ["renamed"]},
+            {"from": "make.click", "to": "start.dispatch"}
+        ]
+    })
+}
+
+/// A card kind and the card `a`, in `store`.
+fn cards(store: &dyn ItemStore) {
+    let card: KindDef = toml::from_str(
+        "id = \"card\"\nname = \"Card\"\n[[parts]]\nname = \"picture\"\naccepts = [\"image/*\"]\n",
+    )
+    .unwrap();
+    store.save_kind(&card).unwrap();
+    let mut a = ItemRecord::new(KindId::new("card").unwrap(), ItemId("a".to_owned()));
+    a.fields = json!({"title": "First"}).as_object().cloned().unwrap();
+    a.parts = vec![
+        serde_json::from_value(json!({
+            "slot": "picture", "path": "art/a.png", "sha256": "0".repeat(64),
+            "mime_type": "image/png", "size": 3
+        }))
+        .unwrap(),
+    ];
+    store.save_item(&a).unwrap();
+}
+
+#[test]
+fn a_panel_reads_changes_and_dispatches_the_project_s_items() {
+    let rig = rig(
+        Vec::new(),
+        AutonomyLevel::Balanced,
+        vec![view(board(), true)],
+    );
+    cards(&rig.store.inner);
+    let mut harness = rig.start();
+    harness.open();
+    panels(&mut harness);
+    harness.until("the cards reach the table", &|seen| {
+        updated(seen, "board", "list", "value")
+    });
+    // A click's value is no patch: it is refused on the sink. A real one
+    // saves the record.
+    let patch = Payload::json(&json!({"key": "card/a", "fields": {"title": "Renamed"}}));
+    element(
+        &harness,
+        "board",
+        ElementEvent {
+            node: "rename".to_owned(),
+            port: "click".to_owned(),
+            signal: patch,
+        },
+    );
+    wait_until("the card is renamed", &mut || {
+        let key = polywright_core::pipe_items::parse_key("card/a").unwrap();
+        let store = &harness.rig.store.inner;
+        store.load_item(&key).unwrap().unwrap().fields["title"] == json!("Renamed")
+    });
+    harness.until("the save is noted", &|seen| {
+        updated(seen, "board", "status", "value")
+    });
+    // A dispatch asks under Balanced, then starts the agent.
+    element(&harness, "board", click("make"));
+    let event = harness.next("the dispatch's approval", &|event| {
+        matches!(event, Event::Pipe(DriverEvent::Approval { .. }))
+    });
+    let Event::Pipe(DriverEvent::Approval { request, .. }) = event else {
+        unreachable!("waited for it")
+    };
+    assert_eq!(request.command.title, "Make cards");
+    harness.send(Command::Pipe(PipeCommand::Approve {
+        panel: "board".to_owned(),
+        run: request.run,
+        verdict: PipeVerdict::Once,
+    }));
+    let started = harness.rig.backend.wait_started(1);
+    assert_eq!(started[0].specialist, "coder");
+    assert_eq!(started[0].title, "Make cards");
+    assert!(started[0].instructions.contains("make new ones"));
+    harness.stop();
+}
+
+#[test]
+fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
+    let unit = TestRig::new(Vec::new()).unit();
+    let service = &unit.service;
+    cards(&unit.rig.store.inner);
+    let art = unit.rig.project.root.join("art");
+    std::fs::create_dir_all(&art).unwrap();
+    std::fs::write(art.join("a.png"), "png").unwrap();
+    let dispatch = |agent: &str, keys: &[&str]| PanelDispatch {
+        agent: agent.to_owned(),
+        title: None,
+        prompt: Some("Make them shine.".to_owned()),
+        request: polywright_core::pipe_items::Dispatch {
+            items: keys
+                .iter()
+                .map(|key| polywright_core::pipe_items::parse_key(key).unwrap())
+                .collect(),
+            prompt: None,
+            target: None,
+        },
+    };
+    let none_open = service.dispatch_items("board", dispatch("coder", &[]));
+    assert_eq!(
+        none_open.unwrap_err(),
+        super::super::dispatch::NO_CONVERSATION
+    );
+    service.open_conversation();
+    let unknown = service.dispatch_items("board", dispatch("nobody", &[]));
+    assert!(
+        unknown
+            .unwrap_err()
+            .contains("no specialist called \"nobody\"")
+    );
+    let missing = service.dispatch_items("board", dispatch("coder", &["card/zzz"]));
+    assert!(missing.unwrap_err().contains("There is no item card/zzz"));
+    let (task, title) = service
+        .dispatch_items("board", dispatch("coder", &["card/a"]))
+        .unwrap();
+    assert_eq!(title, "coder on 1 item");
+    let started = unit.rig.backend.wait_started(1);
+    assert_eq!(started[0].task, task);
+    assert!(started[0].instructions.starts_with("Make them shine."));
+    assert!(started[0].instructions.contains("card/a"));
+    assert!(started[0].instructions.contains("\u{201c}board\u{201d}"));
+    let items = started[0]
+        .context
+        .iter()
+        .find(|(name, _)| name == "items")
+        .map(|(_, text)| text.clone())
+        .unwrap();
+    assert!(items.contains("card/a"), "{items}");
+    assert!(
+        started[0]
+            .attachments
+            .iter()
+            .any(|file| format!("{file:?}").contains("art/a.png"))
+    );
+    let (_, title) = service
+        .dispatch_items("board", dispatch("coder", &[]))
+        .unwrap();
+    assert_eq!(title, "coder on 0 items");
+}
+
+#[test]
+fn a_project_agent_dispatches_through_its_model_route() {
+    use crate::tests::routing::{mesh_model, mine, obj};
+    let rig = TestRig::new(Vec::new());
+    let specialists = [
+        mine("tidy", Vec::new(), false),
+        mine("mesh-checker", vec![obj()], true),
+    ];
+    for specialist in &specialists {
+        rig.store.inner.save_specialist(specialist).unwrap();
+    }
+    rig.backend
+        .inner
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(vec![mesh_model(true)]))
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    let unit = rig.unit();
+    let service = &unit.service;
+    service.open_conversation();
+    let dispatch = |agent: &str| PanelDispatch {
+        agent: agent.to_owned(),
+        title: Some("Check".to_owned()),
+        prompt: None,
+        request: polywright_core::pipe_items::Dispatch {
+            items: Vec::new(),
+            prompt: None,
+            target: None,
+        },
+    };
+    assert!(service.dispatch_items("board", dispatch("tidy")).is_ok());
+    let unrouted = service.dispatch_items("board", dispatch("mesh-checker"));
+    assert!(
+        unrouted
+            .unwrap_err()
+            .contains("No model you set up handles")
+    );
+    assert!(
+        service
+            .dispatch_items("board", dispatch("mesh-checker"))
+            .is_ok()
+    );
+    let unread = service.dispatch_items("board", dispatch("mesh-checker"));
+    assert!(unread.unwrap_err().contains("Could not read which models"));
+}
+
+#[test]
+fn an_agent_over_kinds_its_models_can_t_serve_is_refused() {
+    use crate::tests::routing::mine;
+    let rig = TestRig::new(Vec::new());
+    let mut painter = mine("painter", Vec::new(), false);
+    painter.produces = vec![polywright_core::kind::KindRef {
+        kind: KindId::new("card").unwrap(),
+        slot: None,
+    }];
+    rig.store.inner.save_specialist(&painter).unwrap();
+    rig.store.fail.set("load_kinds");
+    let unit = rig.unit();
+    unit.service.open_conversation();
+    let dispatch = PanelDispatch {
+        agent: "painter".to_owned(),
+        title: None,
+        prompt: None,
+        request: polywright_core::pipe_items::Dispatch {
+            items: Vec::new(),
+            prompt: None,
+            target: None,
+        },
+    };
+    let refused = unit.service.dispatch_items("board", dispatch).unwrap_err();
+    assert!(
+        refused.starts_with("PolyWright couldn't read this project's kinds"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_project_with_no_state_dispatches_nothing() {
+    let unit = TestRig::new(Vec::new()).without_state().unit();
+    let dispatch = PanelDispatch {
+        agent: "coder".to_owned(),
+        title: None,
+        prompt: None,
+        request: polywright_core::pipe_items::Dispatch {
+            items: Vec::new(),
+            prompt: None,
+            target: None,
+        },
+    };
+    assert!(unit.service.dispatch_items("board", dispatch).is_err());
+}
+
+#[test]
+fn a_closed_service_starts_nothing() {
+    let host = ServiceHost(std::sync::Weak::new());
+    let started = host.dispatch(
+        "board",
+        PanelDispatch {
+            agent: "coder".to_owned(),
+            title: None,
+            prompt: None,
+            request: polywright_core::pipe_items::Dispatch {
+                items: Vec::new(),
+                prompt: None,
+                target: None,
+            },
+        },
+    );
+    assert!(started.is_err());
+}
