@@ -20,6 +20,8 @@ thiserror = { workspace = true }
 dunce = { workspace = true }
 tracing = { workspace = true }
 pipeui-core = { workspace = true }
+# The live app views' registry the worker shares with the window.
+pipeui-surface = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

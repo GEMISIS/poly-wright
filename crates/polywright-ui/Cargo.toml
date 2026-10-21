@@ -18,6 +18,8 @@ polywright-audio = { workspace = true }
 pipeui-core = { workspace = true }
 pipeui-egui = { workspace = true }
 pipeui-web = { workspace = true }
+# The live app views' frames and fast path, shared with the worker.
+pipeui-surface = { workspace = true }
 eframe = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

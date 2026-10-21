@@ -1,9 +1,7 @@
 //! The pipeui host ports over PolyWright's fenced file access: project
 //! files ([`PolyFs`]) behind the runtime [`Fence`], the blocking pool the
-//! driver hands its jobs to ([`BlockingSpawner`]), and live app views,
-//! not hosted yet ([`NoSurfaces`]).
+//! driver hands its jobs to ([`BlockingSpawner`]).
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -11,14 +9,10 @@ use std::time::UNIX_EPOCH;
 
 use pipeui_core::compile::{Compiled, NodeKind};
 use pipeui_core::doc::{Sink, Source};
-use pipeui_core::engine::RunId;
-use pipeui_core::host::{
-    Base, FileSystem, PortError, PortErrorKind, Spawner, SurfaceHost, SurfaceRequest, SurfaceSink,
-    WriteError,
-};
+use pipeui_core::host::{Base, FileSystem, PortError, PortErrorKind, Spawner, WriteError};
 use pipeui_core::mime::Mime;
 use pipeui_core::path::{ProjectPath, declares, glob_matches};
-use pipeui_core::payload::{ContentHash, MAX_COLLECT, Payload};
+use pipeui_core::payload::{ContentHash, MAX_COLLECT};
 use pipeui_core::wellknown::FileRef;
 use polywright_core::files::write_atomic;
 use polywright_core::{MARKER_DIR, project_file};
@@ -282,29 +276,6 @@ impl Spawner for BlockingSpawner {
         tracing::trace!(name, "a pipeui job starts");
         self.runtime.spawn_blocking(job);
     }
-}
-
-/// What a command with `surface` reports until PolyWright hosts live
-/// views: its run starts as usual, with no view.
-pub(crate) const NO_LIVE_VIEWS: &str = "live views aren't available yet";
-
-/// Live app views, not hosted yet: every session refuses to open (the
-/// command shows [`NO_LIVE_VIEWS`]), and there is nothing to send or close.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct NoSurfaces;
-
-impl SurfaceHost for NoSurfaces {
-    fn open(
-        &self,
-        _request: &SurfaceRequest,
-        _sink: SurfaceSink,
-    ) -> Result<BTreeMap<String, String>, PortError> {
-        Err(PortError::new(PortErrorKind::Unsupported, NO_LIVE_VIEWS))
-    }
-
-    fn send(&self, _run: RunId, _port: &str, _payload: &Payload) {}
-
-    fn close(&self, _run: RunId) {}
 }
 
 #[cfg(test)]

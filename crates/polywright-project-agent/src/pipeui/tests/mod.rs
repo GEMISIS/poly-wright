@@ -7,6 +7,7 @@
 mod commands;
 mod files;
 mod lifecycle;
+mod surfaces;
 
 use pipeui_core::driver::DriverEvent;
 use pipeui_core::engine::{ElementEvent, Update};
