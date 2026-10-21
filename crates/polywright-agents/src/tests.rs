@@ -975,6 +975,7 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
         "use follow_up_task",
         // No turn of its own when a task ends.
         "You get no turn of your own when a task ends",
+        "never promise to report back, or to start the next step, once a task lands",
         // Questions about tasks are answered from their status.
         "Answer questions about tasks",
         "from their status in the `tasks` context",
