@@ -208,16 +208,17 @@ pub(crate) fn history_buttons(
     redo: bool,
     dirty: bool,
 ) -> Option<Command> {
-    let pressed = [
+    let mut pressed = None;
+    for (label, hint, on, enabled, command) in [
         (UNDO, "Cmd/Ctrl+Z", false, undo, Command::Undo),
         (REDO, "Shift+Cmd/Ctrl+Z", false, redo, Command::Redo),
         (SAVE, "Cmd/Ctrl+S", dirty, true, Command::Save),
-    ]
-    .into_iter()
-    .filter(|(label, hint, on, enabled, _)| button(ui, cx, label, hint, *on, *enabled))
-    .map(|(.., command)| command)
-    .collect::<Vec<_>>();
-    pressed.first().copied()
+    ] {
+        if button(ui, cx, label, hint, on, enabled) {
+            pressed = Some(command);
+        }
+    }
+    pressed
 }
 
 /// The bar offering to reload a document that changed outside while there
