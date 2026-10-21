@@ -95,6 +95,28 @@ async fn a_body_cut_short_is_a_transport_failure() {
     );
 }
 
+#[tokio::test]
+async fn a_file_cut_short_is_a_transport_failure() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut buf = vec![0u8; 4096];
+        let _ = stream.read(&mut buf).await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n\x89PNG")
+            .await;
+    });
+    let answer = client(&url).get_bytes("/api/runs/r/artifacts/a", T).await;
+    assert!(
+        format!("{answer:?}").starts_with("Err(Transport("),
+        "{answer:?}"
+    );
+}
+
 #[test]
 fn responses_are_read_for_data_or_their_first_error() {
     assert_eq!(read_response(br#"{"data":{"a":1}}"#), Ok(json!({ "a": 1 })));

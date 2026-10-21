@@ -253,7 +253,9 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "task": "Add an optional due date to each todo in src/app.js.",
             "constraints": ["No new dependencies"],
             "acceptance": ["npm test passes", "A todo without a date still renders"],
-            "live_view": false
+            "live_view": false,
+            "items": ["shot/opening", "character/mira"],
+            "target": "shot/opening"
         }),
     );
     holds::<FollowUpTaskArgs>(
@@ -282,7 +284,9 @@ fn every_project_agent_tool_matches_its_argument_type() {
         json!({
             "purpose": "Check the game's meshes for holes and flipped normals",
             "needs": [{"mime": "model/obj", "direction": "read", "why": "it reads the meshes"}],
-            "read_only": true
+            "read_only": true,
+            "consumes": [{"kind": "level", "slot": "content"}],
+            "produces": [{"kind": "report"}]
         }),
     );
     holds::<CheckCapabilityArgs>(
@@ -688,6 +692,11 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "investigator",
         "# When no specialist fits",
         "# Content a model must handle",
+        "never do that step yourself",
+        "ask the user first with ask_user (door \"one_way\"",
+        "# The project's items",
+        "set `target` to the item its output fills",
+        "not a generic generator",
         "model/obj",
         "If they declined",
         "if they dismiss it",
@@ -1668,6 +1677,9 @@ fn the_answers_schemas_match_their_types() {
             "description": "Checks meshes for holes.",
             "read_only": true,
             "needs": [need],
+            "model_reason": "",
+            "consumes": [{"kind": "level"}],
+            "produces": [{"kind": "report", "slot": "content"}],
             "graph": {"entry": "inspect"}
         }),
     );
@@ -1850,7 +1862,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         .map(|i| i["name"].as_str().expect("a name"))
         .collect();
     let mut expected = SPECIALIST_INPUTS.to_vec();
-    expected.push(AUTONOMY_INPUT);
+    expected.extend([KINDS_INPUT, MODELS_INPUT, AUTONOMY_INPUT]);
     assert_eq!(inputs, expected);
     let examples = graph["layout"]["regions"]
         .as_array()
@@ -1881,6 +1893,16 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "never run it again or get its effect another way",
         "mesh-checker",
         "read_only: true when it only reads",
+        "# Making files: pictures, video, sound, 3D models",
+        "not a generic generator",
+        "\"output_routing\": {\"image/*\": \"<region>\"}",
+        "\"tools\": [\"submit_output\"] (Leviath offers a model that makes files no tool",
+        "\"required\": true",
+        "with \"accepts\" set to that slot's types",
+        "first in the user's provider order",
+        "never with a provider: the user's Leviath provider order picks the route",
+        "{\"require_region_updated\": \"brief\"}",
+        "consumes: the kinds in `kinds`",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
     }

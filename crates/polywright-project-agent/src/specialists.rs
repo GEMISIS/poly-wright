@@ -25,6 +25,7 @@ use polywright_core::capability::{self, CapabilityStatus, ContentNeed, Direction
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::kind::KindRef;
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -32,11 +33,11 @@ use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
 use serde_json::{Value, json};
 
 use crate::calls::agent_decision;
-use crate::capabilities::status_words;
+use crate::capabilities::{catalog_text, status_words};
 use crate::context;
 use crate::policy;
 use crate::service::Service;
-use crate::tasks::{After, Caller};
+use crate::tasks::{After, Caller, Launch};
 use crate::turn::{REVERT_BY_ASKING, STOPPED};
 
 /// A design waiting for the user to accept or decline it.
@@ -82,6 +83,16 @@ pub(crate) const BUILT_IN: &str = "Built-in specialists can't be removed.";
 /// How a saved specialist is undone.
 pub(crate) const REMOVE_IT: &str = "Remove it on the Agents page.";
 
+/// The agent creator's input of the project's kinds.
+pub(crate) const KINDS: &str = "kinds";
+
+/// The agent creator's input of the models the user can reach.
+pub(crate) const MODELS: &str = "models";
+
+/// How a design that names kinds is routed, in words.
+pub(crate) const OWN_MODELS: &str = "Its stages name their own models for the kinds it \
+    consumes and produces, and PolyWright checked they can handle them.";
+
 impl Service {
     /// create_specialist: run the agent creator as a task. Its design comes
     /// back to [`Service::designed`], and the call waits until the user has
@@ -106,10 +117,28 @@ impl Service {
             constraints: Vec::new(),
             acceptance: Vec::new(),
             live_view: false,
+            items: Vec::new(),
+            target: None,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
             .map(|_| None)
+    }
+
+    /// The agent creator's own inputs, for its launch: the project's kinds,
+    /// and the models the user can reach with the user's provider order.
+    pub(crate) fn creator_inputs(&self, launch: &mut Launch) {
+        if launch.definition.id != self.catalog.agent_creator.id {
+            return;
+        }
+        let models = match self.snapshot() {
+            Ok(snapshot) => catalog_text(&snapshot),
+            Err(problem) => problem,
+        };
+        launch.context.extend([
+            (KINDS.to_string(), self.kinds_text()),
+            (MODELS.to_string(), models),
+        ]);
     }
 
     /// The agent creator's task finished: check and route its design, then
@@ -159,7 +188,14 @@ impl Service {
         let model_reason = draft.model_reason.trim().to_string();
         let model_issues = model_problems(&graph, &model_reason);
         let needs = merged(&args.needs, &draft.needs);
-        let (route, routing) = self.route_for(&needs);
+        let consumes = merged_kinds(&args.consumes, &draft.consumes);
+        let produces = merged_kinds(&args.produces, &draft.produces);
+        // A design over kinds names a model per stage; one route for every
+        // stage would put its text stages on the model that draws.
+        let (route, routing) = match consumes.is_empty() && produces.is_empty() {
+            true => self.route_for(&needs),
+            false => (None, OWN_MODELS.to_string()),
+        };
         if let Some(route) = &route {
             graph = routed(graph, route);
         }
@@ -188,8 +224,37 @@ impl Service {
             model_reason,
             graph,
             created_at: Utc::now(),
+            consumes,
+            produces,
         };
+        issues.extend(self.kind_issues(&specialist));
         Ok((specialist, issues, routing))
+    }
+
+    /// What is wrong with the kinds `specialist` names: one this project
+    /// doesn't have, or a slot its kind lacks, then models that can't
+    /// handle them ([`Service::coverage_problem`]).
+    fn kind_issues(&self, specialist: &ProjectSpecialist) -> Vec<String> {
+        if !names_kinds(specialist) {
+            return Vec::new();
+        }
+        let catalog = match self.kinds() {
+            Ok((catalog, _)) => catalog,
+            Err(problem) => return vec![problem],
+        };
+        let mut issues: Vec<String> = specialist
+            .consumes
+            .iter()
+            .chain(&specialist.produces)
+            .filter(|named| {
+                let kind = named.kind.as_str();
+                let slot = named.slot.as_deref();
+                catalog.get(kind).is_none() || slot.is_some_and(|s| catalog.slot(kind, s).is_none())
+            })
+            .map(|named| format!("It names {named}, which this project's kinds don't have."))
+            .collect();
+        issues.extend(self.coverage_problem(specialist));
+        issues
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.
@@ -434,10 +499,17 @@ impl Service {
                 status: None,
             })
             .collect();
+        // A specialist over kinds lists what its kinds need too; it names a
+        // model per stage, so no one route is checked for it.
+        let kinds = self.kinds().ok();
         list.extend(specialists.into_iter().map(|specialist| {
+            let needs = match &kinds {
+                Some((catalog, registry)) => specialist.content_needs(catalog, registry),
+                None => specialist.needs.clone(),
+            };
             let status = snapshot
                 .as_ref()
-                .filter(|_| !specialist.needs.is_empty())
+                .filter(|_| !specialist.needs.is_empty() && !names_kinds(&specialist))
                 .map(|(models, providers, order)| {
                     capability::check(&specialist.needs, models, providers, order, true)
                 });
@@ -451,7 +523,7 @@ impl Service {
                 description: specialist.description,
                 built_in: false,
                 read_only: specialist.read_only,
-                needs: specialist.needs,
+                needs,
                 route,
                 status,
             }
@@ -527,10 +599,27 @@ pub(crate) fn creator_task(args: &CreateSpecialistArgs) -> String {
     };
     format!(
         "Design a specialist for this purpose:\n{}\n\nIt only reads: {reads}.\nContent its model \
-         must handle: {}.",
+         must handle: {}.\nKinds it consumes: {}.\nKinds it produces: {}.",
         args.purpose.trim(),
-        describe_needs(&args.needs)
+        describe_needs(&args.needs),
+        describe_kinds(&args.consumes),
+        describe_kinds(&args.produces)
     )
+}
+
+/// `kinds` in words, such as "character, shot (its frame)".
+pub(crate) fn describe_kinds(kinds: &[KindRef]) -> String {
+    if kinds.is_empty() {
+        return "none named".to_string();
+    }
+    let words: Vec<String> = kinds
+        .iter()
+        .map(|named| match &named.slot {
+            Some(slot) => format!("{} (its {slot})", named.kind),
+            None => named.kind.to_string(),
+        })
+        .collect();
+    words.join(", ")
 }
 
 /// `needs` in words, such as "read model/obj (it reads the meshes)".
@@ -568,6 +657,18 @@ pub(crate) fn merged(first: &[ContentNeed], more: &[ContentNeed]) -> Vec<Content
         }
     }
     all
+}
+
+/// `first`, then each of `more` that `first` does not already have.
+pub(crate) fn merged_kinds(first: &[KindRef], more: &[KindRef]) -> Vec<KindRef> {
+    let mut all = first.to_vec();
+    all.extend(more.iter().filter(|kind| !first.contains(kind)).cloned());
+    all
+}
+
+/// Whether `specialist` consumes or produces any of the project's kinds.
+pub(crate) fn names_kinds(specialist: &ProjectSpecialist) -> bool {
+    !specialist.consumes.is_empty() || !specialist.produces.is_empty()
 }
 
 /// Every stage of `graph`.

@@ -2,7 +2,7 @@
 
 use polywright_backend::{Interaction, InteractionKind};
 use polywright_core::AnswerChoice;
-use polywright_core::task::TaskResult;
+use polywright_core::task::{RunOutput, TaskResult};
 
 use super::*;
 use crate::mock_tests::{
@@ -24,6 +24,13 @@ fn finished_ok() -> TaskEvent {
             notes: Vec::new(),
             artifacts: vec!["notes.md".into()],
             cost_micros: Some(250_000),
+            outputs: vec![RunOutput {
+                name: "notes".into(),
+                path: "notes.md".into(),
+                mime: "text/markdown".into(),
+                sha256: None,
+                size: None,
+            }],
         }),
     }
 }

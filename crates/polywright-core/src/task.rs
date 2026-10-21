@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::item::ItemKey;
+use crate::kind::KindRef;
 use crate::{ConversationId, TaskId};
 
 /// Where a task stands.
@@ -104,6 +106,10 @@ pub struct TaskLanding {
     /// not: then nothing it changed lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfenced: Option<String>,
+    /// The items its run's files become, set when it starts; `None` for a
+    /// task whose agent produces no kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<ItemPlan>,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -179,6 +185,10 @@ pub struct TaskResult {
     /// Artifacts the specialist named, relative to the task's working copy.
     #[serde(default)]
     pub artifacts: Vec<String>,
+    /// The files its run handed back, with their types, as the backend
+    /// describes them: the artifacts again, and how to fetch each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<RunOutput>,
     /// What it cost, in millionths of a US dollar, when the backend reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
@@ -186,6 +196,44 @@ pub struct TaskResult {
     /// commit of the task's changes. A task with notes cannot be applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+}
+
+/// A file a task's run handed back beside its answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOutput {
+    /// What the run called it, which is also how its bytes are fetched.
+    pub name: String,
+    /// Where the run wrote it, relative to its working directory. A file a
+    /// model made may have no file there: its bytes are the backend's.
+    pub path: String,
+    /// Its mime type, such as `image/png`.
+    pub mime: String,
+    /// Its SHA-256 in lowercase hex, when the backend computed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Its size in bytes, when the backend knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// What a task makes of the files its run hands back, when its agent
+/// produces items of the project's kinds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemPlan {
+    /// The agent, by id.
+    pub agent: String,
+    /// The kinds it produces, as the agent said when the task started.
+    pub produces: Vec<KindRef>,
+    /// The items it was handed, which the items it makes come from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<ItemKey>,
+    /// The item its output fills, when the dispatch named one; otherwise
+    /// each output becomes an item of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ItemKey>,
+    /// What it was asked for.
+    #[serde(default)]
+    pub prompt: String,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -442,6 +490,7 @@ mod tests {
                     },
                 ],
                 artifacts: vec!["notes.md".to_string()],
+                outputs: Vec::new(),
                 cost_micros: Some(1200),
                 notes: vec!["the commit failed: hook rejected it".to_string()],
             }),
@@ -475,6 +524,7 @@ mod tests {
             details: Some("disk full".to_string()),
             fence: Some(vec!["a.css".to_string()]),
             unfenced: Some("the workspace could not be read".to_string()),
+            items: None,
         });
         record.resolves = Some(TaskId("task_0".to_string()));
         assert_eq!(record.landed_files(), 2);
@@ -668,6 +718,48 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&result).unwrap(),
             r#"{"summary":"done","changed_files":[],"artifacts":[]}"#
+        );
+    }
+
+    #[test]
+    fn outputs_and_an_item_plan_round_trip_and_stay_out_when_empty() {
+        let mut record = record();
+        let result = record.result.as_mut().unwrap();
+        result.outputs = vec![RunOutput {
+            name: "frame".to_string(),
+            path: "image-1.png".to_string(),
+            mime: "image/png".to_string(),
+            sha256: Some("ab".repeat(32)),
+            size: Some(1024),
+        }];
+        let key = |text: &str| ItemKey::parse(text).unwrap();
+        record.landing = Some(TaskLanding {
+            items: Some(ItemPlan {
+                agent: "storyboard-artist".to_string(),
+                produces: vec![KindRef {
+                    kind: crate::kind::KindId::new("shot").unwrap(),
+                    slot: Some("frame".to_string()),
+                }],
+                from: vec![key("character/mira")],
+                target: Some(key("shot/opening")),
+                prompt: "Draw the opening shot".to_string(),
+            }),
+            ..TaskLanding::default()
+        });
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(serde_json::from_str::<TaskRecord>(&json).unwrap(), record);
+        let bare: TaskResult = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
+        assert_eq!(bare.outputs, vec![]);
+        let plan: ItemPlan = serde_json::from_str(r#"{"agent":"a","produces":[]}"#).unwrap();
+        assert_eq!(
+            (plan.from, plan.target, plan.prompt),
+            (vec![], None, String::new())
+        );
+        let output: RunOutput =
+            serde_json::from_str(r#"{"name":"n","path":"p","mime":"text/plain"}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&output).unwrap(),
+            r#"{"name":"n","path":"p","mime":"text/plain"}"#
         );
     }
 

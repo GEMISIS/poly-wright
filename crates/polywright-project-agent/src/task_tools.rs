@@ -116,6 +116,8 @@ impl Service {
             constraints: args.constraints,
             acceptance: args.acceptance,
             live_view: args.live_view,
+            items: Vec::new(),
+            target: None,
         };
         self.dispatch(id, call, dispatch)
     }

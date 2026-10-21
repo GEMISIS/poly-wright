@@ -193,6 +193,9 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
             results: vec![Artifact {
                 name: "notes".into(),
                 path: "out/notes.md".into(),
+                mime_type: "text/markdown".into(),
+                sha256: Some("ab".repeat(32)),
+                size: Some(12),
             }],
         },
         cost: Cost {
@@ -211,6 +214,13 @@ fn results_carry_summary_artifacts_and_cost() {
             notes: Vec::new(),
             artifacts: vec!["out/notes.md".into()],
             cost_micros: Some(250_000),
+            outputs: vec![RunOutput {
+                name: "notes".into(),
+                path: "out/notes.md".into(),
+                mime: "text/markdown".into(),
+                sha256: Some("ab".repeat(32)),
+                size: Some(12)
+            }],
         }
     );
     assert_eq!(

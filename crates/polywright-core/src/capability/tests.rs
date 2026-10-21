@@ -99,6 +99,24 @@ fn an_empty_pattern_or_type_matches_nothing() {
     assert!(!matches("  ", "  "));
 }
 
+#[test]
+fn a_family_need_is_met_by_any_type_of_the_family() {
+    assert!(overlaps("image/png", "image/*"), "a type of the family");
+    assert!(overlaps("image/*", "image/*"));
+    assert!(overlaps("*/*", "image/*"));
+    assert!(overlaps("image/*", "image/png"), "what matches covers");
+    assert!(!overlaps("video/mp4", "image/*"));
+    assert!(
+        !overlaps("image/png", "image/jpeg"),
+        "an exact need is exact"
+    );
+    let models = [model("a", "brush", &["text/*"], &["image/webp"])];
+    assert_eq!(
+        check(&[write("image/*")], &models, &[], &[], false),
+        route("a", "brush")
+    );
+}
+
 // ─── check ───────────────────────────────────────────────────────────────────
 
 #[test]

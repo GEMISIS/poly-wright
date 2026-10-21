@@ -135,6 +135,16 @@ pub const MAINTAINED_INPUT: &str = "maintained";
 /// to render live into a panel's `app_view`.
 pub const APP_VIEW_PROTOCOL_INPUT: &str = "app_view_protocol";
 
+/// One more input of the agent creator: the project's kinds, each with its
+/// slots and the file types they take, its links and where its files are
+/// kept, for a specialist that consumes or produces them.
+pub const KINDS_INPUT: &str = "kinds";
+
+/// One more input of the agent creator: the models the user can reach, with
+/// what each takes and makes, and the user's provider order, for choosing
+/// the model of a stage that makes a file.
+pub const MODELS_INPUT: &str = "models";
+
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {
     let specialists = specialists::all();

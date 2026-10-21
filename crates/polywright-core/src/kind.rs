@@ -244,6 +244,49 @@ impl Layout {
     }
 }
 
+/// A kind an agent takes in or hands back: the kind, and the one slot of
+/// it that is meant, when only one is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct KindRef {
+    /// The kind.
+    pub kind: KindId,
+    /// The slot, such as `frame`; `None` means every slot of the kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+}
+
+impl KindRef {
+    /// The slots of its kind in `catalog` it names: the one it names, or
+    /// every one. Empty when the catalog has no such kind or slot.
+    pub fn slots<'a>(&self, catalog: &'a KindCatalog) -> Vec<&'a PartSlot> {
+        let parts = catalog
+            .get(self.kind.as_str())
+            .map(|kind| kind.parts.as_slice())
+            .unwrap_or_default();
+        parts
+            .iter()
+            .filter(|slot| self.slot.as_ref().is_none_or(|name| *name == slot.name))
+            .collect()
+    }
+
+    /// The slot of [`KindRef::slots`] a file of type `mime` fills: the first
+    /// that takes it.
+    pub fn slot_for<'a>(&self, catalog: &'a KindCatalog, mime: &MimeType) -> Option<&'a PartSlot> {
+        self.slots(catalog)
+            .into_iter()
+            .find(|slot| mime.matches_any(&slot.accepts))
+    }
+}
+
+impl fmt::Display for KindRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.slot {
+            Some(slot) => write!(f, "{}.{slot}", self.kind),
+            None => write!(f, "{}", self.kind),
+        }
+    }
+}
+
 /// Why a project kind was left out of the catalog.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the kind {kind:?} can't be used: {message}")]
@@ -314,6 +357,8 @@ pub fn core_kinds() -> Vec<KindDef> {
                     "read_only": {"type": "boolean"},
                     "model_reason": string(),
                     "needs": {"type": "array"},
+                    "consumes": {"type": "array"},
+                    "produces": {"type": "array"},
                 }})),
                 vec![slot(
                     "definition",

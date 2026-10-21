@@ -26,12 +26,14 @@ fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
         purpose: "  Check meshes for holes\n".to_string(),
         needs: vec![need("model/obj", Direction::Read, "it reads the meshes")],
         read_only: true,
+        consumes: Vec::new(),
+        produces: Vec::new(),
     };
     assert_eq!(
         creator_task(&args),
         "Design a specialist for this purpose:\nCheck meshes for holes\n\nIt only reads: yes: it \
          never changes a file or runs a command.\nContent its model must handle: read model/obj \
-         (it reads the meshes)."
+         (it reads the meshes).\nKinds it consumes: none named.\nKinds it produces: none named."
     );
     let writes = CreateSpecialistArgs {
         needs: Vec::new(),
@@ -44,7 +46,7 @@ fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
         "{text}"
     );
     assert!(
-        text.ends_with("must handle: nothing beyond text."),
+        text.contains("must handle: nothing beyond text.\n"),
         "{text}"
     );
 }
@@ -206,6 +208,8 @@ fn a_project_specialist_runs_as_a_definition_routed_when_asked() {
         route: None,
         graph: json!({"stages": [{"name": "a"}]}),
         created_at: Utc::now(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
     };
     let plain = as_definition(&specialist, None);
     assert_eq!(

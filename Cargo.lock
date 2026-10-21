@@ -4806,6 +4806,7 @@ name = "polywright-leviath"
 version = "0.1.0"
 dependencies = [
  "apollo-compiler",
+ "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.3",
  "polywright-backend",
@@ -4845,6 +4846,7 @@ dependencies = [
  "diffy",
  "dunce",
  "image",
+ "leviath-core",
  "notify",
  "notify-debouncer-full",
  "pipeui-core",

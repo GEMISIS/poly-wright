@@ -446,6 +446,7 @@ struct MockState {
     ws: Mutex<VecDeque<WsPlan>>,
     ws_auth: Mutex<Vec<(Option<String>, Option<String>)>>,
     held: Mutex<Vec<TcpStream>>,
+    files: Mutex<HashMap<String, (u16, Vec<u8>)>>,
 }
 
 /// A mock `lev serve`.
@@ -487,6 +488,12 @@ impl Mock {
             .entry(op.to_string())
             .or_default()
             .push_back(reply);
+        self
+    }
+
+    /// Answer every `GET` of `path` with `status` and `body`.
+    pub fn on_get(&self, path: &str, status: u16, body: &[u8]) -> &Self {
+        lock(&self.state.files).insert(path.to_string(), (status, body.to_vec()));
         self
     }
 
@@ -558,6 +565,9 @@ async fn serve(mut stream: TcpStream, state: Arc<MockState>) {
     if path.starts_with("/ws/graphql") {
         return upgrade(stream, head, state).await;
     }
+    if head.starts_with("GET ") {
+        return serve_bytes(stream, &head, path, state).await;
+    }
     let length: usize = header(&head, "content-length")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
@@ -596,6 +606,26 @@ async fn serve(mut stream: TcpStream, state: Arc<MockState>) {
         body.len()
     );
     let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+/// Answer a `GET` of one of the byte routes with what [`Mock::on_get`]
+/// queued for its path, or a 404; the request is recorded with the path as
+/// its op.
+async fn serve_bytes(mut stream: TcpStream, head: &str, path: String, state: Arc<MockState>) {
+    let reply = lock(&state.files).get(&path).cloned();
+    lock(&state.requests).push(Request {
+        op: path.clone(),
+        variables: Value::Null,
+        auth: header(head, "authorization"),
+    });
+    let (status, body) = reply.unwrap_or((404, format!("no file at {path}").into_bytes()));
+    let response = format!(
+        "HTTP/1.1 {status} X\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.write_all(&body).await;
     let _ = stream.shutdown().await;
 }
 
@@ -727,7 +757,7 @@ pub fn result_reply(id: &str, status: &str, content: &str) -> Reply {
     data(json!({ "run": {
         "id": id, "status": status, "error": null,
         "finalOutput": { "content": content },
-        "artifacts": { "results": [{ "name": "notes", "path": "notes.md" }] },
+        "artifacts": { "results": [{ "name": "notes", "path": "notes.md", "mimeType": "text/markdown" }] },
         "cost": { "costUsd": "0.25" },
     } }))
 }

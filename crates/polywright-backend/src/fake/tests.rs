@@ -43,6 +43,7 @@ fn request(task: &str) -> TaskRequest {
         unattended: true,
         run_without_asking: false,
         allow: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 
@@ -310,7 +311,7 @@ async fn cancel_answer_and_shutdown_are_recorded_in_order() {
 async fn messages_deliver_and_progress_is_quiet_until_scripted() {
     let backend = FakeBackend::new(ready(), vec![]);
     let task = TaskId("task_1".to_string());
-    let send = |text: &str| backend.send_message(task.clone(), text.to_string());
+    let send = |text: &str| backend.send_message(task.clone(), text.to_string(), Vec::new());
     assert_eq!(send("use port 3000").await, Ok(MessageDelivery::Delivered));
     assert_eq!(backend.progress(task.clone()).await, Ok(String::new()));
     backend
@@ -331,8 +332,41 @@ async fn messages_deliver_and_progress_is_quiet_until_scripted() {
             FakeBackendCall::Message {
                 task: task.clone(),
                 text: "use port 3000".to_string(),
+                attachments: Vec::new(),
             },
             FakeBackendCall::Progress(task),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_run_s_files_are_missing_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let frame = RunFile::Artifact("frame".to_string());
+    let missing = backend.run_file("run_1".to_string(), frame.clone()).await;
+    assert_eq!(
+        missing,
+        Err(BackendError::NotFound(
+            "run_1 has no Artifact(\"frame\")".to_string()
+        ))
+    );
+    backend.on_run_file(Ok(b"png".to_vec()));
+    let blob = RunFile::Blob("ab".repeat(32));
+    assert_eq!(
+        backend.run_file("run_1".to_string(), blob.clone()).await,
+        Ok(b"png".to_vec())
+    );
+    assert_eq!(
+        backend.calls(),
+        [
+            FakeBackendCall::RunFile {
+                run_id: "run_1".to_string(),
+                file: frame,
+            },
+            FakeBackendCall::RunFile {
+                run_id: "run_1".to_string(),
+                file: blob,
+            },
         ]
     );
 }

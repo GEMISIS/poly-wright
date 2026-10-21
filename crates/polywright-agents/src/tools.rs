@@ -341,6 +341,15 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
+                },
+                "items": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The project's items it works from, each as kind/id, such as \"shot/opening\": their files are attached for it to see, and their fields and links, with the items they link to, are put in its context."
+                },
+                "target": {
+                    "type": "string",
+                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item. Leave it out to make one new item of each kind, named after the task's title."
                 }
             },
             "required": ["specialist", "title", "task"],
@@ -643,6 +652,29 @@ fn content_needs(description: &str) -> Value {
     })
 }
 
+/// A list of `KindRef`s, as the model writes them.
+pub(crate) fn kind_refs(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "description": "The kind's id, from the project's kinds."
+                },
+                "slot": {
+                    "type": "string",
+                    "description": "One of the kind's slots, such as \"frame\", when only that one is meant; left out for all of them."
+                }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+        },
+        "description": description
+    })
+}
+
 fn create_specialist() -> ToolSpec {
     spec(
         CREATE_SPECIALIST,
@@ -659,11 +691,13 @@ fn create_specialist() -> ToolSpec {
                     "type": "string",
                     "description": "What the specialist is for: the kind of task it takes, what it works on in this project, what it reports, and why no specialist in your list can do it."
                 },
-                "needs": content_needs("The content its model must read or write that a text model may not handle, one item each. Leave it out when text and code are enough."),
+                "needs": content_needs("The content its model must read or write that a text model may not handle, one item each. Leave it out when text and code are enough, or when consumes and produces say it."),
                 "read_only": {
                     "type": "boolean",
                     "description": "true when it only reads and reports. false when it must change files; then each shell command it runs asks the user."
-                }
+                },
+                "consumes": kind_refs("The project's kinds it works from, such as the pictures that keep a look consistent. Leave it out when the work is not about the project's items."),
+                "produces": kind_refs("The project's kinds it makes: what its run hands back becomes items of these kinds. Leave it out when it only changes files.")
             },
             "required": ["purpose", "read_only"],
             "additionalProperties": false
@@ -675,10 +709,11 @@ fn check_capability() -> ToolSpec {
     spec(
         CHECK_CAPABILITY,
         "Check whether a model the user can reach handles some content, such as reading 3D \
-         models (model/obj) or writing images (image/png). The result says, in words, whether a \
-         model the user has set up can; whether connecting a provider would, which the user is \
-         offered; or whether nothing known can, in which case the user is asked whether a web \
-         search may look for one.",
+         models (model/obj) or writing images (image/png). The result says, in words, whether \
+         Meta's Muse Spark, which you run on, handles it, and if not, which project specialists \
+         can; whether a model the user has set up can; whether connecting a provider would, \
+         which the user is offered; or whether nothing known can, in which case the user is \
+         asked whether a web search may look for one.",
         json!({
             "type": "object",
             "properties": {
@@ -806,11 +841,13 @@ pub(crate) fn specialist_draft() -> Value {
                 "type": "boolean",
                 "description": "true when no stage can change files or run commands."
             },
-            "needs": content_needs("The content its model must read or write."),
+            "needs": content_needs("The content its model must read or write that its kinds do not already say. Usually empty when it consumes or produces kinds."),
             "model_reason": {
                 "type": "string",
                 "description": "Empty when every stage runs on muse-spark-1.3 alone. Otherwise why a stage names another model: the user asked for it, or its content needs one."
             },
+            "consumes": kind_refs("The project's kinds it takes in, from `kinds`."),
+            "produces": kind_refs("The project's kinds it hands back, from `kinds`: each file its run hands back becomes an item of one of these, by its type."),
             "graph": {
                 "type": "object",
                 "description": "Its run graph: the JSON form of a Leviath [graph] table."

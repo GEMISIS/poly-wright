@@ -6,6 +6,7 @@
 
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::kind::KindRef;
 use polywright_core::panel::PanelStorage;
 use serde::{Deserialize, Serialize};
 
@@ -167,6 +168,17 @@ pub struct DispatchArgs {
     /// then given the app view protocol to write it from.
     #[serde(default)]
     pub live_view: bool,
+    /// The project's items to hand it, each as `kind/id` (`shot/opening`):
+    /// their files are attached for its agents to see, and their fields and
+    /// links, with the items they link to, are put in its context.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+    /// The item its output fills, as `kind/id`, for an agent that produces
+    /// items: what it hands back replaces that item's files of the same
+    /// slot; an id not taken yet makes that item. Left out, it makes a new item of
+    /// each kind, named after the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -306,6 +318,12 @@ pub struct CreateSpecialistArgs {
     pub needs: Vec<ContentNeed>,
     /// Whether it only reads, never changing files or running commands.
     pub read_only: bool,
+    /// The project's kinds it takes in, such as a `character`'s `sheet`.
+    #[serde(default)]
+    pub consumes: Vec<KindRef>,
+    /// The project's kinds it hands back, such as a `shot`'s `frame`.
+    #[serde(default)]
+    pub produces: Vec<KindRef>,
 }
 
 /// Arguments of [`CHECK_CAPABILITY`].
@@ -336,6 +354,13 @@ pub struct SpecialistDraft {
     /// without one.
     #[serde(default)]
     pub model_reason: String,
+    /// The project's kinds it takes in.
+    #[serde(default)]
+    pub consumes: Vec<KindRef>,
+    /// The project's kinds it hands back: what its run hands back becomes
+    /// items of these kinds.
+    #[serde(default)]
+    pub produces: Vec<KindRef>,
     /// Its Leviath inline run graph, in the built-in graphs' format.
     pub graph: serde_json::Value,
 }
@@ -616,6 +641,8 @@ mod tests {
                 purpose: "Check meshes for holes".to_string(),
                 needs: vec![],
                 read_only: true,
+                consumes: vec![],
+                produces: vec![],
             }
         );
         let args: CheckCapabilityArgs = serde_json::from_value(json!({
@@ -778,6 +805,8 @@ mod tests {
                 constraints: vec![],
                 acceptance: vec![],
                 live_view: false,
+                items: vec![],
+                target: None,
             }
         );
     }
@@ -981,6 +1010,8 @@ mod tests {
             constraints: vec!["no deps".to_string()],
             acceptance: vec!["tests pass".to_string()],
             live_view: true,
+            items: vec!["shot/opening".to_string()],
+            target: Some("shot/opening".to_string()),
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

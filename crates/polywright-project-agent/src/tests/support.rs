@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use pipeui_core::host::AssetReader;
+use pipeui_core::path::ProjectPath;
 use pipeui_core::{Code, Diagnostic, Report};
 use polywright_backend::fake::{
     FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
@@ -25,6 +26,8 @@ use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::{KindDef, KindId};
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::pipeline::PanelPlan;
@@ -33,7 +36,9 @@ use polywright_core::settings::{
 };
 use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference, SetupReport};
 use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
+use polywright_core::store::{
+    ItemStore, MemoryStateStore, StateStore, StoreError, TranscriptRecord,
+};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
 use polywright_core::vcs::{Vcs, VcsError};
 use polywright_core::workspace::WorkspaceManifest;
@@ -92,6 +97,49 @@ impl TestStore {
     /// Every transcript record of `conversation`.
     pub(crate) fn transcript(&self, conversation: &ConversationId) -> Vec<TranscriptRecord> {
         self.inner.load_transcript(conversation).unwrap()
+    }
+}
+
+impl ItemStore for TestStore {
+    fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
+        self.check("load_kinds")?;
+        self.inner.load_kinds()
+    }
+    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
+        self.inner.save_kind(kind)
+    }
+    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
+        self.inner.remove_kind(id)
+    }
+    fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        self.check("load_item")?;
+        self.inner.load_item(key)
+    }
+    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.inner.load_items(kind)
+    }
+    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.inner.load_all_items()
+    }
+    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+        self.inner.save_item(item)
+    }
+    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
+        self.inner.remove_item(key)
+    }
+    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+        self.inner.put_blob(sha256, bytes)
+    }
+    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.check("load_blob")?;
+        self.inner.load_blob(sha256)
+    }
+    fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+        self.check("load_mime_rows")?;
+        self.inner.load_mime_rows()
+    }
+    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
+        self.inner.save_mime_rows(rows)
     }
 }
 
@@ -532,8 +580,9 @@ impl Backend for TestBackend {
         &self,
         task: TaskId,
         text: String,
+        attachments: Vec<polywright_backend::TaskAttachment>,
     ) -> BoxFuture<'_, Result<polywright_core::MessageDelivery, BackendError>> {
-        self.inner.send_message(task, text)
+        self.inner.send_message(task, text, attachments)
     }
     fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
         self.inner.progress(task)
@@ -598,6 +647,13 @@ impl Backend for TestBackend {
     }
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
         self.inner.stage_times(run_id)
+    }
+    fn run_file(
+        &self,
+        run_id: String,
+        file: polywright_backend::RunFile,
+    ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>> {
+        self.inner.run_file(run_id, file)
     }
 }
 
