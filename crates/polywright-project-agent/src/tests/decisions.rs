@@ -384,10 +384,12 @@ fn view(id: &str, title: &str) -> Value {
 
 #[test]
 fn proposed_views_wait_for_the_user_unless_autonomous() {
+    let mut replace = view("todos", "Open todos");
+    replace["base"] = json!(version_of(&view("todos", "Todos")));
     let mut h = Rig::new(vec![
         calls(vec![
             call("v1", PROPOSE_PANEL, view("todos", "Todos")),
-            call("v2", PROPOSE_PANEL, view("todos", "Open todos")),
+            call("v2", PROPOSE_PANEL, replace),
             call(
                 "bad",
                 PROPOSE_PANEL,
@@ -410,7 +412,11 @@ fn proposed_views_wait_for_the_user_unless_autonomous() {
     let request = &h.requests(2)[1];
     assert_eq!(
         result_of(request, "v1").0,
-        "Proposed the panel \"Todos\"; it shows as Proposed until the user accepts or removes it."
+        format!(
+            "Proposed the panel \"Todos\", at version {}; it shows as Proposed until the user \
+             accepts or removes it.",
+            version_of(&view("todos", "Todos"))
+        )
     );
     assert!(
         result_of(request, "v2")
@@ -464,7 +470,10 @@ fn autonomous_accepts_a_view_and_records_the_assumption() {
     h.turn_finished();
     assert_eq!(
         result_of(&h.requests(2)[1], "v").0,
-        "Added the panel \"Todos\" to the workspace."
+        format!(
+            "Added the panel \"Todos\" to the workspace, at version {}.",
+            version_of(&view("todos", "Todos"))
+        )
     );
     h.stop();
 }

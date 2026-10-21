@@ -23,6 +23,12 @@ pub const RECORD_ASSUMPTION: &str = "record_assumption";
 pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
 /// Propose a pipeui panel for the workspace.
 pub const PROPOSE_PANEL: &str = "propose_panel";
+/// Read a panel whole: its version, its file and its assets.
+pub const READ_PANEL: &str = "read_panel";
+/// List a panel's kept versions.
+pub const PANEL_VERSIONS: &str = "panel_versions";
+/// Put one of a panel's kept versions back.
+pub const RESTORE_PANEL: &str = "restore_panel";
 /// Project Creator: propose the new project's definition.
 pub const PROPOSE_PROJECT: &str = "propose_project";
 /// Have the agent creator design a specialist for this project.
@@ -248,6 +254,26 @@ pub struct ProposePanelArgs {
     /// text, such as a schema, is kept as that JSON's text.
     #[serde(default, deserialize_with = "text_assets")]
     pub assets: std::collections::BTreeMap<String, String>,
+    /// The version of the panel this replaces, as read_panel gave it:
+    /// needed for an id that is a panel already, never for a new one.
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+/// Arguments of [`READ_PANEL`] and [`PANEL_VERSIONS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelIdArgs {
+    /// The panel's id.
+    pub id: String,
+}
+
+/// Arguments of [`RESTORE_PANEL`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestorePanelArgs {
+    /// The panel's id.
+    pub id: String,
+    /// The version to put back, by its number in panel_versions.
+    pub version: u64,
 }
 
 /// A [`ProposePanelArgs`]' assets, each as text: a string as it is, any
@@ -522,6 +548,9 @@ mod tests {
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
                 PROPOSE_PANEL,
+                READ_PANEL,
+                PANEL_VERSIONS,
+                RESTORE_PANEL,
                 PROPOSE_PROJECT,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
@@ -541,6 +570,9 @@ mod tests {
                 "record_assumption",
                 "dispatch_specialist",
                 "propose_panel",
+                "read_panel",
+                "panel_versions",
+                "restore_panel",
                 "propose_project",
                 "create_specialist",
                 "check_capability",
@@ -824,6 +856,32 @@ mod tests {
             "assets": ["web/a.txt"],
         }));
         assert!(listed.is_err(), "assets are a map");
+        assert_eq!(args.base, None);
+        let based: ProposePanelArgs = serde_json::from_value(json!({
+            "id": "notes",
+            "title": "Notes",
+            "pipeui": {"pipeui": 1},
+            "base": "1a2b3c4d",
+        }))
+        .unwrap();
+        assert_eq!(based.base.as_deref(), Some("1a2b3c4d"));
+    }
+
+    #[test]
+    fn the_version_tools_name_a_panel_and_a_version() {
+        let read: PanelIdArgs = serde_json::from_value(json!({"id": "notes"})).unwrap();
+        assert_eq!(read.id, "notes");
+        assert!(serde_json::from_value::<PanelIdArgs>(json!({})).is_err());
+        let restore: RestorePanelArgs =
+            serde_json::from_value(json!({"id": "notes", "version": 3})).unwrap();
+        assert_eq!(
+            restore,
+            RestorePanelArgs {
+                id: "notes".to_string(),
+                version: 3,
+            }
+        );
+        assert!(serde_json::from_value::<RestorePanelArgs>(json!({"id": "notes"})).is_err());
     }
 
     #[test]
