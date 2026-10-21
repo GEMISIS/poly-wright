@@ -700,10 +700,18 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     assert_eq!(request.metadata["polywright.conversation"], "");
     assert_eq!(request.workdir, lander.find(&task()).unwrap().dir);
     assert!(lander.calls().contains(&"close task_p".to_string()));
+    assert!(!request.context.iter().any(|(name, _)| name == "media"));
     lander.fail.clear("close");
+    // A project whose kinds keep media tells its builders who makes it.
+    let sprite: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frames\"\naccepts = [\"image/*\"]\n",
+    )
+    .unwrap();
+    polywright_core::store::ItemStore::save_kind(&unit.rig.store.inner, &sprite).unwrap();
     track(&unit, plan(), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     assert!(request.workdir.exists());
+    assert!(request.context.iter().any(|(name, _)| name == "media"));
     // Its check weighs each panel against its brief, left in its copy.
     let left = request.workdir.join(crate::panel_check::BRIEFS_DIR);
     let left = std::fs::read_to_string(left.join("tests.md")).unwrap();

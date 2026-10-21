@@ -555,10 +555,12 @@ pub fn write_part(
         None => {
             let kind = target.key.kind.as_str();
             let layout = catalog.get(kind).and_then(|def| def.layout.as_ref());
-            let layout = layout.ok_or_else(|| format!("{kind} keeps no folder for its files"))?;
             let info = registry.info(&mime);
             let ext = info.extensions.first().map_or("bin", String::as_str);
-            layout.path_for(&target.key.id.0, &slot, 1, ext)?
+            // A kind the catalog took always names a project path.
+            let placed =
+                layout.and_then(|layout| layout.path_for(&target.key.id.0, &slot, 1, ext).ok());
+            placed.ok_or_else(|| format!("{kind} keeps no folder for its files"))?
         }
     };
     let file = root.join(path.as_str());

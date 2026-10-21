@@ -75,8 +75,7 @@ impl PanelCamera for OffscreenCamera {
     ) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
         let (shapes, textures) = lay_out(compiled, updates, size);
-        let rgba = render(&gpu, &shapes, textures, size)?;
-        png(size, rgba)
+        render(&gpu, &shapes, textures, size).and_then(|rgba| png(size, rgba))
     }
 }
 
@@ -134,9 +133,8 @@ fn render(
                 renderer.update_texture(device, queue, id, image);
             }
         }
-        for id in delta.free.drain() {
-            renderer.free_texture(&id);
-        }
+        // A picture's renderer goes with it, and every texture in it.
+        delta.clear();
     }
     let screen = ScreenDescriptor {
         size_in_pixels: size,
@@ -170,13 +168,13 @@ fn render(
 
 /// `rgba`, `size` pixels, as PNG bytes.
 fn png(size: [u32; 2], rgba: Vec<u8>) -> Result<Vec<u8>, String> {
-    let image = image::RgbaImage::from_raw(size[0], size[1], rgba)
-        .ok_or_else(|| "the panel's pixels don't fill its picture".to_owned())?;
-    let mut bytes = Cursor::new(Vec::new());
-    image
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    Ok(bytes.into_inner())
+    let image = image::RgbaImage::from_raw(size[0], size[1], rgba);
+    let encoded = image.and_then(|image| {
+        let mut bytes = Cursor::new(Vec::new());
+        let written = image.write_to(&mut bytes, image::ImageFormat::Png);
+        written.ok().map(|()| bytes.into_inner())
+    });
+    encoded.ok_or_else(|| "the panel's pixels don't make a picture".to_owned())
 }
 
 #[cfg(test)]

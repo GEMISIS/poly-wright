@@ -97,7 +97,7 @@ fn the_hub_sends_each_source_only_what_changed_until_it_ends() {
     hub.refresh(&|agent| ready(agent, 3));
     assert!(rx.try_recv().is_err());
     let (_third, _) = hub.watch("painter", Arc::new(|_| {}));
-    assert_eq!(hub.agents(), ["artist", "painter"]);
+    assert_eq!(lock(&hub.watchers).len(), 2, "the ended one is let go");
 }
 
 #[test]

@@ -527,5 +527,18 @@ fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
     );
     assert!(missing.is_err());
     let wrong = Payload::new(Mime::parse("audio/wav").unwrap(), Arc::from(&b"x"[..]));
+    assert!(
+        setup
+            .items
+            .send(&sink, &named("write", wrong.clone()))
+            .is_err()
+    );
+    // A target that isn't JSON or text is refused.
+    let binary = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&[0xff_u8][..]));
+    assert!(setup.items.send(&sink, &named("target", binary)).is_err());
+    // Kinds that can't be read refuse everything.
+    let kinds = setup.temp.path().join(".polywright/kinds");
+    std::fs::remove_dir_all(&kinds).unwrap();
+    std::fs::write(&kinds, "not a folder").unwrap();
     assert!(setup.items.send(&sink, &named("write", wrong)).is_err());
 }

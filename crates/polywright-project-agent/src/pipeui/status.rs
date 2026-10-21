@@ -110,34 +110,22 @@ impl StatusHub {
         (Box::new(Watching(watcher)), first)
     }
 
-    /// The agents watched now, each once.
-    fn agents(&self) -> Vec<String> {
-        let mut agents: Vec<String> = lock(&self.watchers)
-            .iter()
-            .filter(|watcher| watcher.live.load(Ordering::SeqCst))
-            .map(|watcher| watcher.agent.clone())
-            .collect();
-        agents.sort();
-        agents.dedup();
-        agents
-    }
-
     /// Send each live source its agent's status as `status_of` says, when
     /// it changed.
     pub(crate) fn refresh(&self, status_of: &dyn Fn(&str) -> AgentStatus) {
-        let statuses: BTreeMap<String, AgentStatus> = self
-            .agents()
-            .into_iter()
-            .map(|agent| {
-                let status = status_of(&agent);
-                (agent, status)
-            })
-            .collect();
-        let watchers: Vec<Arc<Watcher>> = lock(&self.watchers).clone();
+        let watchers: Vec<Arc<Watcher>> = {
+            let mut watchers = lock(&self.watchers);
+            watchers.retain(|watcher| watcher.live.load(Ordering::SeqCst));
+            watchers.clone()
+        };
+        // Each agent is asked once, however many sources show it.
+        let mut statuses: BTreeMap<String, AgentStatus> = BTreeMap::new();
         for watcher in watchers {
-            if let Some(status) = statuses.get(&watcher.agent) {
-                watcher.send(status.clone());
-            }
+            let agent = &watcher.agent;
+            let status = statuses
+                .entry(agent.clone())
+                .or_insert_with(|| status_of(agent));
+            watcher.send(status.clone());
         }
     }
 

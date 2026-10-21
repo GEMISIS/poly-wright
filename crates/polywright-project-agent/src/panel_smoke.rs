@@ -526,7 +526,13 @@ impl<'a> Run<'a> {
         let (picks, uses): (Vec<&Control>, Vec<&Control>) =
             graph.controls.iter().partition(|control| control.picks());
         let mut unfired: Vec<(&Control, BTreeSet<String>)> = Vec::new();
+        // What it shows with the first rows picked, before any button is
+        // used, is what its picture is drawn from.
+        let mut shown = None;
         for control in picks.iter().chain(&uses) {
+            if !control.picks() && shown.is_none() {
+                shown = Some(self.updates.len());
+            }
             let Some(event) = self.event_of(control, Pick::First) else {
                 continue;
             };
@@ -567,7 +573,9 @@ impl<'a> Run<'a> {
             }
         }
         duplicates(&asked, report);
-        self.updates
+        let mut updates = self.updates;
+        updates.truncate(shown.unwrap_or(usize::MAX));
+        updates
     }
 
     /// Use the panel with no items: open errors, then each button and form,

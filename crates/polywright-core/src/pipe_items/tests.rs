@@ -358,7 +358,21 @@ folder = "levels"
         "id = \"note\"\nname = \"Note\"\n[[parts]]\nname = \"text\"\naccepts = [\"text/plain\"]\n",
     )
     .unwrap();
-    KindCatalog::with_project(vec![level, note]).0
+    // Titled boards.
+    let board: KindDef = toml::from_str(
+        r#"
+id = "board"
+name = "Board"
+fields = { type = "object", properties = { title = { type = "string" } }, required = ["title"] }
+[[parts]]
+name = "plan"
+accepts = ["application/json"]
+[layout]
+folder = "boards"
+"#,
+    )
+    .unwrap();
+    KindCatalog::with_project(vec![level, note, board]).0
 }
 
 #[test]
@@ -464,6 +478,15 @@ fn a_part_that_can_t_be_written_says_why() {
     assert!(attempt("level/one#map", "image/png", None).contains("doesn't take"));
     assert!(attempt("level/one#nope", "image/png", None).contains("has no slot"));
     assert!(attempt("note/n", "text/plain", None).contains("keeps no folder"));
+    // A board with no title doesn't fit its kind.
+    let board = ItemRecord::new(KindId::new("board").unwrap(), ItemId("b".to_owned()));
+    store.save_item(&board).unwrap();
+    assert!(attempt("board/b", "application/json", None).contains("doesn't fit"));
+    let unslotted = PartTarget {
+        key: parse_key("board/b").unwrap(),
+        slot: Some("nope".to_owned()),
+    };
+    assert!(read_part(&store, &catalog, root.path(), &unslotted).is_err());
     // A folder that can't be made.
     std::fs::write(root.path().join("levels"), "in the way").unwrap();
     assert!(attempt("level/one", "application/json", None).contains("couldn't write"));

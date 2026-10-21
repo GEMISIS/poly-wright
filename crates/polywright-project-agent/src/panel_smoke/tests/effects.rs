@@ -183,7 +183,7 @@ fn a_panel_with_one_of_everything_is_used_through_and_through() {
     assert_eq!(same.len(), 1, "{messages:?}");
     assert!(same[0].contains("Same and Same again"));
     // The tree's and the dropdown's first picks reached the engine.
-    assert!(smoke.populated.len() > smoke.empty.len());
+    assert!(!smoke.populated.is_empty());
 }
 
 /// A run of the plain panel `doc`.
@@ -364,6 +364,7 @@ fn every_effect_is_carried_out_as_the_fake_host() {
     );
     let made = answered("item_create", json!({}));
     assert_eq!(made[0].payload.as_json().unwrap()["key"], "entry/smoke");
+    assert!(answered("item_part", json!({"key": "entry/a"})).is_empty());
 }
 
 #[test]
