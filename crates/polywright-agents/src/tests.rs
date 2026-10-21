@@ -785,7 +785,8 @@ fn the_project_agent_asks_before_dispatching_an_unclear_request() {
         "never ask about what the project's files or the context already answer",
         "The specialists ask the user too, under the same rules",
         "Call check_environment when the answer depends on the user's own setup",
-        "the panels in `.polywright/panels/`",
+        "the panels in the `panels` context",
+        "or each new panel you name in `new_panels` (one per distinct tool or editor",
     ] {
         at(phrase);
     }
