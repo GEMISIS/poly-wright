@@ -2627,7 +2627,10 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let split = fan_out["split_prompt"].as_str().expect("a split prompt");
     let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        split.contains("exactly as `briefs` lists them") && split.contains("Copy them as they are"),
+        split.contains("exactly as `briefs` lists them")
+            && split.contains("Copy them as they are")
+            && split.contains("as a JSON array of objects (never a string)")
+            && split.contains("each task names the file that holds its panel's whole brief"),
         "{split}"
     );
 
@@ -2646,7 +2649,8 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
     let words = prompt_words(worker);
     for phrase in [
-        "`recipes` holds the guide of the recipe",
+        "When `task` names the file that holds your brief, read that file first",
+        "`project` holds the facts and `recipes` the recipe's guide",
         "Write nothing outside docs/, your panel's file and your panel's folder",
         "Write the panel document to the panel's file, .polywright/panels/<id>.json",
         "never the document, which PolyWright reads from the panel's file",

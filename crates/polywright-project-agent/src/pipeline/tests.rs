@@ -12,6 +12,7 @@ use polywright_core::task::TaskDisposition;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::builder_briefs::*;
 use crate::tasks::LiveTask;
 use crate::tests::designer::{answer, built, put};
 use crate::tests::support::{Rig, Unit};
@@ -37,9 +38,73 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
     }
 }
 
+/// The whole brief the item `item` points its builder at, in the workspace
+/// at `work`.
+fn pointed_brief(work: &Path, item: &Value) -> String {
+    let id = item["id"].as_str().unwrap();
+    let path = format!("{BUILDER_BRIEFS_DIR}/{id}.md");
+    let heading = format!("The {id} ({id})");
+    assert_eq!(
+        item["inputs"],
+        json!({"task": format!("{heading}\n\n{}", brief_pointer(&path))}),
+        "only a short pointer to copy"
+    );
+    std::fs::read_to_string(work.join(path)).unwrap()
+}
+
 #[test]
-fn each_brief_becomes_one_builder_s_inputs() {
+fn each_brief_is_written_whole_and_its_item_points_at_it() {
+    let work = tempfile::tempdir().unwrap();
     let input = briefs_input(
+        work.path(),
+        &[brief("architecture", "check-runner"), brief("odd", "")],
+        &BTreeMap::new(),
+    );
+    let items: Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(items[0]["id"], "architecture");
+    let whole = pointed_brief(work.path(), &items[0]);
+    assert!(
+        whole.starts_with(
+            "# Your brief\n\nThe architecture (architecture)\n\nShow the architecture.\n\n\
+             # The project\n\nA todo app.\n\n# The recipe your panel starts from: follow it\n\n\
+             check-runner: "
+        ),
+        "{whole}"
+    );
+    assert!(whole.contains(&recipe_guide("check-runner")), "{whole}");
+    // A panel with no recipe, and no facts, has neither section.
+    let bare = PanelBrief {
+        facts: " ".to_string(),
+        ..brief("odd", "")
+    };
+    let input = briefs_input(work.path(), &[bare], &BTreeMap::new());
+    let items: Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(
+        pointed_brief(work.path(), &items[0]),
+        "# Your brief\n\nThe odd (odd)\n\nShow the odd.\n"
+    );
+    assert_eq!(recipe_guide("no-such-recipe"), "");
+}
+
+#[test]
+fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
+    let work = tempfile::tempdir().unwrap();
+    // A file where the briefs' folder goes.
+    put(work.path(), BUILDER_BRIEFS_DIR, "");
+    let bad = PanelBrief {
+        id: "Bad Id".to_string(),
+        ..brief("bad", "")
+    };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let named = briefs_input(elsewhere.path(), &[bad], &BTreeMap::new());
+    let named: Value = serde_json::from_str(&named).unwrap();
+    assert_eq!(
+        named[0]["inputs"]["task"],
+        "The bad (Bad Id)\n\nShow the bad."
+    );
+    assert!(!elsewhere.path().join(BUILDER_BRIEFS_DIR).exists());
+    let input = briefs_input(
+        work.path(),
         &[brief("architecture", "check-runner"), brief("odd", "")],
         &BTreeMap::new(),
     );
@@ -59,7 +124,6 @@ fn each_brief_becomes_one_builder_s_inputs() {
     assert!(guide.contains("Its asset transforms/"), "{guide}");
     // A panel with no recipe has no guide.
     assert_eq!(items[1]["inputs"]["recipes"], "");
-    assert_eq!(recipe_guide("no-such-recipe"), "");
 }
 
 #[test]
@@ -1006,11 +1070,16 @@ fn a_builder_rebuilding_a_panel_is_given_it_as_it_is_now() {
         assets: BTreeMap::from([("transforms/t.js".to_string(), b"run()".to_vec())]),
     };
     let current = BTreeMap::from([("roadmap".to_string(), state.clone())]);
-    let input = briefs_input(&[brief("roadmap", ""), brief("fresh", "")], &current);
+    let work = tempfile::tempdir().unwrap();
+    let input = briefs_input(
+        work.path(),
+        &[brief("roadmap", ""), brief("fresh", "")],
+        &current,
+    );
     let items: Value = serde_json::from_str(&input).unwrap();
-    let task = items[0]["inputs"]["task"].as_str().unwrap();
+    let task = pointed_brief(work.path(), &items[0]);
     assert!(
-        task.starts_with("The roadmap (roadmap)\n\nShow the roadmap.\n\n"),
+        task.starts_with("# Your brief\n\nThe roadmap (roadmap)\n\nShow the roadmap.\n\n"),
         "{task}"
     );
     assert!(task.contains(BUILD_ON), "{task}");
@@ -1021,9 +1090,10 @@ fn a_builder_rebuilding_a_panel_is_given_it_as_it_is_now() {
     assert!(task.contains("\"id\": \"roadmap\""), "{task}");
     assert!(task.contains("transforms/t.js"), "{task}");
     assert!(!task.contains("propose_panel"), "a builder submits: {task}");
-    assert_eq!(
-        items[1]["inputs"]["task"],
-        "The fresh (fresh)\n\nShow the fresh."
+    let fresh = pointed_brief(work.path(), &items[1]);
+    assert!(
+        fresh.starts_with("# Your brief\n\nThe fresh (fresh)\n\nShow the fresh.\n\n# The project"),
+        "{fresh}"
     );
 }
 
@@ -1046,13 +1116,9 @@ fn a_builder_named_on_an_existing_panel_starts_from_its_version() {
     track(&unit, Phase::Planned(vec![brief("roadmap", "")]), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     let base = unit.service.panel_hash("roadmap").unwrap();
-    let briefs = &request
-        .context
-        .iter()
-        .find(|(name, _)| name == "briefs")
-        .unwrap()
-        .1;
-    assert!(briefs.contains(&format!("at version {base}")), "{briefs}");
+    let path = format!("{BUILDER_BRIEFS_DIR}/roadmap.md");
+    let whole = std::fs::read_to_string(request.workdir.join(path)).unwrap();
+    assert!(whole.contains(&format!("at version {base}")), "{whole}");
     assert_eq!(
         known(&unit).bases,
         BTreeMap::from([("roadmap".to_string(), base)])

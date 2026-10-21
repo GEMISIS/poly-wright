@@ -349,11 +349,18 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         .map(|item| item["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["architecture", "roadmap", "next-steps"]);
+    // Each item points its builder at its whole brief, in the workspace.
+    let path = format!("{}/roadmap.md", crate::builder_briefs::BUILDER_BRIEFS_DIR);
     assert!(
-        briefs[1]["inputs"]["recipes"]
+        briefs[1]["inputs"]["task"]
             .as_str()
             .unwrap()
-            .starts_with("roadmap: ")
+            .ends_with(&crate::builder_briefs::brief_pointer(&path))
+    );
+    let whole = std::fs::read_to_string(workspace.dir.join(&path)).unwrap();
+    assert!(
+        whole.contains("# The recipe your panel starts from: follow it\n\nroadmap: "),
+        "{whole}"
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
     assert_eq!(h.rig.reasoner.request_count(), 1, "nothing to answer");
@@ -1290,7 +1297,9 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
     {
         assert_eq!(item["id"], id);
         // No pipeui recipe has these names, so no recipe is handed over.
-        assert_eq!(item["inputs"]["recipes"], "");
+        let path = format!("{}/{id}.md", crate::builder_briefs::BUILDER_BRIEFS_DIR);
+        let whole = std::fs::read_to_string(builder.workdir.join(path)).unwrap();
+        assert!(!whole.contains("# The recipe"), "{whole}");
     }
 
     // Each builder writes its panel's data file and answers with its panel.

@@ -45,6 +45,7 @@ mod attachments;
 mod browse;
 mod budget;
 mod bugs;
+mod builder_briefs;
 mod calls;
 mod capabilities;
 mod context;
