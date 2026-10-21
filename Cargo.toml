@@ -17,6 +17,7 @@ members = [
     "crates/pipeui-graph",
     "crates/pipeui-wasm",
     "crates/pipeui-web",
+    "crates/pipeui-surface",
     "xtask",
 ]
 # The screenshot gallery renders through egui_kittest's `wgpu` feature, which
@@ -82,6 +83,7 @@ pipeui-egui = { path = "crates/pipeui-egui" }
 pipeui-graph = { path = "crates/pipeui-graph" }
 pipeui-wasm = { path = "crates/pipeui-wasm" }
 pipeui-web = { path = "crates/pipeui-web" }
+pipeui-surface = { path = "crates/pipeui-surface" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
 # loaded at runtime, accesskit, default fonts) plus `persistence` so settings
@@ -158,6 +160,15 @@ getrandom = "0.4"
 # GIF and WebP need the `gif` and `webp` features, whose crates are not
 # vendored yet, so those files show a placeholder until then.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# pipeui-surface's conformance harness saves an app view's last frame as a
+# PNG. Already in the tree through `image`.
+png = "0.18"
+# pipeui-surface: binary port values and emits travel as base64 in the app
+# view protocol. Already in the tree.
+base64 = "0.22"
+# pipeui-surface's app view transport on Windows: named pipes, through a
+# safe API. Windows only.
+interprocess = "2.4"
 
 # The async runtime behind every network client. It lives on the worker side
 # only: `cargo xtask structure` keeps it out of polywright-ui.

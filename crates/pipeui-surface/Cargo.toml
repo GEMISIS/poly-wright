@@ -1,0 +1,36 @@
+[package]
+name = "pipeui-surface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The host side of pipeui's app view protocol: the line codec, a sans-IO session, the shared frames file, the transport and a conformance harness"
+
+[features]
+# A scripted fake client (`FakeApp`), an in-memory transport and a fake
+# clock, for this crate's tests and for hosts'.
+test-support = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+# Session tokens and descriptor ids.
+getrandom = { workspace = true }
+# Binary port values and emits.
+base64 = { workspace = true }
+# The conformance report's last frame.
+png = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Named pipes, the Windows transport.
+interprocess = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
