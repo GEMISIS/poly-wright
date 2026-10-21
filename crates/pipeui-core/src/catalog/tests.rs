@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 30] = [
+const PLAN_KINDS: [&str; 33] = [
     "column",
     "row",
     "grid",
@@ -40,6 +40,9 @@ const PLAN_KINDS: [&str; 30] = [
     "form",
     "webview",
     "live_view",
+    "pixel_canvas",
+    "tile_map",
+    "timeline",
 ];
 
 #[test]
@@ -255,7 +258,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        30
+        33
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -282,7 +285,7 @@ fn generated_outputs_name_every_kind() {
     }
     for line in [
         "Use a webview when no catalog element fits, and always include a \"note\" saying why.",
-        "Visual editors are webviews",
+        "are native editors (pixel_canvas, tile_map, timeline), never webviews",
         "Never approximate a canvas with number inputs.",
         "a port typed with the file's media type",
         "targets PolyWright opens:",
@@ -572,4 +575,23 @@ fn the_category_field_lists_every_category_and_reads_the_old_names() {
         !schema.contains("\"testing\""),
         "the schema teaches only today's names"
     );
+}
+
+#[test]
+fn the_editors_are_inputs_that_emit_their_documents() {
+    let catalog = Catalog::baseline();
+    for kind in ["pixel_canvas", "tile_map", "timeline"] {
+        let spec = catalog.get(kind).unwrap();
+        assert!(INPUT_KINDS.contains(&kind) && spec.emit("click").is_none());
+        for port in ["change", "save", "dirty"] {
+            assert!(spec.emit(port).is_some(), "{kind}.{port}");
+        }
+        assert_eq!(spec.emit("save").unwrap().mode, PortMode::Event);
+    }
+    let png = catalog.get("pixel_canvas").unwrap().emit("save").unwrap();
+    assert_eq!(png.mimes, ["image/png"]);
+    let guide = catalog.guide();
+    assert!(guide.contains("# Editor documents"));
+    assert!(guide.contains("- The root is a column."));
+    assert!(!guide.contains("Visual editors are webviews"));
 }

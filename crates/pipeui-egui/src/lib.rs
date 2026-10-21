@@ -24,6 +24,7 @@
 pub mod chart;
 pub mod controls;
 pub mod decode;
+mod editor;
 mod elements;
 pub mod fit;
 pub mod form;

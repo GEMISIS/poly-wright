@@ -1,0 +1,55 @@
+{
+  "pipeui": 1,
+  "id": "clip-timeline",
+  "title": "Cut",
+  "description": "Assembles a cut from edit/cut.json in the native timeline: drag clips to move them along or across tracks, drag their ends to trim them, split one at the playhead (S), and play through, the preview showing the clip under the playhead. Double-click a file in the media tree to add it as a clip on a track of its kind. Save or Cmd/Ctrl+S writes the edit list back, creating the file the first time; the badge says whether there are unsaved edits. edit/cut.json and media/ stand for the project's own files; the list follows Editor documents, and fields it doesn't know are kept.",
+  "ui": {"kind": "column", "children": [
+    {"kind": "row", "children": [
+      {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+    ]},
+    {"kind": "split", "ratio": 0.25, "children": [
+      {"kind": "tree", "id": "media", "root": "media", "height": 480},
+      {"kind": "timeline", "id": "cut", "height": 480, "label": "Cut"}
+    ]}
+  ]},
+  "sources": {
+    "list": {"kind": "file", "path": "edit/cut.json", "mime": "application/json"},
+    "clips": {"kind": "files", "globs": ["media/**"]}
+  },
+  "transforms": {
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {"dirty": "application/json"},
+      "out": {"status": "application/vnd.pipeui.status+json"},
+      "tests": [
+        {"name": "saved is fine",
+         "inputs": {"dirty": {"json": false}},
+         "expect": {"status": {"json": {"level": "ok", "text": "Saved"}}}}
+      ]
+    },
+    "to-clip": {
+      "kind": "js",
+      "src": "transforms/to-clip.js",
+      "in": {"open": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}},
+      "out": {"clip": {"mime": "application/json", "mode": "event"}},
+      "tests": [
+        {"name": "an opened file is a clip",
+         "inputs": {"open": {"json": {"target": "file", "path": "media/intro.mp4"}}},
+         "expect": {"clip": {"json": {"src": "media/intro.mp4"}}}}
+      ]
+    }
+  },
+  "sinks": {
+    "save": {"kind": "file", "path": "edit/cut.json", "mime": "application/json", "create": true}
+  },
+  "pipes": [
+    {"from": "list.value", "to": "cut.value"},
+    {"from": "clips.value", "to": "media.value"},
+    {"from": "media.open", "to": "to-clip.open"},
+    {"from": "to-clip.clip", "to": "cut.add"},
+    {"from": "cut.save", "to": "save.write"},
+    {"from": "cut.dirty", "to": "saved-status.dirty"},
+    {"from": "saved-status.status", "to": "saved.value"}
+  ]
+}

@@ -92,6 +92,15 @@
         },
         {
           "$ref": "#/$defs/element-live_view"
+        },
+        {
+          "$ref": "#/$defs/element-pixel_canvas"
+        },
+        {
+          "$ref": "#/$defs/element-tile_map"
+        },
+        {
+          "$ref": "#/$defs/element-timeline"
         }
       ]
     },
@@ -333,7 +342,7 @@
       "description": "Stacks its children top to bottom.",
       "properties": {
         "align": {
-          "description": "How children line up across the main axis.",
+          "description": "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
           "enum": [
             "start",
             "center",
@@ -765,6 +774,61 @@
       ],
       "type": "object"
     },
+    "element-pixel_canvas": {
+      "additionalProperties": false,
+      "description": "A pixel editor for small pictures (sprites, icons, textures, tiles): pencil, eraser, fill, picker, line, rectangle, selection, palette, zoom, undo; optional animation frames with onion skin and a play preview. Use it, not a webview, to draw or touch up a picture.",
+      "properties": {
+        "fps": {
+          "description": "Frames per second of the play preview (default 8).",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Read the picture as a strip of this many equal frames side by side, an animation (default 1).",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "grid": {
+          "description": "Show the pixel grid when zoomed in (default true).",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "The editing area's height in points (default 360).",
+          "maximum": 2000,
+          "minimum": 160,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "pixel_canvas"
+        },
+        "label": {
+          "description": "What screen readers call it.",
+          "type": "string"
+        },
+        "palette": {
+          "description": "The colors to offer until palette delivers some."
+        },
+        "size": {
+          "description": "A blank canvas's size in pixels, \"WxH\" (default 32x32, at most 1024x1024).",
+          "type": "string"
+        },
+        "src": {
+          "description": "A project path or a panel-folder asset, edited until src delivers one; a missing file starts blank, to be created on save.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "element-progress": {
       "additionalProperties": false,
       "description": "A progress bar, or a spinner while indeterminate.",
@@ -792,7 +856,7 @@
       "description": "Lays its children out left to right.",
       "properties": {
         "align": {
-          "description": "How children line up across the main axis.",
+          "description": "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
           "enum": [
             "start",
             "center",
@@ -1064,6 +1128,96 @@
       "required": [
         "kind",
         "label"
+      ],
+      "type": "object"
+    },
+    "element-tile_map": {
+      "additionalProperties": false,
+      "description": "A tile map editor over a tileset picture: layers, paint, erase, fill, rectangle, a tile picker, objects (points with a type and properties), zoom, undo. Use it, not a webview, for any grid of tiles: a level, a board, a floor plan.",
+      "properties": {
+        "height": {
+          "description": "The editing area's height in points (default 360).",
+          "maximum": 2000,
+          "minimum": 160,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tile_map"
+        },
+        "label": {
+          "description": "What screen readers call it.",
+          "type": "string"
+        },
+        "layers": {
+          "description": "A new map's layer names (default [\"ground\"]).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "object_types": {
+          "description": "The types an object can be placed as (default [\"marker\"]).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "size": {
+          "description": "A new map's size in tiles, \"WxH\" (default 16x12).",
+          "type": "string"
+        },
+        "tile_size": {
+          "description": "A new map's tile size in pixels, \"WxH\" (default 16x16).",
+          "type": "string"
+        },
+        "tileset": {
+          "description": "The tileset picture, until the map or the tileset port names one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "element-timeline": {
+      "additionalProperties": false,
+      "description": "A timeline editor: tracks of clips (video, audio, pictures, any item) to move, trim, split and reorder across tracks, with snapping, a playhead and a play preview. Use it, not a webview, to assemble a sequence.",
+      "properties": {
+        "height": {
+          "description": "The editing area's height in points (default 360).",
+          "maximum": 2000,
+          "minimum": 160,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "timeline"
+        },
+        "label": {
+          "description": "What screen readers call it.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "Show the preview above the tracks (default true).",
+          "type": "boolean"
+        },
+        "snap": {
+          "description": "Snap clips to each other's edges and the playhead (default true).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },

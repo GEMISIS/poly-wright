@@ -4,6 +4,7 @@
 //! standalone use and tests.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use egui::{
     Align2, ColorImage, Context, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureId, Ui,
@@ -67,6 +68,9 @@ pub struct ImageRequest<'a> {
     pub node: Option<&'a str>,
     /// Where it comes from.
     pub source: ImageSource<'a>,
+    /// Whether the asker edits the picture and needs its pixels
+    /// ([`Picture::Pixels`]) rather than only a texture.
+    pub pixels: bool,
 }
 
 /// What identifies a picture in an [`ImageCache`].
@@ -89,6 +93,9 @@ pub enum Picture {
     Missing,
     /// It can't be shown, and why.
     Failed(String),
+    /// Decoded, its pixels kept for a request that edits them
+    /// ([`ImageRequest::pixels`]).
+    Pixels(Arc<ColorImage>),
 }
 
 impl Picture {
@@ -125,6 +132,10 @@ pub struct ImageCache {
     wanted: Vec<WantedImage>,
     /// The keys in `wanted` or already handed out.
     asked: HashSet<ImageKey>,
+    /// The keys an editor asked for with their pixels.
+    keep: HashSet<ImageKey>,
+    /// The pixels of those of them that are decoded.
+    pixels: HashMap<ImageKey, Arc<ColorImage>>,
 }
 
 impl ImageCache {
@@ -134,10 +145,17 @@ impl ImageCache {
     }
 
     /// The picture `request` names; a first miss is recorded as wanted.
+    /// One asked for with its pixels is decoded again when it was decoded
+    /// without them.
     pub fn get(&mut self, request: &ImageRequest<'_>) -> Picture {
         let key = request.source.key();
-        if let Some(picture) = self.known.get(&key) {
-            return picture.clone();
+        if request.pixels && self.keep.insert(key.clone()) {
+            self.asked.remove(&key);
+        }
+        match (request.pixels, self.pixels.get(&key), self.known.get(&key)) {
+            (true, Some(pixels), _) => return Picture::Pixels(pixels.clone()),
+            (true, None, Some(Picture::Ready(..))) | (_, _, None) => {}
+            (_, _, Some(picture)) => return picture.clone(),
         }
         if self.asked.insert(key.clone()) {
             let bytes = match request.source {
@@ -156,6 +174,9 @@ impl ImageCache {
 
     /// Upload a decoded picture.
     pub fn insert(&mut self, ctx: &Context, key: ImageKey, image: ColorImage) {
+        if self.keep.contains(&key) {
+            self.pixels.insert(key.clone(), Arc::new(image.clone()));
+        }
         let name = format!("pipeui-image-{key:?}");
         let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
         let picture = Picture::Ready(texture.id(), texture.size_vec2());
@@ -174,6 +195,7 @@ impl ImageCache {
         self.known.remove(key);
         self.textures.remove(key);
         self.asked.remove(key);
+        self.pixels.remove(key);
     }
 }
 

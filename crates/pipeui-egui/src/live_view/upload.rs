@@ -12,7 +12,7 @@ use crate::frame::{CpuImage, Damage, Frame, FrameImage};
 pub(crate) const MAX_SIDE: usize = 8192;
 
 /// A texture the view owns.
-struct Owned(TextureHandle);
+pub(crate) struct Owned(pub(crate) TextureHandle);
 
 impl fmt::Debug for Owned {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

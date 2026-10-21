@@ -8,10 +8,16 @@ use pipeui_core::wellknown::Level;
 
 use crate::decode::{self, Shown};
 use crate::elements::{Cx, El};
+use crate::layout::stacked;
 use crate::theme::Theme;
 
 /// A progress bar's thickness.
 pub const BAR: f32 = 6.0;
+/// The widest a progress bar gets beside other elements in a row; in a
+/// column it takes the column's width.
+pub const BAR_IN_ROW: f32 = 240.0;
+/// The room around a badge's text.
+pub const BADGE_PAD: egui::Vec2 = vec2(8.0, 2.0);
 
 /// The text an element shows: its `value` port, else its `text` prop.
 fn content(el: &El<'_>, cx: &Cx<'_>) -> String {
@@ -64,22 +70,24 @@ pub(crate) fn code(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let scroll = match wrap {
-                true => egui::ScrollArea::vertical(),
-                false => egui::ScrollArea::both(),
-            };
-            scroll
-                .id_salt(el.id())
-                .max_height(height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let label = egui::Label::new(job);
-                    let label = match wrap {
-                        true => label.wrap(),
-                        false => label.extend(),
-                    };
-                    ui.add(label);
-                });
+            stacked(ui, |ui| {
+                let scroll = match wrap {
+                    true => egui::ScrollArea::vertical(),
+                    false => egui::ScrollArea::both(),
+                };
+                scroll
+                    .id_salt(el.id())
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let label = egui::Label::new(job);
+                        let label = match wrap {
+                            true => label.wrap(),
+                            false => label.extend(),
+                        };
+                        ui.add(label);
+                    });
+            });
         });
 }
 
@@ -143,7 +151,11 @@ fn bar(
         (Some(label), false) => label.to_owned(),
         (None, _) => format!("{}%", (fraction * 100.0).round()),
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let width = match ui.layout().is_horizontal() {
+        true => ui.available_width().min(BAR_IN_ROW),
+        false => ui.available_width(),
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
     let name = text.clone();
     response.widget_info(move || {
         egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, name.clone())
@@ -180,19 +192,31 @@ pub(crate) fn badge(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         },
     };
     let color = theme.level(status.level);
-    let response = egui::Frame::NONE
-        .fill(color.gamma_multiply(0.16))
-        .stroke(Stroke::new(1.0, color))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(&status.text)
-                    .size(theme.caption_size)
-                    .color(color),
-            );
-        })
-        .response;
+    // Sized to its text and nothing else: allocated at its own size, it
+    // never takes a centred or stretched row's height.
+    let text = egui::RichText::new(&status.text)
+        .size(theme.caption_size)
+        .color(color);
+    let wrap = (ui.available_width() - 2.0 * BADGE_PAD.x).max(0.0);
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        wrap,
+        theme.font(theme.caption_size),
+    );
+    let size = galley.size() + 2.0 * BADGE_PAD;
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(10),
+        color.gamma_multiply(0.16),
+        Stroke::new(1.0, color),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + BADGE_PAD, galley, color);
+    let name = status.text.clone();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Status, true, name.clone()));
     if let Some(detail) = status.detail {
         response.on_hover_text(detail);
     }

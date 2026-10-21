@@ -90,19 +90,19 @@ fn wide_rows() -> Update {
 }
 
 /// A panel drawn on a page, and where the page and its content were.
-struct Paged {
-    view: PanelView,
-    host: StandaloneHost,
+pub(super) struct Paged {
+    pub view: PanelView,
+    pub host: StandaloneHost,
     /// The page's width: its content's room.
-    page: egui::Rect,
+    pub page: egui::Rect,
     /// Where its content reached.
-    content: egui::Rect,
+    pub content: egui::Rect,
     /// Something wider than the page to draw after the panel, if any.
-    extra: Option<f32>,
+    pub extra: Option<f32>,
 }
 
 /// A harness `width` wide drawing `compiled` on a page.
-fn paged(compiled: &Compiled, width: f32) -> Harness<'static, Paged> {
+pub(super) fn paged(compiled: &Compiled, width: f32) -> Harness<'static, Paged> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(width, 2400.0))
         .with_max_steps(64)

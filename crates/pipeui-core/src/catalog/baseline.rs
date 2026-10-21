@@ -67,7 +67,7 @@ const GAP: PropSpec = prop(
 const ALIGN: PropSpec = prop(
     "align",
     PropType::Enum(&["start", "center", "end", "stretch"]),
-    "How children line up across the main axis.",
+    "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
 );
 const HEIGHT: PropSpec = prop(
     "height",

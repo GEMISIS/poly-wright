@@ -201,6 +201,7 @@ fn image(ui: &mut Ui, theme: &Theme, alt: &str, url: &str, el: &El<'_>, cx: &mut
     let request = ImageRequest {
         node: el.node,
         source: ImageSource::Path(url),
+        pixels: false,
     };
     let picture = cx.host.image(ui.ctx(), &request);
     let width = ui.available_width();

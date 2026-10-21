@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use super::shape::{self, Field, Key, Ty, Variant};
-use super::{Catalog, ElementSpec, HostKind, PortSpec, PropType, Surface, nodes};
+use super::{Catalog, ElementSpec, HostKind, PortSpec, PropType, Surface, editors, nodes};
 use crate::builtins::{self, Builtin};
 use crate::doc::TransformMode;
 use crate::wellknown;
@@ -29,6 +29,19 @@ transforms, commands and sinks.
 
 A panel lays out to its width, which may be a phone's: rows wrap and tables cut long cells \
 short, so never rely on fixed widths.
+
+Layout:
+- The root is a column.
+- At the top, one toolbar row (default align): the panel's buttons, primary action first, and \
+a badge for its status.
+- Status text and progress go on a line of their own; a progress inside a row is kept short.
+- Group each section in a card with a title.
+- Master-detail is a split: the list or tree on one side, the picked item's editor or details \
+on the other.
+- Tiles and figures (KPIs) go in a grid.
+- Visual editing uses the native editors: pixel_canvas for pictures and sprites, tile_map for \
+grids of tiles (levels, boards), timeline for sequences of clips. A webview is only the \
+fallback, for an editor none of them covers.
 ";
 
 /// The rules for pipes, after the generated sections.
@@ -95,8 +108,8 @@ const LIVE_VIEWS: &str = "\
 game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the \
 user wants to watch or drive that picture as it changes. For a still picture use image, for \
 a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a \
-webview with serve, and for an editor the project doesn't draw itself (a tile map, sprite \
-art) a webview editor.
+webview with serve, and for an editor the project doesn't draw itself a native editor \
+(pixel_canvas, tile_map, timeline).
 - Declare \"surface\": {} on the command that runs it (category run, on_busy restart, a \
 panel.open trigger to start it with the panel), and show it with {\"kind\": \"live_view\", \
 \"id\": \"view\", \"src\": \"<command>\", \"fill\": true}: src pipes the command's surface to \
@@ -127,10 +140,12 @@ const WEBVIEWS: &str = "\
 # Webviews
 
 - Use a webview when no catalog element fits, and always include a \"note\" saying why.
-- Visual editors are webviews: a tile map or level editor, pixel or sprite art, drawing, a \
-timeline, a node canvas, image annotation, waveform editing. Draw the canvas in a page in \
-web/ with typed ports (the document in, each edit or save out), and use native elements \
-around it for the forms, tables and buttons. Never approximate a canvas with number inputs.
+- Pixel or sprite art, a tile map or level, and a timeline of clips are native editors \
+(pixel_canvas, tile_map, timeline), never webviews. Only an editor none of them covers is a \
+webview: vector drawing, a node canvas, image annotation, waveform editing. Draw its canvas \
+in a page in web/ with typed ports (the document in, each edit or save out), and use native \
+elements around it for the forms, tables and buttons. Never approximate a canvas with number \
+inputs.
 - To save what an editor makes (a PNG sprite sheet, a WAV), emit the bytes (a Uint8Array) on \
 a port typed with the file's media type (\"image/png\") and pipe it to a file sink for that \
 file. A binary file takes only its own type, and bytes that start as its files do: at most \
@@ -174,6 +189,8 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     for spec in catalog.specs() {
         element(&mut out, spec);
     }
+    out.push('\n');
+    out.push_str(editors::DOCUMENTS);
     out.push_str("\n# Sources\n");
     variants(
         &mut out,

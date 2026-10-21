@@ -216,6 +216,7 @@ pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
                 },
             ],
             artifacts: Vec::new(),
+            outputs: Vec::new(),
             cost_micros: None,
             notes: Vec::new(),
         }),
