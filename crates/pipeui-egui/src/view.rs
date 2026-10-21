@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::decode::prop_bool;
+use crate::editor::pixel::PixelState;
+use crate::editor::tiles::TileState;
+use crate::editor::timeline::TimelineState;
 use crate::elements::{self, Cx};
 use crate::form::FormState;
 use crate::graph::GraphState;
@@ -59,6 +62,12 @@ pub(crate) struct ElemState {
     pub tree: Option<Box<TreeState>>,
     /// An app view's frame, input and ports.
     pub app: Option<Box<AppState>>,
+    /// A pixel canvas's picture, tools and history.
+    pub pixel: Option<Box<PixelState>>,
+    /// A tile map's map, tools and history.
+    pub tiles: Option<Box<TileState>>,
+    /// A timeline's edit list, playhead and history.
+    pub timeline: Option<Box<TimelineState>>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,

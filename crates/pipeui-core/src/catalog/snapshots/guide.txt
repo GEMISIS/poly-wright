@@ -8,6 +8,15 @@ Only elements that a pipe or param names need an "id". Ids are 1-64 lowercase le
 
 A panel lays out to its width, which may be a phone's: rows wrap and tables cut long cells short, so never rely on fixed widths.
 
+Layout:
+- The root is a column.
+- At the top, one toolbar row (default align): the panel's buttons, primary action first, and a badge for its status.
+- Status text and progress go on a line of their own; a progress inside a row is kept short.
+- Group each section in a card with a title.
+- Master-detail is a split: the list or tree on one side, the picked item's editor or details on the other.
+- Tiles and figures (KPIs) go in a grid.
+- Visual editing uses the native editors: pixel_canvas for pictures and sprites, tile_map for grids of tiles (levels, boards), timeline for sequences of clips. A webview is only the fallback, for an editor none of them covers.
+
 Top-level keys:
 - pipeui* (1): Always 1: marks the file as a pipeui panel.
 - id* (panel id): The panel id; the file is .polywright/panels/<id>.json.
@@ -64,7 +73,7 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   gap (integer 0-64): Space between children, in points.
-  align (start | center | end | stretch): How children line up across the main axis.
+  align (start | center | end | stretch): How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.
 example: {"kind": "column", "gap": 8, "children": [{"kind": "text", "text": "Hello"}]}
 
 ## row
@@ -74,7 +83,7 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   gap (integer 0-64): Space between children, in points.
-  align (start | center | end | stretch): How children line up across the main axis.
+  align (start | center | end | stretch): How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.
   wrap (bool): Wrap onto more lines when narrow (default true); false keeps one line, which scrolls sideways inside the row.
 example: {"kind": "row", "children": [{"kind": "button", "id": "run", "label": "Run"}]}
 
@@ -482,6 +491,80 @@ props (* required):
   interactive (bool): Send input to the app (default true); false is a view-only mirror.
 example: {"kind": "live_view", "id": "view", "src": "preview", "fill": true}
 
+## pixel_canvas
+A pixel editor for small pictures (sprites, icons, textures, tiles): pencil, eraser, fill, picker, line, rectangle, selection, palette, zoom, undo; optional animation frames with onion skin and a play preview. Use it, not a webview, to draw or touch up a picture.
+accepts:
+  src (value: image/png, image/jpeg, image/gif, image/webp, application/vnd.pipeui.file-ref+json): The picture to edit, or a reference to its file; it replaces the canvas unless there are unsaved edits, which offer Reload instead.
+  palette (value: application/json): The colors to offer: ["#rrggbb" or "#rrggbbaa", ...]; the picture's own colors otherwise.
+emits:
+  change (event: image/png): The edited picture as PNG after each finished edit (a stroke, a fill, an undo).
+  save (event: image/png): The edited picture as PNG when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.
+  selection (value: application/json): The selected area in pixels, {"x", "y", "width", "height", "frame"}, or null: for asking to regenerate just that area.
+  dirty (value: application/json): Whether there are unsaved edits (true/false).
+props (* required):
+  src (path): A project path or a panel-folder asset, edited until src delivers one; a missing file starts blank, to be created on save.
+  size (string): A blank canvas's size in pixels, "WxH" (default 32x32, at most 1024x1024).
+  frames (integer 1-64): Read the picture as a strip of this many equal frames side by side, an animation (default 1).
+  fps (integer 1-60): Frames per second of the play preview (default 8).
+  palette (json): The colors to offer until palette delivers some.
+  grid (bool): Show the pixel grid when zoomed in (default true).
+  label (string): What screen readers call it.
+  height (integer 160-2000): The editing area's height in points (default 360).
+example: {"kind": "pixel_canvas", "id": "sprite", "src": "art/hero.png", "frames": 4}
+
+## tile_map
+A tile map editor over a tileset picture: layers, paint, erase, fill, rectangle, a tile picker, objects (points with a type and properties), zoom, undo. Use it, not a webview, for any grid of tiles: a level, a board, a floor plan.
+accepts:
+  value (value: application/json): The map, as Editor documents describes; it replaces the map unless there are unsaved edits, which offer Reload instead.
+  tileset (value: image/png, image/jpeg, image/gif, image/webp, application/vnd.pipeui.file-ref+json): The tileset picture, or a reference to its file, overriding the map's tileset.
+  object (event: application/json): Update the object with this id, such as from a form editing the selected object.
+emits:
+  change (event: application/json): The edited map after each finished edit.
+  save (event: application/json): The edited map when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.
+  select (event: application/json): An object was picked: the object, or null when none is.
+  dirty (value: application/json): Whether there are unsaved edits (true/false).
+props (* required):
+  tileset (path): The tileset picture, until the map or the tileset port names one.
+  tile_size (string): A new map's tile size in pixels, "WxH" (default 16x16).
+  size (string): A new map's size in tiles, "WxH" (default 16x12).
+  layers (list of strings): A new map's layer names (default ["ground"]).
+  object_types (list of strings): The types an object can be placed as (default ["marker"]).
+  label (string): What screen readers call it.
+  height (integer 160-2000): The editing area's height in points (default 360).
+example: {"kind": "tile_map", "id": "level", "tileset": "art/tiles.png", "object_types": ["spawn", "exit"]}
+
+## timeline
+A timeline editor: tracks of clips (video, audio, pictures, any item) to move, trim, split and reorder across tracks, with snapping, a playhead and a play preview. Use it, not a webview, to assemble a sequence.
+accepts:
+  value (value: application/json): The edit list, as Editor documents describes; it replaces the timeline unless there are unsaved edits, which offer Reload instead.
+  add (event: application/json): Add a clip, {"src", "kind", "duration", "name"}, at the end of the first track of its kind.
+  seek (event: application/json): Move the playhead to this many seconds.
+emits:
+  change (event: application/json): The edited edit list after each finished edit.
+  save (event: application/json): The edit list when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.
+  select (event: application/json): A clip was picked: {"track": id, "clip": the clip}, or null when none is.
+  time (value: application/json): The playhead in seconds, when the user moves it or playback stops.
+  dirty (value: application/json): Whether there are unsaved edits (true/false).
+props (* required):
+  snap (bool): Snap clips to each other's edges and the playhead (default true).
+  preview (bool): Show the preview above the tracks (default true).
+  label (string): What screen readers call it.
+  height (integer 160-2000): The editing area's height in points (default 360).
+example: {"kind": "timeline", "id": "cut", "height": 420}
+
+# Editor documents
+
+tile_map edits (and emits) this JSON; fields it doesn't know are kept:
+{"width": 16, "height": 12, "tile_width": 16, "tile_height": 16, "tileset": "art/tiles.png", "layers": [{"name": "ground", "tiles": [0, 0, 3, -1, ...], "visible": true}], "objects": [{"id": "o1", "type": "spawn", "x": 2, "y": 5, "properties": {}}]}
+- width and height count tiles; each layer's tiles has width * height tile numbers, row by row from the top left; -1 is empty. A tile number counts the tileset's tiles row by row from its top left, starting at 0.
+- An object's x and y are in tiles (fractions allowed); its properties are any JSON object.
+
+timeline edits (and emits) this JSON; fields it doesn't know are kept:
+{"tracks": [{"id": "v1", "name": "Video", "kind": "video", "clips": [{"id": "c1", "src": "media/intro.mp4", "name": "Intro", "start": 0, "in": 0, "out": 4.5}]}]}
+- A track's kind is video, audio, image or any; a clip goes only on a track of its kind or any.
+- start is where the clip begins on the timeline; in and out are the part of its source it plays, all in seconds. A picture has no length of its own: its out is how long it shows.
+- The preview plays the clip under the playhead on the top video or image track, and the audio tracks' clips beside it, one after another; it doesn't mix or composite them.
+
 # Sources
 
 ## file
@@ -697,7 +780,7 @@ A project file, scrolled to a line and column when given.
 # Webviews
 
 - Use a webview when no catalog element fits, and always include a "note" saying why.
-- Visual editors are webviews: a tile map or level editor, pixel or sprite art, drawing, a timeline, a node canvas, image annotation, waveform editing. Draw the canvas in a page in web/ with typed ports (the document in, each edit or save out), and use native elements around it for the forms, tables and buttons. Never approximate a canvas with number inputs.
+- Pixel or sprite art, a tile map or level, and a timeline of clips are native editors (pixel_canvas, tile_map, timeline), never webviews. Only an editor none of them covers is a webview: vector drawing, a node canvas, image annotation, waveform editing. Draw its canvas in a page in web/ with typed ports (the document in, each edit or save out), and use native elements around it for the forms, tables and buttons. Never approximate a canvas with number inputs.
 - To save what an editor makes (a PNG sprite sheet, a WAV), emit the bytes (a Uint8Array) on a port typed with the file's media type ("image/png") and pipe it to a file sink for that file. A binary file takes only its own type, and bytes that start as its files do: at most 2 MB from a page, 16 MB in all.
 - To preview a site, use "serve": {"dir": "site", "page": "index.html", "live": true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its "ports", call pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
@@ -709,7 +792,7 @@ A project file, scrolled to a line and column when given.
 
 # Live views
 
-- A live_view is a live view of something the project runs that draws its own picture: a game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the user wants to watch or drive that picture as it changes. For a still picture use image, for a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a webview with serve, and for an editor the project doesn't draw itself (a tile map, sprite art) a webview editor.
+- A live_view is a live view of something the project runs that draws its own picture: a game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the user wants to watch or drive that picture as it changes. For a still picture use image, for a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a webview with serve, and for an editor the project doesn't draw itself a native editor (pixel_canvas, tile_map, timeline).
 - Declare "surface": {} on the command that runs it (category run, on_busy restart, a panel.open trigger to start it with the panel), and show it with {"kind": "live_view", "id": "view", "src": "<command>", "fill": true}: src pipes the command's surface to the view and the view's input and size back. Declare the program's data ports in the command's "ports" and pipe tree, form or select values in and its emits out like any port. Pipe the command's output to a log.
 - The program needs a small client, written in its own language from the PolyWright live view protocol spec you are given, that does nothing unless PolyWright launches it. It is a change to the user's project: ask the user before adding it, and never offer a live view to a project that runs nothing that draws its own picture.
 - Start from the live-preview recipe, or level-editor for a view wired to the panel's data.

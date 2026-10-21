@@ -24,7 +24,9 @@ mod layout_tests;
 mod live_input_tests;
 mod live_view_tests;
 mod media_tests;
+mod pixel_tests;
 mod text_tests;
+mod tile_tests;
 mod tree_tests;
 
 /// A panel under test, its host, and every event it emitted.
@@ -167,10 +169,13 @@ fn every_baseline_example_draws() {
         let example: Value = serde_json::from_str(spec.example).unwrap();
         let mut harness = harness(example);
         harness.run_steps(2);
-        // An app view offers its size from the start, for the app to open at.
+        // An app view offers its size from the start, for the app to open at;
+        // an editor says it has no unsaved edits.
         let events = take(&mut harness);
-        let offered =
-            |(_, port, _): &(String, String, Value)| spec.kind == "live_view" && port == "size";
+        let offered = |(_, port, value): &(String, String, Value)| {
+            (spec.kind == "live_view" && port == "size")
+                || (port == "dirty" && *value == json!(false))
+        };
         assert!(events.iter().all(offered), "{}", spec.kind);
     }
 }
