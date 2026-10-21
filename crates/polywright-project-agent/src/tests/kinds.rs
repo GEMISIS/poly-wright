@@ -151,7 +151,7 @@ pub(crate) fn artist_graph() -> Value {
             {"name": "draw", "mode": "output", "tools": ["submit_output"],
              "model": {"models": [{"model": "brush-1"}]},
              "output_routing": {"image/*": "frames"},
-             "output": {"artifacts": [{"name": "frame", "mime_type": "image/png", "required": true}]}}
+             "output": {"artifacts": [{"name": "frame", "mime_type": "image/*", "required": true}]}}
         ],
         "edges": [{"name": "draw", "from": "plan", "to": "draw"}]
     })

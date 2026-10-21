@@ -322,7 +322,8 @@ same. Build it as Leviath runs media:
   "output_routing": {"image/*": "<region>"} sending what it makes to a
   region the layout declares with matching "accepts", "output":
   {"artifacts": [{"name": "<the produced kind's slot>", "mime_type": "<the
-  exact type it makes, such as image/png>", "required": true,
+  family it makes, such as image/* or video/*: the provider picks the exact
+  format, and Meta's image model answers WebP>", "required": true,
   "description": "..."}]}, "allow_complete": true and "require_output":
   true. When every required artifact matches what the model made, the run
   hands the files back with no submit_output call. "hide" every region it

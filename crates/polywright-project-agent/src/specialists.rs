@@ -192,6 +192,7 @@ impl Service {
         let mut graph = draft.graph;
         keep_asking(&mut graph);
         no_stand_in(&mut graph);
+        family_artifacts(&mut graph);
         let model_reason = draft.model_reason.trim().to_string();
         let model_issues = model_problems(&graph, &model_reason);
         let needs = merged(&args.needs, &draft.needs);
@@ -775,6 +776,41 @@ pub(crate) fn model_problems(graph: &Value, reason: &str) -> Vec<String> {
     problems
 }
 
+/// The media families whose exact format a model that makes files picks
+/// for itself.
+const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];
+
+/// Declare what each stage that makes files (one that routes what its model
+/// produces, with `output_routing`) hands back by family, `image/*` rather
+/// than `image/png`: the provider picks the exact format (Meta's image model
+/// answers WebP), and Leviath matches a made file against the declared type,
+/// so a stage declaring another subtype never finishes. PolyWright fits the
+/// file to its kind's slot when it lands it ([`crate::outputs`]).
+pub(crate) fn family_artifacts(graph: &mut Value) {
+    for stage in stages_mut(graph) {
+        let routes = stage
+            .get("output_routing")
+            .and_then(Value::as_object)
+            .is_some_and(|routes| !routes.is_empty());
+        if !routes {
+            continue;
+        }
+        let artifacts = stage
+            .get_mut("output")
+            .and_then(|output| output.get_mut("artifacts"))
+            .and_then(Value::as_array_mut);
+        for artifact in artifacts.into_iter().flatten() {
+            let Some(mime) = artifact.get("mime_type").and_then(Value::as_str) else {
+                continue;
+            };
+            let family = mime.split('/').next().unwrap_or_default();
+            if MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*") {
+                artifact["mime_type"] = json!(format!("{family}/*"));
+            }
+        }
+    }
+}
+
 /// Every stage of `graph` that is an object, to change.
 fn stages_mut(graph: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<String, Value>> {
     graph
@@ -808,10 +844,12 @@ pub(crate) fn as_definition(
     specialist: &ProjectSpecialist,
     route: Option<&ModelRoute>,
 ) -> SpecialistDefinition {
-    let graph = match route {
+    let mut graph = match route {
         Some(route) => routed(specialist.graph.clone(), route),
         None => specialist.graph.clone(),
     };
+    // A specialist saved before its design was held to this.
+    family_artifacts(&mut graph);
     SpecialistDefinition {
         id: specialist.id.clone(),
         name: specialist.name.clone(),

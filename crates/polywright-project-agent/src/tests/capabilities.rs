@@ -122,6 +122,37 @@ fn a_model_that_is_set_up_needs_nothing_more() {
 }
 
 #[test]
+fn meta_s_own_model_is_named_first_tools_or_not() {
+    let rig = checking();
+    // Meta's model makes the files in an output stage, so it needs no
+    // tools, and it comes first whatever the user's order says.
+    let meta = polywright_core::capability::ModelInfo {
+        provider: "meta".to_string(),
+        model: "mesh-meta".to_string(),
+        supports_tools: false,
+        ..mesh_model(true)
+    };
+    rig.backend
+        .inner
+        .on_models(Ok(vec![mesh_model(true), meta]))
+        .on_providers(Ok((
+            vec![acme(true)],
+            vec!["acme".to_string(), "meta".to_string()],
+        )));
+    let mut h = started(rig);
+    let (text, _) = result(&mut h, "Checked.", "k");
+    assert!(
+        text.ends_with("(it reads the meshes): meta/mesh-meta. Nothing needs connecting."),
+        "{text}"
+    );
+    h.stop();
+    assert_eq!(
+        crate::capabilities::meta_first(&["openrouter".into(), "meta".into(), "google".into()]),
+        ["meta", "openrouter", "google"]
+    );
+}
+
+#[test]
 fn nothing_known_asks_the_user_and_says_so() {
     let mut h = started(checking());
     let event = h.next("the request", &|e| {

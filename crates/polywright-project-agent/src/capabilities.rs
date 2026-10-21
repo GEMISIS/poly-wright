@@ -44,6 +44,7 @@ use serde_json::Value;
 
 use crate::conversation::Outstanding;
 use crate::service::Service;
+use crate::setup::META_PROVIDER;
 use crate::specialists::{MUSE, as_definition, describe_needs, names_kinds, user_decision};
 use crate::task_tools::started;
 use crate::tasks::{After, Launch};
@@ -179,7 +180,10 @@ impl Service {
             return Ok(self.setup_capability(id, args.needs, &snapshot));
         }
         let (models, providers, order) = snapshot;
-        let status = capability::check(&args.needs, &models, &providers, &order, true);
+        // A model named here makes the files in an agent's output stage,
+        // which needs no tools: Meta's own fits first, as Muse does for text.
+        let order = meta_first(&order);
+        let status = capability::check(&args.needs, &models, &providers, &order, false);
         let muse = self.muse_words(&args.needs, &models);
         let words = format!("{muse} {}", status_words(&args.needs, &status));
         if let CapabilityStatus::Available { .. } = status {
@@ -780,6 +784,16 @@ impl Service {
             self.complete(&held.conversation, &held.call, output, true);
         }
     }
+}
+
+/// The user's provider `order` with Meta first: an agent's stage that
+/// makes a type Muse Spark can't runs on Meta's own model when one makes
+/// it (muse-image-1.0 for pictures), as text stays on Muse, and goes to
+/// another provider, in the user's order, only for a type Meta's don't.
+pub(crate) fn meta_first(order: &[String]) -> Vec<String> {
+    std::iter::once(META_PROVIDER.to_string())
+        .chain(order.iter().filter(|name| *name != META_PROVIDER).cloned())
+        .collect()
 }
 
 /// `status` for `needs`, in words for the Project Agent.

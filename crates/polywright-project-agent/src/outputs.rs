@@ -14,6 +14,10 @@
 //! request. All of it lands with the task's other changes, through the same
 //! workspace, so History can undo it.
 //!
+//! A model picks its own format (Meta's image model answers WebP), so a
+//! picture whose slot keeps none of its format is redrawn as PNG or JPEG
+//! when the slot takes one of those ([`STILL_FORMATS`]).
+//!
 //! An item that would break its kind ([`ItemRecord::problems`]) is not
 //! recorded: its files still land, and the task's result says why its
 //! record did not.
@@ -178,10 +182,14 @@ impl Service {
         let path = layout.path_for(&key.id.0, slot, n, ext)?;
         let file = RunFile::Artifact(output.name.clone());
         let fetched = self.backend.run_file(landing.run.to_string(), file);
-        let bytes = self
+        let mut bytes = self
             .runtime
             .block_on(fetched)
             .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
+        let made = MimeType::parse(&output.mime).ok();
+        if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) {
+            bytes = redraw(&bytes, &mime)?;
+        }
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)
             .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
@@ -194,17 +202,48 @@ impl Service {
     }
 }
 
-/// The produced kind, its slot and the type of `output`, when one of the
-/// kinds `landing`'s plan produces takes it.
+/// The picture formats a picture is redrawn in when the slot its kind keeps
+/// it in takes none of its own, best first.
+pub(crate) const STILL_FORMATS: [&str; 2] = ["image/png", "image/jpeg"];
+
+/// The produced kind, its slot and the type `output` is kept as, when one
+/// of the kinds `landing`'s plan produces takes it: as it is, or for a
+/// picture, redrawn in one of [`STILL_FORMATS`]. A model picks its own
+/// format (Meta's image model answers WebP), and a kind may keep only PNG.
 fn place<'a>(
     landing: &'a Landing<'_>,
     output: &RunOutput,
 ) -> Option<(&'a KindRef, String, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
-    landing.plan.produces.iter().find_map(|kind| {
-        kind.slot_for(&landing.catalog, &mime)
-            .map(|slot| (kind, slot.name.clone(), mime.clone()))
-    })
+    let fits = |mime: &MimeType| {
+        landing.plan.produces.iter().find_map(|kind| {
+            kind.slot_for(&landing.catalog, mime)
+                .map(|slot| (kind, slot.name.clone(), mime.clone()))
+        })
+    };
+    let redrawn = || {
+        STILL_FORMATS
+            .iter()
+            .filter_map(|still| MimeType::parse(still).ok())
+            .find_map(|still| fits(&still))
+    };
+    fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten())
+}
+
+/// `bytes`, a picture, redrawn as `to` (one of [`STILL_FORMATS`]).
+pub(crate) fn redraw(bytes: &[u8], to: &MimeType) -> Result<Vec<u8>, String> {
+    let failed = |error: image::ImageError| format!("PolyWright couldn't make it {to}: {error}");
+    let picture = image::load_from_memory(bytes).map_err(failed)?;
+    let (picture, format) = match to.as_str() {
+        "image/jpeg" => (
+            image::DynamicImage::ImageRgb8(picture.to_rgb8()),
+            image::ImageFormat::Jpeg,
+        ),
+        _ => (picture, image::ImageFormat::Png),
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let written = picture.write_to(&mut out, format);
+    written.map(|()| out.into_inner()).map_err(failed)
 }
 
 /// The item `landing`'s outputs of `kind` fill: the plan's target when it
