@@ -348,6 +348,8 @@ impl ChatState {
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
             | Event::TaskTakesMessages { .. }
+            | Event::TaskAgents { .. }
+            | Event::AgentDetail { .. }
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }

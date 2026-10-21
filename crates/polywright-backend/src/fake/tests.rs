@@ -433,6 +433,10 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
     );
     assert_eq!(backend.stage_times("run_4".to_string()).await, Ok(vec![]));
     assert_eq!(
+        backend.agent_detail("run_5".to_string()).await,
+        Ok(AgentDetail::default())
+    );
+    assert_eq!(
         backend.calls(),
         vec![
             FakeBackendCall::Models,
@@ -453,8 +457,27 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
                 region: "plan".to_string(),
             },
             FakeBackendCall::StageTimes("run_4".to_string()),
+            FakeBackendCall::AgentDetail("run_5".to_string()),
         ]
     );
+}
+
+#[tokio::test]
+async fn agent_details_play_in_order_and_the_last_repeats() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let down = BackendError::Unavailable("lev is not running".to_string());
+    let read = AgentDetail {
+        output: Some("built it".to_string()),
+        output_cut: false,
+        log: "checking\n".to_string(),
+    };
+    backend
+        .on_agent_detail(Err(down.clone()))
+        .on_agent_detail(Ok(read.clone()));
+    let run = || "run_1".to_string();
+    assert_eq!(backend.agent_detail(run()).await, Err(down));
+    assert_eq!(backend.agent_detail(run()).await, Ok(read.clone()));
+    assert_eq!(backend.agent_detail(run()).await, Ok(read));
 }
 
 fn panel_output() -> WorkerOutput {

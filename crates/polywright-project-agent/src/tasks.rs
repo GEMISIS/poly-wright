@@ -577,6 +577,7 @@ impl Service {
                     None
                 });
             }
+            TaskEvent::Agents { tree, .. } => self.agents_moved(task, tree),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),

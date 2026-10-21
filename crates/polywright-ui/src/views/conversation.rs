@@ -64,6 +64,9 @@ pub(crate) struct ChatUi {
     pub(crate) telling: Option<TaskId>,
     /// What the user is writing to tell each task, until it is sent.
     pub(crate) tell: BTreeMap<TaskId, String>,
+    /// What the Agents tree in a task's details keeps: the rows open, the
+    /// reads asked for, the Stop waiting for its confirmation.
+    pub(crate) agents: crate::screens::project::drawer::agents::TreeUi,
 }
 
 /// Draw the conversation: the list, and the composer under it.

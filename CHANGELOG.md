@@ -59,6 +59,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
   - New projects and set-up folders get their first panels generated, and show each step's progress as it runs.
   - The project window shows the project's own panels, which you can rename, reorder and remove. Each panel has an "Ask the agent" bar, and the Project Agent lives in a drawer beside any panel, with Chat and Tasks tabs.
   - The toolbar counts the agents at work, specialists' sub-agents included, and the status bar shows actions per minute.
+  - A task's details show its agents as a tree: its runs (a panel designer's Planner and Builder), their sub-agents and theirs, at any depth. Each row says where the agent stands, what it is doing, how long it has run and worked, and what it has spent, added up over everything below it. Opening a row shows what it handed in and a live tail of its log, and Stop on a row stops that agent alone. A task card's "+2 sub-agents" opens the tree.
   - Settings is a dialog, opened from the menu bar. It includes the project's own settings, saved with the code.
   - Setup is one plain-language checklist, with technical details tucked away.
   - A native macOS menu bar, and a menu strip on Windows and Linux. An About dialog with a Report a Bug button.

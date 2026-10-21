@@ -1,0 +1,535 @@
+//! A task's run and every run below it, as a tree of agents.
+//!
+//! An [`AgentBook`] keeps the tree of the run a [`crate::events::Tracker`]
+//! follows. The subscription's frames grow it as sub-agents spawn and move
+//! it as they change stage, call tools and end; the re-read of the run says
+//! which runs below are still going; and [`TREE`], read on a timer, fills
+//! in what no frame carries (titles, timings, tokens and cost) and mends
+//! anything a dropped frame missed. The book says when it changed, so the
+//! watcher sends the tree only then, and at most four times a second.
+//!
+//! What a run handed in and the end of its log are read apart from the
+//! tree, by [`detail`], only for a row the user opens.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use polywright_backend::BackendError;
+use polywright_core::agents::{AgentDetail, AgentNode, AgentState, AgentTree};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::events::{cap, cost_micros};
+use crate::gql::{Client, GqlError, backend_error, decode};
+use crate::inputs::below;
+use crate::ops::{Below, Cost, RunState, RunStatus, StageName, WaitReason};
+
+/// A run and a page of the runs below it, oldest first, with what the tree
+/// shows of each.
+pub const TREE: &str = "query PolywrightTree($id: ID!, $below: RunInput!, $after: Cursor) {
+  run(id: $id) { ...PolywrightAgent }
+  below: runs(
+    filter: $below
+    first: 100
+    after: $after
+    orderBy: [{ field: STARTED_AT, direction: ASC }]
+  ) {
+    cursor
+    results { ...PolywrightAgent }
+  }
+}
+
+fragment PolywrightAgent on RunOutput {
+  id parentId title blueprintName status error
+  currentStage { name }
+  waitReason { reason remedy needsAPerson }
+  startedAt updatedAt workingSecs
+  active { bankedSecs since }
+  usage { promptTokens completionTokens }
+  cost { costUsd }
+}";
+
+/// What a run handed in, and the end of its current stage's log.
+pub const DETAIL: &str = "query PolywrightAgentDetail($id: ID!, $tail: Int) {
+  run(id: $id) {
+    finalOutput { content truncated }
+    logs(stream: OUTPUT, tailBytes: $tail)
+  }
+}";
+
+/// The most pages of runs below [`TREE`] reads: 1,000 runs.
+pub const MAX_TREE_PAGES: usize = 10;
+
+/// How much of the end of a log [`DETAIL`] reads.
+pub const LOG_BYTES: u32 = 16 * 1024;
+
+/// The most of an answer [`detail`] passes on, in characters.
+pub const OUTPUT_CHARS: usize = 64 * 1024;
+
+/// The working clock in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clock {
+    /// Seconds banked by spans that have ended.
+    pub banked_secs: u64,
+    /// When the span in progress began.
+    pub since: Option<u64>,
+}
+
+/// Tokens, in and out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    /// In, cached ones included.
+    pub prompt_tokens: u64,
+    /// Out.
+    pub completion_tokens: u64,
+}
+
+/// One run, as [`TREE`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRun {
+    /// Its id.
+    pub id: String,
+    /// The run that spawned it.
+    pub parent_id: Option<String>,
+    /// Its title, once it has one.
+    pub title: Option<String>,
+    /// The graph it runs.
+    #[serde(default)]
+    pub blueprint_name: String,
+    /// Where it stands.
+    pub status: RunStatus,
+    /// What went wrong, when it failed.
+    pub error: Option<String>,
+    /// The stage it is in.
+    pub current_stage: Option<StageName>,
+    /// Why it is parked, when it is.
+    pub wait_reason: Option<WaitReason>,
+    /// When it started, in unix seconds.
+    pub started_at: Option<u64>,
+    /// When it last changed, in unix seconds.
+    pub updated_at: Option<u64>,
+    /// The seconds it worked.
+    #[serde(default)]
+    pub working_secs: u64,
+    /// The working span in progress.
+    pub active: Option<Clock>,
+    /// Its tokens.
+    pub usage: Option<Usage>,
+    /// What it cost.
+    pub cost: Option<Cost>,
+}
+
+/// A page of runs below.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AgentPage {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The runs.
+    pub results: Vec<AgentRun>,
+}
+
+/// `{ run, below }` from [`TREE`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TreeData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<AgentRun>,
+    /// A page of the runs below it.
+    pub below: AgentPage,
+}
+
+/// A run's whole tree as [`fetch`] read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    /// The run itself.
+    pub root: Option<AgentRun>,
+    /// Every run below it that was read, oldest first.
+    pub below: Vec<AgentRun>,
+    /// Whether every page was read.
+    pub whole: bool,
+}
+
+/// Read `run` and every run below it, page by page.
+pub async fn fetch(client: &Client, run: &str, timeout: Duration) -> Result<Fetched, GqlError> {
+    let mut fetched = Fetched {
+        root: None,
+        below: Vec::new(),
+        whole: false,
+    };
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_TREE_PAGES {
+        let variables = json!({ "id": run, "below": below(run), "after": after });
+        let page: TreeData = decode(client.request(TREE, variables, timeout).await?)?;
+        fetched.root = page.run;
+        fetched.below.extend(page.below.results);
+        after = page.below.cursor;
+        if after.is_none() {
+            fetched.whole = true;
+            break;
+        }
+    }
+    Ok(fetched)
+}
+
+/// The answer as [`DETAIL`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Answer {
+    /// The answer itself.
+    pub content: String,
+    /// Whether Leviath cut it to fit.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// A run, as [`DETAIL`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detailed {
+    /// Its answer, once it handed one in.
+    pub final_output: Option<Answer>,
+    /// The end of its current stage's log.
+    #[serde(default)]
+    pub logs: String,
+}
+
+/// `{ run }` from [`DETAIL`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DetailData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<Detailed>,
+}
+
+/// What `run` handed in, cut to [`OUTPUT_CHARS`], and the last
+/// [`LOG_BYTES`] of its current stage's log.
+pub async fn detail(
+    client: &Client,
+    run: &str,
+    timeout: Duration,
+) -> Result<AgentDetail, BackendError> {
+    let variables = json!({ "id": run, "tail": LOG_BYTES });
+    let data: DetailData = client
+        .request(DETAIL, variables, timeout)
+        .await
+        .and_then(decode)
+        .map_err(backend_error)?;
+    let found = data
+        .run
+        .ok_or_else(|| BackendError::NotFound(format!("no Leviath run {run}")))?;
+    let (output, output_cut) = match found.final_output {
+        Some(answer) => {
+            let shown = cap(&answer.content, OUTPUT_CHARS);
+            let cut = answer.truncated || shown != answer.content;
+            (Some(shown), cut)
+        }
+        None => (None, false),
+    };
+    Ok(AgentDetail {
+        output,
+        output_cut,
+        log: found.logs,
+    })
+}
+
+/// An agent's state for a run in `status`, parked as `wait` says.
+pub fn agent_state(status: RunStatus, wait: Option<&WaitReason>) -> AgentState {
+    match status {
+        RunStatus::Starting => AgentState::Starting,
+        RunStatus::Running | RunStatus::Unknown => AgentState::Running,
+        RunStatus::WaitingInput if wait.is_some_and(|wait| wait.needs_a_person) => {
+            AgentState::NeedsYou
+        }
+        RunStatus::WaitingInput | RunStatus::Paused => AgentState::Waiting,
+        RunStatus::Complete | RunStatus::CompleteInteractive => AgentState::Done,
+        RunStatus::Error => AgentState::Failed,
+        RunStatus::Cancelled => AgentState::Stopped,
+    }
+}
+
+/// What a run in `state` says beside its status: what it waits for, or
+/// what went wrong.
+fn note(state: AgentState, wait: Option<&WaitReason>, error: Option<&str>) -> Option<String> {
+    let note = match state {
+        AgentState::NeedsYou | AgentState::Waiting => wait.and_then(|wait| wait.remedy.clone()),
+        AgentState::Failed => error.map(str::to_string),
+        _ => None,
+    };
+    note.map(|note| cap(&note, 200))
+}
+
+/// What to call a run: its title, else its graph's name, else its id.
+fn label(title: Option<&str>, blueprint: &str, run: &str) -> String {
+    let title = title.map(str::trim).filter(|title| !title.is_empty());
+    let blueprint = Some(blueprint.trim()).filter(|name| !name.is_empty());
+    title.or(blueprint).unwrap_or(run).to_string()
+}
+
+/// The tree of one run, as frames, re-reads and [`TREE`] built it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentBook {
+    /// The run at its root: the task's run.
+    root: String,
+    /// Every run in it, by id.
+    nodes: BTreeMap<String, AgentNode>,
+    /// The runs in the order they joined.
+    order: Vec<String>,
+    /// Runs below still going that the last re-read counted but did not
+    /// list, past the page it reads.
+    unlisted: u32,
+    /// Whether it changed since it was last taken.
+    dirty: bool,
+}
+
+impl AgentBook {
+    /// A book for the tree under `root`, holding only it.
+    pub fn new(root: &str) -> Self {
+        let mut book = Self {
+            root: root.to_string(),
+            nodes: BTreeMap::new(),
+            order: Vec::new(),
+            unlisted: 0,
+            dirty: false,
+        };
+        book.join(AgentNode::new(root, None, root));
+        book
+    }
+
+    /// Whether `run` is in the tree.
+    pub fn contains(&self, run: &str) -> bool {
+        self.nodes.contains_key(run)
+    }
+
+    /// Add `node`, which is not in the tree yet.
+    fn join(&mut self, node: AgentNode) {
+        self.order.push(node.run.clone());
+        self.nodes.insert(node.run.clone(), node);
+        self.dirty = true;
+    }
+
+    /// Change the node of `run`, if the tree holds it, noting whether that
+    /// changed anything.
+    fn edit(&mut self, run: &str, change: impl FnOnce(&mut AgentNode)) {
+        let Some(node) = self.nodes.get_mut(run) else {
+            return;
+        };
+        let before = node.clone();
+        change(node);
+        self.dirty |= *node != before;
+    }
+
+    /// `run` spawned below `parent`, at `at`, running `blueprint`.
+    pub fn spawned(&mut self, run: &str, parent: &str, blueprint: &str, at: Option<u64>) {
+        if !self.contains(run) {
+            let mut node = AgentNode::new(run, Some(parent), &label(None, blueprint, run));
+            node.started_at = at;
+            return self.join(node);
+        }
+        self.edit(run, |node| {
+            node.parent = Some(parent.to_string());
+            if !node.state.is_terminal() {
+                node.state = AgentState::Starting;
+            }
+        });
+    }
+
+    /// `run` is now in `status`, in `stage`, parked as `wait` says.
+    pub fn status(
+        &mut self,
+        run: &str,
+        status: RunStatus,
+        stage: &str,
+        wait: Option<&WaitReason>,
+        title: Option<&str>,
+    ) {
+        let state = agent_state(status, wait);
+        self.edit(run, |node| {
+            node.state = state;
+            node.note = note(state, wait, None);
+            if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
+                node.label = title.trim().to_string();
+            }
+            moved_to(node, Some(stage));
+        });
+    }
+
+    /// `run` entered stage `to`.
+    pub fn stage(&mut self, run: &str, to: &str) {
+        self.edit(run, |node| moved_to(node, Some(to)));
+    }
+
+    /// `run` called `tool`.
+    pub fn tool(&mut self, run: &str, tool: &str) {
+        self.edit(run, |node| node.tool = Some(tool.to_string()));
+    }
+
+    /// `run` ended in `status`, at `at`.
+    pub fn completed(
+        &mut self,
+        run: &str,
+        status: RunStatus,
+        error: Option<&str>,
+        at: Option<u64>,
+    ) {
+        let state = Some(agent_state(status, None))
+            .filter(|state| state.is_terminal())
+            .unwrap_or(AgentState::Done);
+        self.edit(run, |node| ended(node, state, error, at));
+    }
+
+    /// The task's run as it was just read.
+    pub fn root_read(&mut self, run: &RunState) {
+        let root = self.root.clone();
+        let stage = run.current_stage.as_ref().map(|stage| stage.name.as_str());
+        self.status(
+            &root,
+            run.status,
+            stage.unwrap_or(""),
+            run.wait_reason.as_ref(),
+            run.title.as_deref(),
+        );
+        if run.status.is_terminal() {
+            let state = agent_state(run.status, None);
+            self.edit(&root, |node| ended(node, state, run.error.as_deref(), None));
+        }
+    }
+
+    /// The runs below the task's still going, as a re-read listed them:
+    /// those it lists are going, and when it lists every one, those it
+    /// leaves out have ended.
+    pub fn listed(&mut self, below: &Below) {
+        let going: BTreeSet<&str> = below.results.iter().map(|run| run.id.as_str()).collect();
+        let whole = usize::try_from(below.total).unwrap_or(usize::MAX) <= going.len();
+        let root = self.root.clone();
+        for run in &going {
+            match self.contains(run) {
+                true => self.edit(run, |node| {
+                    if node.state.is_terminal() {
+                        node.state = AgentState::Running;
+                    }
+                }),
+                false => {
+                    let node = AgentNode {
+                        state: AgentState::Running,
+                        ..AgentNode::new(run, Some(&root), run)
+                    };
+                    self.join(node);
+                }
+            }
+        }
+        let others: Vec<String> = self
+            .order
+            .iter()
+            .filter(|run| **run != root && !going.contains(run.as_str()))
+            .cloned()
+            .collect();
+        let mut left = 0u32;
+        for run in others {
+            let going_on = self
+                .nodes
+                .get(&run)
+                .is_some_and(|node| !node.state.is_terminal());
+            match (going_on, whole) {
+                (true, true) => self.edit(&run, |node| ended(node, AgentState::Done, None, None)),
+                (true, false) => left = left.saturating_add(1),
+                (false, _) => {}
+            }
+        }
+        let listed = u32::try_from(going.len()).unwrap_or(u32::MAX);
+        self.unlisted = below.total.saturating_sub(listed).saturating_sub(left);
+    }
+
+    /// The run and the runs below it as [`fetch`] read them.
+    pub fn fetched(&mut self, fetched: &Fetched) {
+        let root = self.root.clone();
+        let runs = fetched.root.iter().chain(&fetched.below);
+        for run in runs {
+            let parent = match run.id == root {
+                true => None,
+                false => Some(run.parent_id.clone().unwrap_or_else(|| root.clone())),
+            };
+            if !self.contains(&run.id) {
+                self.join(AgentNode::new(&run.id, parent.as_deref(), &run.id));
+            }
+            self.edit(&run.id, |node| read_into(node, run, parent));
+        }
+        if fetched.whole {
+            self.unlisted = 0;
+        }
+    }
+
+    /// How many runs below the task's are still going.
+    pub fn running_below(&self) -> u32 {
+        let below = self.nodes.values().filter(|node| node.run != self.root);
+        let going = below.filter(|node| !node.state.is_terminal()).count();
+        u32::try_from(going)
+            .unwrap_or(u32::MAX)
+            .saturating_add(self.unlisted)
+    }
+
+    /// Whether it changed since it was last taken.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// The tree, in the order its runs joined, marking it taken.
+    pub fn take(&mut self) -> AgentTree {
+        self.dirty = false;
+        let nodes = self.order.iter().filter_map(|run| self.nodes.get(run));
+        AgentTree {
+            nodes: nodes.cloned().collect(),
+        }
+    }
+}
+
+/// `node` is in `stage` now: a new stage forgets the last stage's tool.
+fn moved_to(node: &mut AgentNode, stage: Option<&str>) {
+    let stage = stage.filter(|stage| !stage.is_empty()).map(str::to_string);
+    if stage.is_some() && stage != node.stage {
+        node.stage = stage;
+        node.tool = None;
+    }
+}
+
+/// `node` ended in `state` at `at`.
+fn ended(node: &mut AgentNode, state: AgentState, error: Option<&str>, at: Option<u64>) {
+    node.state = state;
+    node.tool = None;
+    node.note = note(state, None, error);
+    node.working_since = None;
+    if node.ended_at.is_none() {
+        node.ended_at = at;
+    }
+}
+
+/// Take what [`TREE`] read of `run` into `node`.
+fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>) {
+    let wait = run.wait_reason.as_ref();
+    let state = agent_state(run.status, wait);
+    node.parent = parent;
+    node.label = label(run.title.as_deref(), &run.blueprint_name, &run.id);
+    node.state = state;
+    node.note = note(state, wait, run.error.as_deref());
+    let stage = run.current_stage.as_ref().map(|stage| stage.name.as_str());
+    moved_to(node, stage);
+    node.started_at = run.started_at.or(node.started_at);
+    node.ended_at = match state.is_terminal() {
+        true => run.updated_at.or(node.ended_at),
+        false => None,
+    };
+    if state.is_terminal() {
+        node.tool = None;
+    }
+    let clock = run.active.filter(|_| !state.is_terminal());
+    node.working_secs = clock.map_or(run.working_secs, |clock| clock.banked_secs);
+    node.working_since = clock.and_then(|clock| clock.since);
+    node.tokens = run.usage.map_or(node.tokens, |usage| {
+        usage.prompt_tokens.saturating_add(usage.completion_tokens)
+    });
+    let cost = run.cost.as_ref().and_then(|cost| cost.cost_usd.as_deref());
+    node.cost_micros = cost.and_then(cost_micros);
+}
+
+#[cfg(test)]
+#[path = "agents_tests.rs"]
+mod tests;

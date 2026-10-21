@@ -23,6 +23,7 @@
 //! | `tree.rs` | project files drawn by the tree element | trees |
 //! | `live_view.rs` | a live view's frame, one waiting to connect, and a fake app's real frame | live views |
 //! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
+//! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 
 mod about;
 mod agents;
@@ -44,6 +45,7 @@ mod report;
 mod settings;
 mod setup;
 mod start;
+mod task_agents;
 mod tree;
 
 use eframe::egui;
@@ -146,5 +148,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(tree::scenes());
     scenes.extend(live_view::scenes());
     scenes.extend(narrow::scenes());
+    scenes.extend(task_agents::scenes());
     scenes
 }
