@@ -1109,6 +1109,13 @@ fn panel_check_serves_the_builders_check_over_mcp() {
     let outcome = run_with(&args, &FakeEnv::default(), seams);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(outcome.out.contains("\"check_panel\""), "{}", outcome.out);
+    // Input that can't be read ends it, as a failure.
+    let unreadable = Seams {
+        stdin: b"\xff\n",
+        ..Seams::default()
+    };
+    let failed = run_with(&args, &FakeEnv::default(), unreadable);
+    assert_eq!(failed.code, EXIT_FAILURE, "{}", failed.err);
     let help = run(&["--help"]);
     assert!(
         !help.out.contains("panel-check-mcp"),

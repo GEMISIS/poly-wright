@@ -66,6 +66,8 @@ pub(crate) struct Gathered {
     pub(crate) landed: Vec<(String, String)>,
     /// The panels a later builder built again, in the repair round.
     pub(crate) repaired: BTreeSet<String>,
+    /// The version each existing panel it rebuilt was at when it started.
+    pub(crate) bases: std::collections::BTreeMap<String, String>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
     /// The panels built that the builder's own check rejected
@@ -115,7 +117,8 @@ impl Service {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),
         };
-        let rejected = self.verdict(record, &gathered.added, &gathered.repaired, result);
+        let mut rejected = self.verdict(record, &gathered.added, &gathered.repaired, result);
+        rejected.extend(self.moved_on(&gathered, &rejected));
         gathered.reject(rejected);
         let landed: Vec<String> = gathered
             .rejected

@@ -39,7 +39,10 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
 
 #[test]
 fn each_brief_becomes_one_builder_s_inputs() {
-    let input = briefs_input(&[brief("architecture", "check-runner"), brief("odd", "")]);
+    let input = briefs_input(
+        &[brief("architecture", "check-runner"), brief("odd", "")],
+        &BTreeMap::new(),
+    );
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
     assert_eq!(
@@ -985,4 +988,111 @@ fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
     std::fs::write(&file, "").unwrap();
     unit.service.tell_check(&record(&file, None), &refusing);
     assert!(!file.join(crate::verdict::CHECK_DIR).exists());
+}
+
+// ── Rebuilding a panel the project has ──────────────────────────────────────
+
+#[test]
+fn a_builder_rebuilding_a_panel_is_given_it_as_it_is_now() {
+    let state = PanelState {
+        storage: PanelStorage::Committed,
+        panel: "{\"pipeui\": 1, \"id\": \"roadmap\"}\n".to_string(),
+        assets: BTreeMap::from([("transforms/t.js".to_string(), b"run()".to_vec())]),
+    };
+    let current = BTreeMap::from([("roadmap".to_string(), state.clone())]);
+    let input = briefs_input(&[brief("roadmap", ""), brief("fresh", "")], &current);
+    let items: Value = serde_json::from_str(&input).unwrap();
+    let task = items[0]["inputs"]["task"].as_str().unwrap();
+    assert!(
+        task.starts_with("The roadmap (roadmap)\n\nShow the roadmap.\n\n"),
+        "{task}"
+    );
+    assert!(task.contains(BUILD_ON), "{task}");
+    assert!(
+        task.contains(&format!("at version {}", state.hash())),
+        "{task}"
+    );
+    assert!(task.contains("\"id\": \"roadmap\""), "{task}");
+    assert!(task.contains("transforms/t.js"), "{task}");
+    assert!(!task.contains("propose_panel"), "a builder submits: {task}");
+    assert_eq!(
+        items[1]["inputs"]["task"],
+        "The fresh (fresh)\n\nShow the fresh."
+    );
+}
+
+#[test]
+fn a_builder_named_on_an_existing_panel_starts_from_its_version() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let root = unit.rig.project.root.clone();
+    put(
+        &root,
+        ".polywright/panels/roadmap.json",
+        "{\"pipeui\": 1, \"id\": \"roadmap\", \"title\": \"Roadmap\"}\n",
+    );
+    let old = lander.open(&task()).unwrap();
+    let named = TaskRecord {
+        instructions: "Change the roadmap panel.".to_string(),
+        ..record(&old.dir, Some("run_plan"))
+    };
+    live(&unit, named);
+    track(&unit, Phase::Planned(vec![brief("roadmap", "")]), false);
+    let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
+    let base = unit.service.panel_hash("roadmap").unwrap();
+    let briefs = &request
+        .context
+        .iter()
+        .find(|(name, _)| name == "briefs")
+        .unwrap()
+        .1;
+    assert!(briefs.contains(&format!("at version {base}")), "{briefs}");
+    assert_eq!(
+        known(&unit).bases,
+        BTreeMap::from([("roadmap".to_string(), base)])
+    );
+}
+
+#[test]
+fn a_rebuild_lands_only_on_the_version_it_built_on() {
+    let unit = Rig::new(Vec::new()).unit();
+    let root = unit.rig.project.root.clone();
+    for id in ["roadmap", "board"] {
+        put(
+            &root,
+            &format!(".polywright/panels/{id}.json"),
+            &format!("{{\"pipeui\": 1, \"id\": \"{id}\", \"title\": \"{id}\"}}\n"),
+        );
+    }
+    let board = unit.service.panel_hash("board").unwrap();
+    let roadmap = unit.service.panel_hash("roadmap").unwrap();
+    let named = |id: &str| (id.to_string(), id.to_string());
+    let mut gathered = Gathered {
+        added: vec![
+            named("roadmap"),
+            named("chart"),
+            named("board"),
+            named("gone"),
+        ],
+        bases: BTreeMap::from([
+            ("roadmap".to_string(), "00000000".to_string()),
+            ("board".to_string(), board),
+            ("chart".to_string(), "11111111".to_string()),
+            ("gone".to_string(), "22222222".to_string()),
+        ]),
+        ..Gathered::default()
+    };
+    let already = vec![("chart".to_string(), "broken".to_string())];
+    let moved = unit.service.moved_on(&gathered, &already);
+    let ids: Vec<&str> = moved.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["roadmap", "gone"]);
+    assert!(
+        moved[0]
+            .1
+            .contains(&format!("from version 00000000 to {roadmap}")),
+        "{}",
+        moved[0].1
+    );
+    gathered.bases.clear();
+    assert!(unit.service.moved_on(&gathered, &[]).is_empty());
 }

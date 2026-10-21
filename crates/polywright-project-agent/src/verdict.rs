@@ -29,6 +29,7 @@ use polywright_core::landing::FileChange;
 use polywright_core::panel::{PanelStorage, valid_panel_id};
 use polywright_core::task::{TaskRecord, TaskResult};
 
+use crate::panels::Gathered;
 use crate::pipeline::{Building, panel_file, panel_folders};
 use crate::service::Service;
 
@@ -187,6 +188,30 @@ impl Service {
         };
         let repairs = read(REPAIRS_REGION).and_then(Result::ok).flatten();
         rejections(built, Some(&failed), repairs.as_deref(), repaired)
+    }
+
+    /// The panels `gathered` rebuilt, beside those already `rejected`, that
+    /// changed in the project while they were rebuilt, each with why: a
+    /// rebuild lands only on the version its builder built on.
+    pub(crate) fn moved_on(
+        &self,
+        gathered: &Gathered,
+        rejected: &[(String, String)],
+    ) -> Vec<(String, String)> {
+        gathered
+            .added
+            .iter()
+            .filter(|(id, _)| !rejected.iter().any(|(out, _)| out == id))
+            .filter_map(|(id, _)| {
+                let base = gathered.bases.get(id)?;
+                let now = self.panel_hash(id).unwrap_or_default();
+                let why = format!(
+                    "it changed while it was being rebuilt (from version {base} to {now}): ask \
+                     the panel designer again, so it builds on the panel as it is now"
+                );
+                (now != *base).then_some((id.clone(), why))
+            })
+            .collect()
     }
 
     /// Take the panels `ids`, kept in `storage`, back out of the project:

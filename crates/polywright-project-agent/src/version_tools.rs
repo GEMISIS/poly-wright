@@ -98,6 +98,17 @@ impl Service {
 /// within `budget` bytes all told.
 pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String {
     let hash = state.hash();
+    let mut text = panel_body(id, state, budget);
+    text.push_str(&format!(
+        "\nTo change it, call propose_panel with base \"{hash}\"."
+    ));
+    text
+}
+
+/// The panel `id` in `state`: its version, its file, and its assets' text
+/// within `budget` bytes all told.
+pub(crate) fn panel_body(id: &str, state: &PanelState, budget: usize) -> String {
+    let hash = state.hash();
     let file = crate::pipeline::panel_file(state.storage, id);
     let folder = file.trim_end_matches(".json").to_string();
     let mut text = format!(
@@ -118,9 +129,6 @@ pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String 
         };
         text.push_str(&shown);
     }
-    text.push_str(&format!(
-        "\nTo change it, call propose_panel with base \"{hash}\"."
-    ));
     text
 }
 
