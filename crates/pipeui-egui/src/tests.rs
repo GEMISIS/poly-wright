@@ -16,6 +16,7 @@ use super::*;
 
 mod app_input_tests;
 mod app_view_tests;
+mod bounds_tests;
 mod controls_tests;
 mod data_tests;
 mod form_tests;

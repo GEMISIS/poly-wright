@@ -4,18 +4,22 @@
 //! A ```` ```mermaid ```` block shows as code.
 
 use egui::text::LayoutJob;
-use egui::{Color32, CornerRadius, FontId, Margin, Rect, Stroke, TextFormat, Ui, vec2};
+use egui::{Color32, CornerRadius, FontId, Margin, Rect, Stroke, TextFormat, Ui, pos2, vec2};
 use pipeui_core::wellknown::Event;
 
 use crate::decode;
 use crate::elements::{Cx, El};
+use crate::fit;
 use crate::host::{ImageRequest, ImageSource, Picture, placeholder};
 use crate::mdparse::{self, Block, Span};
 use crate::media::{LOADING, aspect};
+use crate::table;
 use crate::theme::Theme;
 
 /// The tallest a Markdown image grows.
 pub const MAX_IMAGE_HEIGHT: f32 = 320.0;
+/// The space between a Markdown table's columns.
+pub const CELL_GAP: f32 = 12.0;
 
 /// Rendered Markdown.
 pub(crate) fn markdown(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
@@ -62,22 +66,63 @@ fn block(ui: &mut Ui, theme: &Theme, block: &Block, el: &El<'_>, cx: &mut Cx<'_>
             ui.painter()
                 .rect_filled(bar, CornerRadius::same(2), theme.border);
         }
-        Block::Table { header, rows } => {
-            egui::Grid::new("table").striped(true).show(ui, |ui| {
-                for cell in header {
-                    ui.label(egui::RichText::new(cell).strong().color(theme.text));
-                }
-                ui.end_row();
-                for row in rows {
-                    for cell in row {
-                        ui.label(egui::RichText::new(cell).color(theme.text));
-                    }
-                    ui.end_row();
-                }
-            });
-        }
+        Block::Table { header, rows } => table(ui, theme, header, rows),
         Block::Rule => {
             ui.separator();
+        }
+    }
+}
+
+/// A table: each column as wide as its widest cell when they all fit,
+/// else [`table::share`]d so they do, the cells' text wrapping within.
+fn table(ui: &mut Ui, theme: &Theme, header: &[String], rows: &[Vec<String>]) {
+    let all = || std::iter::once(header).chain(rows.iter().map(Vec::as_slice));
+    let count = all().map(<[String]>::len).max().unwrap_or(0);
+    let font = theme.font(theme.body_size);
+    let natural: Vec<f32> = (0..count)
+        .map(|at| {
+            all()
+                .filter_map(|row| row.get(at))
+                .map(|cell| fit::natural(ui, cell, font.clone()).ceil() + 1.0)
+                .fold(0.0, f32::max)
+        })
+        .collect();
+    let room = (ui.available_width() - CELL_GAP * count.saturating_sub(1) as f32).max(0.0);
+    let widths: Vec<f32> = match natural.iter().sum::<f32>() <= room {
+        true => natural,
+        false => table::share(&natural, room),
+    };
+    for (index, row) in all().enumerate() {
+        let stripe = ui.painter().add(egui::Shape::Noop);
+        let space = ui.available_rect_before_wrap();
+        let mut left = space.left();
+        let mut height = 0.0_f32;
+        for (at, width) in widths.iter().enumerate() {
+            // Whole points, so the text's rounding never pushes past.
+            let width = width.floor();
+            let rect = Rect::from_min_size(pos2(left, space.top()), vec2(width, space.height()));
+            let builder = egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min))
+                .id_salt((index, at));
+            let mut cell = ui.new_child(builder);
+            let clip = Rect::from_x_y_ranges(rect.x_range(), cell.clip_rect().y_range());
+            cell.shrink_clip_rect(clip);
+            let text = row.get(at).map_or("", String::as_str);
+            let text = egui::RichText::new(text)
+                .font(font.clone())
+                .color(theme.text);
+            let text = if index == 0 { text.strong() } else { text };
+            cell.add(egui::Label::new(text).wrap());
+            height = height.max(cell.min_rect().height());
+            left += width + CELL_GAP;
+        }
+        let band = Rect::from_min_size(space.min, vec2(space.width(), height));
+        ui.advance_cursor_after_rect(band);
+        if index % 2 == 1 {
+            let fill = theme.raised_hover.gamma_multiply(0.55);
+            let shape = egui::Shape::rect_filled(band.expand2(vec2(0.0, 2.0)), 4.0, fill);
+            ui.painter().set(stripe, shape);
         }
     }
 }

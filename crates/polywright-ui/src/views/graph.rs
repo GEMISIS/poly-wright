@@ -4,7 +4,8 @@
 //! whose `click` line links a project file offers Open from its menu, and
 //! what it opens comes back to the caller. Any other element with its data
 //! in its props, such as a tree, draws the same way for the gallery, and so
-//! does a live app view fed a descriptor and frames.
+//! do a live app view fed a descriptor and frames, and a whole panel fed
+//! its elements' values.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -63,7 +64,7 @@ pub(crate) fn show(ui: &mut Ui, key: Id, source: &str, root: &Path) -> Vec<OpenR
 /// Panics when `element` doesn't compile.
 fn show_element(ui: &mut Ui, key: Id, element: &Value, root: &Path) -> Vec<OpenRequest> {
     let catalog = polywright_core::pipe_catalog::catalog();
-    let events = show_panel(ui, key, &document(element), root, None, None);
+    let events = show_panel(ui, key, &document(element), root, &[], None);
     let targets = catalog.open_targets();
     let opened = events.into_iter().filter(|event| event.port == "open");
     opened
@@ -71,16 +72,16 @@ fn show_element(ui: &mut Ui, key: Id, element: &Value, root: &Path) -> Vec<OpenR
         .collect()
 }
 
-/// Draw the one-element panel `doc` (its element `shown`), keeping its view
-/// under `key`, with paths under `root`, `src` on `shown.src` and live app
-/// views' frames from `frames`. Returns what it emitted this frame. Panics
-/// when `doc` doesn't compile.
+/// Draw the panel `doc`, keeping its view under `key`, with paths under
+/// `root`, each of `values` (node, port, payload) on its element's port,
+/// and live app views' frames from `frames`. Returns what it emitted this
+/// frame. Panics when `doc` doesn't compile.
 fn show_panel(
     ui: &mut Ui,
     key: Id,
     doc: &Value,
     root: &Path,
-    src: Option<&Value>,
+    values: &[(&str, &str, Payload)],
     frames: Option<&mut dyn FrameHost>,
 ) -> Vec<ElementEvent> {
     let catalog = polywright_core::pipe_catalog::catalog();
@@ -91,17 +92,17 @@ fn show_panel(
         ui.ctx().request_repaint();
         return Vec::new();
     };
-    let made = format!("{doc}{src:?}");
+    let made = format!("{doc}{values:?}");
     if kept.as_ref().is_none_or(|(have, _)| *have != made) {
         let compiled = pipeui_core::compile(doc, &catalog, &NoAssets)
             .expect("a preview's panel compiles whatever its element's data");
         let mut view = PanelView::new(&compiled);
-        if let Some(src) = src {
-            let mime = pipeui_egui::decode::mime(SURFACE);
-            let signal = Signal::Value(Payload::json_as(mime, src));
-            let (node, port) = ("shown".to_owned(), "src".to_owned());
-            view.apply(vec![Update::Port { node, port, signal }]);
-        }
+        let updates = values.iter().map(|(node, port, payload)| Update::Port {
+            node: (*node).to_owned(),
+            port: (*port).to_owned(),
+            signal: Signal::Value(payload.clone()),
+        });
+        view.apply(updates.collect());
         *kept = Some((made, view));
     }
     let (_, view) = kept.as_mut().expect("made above");
@@ -147,7 +148,31 @@ pub fn app_view_preview(ui: &mut Ui, element: &Value, src: &Value, frames: &mut 
     element["id"] = json!("shown");
     let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview", "ui": element});
     let key = Id::unique(("polywright-app-view-preview", doc.to_string()));
-    show_panel(ui, key, &doc, Path::new(""), Some(src), Some(frames));
+    let src = Payload::json_as(pipeui_egui::decode::mime(SURFACE), src);
+    show_panel(
+        ui,
+        key,
+        &doc,
+        Path::new(""),
+        &[("shown", "src", src)],
+        Some(frames),
+    );
+}
+
+/// Draw the panel `doc`, each of `values` (node, port, JSON) on its
+/// element's port, as the project window does (on a page that scrolls),
+/// for the gallery. Panics when it doesn't compile.
+pub fn panel_preview(ui: &mut Ui, doc: &Value, values: &[(&str, &str, Value)]) {
+    let values: Vec<(&str, &str, Payload)> = values
+        .iter()
+        .map(|(node, port, value)| (*node, *port, Payload::json(value)))
+        .collect();
+    let key = ui
+        .scope_id()
+        .with(("polywright-panel-preview", doc.to_string()));
+    pipeui_egui::page::scroll(ui, key, |ui| {
+        show_panel(ui, key, doc, Path::new(""), &values, None);
+    });
 }
 
 #[cfg(test)]

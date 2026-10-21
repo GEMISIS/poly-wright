@@ -186,6 +186,9 @@ pub const CONFIRM: &str = "Confirm";
 /// See [`CONFIRM`].
 pub const CANCEL: &str = "Cancel";
 
+/// What screen readers call a dropdown with no label.
+pub const CHOICE: &str = "Choice";
+
 /// The controls drawn with plain egui widgets.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RawControls;
@@ -211,7 +214,7 @@ impl Controls for RawControls {
 
     fn number(&self, ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
         let unit = spec.unit.map(|unit| format!(" {unit}")).unwrap_or_default();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name = ui.label(spec.label);
             let response = match (spec.slider, spec.min, spec.max) {
                 (true, Some(min), Some(max)) => {
@@ -276,16 +279,33 @@ impl Controls for RawControls {
             .cloned()
             .unwrap_or_default();
         let mut picked = None;
-        let mut response = egui::ComboBox::new(id, label)
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for (at, option) in options.iter().enumerate() {
-                    if ui.selectable_label(*selected == Some(at), option).clicked() {
-                        picked = Some(at);
+        // The label above, where it wraps, rather than beside, where a long
+        // one would run off the side.
+        let mut response = ui
+            .vertical(|ui| {
+                let name = (!label.is_empty()).then(|| ui.label(label));
+                let combo = egui::ComboBox::from_id_salt(id)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (at, option) in options.iter().enumerate() {
+                            if ui.selectable_label(*selected == Some(at), option).clicked() {
+                                picked = Some(at);
+                            }
+                        }
+                    })
+                    .response;
+                match name {
+                    Some(name) => combo.labelled_by(name.id),
+                    None => {
+                        let enabled = ui.is_enabled();
+                        combo.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, CHOICE)
+                        });
+                        combo
                     }
                 }
             })
-            .response;
+            .inner;
         if let Some(at) = picked.filter(|at| *selected != Some(*at)) {
             *selected = Some(at);
             response.mark_changed();
@@ -295,7 +315,8 @@ impl Controls for RawControls {
 
     fn tabs(&self, ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Response {
         let shown = ui.push_id(id, |ui| {
-            ui.horizontal(|ui| {
+            // Onto more lines when they don't fit on one.
+            ui.horizontal_wrapped(|ui| {
                 let mut picked = None;
                 for (at, label) in labels.iter().enumerate() {
                     if ui.selectable_label(*selected == at, label).clicked() {

@@ -21,7 +21,7 @@ pub(crate) mod host;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use eframe::egui::{self, ColorImage, Context, Ui};
+use eframe::egui::{ColorImage, Context, Ui};
 use pipeui_core::Catalog;
 use pipeui_core::compile::Compiled;
 use pipeui_core::diag::{Diagnostic, Report};
@@ -355,9 +355,11 @@ impl PipeViews {
     }
 }
 
-/// Draw the pipeui panel `panel`, which the worker listed, in a scroll
-/// area, unless a web surface in it fills the rest of the page (a web
-/// surface is never scrolled: one partly scrolled away would be parked).
+/// Draw the pipeui panel `panel`, which the worker listed, on a page that
+/// scrolls down (and sideways too, only while something in it is still
+/// wider than the page), unless a web surface in it fills the rest of the
+/// page (a web surface is never scrolled: one partly scrolled away would
+/// be parked).
 pub(crate) fn scrolled(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
     let fills = ctx
         .pipes
@@ -367,10 +369,9 @@ pub(crate) fn scrolled(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
     match fills {
         true => show(ui, ctx, panel),
         false => {
-            egui::ScrollArea::vertical()
-                .id_salt(("polywright-pipe-panel", &panel.id))
-                .auto_shrink([false, false])
-                .show(ui, |ui| show(ui, ctx, panel));
+            pipeui_egui::page::scroll(ui, ("polywright-pipe-panel", &panel.id), |ui| {
+                show(ui, ctx, panel);
+            });
         }
     }
 }
