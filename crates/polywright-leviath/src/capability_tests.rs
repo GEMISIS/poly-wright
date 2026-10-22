@@ -583,3 +583,15 @@ async fn a_tool_that_will_not_install_keeps_the_key_and_masks_it() {
     );
     backend.shutdown().await;
 }
+
+#[tokio::test]
+async fn web_tools_that_cannot_be_planned_start_no_settings_server() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.mock
+        .on("PolywrightBundledTools", gql_error("INTERNAL", "down"));
+    let backend = backend(&rig, fast());
+    assert!(backend.install_web_tools(None).await.is_err());
+    assert_eq!(serve_args(&rig).len(), 1);
+    backend.shutdown().await;
+}
