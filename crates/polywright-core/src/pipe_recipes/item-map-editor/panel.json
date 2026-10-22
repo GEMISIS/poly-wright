@@ -2,7 +2,7 @@
   "pipeui": 1,
   "id": "item-map-editor",
   "title": "Maps",
-  "description": "Each entry's map, edited in place: pick an entry on the left and paint its map in the tile_grid with its tiles (every picture of the tileset kind's items, one per tile, oldest first; or the picture of the item its tileset link names, cut into cells, chosen in the Tileset dropdown), its layers and the picked object's fields beside it; Save writes the map back as the entry's map file (JSON, as Editor documents say) and records it. Generate new has the agent make a new entry; Regenerate has it make the open one's map again. The agent's state is live on the badge and its buttons.",
+  "description": "Each entry's map, edited in place: pick an entry on the left and paint its map in the tile_grid with its tiles (every picture of the tileset kind's items, one per tile, oldest first, then kept: Save records which item each tile number means, so reordering or deleting pictures never shifts a saved map, a gone one shows as a numbered marker; or the picture of the item its tileset link names, cut into cells, chosen in the Tileset dropdown), its layers and the picked object's fields beside it; Save writes the map back as the entry's map file (JSON, as Editor documents say) and records it. Generate new has the agent make a new entry; Regenerate has it make the open one's map again. The agent's state is live on the badge and its buttons.",
   "edits": ["entry"],
   "schemas": {
     "object": {
@@ -69,7 +69,8 @@
     "entries": {"kind": "items", "of": "entry"},
     "sheets": {"kind": "items", "of": "asset"},
     "maker": {"kind": "agent_status", "agent": "entry-maker"},
-    "held": {"kind": "state", "key": "editing", "initial": ""}
+    "held": {"kind": "state", "key": "editing", "initial": ""},
+    "order": {"kind": "state", "key": "tile-order", "initial": null}
   },
   "transforms": {
     "rows": {
@@ -124,7 +125,6 @@
         "target": "application/json",
         "fresh": "application/json",
         "tileset": "application/vnd.pipeui.file-ref+json",
-        "tiles": "application/vnd.pipeui.files+json",
         "choices": "application/json",
         "sheet": "application/json",
         "title": "text/plain"
@@ -153,7 +153,7 @@
            "title": {"text": "Editing First"},
            "tileset": {"json": {"path": "art/rock.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "r", "status": "present"}},
            "sheet": {"json": "asset/rock"}}},
-        {"name": "with no link every picture is a tile, oldest first, and a new map is made",
+        {"name": "with no link a new map is made",
          "inputs": {
            "key": {"json": "entry/b"},
            "items": {"json": {"kind": "entry", "items": [{"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}]}},
@@ -168,7 +168,6 @@
          "expect": {
            "target": {"json": {"key": "entry/b", "slot": "map"}},
            "sheet": {"json": ""},
-           "tiles": {"json": {"files": [{"path": "art/early.png"}, {"path": "art/late.png"}, {"path": "art/same.png"}]}},
            "title": {"text": "b has no map yet: paint one and Save, or press Regenerate"},
            "fresh": {"json": {"width": 16, "height": 12, "tile_width": 16, "tile_height": 16,
              "layers": [{"name": "ground"}, {"name": "decor"}], "objects": []}}}},
@@ -188,8 +187,78 @@
            "key": {"json": "entry/b"},
            "items": {"json": {"kind": "entry", "items": [{"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}]}}},
          "expect": {
-           "choices": {"json": [{"value": "", "label": "Every picture, one per tile"}]},
-           "tiles": {"json": {"files": []}}}}
+           "choices": {"json": [{"value": "", "label": "Every picture, one per tile"}]}}}
+      ]
+    },
+    "palette": {
+      "kind": "js",
+      "src": "transforms/palette.js",
+      "in": {
+        "map": "application/json",
+        "sheets": {"mime": "application/vnd.polywright.items+json", "optional": true},
+        "sheet": {"mime": "application/json", "optional": true}
+      },
+      "out": {"tiles": "application/vnd.pipeui.files+json", "order": "application/json"},
+      "tests": [
+        {"name": "a map with no list reads every picture oldest first",
+         "inputs": {
+           "map": {"json": {"width": 1}},
+           "sheets": {"json": {"kind": "asset", "items": [
+             {"key": "asset/a-late", "kind": "asset", "id": "a-late", "fields": {}, "created": "2026-02-01T00:00:00Z",
+              "parts": [{"path": "art/late.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "l", "status": "present"}], "refs": []},
+             {"key": "asset/z-early", "kind": "asset", "id": "z-early", "fields": {}, "created": "2026-01-01T00:00:00Z",
+              "parts": [{"path": "art/early.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "e", "status": "present"}], "refs": []},
+             {"key": "asset/b-same", "kind": "asset", "id": "b-same", "fields": {}, "created": "2026-02-01T00:00:00Z",
+              "parts": [{"path": "art/same.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "s", "status": "present"}], "refs": []},
+             {"key": "asset/song", "kind": "asset", "id": "song", "fields": {},
+              "parts": [{"path": "audio/song.wav", "mime": "audio/wav", "size": 3, "slot": "sound", "sha256": "s", "status": "present"}], "refs": []}
+           ]}},
+           "sheet": {"json": ""}},
+         "expect": {
+           "order": {"json": ["asset/z-early", "asset/a-late", "asset/b-same"]},
+           "tiles": {"json": {"files": [{"path": "art/early.png"}, {"path": "art/late.png"}, {"path": "art/same.png"}]}}}},
+        {"name": "a saved list keeps its numbers: a reorder changes nothing, a gone picture is a marker, new ones follow",
+         "inputs": {
+           "map": {"json": {"tile_items": ["asset/old", "asset/gone", "asset/mid", 7]}},
+           "sheets": {"json": {"kind": "asset", "items": [
+             {"key": "asset/new", "kind": "asset", "id": "new", "fields": {}, "created": "2026-01-01T00:00:00Z",
+              "parts": [{"path": "art/new.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "n", "status": "present"}], "refs": []},
+             {"key": "asset/mid", "kind": "asset", "id": "mid", "fields": {}, "created": "2026-03-01T00:00:00Z",
+              "parts": [{"path": "art/mid.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "m", "status": "present"}], "refs": []},
+             {"key": "asset/old", "kind": "asset", "id": "old", "fields": {}, "created": "2026-04-01T00:00:00Z",
+              "parts": [{"path": "art/old.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "o", "status": "present"}], "refs": []}
+           ]}}},
+         "expect": {
+           "order": {"json": ["asset/old", "asset/gone", "asset/mid", "asset/new"]},
+           "tiles": {"json": {"files": [{"path": "art/old.png"}, {"path": "missing/asset/gone"}, {"path": "art/mid.png"}, {"path": "art/new.png"}]}}}},
+        {"name": "with nothing to draw with there are no tiles",
+         "inputs": {"map": {"json": {}}},
+         "expect": {"order": {"json": []}, "tiles": {"json": {"files": []}}}},
+        {"name": "a linked picture is cut into cells, so there is no list",
+         "inputs": {"map": {"json": {"tile_items": ["asset/a"]}}, "sheet": {"json": "asset/rock"}},
+         "expect": {"order": {"json": null}}}
+      ]
+    },
+    "seal": {
+      "kind": "js",
+      "src": "transforms/seal.js",
+      "in": {
+        "save": {"mime": "application/json", "mode": "event"},
+        "order": {"mime": "application/json", "optional": true}
+      },
+      "out": {"write": {"mime": "application/json", "mode": "event"}},
+      "fire": ["save"],
+      "tests": [
+        {"name": "the saved map names its tiles, keeping what else it holds",
+         "inputs": {"save": {"json": {"width": 1, "extra": true, "tile_items": ["asset/stale"]}},
+                    "order": {"json": ["asset/a", "asset/b"]}},
+         "expect": {"write": {"json": {"width": 1, "extra": true, "tile_items": ["asset/a", "asset/b"]}}}},
+        {"name": "with a linked picture the map is saved as it is",
+         "inputs": {"save": {"json": {"width": 1}}, "order": {"json": null}},
+         "expect": {"write": {"json": {"width": 1}}}},
+        {"name": "a save that is no map is passed on",
+         "inputs": {"save": {"json": [1]}, "order": {"json": ["asset/a"]}},
+         "expect": {"write": {"json": [1]}}}
       ]
     },
     "link": {
@@ -292,6 +361,7 @@
   },
   "sinks": {
     "hold": {"kind": "state", "key": "editing"},
+    "keep": {"kind": "state", "key": "tile-order"},
     "part": {"kind": "item_part", "of": "entry"},
     "relink": {"kind": "item_update", "of": "entry"},
     "make-new": {"kind": "dispatch", "agent": "entry-maker", "title": "Make a new entry", "prompt": "Make one new entry."},
@@ -312,13 +382,17 @@
     {"from": "current.target", "to": "part.target"},
     {"from": "part.content", "to": "map.value"},
     {"from": "current.fresh", "to": "map.value"},
+    {"from": "part.content", "to": "palette.map"},
+    {"from": "current.fresh", "to": "palette.map"},
+    {"from": "sheets.value", "to": "palette.sheets"},
+    {"from": "current.sheet", "to": "palette.sheet"},
     {"from": "part.content", "to": "cells.map"},
     {"from": "current.fresh", "to": "cells.map"},
     {"from": "cells.cell", "to": "tiles.cell"},
     {"from": "current.tileset", "to": "map.tileset"},
     {"from": "current.tileset", "to": "tiles.atlas"},
-    {"from": "current.tiles", "to": "map.tileset"},
-    {"from": "current.tiles", "to": "tiles.atlas"},
+    {"from": "palette.tiles", "to": "map.tileset"},
+    {"from": "palette.tiles", "to": "tiles.atlas"},
     {"from": "current.choices", "to": "sheet.options"},
     {"from": "current.sheet", "to": "sheet.value"},
     {"from": "current.title", "to": "editing.value"},
@@ -338,7 +412,10 @@
     {"from": "save.click", "to": "map.save"},
     {"from": "map.can_undo", "to": "undo.enabled"},
     {"from": "map.can_redo", "to": "redo.enabled"},
-    {"from": "map.save", "to": "part.write"},
+    {"from": "map.save", "to": "seal.save"},
+    {"from": "palette.order", "to": "keep.set"},
+    {"from": "order.value", "to": "seal.order"},
+    {"from": "seal.write", "to": "part.write"},
     {"from": "part.written", "to": "status.value", "via": ["saved-note"]},
     {"from": "map.dirty", "to": "saved-status.dirty"},
     {"from": "saved-status.status", "to": "saved.value"},
