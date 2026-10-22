@@ -25,6 +25,7 @@ mod landing;
 mod media_routing;
 mod panel_files;
 mod panels;
+pub(crate) mod records;
 mod restart;
 mod resume;
 pub(crate) mod routing;

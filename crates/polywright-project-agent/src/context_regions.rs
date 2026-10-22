@@ -1,0 +1,345 @@
+//! The conversational agents' context, region by region.
+//!
+//! Everything an agent sees on a turn, besides its own instructions and the
+//! conversation, is one of these Leviath regions. Each is sent under its
+//! name, stable ones first so a provider caches the prefix, and each holds
+//! to its budget (in tokens) by Leviath's rules: a pinned region keeps the
+//! start of what is too long, a keyed region evicts its least recently
+//! written entries, and a temporary one rolls its oldest off.
+//!
+//! | Region | Kind | Key | Budget | Volatility | Filled from |
+//! |---|---|---|---|---|---|
+//! | `project` | pinned | | 4,000 | stable | the manifest |
+//! | `kinds` | pinned | | 6,000 | stable | the kinds, and the agents that work on items |
+//! | `media` | pinned | | 3,000 | stable | which model makes and reads each kind's media |
+//! | `specialists` | pinned | | 4,000 | stable | the specialists an agent that dispatches can name |
+//! | `preferences` | pinned | | 1,000 | stable | the user's decision preferences |
+//! | `decisions` | keyed, 30 | decision id | 4,000 | grows | accepted decisions |
+//! | `attachments` | keyed, 20 | `attachment/<id>` | 2,000 | grows | what the user attached |
+//! | `file_refs` | keyed, 8 | path, or `path:a-b` | 8,000 | grows | files asked about from the editor |
+//! | `files` | pinned | | 4,000 | rewritten | the project tree |
+//! | `panels` | keyed | panel id | 3,000 | rewritten | the workspace's panels |
+//! | `tasks` | keyed | task id | 8,000 | rewritten | tasks still going, the latest finished, and task_status |
+//! | `focus` | keyed, 12 | `kind/id` | 3,000 | rewritten | the items the latest message is about, and save_item |
+//! | `file_reads` | keyed, 16 | path, listing or search | 32,000 | rewritten | read_file, list_dir, search_files |
+//! | `panel_reads` | keyed, 6 | panel id | 16,000 | rewritten | read_panel, panel_versions |
+//! | `checks` | keyed, 8 | what was checked | 6,000 | rewritten | check_environment, check_capability |
+//! | `origin` | temporary | | 2,000 | rewritten | where the latest message was written |
+//!
+//! The conversation itself is the only thing that compacts: older tool
+//! results are trimmed in a request ([`crate::context::trimmed`]), and the
+//! results routed into a region ([`crate::routing`]) leave only a pointer
+//! behind.
+
+use leviath_core::region::EntryContent;
+use leviath_core::region::Volatility::{Grows, Rewritten, Stable};
+use leviath_core::region::{Region, RegionKind};
+use polywright_backend::{SpecialistDefinition, keyed_region, pinned_region, put};
+use polywright_core::conversation::FileContext;
+use polywright_core::decision::{DecisionRecord, DecisionStatus};
+use polywright_core::kind;
+use polywright_core::panel;
+use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::store::TranscriptRecord;
+use polywright_core::task::TaskRecord;
+use polywright_core::workspace::WorkspaceManifest;
+
+use crate::context::{messages, task_line};
+use crate::policy::{self, EffectivePreferences};
+use crate::specialists::describe_needs;
+
+/// The project's manifest.
+pub(crate) const PROJECT: &str = "project";
+/// The most tokens `project` holds.
+pub(crate) const PROJECT_TOKENS: usize = 4_000;
+/// The project's kinds, and its agents that work on items.
+pub(crate) const KINDS: &str = "kinds";
+/// The most tokens `kinds` holds.
+pub(crate) const KINDS_TOKENS: usize = 6_000;
+/// The most tokens [`crate::media::MEDIA`] holds.
+pub(crate) const MEDIA_TOKENS: usize = 3_000;
+/// The specialists the agent can dispatch.
+pub(crate) const SPECIALISTS: &str = "specialists";
+/// The most tokens `specialists` holds.
+pub(crate) const SPECIALISTS_TOKENS: usize = 4_000;
+/// The user's decision preferences, in words.
+pub(crate) const PREFERENCES: &str = "preferences";
+/// The most tokens `preferences` holds.
+pub(crate) const PREFERENCES_TOKENS: usize = 1_000;
+/// Accepted decisions.
+pub(crate) const DECISIONS: &str = "decisions";
+/// The most tokens `decisions` holds.
+pub(crate) const DECISIONS_TOKENS: usize = 4_000;
+/// How many accepted decisions `decisions` keeps, the latest.
+pub(crate) const RECENT_DECISIONS: usize = 30;
+/// What the user attached in this conversation.
+pub(crate) const ATTACHMENTS: &str = "attachments";
+/// The most tokens `attachments` holds.
+pub(crate) const ATTACHMENTS_TOKENS: usize = 2_000;
+/// How many attachments `attachments` keeps, the latest.
+pub(crate) const RECENT_ATTACHMENTS: usize = 20;
+/// The parts of files the user asked about from the editor.
+pub(crate) const FILE_REFS: &str = "file_refs";
+/// The most tokens `file_refs` holds.
+pub(crate) const FILE_REFS_TOKENS: usize = 8_000;
+/// How many file references `file_refs` keeps, the latest.
+pub(crate) const RECENT_FILE_REFS: usize = 8;
+/// The project tree.
+pub(crate) const FILES: &str = "files";
+/// The most tokens `files` holds.
+pub(crate) const FILES_TOKENS: usize = 4_000;
+/// The workspace's panels.
+pub(crate) const PANELS: &str = "panels";
+/// The most tokens `panels` holds.
+pub(crate) const PANELS_TOKENS: usize = 3_000;
+/// The tasks.
+pub(crate) const TASKS: &str = "tasks";
+/// The most tokens `tasks` holds.
+pub(crate) const TASKS_TOKENS: usize = 8_000;
+/// How many finished tasks `tasks` lists, the latest, besides any still
+/// going.
+pub(crate) const RECENT_TASKS: usize = 10;
+/// What read_file, list_dir and search_files returned.
+pub(crate) const FILE_READS: &str = "file_reads";
+/// The most tokens `file_reads` holds.
+pub(crate) const FILE_READS_TOKENS: usize = 32_000;
+/// How many reads `file_reads` keeps, the latest.
+pub(crate) const FILE_READS_KEPT: usize = 16;
+/// What read_panel and panel_versions returned.
+pub(crate) const PANEL_READS: &str = "panel_reads";
+/// The most tokens `panel_reads` holds.
+pub(crate) const PANEL_READS_TOKENS: usize = 16_000;
+/// How many reads `panel_reads` keeps, the latest.
+pub(crate) const PANEL_READS_KEPT: usize = 6;
+/// What check_environment and check_capability found.
+pub(crate) const CHECKS: &str = "checks";
+/// The most tokens `checks` holds.
+pub(crate) const CHECKS_TOKENS: usize = 6_000;
+/// How many checks `checks` keeps, the latest.
+pub(crate) const CHECKS_KEPT: usize = 8;
+/// Where the user's latest message was written.
+pub(crate) const ORIGIN: &str = "origin";
+/// The most tokens `origin` holds.
+pub(crate) const ORIGIN_TOKENS: usize = 2_000;
+
+/// A keyed region's entry that is never the least recently written: a
+/// task still going, which the budget must not evict for a finished one.
+const ALWAYS_RECENT: i64 = i64::MAX;
+
+/// The `specialists` region: the built-in specialists, then the project's
+/// own with what their models must handle, a line each.
+pub(crate) fn specialists_region(
+    specialists: &[SpecialistDefinition],
+    mine: &[ProjectSpecialist],
+) -> Region {
+    let built_in = specialists.iter().map(|specialist| {
+        specialist_line(
+            &specialist.id,
+            &specialist.description,
+            specialist.read_only,
+        )
+    });
+    let own = mine.iter().map(|specialist| {
+        let line = specialist_line(
+            &specialist.id,
+            &specialist.description,
+            specialist.read_only,
+        );
+        let needs = match specialist.needs.is_empty() {
+            true => String::new(),
+            false => format!("; its model must {}", describe_needs(&specialist.needs)),
+        };
+        format!("{line} (designed for this project{needs})")
+    });
+    let lines: Vec<String> = built_in.chain(own).collect();
+    pinned_region(SPECIALISTS, Stable, SPECIALISTS_TOKENS, lines.join("\n"))
+}
+
+/// One specialist, such as "- investigator: ... (read-only)".
+fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
+    let read_only = if read_only { " (read-only)" } else { "" };
+    format!("- {id}: {description}{read_only}")
+}
+
+/// The `preferences` region: the user's decision preferences in words.
+pub(crate) fn preferences_region(preferences: &EffectivePreferences) -> Region {
+    pinned_region(
+        PREFERENCES,
+        Stable,
+        PREFERENCES_TOKENS,
+        policy::describe(preferences),
+    )
+}
+
+/// The `decisions` region: each accepted decision, oldest first, under its
+/// id, the oldest evicted past [`RECENT_DECISIONS`] or the budget.
+pub(crate) fn decisions_region(ledger: &[DecisionRecord]) -> Region {
+    let mut region = keyed_region(DECISIONS, Grows, DECISIONS_TOKENS, Some(RECENT_DECISIONS));
+    let accepted = ledger
+        .iter()
+        .filter(|record| record.status == DecisionStatus::Accepted);
+    for record in accepted {
+        let text = format!("{}: {}", record.summary, record.choice);
+        put(&mut region, &record.id.0, text.into());
+    }
+    region
+}
+
+/// The `tasks` region, one entry per task under its id: every task still
+/// going, first and never evicted, then the latest `recent` finished ones,
+/// oldest first, the oldest evicted first past the budget. `reports` (a
+/// task's id and its full report, for the tasks the agent asked about) go
+/// last, each replacing its task's line.
+pub(crate) fn tasks_region(
+    tasks: &[TaskRecord],
+    recent: usize,
+    reports: &[(String, String)],
+) -> Region {
+    let mut region = keyed_region(TASKS, Rewritten, TASKS_TOKENS, None);
+    let (going, finished): (Vec<&TaskRecord>, Vec<&TaskRecord>) =
+        tasks.iter().partition(|task| !task.status.is_terminal());
+    let ids: Vec<&str> = going.iter().map(|task| task.id.0.as_str()).collect();
+    for task in &going {
+        put(&mut region, &task.id.0, task_line(task).into());
+    }
+    keep_going(&mut region, &ids);
+    let skip = finished.len().saturating_sub(recent);
+    for task in &finished[skip..] {
+        put(&mut region, &task.id.0, task_line(task).into());
+    }
+    for (id, report) in reports {
+        put(&mut region, id, report.clone().into());
+        keep_going(&mut region, &ids);
+    }
+    region
+}
+
+/// Mark the entries of the tasks `going` in `region` as never the least
+/// recently written, so its budget evicts finished tasks first.
+fn keep_going(region: &mut Region, going: &[&str]) {
+    for entry in &mut region.content {
+        if entry.key.as_deref().is_some_and(|key| going.contains(&key)) {
+            entry.timestamp = ALWAYS_RECENT;
+        }
+    }
+}
+
+/// The `panels` region: every panel in `workspace` under its id, with its
+/// title, the version `version` gives it, where it is kept when that is
+/// this machine only, and whether it is only proposed or its file is
+/// broken.
+pub(crate) fn panels_region(
+    workspace: &WorkspaceManifest,
+    version: impl Fn(&str) -> Option<String>,
+) -> Region {
+    let mut region = keyed_region(PANELS, Rewritten, PANELS_TOKENS, None);
+    for view in &workspace.views {
+        let notes = [
+            version(&view.id),
+            (view.storage == panel::PanelStorage::Local).then(|| "local".to_string()),
+            (!view.accepted).then(|| "proposed".to_string()),
+            view.error
+                .as_ref()
+                .map(|_| "its file is broken".to_string()),
+        ];
+        let mut line = view.title.clone();
+        for note in notes.into_iter().flatten() {
+            line.push_str(&format!(" · {note}"));
+        }
+        put(&mut region, &view.id, line.into());
+    }
+    region
+}
+
+/// The `attachments` region: what the user attached in this conversation,
+/// each under its item as `attachment/<id>` with its stand-in, oldest
+/// first, the oldest evicted past [`RECENT_ATTACHMENTS`]; `None` when
+/// nothing was.
+pub(crate) fn attachments_region(records: &[TranscriptRecord]) -> Option<Region> {
+    let mut region = keyed_region(
+        ATTACHMENTS,
+        Grows,
+        ATTACHMENTS_TOKENS,
+        Some(RECENT_ATTACHMENTS),
+    );
+    for message in messages(records) {
+        for attachment in &message.attachments {
+            let key = format!("{}/{}", kind::ATTACHMENT, attachment.item.0);
+            put(&mut region, &key, attachment.blob.stand_in.clone().into());
+        }
+    }
+    (region.entry_count() > 0).then_some(region)
+}
+
+/// The key a file reference is kept under in `file_refs`: the path, with
+/// the lines selected when there are any, such as `src/app.rs:3-9`.
+pub(crate) fn file_ref_key(file: &FileContext) -> String {
+    match file.lines {
+        Some((first, last)) => format!("{}:{first}-{last}", file.path),
+        None => file.path.clone(),
+    }
+}
+
+/// The `file_refs` region: the parts of files the user asked about from
+/// the editor in this conversation, each under [`file_ref_key`] with the
+/// lines selected, oldest first, the oldest evicted past
+/// [`RECENT_FILE_REFS`] or the budget; `None` when there are none.
+pub(crate) fn file_refs_region(records: &[TranscriptRecord]) -> Option<Region> {
+    let mut region = keyed_region(FILE_REFS, Grows, FILE_REFS_TOKENS, Some(RECENT_FILE_REFS));
+    for message in messages(records) {
+        let Some(file) = &message.file else {
+            continue;
+        };
+        put(&mut region, &file_ref_key(file), file_ref(file).into());
+    }
+    (region.entry_count() > 0).then_some(region)
+}
+
+/// What `file_refs` holds of `file`: the lines selected, fenced, or a
+/// line saying the whole file was open.
+fn file_ref(file: &FileContext) -> String {
+    let path = &file.path;
+    match file.lines {
+        None => format!("The whole of `{path}`, open in the editor; read_file reads it."),
+        Some((first, last)) => {
+            let fence = "`".repeat(longest_run(&file.selection, '`').max(2) + 1);
+            let selection = file.selection.trim_end_matches('\n');
+            format!(
+                "Lines {first}-{last} of `{path}`, selected in the editor:\n{fence}\n{selection}\n{fence}"
+            )
+        }
+    }
+}
+
+/// The longest run of `mark` in `text`.
+fn longest_run(text: &str, mark: char) -> usize {
+    let mut longest = 0;
+    let mut run = 0;
+    for char in text.chars() {
+        run = if char == mark { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+/// The `origin` region: what is said about where the user's latest message
+/// was written (the panel it came from, the file it is about) and what its
+/// focus left out, an entry each; `None` when there is nothing to say.
+pub(crate) fn origin_region(entries: Vec<String>) -> Option<Region> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut region = Region::new(ORIGIN.to_string(), RegionKind::Temporary, ORIGIN_TOKENS);
+    region.volatility = Rewritten;
+    for text in entries {
+        let content = EntryContent::from(text);
+        let tokens = content.tokens(None);
+        // A temporary region rolls its oldest entries off to take a new one;
+        // an entry larger than the whole region is left out.
+        let _ = region.add_entry(content, tokens);
+    }
+    Some(region)
+}
+
+#[cfg(test)]
+mod tests;

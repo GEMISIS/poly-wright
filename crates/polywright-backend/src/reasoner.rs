@@ -12,22 +12,79 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use leviath_core::mime::{BlobRef, Part};
-use leviath_core::region::{Region, RegionKind, Volatility};
+use leviath_core::region::{EntryContent, Region, RegionKind, Volatility};
 use serde::{Deserialize, Serialize};
 
 use crate::BoxFuture;
 
-/// A region of `name` holding `text` as one entry, never evicted: how most
-/// of a turn's context is given. `volatility` says how much it moves between
-/// turns, which decides where it goes: stable ones first.
-pub fn text_region(name: &str, volatility: Volatility, text: String) -> Region {
-    let mut region = Region::new(name.to_string(), RegionKind::Pinned, usize::MAX);
+/// What ends an entry cut to fit its region's budget.
+pub const CUT_TO_FIT: &str = "\n[cut to fit this region's budget]";
+
+/// A pinned region (never evicted) of `name` holding `text` as one entry,
+/// within `budget` tokens. `volatility` says how much it moves between
+/// turns, which decides where it goes: stable ones first. Text larger than
+/// the budget keeps its start, marked [`CUT_TO_FIT`], the way a Leviath run
+/// truncates a write that does not fit.
+pub fn pinned_region(name: &str, volatility: Volatility, budget: usize, text: String) -> Region {
+    let mut region = Region::new(name.to_string(), RegionKind::Pinned, budget);
     region.volatility = volatility;
-    let tokens = leviath_core::estimate_tokens(&text);
+    let content = fitted(EntryContent::from(text), budget);
+    let tokens = content.tokens(None);
     region
-        .add_entry(text, tokens)
-        .expect("a region with no budget or accepts list takes any entry");
+        .add_entry(content, tokens)
+        .expect("a fitted entry fits an empty region that takes anything");
     region
+}
+
+/// A keyed region (Leviath's `keyed` kind) of `name`: one entry per key, a
+/// write under a key replacing what it held, and the least recently written
+/// entries evicted once it would hold more than `budget` tokens or
+/// `max_entries` entries.
+pub fn keyed_region(
+    name: &str,
+    volatility: Volatility,
+    budget: usize,
+    max_entries: Option<usize>,
+) -> Region {
+    let mut region = Region::new(
+        name.to_string(),
+        RegionKind::HashMap { max_entries },
+        budget,
+    );
+    region.volatility = volatility;
+    region
+}
+
+/// Write `content` under `key` in the keyed `region`, as its newest entry:
+/// what the key held is replaced, and the region evicts its least recently
+/// written entries to make room. Text larger than the whole budget keeps its
+/// start, marked [`CUT_TO_FIT`]. Returns whether it was stored: content
+/// with stored parts that is larger than the budget is not, and the region
+/// is left as it was.
+pub fn put(region: &mut Region, key: &str, content: EntryContent) -> bool {
+    let content = fitted(content, region.max_tokens);
+    let tokens = content.tokens(None);
+    if tokens > region.max_tokens {
+        return false;
+    }
+    // Removed first, so the new entry is the newest and the last evicted.
+    region.remove_by_key(key);
+    region
+        .upsert_by_key(key, content, tokens)
+        .expect("an entry within the budget fits once the rest is evicted");
+    true
+}
+
+/// `content` cut to `budget` tokens when it is plain text larger than that;
+/// anything else as it is.
+fn fitted(content: EntryContent, budget: usize) -> EntryContent {
+    if content.tokens(None) <= budget || content.stored().next().is_some() {
+        return content;
+    }
+    let text = content.to_string();
+    let room = (budget * 4).saturating_sub(CUT_TO_FIT.len());
+    let kept = leviath_core::text::truncate_at_boundary(&text, room);
+    EntryContent::from(format!("{kept}{CUT_TO_FIT}"))
 }
 
 /// The text `region` reads as: its entries in order, each stored part as
@@ -175,10 +232,10 @@ impl Eq for CancelToken {}
 /// Everything a reasoner needs for one turn.
 #[derive(Debug, Clone)]
 pub struct TurnRequest {
-    /// The agent's instructions.
+    /// The agent's instructions: the same on every turn.
     pub instructions: String,
-    /// Context, as regions (see [`text_region`]), sent most stable first
-    /// whatever their order here.
+    /// Context, as regions (see [`pinned_region`] and [`keyed_region`]),
+    /// sent most stable first whatever their order here.
     pub context: Vec<Region>,
     /// The conversation so far, oldest first, ending with the newest input.
     pub history: Vec<TurnItem>,
@@ -384,15 +441,64 @@ mod tests {
     }
 
     #[test]
-    fn a_text_region_holds_its_text_as_one_entry() {
-        let region = text_region("project", Volatility::Stable, "name = \"demo\"".into());
+    fn a_pinned_region_holds_its_text_as_one_entry_within_its_budget() {
+        let region = pinned_region("project", Volatility::Stable, 100, "name = \"demo\"".into());
         assert_eq!(region.name, "project");
         assert_eq!(region.volatility, Volatility::Stable);
         assert_eq!(region.kind, RegionKind::Pinned);
+        assert_eq!(region.max_tokens, 100);
         assert_eq!(region_text(&region), "name = \"demo\"");
         let mut two = region.clone();
         two.add_entry("more", 1).unwrap();
         assert_eq!(region_text(&two), "name = \"demo\"\n\nmore");
+    }
+
+    #[test]
+    fn text_over_a_pinned_regions_budget_keeps_its_start_marked() {
+        let text = "é".repeat(100);
+        let region = pinned_region("files", Volatility::Rewritten, 20, text.clone());
+        let kept = region_text(&region);
+        assert!(kept.ends_with(CUT_TO_FIT), "{kept}");
+        assert!(text.starts_with(kept.strip_suffix(CUT_TO_FIT).unwrap()));
+        assert!(region.current_tokens <= 20, "{}", region.current_tokens);
+    }
+
+    #[test]
+    fn a_keyed_region_replaces_by_key_and_evicts_the_least_recently_written() {
+        let mut region = keyed_region("reads", Volatility::Rewritten, 10, Some(2));
+        assert_eq!(
+            region.kind,
+            RegionKind::HashMap {
+                max_entries: Some(2)
+            }
+        );
+        assert_eq!(region.volatility, Volatility::Rewritten);
+        assert!(put(&mut region, "a", "aaaa".into()));
+        assert!(put(&mut region, "b", "bbbb".into()));
+        // Writing `a` again replaces it and makes it the newest...
+        assert!(put(&mut region, "a", "AAAA".into()));
+        assert_eq!(region.keys(), ["b", "a"]);
+        // ...so a third key evicts `b`, past two entries.
+        assert!(put(&mut region, "c", "cccc".into()));
+        assert_eq!(region.keys(), ["a", "c"]);
+        assert_eq!(region_text(&region), "AAAA\n\ncccc");
+        // Past the token budget, the oldest go until the new one fits.
+        assert!(put(&mut region, "d", "d".repeat(40).into()));
+        assert_eq!(region.keys(), ["d"]);
+    }
+
+    #[test]
+    fn an_entry_over_a_keyed_regions_budget_is_cut_or_left_out() {
+        let mut region = keyed_region("reads", Volatility::Rewritten, 10, None);
+        assert!(put(&mut region, "a", "aaaa".into()));
+        assert!(put(&mut region, "big", "x".repeat(100).into()));
+        assert_eq!(region.keys(), ["big"]);
+        assert!(region_text(&region).ends_with(CUT_TO_FIT));
+        // A picture's entry can't be cut: it is left out, and nothing goes.
+        let mut parts = vec![Part::text("x".repeat(100))];
+        parts.push(Part::stored(picture()));
+        assert!(!put(&mut region, "pic", EntryContent::from_parts(parts)));
+        assert_eq!(region.keys(), ["big"]);
     }
 
     #[test]

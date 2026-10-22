@@ -337,7 +337,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         last_item(fourth),
         TurnItem::user("How did it go?".to_string())
     );
-    assert_eq!(block(fourth, "decisions"), "- Which accent colour?: Blue");
+    assert_eq!(block(fourth, "decisions"), "Which accent colour?: Blue");
     // It landed in the project through the lander; git was never asked.
     assert!(h.rig.vcs.calls().is_empty());
     let landed = h.rig.lander.calls();
@@ -346,23 +346,33 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
 
     // What the first request carried.
     let first = &requests[0];
-    assert!(first.instructions.starts_with("You are the Project Agent."));
-    assert!(first.instructions.contains("- coder: does coder work\n"));
-    assert!(
-        first
-            .instructions
-            .contains("- investigator: does investigator work (read-only)\n")
-    );
-    assert!(first.instructions.contains("Autonomy: Balanced."));
+    assert_eq!(first.instructions, "You are the Project Agent.");
+    let specialists = block(first, "specialists");
+    assert!(specialists.contains("- coder: does coder work\n"));
+    assert!(specialists.contains("- investigator: does investigator work (read-only)\n"));
+    assert!(block(first, "preferences").contains("Autonomy: Balanced."));
     let labels: Vec<&str> = first.context.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
         labels,
-        ["project", "kinds", "files", "decisions", "tasks", "panels"]
+        [
+            "project",
+            "kinds",
+            "specialists",
+            "preferences",
+            "decisions",
+            "files",
+            "panels",
+            "tasks",
+            "file_reads",
+            "panel_reads",
+            "checks",
+        ]
     );
     assert_eq!(block(first, "files"), "src/\n  app.js\nindex.html");
-    assert_eq!(block(first, "tasks"), "No tasks yet.");
-    assert_eq!(block(first, "decisions"), "No decisions recorded yet.");
-    assert_eq!(block(first, "panels"), crate::context::NO_PANELS);
+    // Empty regions are left out of what is sent.
+    for empty in ["tasks", "decisions", "panels"] {
+        assert_eq!(block(first, empty), "", "{empty}");
+    }
     assert_eq!(
         first.history,
         vec![TurnItem::user("Make the accent nicer".to_string())]

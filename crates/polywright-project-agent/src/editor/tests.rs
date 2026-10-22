@@ -376,16 +376,18 @@ fn the_agent_reads_which_part_of_which_file_a_message_is_about() {
     let whole = FileContext::whole("README.md");
     assert_eq!(
         with_file("Summarize it", Some(&whole)),
-        "About `README.md` (open in the editor):\n\nSummarize it"
+        "About `README.md` (open in the editor; [file_refs] → ### [README.md]):\n\nSummarize it"
     );
     let one = FileContext::selected("src/a.rs", (4, 4), "let a = 1;\n");
     assert_eq!(
         with_file("Why?", Some(&one)),
-        "About `src/a.rs`, line 4 (selected in the editor):\n```\nlet a = 1;\n```\n\nWhy?"
+        "About `src/a.rs`, line 4 (selected in the editor; the selection is in [file_refs] → \
+         ### [src/a.rs:4-4]):\n\nWhy?"
     );
     let fenced = FileContext::selected("README.md", (2, 5), "```sh\nls\n```");
     assert_eq!(
         with_file("Fix it", Some(&fenced)),
-        "About `README.md`, lines 2-5 (selected in the editor):\n````\n```sh\nls\n```\n````\n\nFix it"
+        "About `README.md`, lines 2-5 (selected in the editor; the selection is in \
+         [file_refs] → ### [README.md:2-5]):\n\nFix it"
     );
 }

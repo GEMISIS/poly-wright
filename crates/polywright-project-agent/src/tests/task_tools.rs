@@ -118,13 +118,11 @@ fn task_status_reports_one_task_or_all_of_them() {
             false
         )
     );
+    // Every task is listed in the `tasks` region, which the result points at.
     assert_eq!(
         got[1],
         (
-            format!(
-                "- Make it blue [{}] (coder, queued; changes not landed): no files changed",
-                task.0
-            ),
+            "[The tasks are in your context under [tasks], as they are now.]".to_string(),
             false
         )
     );

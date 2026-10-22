@@ -301,7 +301,7 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
 
     let requests = h.requests(4);
     assert_eq!(
-        block(&requests[0], "panel"),
+        block(&requests[0], "origin"),
         format!(
             "The user is asking from the panel \"roadmap\".\nTitle: roadmap panel\nDescription: \
              About roadmap\nNodes: sources: items (state){}",
@@ -309,27 +309,24 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
         )
     );
     assert_eq!(
-        block(&requests[1], "panel"),
+        block(&requests[1], "origin"),
         "The user is asking from the panel \"ghost\", which is not in the workspace (it may \
          have been removed)."
     );
-    assert!(requests[2].context.iter().all(|r| r.name != "panel"));
+    assert!(requests[2].context.iter().all(|r| r.name != "origin"));
     // Every turn lists the panels, each with its version.
     let line = version_line_of(&panel("roadmap", json!({"items": ["ship v1"]})));
     let hash = line.split_whitespace().nth(1).unwrap();
     assert_eq!(
         block(&requests[2], "panels"),
-        format!(
-            "{}\n- roadmap · roadmap panel · {hash}",
-            crate::context::PANELS_HEAD
-        )
+        format!("roadmap panel · {hash}")
     );
     let none = ViewSpec {
         doc: json!({"pipeui": 1}),
         ..panel("roadmap", json!(null))
     };
     assert!(
-        block(&requests[3], "panel").ends_with(&format!("Nodes: none{}", version_line_of(&none)))
+        block(&requests[3], "origin").ends_with(&format!("Nodes: none{}", version_line_of(&none)))
     );
     // The model sees where each message was asked from, in its history.
     assert_eq!(

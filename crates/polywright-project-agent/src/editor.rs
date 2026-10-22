@@ -124,38 +124,28 @@ impl Editor {
 
 /// What the Project Agent reads for the user's `text`: the text alone, or,
 /// for a message about part of a file, which file and lines it is about
-/// and the text selected, then the text. The conversation shows the user's
-/// own words, with the file beside them.
+/// and where the selection is (the `file_refs` region), then the text. The
+/// conversation shows the user's own words, with the file beside them.
 pub(crate) fn with_file(text: &str, file: Option<&FileContext>) -> String {
     let Some(file) = file else {
         return text.to_owned();
     };
     let path = &file.path;
+    let key = crate::context_regions::file_ref_key(file);
+    let refs = crate::context_regions::FILE_REFS;
     match file.lines {
-        None => format!("About `{path}` (open in the editor):\n\n{text}"),
+        None => format!("About `{path}` (open in the editor; [{refs}] → ### [{key}]):\n\n{text}"),
         Some((first, last)) => {
             let lines = match first == last {
                 true => format!("line {first}"),
                 false => format!("lines {first}-{last}"),
             };
-            let fence = "`".repeat(longest_run(&file.selection, '`').max(2) + 1);
-            let selection = file.selection.trim_end_matches('\n');
             format!(
-                "About `{path}`, {lines} (selected in the editor):\n{fence}\n{selection}\n{fence}\n\n{text}"
+                "About `{path}`, {lines} (selected in the editor; the selection is in \
+                 [{refs}] → ### [{key}]):\n\n{text}"
             )
         }
     }
-}
-
-/// The longest run of `mark` in `text`.
-fn longest_run(text: &str, mark: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for char in text.chars() {
-        run = if char == mark { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 /// Why a file that isn't there doesn't open.

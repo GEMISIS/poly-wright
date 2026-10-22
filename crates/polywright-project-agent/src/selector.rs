@@ -5,26 +5,30 @@
 //!
 //! - mentions it as `@kind/id`, such as `@shot/opening` ([`mentions`]);
 //! - has it attached, such as a picture dropped into the composer;
+//! - was saved by the agent since, with save_item or keep_attachment
+//!   ([`crate::routing`]);
 //! - was written from a panel that shows it: the kinds the panel `edits`,
 //!   the items its `items` sources read, and the items whose files its
 //!   `file` sources and sinks are bound to;
 //! - names its kind, such as "the shots" for a project kind `shot`.
 //!
-//! Items those first three reach through a ref, one hop out, are in focus
+//! Items those first four reach through a ref, one hop out, are in focus
 //! too, since they are what keeps the work consistent: the character a shot
 //! shows. Each item is one entry of the region, keyed by `kind/id`, with
 //! its fields and links as text and its files as stored parts, which go to
 //! the model as pictures or clips when it takes them and as their stand-in
-//! text when it does not. The region has budgets of items, of text and of
-//! files, and says what it left out when it is full.
+//! text when it does not. The region keeps to its budgets of items and of
+//! tokens by Leviath's eviction, and to a budget of files; what it left
+//! out is said in the `origin` region.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use leviath_core::mime::{Part, sha256_hex};
-use leviath_core::region::{EntryContent, Region, RegionKind, Volatility};
+use leviath_core::region::Volatility::Rewritten;
+use leviath_core::region::{EntryContent, Region};
 use pipeui_core::path::ProjectPath;
-use polywright_backend::BlobSource;
+use polywright_backend::{BlobSource, keyed_region, put};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -40,8 +44,9 @@ use crate::service::Service;
 pub(crate) const FOCUS: &str = "focus";
 /// The most items in focus.
 pub(crate) const MAX_ITEMS: usize = 12;
-/// The most bytes of text the items in focus carry together.
-pub(crate) const MAX_BYTES: usize = 8 * 1024;
+/// The most tokens the items in focus take together, their files counted
+/// by their stand-ins.
+pub(crate) const FOCUS_TOKENS: usize = 3_000;
 /// The most bytes of text one item in focus carries.
 pub(crate) const ITEM_BYTES: usize = 1024;
 /// The most files the items in focus carry together, so one turn can't
@@ -50,8 +55,8 @@ pub(crate) const MAX_FILES: usize = 8;
 /// The most items one panel or one named kind brings into focus before
 /// the budget is even reached.
 pub(crate) const PER_SOURCE: usize = 24;
-/// What marks the end of the `focus` region when it left items out.
-pub(crate) const LEFT_OUT: &str = "Left out to keep the context small";
+/// What starts the `origin` region's line naming the items focus left out.
+pub(crate) const LEFT_OUT: &str = "Left out of focus to keep the context small";
 
 /// Why an item is in focus, the strongest reason first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,6 +65,8 @@ pub(crate) enum Why {
     Mentioned,
     /// The user attached it.
     Attached,
+    /// The agent saved it since the user last wrote.
+    Saved,
     /// The panel the user asked from shows it.
     Panel,
     /// An item in focus for one of the reasons above links to it.
@@ -74,6 +81,7 @@ impl Why {
         match self {
             Self::Mentioned => "the user mentioned it",
             Self::Attached => "the user attached it",
+            Self::Saved => "you saved it",
             Self::Panel => "the panel the user asked from shows it",
             Self::Linked => "an item in focus links to it",
             Self::KindNamed => "the user named its kind",
@@ -91,6 +99,8 @@ pub(crate) struct Asked {
     pub(crate) attached: Vec<ItemKey>,
     /// The panel's id.
     pub(crate) panel: Option<String>,
+    /// The items the agent saved since the message, as keys.
+    pub(crate) saved: Vec<ItemKey>,
 }
 
 impl Asked {
@@ -117,6 +127,7 @@ impl Asked {
             text: text_of(&message).unwrap_or_default(),
             attached,
             panel: message.panel,
+            saved: Vec::new(),
         }
     }
 }
@@ -212,67 +223,75 @@ pub(crate) struct Focus {
     pub(crate) region: Option<Region>,
     /// Each file in it, by SHA-256: where it is in the project.
     pub(crate) paths: BTreeMap<String, ProjectPath>,
+    /// What it left out to stay within its budget, as a line for the
+    /// `origin` region; `None` when it left nothing out.
+    pub(crate) left_out: Option<String>,
 }
 
+/// One item's entry in focus: its key, what it holds, and its files, by
+/// SHA-256 with where each is.
+type FocusEntry = (String, EntryContent, Vec<(String, ProjectPath)>);
+
 impl Service {
-    /// The items in focus for `asked`, as the `focus` region. Files whose
-    /// bytes `sent` already carries (what the user attached, which goes
-    /// with their message) go as text only, so no picture is sent twice.
+    /// The items in focus for `asked`, as the `focus` region, strongest
+    /// first. The region keeps to [`MAX_ITEMS`] and [`FOCUS_TOKENS`] by
+    /// Leviath's eviction: written weakest first, the weakest are the least
+    /// recently written and go first. Files whose bytes `sent` already
+    /// carries (what the user attached, which goes with their message) go
+    /// as text only, so no picture is sent twice.
     pub(crate) fn focus(&self, asked: &Asked, sent: &BTreeSet<String>) -> Focus {
         let chosen = self.focus_items(asked);
         if chosen.is_empty() {
             return Focus::default();
         }
-        let mut region = Region::new(
-            FOCUS.to_string(),
-            RegionKind::HashMap { max_entries: None },
-            usize::MAX,
-        );
-        region.volatility = Volatility::Rewritten;
-        let mut paths = BTreeMap::new();
-        let mut bytes = 0;
         let mut files = 0;
-        let mut left: Vec<String> = Vec::new();
-        for (index, (item, why)) in chosen.iter().enumerate() {
-            let key = item.key().to_string();
-            let mut text = String::new();
-            describe(&mut text, item, "");
-            let text = clipped(
-                &format!("{} ({})", text.trim_end(), why.words()),
-                ITEM_BYTES,
-            );
-            if index >= MAX_ITEMS || bytes + text.len() > MAX_BYTES {
-                left.push(key);
-                continue;
-            }
-            bytes += text.len();
-            let mut parts = vec![Part::text(text)];
-            for part in &item.parts {
-                let sha = &part.blob.sha256;
-                if files >= MAX_FILES || sent.contains(sha) || part.is_orphaned(&self.project.root)
-                {
-                    continue;
+        let entries: Vec<FocusEntry> = chosen
+            .iter()
+            .map(|(item, why)| {
+                let mut text = String::new();
+                describe(&mut text, item, "");
+                let text = clipped(
+                    &format!("{} ({})", text.trim_end(), why.words()),
+                    ITEM_BYTES,
+                );
+                let mut parts = vec![Part::text(text)];
+                let mut shown = Vec::new();
+                for part in &item.parts {
+                    let sha = &part.blob.sha256;
+                    if files >= MAX_FILES
+                        || sent.contains(sha)
+                        || part.is_orphaned(&self.project.root)
+                    {
+                        continue;
+                    }
+                    files += 1;
+                    shown.push((sha.clone(), part.path.clone()));
+                    parts.push(Part::stored(part.blob.clone()).named(part.path.as_str()));
                 }
-                files += 1;
-                paths.insert(sha.clone(), part.path.clone());
-                parts.push(Part::stored(part.blob.clone()).named(part.path.as_str()));
-            }
-            let content = EntryContent::from_parts(parts);
-            let tokens = content.tokens(None);
-            region
-                .add_keyed_entry(&key, content, tokens)
-                .expect("a region with no budget or accepts list takes any entry");
+                (
+                    item.key().to_string(),
+                    EntryContent::from_parts(parts),
+                    shown,
+                )
+            })
+            .collect();
+        let mut region = keyed_region(FOCUS, Rewritten, FOCUS_TOKENS, Some(MAX_ITEMS));
+        for (key, content, _) in entries.iter().rev() {
+            put(&mut region, key, content.clone());
         }
-        if !left.is_empty() {
-            let note = format!("{LEFT_OUT}: {}.", left.join(", "));
-            let tokens = leviath_core::estimate_tokens(&note);
-            region
-                .add_entry(note, tokens)
-                .expect("a region with no budget or accepts list takes any entry");
-        }
+        region.content.reverse();
+        let (kept, left): (Vec<&FocusEntry>, Vec<&FocusEntry>) = entries
+            .iter()
+            .partition(|(key, _, _)| region.get_by_key(key).is_some());
+        let paths = kept
+            .into_iter()
+            .flat_map(|(_, _, shown)| shown.iter().cloned())
+            .collect();
+        let left: Vec<&str> = left.iter().map(|(key, _, _)| key.as_str()).collect();
         Focus {
             region: Some(region),
             paths,
+            left_out: (!left.is_empty()).then(|| format!("{LEFT_OUT}: {}.", left.join(", "))),
         }
     }
 
@@ -294,6 +313,11 @@ impl Service {
             self.load(key)
                 .into_iter()
                 .for_each(|item| add(item, Why::Attached, &mut chosen));
+        }
+        for key in &asked.saved {
+            self.load(key)
+                .into_iter()
+                .for_each(|item| add(item, Why::Saved, &mut chosen));
         }
         for item in self.panel_items(asked.panel.as_deref()) {
             add(item, Why::Panel, &mut chosen);

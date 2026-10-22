@@ -1,25 +1,24 @@
-//! What the Project Agent sees on each turn: its instructions, its context
-//! as Leviath regions (`project`, `kinds`, `files`, `decisions`, `tasks`,
-//! `panels`, then the ones that follow the user's latest message: `panel`,
-//! `attachments` and `focus`, from [`crate::selector`]), stable ones first so
-//! providers can cache the prefix, and the conversation's history, rebuilt
-//! verbatim from the transcript, with older tool results trimmed in the
-//! request only. Pictures and files travel by reference; the reasoner reads
-//! their bytes right before it sends.
+//! What a conversational agent sees on each turn: its instructions, alone;
+//! its context, as the named Leviath regions [`crate::context_regions`] lays out,
+//! stable ones first so providers can cache the prefix; and the
+//! conversation's history, rebuilt verbatim from the transcript with each
+//! tool result routed into a region ([`crate::routing`]) left as a pointer,
+//! and older tool results trimmed: the conversation is the one part that
+//! compacts, in the request only. Pictures and files travel by reference;
+//! the reasoner reads their bytes right before it sends.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use leviath_core::mime::{BlobRef, Part};
+use leviath_core::region::Region;
 use leviath_core::region::Volatility::{Rewritten, Stable};
 use polywright_backend::tools::{DISPATCH_SPECIALIST, FOLLOW_UP_TASK};
 use polywright_backend::{
-    AgentDefinition, CancelToken, SpecialistDefinition, ToolSpec, TurnItem, TurnRequest,
-    text_region,
+    AgentDefinition, CancelToken, ToolSpec, TurnItem, TurnRequest, pinned_region,
 };
-use polywright_core::conversation::{Message, MessageContent, Role};
-use polywright_core::decision::{DecisionRecord, DecisionStatus};
-use polywright_core::kind::{self, KindRef};
+use polywright_core::conversation::{FileContext, Message, MessageContent, Role};
+use polywright_core::kind::KindRef;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel;
 use polywright_core::specialist::ProjectSpecialist;
@@ -28,21 +27,22 @@ use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
 use serde_json::Value;
 
-use crate::policy::{self, EffectivePreferences};
+use crate::context_regions::{
+    self as regions, FILE_REFS, FILES, FILES_TOKENS, KINDS, KINDS_TOKENS, MEDIA_TOKENS, PROJECT,
+    PROJECT_TOKENS, RECENT_TASKS,
+};
+use crate::policy;
+use crate::routing::Routed;
 use crate::selector::Asked;
 use crate::service::Service;
-use crate::specialists::describe_needs;
+use crate::task_tools::ALL_TASKS;
 use crate::tools::{self, LIMITS};
 
 /// The cap on each reply's length.
 pub(crate) const MAX_OUTPUT_TOKENS: u32 = 8192;
-/// How many recent tasks the `tasks` block lists, besides any still going.
-pub(crate) const RECENT_TASKS: usize = 10;
-/// The most bytes of a finished task's summary its line in the `tasks`
-/// block carries.
+/// The most bytes of a finished task's summary its entry in the `tasks`
+/// region carries.
 pub(crate) const TASK_SUMMARY_BYTES: usize = 600;
-/// How many accepted decisions the `decisions` block lists.
-pub(crate) const RECENT_DECISIONS: usize = 30;
 /// How many of the user's latest messages a specialist is given.
 pub(crate) const REQUEST_MESSAGES: usize = 3;
 /// How many of the latest tool rounds a request carries in full.
@@ -51,11 +51,12 @@ pub(crate) const FULL_ROUNDS: usize = 6;
 pub(crate) const OLD_RESULT_BYTES: usize = 4 * 1024;
 /// What marks a tool result cut short in a request.
 pub(crate) const TRIMMED: &str = "(trimmed)";
-/// The most bytes of a panel's node summary the `panel` block carries.
+/// The most bytes of a panel's node summary the `origin` region carries.
 pub(crate) const PANEL_NODES_BYTES: usize = 2 * 1024;
-/// The most bytes of a panel's description the `panel` block carries.
+/// The most bytes of a panel's description the `origin` region carries.
 pub(crate) const PANEL_DESCRIPTION_BYTES: usize = 400;
-/// What marks a panel's data or description cut short in the `panel` block.
+/// What marks a panel's data or description cut short in the `origin`
+/// region.
 pub(crate) const CUT: &str = "...(cut)";
 
 /// The request for one model call of `agent`, over a conversation's records.
@@ -71,58 +72,74 @@ pub(crate) fn request(
         manifest.as_ref().map(|manifest| &manifest.preferences),
         &settings,
     );
-    let ledger = service.ledger();
     let mine = service.project_specialists();
+    let history = history(records);
+    let routed = Routed::of(&history);
     // Most stable first, in the order they are sent: the provider caches
     // the prefix that stays the same from one turn to the next.
     let mut context = vec![
-        text_region(
-            "project",
+        pinned_region(
+            PROJECT,
             Stable,
+            PROJECT_TOKENS,
             project_block(manifest.as_ref(), &service.project.name),
         ),
-        text_region("kinds", Stable, kinds_block(&service.kinds_text(), &mine)),
+        pinned_region(
+            KINDS,
+            Stable,
+            KINDS_TOKENS,
+            kinds_block(&service.kinds_text(), &mine),
+        ),
     ];
     // Which model makes and reads each of the kinds' media, and which agent.
     context.extend(
         service
             .media_text()
-            .map(|text| text_region(crate::media::MEDIA, Stable, text)),
+            .map(|text| pinned_region(crate::media::MEDIA, Stable, MEDIA_TOKENS, text)),
     );
-    context.extend([
-        text_region("files", Stable, tools::tree(&service.project.root, &LIMITS)),
-        text_region("decisions", Stable, decisions_block(&ledger)),
-        text_region(
-            "tasks",
-            Rewritten,
-            tasks_block(&service.store.load_tasks().unwrap_or_default()),
-        ),
-    ]);
+    // Only an agent that dispatches is told whom it can dispatch.
+    if agent
+        .tools
+        .iter()
+        .any(|tool| tool.name == DISPATCH_SPECIALIST)
+    {
+        context.push(regions::specialists_region(
+            &service.catalog.specialists,
+            &mine,
+        ));
+    }
+    context.push(regions::preferences_region(&preferences));
+    // These grow as the conversation goes on, then the ones that are
+    // rewritten: the project's state, what the user's latest message is
+    // about, and what the agent read for it.
+    context.push(regions::decisions_region(&service.ledger()));
+    context.extend(regions::attachments_region(records));
+    context.extend(regions::file_refs_region(records));
+    context.push(pinned_region(
+        FILES,
+        Rewritten,
+        FILES_TOKENS,
+        tools::tree(&service.project.root, &LIMITS),
+    ));
     // Its panels, which it reads through its panel tools, never in
     // `.polywright/`.
     if service.store.exists() {
         let workspace = service.store.load_workspace().unwrap_or_default();
-        let text = panels_block(&workspace, |id| service.panel_hash(id));
-        context.push(text_region("panels", Rewritten, text));
+        context.push(regions::panels_region(&workspace, |id| {
+            service.panel_hash(id)
+        }));
     }
-    // Last, because these change with the user's latest message and the
-    // regions before them stay the same for the provider's cache.
-    let asked = Asked::latest(records);
-    if let Some(panel) = &asked.panel {
-        let workspace = service.store.load_workspace().unwrap_or_default();
-        let mut text = panel_block(panel, &workspace);
-        text.push_str(&shown_files(panel, &workspace));
-        text.push_str(&version_line(service.panel_hash(panel)));
-        context.push(text_region("panel", Rewritten, text));
-    }
-    if let Some(text) = attachments_block(records) {
-        context.push(text_region(ATTACHMENTS, Rewritten, text));
-    }
-    let history = trimmed(history(records));
+    context.push(service.tasks_region(&routed));
+    let mut asked = Asked::latest(records);
+    asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
     let focus = service.focus(&asked, &sent);
     let media = !focus.paths.is_empty() || !sent.is_empty();
     context.extend(focus.region);
+    context.extend(routed.regions());
+    let origin = service.origin(&asked, latest_file(records), focus.left_out);
+    context.extend(regions::origin_region(origin));
+    let history = trimmed(routed.pointed(history, &context));
     // Asked only when there is something besides text to send.
     let input_types = match media {
         true => service.model_inputs(&settings.model),
@@ -133,7 +150,7 @@ pub(crate) fn request(
         .map(|specialist| specialist.id.clone())
         .collect();
     TurnRequest {
-        instructions: instructions(agent, &service.catalog.specialists, &mine, &preferences),
+        instructions: agent.instructions.clone(),
         context,
         history,
         tools: dispatchable(&agent.tools, &ids),
@@ -146,6 +163,53 @@ pub(crate) fn request(
     }
 }
 
+impl Service {
+    /// The `tasks` region: the latest tasks, or more of them when the agent
+    /// asked about every task since the user last wrote, and the report
+    /// task_status gave of each task it asked about since then.
+    fn tasks_region(&self, routed: &Routed) -> Region {
+        let tasks = self.store.load_tasks().unwrap_or_default();
+        let recent = match routed.all_tasks {
+            true => ALL_TASKS,
+            false => RECENT_TASKS,
+        };
+        regions::tasks_region(&tasks, recent, &routed.tasks)
+    }
+
+    /// The `origin` region's entries: the panel the user's latest message
+    /// was written from (its title, description, nodes, the project files
+    /// it shows, and its version), the file it is about, and what focus
+    /// left out.
+    fn origin(
+        &self,
+        asked: &Asked,
+        file: Option<FileContext>,
+        left_out: Option<String>,
+    ) -> Vec<String> {
+        let mut entries = Vec::new();
+        if let Some(panel) = &asked.panel {
+            let workspace = self.store.load_workspace().unwrap_or_default();
+            let mut text = panel_block(panel, &workspace);
+            text.push_str(&shown_files(panel, &workspace));
+            text.push_str(&version_line(self.panel_hash(panel)));
+            entries.push(text);
+        }
+        entries.extend(file.map(|file| file_line(&file)));
+        entries.extend(left_out);
+        entries
+    }
+}
+
+/// The `origin` region's line for a message asked from the editor about
+/// `file`.
+pub(crate) fn file_line(file: &FileContext) -> String {
+    let key = regions::file_ref_key(file);
+    format!(
+        "The user is asking from the editor, about `{}`: it is in [{FILE_REFS}] → ### [{key}].",
+        file.path
+    )
+}
+
 /// The references of everything attached to the user's messages in
 /// `history`.
 fn attached(history: &[TurnItem]) -> impl Iterator<Item = &BlobRef> {
@@ -156,39 +220,6 @@ fn attached(history: &[TurnItem]) -> impl Iterator<Item = &BlobRef> {
             _ => &[],
         })
         .filter_map(Part::blob)
-}
-
-/// The region that lists what the user attached in this conversation.
-pub(crate) const ATTACHMENTS: &str = "attachments";
-
-/// How many of the latest attachments the `attachments` region lists.
-pub(crate) const RECENT_ATTACHMENTS: usize = 20;
-
-/// The `attachments` region: what the user attached in this conversation,
-/// the latest [`RECENT_ATTACHMENTS`] of it, oldest first, each as its item
-/// and its stand-in; `None` when nothing was.
-pub(crate) fn attachments_block(records: &[TranscriptRecord]) -> Option<String> {
-    let all: Vec<String> = messages(records)
-        .iter()
-        .flat_map(|message| &message.attachments)
-        .map(|attachment| {
-            format!(
-                "- {}/{}: {}",
-                kind::ATTACHMENT,
-                attachment.item.0,
-                attachment.blob.stand_in
-            )
-        })
-        .collect();
-    if all.is_empty() {
-        return None;
-    }
-    let skip = all.len().saturating_sub(RECENT_ATTACHMENTS);
-    Some(format!(
-        "What the user attached in this conversation, by item, oldest first; a picture \
-         or clip is sent with the message it came with.\n{}",
-        all[skip..].join("\n")
-    ))
 }
 
 /// The `kinds` region: the project's kinds (`kinds`, from
@@ -225,49 +256,6 @@ pub(crate) fn kinds_block(kinds: &str, agents: &[ProjectSpecialist]) -> String {
     }
 }
 
-/// The agent's instructions, then the specialists it can dispatch (the
-/// built-in ones, then the project's own with their content needs), then the
-/// user's preferences in words.
-pub(crate) fn instructions(
-    agent: &AgentDefinition,
-    specialists: &[SpecialistDefinition],
-    mine: &[ProjectSpecialist],
-    preferences: &EffectivePreferences,
-) -> String {
-    let mut text = agent.instructions.clone();
-    text.push_str("\n\n# Specialists you can dispatch\n");
-    for specialist in specialists {
-        let line = specialist_line(
-            &specialist.id,
-            &specialist.description,
-            specialist.read_only,
-        );
-        text.push_str(&format!("{line}\n"));
-    }
-    for specialist in mine {
-        let line = specialist_line(
-            &specialist.id,
-            &specialist.description,
-            specialist.read_only,
-        );
-        let needs = if specialist.needs.is_empty() {
-            String::new()
-        } else {
-            format!("; its model must {}", describe_needs(&specialist.needs))
-        };
-        text.push_str(&format!("{line} (designed for this project{needs})\n"));
-    }
-    text.push_str("\n# The user's decision preferences\n");
-    text.push_str(&policy::describe(preferences));
-    text
-}
-
-/// One specialist in the list, such as "- investigator: ... (read-only)".
-fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
-    let read_only = if read_only { " (read-only)" } else { "" };
-    format!("- {id}: {description}{read_only}")
-}
-
 /// The agent's `tools`, with `ids` (the project's own specialists) added to
 /// what dispatch_specialist and follow_up_task may name.
 pub(crate) fn dispatchable(tools: &[ToolSpec], ids: &[String]) -> Vec<ToolSpec> {
@@ -294,12 +282,6 @@ pub(crate) fn project_block(manifest: Option<&ProjectManifest>, folder: &str) ->
     }
 }
 
-/// The `tasks` block: the latest tasks and every one still going, oldest
-/// first.
-pub(crate) fn tasks_block(tasks: &[TaskRecord]) -> String {
-    tasks_list(tasks, RECENT_TASKS)
-}
-
 /// `tasks` in a line each, oldest first: the latest `recent` of them, and
 /// every one still going however old. A finished task's line ends with its
 /// result, in the specialist's words.
@@ -319,7 +301,7 @@ pub(crate) fn tasks_list(tasks: &[TaskRecord], recent: usize) -> String {
 
 /// One task: its title and id, specialist, status (with its stage), what
 /// became of its changes, the files it changed, and then its result.
-fn task_line(task: &TaskRecord) -> String {
+pub(crate) fn task_line(task: &TaskRecord) -> String {
     let line = changes_line(task);
     let summary = task
         .result
@@ -389,35 +371,24 @@ fn disposition_label(disposition: TaskDisposition) -> &'static str {
     }
 }
 
-/// The `decisions` block: the latest accepted decisions, oldest first.
-pub(crate) fn decisions_block(ledger: &[DecisionRecord]) -> String {
-    let accepted: Vec<&DecisionRecord> = ledger
-        .iter()
-        .filter(|record| record.status == DecisionStatus::Accepted)
-        .collect();
-    if accepted.is_empty() {
-        return "No decisions recorded yet.".to_string();
-    }
-    let skip = accepted.len().saturating_sub(RECENT_DECISIONS);
-    let lines: Vec<String> = accepted
-        .iter()
-        .skip(skip)
-        .map(|record| format!("- {}: {}", record.summary, record.choice))
-        .collect();
-    lines.join("\n")
-}
-
 /// The panel the user's latest message was written from, if it was written
 /// from one. Answers to questions are not messages the user wrote from a panel,
 /// so they are passed over.
 pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
-    messages(records)
-        .into_iter()
-        .rev()
-        .find(|message| {
-            message.role == Role::User && matches!(message.content, MessageContent::Text { .. })
-        })
-        .and_then(|message| message.panel)
+    latest_asked(records).and_then(|message| message.panel)
+}
+
+/// The part of a file the user's latest message is about, if it was asked
+/// from the editor.
+pub(crate) fn latest_file(records: &[TranscriptRecord]) -> Option<FileContext> {
+    latest_asked(records).and_then(|message| message.file.map(|file| *file))
+}
+
+/// The latest message the user wrote, passing over answers to questions.
+fn latest_asked(records: &[TranscriptRecord]) -> Option<Message> {
+    messages(records).into_iter().rev().find(|message| {
+        message.role == Role::User && matches!(message.content, MessageContent::Text { .. })
+    })
 }
 
 /// `text` as the model sees it: marked `[from panel <id>]` when the user
@@ -440,45 +411,7 @@ pub(crate) fn panel_marker(text: &str) -> Option<&str> {
 /// What [`from_panel`]'s marker starts with.
 const PANEL_MARKER: &str = "[from panel ";
 
-/// What the `panels` block starts with.
-pub(crate) const PANELS_HEAD: &str = "The workspace's panels, by id · title · version. read_panel \
-    shows one whole (its file and assets); to change it, dispatch the \
-    `panel_designer` and name its id; panel_versions lists the versions kept.";
-
-/// What the `panels` block says when there are none.
-pub(crate) const NO_PANELS: &str = "The workspace has no panels yet.";
-
-/// The `panels` block: every panel in `workspace`, by id, with its title,
-/// the version `version` gives it, where it is kept when that is this
-/// machine only, and whether it is only proposed or its file is broken.
-pub(crate) fn panels_block(
-    workspace: &WorkspaceManifest,
-    version: impl Fn(&str) -> Option<String>,
-) -> String {
-    if workspace.views.is_empty() {
-        return NO_PANELS.to_string();
-    }
-    let lines: Vec<String> = workspace
-        .views
-        .iter()
-        .map(|view| {
-            let mut line = format!("- {} · {}", view.id, view.title);
-            let notes = [
-                version(&view.id).map(|hash| format!(" · {hash}")),
-                (view.storage == panel::PanelStorage::Local).then(|| " · local".to_string()),
-                (!view.accepted).then(|| " · proposed".to_string()),
-                view.error
-                    .as_ref()
-                    .map(|_| " · its file is broken".to_string()),
-            ];
-            line.extend(notes.into_iter().flatten());
-            line
-        })
-        .collect();
-    format!("{PANELS_HEAD}\n{}", lines.join("\n"))
-}
-
-/// The `panel` block: which panel the user is asking from, with its title,
+/// The `origin` region's panel entry: which panel the user is asking from, with its title,
 /// description and the nodes of its pipeline, each cut to a small size. A
 /// panel that is no longer in the workspace is named by its id alone.
 pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
@@ -531,7 +464,7 @@ pub(crate) fn nodes(document: &Value) -> String {
     }
 }
 
-/// The line the `panel` block ends with when the panel `id` shows project
+/// The line the `origin` region's panel entry ends with when the panel `id` shows project
 /// files: which ones, so a change to what the panel shows goes to them.
 pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
     let files: Vec<String> = workspace
@@ -546,7 +479,7 @@ pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
     }
 }
 
-/// The line the `panel` block ends with when the panel is at `version`.
+/// The line the `origin` region's panel entry ends with when the panel is at `version`.
 pub(crate) fn version_line(version: Option<String>) -> String {
     version.map_or(String::new(), |version| {
         format!("\nVersion: {version} (read_panel shows it whole; base a change on it)")
