@@ -219,7 +219,8 @@ pub(crate) fn refusal(report: &Report) -> String {
     format!(
         "it doesn't work when used: PolyWright's smoke test clicked its buttons, picked its \
          first row and submitted its forms, with the project's items and with none, and \
-         found:\n{report}"
+         found:\n{}",
+        report.grouped()
     )
 }
 

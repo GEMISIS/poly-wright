@@ -454,8 +454,10 @@ hide = ["guide"]
 output = { format = "json", instructions = "One JSON object: panels (each planned panel, in the order it should appear, as id, title, brief, facts and recipe) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Hand back the panels in `plan`, for PolyWright, which gives each brief to
-one builder. A builder sees only its own brief, its facts and its recipe's
-guide, never this run, so each brief must stand alone:
+one builder. A builder sees only its own brief, its facts, the project's
+kinds and agents, and its recipes, whole (PolyWright adds them), never this
+run, and it has no turns to spare exploring the project: each brief must
+stand alone, naming every file, kind and agent its panel touches:
 - id and title, as planned;
 - brief: the panel's purpose; its user flow (primary job; empty state and
   its first action; main loop of select, edit, save and generate; the
@@ -476,7 +478,9 @@ guide, never this run, so each brief must stand alone:
   each kind it edits or reads exactly as `kinds` gives it (fields, parts
   with their types, refs) and the id of each agent it dispatches, with
   what that agent consumes and produces;
-- recipe: the id of the recipe it starts from, or "" when none fits.
+- recipe: the id of the recipe it starts from, or a few ids separated by
+  commas (at most 3) when it combines them, such as a log beside a
+  checklist; "" when none fits.
 notes: a sentence or two the user should know, such as a panel you left out
 and why, or a live view whose app still needs its client; empty when there
 is nothing. If `error_report` says a stage

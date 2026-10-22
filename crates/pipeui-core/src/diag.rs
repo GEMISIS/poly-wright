@@ -9,10 +9,17 @@
 //! ```text
 //! error[unknown-kind] /ui/children/2/kind: there is no element "buton". hint: did you mean "button"?
 //! ```
+//!
+//! [`Report::grouped`] displays it with each root cause once, for an agent
+//! fixing many places that one mistake broke.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+mod grouped;
+
+pub use grouped::{Grouped, MAX_POINTERS, valid_id};
 
 /// The most errors a report keeps; later ones are counted, not kept.
 pub const MAX_ERRORS: usize = 40;

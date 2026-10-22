@@ -55,40 +55,65 @@ fn pointed_brief(work: &Path, item: &Value) -> String {
 #[test]
 fn each_brief_is_written_whole_and_its_item_points_at_it() {
     let work = tempfile::tempdir().unwrap();
+    let kinds = "- chapter (Chapter): story text; files go in story/{id}-{slot}.{ext}";
     let input = briefs_input(
         work.path(),
-        &[brief("architecture", "check-runner"), brief("odd", "")],
+        &[
+            brief("architecture", "check-runner, checklist check-runner"),
+            brief("odd", ""),
+        ],
         &BTreeMap::new(),
+        kinds,
     );
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
     let whole = pointed_brief(work.path(), &items[0]);
     assert!(
-        whole.starts_with(
+        whole.starts_with(&format!(
             "# Your brief\n\nThe architecture (architecture)\n\nShow the architecture.\n\n\
-             # The project\n\nA todo app.\n\n# Where to start\n\n\
-             Your panel starts from the recipe `check-runner`"
-        ),
+             # The project\n\nA todo app.\n\n# The project's kinds and agents\n\n{kinds}\n\n\
+             # The recipe check-runner\n\nA starting point, not a template"
+        )),
         "{whole}"
     );
-    assert!(whole.contains(&recipe_pointer("check-runner")), "{whole}");
-    assert!(
-        !whole.contains("\"pipeui\""),
-        "no recipe is copied in whole"
-    );
+    // Its recipes are in it whole, each once, so it reads nothing more.
+    for recipe in ["check-runner", "checklist"] {
+        assert!(whole.contains(&recipe_guide(recipe)), "{recipe}: {whole}");
+        let heading = format!("# The recipe {recipe}\n");
+        assert_eq!(whole.matches(&heading).count(), 1, "{recipe}: {whole}");
+    }
+    assert!(whole.ends_with(&format!("\n{ALL_HERE}\n")), "{whole}");
     assert!(recipe_guide("check-runner").starts_with("check-runner: "));
-    // A panel with no recipe, and no facts, has neither section.
+    // A panel with no recipe, facts or kinds has none of their sections.
     let bare = PanelBrief {
         facts: " ".to_string(),
         ..brief("odd", "")
     };
-    let input = briefs_input(work.path(), &[bare], &BTreeMap::new());
+    let input = briefs_input(work.path(), &[bare], &BTreeMap::new(), " ");
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(
         pointed_brief(work.path(), &items[0]),
-        "# Your brief\n\nThe odd (odd)\n\nShow the odd.\n"
+        format!("# Your brief\n\nThe odd (odd)\n\nShow the odd.\n\n{ALL_HERE}\n")
     );
     assert_eq!(recipe_guide("no-such-recipe"), "");
+}
+
+#[test]
+fn a_brief_names_a_few_recipes_it_combines_and_no_more() {
+    assert_eq!(
+        recipe_ids("checklist, check-runner checklist,no-such-recipe  log-tail item-board"),
+        vec!["checklist", "check-runner", "log-tail"]
+    );
+    assert_eq!(MAX_RECIPES, 3);
+    assert!(recipe_ids("").is_empty());
+    assert_eq!(recipe_pointer("no-such-recipe"), "");
+    assert_eq!(
+        recipe_pointer("checklist, log-tail"),
+        "Your panel starts from `checklist` and `log-tail`: read each whole with \
+         polywright__read_recipe {\"id\": \"checklist\"}, then polywright__read_recipe \
+         {\"id\": \"log-tail\"}, then adapt it to your brief. A recipe is a starting point, \
+         not a template: change, drop and add what your brief needs."
+    );
 }
 
 #[test]
@@ -101,7 +126,7 @@ fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
         ..brief("bad", "")
     };
     let elsewhere = tempfile::tempdir().unwrap();
-    let named = briefs_input(elsewhere.path(), &[bad], &BTreeMap::new());
+    let named = briefs_input(elsewhere.path(), &[bad], &BTreeMap::new(), "");
     let named: Value = serde_json::from_str(&named).unwrap();
     assert_eq!(
         named[0]["inputs"]["task"],
@@ -112,6 +137,7 @@ fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
         work.path(),
         &[brief("architecture", "check-runner"), brief("odd", "")],
         &BTreeMap::new(),
+        "",
     );
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
@@ -120,8 +146,10 @@ fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
         "The architecture (architecture)\n\nShow the architecture."
     );
     assert_eq!(items[0]["inputs"]["project"], "A todo app.");
+    // Its recipes are named to read, never copied into the item.
     let guide = items[0]["inputs"]["recipes"].as_str().unwrap();
     assert_eq!(guide, recipe_pointer("check-runner"));
+    assert!(!guide.contains("\"pipeui\""), "{guide}");
     // A panel with no recipe has no guide.
     assert_eq!(items[1]["inputs"]["recipes"], "");
 }
@@ -186,11 +214,11 @@ fn news_adds_up() {
 
 // ── On the service ───────────────────────────────────────────────────────────
 
-fn task() -> TaskId {
+pub(crate) fn task() -> TaskId {
     TaskId("task_p".to_string())
 }
 
-fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
+pub(crate) fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
     TaskRecord {
         id: task(),
         conversation: None,
@@ -214,7 +242,7 @@ fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
 }
 
 /// Make `record`'s task live in `unit`'s service, as activity 7.
-fn live(unit: &Unit, record: TaskRecord) {
+pub(crate) fn live(unit: &Unit, record: TaskRecord) {
     unit.service.state().tasks.insert(
         record.id.clone(),
         LiveTask {
@@ -232,7 +260,7 @@ fn live(unit: &Unit, record: TaskRecord) {
 }
 
 /// Track the task in `phase`.
-fn track(unit: &Unit, phase: Phase, hold: bool) {
+pub(crate) fn track(unit: &Unit, phase: Phase, hold: bool) {
     unit.service.state().panel_tasks.insert(
         task(),
         PanelTask {
@@ -259,7 +287,7 @@ fn building(planned: usize) -> Phase {
 }
 
 /// What the task's builder has built so far.
-fn known(unit: &Unit) -> Building {
+pub(crate) fn known(unit: &Unit) -> Building {
     match &unit.service.state().panel_tasks[&task()].phase {
         Phase::Building(building) => (**building).clone(),
         other => panic!("{other:?}"),
@@ -1084,6 +1112,7 @@ fn a_builder_rebuilding_a_panel_is_given_it_as_it_is_now() {
         work.path(),
         &[brief("roadmap", ""), brief("fresh", "")],
         &current,
+        "",
     );
     let items: Value = serde_json::from_str(&input).unwrap();
     let task = pointed_brief(work.path(), &items[0]);

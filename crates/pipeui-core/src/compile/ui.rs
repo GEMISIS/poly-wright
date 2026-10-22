@@ -168,13 +168,11 @@ fn prop_value(
             Some(text) if walk.schemas.contains(text) => None,
             Some(text) => {
                 let names: Vec<&str> = walk.schemas.iter().map(String::as_str).collect();
-                let hint = did_you_mean(text, &names)
-                    .or_else(|| Some("add it to the panel's \"schemas\"".to_owned()));
                 walk.error_hint(
                     Code::UnknownSchema,
                     at,
                     format!("there is no schema {text:?} in schemas"),
-                    hint,
+                    Some(super::types::schema_hint(text, &names)),
                 );
                 None
             }

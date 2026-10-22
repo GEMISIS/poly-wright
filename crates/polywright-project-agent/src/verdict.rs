@@ -17,8 +17,11 @@
 //! workspace, since a run's inputs are set when it starts:
 //! [`CHECK_DIR`]`/`[`REFUSED_FILE`] lists each refused panel and why, and
 //! `<id>.json` beside it holds what its builder submitted, for the repair
-//! round to start from. Landing never copies `.polywright/local/` (but its
-//! panels), so none of it reaches the project.
+//! round to start from. It lists too each planned panel no builder
+//! finished ([`crate::recover`]), with what the check last said of the file
+//! its builder left, for the repair round to finish. Landing never copies
+//! `.polywright/local/` (but its panels), so none of it reaches the
+//! project.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -52,6 +55,13 @@ pub(crate) const NO_REASON: &str = "the builder's check found it wrong";
 /// What [`REFUSED_FILE`] starts with.
 const REFUSED_HEAD: &str = "# Panels PolyWright refused\n\nEach was submitted, but doesn't check, \
     so it was not added. What its builder submitted is in `<id>.json` beside this file.\n";
+
+/// What [`REFUSED_FILE`] says before the panels no builder finished.
+pub(crate) const UNFINISHED_HEAD: &str = "# Panels not finished\n\nNo submission of these was \
+    accepted: each one's builder ended (out of turns, or failed) before its panel checked clean. \
+    Its panel file is in the workspace as its builder left it, and below is what the check last \
+    said of it (also in last/<id>.md beside this file). Send each to `repairs`, as \"unfinished:\" \
+    and its first error, to be finished from its file, never started over.\n";
 
 /// The panels among `built` (id and title) that the verifier's `failed`
 /// region names, or its `repairs` region names and no later builder
@@ -126,27 +136,43 @@ pub(crate) fn designed_failed(result: Option<&TaskResult>) -> String {
 }
 
 /// Tell the check stage, in the workspace at `workdir`, what PolyWright
-/// refused: `refused`, each panel's id, why and what its builder submitted.
-/// With nothing refused, the list goes.
+/// refused: `refused`, each panel's id, why and what its builder submitted;
+/// and the panels no builder finished, `unfinished`, each one's id and what
+/// the check last said of it. With neither, the list goes; a list as it
+/// was is left alone.
 pub(crate) fn write_refusals(
     workdir: &Path,
     refused: &[(String, String, String)],
+    unfinished: &[(String, String)],
 ) -> io::Result<()> {
     let dir = workdir.join(CHECK_DIR);
     let list = dir.join(REFUSED_FILE);
-    if refused.is_empty() {
+    if refused.is_empty() && unfinished.is_empty() {
         return match std::fs::remove_file(&list) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         };
     }
     std::fs::create_dir_all(&dir)?;
-    let mut text = REFUSED_HEAD.to_string();
+    let mut text = String::new();
+    if !refused.is_empty() {
+        text.push_str(REFUSED_HEAD);
+    }
     for (id, why, content) in refused {
         text.push_str(&format!("\n## {id}\n\n{why}\n"));
         if valid_panel_id(id) {
             std::fs::write(dir.join(format!("{id}.json")), content)?;
         }
+    }
+    if !unfinished.is_empty() {
+        text.push_str(&format!("\n{UNFINISHED_HEAD}"));
+    }
+    for (id, said) in unfinished {
+        text.push_str(&format!("\n## {id} (unfinished)\n\n{}\n", said.trim()));
+    }
+    let text = text.trim_start().to_string();
+    if std::fs::read_to_string(&list).is_ok_and(|was| was == text) {
+        return Ok(());
     }
     std::fs::write(list, text)
 }
@@ -155,7 +181,8 @@ impl Service {
     /// Tell `record`'s check stage what `building` refused so far.
     pub(crate) fn tell_check(&self, record: &TaskRecord, building: &Building) {
         let refused = building.refusals();
-        if let Err(error) = write_refusals(&record.workdir, &refused) {
+        let unfinished = building.unfinished_in(&record.workdir);
+        if let Err(error) = write_refusals(&record.workdir, &refused, &unfinished) {
             tracing::warn!(%error, "the panel builder's check could not be told what was refused");
         }
     }

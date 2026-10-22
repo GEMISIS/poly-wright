@@ -371,8 +371,17 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
             .ends_with(&crate::builder_briefs::brief_pointer(&path))
     );
     let whole = std::fs::read_to_string(workspace.dir.join(&path)).unwrap();
+    // Its recipe is in it whole, and so are the project's kinds.
     assert!(
-        whole.contains("# Where to start\n\nYour panel starts from the recipe `roadmap`"),
+        whole.contains(&format!(
+            "# The recipe roadmap\n\nA starting point, not a template: change, drop and add \
+             what your brief needs.\n\n{}",
+            crate::builder_briefs::recipe_guide("roadmap")
+        )),
+        "{whole}"
+    );
+    assert!(
+        whole.contains("# The project's kinds and agents\n"),
         "{whole}"
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));

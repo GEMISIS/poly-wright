@@ -138,6 +138,15 @@ pub(crate) struct Building {
     /// The looks its checks asked for that are answered or being
     /// answered, each as its panel's id and file hash.
     pub(crate) looking: BTreeSet<String>,
+    /// The planned panels, as their id and title; none known after a
+    /// restart from a plan that kept no briefs.
+    pub(crate) briefs: Vec<(String, String)>,
+    /// The panels PolyWright finished from what their builder left when it
+    /// ended without an accepted submission ([`crate::recover`]).
+    pub(crate) recovered: BTreeSet<String>,
+    /// The planned panels no builder finished, nor PolyWright from what
+    /// they left, each with why.
+    pub(crate) unfinished: Vec<(String, String)>,
 }
 
 /// What came of one worker's answer.
@@ -182,7 +191,19 @@ impl Building {
             repaired: BTreeSet::new(),
             bases: BTreeMap::new(),
             looking: BTreeSet::new(),
+            briefs: Vec::new(),
+            recovered: BTreeSet::new(),
+            unfinished: Vec::new(),
         }
+    }
+
+    /// This builder, building the panels `briefs`.
+    pub(crate) fn planning(mut self, briefs: &[PanelBrief]) -> Self {
+        self.briefs = briefs
+            .iter()
+            .map(|brief| (brief.id.clone(), brief.title.clone()))
+            .collect();
+        self
     }
 
     /// The panels refused so far and not built since, inside the run's
@@ -237,6 +258,8 @@ impl Building {
             added: self.built,
             landed: self.landed,
             repaired: self.repaired,
+            recovered: self.recovered,
+            unfinished: self.unfinished,
             bases: self.bases,
             storage: self.storage,
             owned: self.owned,
@@ -438,7 +461,7 @@ impl Service {
             ("scope".to_string(), scope.words()),
             (
                 "briefs".to_string(),
-                briefs_input(&record.workdir, &briefs, &current),
+                briefs_input(&record.workdir, &briefs, &current, &self.kinds_input()),
             ),
         ];
         // How much the user wants to be consulted, and the recipes that suit
@@ -481,7 +504,7 @@ impl Service {
             attachments: Vec::new(),
         };
         record.status = TaskStatus::Starting;
-        let mut building = Building::new(briefs.len(), storage, scope);
+        let mut building = Building::new(briefs.len(), storage, scope).planning(&briefs);
         building.bases = current
             .iter()
             .map(|(id, state)| (id.clone(), state.hash()))
@@ -580,6 +603,7 @@ impl Service {
         });
         if *status != TaskStatus::Cancelled {
             self.pop_in(task);
+            self.recover(task);
         }
     }
 
@@ -615,6 +639,15 @@ impl Service {
                 building.unread = Some(error.to_string());
             }
         }
+        // What is left unfinished changes as builders check, with no news.
+        self.tell_check(&record, &building);
+        self.keep_building(&builder, &building, news);
+    }
+
+    /// Keep `building`, what `builder`'s task has built, and tell what
+    /// `news` changed.
+    pub(crate) fn keep_building(&self, builder: &Builder, building: &Building, news: News) {
+        let task = &builder.task;
         {
             let mut state = self.state();
             let known = state.panel_tasks.get_mut(task).into_iter();
@@ -624,14 +657,17 @@ impl Service {
             self.load_workspace();
         }
         if news.changed {
-            self.plan_built(task, &building, builder.starting);
-            self.told(&builder, &building);
+            self.plan_built(task, building, builder.starting);
+            self.told(builder, building);
         }
     }
 
     /// The builder of `task` while it builds: its run, its record, who it
     /// tells, and what it has built so far.
-    fn builder_of(&self, task: &TaskId) -> Option<(String, TaskRecord, Builder, Building)> {
+    pub(crate) fn builder_of(
+        &self,
+        task: &TaskId,
+    ) -> Option<(String, TaskRecord, Builder, Building)> {
         let state = self.state();
         let known = state.panel_tasks.get(task);
         let building = known.and_then(|known| match &known.phase {
@@ -670,7 +706,7 @@ impl Service {
     /// panel there, and land it through `workspace` when there is one. A
     /// worker still going [`Building::grace`] after its panel was accepted
     /// is stopped.
-    fn bring_in(
+    pub(crate) fn bring_in(
         &self,
         building: &mut Building,
         record: &TaskRecord,
@@ -982,16 +1018,16 @@ pub(crate) struct Builder {
 
 /// What one answer changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct News {
+pub(crate) struct News {
     /// Whether the panels' count changed.
-    changed: bool,
+    pub(crate) changed: bool,
     /// Whether a panel landed in the project.
-    landed: bool,
+    pub(crate) landed: bool,
 }
 
 impl News {
     /// Add `other`'s news.
-    fn join(&mut self, other: News) {
+    pub(crate) fn join(&mut self, other: News) {
         self.changed |= other.changed;
         self.landed |= other.landed;
     }
@@ -1142,4 +1178,4 @@ pub(crate) fn panel_file(storage: PanelStorage, id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

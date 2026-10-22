@@ -70,6 +70,14 @@ pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel desi
 /// What the summary says about panels that could not be added.
 pub(crate) const FIX_THEM: &str = "Not added (ask the panel designer again for each):";
 
+/// What the summary says before the panels PolyWright finished from what
+/// their builder left.
+pub(crate) const RECOVERED: &str = "Finished from what their builder left when it ran out of \
+    turns:";
+
+/// What the summary says of a panel no builder finished.
+pub(crate) const UNFINISHED: &str = "not finished";
+
 /// What a designer task's builders came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Gathered {
@@ -81,6 +89,12 @@ pub(crate) struct Gathered {
     pub(crate) landed: Vec<(String, String)>,
     /// The panels a later builder built again, in the repair round.
     pub(crate) repaired: BTreeSet<String>,
+    /// The panels PolyWright finished from what their builder left when it
+    /// ended without an accepted submission ([`crate::recover`]).
+    pub(crate) recovered: BTreeSet<String>,
+    /// The planned panels no builder finished, nor PolyWright from what
+    /// they left, each with why.
+    pub(crate) unfinished: Vec<(String, String)>,
     /// The version each existing panel it rebuilt was at when it started.
     pub(crate) bases: std::collections::BTreeMap<String, String>,
     /// Where the run's panels are kept.
@@ -132,7 +146,15 @@ impl Service {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),
         };
-        let mut rejected = self.verdict(record, &gathered.added, &gathered.repaired, result);
+        // A recovered panel was finished after the check stage judged it
+        // unfinished: what it said of it no longer holds.
+        let judged: Vec<(String, String)> = gathered
+            .added
+            .iter()
+            .filter(|(id, _)| !gathered.recovered.contains(id))
+            .cloned()
+            .collect();
+        let mut rejected = self.verdict(record, &judged, &gathered.repaired, result);
         rejected.extend(self.moved_on(&gathered, &rejected));
         gathered.reject(rejected);
         let landed: Vec<String> = gathered
@@ -260,7 +282,10 @@ pub(crate) fn checked_with_report<R: AssetReader>(
     let document = panel_document(document, &built.id, &built.title, &built.description);
     let (document, report) = validated(validate, document, &assets(&built.id));
     if !report.is_ok() {
-        return Err((built.id, format!("its panel doesn't check:\n{report}")));
+        return Err((
+            built.id,
+            format!("its panel doesn't check:\n{}", report.grouped()),
+        ));
     }
     let panel = PanelFile {
         id: built.id,
@@ -431,7 +456,10 @@ impl Service {
         self.check_kinds(&panel.doc, &mut report);
         match report.is_ok() {
             true => Ok(panel),
-            false => Err((panel.id, format!("its panel doesn't check:\n{report}"))),
+            false => Err((
+                panel.id,
+                format!("its panel doesn't check:\n{}", report.grouped()),
+            )),
         }
     }
 }
@@ -518,6 +546,15 @@ impl Gathered {
             [] => "No panels were added.".to_string(),
             titles => format!("Added {}.", join(titles)),
         });
+        let recovered: Vec<&str> = self
+            .added
+            .iter()
+            .filter(|(id, _)| self.recovered.contains(id))
+            .map(|(_, title)| title.as_str())
+            .collect();
+        if !recovered.is_empty() {
+            parts.push(format!("{RECOVERED} {}.", join(&recovered)));
+        }
         let mut missing: Vec<String> = self
             .refused
             .iter()
@@ -531,11 +568,17 @@ impl Gathered {
                     false => format!("- {id}: {REJECTED}: {why}"),
                 }),
         );
+        missing.extend(
+            self.unfinished
+                .iter()
+                .map(|(id, why)| format!("- {id}: {UNFINISHED}: {why}")),
+        );
         // Each panel is said once: what PolyWright found comes first.
         let said: BTreeSet<&str> = self
             .refused
             .iter()
             .chain(&self.rejected)
+            .chain(&self.unfinished)
             .map(|(id, _)| id.as_str())
             .collect();
         // What PolyWright accepted wins over what the designer says: a

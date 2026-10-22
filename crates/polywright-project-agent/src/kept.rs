@@ -153,7 +153,7 @@ impl Service {
             (PlanPhase::Planning, _) => Phase::Planning,
             (PlanPhase::Building, Some(run)) => {
                 record.run_id = Some(run.clone());
-                Phase::Building(Box::new(self.rebuilt(&record, &plan, briefs.len())))
+                Phase::Building(Box::new(self.rebuilt(&record, &plan, &briefs)))
             }
             // A builder that never got a run starts again from the plan.
             (PlanPhase::Planned | PlanPhase::Building, _) => {
@@ -206,9 +206,11 @@ impl Service {
         }
     }
 
-    /// The builder of `record` as `plan` left it, with `planned` panels.
-    fn rebuilt(&self, record: &TaskRecord, plan: &PanelPlan, planned: usize) -> Building {
-        let mut building = Building::new(planned, self.panel_storage(), self.scope_of(record));
+    /// The builder of `record` as `plan` left it, building `briefs`.
+    fn rebuilt(&self, record: &TaskRecord, plan: &PanelPlan, briefs: &[PanelBrief]) -> Building {
+        let storage = self.panel_storage();
+        let building = Building::new(briefs.len(), storage, self.scope_of(record));
+        let mut building = building.planning(briefs);
         for panel in &plan.built {
             let named = (panel.id.clone(), panel.title.clone());
             building.owned.insert(panel.id.clone());
