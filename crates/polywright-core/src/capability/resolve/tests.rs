@@ -57,6 +57,7 @@ fn provider(id: &str, auth: ProviderAuth, configured: bool) -> ProviderInfo {
 
 fn need(stage: &str, reads: &[&str], writes: &[&str], tools: bool) -> StageNeed {
     StageNeed {
+        purpose: None,
         stage: stage.to_string(),
         reads: reads.iter().map(|s| s.to_string()).collect(),
         writes: writes.iter().map(|s| s.to_string()).collect(),
@@ -567,11 +568,13 @@ fn a_need_lists_its_content_reads_first() {
         film.content(),
         vec![
             ContentNeed {
+                purpose: None,
                 mime: "image/*".to_string(),
                 direction: Direction::Read,
                 why: "its film stage reads it".to_string(),
             },
             ContentNeed {
+                purpose: None,
                 mime: "video/*".to_string(),
                 direction: Direction::Write,
                 why: "its film stage makes it".to_string(),

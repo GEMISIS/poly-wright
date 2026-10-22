@@ -55,6 +55,7 @@ fn a_stage_waits_for_a_provider_or_for_anything_at_all() {
 fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
     let snapshot = snapshot();
     let render = StageNeed {
+        purpose: None,
         stage: "render".to_string(),
         reads: vec!["image/*".to_string()],
         writes: vec!["image/*".to_string()],

@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 use leviath_core::mime::MimeRegistry;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
 use polywright_core::capability::routing::{self, RuleSource};
-use polywright_core::capability::{ContentNeed, Direction, guide, overlaps};
+use polywright_core::capability::{ConnectHow, ContentNeed, Direction, guide, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
 
@@ -60,6 +60,9 @@ pub(crate) struct MediaUse {
     pub(crate) makers: Vec<String>,
     /// The project's agents that work from it.
     pub(crate) users: Vec<String>,
+    /// What it is for, when a slot or its kind's words say (`music`): the
+    /// model that makes it must be made for that.
+    pub(crate) purpose: Option<String>,
 }
 
 /// Every media type `kinds` keep, with the agents in `agents` that make and
@@ -73,7 +76,13 @@ pub(crate) fn media_uses(
     for kind in kinds.kinds() {
         for slot in &kind.parts {
             for mime in slot.accepts.iter().filter(|mime| is_media(mime, registry)) {
-                let at = match uses.iter().position(|known| known.mime == *mime) {
+                let words = format!("{} {} {}", kind.name, kind.description, slot.description);
+                let purpose = slot
+                    .purpose
+                    .clone()
+                    .or_else(|| purposes::infer(mime, &words));
+                let same = |known: &MediaUse| known.mime == *mime && known.purpose == purpose;
+                let at = match uses.iter().position(same) {
                     Some(at) => at,
                     None => {
                         uses.push(MediaUse {
@@ -81,6 +90,7 @@ pub(crate) fn media_uses(
                             slots: Vec::new(),
                             makers: Vec::new(),
                             users: Vec::new(),
+                            purpose: purpose.clone(),
                         });
                         uses.len() - 1
                     }
@@ -122,10 +132,19 @@ fn pick_words(pick: &StagePick) -> String {
     match pick {
         StagePick::Model { route, .. } => format!("on {name} ({}, set up)", route.provider),
         StagePick::Connect { offer } => {
-            let key = guide(&offer.provider.id)
-                .map(|guide| format!(", key from {}", guide.key_url))
-                .unwrap_or_default();
-            format!("on {name} once {} is connected{key}", offer.provider.name)
+            let key = match &offer.how {
+                ConnectHow::ApiKey {
+                    get_key_url: Some(url),
+                    ..
+                } => format!(", key from {url}"),
+                _ => guide(&offer.provider.id)
+                    .map(|guide| format!(", key from {}", guide.key_url))
+                    .unwrap_or_default(),
+            };
+            match name.is_empty() {
+                true => format!("once {} is connected{key}", offer.provider.name),
+                false => format!("on {name} once {} is connected{key}", offer.provider.name),
+            }
         }
         StagePick::Offload { .. } | StagePick::Unknown { .. } => "with nothing Leviath offers \
             yet; the provider scout can find or write a provider for one"
@@ -151,6 +170,10 @@ pub(crate) fn section(
     );
     for one in uses {
         let need = |direction: Direction| StageNeed {
+            purpose: one
+                .purpose
+                .clone()
+                .filter(|_| direction == Direction::Write),
             stage: one.mime.clone(),
             reads: match direction {
                 Direction::Read => vec![one.mime.clone()],
@@ -168,9 +191,14 @@ pub(crate) fn section(
             StagePick::Model { .. } => format!("PolyWright reads it {}", pick_words(&read.pick)),
             _ => "PolyWright can't read it itself; an agent does".to_string(),
         };
+        let for_what = one
+            .purpose
+            .as_ref()
+            .map(|purpose| format!(", for {purpose}"))
+            .unwrap_or_default();
         let _ = write!(
             text,
-            "- {} ({}): agents make it {}; {reader}.",
+            "- {} ({}{for_what}): agents make it {}; {reader}.",
             one.mime,
             one.slots.join(", "),
             pick_words(&made.pick),

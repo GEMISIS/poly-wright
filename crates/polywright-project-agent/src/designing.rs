@@ -255,9 +255,18 @@ impl Service {
             drawing: regions::drawing(&produces, &kinds),
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
+        repair::media_stages(&mut graph, &registry);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
-        let needs = repair::stage_needs_with(&graph, &registry, &declared);
+        let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
+        let mut known = declared.clone();
+        known.extend(repair::slot_purposes(&produces, &kinds, &registry));
+        let hints = repair::purpose_hints(
+            (&draft.name, &draft.description),
+            (&produces, &consumes),
+            &kinds,
+        );
+        repair::assign_purposes(&mut needs, &known, &hints);
         let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         // A stage that only handles text runs on Muse Spark, named bare (no
         // provider known, so none pinned), even when the catalog lists none:
@@ -374,7 +383,8 @@ impl Service {
             &kinds,
             &registry,
         );
-        let needs = repair::stage_needs_with(&definition.graph, &registry, &specialist.needs);
+        repair::media_stages(&mut definition.graph, &registry);
+        let needs = repair::stage_needs_for(specialist, &definition.graph, &kinds, &registry);
         let named = stage_models(&definition.graph);
         let media: Vec<StageNeed> = needs.into_iter().filter(|need| !need.text_only()).collect();
         if media.is_empty() {
@@ -413,7 +423,7 @@ impl Service {
 }
 
 /// Where a stage on `pick` stands when it has no model to run on yet.
-fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
+pub(crate) fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
     match pick {
         StagePick::Model { .. } => None,
         StagePick::Connect { offer } => Some(CapabilityStatus::NeedsProvider {

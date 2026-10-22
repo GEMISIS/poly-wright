@@ -16,6 +16,7 @@ fn rule(
     source: RuleSource,
 ) -> RouteRule {
     RouteRule {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         scope,
@@ -64,6 +65,7 @@ fn families_group_content_by_its_kind() {
 #[test]
 fn rows_hold_each_rule_once_in_order() {
     let project = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "video/*",
@@ -82,6 +84,7 @@ fn rows_hold_each_rule_once_in_order() {
         ],
     };
     let user = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "Video/*",
@@ -233,6 +236,7 @@ fn words_for_rows() {
 #[test]
 fn clearing_falls_back_by_precedence() {
     let project = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![rule(
             "video/*",
             Direction::Write,
@@ -242,6 +246,7 @@ fn clearing_falls_back_by_precedence() {
         )],
     };
     let user = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![rule(
             "video/*",
             Direction::Write,
@@ -278,6 +283,7 @@ fn agents_use_the_rules_that_govern_their_needs() {
         built_in: false,
         read_only: false,
         needs: vec![ContentNeed {
+            purpose: None,
             mime: mime.to_string(),
             direction,
             why: String::new(),

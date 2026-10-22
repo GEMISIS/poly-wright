@@ -316,7 +316,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
         CREATE_SPECIALIST,
         json!({
             "purpose": "Check the game's meshes for holes and flipped normals",
-            "needs": [{"mime": "model/obj", "direction": "read", "why": "it reads the meshes"}],
+            "needs": [{"mime": "model/obj", "direction": "read", "why": "it reads the meshes", "purpose": "scan"}],
             "read_only": true,
             "consumes": [{"kind": "level", "slot": "content"}],
             "produces": [{"kind": "report"}]
@@ -325,7 +325,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
     holds::<CheckCapabilityArgs>(
         &tools,
         CHECK_CAPABILITY,
-        json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws sprites"}]}),
+        json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws sprites", "purpose": "sprite"}]}),
     );
     holds::<KeepAttachmentArgs>(
         &tools,
@@ -617,7 +617,7 @@ fn proposed_agent() -> Value {
 
 /// check_capability's arguments.
 fn capability_args() -> Value {
-    json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws"}]})
+    json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws", "purpose": "sprite"}]})
 }
 
 /// [`holds`] for `schema`, an item schema nested in a tool's.
@@ -1987,7 +1987,7 @@ fn terminal(graph: &Value) -> &Value {
 
 #[test]
 fn the_answers_schemas_match_their_types() {
-    let need = json!({"mime": "model/obj", "direction": "read", "why": "it reads the meshes"});
+    let need = json!({"mime": "model/obj", "direction": "read", "why": "it reads the meshes", "purpose": "scan"});
     holds::<ContentNeed>(
         &output_spec("need", tools::content_need()),
         "need",

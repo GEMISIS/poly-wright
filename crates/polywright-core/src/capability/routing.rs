@@ -14,16 +14,29 @@
 //! 3. the project's automatic rule, kept while it still routes;
 //! 4. a fresh choice ([`super::resolve::resolve`]), which is then recorded.
 //!
+//! A rule made for a purpose (`music`) governs only needs with that purpose,
+//! so a speech rule and a music rule for `audio/*` live side by side. A rule
+//! the user writes names no purpose and governs every need of its type. A
+//! kept automatic choice is checked again each time ([`resolve_routed`]): it
+//! is replaced when its model is known not to serve the need's purpose, or
+//! is unverified while a verified model is set up. A model a run showed
+//! cannot do a purpose is recorded in [`MediaRouting::unfit`] and is no
+//! longer chosen for it.
+//!
 //! A rule for PolyWright's own work ([`Scope::InApp`]) names only Meta's
 //! Muse models ([`validate`]).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::purposes::{self, Fitness};
 use super::resolve::{
     Catalog, META, Scope, StageNeed, StagePick, bare_id, is_muse, kept_reason, reason_in, resolve,
 };
-use super::{Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches};
+use super::{
+    ContentNeed, Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches,
+    suits_all,
+};
 
 /// Who wrote a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -66,6 +79,23 @@ pub struct RouteRule {
     pub reason: String,
     /// When it was chosen.
     pub decided_at: DateTime<Utc>,
+    /// What the media is for, when the rule was made for one purpose
+    /// (`music`); `None` governs every need of its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+}
+
+/// A model a run showed cannot do a purpose, though its types fit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UnfitModel {
+    /// The model id, as the provider names it.
+    pub model: String,
+    /// The purpose it failed.
+    pub purpose: String,
+    /// What the provider said, in a sentence.
+    pub reason: String,
+    /// When it was marked.
+    pub decided_at: DateTime<Utc>,
 }
 
 impl RouteRule {
@@ -76,9 +106,24 @@ impl RouteRule {
             && self.scope == scope
     }
 
-    /// Whether it governs a need for `mime`: its pattern covers it.
-    fn governs(&self, mime: &str, direction: Direction, scope: Scope) -> bool {
-        self.direction == direction && self.scope == scope && matches(&self.mime, mime)
+    /// Whether it is the rule for the same content, direction, use and
+    /// purpose as `other`.
+    fn same_slot(&self, other: &RouteRule) -> bool {
+        self.is_for(&other.mime, other.direction, other.scope) && self.purpose == other.purpose
+    }
+
+    /// Whether it governs a need for `mime`: its pattern covers it, and it
+    /// names no purpose or the need's.
+    fn governs(
+        &self,
+        mime: &str,
+        (direction, scope): (Direction, Scope),
+        purpose: Option<&str>,
+    ) -> bool {
+        self.direction == direction
+            && self.scope == scope
+            && matches(&self.mime, mime)
+            && (self.purpose.is_none() || self.purpose.as_deref() == purpose)
     }
 }
 
@@ -88,12 +133,39 @@ pub struct MediaRouting {
     /// Its rules, at most one per content type, direction and use.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<RouteRule>,
+    /// Models a run showed cannot do a purpose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfit: Vec<UnfitModel>,
 }
 
 impl MediaRouting {
-    /// Whether it has no rules.
+    /// Whether it has no rules and no unfit models.
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.rules.is_empty() && self.unfit.is_empty()
+    }
+
+    /// Record that `model` cannot do `purpose`, and why. Whether that was
+    /// news: the model was not marked for it already.
+    pub fn mark_unfit(&mut self, model: &str, purpose: &str, reason: &str) -> bool {
+        let purpose = purposes::normalize(purpose);
+        if self.is_unfit(model, &purpose) {
+            return false;
+        }
+        self.unfit.push(UnfitModel {
+            model: bare(model),
+            purpose,
+            reason: reason.to_string(),
+            decided_at: Utc::now(),
+        });
+        true
+    }
+
+    /// Whether `model` was marked as unable to do `purpose`.
+    pub fn is_unfit(&self, model: &str, purpose: &str) -> bool {
+        let (model, purpose) = (bare(model), purposes::normalize(purpose));
+        self.unfit
+            .iter()
+            .any(|mark| mark.model == model && mark.purpose == purpose)
     }
 
     /// The rule for `mime`, `direction` and `scope`, exactly.
@@ -106,18 +178,14 @@ impl MediaRouting {
     /// Put `rule` in, in place of the one for the same content, direction
     /// and use.
     pub fn set(&mut self, rule: RouteRule) {
-        match self
-            .rules
-            .iter_mut()
-            .find(|known| known.is_for(&rule.mime, rule.direction, rule.scope))
-        {
+        match self.rules.iter_mut().find(|known| known.same_slot(&rule)) {
             Some(known) => *known = rule,
             None => self.rules.push(rule),
         }
     }
 
-    /// Take out the rule for `mime`, `direction` and `scope`; whether there
-    /// was one.
+    /// Take out the rules for `mime`, `direction` and `scope`, whatever their
+    /// purpose; whether there was one.
     pub fn clear(&mut self, mime: &str, direction: Direction, scope: Scope) -> bool {
         let before = self.rules.len();
         self.rules
@@ -127,10 +195,32 @@ impl MediaRouting {
 
     /// Record an automatic choice: never over a user's rule, and only when
     /// it changes something. Whether it did.
+    ///
+    /// A rule made for a purpose also takes out an automatic one for the
+    /// same content that names no purpose and whose first model is known not
+    /// to serve it: the stale choice it replaces.
     pub fn record(&mut self, rule: RouteRule) -> bool {
-        match self.find(&rule.mime, rule.direction, rule.scope) {
-            Some(known) if known.source == RuleSource::User => false,
-            Some(known) if known.models == rule.models => false,
+        let stale = |known: &RouteRule| {
+            let unfit = |purpose: &String| {
+                known.models.first().is_some_and(|model| {
+                    purposes::fitness(model, purpose) == Fitness::Unfit
+                        || self.is_unfit(model, purpose)
+                })
+            };
+            known.source == RuleSource::Auto
+                && known.purpose.is_none()
+                && known.is_for(&rule.mime, rule.direction, rule.scope)
+                && rule.purpose.as_ref().is_some_and(unfit)
+        };
+        let before = self.rules.len();
+        let dropped: Vec<bool> = self.rules.iter().map(stale).collect();
+        let mut flags = dropped.iter();
+        self.rules
+            .retain(|_| !flags.next().copied().unwrap_or(false));
+        let removed = self.rules.len() != before;
+        match self.rules.iter().find(|known| known.same_slot(&rule)) {
+            Some(known) if known.source == RuleSource::User => removed,
+            Some(known) if known.models == rule.models => removed,
             _ => {
                 self.set(rule);
                 true
@@ -142,13 +232,15 @@ impl MediaRouting {
     fn governing(
         &self,
         mime: &str,
-        direction: Direction,
-        scope: Scope,
+        (direction, scope): (Direction, Scope),
+        purpose: Option<&str>,
         source: RuleSource,
     ) -> Option<&RouteRule> {
-        self.rules
-            .iter()
-            .find(|rule| rule.source == source && rule.governs(mime, direction, scope))
+        self.rules.iter().find(|rule| {
+            rule.source == source
+                && rule.governs(mime, (direction, scope), purpose)
+                && (source == RuleSource::User || rule.purpose.as_deref() == purpose)
+        })
     }
 }
 
@@ -208,9 +300,12 @@ pub fn effective(project: &MediaRouting, user: &MediaRouting) -> Vec<EffectiveRu
     let mut out: Vec<EffectiveRule> = Vec::new();
     for (table, source, level) in ranked {
         for rule in table.rules.iter().filter(|rule| rule.source == source) {
-            let taken = out
-                .iter()
-                .any(|known| known.rule.is_for(&rule.mime, rule.direction, rule.scope));
+            let taken = out.iter().any(|known| {
+                known.rule.same_slot(rule)
+                    || (known.rule.source == RuleSource::User
+                        && known.rule.purpose.is_none()
+                        && known.rule.is_for(&rule.mime, rule.direction, rule.scope))
+            });
             if !taken {
                 out.push(EffectiveRule {
                     rule: rule.clone(),
@@ -258,6 +353,7 @@ pub fn resolve_routed(
     scope: Scope,
     (project, user): (&MediaRouting, &MediaRouting),
 ) -> Routed {
+    let purpose = need.purpose.as_deref();
     let Some((mime, direction)) = governing(need) else {
         let pick = resolve(need, catalog, scope);
         let reason = reason_in(need, &pick, catalog);
@@ -273,7 +369,7 @@ pub fn resolve_routed(
         (user, RuleSource::User, RoutingLevel::User),
     ];
     for (table, source, level) in chosen {
-        let rule = table.governing(&mime, direction, scope, source);
+        let rule = table.governing(&mime, (direction, scope), purpose, source);
         if let Some(pick) = rule.and_then(|rule| by_rule(rule, catalog)) {
             return Routed {
                 pick,
@@ -286,7 +382,23 @@ pub fn resolve_routed(
     // A choice made before is kept while it still routes and fits. Its
     // recorded reason was written for the stage it was first made for, so
     // the reason is said again for this one.
-    let sticky = project.governing(&mime, direction, scope, RuleSource::Auto);
+    // A model a run showed cannot do the purpose is no longer a choice.
+    let kept: Vec<ModelInfo> = catalog
+        .models
+        .iter()
+        .filter(|model| {
+            !purpose.is_some_and(|purpose| {
+                project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)
+            })
+        })
+        .cloned()
+        .collect();
+    let catalog = &Catalog {
+        models: &kept,
+        providers: catalog.providers,
+        order: catalog.order,
+    };
+    let sticky = project.governing(&mime, (direction, scope), purpose, RuleSource::Auto);
     if let Some(pick) = sticky.and_then(|rule| still_fits(rule, need, catalog)) {
         return Routed {
             reason: kept_reason(need, &pick, catalog),
@@ -307,6 +419,7 @@ pub fn resolve_routed(
             source: RuleSource::Auto,
             reason: reason.clone(),
             decided_at: Utc::now(),
+            purpose: need.purpose.as_deref().map(purposes::normalize),
         });
     Routed {
         pick,
@@ -350,6 +463,11 @@ fn by_rule(rule: &RouteRule, catalog: &Catalog<'_>) -> Option<StagePick> {
     })
 }
 
+/// A model id without a gateway's `vendor/` prefix.
+fn bare(model: &str) -> String {
+    bare_id(model).to_string()
+}
+
 /// The models of `catalog` that `name` names: `provider/model` exactly, or
 /// a bare id on any provider, the user's order first.
 fn named<'a>(name: &str, catalog: &Catalog<'a>) -> Vec<&'a ModelInfo> {
@@ -380,6 +498,18 @@ fn still_fits(rule: &RouteRule, need: &StageNeed, catalog: &Catalog<'_>) -> Opti
     let model = named(name, catalog)
         .into_iter()
         .find(|model| model.configured && handles(model, &content))?;
+    // A model nothing is known to make the purpose is kept only while no
+    // model made for it is set up.
+    if need.purpose.is_some() && suits_all(model, &content) != Fitness::Verified {
+        let better = catalog.models.iter().any(|known| {
+            known.configured
+                && handles(known, &content)
+                && suits_all(known, &content) == Fitness::Verified
+        });
+        if better {
+            return None;
+        }
+    }
     // A choice that left Meta's own API for a gateway is made again once
     // Meta is set up and serves the model.
     let meta_serves = catalog.models.iter().any(|known| {
@@ -407,10 +537,11 @@ pub fn candidates(
     scope: Scope,
     catalog: &Catalog<'_>,
 ) -> Vec<ModelInfo> {
-    let need = super::ContentNeed {
+    let need = ContentNeed {
         mime: mime.to_string(),
         direction,
         why: String::new(),
+        purpose: None,
     };
     let mut fitting: Vec<&ModelInfo> = catalog
         .models

@@ -166,6 +166,11 @@ pub struct PartSlot {
     /// What goes in it.
     #[serde(default)]
     pub description: String,
+    /// What its media is for when a model makes it, such as `music` for a
+    /// track's clip: the model must serve it, not only put out the type.
+    /// `None` leaves it to the agent that makes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     /// What a picture in it must look like; `None` keeps pictures as they
     /// come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,6 +598,7 @@ fn slot(name: &str, accepts: &[&str], many: bool, description: &str) -> PartSlot
         accepts: accepts.iter().map(|p| (*p).to_owned()).collect(),
         many,
         description: description.to_owned(),
+        purpose: None,
         image: None,
     }
 }

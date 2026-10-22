@@ -34,6 +34,13 @@ pub struct ContentNeed {
     /// Why the task needs it, in a few words the user can read.
     #[serde(default)]
     pub why: String,
+    /// What the media is for when the task *makes* it: `music`, `speech`,
+    /// `sprite`. A type alone does not say which model serves: a speech chat
+    /// model puts out `audio/*` but cannot write a song. PolyWright checks
+    /// the model's family against it ([`purposes`]); `None` leaves it to the
+    /// type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 /// One model Leviath can route to, as PolyWright reads its catalog.
@@ -298,7 +305,34 @@ fn essence(mime: &str) -> String {
     bare.trim().to_ascii_lowercase()
 }
 
-/// Whether `model` can handle every one of `needs`.
+/// How well `model` suits `need`: its family against the purpose of a
+/// need to make media; any other need is suited by the type alone.
+pub fn suits(model: &ModelInfo, need: &ContentNeed) -> Fitness {
+    match (need.direction, need.purpose.as_deref()) {
+        (Direction::Write, Some(purpose)) => purposes::fitness(&model.model, purpose),
+        _ => Fitness::Verified,
+    }
+}
+
+/// How well `model` suits the worst of `needs`.
+pub fn suits_all(model: &ModelInfo, needs: &[ContentNeed]) -> Fitness {
+    needs
+        .iter()
+        .map(|need| suits(model, need))
+        .max()
+        .unwrap_or(Fitness::Verified)
+}
+
+/// The purpose of the first of `needs` that makes media for one.
+pub fn make_purpose(needs: &[ContentNeed]) -> Option<&str> {
+    needs
+        .iter()
+        .filter(|need| need.direction == Direction::Write)
+        .find_map(|need| need.purpose.as_deref())
+}
+
+/// Whether `model` can handle every one of `needs`: it takes and puts out
+/// their types, and its family is not known to fail a need's purpose.
 pub fn handles(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
     needs.iter().all(|need| {
         let patterns = match need.direction {
@@ -306,19 +340,26 @@ pub fn handles(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
             Direction::Write => &model.output_types,
         };
         patterns.iter().any(|pattern| overlaps(pattern, &need.mime))
+            && suits(model, need) != Fitness::Unfit
     })
 }
 
-/// How good a fitting model is: lower is better. A model without tools comes
-/// after every one with them when the specialist uses tools, then the user's
-/// provider order decides, with providers it does not name last.
-fn rank(model: &ModelInfo, provider_order: &[String], uses_tools: bool) -> (bool, usize) {
+/// How good a fitting model is: lower is better. A model made for the
+/// purpose comes before one nothing is known of, then one without tools
+/// comes after every one with them when the specialist uses tools, then the
+/// user's provider order decides, with providers it does not name last.
+fn rank(
+    model: &ModelInfo,
+    needs: &[ContentNeed],
+    provider_order: &[String],
+    uses_tools: bool,
+) -> (Fitness, bool, usize) {
     let lacks_tools = uses_tools && !model.supports_tools;
     let place = provider_order
         .iter()
         .position(|provider| *provider == model.provider)
         .unwrap_or(provider_order.len());
-    (lacks_tools, place)
+    (suits_all(model, needs), lacks_tools, place)
 }
 
 /// The models of `models` that `keep` accepts and that fit `needs`, best
@@ -334,7 +375,7 @@ fn ranked<'a>(
         .iter()
         .filter(|model| keep(model) && handles(model, needs))
         .collect();
-    fitting.sort_by_key(|model| rank(model, provider_order, uses_tools));
+    fitting.sort_by_key(|model| rank(model, needs, provider_order, uses_tools));
     fitting
 }
 
@@ -381,6 +422,17 @@ pub fn check(
     let unconfigured = ranked(models, needs, provider_order, uses_tools, &|m| {
         !m.configured
     });
+    // A provider the table says makes the purpose's models comes before a
+    // model nothing is known of.
+    let verified = unconfigured
+        .first()
+        .is_some_and(|model| suits_all(model, needs) == Fitness::Verified);
+    if let Some((offer, _)) = make_purpose(needs)
+        .filter(|_| !verified)
+        .and_then(|purpose| purposes::offer_for(purpose, providers))
+    {
+        return CapabilityStatus::NeedsProvider { offer };
+    }
     for candidate in &unconfigured {
         let Some(provider) = providers.iter().find(|p| p.id == candidate.provider) else {
             continue;
@@ -462,8 +514,14 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
         .find(|guide| guide.provider == provider)
 }
 
+pub mod purposes;
 pub mod resolve;
 pub mod routing;
 
+pub use purposes::Fitness;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod purpose_tests;

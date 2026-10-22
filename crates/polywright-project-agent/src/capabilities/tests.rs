@@ -5,6 +5,7 @@ use super::*;
 
 fn need(mime: &str, direction: Direction) -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         why: String::new(),

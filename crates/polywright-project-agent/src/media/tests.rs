@@ -115,14 +115,25 @@ fn the_game_keeps_pictures_made_by_one_agent_and_used_by_another() {
         ),
     ];
     let uses = media_uses(&game_kinds(), &registry, &agents);
+    // The sprite's frames say what they are for; the spell's effect doesn't.
     assert_eq!(
         uses,
-        [MediaUse {
-            mime: "image/*".to_string(),
-            slots: vec!["spell's effect".to_string(), "sprite's frames".to_string()],
-            makers: vec!["sprite-artist".to_string()],
-            users: vec!["gameplay-builder".to_string(), "sprite-artist".to_string()],
-        }]
+        [
+            MediaUse {
+                purpose: None,
+                mime: "image/*".to_string(),
+                slots: vec!["spell's effect".to_string()],
+                makers: Vec::new(),
+                users: vec!["gameplay-builder".to_string()],
+            },
+            MediaUse {
+                purpose: Some("sprite".to_string()),
+                mime: "image/*".to_string(),
+                slots: vec!["sprite's frames".to_string()],
+                makers: vec!["sprite-artist".to_string()],
+                users: vec!["sprite-artist".to_string(), "gameplay-builder".to_string()],
+            },
+        ]
     );
     assert!(is_media("video/mp4", &registry));
     assert!(!is_media("application/json", &registry));
@@ -133,18 +144,21 @@ fn the_game_keeps_pictures_made_by_one_agent_and_used_by_another() {
 fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect() {
     let uses = [
         MediaUse {
+            purpose: None,
             mime: "image/*".to_string(),
             slots: vec!["sprite's frames".to_string()],
             makers: vec!["sprite-artist".to_string()],
             users: vec!["gameplay-builder".to_string()],
         },
         MediaUse {
+            purpose: None,
             mime: "video/*".to_string(),
             slots: vec!["cutscene's clip".to_string()],
             makers: Vec::new(),
             users: Vec::new(),
         },
         MediaUse {
+            purpose: None,
             mime: "model/gltf-binary".to_string(),
             slots: vec!["prop's mesh".to_string()],
             makers: Vec::new(),

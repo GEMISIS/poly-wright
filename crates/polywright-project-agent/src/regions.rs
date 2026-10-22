@@ -60,6 +60,17 @@ const LOSSY: [&str; 5] = [
 /// The names whose regions hold what the run is for.
 const NEVER_COMPACTED: [&str; 2] = ["task", "brief"];
 
+/// The inputs PolyWright declares on every project agent: what a stage that
+/// makes media must not see, beside the brief.
+pub(crate) const DECLARED_INPUTS: [&str; 6] = [
+    ITEMS,
+    MEDIA,
+    PANEL,
+    "maintained",
+    DRAWING,
+    LIVE_VIEW_PROTOCOL,
+];
+
 /// What a repair says, by the region it concerns.
 pub(crate) type Reasons = Vec<(String, String)>;
 

@@ -12,15 +12,25 @@
 //! - **Stage needs** ([`stage_needs`]): what each stage reads (the types
 //!   of the regions it sees) and writes (what its output routes and
 //!   declares), which the resolver picks its model by.
+//! - **Media stages** ([`media_stages`]): a stage that makes media prompts
+//!   its model from the `brief` alone, hides every input PolyWright
+//!   declares, and is entered only through a gated edge, so a planning stage
+//!   that failed never renders from nothing.
+//! - **Purposes** ([`assign_purposes`]): what each media-making stage's
+//!   media is for, from the design's needs, the kinds' slots, or the words of
+//!   the agent's and kinds' descriptions, which the resolver picks its model
+//!   by.
 //! - **Models** ([`apply_picks`]): each stage's model list becomes the
 //!   resolver's pick, with no stand-in.
 
 use leviath_core::mime::MimeRegistry;
 use polywright_core::capability::resolve::{StageNeed, StagePick};
-use polywright_core::capability::{ContentNeed, Direction};
+use polywright_core::capability::{ContentNeed, Direction, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
-use polywright_core::specialist::needs_a_model;
+use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
 use serde_json::{Map, Value, json};
+
+use crate::regions::DECLARED_INPUTS;
 
 /// The fields a region table takes, beside its kind; anything else written
 /// beside a kind word belongs inside the kind.
@@ -300,6 +310,7 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                 .iter()
                 .any(|tool| tool != "submit_output");
             StageNeed {
+                purpose: None,
                 stage: stage["name"].as_str().unwrap_or_default().to_string(),
                 reads,
                 writes,
@@ -378,6 +389,190 @@ pub(crate) fn apply_picks(graph: &mut Value, picks: &[(String, StagePick)]) {
             stage["model"]["allow_user_default"] = json!(false);
         }
     }
+}
+
+/// The region a media stage's prompt comes from.
+const BRIEF: &str = "brief";
+
+/// The regions `stage` sees: its own layout's, else the graph's.
+fn visible_regions(graph: &Value, stage: &Value) -> Vec<String> {
+    let layout = match stage["layout"]["regions"].is_array() {
+        true => &stage["layout"],
+        false => &graph["layout"],
+    };
+    let named = layout["regions"].as_array().into_iter().flatten();
+    named
+        .filter_map(|region| region["name"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Hold every stage that makes media to its brief. Whether anything
+/// changed.
+///
+/// - Its model's prompt is `prompt_regions: ["brief"]` when the stage sees a
+///   `brief` region and names none: without it Leviath joins every visible
+///   region into the prompt, and what PolyWright declares on every agent
+///   (`items`, `media`, `drawing`) turns each picture into the same generic
+///   one.
+/// - Each input PolyWright declares that it sees is added to its `hide`.
+/// - Every edge into it that skips the gate (an `error` or `dead_end` edge
+///   from a planning stage that never wrote the brief) is dropped, and the
+///   plain edge into it, when it has no gate, is gated on the brief.
+pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
+    let makers: Vec<usize> = stage_needs(graph, registry)
+        .iter()
+        .enumerate()
+        .filter(|(_, need)| !need.writes.is_empty())
+        .map(|(at, _)| at)
+        .collect();
+    let mut changed = false;
+    let mut briefed: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for &at in &makers {
+        let present = visible_regions(graph, &graph["stages"][at]);
+        let stage = &mut graph["stages"][at];
+        let name = stage["name"].as_str().unwrap_or_default().to_string();
+        let hidden = strings(stage.get("hide"));
+        let hide: Vec<&str> = DECLARED_INPUTS
+            .iter()
+            .copied()
+            .filter(|input| present.iter().any(|seen| seen == input))
+            .filter(|input| !hidden.iter().any(|known| known == input))
+            .collect();
+        if !hide.is_empty() {
+            let mut all = hidden;
+            all.extend(hide.iter().map(|input| input.to_string()));
+            stage["hide"] = json!(all);
+            changed = true;
+        }
+        if present.iter().any(|seen| seen == BRIEF) {
+            if stage.get("prompt_regions").is_none() {
+                stage["prompt_regions"] = json!([BRIEF]);
+                changed = true;
+            }
+            briefed.push(name.clone());
+        }
+        names.push(name);
+    }
+    changed | gate_edges(graph, &names, &briefed)
+}
+
+/// Gate the edges into the media stages `names` on the brief, where the
+/// stage in `briefed` has one; edges that skip the gate on an outcome are
+/// dropped. Whether anything changed.
+fn gate_edges(graph: &mut Value, names: &[String], briefed: &[String]) -> bool {
+    let Some(edges) = graph.get_mut("edges").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let into = |edge: &Value, among: &[String]| {
+        let target = edge["to"].as_str().unwrap_or_default();
+        edge["from"] != edge["to"] && among.iter().any(|name| name == target)
+    };
+    let before = edges.len();
+    edges.retain(|edge| {
+        !(into(edge, names) && edge.get("when").is_some() && edge.get("gate").is_none())
+    });
+    let mut changed = edges.len() != before;
+    for edge in edges
+        .iter_mut()
+        .filter(|edge| into(edge, briefed) && edge.get("gate").is_none())
+    {
+        edge["gate"] = json!({
+            "require_regions": [BRIEF],
+            "message": "Write the brief (context_write to brief) before making the media.",
+        });
+        changed = true;
+    }
+    changed
+}
+
+/// The needs `kinds`' slots say: one write need per media type of a slot
+/// that says what its media is for.
+pub(crate) fn slot_purposes(
+    kinds: &[KindRef],
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<ContentNeed> {
+    let mut found = Vec::new();
+    for kind in kinds {
+        for slot in kind.slots(catalog) {
+            let Some(purpose) = &slot.purpose else {
+                continue;
+            };
+            for pattern in slot.accepts.iter().filter(|p| needs_a_model(p, registry)) {
+                found.push(ContentNeed {
+                    mime: pattern.clone(),
+                    direction: Direction::Write,
+                    why: format!("it makes a {}'s {}", kind.kind, slot.name),
+                    purpose: Some(purpose.clone()),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The words that say what an agent called `name`, described as
+/// `description`, is for: those, and its kinds' (`produces`, then
+/// `consumes`) and their slots'.
+pub(crate) fn purpose_hints(
+    (name, description): (&str, &str),
+    (produces, consumes): (&[KindRef], &[KindRef]),
+    catalog: &KindCatalog,
+) -> String {
+    let mut words = vec![name.to_string(), description.to_string()];
+    for kind in produces.iter().chain(consumes) {
+        if let Some(def) = catalog.get(kind.kind.as_str()) {
+            words.push(def.name.clone());
+            words.push(def.description.clone());
+        }
+        let slots = kind.slots(catalog);
+        words.extend(slots.iter().map(|slot| slot.description.clone()));
+    }
+    words.join(" ")
+}
+
+/// Give each stage of `stages` that makes media and has no purpose the one
+/// `known` gives its type (a design's need or a kind's slot says it), else
+/// the one the words of `hints` say.
+pub(crate) fn assign_purposes(stages: &mut [StageNeed], known: &[ContentNeed], hints: &str) {
+    for stage in stages
+        .iter_mut()
+        .filter(|stage| stage.purpose.is_none() && !stage.writes.is_empty())
+    {
+        let named = known
+            .iter()
+            .filter(|want| want.direction == Direction::Write)
+            .filter(|want| stage.writes.iter().any(|mime| overlaps(&want.mime, mime)))
+            .find_map(|want| want.purpose.clone());
+        stage.purpose = named.or_else(|| {
+            stage
+                .writes
+                .iter()
+                .find_map(|mime| purposes::infer(mime, hints))
+        });
+    }
+}
+
+/// [`stage_needs_with`] for a saved agent, with the purposes of what its
+/// stages make ([`assign_purposes`]).
+pub(crate) fn stage_needs_for(
+    specialist: &ProjectSpecialist,
+    graph: &Value,
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<StageNeed> {
+    let mut stages = stage_needs_with(graph, registry, &specialist.needs);
+    let mut known = specialist.needs.clone();
+    known.extend(slot_purposes(&specialist.produces, catalog, registry));
+    let hints = purpose_hints(
+        (&specialist.name, &specialist.description),
+        (&specialist.produces, &specialist.consumes),
+        catalog,
+    );
+    assign_purposes(&mut stages, &known, &hints);
+    stages
 }
 
 #[cfg(test)]

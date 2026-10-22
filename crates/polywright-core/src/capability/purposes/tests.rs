@@ -1,0 +1,129 @@
+use super::*;
+use crate::capability::{ProviderAuth, ProviderInfo};
+
+fn provider(id: &str, auth: ProviderAuth, configured: bool) -> ProviderInfo {
+    ProviderInfo {
+        id: id.to_string(),
+        name: id.to_uppercase(),
+        auth,
+        configured,
+    }
+}
+
+#[test]
+fn the_bundled_table_parses_and_names_every_family() {
+    assert!(PURPOSES.family.len() > 5);
+    assert!(PURPOSES.infer.len() > 5);
+}
+
+#[test]
+fn globs_match_prefixes_suffixes_and_the_middle() {
+    assert!(glob("lyria*", "lyria-3-pro"));
+    assert!(glob("*tts*", "gpt-4o-mini-tts"));
+    assert!(glob("*transcribe", "gpt-4o-transcribe"));
+    assert!(glob("a*b*c", "a-x-b-y-c"));
+    assert!(glob("exact", "exact"));
+    assert!(!glob("exact", "exactly"));
+    assert!(!glob("lyria*", "not-lyria"));
+    assert!(!glob("a*b*c", "a-x-c"));
+    assert!(!glob("a*c", "a-x-d"));
+}
+
+#[test]
+fn a_speech_chat_model_is_unfit_for_music_and_a_lyria_model_is_verified() {
+    assert_eq!(fitness("gpt-audio-mini", "music"), Fitness::Unfit);
+    assert_eq!(fitness("gpt-audio-mini", "Sound Effect"), Fitness::Unfit);
+    assert_eq!(fitness("gpt-audio-mini", "speech"), Fitness::Verified);
+    assert_eq!(fitness("lyria-3-pro-preview", "music"), Fitness::Verified);
+    assert_eq!(fitness("google/lyria-3", "music"), Fitness::Verified);
+}
+
+#[test]
+fn a_model_in_no_family_or_a_purpose_a_family_says_nothing_of_is_unverified() {
+    assert_eq!(fitness("brand-new-audio-1", "music"), Fitness::Unverified);
+    assert_eq!(fitness("lyria-3", "speech"), Fitness::Unverified);
+}
+
+#[test]
+fn purposes_are_matched_however_they_are_spelled() {
+    assert_eq!(normalize(" Sound-Effect "), "sound_effect");
+    assert_eq!(fitness("muse-image-1.0", "Concept Art"), Fitness::Verified);
+}
+
+#[test]
+fn makers_lists_each_provider_once_in_the_tables_order() {
+    let music = makers("music");
+    assert_eq!(music.len(), 1);
+    assert_eq!(music[0].provider, "google");
+    assert_eq!(music[0].family, "Lyria");
+    let sprites: Vec<String> = makers("sprite").into_iter().map(|m| m.provider).collect();
+    assert_eq!(sprites, ["meta", "openai", "google"]);
+    assert!(makers("yodeling").is_empty());
+}
+
+#[test]
+fn the_words_of_a_description_say_what_media_is_for() {
+    assert_eq!(
+        infer("audio/*", "Composes theme music and spell sounds"),
+        Some("music".to_string())
+    );
+    assert_eq!(
+        infer("audio/mpeg", "reads lines in a narrator voice"),
+        Some("speech".to_string())
+    );
+    assert_eq!(
+        infer("image/png", "Draws a chibi Sprite"),
+        Some("sprite".to_string())
+    );
+    assert_eq!(infer("image/*", "reads the maps"), None);
+    assert_eq!(infer("text/plain", "music"), None);
+}
+
+#[test]
+fn an_offer_names_the_provider_that_makes_the_purpose_and_its_key_page() {
+    let providers = [
+        provider("openai", ProviderAuth::ApiKey, false),
+        provider("google", ProviderAuth::ApiKey, false),
+    ];
+    let (offer, maker) = offer_for("music", &providers).unwrap();
+    assert_eq!(offer.provider.id, "google");
+    assert_eq!(maker.family, "Lyria");
+    assert!(offer.models.is_empty());
+    assert_eq!(
+        offer.how,
+        ConnectHow::ApiKey {
+            provider: "google".to_string(),
+            get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+        }
+    );
+}
+
+#[test]
+fn an_offer_keeps_a_sign_in_and_skips_set_up_or_unknown_providers() {
+    let sign_in = [provider("google", ProviderAuth::SignIn, false)];
+    let (offer, _) = offer_for("music", &sign_in).unwrap();
+    assert_eq!(
+        offer.how,
+        ConnectHow::SignIn {
+            provider: "google".to_string()
+        }
+    );
+    let set_up = [provider("google", ProviderAuth::ApiKey, true)];
+    assert_eq!(offer_for("music", &set_up), None);
+    let keyless = [provider("google", ProviderAuth::None, false)];
+    assert_eq!(offer_for("music", &keyless), None);
+    assert_eq!(offer_for("music", &[]), None);
+}
+
+#[test]
+fn a_family_without_a_key_page_falls_back_to_the_providers_guide() {
+    let providers = [provider("meta", ProviderAuth::ApiKey, false)];
+    let (offer, _) = offer_for("sprite", &providers).unwrap();
+    assert_eq!(
+        offer.how,
+        ConnectHow::ApiKey {
+            provider: "meta".to_string(),
+            get_key_url: None,
+        }
+    );
+}

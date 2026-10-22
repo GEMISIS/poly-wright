@@ -463,6 +463,7 @@ fn apply(
         Change::Set(models) => {
             let (mime, direction, scope) = key;
             let rule = RouteRule {
+                purpose: None,
                 mime,
                 direction,
                 scope,

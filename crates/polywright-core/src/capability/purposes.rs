@@ -1,0 +1,202 @@
+//! What a model is made for, as PolyWright knows it.
+//!
+//! Leviath's catalog says what a model can take in and put out, not what it
+//! is for: a speech chat model counts as an `audio/*` maker, though asking it
+//! for a song fails. Whether a model serves a task's *purpose* (`music`,
+//! `speech`, `sprite`) is PolyWright's call, made from the curated table in
+//! `purposes.toml`:
+//!
+//! - a model of a family that serves the purpose is [`Fitness::Verified`];
+//! - one of a family known not to do it is [`Fitness::Unfit`];
+//! - any other is [`Fitness::Unverified`]: it may be used when nothing
+//!   verified is set up, and the user is told.
+//!
+//! The same table says which providers make a purpose's models, so a task
+//! with none set up can offer to connect one ([`offer_for`]), and which words
+//! in a description say what media is for ([`infer`]).
+
+use std::sync::LazyLock;
+
+use serde::Deserialize;
+
+use super::{ConnectHow, ProviderInfo, ProviderOffer, connect_how, overlaps};
+
+/// The bundled table.
+const TABLE: &str = include_str!("purposes.toml");
+
+/// How well a model suits a purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fitness {
+    /// Its family is made for the purpose.
+    Verified,
+    /// PolyWright knows nothing either way.
+    Unverified,
+    /// Its family is known not to do it.
+    Unfit,
+}
+
+/// One model family in the table.
+#[derive(Debug, Deserialize)]
+struct Family {
+    pattern: String,
+    #[serde(default)]
+    serves: Vec<String>,
+    #[serde(default)]
+    avoid: Vec<String>,
+    provider: String,
+    family: String,
+    #[serde(default)]
+    key_url: Option<String>,
+}
+
+/// Words that say what media is for.
+#[derive(Debug, Deserialize)]
+struct Inference {
+    mime: String,
+    purpose: String,
+    keywords: Vec<String>,
+}
+
+/// The table's file.
+#[derive(Debug, Deserialize)]
+struct Table {
+    #[serde(default)]
+    family: Vec<Family>,
+    #[serde(default)]
+    infer: Vec<Inference>,
+}
+
+/// The table, parsed once. It is bundled and tested, so it always parses.
+static PURPOSES: LazyLock<Table> =
+    LazyLock::new(|| toml::from_str(TABLE).expect("purposes.toml parses"));
+
+/// `purpose` in the form the table uses: lowercase, words joined by `_`.
+pub fn normalize(purpose: &str) -> String {
+    purpose.trim().to_ascii_lowercase().replace(['-', ' '], "_")
+}
+
+/// Whether the glob `pattern` (`*` stands for anything) covers `text`.
+fn glob(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut left) = text.strip_prefix(first) else {
+        return false;
+    };
+    let rest: Vec<&str> = parts.collect();
+    let Some((last, middle)) = rest.split_last() else {
+        return pattern == text;
+    };
+    for part in middle {
+        match left.split_once(part) {
+            Some((_, after)) => left = after,
+            None => return false,
+        }
+    }
+    left.ends_with(last)
+}
+
+/// The id of `model` without a gateway's `vendor/` prefix, lowercase.
+fn id_of(model: &str) -> String {
+    model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase()
+}
+
+/// How well `model` (an id, bare or with a vendor prefix) suits `purpose`.
+pub fn fitness(model: &str, purpose: &str) -> Fitness {
+    let id = id_of(model);
+    let purpose = normalize(purpose);
+    let kin: Vec<&Family> = PURPOSES
+        .family
+        .iter()
+        .filter(|family| glob(&family.pattern, &id))
+        .collect();
+    let listed = |words: &[String]| words.iter().any(|word| normalize(word) == purpose);
+    if kin.iter().any(|family| listed(&family.serves)) {
+        Fitness::Verified
+    } else if kin.iter().any(|family| listed(&family.avoid)) {
+        Fitness::Unfit
+    } else {
+        Fitness::Unverified
+    }
+}
+
+/// A provider whose models are made for a purpose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Maker {
+    /// The Leviath provider's id.
+    pub provider: String,
+    /// What its models for the purpose are called, such as `Lyria`.
+    pub family: String,
+    /// Where the user makes a key for it, when the table knows.
+    pub key_url: Option<String>,
+}
+
+/// The providers whose model families serve `purpose`, in the table's order,
+/// each once.
+pub fn makers(purpose: &str) -> Vec<Maker> {
+    let purpose = normalize(purpose);
+    let mut found: Vec<Maker> = Vec::new();
+    for family in &PURPOSES.family {
+        let serves = family.serves.iter().any(|word| normalize(word) == purpose);
+        if serves && !found.iter().any(|maker| maker.provider == family.provider) {
+            found.push(Maker {
+                provider: family.provider.clone(),
+                family: family.family.clone(),
+                key_url: family.key_url.clone(),
+            });
+        }
+    }
+    found
+}
+
+/// The purpose `text` (an agent's or kind's description) says the media
+/// `mime` is for, when a keyword in the table is in it.
+pub fn infer(mime: &str, text: &str) -> Option<String> {
+    let text = text.to_ascii_lowercase();
+    PURPOSES
+        .infer
+        .iter()
+        .filter(|entry| overlaps(&entry.mime, mime))
+        .find(|entry| {
+            entry
+                .keywords
+                .iter()
+                .any(|word| text.contains(word.as_str()))
+        })
+        .map(|entry| entry.purpose.clone())
+}
+
+/// An offer to connect the first provider that makes `purpose`'s models that
+/// is in `providers` and not set up yet, with the key page the table knows
+/// for it, and the family it brings. The offer lists no models: the table
+/// names families, and Leviath's catalog may not list them until the
+/// provider is connected.
+pub fn offer_for(purpose: &str, providers: &[ProviderInfo]) -> Option<(ProviderOffer, Maker)> {
+    makers(purpose).into_iter().find_map(|maker| {
+        let provider = providers
+            .iter()
+            .find(|known| known.id == maker.provider && !known.configured)?;
+        let how = match connect_how(provider)? {
+            ConnectHow::ApiKey {
+                provider,
+                get_key_url,
+            } => ConnectHow::ApiKey {
+                provider,
+                get_key_url: maker.key_url.clone().or(get_key_url),
+            },
+            other => other,
+        };
+        let offer = ProviderOffer {
+            provider: provider.clone(),
+            models: Vec::new(),
+            how,
+        };
+        Some((offer, maker))
+    })
+}
+
+#[cfg(test)]
+mod tests;

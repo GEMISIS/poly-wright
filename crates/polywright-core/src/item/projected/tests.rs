@@ -43,6 +43,7 @@ fn specialist() -> ProjectSpecialist {
         description: "Checks 3D models for holes".to_string(),
         read_only: true,
         needs: vec![ContentNeed {
+            purpose: None,
             mime: "model/obj".to_string(),
             direction: Direction::Read,
             why: "it reads the meshes".to_string(),

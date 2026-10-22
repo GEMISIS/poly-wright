@@ -193,6 +193,7 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             accepts: vec![good.to_owned()],
             many: false,
             description: String::new(),
+            purpose: None,
             image: None,
         };
         assert_eq!(slot.check(), Ok(()), "{good}");
@@ -203,6 +204,7 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             accepts: vec!["image/*".to_owned(), bad.to_owned()],
             many: false,
             description: String::new(),
+            purpose: None,
             image: None,
         };
         let error = slot.check().unwrap_err();
@@ -618,6 +620,7 @@ fn an_image_size_must_be_width_by_height_in_pixels() {
             accepts: vec!["image/*".to_owned()],
             many: false,
             description: String::new(),
+            purpose: None,
             image: Some(ImageSpec {
                 size: Some(bad.to_owned()),
                 ..ImageSpec::default()

@@ -82,7 +82,11 @@ pub(crate) fn can_phrase(needs: &[ContentNeed]) -> String {
                 Direction::Read => "read",
                 Direction::Write => "make",
             };
-            format!("{verb} {}", content_name(&need.mime))
+            let purpose = match (&need.purpose, need.direction) {
+                (Some(purpose), Direction::Write) => format!(" for {}", purpose.replace('_', " ")),
+                _ => String::new(),
+            };
+            format!("{verb} {}{purpose}", content_name(&need.mime))
         })
         .collect();
     parts.join(" and ")

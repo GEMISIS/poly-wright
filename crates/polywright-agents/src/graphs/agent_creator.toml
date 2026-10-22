@@ -257,7 +257,16 @@ format written out in full.
   specialist has no write_file, edit_file or shell in any stage.
 - needs: the content its model must handle that its kinds do not already
   say, each {"mime": "model/obj", "direction": "read" or "write", "why": "a
-  few words"}. Leave it empty when consumes and produces say it.
+  few words"}. Leave it empty when consumes and produces say it. A need that
+  makes media also has "purpose": what the media is for, in one or two
+  lowercase words joined by "_", such as "music", "speech", "sound_effect",
+  "sprite", "illustration", "texture", "video" or "3d_model". A type alone
+  does not say which model can do it: a model that speaks audio cannot
+  compose a song. PolyWright checks that the model it picks is made for the
+  purpose, and asks the user to connect a provider that is when none set up
+  is. Name the purpose even when the need comes from the kinds (state it in
+  the output stage's description): "Composes theme music" is "music", not
+  "audio". Reads never have one.
 - model_reason: leave it empty. PolyWright writes it from the model it
   picks for each stage.
 - consumes: the kinds in `kinds` whose items it works from, each
@@ -310,9 +319,15 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   stages that build, change files or report never ask.
 - "edges": each {"name", "from", "to"}, with a "hint" for the normal way on
   and a "gate" ({"require_regions": [...], "message": "..."}) where a stage
-  must write something first. Every working stage also has two edges into
-  the output stage, one with "when": "error" and one with "when":
-  "dead_end", so a run always reports.
+  must write something first. A working stage also has an edge with "when":
+  "error" and one with "when": "dead_end" into the output stage that
+  reports, so a run always reports. That holds only for an output stage that
+  reports (markdown). Never give any stage an "error" or "dead_end" edge,
+  or any edge without a gate, into a stage that makes pictures, sound, video
+  or 3D models: a planning stage that failed has no brief, and rendering
+  from nothing spends money on a generic result. When a media stage is the
+  only output stage, the working stages before it have just the gated edge
+  and a failed plan fails the run.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"format": "markdown", "instructions": "<its sections, in
@@ -387,6 +402,11 @@ same. Build it as Leviath runs media:
   references and `findings`, and writes the prompt for the file to a
   "pinned" region such as "brief" (context_write), naming what must stay
   consistent. Its edge on gates with {"require_region_updated": "brief"}.
+  A reference folder or file that does not exist (a missing art/characters,
+  an empty list_dir) means there are no references: say so in the brief and
+  write it from `task` and `findings`. Never keep listing or reading for a
+  folder that is not there. Stop looking after a few reads and write the
+  brief: the stage ends only by writing it.
 - Then the output stage that makes the file, which ends the run:
   "mode": "output", "tools": ["submit_output"] (an output stage is granted
   submit_output anyway; name it so the design says so), "max_iterations": 3,
@@ -398,9 +418,12 @@ same. Build it as Leviath runs media:
   format, and Leviath types the file by its bytes>", "required": true,
   "description": "..."}]}, "allow_complete": true and "require_output":
   true. When every required artifact matches what the model made, the run
-  hands the files back with no submit_output call. "hide" every region it
-  must not see beyond the brief and the references, and "reset":
-  ["conversation"], so its prompt is just what to make. Give a video or 3D
+  hands the files back with no submit_output call. Give it
+  "prompt_regions": ["brief"], so the prompt for the model is the brief and
+  nothing else (PolyWright adds it, and hides the inputs it declares, if you
+  forget). "hide" every other region it must not see beyond the brief and
+  the references, and "reset": ["conversation"], so its prompt is just what
+  to make. Give a video or 3D
   stage "request_timeout_secs": 900 in its "model", and the model's own
   settings in "params": {"extra": {...}} when `models` or the task names
   them, as values the provider takes: a length in seconds ({"duration": 4}

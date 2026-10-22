@@ -17,6 +17,7 @@ use super::support::*;
 /// Reading 3D meshes.
 pub(crate) fn obj() -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: "model/obj".to_string(),
         direction: Direction::Read,
         why: "it reads the meshes".to_string(),

@@ -556,6 +556,7 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                     .collect(),
                 many: slot.many,
                 description: slot.description.clone(),
+                purpose: None,
                 image: (slot.image_size.is_some() || slot.image_alpha || slot.image_pixel_art)
                     .then(|| ImageSpec {
                         size: slot.image_size.as_ref().map(|size| size.trim().to_string()),

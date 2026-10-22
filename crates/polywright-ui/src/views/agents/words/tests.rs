@@ -5,6 +5,7 @@ use super::*;
 
 fn need(mime: &str, direction: Direction) -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         why: String::new(),
@@ -50,6 +51,15 @@ fn needs_read_as_sentences() {
         "Needs a model that can read 3D models (.obj) and make images (.png)"
     );
     assert_eq!(needs_title(&[]), "Needs a model for this task");
+    // What media is for is said for a need to make it, never to read it.
+    let mut song = need("audio/*", Direction::Write);
+    song.purpose = Some("sound_effect".to_string());
+    assert_eq!(
+        needs_title(std::slice::from_ref(&song)),
+        "Needs a model that can make audio for sound effect"
+    );
+    song.direction = Direction::Read;
+    assert_eq!(needs_title(&[song]), "Needs a model that can read audio");
     assert_eq!(
         files_phrase(&[obj, png, images]),
         "reads .obj files and makes .png files and reads images"

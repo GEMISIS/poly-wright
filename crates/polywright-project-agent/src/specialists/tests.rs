@@ -8,6 +8,7 @@ use polywright_core::specialist::SPECIALIST_SCHEMA;
 
 fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         why: why.to_string(),
@@ -59,6 +60,20 @@ fn needs_read_as_words_and_merge_without_repeats() {
     assert_eq!(
         describe_needs(&[read.clone(), write.clone()]),
         "read model/obj, write image/png (it draws)"
+    );
+    let mut song = need("audio/*", Direction::Write, "");
+    song.purpose = Some("music".to_string());
+    assert_eq!(describe_needs(&[song.clone()]), "write audio/* for music");
+    let mut listened = need("audio/*", Direction::Read, "it listens");
+    listened.purpose = Some("music".to_string());
+    assert_eq!(describe_needs(&[listened]), "read audio/* (it listens)");
+    // One that says what its media is for completes the same need without.
+    let plain = need("audio/*", Direction::Write, "it makes sound");
+    let merged_up = merged(&[plain], &[song.clone()]);
+    assert_eq!(merged_up[0].purpose.as_deref(), Some("music"));
+    assert_eq!(
+        merged(&[song.clone()], &[need("audio/*", Direction::Write, "")]),
+        vec![song]
     );
     let again = need("model/obj", Direction::Read, "said again");
     let other_way = need("model/obj", Direction::Write, "");

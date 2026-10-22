@@ -683,6 +683,7 @@ fn the_routing_tables_and_candidates_are_kept_for_the_settings_screens() {
         0.0,
     );
     let rule = polywright_core::capability::routing::RouteRule {
+        purpose: None,
         mime: "video/*".to_string(),
         direction: Direction::Write,
         scope: Scope::Agent,
