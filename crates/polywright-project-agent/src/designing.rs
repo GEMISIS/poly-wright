@@ -38,6 +38,7 @@ use serde_json::Value;
 
 use crate::capabilities::Snapshot;
 use crate::context;
+use crate::regions;
 use crate::repair;
 use crate::service::Service;
 use crate::specialists::{
@@ -246,6 +247,12 @@ impl Service {
         no_stand_in(&mut graph);
         repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
         family_artifacts(&mut graph);
+        let facts = regions::Facts {
+            read_only: !changes_things(&graph),
+            drawing: regions::drawing(&produces, &kinds),
+        };
+        let repairs = regions::enforce(&mut graph, &facts);
+        let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let needs = repair::stage_needs_with(&graph, &registry, &declared);
         let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
@@ -298,6 +305,7 @@ impl Service {
             name: draft.name,
             description: draft.description,
             read_only,
+            regions: region_choices,
             needs: merged(&declared, &repair::all_content(&needs)),
             route: None,
             model_reason: model_reason.join(" "),
@@ -352,7 +360,11 @@ impl Service {
         let mut definition = as_definition(specialist, None);
         let (kinds, registry) = self.kinds()?;
         repair::region_shapes(&mut definition.graph);
-        repair::text_input(&mut definition.graph, crate::media::MEDIA);
+        let facts = regions::Facts {
+            read_only: specialist.read_only,
+            drawing: regions::drawing(&specialist.produces, &kinds),
+        };
+        regions::declare_inputs(&mut definition.graph, &facts);
         repair::kind_regions(
             &mut definition.graph,
             &specialist.consumes,

@@ -7,6 +7,7 @@
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::kind::KindRef;
+use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
 /// Read a file inside the project.
@@ -590,6 +591,10 @@ pub struct SpecialistDraft {
     /// items of these kinds.
     #[serde(default)]
     pub produces: Vec<KindRef>,
+    /// Why each context region is the kind and size it is, and what a
+    /// continued run should do with it.
+    #[serde(default)]
+    pub regions: Vec<RegionChoice>,
     /// Its Leviath inline run graph, in the built-in graphs' format.
     pub graph: serde_json::Value,
 }

@@ -606,7 +606,7 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     let request = h.rig.backend.wait_started(1)[0].clone();
     // Each stage keeps its own model, but Meta's own API goes ahead of the
     // bare Muse Spark, which Meta serves here; the graph also gains the
-    // media input.
+    // inputs PolyWright sends.
     let mut stages = artist_graph()["stages"].clone();
     stages[0]["model"]["models"] = json!([
         {"provider": "meta", "model": "muse-spark-1.3"},
@@ -619,6 +619,6 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
         .iter()
         .map(|input| input["name"].as_str().unwrap())
         .collect();
-    assert_eq!(inputs, ["media"]);
+    assert_eq!(inputs, ["items", "media", "panel", "live_view_protocol"]);
     h.stop();
 }

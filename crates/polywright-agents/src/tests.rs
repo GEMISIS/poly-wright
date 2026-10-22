@@ -1905,6 +1905,7 @@ fn the_answers_schemas_match_their_types() {
             "model_reason": "",
             "consumes": [{"kind": "level"}],
             "produces": [{"kind": "report", "slot": "content"}],
+            "regions": [{"name": "findings", "reason": "what the run learned", "on_continue": "keep"}],
             "graph": {"entry": "inspect"}
         }),
     );
@@ -2124,6 +2125,10 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "mesh-checker",
         "read_only: true when it only reads",
         "# Making files: pictures, video, sound, 3D models",
+        "# Context regions",
+        "The conversation is the only region that may be \"compacting\"",
+        "\"on_continue\" for the day a finished run is continued",
+        "Every tool of every stage routes its results to a named region",
         "not a generic generator",
         "\"output_routing\": {\"image/*\": \"<region>\"}",
         "\"tools\": [\"submit_output\"] (an output stage is granted",

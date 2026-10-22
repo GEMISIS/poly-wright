@@ -48,6 +48,7 @@ fn specialist() -> ProjectSpecialist {
             why: "it reads the meshes".to_string(),
         }],
         route: None,
+        regions: Vec::new(),
         model_reason: "its content needs one".to_string(),
         graph: json!({"entry": "check"}),
         created_at: at(5),
