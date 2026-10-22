@@ -199,6 +199,7 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             accepts: vec![good.to_owned()],
             many: false,
             description: String::new(),
+            image: None,
         };
         assert_eq!(slot.check(), Ok(()), "{good}");
     }
@@ -208,6 +209,7 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             accepts: vec!["image/*".to_owned(), bad.to_owned()],
             many: false,
             description: String::new(),
+            image: None,
         };
         let error = slot.check().unwrap_err();
         assert!(error.contains("is not a mime pattern"), "{error}");
@@ -571,4 +573,67 @@ accepts = ["video/*"]
     let text = toml::to_string(&frame).unwrap();
     assert_eq!(toml::from_str::<KindRef>(&text).unwrap(), frame);
     assert!(!toml::to_string(&whole).unwrap().contains("slot"));
+}
+
+#[test]
+fn a_slot_may_say_what_its_pictures_look_like() {
+    let def: KindDef = toml::from_str(
+        "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+         accepts = [\"image/*\"]\nimage = { size = \"64x32\", alpha = true, pixel_art = true }\n\
+         [[parts]]\nname = \"icon\"\naccepts = [\"image/*\"]\nimage = { alpha = true }\n\
+         [[parts]]\nname = \"photo\"\naccepts = [\"image/*\"]\n",
+    )
+    .unwrap();
+    let spec = def.parts[0].image.as_ref().unwrap();
+    assert_eq!(spec.dimensions(), Some((64, 32)));
+    assert_eq!(
+        spec.describe(),
+        "64x32 pixels, pixel art, transparent background"
+    );
+    let icon = def.parts[1].image.as_ref().unwrap();
+    assert_eq!(
+        (icon.dimensions(), icon.describe().as_str()),
+        (None, "transparent background")
+    );
+    assert_eq!(def.parts[2].image, None);
+    let sized = ImageSpec {
+        size: Some("8x8".to_owned()),
+        ..ImageSpec::default()
+    };
+    assert_eq!(sized.describe(), "8x8 pixels");
+    assert_eq!(ImageSpec::default().describe(), "");
+    assert!(def.parts.iter().all(|slot| slot.check().is_ok()));
+    // It round-trips, leaving out what is not set.
+    let text = toml::to_string(&def).unwrap();
+    assert_eq!(toml::from_str::<KindDef>(&text).unwrap(), def);
+    assert!(!text.contains("size = \"\""), "{text}");
+}
+
+#[test]
+fn an_image_size_must_be_width_by_height_in_pixels() {
+    for good in ["1x1", "64x64", "640X480", " 8 x 8 ", "4096x4096"] {
+        let spec = ImageSpec {
+            size: Some(good.to_owned()),
+            ..ImageSpec::default()
+        };
+        assert!(spec.dimensions().is_some(), "{good}");
+        assert_eq!(spec.check("frame"), Ok(()), "{good}");
+    }
+    for bad in [
+        "64", "0x8", "8x0", "4097x8", "axb", "-1x4", "8x", "x8", "8x8x8", "",
+    ] {
+        let slot = PartSlot {
+            name: "frame".to_owned(),
+            accepts: vec!["image/*".to_owned()],
+            many: false,
+            description: String::new(),
+            image: Some(ImageSpec {
+                size: Some(bad.to_owned()),
+                ..ImageSpec::default()
+            }),
+        };
+        let error = slot.check().unwrap_err();
+        assert!(error.contains("<width>x<height>"), "{bad}: {error}");
+        assert!(error.contains(&format!("{bad:?}")), "{bad}: {error}");
+    }
 }

@@ -22,7 +22,7 @@ use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
-use polywright_core::kind::{KindCatalog, KindDef, project_registry};
+use polywright_core::kind::{KindCatalog, KindDef, KindRef, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{ItemPlan, TaskLanding};
 use serde_json::Value;
@@ -31,6 +31,10 @@ use crate::service::Service;
 
 /// The context block a task's items are described in.
 pub(crate) const ITEMS: &str = "items";
+
+/// The context block an agent that makes pictures is told how to draw them
+/// in.
+pub(crate) const DRAWING: &str = "drawing";
 
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
@@ -45,6 +49,8 @@ pub(crate) struct Handed {
     pub(crate) context: Option<(String, String)>,
     /// How its run's files become items, for an agent that produces kinds.
     pub(crate) plan: Option<ItemPlan>,
+    /// How to draw the pictures its kinds' slots set rules for.
+    pub(crate) guide: Option<(String, String)>,
 }
 
 impl Handed {
@@ -119,9 +125,14 @@ impl Service {
             .filter(|specialist| !specialist.produces.is_empty())
             .map(|specialist| plan(&specialist, args))
             .transpose()?;
+        let guide = plan
+            .as_ref()
+            .and_then(|plan| self.drawing_guide(&plan.produces))
+            .map(|text| (DRAWING.to_string(), text));
         if args.items.is_empty() {
             return Ok(Handed {
                 plan,
+                guide,
                 ..Handed::default()
             });
         }
@@ -157,6 +168,38 @@ impl Service {
             attachments,
             context: Some((ITEMS.to_string(), text.trim_end().to_string())),
             plan,
+            guide,
+        })
+    }
+
+    /// How to draw what `produces` keeps in slots that set rules for their
+    /// pictures (a sprite's size, a transparent background); `None` when no
+    /// slot does. An image model can't make a transparent picture or a size
+    /// of its own, so it draws on a plain background and PolyWright cuts the
+    /// subject out and scales it when it lands.
+    fn drawing_guide(&self, produces: &[KindRef]) -> Option<String> {
+        let (catalog, _) = self.kinds().ok()?;
+        let mut text = String::new();
+        for named in produces {
+            for slot in named.slots(&catalog) {
+                let Some(image) = &slot.image else { continue };
+                let _ = writeln!(
+                    text,
+                    "- {}'s {} is kept as a picture of {}.",
+                    named.kind,
+                    slot.name,
+                    image.describe()
+                );
+            }
+        }
+        (!text.is_empty()).then(|| {
+            format!(
+                "{text}Draw each picture as one subject, centered and filling most of a square \
+                 frame, on a plain flat single-color background that the subject does not use. \
+                 No checkerboard or transparency pattern, gradient, shadow, ground, border or \
+                 text. PolyWright removes the background and scales the picture to its size, so \
+                 don't draw it small or ask for the size."
+            )
         })
     }
 
@@ -295,6 +338,9 @@ fn kind_line(text: &mut String, kind: &KindDef) {
             slot.name,
             slot.accepts.join(", ")
         );
+        if let Some(image) = &slot.image {
+            let _ = write!(text, " (kept as {})", image.describe());
+        }
     }
     for link in &kind.refs {
         let target = link.kind.as_ref().map_or("any kind", |kind| kind.as_str());

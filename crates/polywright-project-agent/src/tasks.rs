@@ -394,6 +394,7 @@ impl Service {
         } = launch;
         let handed = self.hand_items(&args, &definition.graph)?;
         context.extend(handed.context.clone());
+        context.extend(handed.guide.clone());
         let task = TaskId::generate();
         let workspace = self
             .lander

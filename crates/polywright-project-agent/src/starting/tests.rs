@@ -29,7 +29,10 @@ fn a_proposed_kind_reads_as_a_project_kind() {
         "extends": "file",
         "fields": [{"name": "tags", "type": "list"}, {"name": "serves", "type": "integer"},
                    {"name": "vegan", "type": "boolean", "description": " "}],
-        "parts": [{"name": "content", "accepts": "image/png, ,image/jpeg", "many": false}],
+        "parts": [{"name": "content", "accepts": "image/png, ,image/jpeg", "many": false,
+                   "image_size": " 64x64 ", "image_alpha": true, "image_pixel_art": true},
+                  {"name": "thumb", "accepts": "image/png", "image_pixel_art": true},
+                  {"name": "plain", "accepts": "image/png"}],
         "refs": [{"name": "ingredients", "kind": "ingredient", "many": true}],
         "folder": "recipes/"
     }))]);
@@ -46,6 +49,15 @@ fn a_proposed_kind_reads_as_a_project_kind() {
         }}))
     );
     assert_eq!(recipe.parts[0].accepts, ["image/png", "image/jpeg"]);
+    let image = recipe.parts[0].image.as_ref().unwrap();
+    assert_eq!(image.dimensions(), Some((64, 64)));
+    assert!(image.alpha && image.pixel_art);
+    let thumb = recipe.parts[1].image.as_ref().unwrap();
+    assert_eq!(
+        (thumb.size.as_deref(), thumb.alpha, thumb.pixel_art),
+        (None, false, true)
+    );
+    assert_eq!(recipe.parts[2].image, None);
     assert_eq!(recipe.refs[0].kind.as_ref().unwrap().as_str(), "ingredient");
     let layout = recipe.layout.as_ref().unwrap();
     assert_eq!(

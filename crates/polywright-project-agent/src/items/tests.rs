@@ -95,6 +95,7 @@ fn a_dispatch_without_items_hands_only_its_plan() {
         .hand_items(&handing("storyboard-artist", &[], None), &json!({}))
         .unwrap();
     assert_eq!((handed.attachments.len(), handed.context), (0, None));
+    assert_eq!(handed.guide, None, "no picture rules to draw by");
     assert_eq!(handed.plan.unwrap().target, None);
     let coder = unit
         .service
@@ -286,4 +287,53 @@ fn a_file_goes_in_the_region_named_after_its_kind_when_it_takes_it() {
     assert_eq!(region_for(&json!({}), "character", &png), None);
     assert_eq!(file_name("a/b/c.png"), "c.png");
     assert_eq!(file_name("c.png"), "c.png");
+}
+
+#[test]
+fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
+    let rig = rig();
+    rig.store
+        .inner
+        .save_kind(
+            &toml::from_str(
+                "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                 accepts = [\"image/*\"]\n\
+                 image = { size = \"64x64\", alpha = true, pixel_art = true }\n\
+                 [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut spriter = artist();
+    spriter.id = "spriter".to_string();
+    spriter.produces = vec![KindRef {
+        kind: kind("sprite"),
+        slot: None,
+    }];
+    rig.store.inner.save_specialist(&spriter).unwrap();
+    let unit = rig.unit();
+    let handed = unit
+        .service
+        .hand_items(&handing("spriter", &[], None), &json!({}))
+        .unwrap();
+    let (name, text) = handed.guide.unwrap();
+    assert_eq!(name, "drawing");
+    assert!(
+        text.starts_with(
+            "- sprite's frame is kept as a picture of 64x64 pixels, pixel art, transparent \
+             background.\nDraw each picture as one subject"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("sheet"), "{text}");
+    let kinds = unit.service.kinds_text();
+    assert!(
+        kinds.contains(
+            "slot frame takes image/* (kept as 64x64 pixels, pixel art, transparent \
+             background); slot sheet takes image/*\n"
+        ),
+        "{kinds}"
+    );
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(unit.service.drawing_guide(&spriter.produces), None);
 }

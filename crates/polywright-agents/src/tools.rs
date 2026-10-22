@@ -726,7 +726,10 @@ fn proposed_kind() -> Value {
                         "name": text("Lowercase, such as \"photo\", \"tiles\" or \"audio\"."),
                         "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
                         "many": many,
-                        "description": text("What goes in it.")
+                        "description": text("What goes in it."),
+                        "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is."),
+                        "image_alpha": {"type": "boolean", "description": "true for a transparent background: the picture is cut out of the plain background it was drawn on."},
+                        "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."}
                     },
                     "required": ["name", "accepts"],
                     "additionalProperties": false
