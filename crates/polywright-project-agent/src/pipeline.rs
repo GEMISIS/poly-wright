@@ -283,7 +283,7 @@ impl Service {
             .is_some_and(|conversation| matches!(conversation.kind, ConversationKind::Creator(_)));
         let generating = conversation
             .and_then(|conversation| conversation.generation.as_ref())
-            .is_some_and(|generation| generation.designing());
+            .is_some();
         if creating || (generating && !asked) {
             state.starting_task = Some(task.clone());
         }

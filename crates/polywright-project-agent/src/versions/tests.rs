@@ -314,3 +314,12 @@ fn a_task_s_changes_name_the_panels_they_touch() {
     ];
     assert_eq!(touched_panels(paths), ["notes", "todos"]);
 }
+
+#[test]
+fn a_panel_whose_workspace_cannot_be_read_has_no_state() {
+    let unit = unit(vec![view("todos", "one")]);
+    assert!(unit.service.panel_state("todos").is_some());
+    unit.rig.store.fail.set("load_workspace");
+    assert_eq!(unit.service.panel_state("todos"), None);
+    assert_eq!(unit.service.panel_hash("todos"), None);
+}

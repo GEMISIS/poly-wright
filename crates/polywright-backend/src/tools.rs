@@ -7,7 +7,6 @@
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::kind::KindRef;
-use polywright_core::panel::PanelStorage;
 use serde::{Deserialize, Serialize};
 
 /// Read a file inside the project.
@@ -23,7 +22,6 @@ pub const RECORD_ASSUMPTION: &str = "record_assumption";
 /// Hand a bounded task to a specialist.
 pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
 /// Propose a pipeui panel for the workspace.
-pub const PROPOSE_PANEL: &str = "propose_panel";
 /// Read a panel whole: its version, its file and its assets.
 pub const READ_PANEL: &str = "read_panel";
 /// List a panel's kept versions.
@@ -244,41 +242,6 @@ pub struct FollowUpTaskArgs {
     pub new_panels: Vec<String>,
 }
 
-/// The most bytes one asset of a [`PROPOSE_PANEL`] call may have.
-pub const PANEL_ASSET_CAP: usize = 64 * 1024;
-/// The most bytes all the assets of a [`PROPOSE_PANEL`] call may have.
-pub const PANEL_ASSETS_CAP: usize = 256 * 1024;
-/// The extensions a [`PROPOSE_PANEL`] asset may have: text files only.
-pub const PANEL_ASSET_EXTENSIONS: [&str; 8] =
-    ["js", "mjs", "html", "css", "json", "md", "svg", "txt"];
-
-/// Arguments of [`PROPOSE_PANEL`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProposePanelArgs {
-    /// A stable id, such as `open-todos`, which names its file.
-    pub id: String,
-    /// The panel's title.
-    pub title: String,
-    /// What it is for.
-    #[serde(default)]
-    pub description: String,
-    /// Where its file is kept; by default where the project keeps panels,
-    /// or where the panel already is.
-    #[serde(default)]
-    pub storage: Option<PanelStorage>,
-    /// The panel as a pipeui document (`{"pipeui": 1, ...}`).
-    pub pipeui: serde_json::Value,
-    /// Its assets by path in the panel's folder, such as
-    /// `transforms/summarize.js`, as text. An asset sent as JSON rather than
-    /// text, such as a schema, is kept as that JSON's text.
-    #[serde(default, deserialize_with = "text_assets")]
-    pub assets: std::collections::BTreeMap<String, String>,
-    /// The version of the panel this replaces, as read_panel gave it:
-    /// needed for an id that is a panel already, never for a new one.
-    #[serde(default)]
-    pub base: Option<String>,
-}
-
 /// Arguments of [`READ_PANEL`] and [`PANEL_VERSIONS`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelIdArgs {
@@ -293,24 +256,6 @@ pub struct RestorePanelArgs {
     pub id: String,
     /// The version to put back, by its number in panel_versions.
     pub version: u64,
-}
-
-/// A [`ProposePanelArgs`]' assets, each as text: a string as it is, any
-/// other JSON value as its pretty-printed text.
-fn text_assets<'de, D>(
-    deserializer: D,
-) -> Result<std::collections::BTreeMap<String, String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
-    Ok(raw
-        .into_iter()
-        .map(|(path, value)| match value {
-            serde_json::Value::String(text) => (path, text),
-            other => (path, format!("{other:#}")),
-        })
-        .collect())
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
@@ -830,7 +775,6 @@ mod tests {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
-                PROPOSE_PANEL,
                 READ_PANEL,
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
@@ -852,7 +796,6 @@ mod tests {
                 "ask_user",
                 "record_assumption",
                 "dispatch_specialist",
-                "propose_panel",
                 "read_panel",
                 "panel_versions",
                 "restore_panel",
@@ -1101,59 +1044,6 @@ mod tests {
                 new_panels: Vec::new(),
             }
         );
-    }
-
-    #[test]
-    fn propose_panel_has_no_description_or_assets_by_default() {
-        let args: ProposePanelArgs = serde_json::from_value(json!({
-            "id": "open-todos",
-            "title": "Open todos",
-            "pipeui": {"pipeui": 1},
-        }))
-        .unwrap();
-        assert_eq!(args.description, "");
-        assert_eq!(args.pipeui, json!({"pipeui": 1}));
-        assert_eq!(args.storage, None);
-        assert!(args.assets.is_empty());
-        assert!(!PANEL_ASSET_EXTENSIONS.contains(&"wasm"));
-        let local: ProposePanelArgs = serde_json::from_value(json!({
-            "id": "notes",
-            "title": "Notes",
-            "pipeui": {"pipeui": 1},
-            "assets": {"transforms/a.js": "export function run() {}"},
-            "storage": "local",
-        }))
-        .unwrap();
-        assert_eq!(local.storage, Some(PanelStorage::Local));
-        // An asset sent as JSON is kept as its text.
-        let json_asset: ProposePanelArgs = serde_json::from_value(json!({
-            "id": "notes",
-            "title": "Notes",
-            "pipeui": {"pipeui": 1},
-            "assets": {"schemas/a.json": {"type": "object"}, "web/a.txt": "hi"},
-        }))
-        .unwrap();
-        assert_eq!(
-            json_asset.assets["schemas/a.json"],
-            "{\n  \"type\": \"object\"\n}"
-        );
-        assert_eq!(json_asset.assets["web/a.txt"], "hi");
-        let listed = serde_json::from_value::<ProposePanelArgs>(json!({
-            "id": "notes",
-            "title": "Notes",
-            "pipeui": {"pipeui": 1},
-            "assets": ["web/a.txt"],
-        }));
-        assert!(listed.is_err(), "assets are a map");
-        assert_eq!(args.base, None);
-        let based: ProposePanelArgs = serde_json::from_value(json!({
-            "id": "notes",
-            "title": "Notes",
-            "pipeui": {"pipeui": 1},
-            "base": "1a2b3c4d",
-        }))
-        .unwrap();
-        assert_eq!(based.base.as_deref(), Some("1a2b3c4d"));
     }
 
     #[test]

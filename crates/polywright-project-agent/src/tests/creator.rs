@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 
 use polywright_backend::tools::{
-    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
 };
 use polywright_backend::{TaskEvent, TurnItem};
 use polywright_core::conversation::{
@@ -21,13 +21,14 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState, with_details};
+use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
 use crate::creator::{SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
 use crate::evidence::{GIT_SET_UP, VCS_EFFECT, VCS_TITLE};
-use crate::generate::{GENERATE, NO_PANELS};
+use crate::generate::{NO_DESIGNER, PANELS_FAILED};
 use crate::tasks::NO_COPY;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -67,16 +68,6 @@ pub(crate) fn start_creator(h: &mut Harness, mode: CreatorMode) -> ConversationI
         }
         other => unreachable!("{other:?}"),
     }
-}
-
-/// A propose_panel argument for a small view.
-pub(crate) fn view(id: &str) -> Value {
-    json!({
-        "id": id,
-        "title": format!("{id} panel"),
-        "description": "Made for this project",
-        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}
-    })
 }
 
 /// One step of progress.
@@ -180,20 +171,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
         // The Project Agent's first turn: the message carried over from the
         // interview, which never waits for the panels.
-        calls(vec![call("v5", PROPOSE_PANEL, view("dark-mode"))]),
-        reply("Proposed a dark mode panel."),
-        // Then the workspace generation.
-        calls(vec![
-            call("v1", PROPOSE_PANEL, view("roadmap")),
-            call("v2", PROPOSE_PANEL, view("architecture")),
-            call("v3", PROPOSE_PANEL, {
-                let mut again = view("roadmap");
-                again["base"] = json!(version_of(&view("roadmap")));
-                again
-            }),
-            call("v4", PROPOSE_PANEL, view("tests")),
-        ]),
-        reply("Hello from the Project Agent: I added three panels."),
+        reply("Noted: dark mode."),
     ]);
     // A folder with no repository, beside another project that uses git.
     rig.vcs.repo.store(false, Ordering::SeqCst);
@@ -455,19 +433,17 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         )
     );
 
-    // The carried message is answered first (what the user sent never
-    // waits for the panels), then the workspace generation runs.
-    h.message(
-        "the carried message's reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
-    );
-    h.message(
-        "the Project Agent's reply",
-        &|c| matches!(c, MessageContent::Text { text } if text.starts_with("Hello from")),
-    );
+    // The carried message is answered, and the starting panels, which only
+    // the panel designer makes, are reported as not made: there is none.
     assert_eq!(finished(&mut h), fresh);
-    let requests = h.requests(7);
-    assert_eq!(requests.len(), 7);
+    h.until("the carried message's reply", &|seen| {
+        seen.iter().any(|e| {
+            matches!(e, Event::MessageAdded { message, .. }
+                if message.content == MessageContent::Text { text: "Noted: dark mode.".to_string() })
+        })
+    });
+    let requests = h.requests(4);
+    assert_eq!(requests.len(), 4);
     assert!(
         requests[3]
             .instructions
@@ -478,51 +454,26 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             .history
             .contains(&TurnItem::user("Also add dark mode".to_string()))
     );
+    // The Project Agent never made a panel itself.
     assert_eq!(
-        requests[5].history.last(),
-        Some(&TurnItem::user(GENERATE.to_string()))
+        h.rig.store.inner.load_workspace().unwrap(),
+        WorkspaceManifest::default()
     );
-    assert!(block(&requests[5], "project").contains("name = \"Todo\""));
-    // The generation's instruction is not shown as a message.
     let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
     assert!(
-        shown.iter().all(|m| m.content
-            != MessageContent::Text {
-                text: GENERATE.to_string()
+        shown.iter().any(|m| m.content
+            == MessageContent::Notice {
+                text: format!(
+                    "The starting panels weren't made: {NO_DESIGNER} Ask the Project Agent for \
+                     them once that is fixed."
+                ),
+                tone: NoticeTone::Warning,
             }),
         "{shown:#?}"
-    );
-
-    // The generated panels were accepted at once, with no assumption
-    // recorded for them; the carried message's panel waits for the user.
-    let workspace = h.rig.store.inner.load_workspace().unwrap();
-    let views: Vec<(&str, bool)> = workspace
-        .views
-        .iter()
-        .map(|v| (v.id.as_str(), v.accepted))
-        .collect();
-    assert_eq!(
-        views,
-        [
-            ("dark-mode", false),
-            ("roadmap", true),
-            ("architecture", true),
-            ("tests", true)
-        ]
     );
     assert_eq!(
         h.count(&|e| matches!(e, Event::DecisionRecorded(r) if r.decided_by == DecidedBy::Agent)),
         0
-    );
-    assert_eq!(
-        result_of(&requests[6], "v1"),
-        (
-            format!(
-                "Added the panel \"roadmap panel\" to the workspace, at version {}.",
-                version_of(&view("roadmap"))
-            ),
-            false
-        )
     );
 
     let all = h.all();
@@ -538,8 +489,11 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
                 Some("Writing index.html")
             ),
             step(CreationStep::Scaffold, StepState::Done, None),
-            step(CreationStep::Panels, StepState::Running, None),
-            step(CreationStep::Panels, StepState::Done, Some("3 panels")),
+            step(
+                CreationStep::Panels,
+                StepState::Failed(PANELS_FAILED.to_string()),
+                Some(NO_DESIGNER)
+            ),
         ]
     );
     // Setting up was recorded as it went, on this machine.
@@ -555,7 +509,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     );
     assert_eq!(record.agent, Some(fresh.clone()));
     assert_eq!(record.task(SCAFFOLD_TASK), Some(&task));
-    assert_eq!(record.panels, ["architecture", "roadmap", "tests"]);
+    assert!(record.panels.is_empty());
     assert_eq!(
         record.steps,
         progress(&all)[..]
@@ -772,7 +726,7 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     // It was already a repository: git was left alone.
     assert!(h.rig.vcs.calls().is_empty());
     let all = h.all();
-    // The Project Agent's first turn only replied, so no panels were made.
+    // No designer ran, and nothing else makes panels: the step says so.
     assert_eq!(
         progress(&all),
         [
@@ -784,11 +738,10 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
                 StepState::Failed(SCAFFOLD_NOT_STARTED.to_string()),
                 Some(problem)
             ),
-            step(CreationStep::Panels, StepState::Running, None),
             step(
                 CreationStep::Panels,
-                StepState::Failed(NO_PANELS.to_string()),
-                None
+                StepState::Failed(PANELS_FAILED.to_string()),
+                Some(NO_DESIGNER)
             ),
         ]
     );
@@ -861,12 +814,7 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
 fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     let mut empty = proposal();
     empty["starting_setup"] = json!("  ");
-    let mut h = creator_rig(vec![
-        calls(vec![call("p", PROPOSE_PROJECT, empty)]),
-        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
-        reply("Added a roadmap."),
-    ])
-    .start();
+    let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, empty)])]).start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A todo app");
     accept_proposal(&mut h, &creator);
@@ -877,8 +825,11 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
         progress(&all)[2..],
         [
             step(CreationStep::Scaffold, StepState::Skipped, None),
-            step(CreationStep::Panels, StepState::Running, None),
-            step(CreationStep::Panels, StepState::Done, Some("1 panel")),
+            step(
+                CreationStep::Panels,
+                StepState::Failed(PANELS_FAILED.to_string()),
+                Some(NO_DESIGNER)
+            ),
         ]
     );
     let shown = crate::context::messages(&h.rig.store.transcript(&fresh));

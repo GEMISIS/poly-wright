@@ -1,40 +1,15 @@
 //! The Project Agent's panel version tools: read_panel, which shows a
-//! panel whole with the version it is at; the `base` a replace must name;
-//! panel_versions; and restore_panel.
+//! panel whole with the version it is at; panel_versions; and
+//! restore_panel.
 
-use polywright_backend::tools::{PanelIdArgs, ProposePanelArgs, RestorePanelArgs};
+use polywright_backend::tools::{PanelIdArgs, RestorePanelArgs};
 use polywright_core::panel_versions::{self, ChangedBy, PanelState};
 
 use crate::calls::NO_STATE;
 use crate::service::Service;
 use crate::tools::LIMITS;
 
-/// The hint a replace without the panel's current version is given.
-pub(crate) const BASE_HINT: &str =
-    "Read it with read_panel first, then base your change on what it holds.";
-
 impl Service {
-    /// Whether `args` may replace what is there: a new panel may, and so may
-    /// one whose `base` is the version the panel is at now. Otherwise why
-    /// not, with that version.
-    pub(crate) fn based(&self, args: &ProposePanelArgs) -> Result<(), String> {
-        let Some(now) = self.panel_hash(&args.id) else {
-            return Ok(());
-        };
-        let id = &args.id;
-        match args.base.as_deref() {
-            Some(base) if base == now => Ok(()),
-            Some(base) => Err(format!(
-                "The panel \"{id}\" changed since version {base}: it is at version {now} now. \
-                 {BASE_HINT}"
-            )),
-            None => Err(format!(
-                "The panel \"{id}\" exists, at version {now}: replacing it needs `base`. \
-                 {BASE_HINT}"
-            )),
-        }
-    }
-
     /// read_panel: the panel's version, its file and its assets, within
     /// [`LIMITS`]'s output.
     pub(crate) fn read_panel(&self, args: &PanelIdArgs) -> Result<String, String> {
@@ -97,10 +72,9 @@ impl Service {
 /// The panel `id` in `state` as read_panel shows it, its assets' text
 /// within `budget` bytes all told.
 pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String {
-    let hash = state.hash();
     let mut text = panel_body(id, state, budget);
     text.push_str(&format!(
-        "\nTo change it, call propose_panel with base \"{hash}\"."
+        "\nTo change it, dispatch the `panel_designer` and name the panel \"{id}\" in the task."
     ));
     text
 }

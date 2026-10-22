@@ -249,9 +249,6 @@ fn dispatch_and_views_follow_the_autonomy_level() {
         &spending(AutonomyLevel::GuideMe, CategoryRule::Proceed),
         false
     ));
-    assert!(!accept_view(&at(AutonomyLevel::GuideMe)));
-    assert!(!accept_view(&at(AutonomyLevel::Balanced)));
-    assert!(accept_view(&at(AutonomyLevel::Autonomous)));
     assert_eq!(interaction_door(), Door::OneWay);
 }
 

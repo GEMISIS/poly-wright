@@ -1,42 +1,43 @@
 use std::collections::BTreeMap;
 
-use polywright_backend::tools::{PANEL_VERSIONS, PROPOSE_PANEL, READ_PANEL, RESTORE_PANEL};
+use polywright_backend::tools::{PANEL_VERSIONS, READ_PANEL, RESTORE_PANEL};
 use polywright_core::panel::PanelStorage;
 use polywright_core::store::StateStore;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::*;
-use crate::tests::support::{Rig, call, calls, reply, result_of, version_of};
+use crate::tests::support::{Rig, call, calls, reply, result_of};
 
-/// propose_panel's arguments for the panel `todos` saying `text`.
-fn todos(text: &str) -> Value {
-    json!({
-        "id": "todos",
-        "title": "Todos",
-        "description": "",
-        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": text}}
-    })
+/// The panel `todos` saying `text`, kept with the project.
+fn todos(text: &str) -> ViewSpec {
+    ViewSpec {
+        id: "todos".to_string(),
+        title: "Todos".to_string(),
+        description: String::new(),
+        doc: json!({"pipeui": 1, "ui": {"kind": "text", "text": text}}),
+        accepted: true,
+        storage: PanelStorage::Committed,
+        error: None,
+    }
+}
+
+/// `view` as a version of it holds it, with no assets.
+fn state_of(view: &ViewSpec) -> PanelState {
+    PanelState {
+        storage: view.storage,
+        panel: polywright_core::panel::to_json(&view.panel_file()),
+        assets: BTreeMap::new(),
+    }
 }
 
 #[test]
-fn a_panel_is_read_then_replaced_from_the_version_read() {
-    let first = todos("one");
-    let mut stale = todos("two");
-    stale["base"] = json!("00000000");
-    let mut based = todos("two");
-    based["base"] = json!(version_of(&first));
-    let mut h = Rig::new(vec![
+fn a_panel_is_read_its_versions_listed_and_one_restored() {
+    let rig = Rig::new(vec![
         calls(vec![
-            call("new", PROPOSE_PANEL, first.clone()),
             call("read", READ_PANEL, json!({"id": "todos"})),
             call("ghost", READ_PANEL, json!({"id": "ghost"})),
-            call("unbased", PROPOSE_PANEL, todos("two")),
-            call("stale", PROPOSE_PANEL, stale),
-            call("based", PROPOSE_PANEL, based),
             call("none", PANEL_VERSIONS, json!({"id": "ghost"})),
-        ]),
-        calls(vec![
             call("listed", PANEL_VERSIONS, json!({"id": "todos"})),
             call("back", RESTORE_PANEL, json!({"id": "todos", "version": 1})),
             call(
@@ -46,18 +47,30 @@ fn a_panel_is_read_then_replaced_from_the_version_read() {
             ),
         ]),
         reply("Done."),
-    ])
-    .start();
+    ]);
+    let (one, two) = (todos("one"), todos("two"));
+    let root = rig.project.root.clone();
+    for (view, by) in [(&one, ChangedBy::Earlier), (&two, ChangedBy::You)] {
+        rig.store
+            .inner
+            .save_workspace(&WorkspaceManifest {
+                views: vec![view.clone()],
+            })
+            .unwrap();
+        panel_versions::record_state(&root, "todos", &state_of(view), by, "").unwrap();
+    }
+    let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "Change the todos");
+    h.say(&conversation, "Go back on the todos");
     h.turn_finished();
-    let requests = h.requests(3);
-    let one = version_of(&first);
-    let two = version_of(&todos("two"));
+    let requests = h.requests(2);
+    let (one, two) = (state_of(&one).hash(), state_of(&two).hash());
     let (read, error) = result_of(&requests[1], "read");
-    assert!(!error, "{read} / {:?}", result_of(&requests[1], "new"));
-    assert!(read.starts_with(&format!("The panel \"todos\", at version {one}.")));
-    assert!(read.ends_with(&format!("call propose_panel with base \"{one}\".")));
+    assert!(!error, "{read}");
+    assert!(read.starts_with(&format!("The panel \"todos\", at version {two}.")));
+    assert!(read.ends_with(
+        "To change it, dispatch the `panel_designer` and name the panel \"todos\" in the task."
+    ));
     assert_eq!(
         result_of(&requests[1], "ghost"),
         (
@@ -65,42 +78,21 @@ fn a_panel_is_read_then_replaced_from_the_version_read() {
             true
         )
     );
-    let (unbased, error) = result_of(&requests[1], "unbased");
-    assert!(error);
-    assert_eq!(
-        unbased,
-        format!(
-            "The panel \"todos\" exists, at version {one}: replacing it needs `base`. {BASE_HINT}"
-        )
-    );
-    let (stale, error) = result_of(&requests[1], "stale");
-    assert!(error);
-    assert!(stale.starts_with(&format!(
-        "The panel \"todos\" changed since version 00000000: it is at version {one} now."
-    )));
-    let (based, error) = result_of(&requests[1], "based");
-    assert!(!error, "{based}");
-    assert!(based.contains(&format!("at version {two}")), "{based}");
     assert_eq!(
         result_of(&requests[1], "none").0,
         "PolyWright has kept no versions of the panel \"ghost\" yet."
     );
-    let listed = result_of(&requests[2], "listed").0;
+    let listed = result_of(&requests[1], "listed").0;
     assert!(listed.starts_with("The versions of the panel \"todos\", newest first"));
-    assert!(listed.contains("- 2 · "), "{listed}");
     assert!(
-        listed.contains(&format!(
-            "· Project Agent · 1 file changed · {two} (the panel now)"
-        )),
+        listed.contains(&format!("· {two} (the panel now)")),
         "{listed}"
     );
-    assert!(listed.contains(&format!("· Project Agent · 1 file kept · {one}")));
-    let (back, error) = result_of(&requests[2], "back");
+    assert!(listed.contains(&format!("· {one}")), "{listed}");
+    let (back, error) = result_of(&requests[1], "back");
     assert!(!error, "{back}");
     assert!(back.starts_with("Restored version 1 of the panel \"todos\": it is at version "));
-    assert!(result_of(&requests[2], "missing").1);
-    // The panel the rejected replaces were refused for never counted
-    // against propose_panel's two tries.
+    assert!(result_of(&requests[1], "missing").1);
     let saved = h.rig.store.inner.load_workspace().unwrap();
     assert_eq!(saved.views[0].doc["ui"]["text"], "one");
     h.stop();
@@ -147,31 +139,4 @@ fn a_panel_read_whole_keeps_its_assets_within_the_budget() {
         ..state
     };
     assert!(!panel_text("todos", &bare, 300).contains("Its assets"));
-}
-
-#[test]
-fn a_broken_panel_needs_no_base() {
-    let unit = Rig::new(Vec::new()).unit();
-    let broken = ViewSpec {
-        error: Some("not a panel file".to_string()),
-        ..ViewSpec::from_panel(
-            polywright_core::panel::PanelFile {
-                id: "todos".to_string(),
-                title: "Todos".to_string(),
-                description: String::new(),
-                doc: json!(null),
-            },
-            PanelStorage::Committed,
-            true,
-        )
-    };
-    unit.rig
-        .store
-        .inner
-        .save_workspace(&WorkspaceManifest {
-            views: vec![broken],
-        })
-        .unwrap();
-    let args: ProposePanelArgs = serde_json::from_value(todos("one")).unwrap();
-    assert_eq!(unit.service.based(&args), Ok(()));
 }

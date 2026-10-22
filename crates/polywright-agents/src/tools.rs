@@ -8,8 +8,7 @@
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
-    FOLLOW_UP_TASK, KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP,
-    PANEL_ASSET_EXTENSIONS, PANEL_ASSETS_CAP, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT,
+    FOLLOW_UP_TASK, KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
@@ -91,7 +90,6 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         check_capability(),
         keep_attachment(),
         save_item(),
-        propose_panel(),
         read_panel(),
         panel_versions(),
         restore_panel(),
@@ -502,71 +500,6 @@ fn stop_task() -> ToolSpec {
     )
 }
 
-/// `propose_panel`'s `pipeui` is an open object, not the catalog's document
-/// schema: model APIs refuse a schema that refers back to itself or nests
-/// past a few levels, and a panel's element tree does both. The format is in
-/// the agent's instructions, and the call checks the document and reports
-/// each problem by its pointer.
-fn propose_panel() -> ToolSpec {
-    let assets = format!(
-        "The panel's assets, by path in its folder (such as transforms/summarize.js or \
-         web/index.html), as text: the scripts, pages and schema files the document names. Each \
-         at most {} KB, {} KB in all, with one of these extensions: {}. A wasm component \
-         can't be sent here.",
-        PANEL_ASSET_CAP / 1024,
-        PANEL_ASSETS_CAP / 1024,
-        PANEL_ASSET_EXTENSIONS.join(", ")
-    );
-    let parameters = json!({
-        "type": "object",
-        "properties": {
-            "id": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$",
-                "description": "A stable id in kebab-case, such as open-todos; it names the panel's file. Reusing an id replaces that panel."
-            },
-            "title": {
-                "type": "string",
-                "description": "The panel's title, shown in the panel list."
-            },
-            "description": {
-                "type": "string",
-                "description": "What the panel is for, in one line."
-            },
-            "storage": {
-                "type": "string",
-                "enum": ["committed", "local"],
-                "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
-            },
-            "pipeui": {
-                "type": "object",
-                "description": "The panel document, {\"pipeui\": 1, ...}, in the format your instructions describe."
-            },
-            "assets": {
-                "type": "object",
-                "additionalProperties": {"type": "string"},
-                "description": assets
-            },
-            "base": {
-                "type": "string",
-                "description": "The version of the panel this replaces, as read_panel gives it. Needed when the id is a panel already; leave it out for a new panel."
-            }
-        },
-        "required": ["id", "title", "pipeui"],
-        "additionalProperties": false
-    });
-    spec(
-        PROPOSE_PANEL,
-        "Propose a panel for this project's workspace: a pipeui document in the format your \
-         instructions describe, with its assets. It is checked first, its transforms' inline \
-         tests included, and an error report says what to fix and where: fix it and call again. \
-         After two rejected calls in one turn it refuses more: dispatch the panel_designer. \
-         Unless the user chose Autonomous, it waits for them to accept it. To replace a panel, \
-         read it with read_panel first and pass its version as `base`.",
-        parameters,
-    )
-}
-
 /// The parameters of a tool that names one panel.
 fn panel_id() -> Value {
     json!({
@@ -587,8 +520,8 @@ fn read_panel() -> ToolSpec {
     spec(
         READ_PANEL,
         "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
-         schemas/). Read it before you change it, and pass its version to propose_panel as \
-         `base`.",
+         schemas/). To change it, dispatch the panel_designer and name the panel's id in the \
+         task.",
         panel_id(),
     )
 }

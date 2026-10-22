@@ -1,11 +1,11 @@
 //! The decision policy at work: assumptions, Guide me before a dispatch, and
-//! proposed views.
+//! the questions that always take free text.
 
 use std::collections::BTreeMap;
 
 use polywright_backend::TaskEvent;
 use polywright_backend::fake::FakeBackendCall;
-use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PANEL, RECORD_ASSUMPTION};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, RECORD_ASSUMPTION};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door,
@@ -15,12 +15,10 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
-use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event, Subject};
 use serde_json::{Value, json};
 
 use super::support::*;
-use crate::calls::BAD_VIEW_ID;
 use crate::turn::OPTIONS_ONLY;
 
 fn assumption(category: &str, impact: &str, revert: Option<&str>) -> Value {
@@ -369,146 +367,6 @@ fn guide_me_does_not_dispatch_on_no() {
             .calls()
             .iter()
             .any(|c| matches!(c, FakeBackendCall::Start(_)))
-    );
-    h.stop();
-}
-
-fn view(id: &str, title: &str) -> Value {
-    json!({
-        "id": id,
-        "title": title,
-        "description": "Open work",
-        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}
-    })
-}
-
-#[test]
-fn proposed_views_wait_for_the_user_unless_autonomous() {
-    let mut replace = view("todos", "Open todos");
-    replace["base"] = json!(version_of(&view("todos", "Todos")));
-    let mut h = Rig::new(vec![
-        calls(vec![
-            call("v1", PROPOSE_PANEL, view("todos", "Todos")),
-            call("v2", PROPOSE_PANEL, replace),
-            call(
-                "bad",
-                PROPOSE_PANEL,
-                json!({"id": "x", "title": "X", "pipeui": {"pipeui": 1}}),
-            ),
-            call("blank", PROPOSE_PANEL, view(" ", "Blank")),
-        ]),
-        reply("Proposed."),
-    ])
-    .start();
-    let conversation = h.open();
-    h.say(&conversation, "Show my todos");
-    let workspace = match h.next("the workspace", &|e| matches!(e, Event::Workspace(_))) {
-        Event::Workspace(workspace) => workspace,
-        other => unreachable!("{other:?}"),
-    };
-    assert_eq!(workspace.views.len(), 1);
-    assert!(!workspace.views[0].accepted);
-    h.turn_finished();
-    let request = &h.requests(2)[1];
-    assert_eq!(
-        result_of(request, "v1").0,
-        format!(
-            "Proposed the panel \"Todos\", at version {}; it shows as Proposed until the user \
-             accepts or removes it.",
-            version_of(&view("todos", "Todos"))
-        )
-    );
-    assert!(
-        result_of(request, "v2")
-            .0
-            .starts_with("Proposed the panel \"Open todos\"")
-    );
-    assert_eq!(
-        result_of(request, "bad"),
-        (
-            "The panel doesn't check. Fix every error and call propose_panel again with the \
-             whole panel:\nerror[json] /ui: a panel needs a ui element"
-                .to_string(),
-            true
-        )
-    );
-    assert_eq!(result_of(request, "blank").0, BAD_VIEW_ID);
-    let saved = h.rig.store.inner.load_workspace().unwrap();
-    assert_eq!(saved.views.len(), 1);
-    assert_eq!(saved.views[0].title, "Open todos");
-    assert!(
-        !h.all()
-            .iter()
-            .any(|e| matches!(e, Event::DecisionRecorded(_)))
-    );
-    h.stop();
-}
-
-#[test]
-fn autonomous_accepts_a_view_and_records_the_assumption() {
-    let mut h = Rig::new(vec![
-        calls(vec![call("v", PROPOSE_PANEL, view("todos", "Todos"))]),
-        reply("Added."),
-    ])
-    .settings(settings(AutonomyLevel::Autonomous))
-    .start();
-    let conversation = h.open();
-    h.say(&conversation, "Show my todos");
-    h.message("the assumption", &|c| {
-        matches!(c, MessageContent::Assumption { .. })
-    });
-    let record = decision(&mut h);
-    assert_eq!(record.summary, "Added the panel \"Todos\"");
-    assert_eq!(
-        (record.category, record.impact, record.decided_by),
-        (DecisionCategory::Design, Impact::Low, DecidedBy::Agent)
-    );
-    match h.next("the workspace", &|e| matches!(e, Event::Workspace(_))) {
-        Event::Workspace(workspace) => assert!(workspace.views[0].accepted),
-        other => unreachable!("{other:?}"),
-    }
-    h.turn_finished();
-    assert_eq!(
-        result_of(&h.requests(2)[1], "v").0,
-        format!(
-            "Added the panel \"Todos\" to the workspace, at version {}.",
-            version_of(&view("todos", "Todos"))
-        )
-    );
-    h.stop();
-}
-
-#[test]
-fn a_view_that_cannot_be_stored_says_why() {
-    let mut h = Rig::new(vec![
-        calls(vec![call("load", PROPOSE_PANEL, view("a", "A"))]),
-        reply("Hm."),
-        calls(vec![call("save", PROPOSE_PANEL, view("a", "A"))]),
-        reply("Hm again."),
-    ])
-    .start();
-    h.rig.store.fail.set("load_workspace");
-    let conversation = h.open();
-    h.say(&conversation, "View please");
-    h.turn_finished();
-    h.rig.store.fail.clear("load_workspace");
-    h.rig.store.fail.set("save_workspace");
-    h.say(&conversation, "Again");
-    h.turn_finished();
-    let requests = h.requests(4);
-    assert!(
-        result_of(&requests[1], "load")
-            .0
-            .starts_with("Could not read the workspace: ")
-    );
-    assert!(
-        result_of(&requests[3], "save")
-            .0
-            .starts_with("Could not save the panel in .polywright/: ")
-    );
-    assert_eq!(
-        h.rig.store.inner.load_workspace().unwrap(),
-        WorkspaceManifest::default()
     );
     h.stop();
 }

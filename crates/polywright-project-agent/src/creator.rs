@@ -40,7 +40,7 @@ use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR,
 
 use crate::context;
 use crate::conversation::{Conversation, Purpose, new_message};
-use crate::generate::{Designer, Generation, Progress, starting_request};
+use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress, starting_request};
 use crate::service::{Service, State};
 use crate::starting::{FIX_PROPOSAL, workflow_words};
 use crate::turn::conversation;
@@ -173,9 +173,7 @@ impl Service {
     ) -> Result<(), String> {
         let scaffolds = proposal.scaffolds();
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
-        if proposal.mode == CreatorMode::NewProject {
-            record.panels_request = Some(starting_request(&proposal.args));
-        }
+        record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
         self.begin_record(record);
         let args = proposal.args;
@@ -205,9 +203,7 @@ impl Service {
             return Err(format!("Could not create {MARKER_DIR}/: {error}"));
         }
         self.progress(CreationStep::SaveConfig, StepState::Done, None);
-        if proposal.mode == CreatorMode::NewProject {
-            self.state().starting_panels = Some(starting_request(&args));
-        }
+        self.state().starting_panels = Some(starting_request(&args));
         self.refresh_setup();
         let tools = args.tools.join(", ");
         let choice = format!("{}: {} ({tools})", args.name, args.kind);
@@ -371,15 +367,14 @@ impl Service {
         fresh.queue = carried;
         let designer = match self.rehome_designer(state, &id, &mut fresh) {
             true => Designer::Working(Progress::default()),
-            false => state
-                .starting_panels
-                .take()
-                .map_or(Designer::Off, Designer::Waiting),
+            // Its request was taken by a planner that started early and has
+            // ended since.
+            false => state.starting_panels.take().map_or_else(
+                || Designer::Ended(NO_PANELS_MADE.to_string()),
+                Designer::Waiting,
+            ),
         };
-        fresh.generation = Some(Generation {
-            designer,
-            ..Generation::default()
-        });
+        fresh.generation = Some(Generation { designer });
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);
@@ -471,4 +466,4 @@ pub(crate) const AGENTS_EFFECT: &str = " Each of its agents is designed for it, 
 
 /// What setting up an existing project does.
 pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your \
-    project, so its panels and preferences travel with it. Nothing else in your project changes.";
+    project, so its panels and preferences travel with it, and has the panel designer make its starting panels. Nothing else in your project's own files changes.";

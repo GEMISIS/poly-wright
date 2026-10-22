@@ -1,14 +1,11 @@
 //! How much the Project Agent may do in its own turn before it hands the
 //! rest to a task.
 //!
-//! The conversation is for answers, plans and tiny panels; anything that
-//! takes more than a few seconds belongs to a specialist. Past
-//! [`INLINE_ROUNDS`] tool rounds or [`INLINE_MS`] of one turn without a
-//! hand-off, the round's last tool result tells the agent to hand the rest
-//! off now, and after [`PANEL_TRIES`] rejected propose_panel calls in a turn
-//! further ones are refused in favour of the panel designer, with the last
-//! report passed on. Whatever it does, a turn still stops at
-//! [`crate::turn::MAX_TOOL_ROUNDS`].
+//! The conversation is for answers and plans; anything that takes more than
+//! a few seconds belongs to a specialist. Past [`INLINE_ROUNDS`] tool rounds
+//! or [`INLINE_MS`] of one turn without a hand-off, the round's last tool
+//! result tells the agent to hand the rest off now. Whatever it does, a turn
+//! still stops at [`crate::turn::MAX_TOOL_ROUNDS`].
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -18,27 +15,17 @@ use polywright_backend::tools::{ASK_USER, CREATE_SPECIALIST, DISPATCH_SPECIALIST
 use polywright_core::ConversationId;
 use polywright_core::conversation::ConversationKind;
 
-use crate::calls::NOT_CHECKED;
-use crate::context::clipped;
 use crate::service::Service;
 use crate::turn::conversation;
 
 /// Tool rounds in one turn, without a hand-off, after which the agent is
-/// told to hand the rest to a task: room for a few reads and a tiny
-/// panel's two tries, a third of [`crate::turn::MAX_TOOL_ROUNDS`].
+/// told to hand the rest to a task: room for a few reads, a third of [`crate::turn::MAX_TOOL_ROUNDS`].
 pub(crate) const INLINE_ROUNDS: u32 = 8;
 
 /// Milliseconds of one turn, its model calls included, after which the
 /// same: "more than a few seconds", with room for one slow model call. A
 /// turn ends while it waits on the user, so that wait never counts.
 pub(crate) const INLINE_MS: u64 = 20_000;
-
-/// Rejected propose_panel calls in one turn after which more are refused:
-/// a panel that fails twice is not a tiny one.
-pub(crate) const PANEL_TRIES: u32 = 2;
-
-/// The most bytes of the last report a refused propose_panel passes on.
-pub(crate) const REPORT_BYTES: usize = 2 * 1024;
 
 /// The calls that hand work off or check in with the user, which start the
 /// inline budget again when they do not fail.
@@ -63,10 +50,6 @@ pub(crate) struct Budget {
     started: Instant,
     /// Tool rounds since then.
     rounds: u32,
-    /// propose_panel calls this turn that were rejected.
-    rejected: u32,
-    /// The last rejected propose_panel call's report.
-    report: String,
 }
 
 impl Default for Budget {
@@ -74,8 +57,6 @@ impl Default for Budget {
         Self {
             started: Instant::now(),
             rounds: 0,
-            rejected: 0,
-            report: String::new(),
         }
     }
 }
@@ -85,18 +66,6 @@ impl Default for Budget {
 pub(crate) fn hands_off(call: &str, result: Option<&TurnItem>) -> bool {
     HAND_OFFS.contains(&call)
         && !matches!(result, Some(TurnItem::ToolResult { is_error: true, .. }))
-}
-
-/// Why propose_panel is refused once [`PANEL_TRIES`] calls were rejected,
-/// with the last `report`.
-pub(crate) fn panel_refused(report: &str) -> String {
-    format!(
-        "Not run: propose_panel was rejected {PANEL_TRIES} times this turn, so this panel is \
-         work for a task. Dispatch the `panel_designer` with dispatch_specialist: say what the \
-         panel shows, where its data comes from and what its controls do, name its id if it \
-         replaces a panel, and pass on what the last check found:\n{}",
-        clipped(report, REPORT_BYTES)
-    )
 }
 
 impl Service {
@@ -127,32 +96,5 @@ impl Service {
         if spent && let Some(TurnItem::ToolResult { output, .. }) = results.last_mut() {
             output.push_str(HAND_OFF_NOW);
         }
-    }
-
-    /// propose_panel under its cap: refused once [`PANEL_TRIES`] calls this
-    /// turn were rejected; otherwise `propose`, counting it if rejected.
-    pub(crate) fn capped_panel(
-        &self,
-        id: &ConversationId,
-        propose: impl FnOnce() -> Result<String, String>,
-    ) -> Result<String, String> {
-        {
-            let mut state = self.state();
-            let budget = &conversation(&mut state, id).budget;
-            if budget.rejected >= PANEL_TRIES {
-                return Err(panel_refused(&budget.report));
-            }
-        }
-        let outcome = propose();
-        if let Err(report) = &outcome {
-            let mut state = self.state();
-            let budget = &mut conversation(&mut state, id).budget;
-            budget.rejected += 1;
-            budget.report = report
-                .strip_prefix(NOT_CHECKED)
-                .unwrap_or(report)
-                .to_string();
-        }
-        outcome
     }
 }

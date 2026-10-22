@@ -14,10 +14,10 @@ use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
     CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, KEEP_ATTACHMENT,
-    KeepAttachmentArgs, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT,
-    PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs, READ_FILE, READ_PANEL,
-    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
-    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
+    KeepAttachmentArgs, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, PanelIdArgs, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG,
+    RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK,
+    SaveItemArgs, TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -26,19 +26,11 @@ use polywright_core::conversation::{
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
-use polywright_core::panel::valid_panel_id;
-use polywright_core::panel_versions::ChangedBy;
-use polywright_core::worker::Event;
-use polywright_core::workspace::ViewSpec;
-use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
+use polywright_core::{ConversationId, DecisionId, QuestionId};
 use serde_json::Value;
 
 use crate::conversation::{Asked, Outstanding, Purpose, tool_result};
 use crate::json_error;
-use crate::panel_assets::{
-    FolderAssets, ProposedAssets, assets_problem, panel_folder, write_assets,
-};
-use crate::panels::{document_of, panel_document};
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tools::{self, LIMITS};
@@ -48,15 +40,6 @@ use crate::turn::conversation;
 pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask the user to \
     choose \"Keep state here\" in the banner above the conversation, which creates \
     .polywright/, then try again.";
-
-/// What the Project Agent is told about a panel id that cannot name a file.
-pub(crate) const BAD_VIEW_ID: &str = "A panel's id names its file: use 1 to 64 lowercase \
-    letters, digits and dashes, such as \"open-todos\".";
-
-/// What a propose_panel call whose document doesn't check is told, before
-/// the report.
-pub(crate) const NOT_CHECKED: &str = "The panel doesn't check. Fix every error and call \
-    propose_panel again with the whole panel:\n";
 
 /// How an assumption is undone when the agent does not say.
 pub(crate) const DEFAULT_REVERT: &str = "Tell the Project Agent to change it.";
@@ -155,15 +138,6 @@ impl Service {
             SAVE_ITEM => tools::parse(name, args, schema)
                 .and_then(|args: SaveItemArgs| self.save_item(&args))
                 .map(Some),
-            // A replace built on an old version is refused before it counts
-            // as a rejected panel: reading it first is the fix, not another try.
-            PROPOSE_PANEL => match tools::parse::<ProposePanelArgs>(name, args, schema) {
-                Ok(args) => self
-                    .based(&args)
-                    .and_then(|()| self.capped_panel(id, || self.propose_panel(id, args))),
-                Err(error) => self.capped_panel(id, || Err(error)),
-            }
-            .map(Some),
             READ_PANEL => tools::parse(name, args, schema)
                 .and_then(|args: PanelIdArgs| self.read_panel(&args))
                 .map(Some),
@@ -278,109 +252,6 @@ impl Service {
             },
         );
         self.record_decision(&mut state, record);
-    }
-
-    /// propose_panel: check the panel's pipeui document (an object, or a
-    /// string holding one) with its assets (the call's, then its
-    /// folder's), running its inline transform tests,
-    /// then write the call's assets into its folder and save its panel
-    /// file, kept where the call says, else where the panel it replaces is,
-    /// else where the project keeps panels. A document that doesn't check
-    /// comes back with its report, for the agent to fix and call again.
-    /// Autonomous accepts it, and so does the workspace generation that
-    /// follows the user's approval of the project, which counts it as one
-    /// of its panels.
-    fn propose_panel(&self, id: &ConversationId, args: ProposePanelArgs) -> Result<String, String> {
-        if !self.store.exists() {
-            return Err(NO_STATE.to_string());
-        }
-        if !valid_panel_id(&args.id) {
-            return Err(BAD_VIEW_ID.to_string());
-        }
-        if let Some(problem) = assets_problem(&args.assets) {
-            return Err(format!(
-                "{problem} Fix the assets and call propose_panel again."
-            ));
-        }
-        let generating = self.generating(id);
-        let accepted = generating || policy::accept_view(&self.preferences());
-        let title = args.title.clone();
-        let view_id = args.id.clone();
-        let mut workspace = self
-            .store
-            .load_workspace()
-            .map_err(|error| format!("Could not read the workspace: {error}"))?;
-        let known = workspace.views.iter().position(|known| known.id == args.id);
-        let storage = args
-            .storage
-            .or_else(|| known.map(|at| workspace.views[at].storage))
-            .unwrap_or_else(|| self.panel_storage());
-        let document = document_of(args.pipeui)?;
-        let document = panel_document(document, &args.id, &args.title, &args.description);
-        let folder = panel_folder(&self.project.root, storage, &args.id);
-        let assets = ProposedAssets {
-            assets: args.assets,
-            folder: FolderAssets {
-                dir: folder.clone(),
-            },
-        };
-        let mut report = (self.validate_panel)(&document, &assets);
-        self.check_kinds(&document, &mut report);
-        if !report.is_ok() {
-            return Err(format!("{NOT_CHECKED}{report}"));
-        }
-        let ids = [args.id.clone()];
-        let changing = self.panel_change();
-        self.before_panel_change(&ids);
-        write_assets(&folder, &assets.assets)
-            .map_err(|error| format!("Could not write the panel's assets: {error}"))?;
-        let warnings = match report.warnings.is_empty() {
-            true => String::new(),
-            false => format!(" Worth fixing:\n{report}"),
-        };
-        let view = ViewSpec {
-            id: args.id,
-            title: args.title,
-            description: args.description,
-            doc: document,
-            accepted,
-            storage,
-            error: None,
-        };
-        match known {
-            Some(at) => workspace.views[at] = view,
-            None => workspace.views.push(view),
-        }
-        self.store
-            .save_workspace(&workspace)
-            .map_err(|error| format!("Could not save the panel in {MARKER_DIR}/: {error}"))?;
-        self.after_panel_change(&ids, ChangedBy::Agent, "");
-        drop(changing);
-        let version = self.panel_hash(&view_id).unwrap_or_default();
-        if generating {
-            self.generated_panel(id, &view_id);
-        } else if accepted {
-            self.note_assumption(
-                id,
-                agent_decision(
-                    id,
-                    format!("Added the panel \"{title}\""),
-                    format!("Show the panel \"{title}\" in the workspace"),
-                    "Autonomous mode accepts the panels the Project Agent proposes.".to_string(),
-                    (DecisionCategory::Design, Impact::Low),
-                    "Remove the panel from the Panels list.".to_string(),
-                ),
-            );
-        }
-        self.emit(Event::Workspace(workspace));
-        Ok(if accepted {
-            format!("Added the panel \"{title}\" to the workspace, at version {version}.{warnings}")
-        } else {
-            format!(
-                "Proposed the panel \"{title}\", at version {version}; it shows as Proposed until \
-                 the user accepts or removes it.{warnings}"
-            )
-        })
     }
 }
 

@@ -18,24 +18,18 @@
 //! ([`added_card`]), with no model turn, like a finished task's.
 //!
 //! When the designer cannot run (Leviath is not ready, say), fails or makes
-//! no panels, and for a codebase that already exists (whose set-up promised
-//! to change nothing in it), the Project Agent makes the panels itself, on
-//! a turn of their own: the conversation is given [`GENERATE`] as a turn's
-//! input once nothing the user sent waits for an answer, and without a
-//! message in the transcript, since it is PolyWright asking, not the user.
-//! Panels it proposes during that one turn are accepted at once; from the
-//! next turn on, panels wait for the user again unless they chose
-//! Autonomous.
-//!
-//! Either way, once the designer's panels are in, or that turn ends however
-//! it ends, the Panels step is reported and then [`Event::CreationFinished`],
-//! so the project always opens.
+//! no panels, the Panels step fails with the reason and a notice in the
+//! conversation says so ([`Service::designer_failed`]); there is no other
+//! way to make panels, so the user can ask the Project Agent for them again
+//! once the designer can run. Either way, once the designer's panels are in
+//! or that is reported, the Panels step is reported and then
+//! [`Event::CreationFinished`], so the project always opens.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs, ProposedAgent};
-use polywright_backend::{ReasonerError, TaskEvent};
+use polywright_backend::TaskEvent;
+use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::panel::PanelStorage;
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -48,20 +42,7 @@ use crate::land::landing_outcome;
 use crate::panels::{Gathered, PANEL_DESIGNER, join};
 use crate::service::Service;
 use crate::tasks::Launch;
-use crate::turn::{End, conversation};
-
-/// What the Project Agent is asked on the turn in which it makes a new
-/// project's panels itself.
-pub(crate) const GENERATE: &str = "PolyWright has just set this project up with the user, and \
-    its workspace has no panels yet. Propose 2-4 starting panels that fit this project, each with \
-    propose_panel: the panels the user will actually reach for while doing this project's work, \
-    chosen by what the project is (it may be any kind of work, not only code), such as where its \
-    work items stand, what is scheduled, the files it keeps, its roadmap or how it fits \
-    together, reading the project's own files through file sources, and starting from a recipe \
-    where one fits. Read the project first if you need to. The user approved the project, so \
-    these panels are added to the workspace straight away. Don't ask the user anything or \
-    dispatch specialists for this. When the panels are in, say in a sentence or two what you \
-    added and what the user might do next.";
+use crate::turn::conversation;
 
 /// The panel designer's task at creation.
 pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for this new \
@@ -70,14 +51,6 @@ pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for t
     items, which starts the agent that makes them; the rest show where its work stands, what is \
     scheduled, the files it keeps or how it fits together, from the docs and data files you \
     write for them. Buttons run the project's own declared commands.";
-
-/// What follows [`GENERATE`] for a project that keeps kinds of its own,
-/// before its kinds, agents and workflow.
-pub(crate) const GENERATE_KINDS: &str = "This project keeps kinds of items of its own, listed \
-    below with its agents and its workflow. Make its panels editors of those kinds, one per \
-    workflow stage that makes or changes one, starting from the item-board, item-editor or \
-    timeline recipe, each with an items source of its kind and a dispatch sink to the agent \
-    that makes them, rather than viewers of files about them.";
 
 /// The panel designer task's title at creation.
 pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
@@ -104,51 +77,30 @@ pub(crate) const ASK_ANY_TIME: &str = "Ask for any other panel any time.";
 /// all land.
 pub(crate) const PANELS_WAITING: &str = "Some panels haven't landed yet: ";
 
-/// The Panels step's failure when the model could not be used.
-pub(crate) const NEEDS_MODEL: &str =
-    "Connect a model so the Project Agent can make the starting panels.";
+/// Why the panel designer's task made no panels.
+pub(crate) const NO_PANELS_MADE: &str = "The panel designer didn't add any panels.";
 
-/// The Panels step's failure when the model call failed otherwise.
-pub(crate) const GENERATION_FAILED: &str =
-    "The Project Agent couldn't make the starting panels. You can ask it for some any time.";
-
-/// The Panels step's failure when the user stopped the turn first.
-pub(crate) const PANELS_STOPPED: &str =
-    "Stopped before any panels were made. You can ask the Project Agent for some any time.";
-
-/// The Panels step's failure when the turn ended without a panel.
-pub(crate) const NO_PANELS: &str =
-    "The Project Agent didn't add any panels. You can ask it for some any time.";
+/// The Panels step's failure when the designer could not make the panels.
+pub(crate) const PANELS_FAILED: &str = "The panel designer couldn't make the starting panels. \
+    Ask the Project Agent for them any time.";
 
 /// A conversation's workspace generation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Generation {
-    /// Whether its turn has started.
-    pub(crate) running: bool,
-    /// The ids of the panels it has added so far, in order.
-    pub(crate) panels: Vec<String>,
     /// The panel designer's part in it.
     pub(crate) designer: Designer,
 }
 
-impl Generation {
-    /// Whether the panel designer is still to start, or working: it, not
-    /// the Project Agent, makes the panels.
-    pub(crate) fn designing(&self) -> bool {
-        self.designer != Designer::Off
-    }
-}
-
 /// Where the panel designer stands in a generation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Designer {
-    /// It has no part: the Project Agent's turn makes the panels.
-    #[default]
-    Off,
     /// It is to start, with this request.
     Waiting(String),
     /// Its task is running.
     Working(Progress),
+    /// Its task ended, with no panels, before the conversation opened, or
+    /// has no request to start from: this is why.
+    Ended(String),
 }
 
 /// What starting a generation's panel designer comes to.
@@ -157,7 +109,9 @@ enum Next {
     Launch(String),
     /// Its planner started early: let it build.
     Release(TaskId),
-    /// Nothing: it has no part, or is done.
+    /// It made no panels: report why.
+    Failed(String),
+    /// Nothing: it is done.
     Nothing,
 }
 
@@ -181,54 +135,6 @@ pub(crate) fn planned_label(count: usize) -> String {
 }
 
 impl Service {
-    /// The instruction for `conversation`'s next turn when that turn is its
-    /// workspace generation, which is now running; `None` otherwise, and
-    /// always while the panel designer makes the panels.
-    pub(crate) fn start_generation(
-        &self,
-        conversation: &mut Conversation,
-        starting: &BTreeMap<String, ProposedAgent>,
-    ) -> Option<String> {
-        let generation = conversation
-            .generation
-            .as_mut()
-            .filter(|generation| !generation.running && !generation.designing())?;
-        generation.running = true;
-        self.progress(CreationStep::Panels, StepState::Running, None);
-        let own = self.store.load_kinds().unwrap_or_default();
-        Some(match own.is_empty() {
-            true => GENERATE.to_string(),
-            false => format!(
-                "{GENERATE}\n\n{GENERATE_KINDS}\n\nKinds:\n{}\n\nWorkflow:\n{}",
-                self.kinds_input_with(starting),
-                self.workflow_input()
-            ),
-        })
-    }
-
-    /// Whether the conversation `id` is running its workspace generation.
-    pub(crate) fn generating(&self, id: &ConversationId) -> bool {
-        conversation(&mut self.state(), id)
-            .generation
-            .as_ref()
-            .is_some_and(|generation| generation.running)
-    }
-
-    /// Count the panel `view` as one of the generation's panels.
-    pub(crate) fn generated_panel(&self, id: &ConversationId, view: &str) {
-        let mut state = self.state();
-        let generation = conversation(&mut state, id).generation.iter_mut();
-        generation.for_each(|generation| {
-            generation.panels.retain(|known| known != view);
-            generation.panels.push(view.to_string());
-        });
-        drop(state);
-        self.change_record(&mut |record| {
-            record.panels.retain(|known| known != view);
-            record.panels.push(view.to_string());
-        });
-    }
-
     /// Report how the generation in `id` ended, then that setting the project
     /// up is over.
     pub(crate) fn finish_generation(
@@ -244,10 +150,30 @@ impl Service {
         });
     }
 
+    /// The panel designer could not make the starting panels, for `problem`:
+    /// say so in the conversation and on the Panels step, and finish setting
+    /// up. The Project Agent never makes panels itself.
+    pub(crate) fn designer_failed(&self, id: &ConversationId, problem: &str) {
+        {
+            let mut state = self.state();
+            let conversation = conversation(&mut state, id);
+            conversation.generation = None;
+            let text = format!(
+                "The starting panels weren't made: {problem} Ask the Project Agent for them \
+                 once that is fixed.",
+            );
+            let tone = NoticeTone::Warning;
+            let notice = MessageContent::Notice { text, tone };
+            self.post(id, conversation, Role::System, notice);
+        }
+        let failed = StepState::Failed(PANELS_FAILED.to_string());
+        self.finish_generation(id, failed, Some(problem.to_string()));
+    }
+
     /// Start the panel designer for the conversation `id`'s generation,
     /// when it waits to; when its planner started early, while the
-    /// scaffolder built, let it build now. When it cannot start, the
-    /// Project Agent's turn makes the panels instead.
+    /// scaffolder built, let it build now. When it cannot start, that is
+    /// reported ([`Service::designer_failed`]).
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
         let next = {
             let mut state = self.state();
@@ -262,16 +188,17 @@ impl Service {
                     Next::Launch(request)
                 }
                 Designer::Working(_) => starting.map_or(Next::Nothing, Next::Release),
-                Designer::Off => Next::Nothing,
+                Designer::Ended(why) => Next::Failed(why.clone()),
             }
         };
         match next {
             Next::Launch(request) => {
                 if let Err(problem) = self.launch_designer(id, request) {
                     tracing::info!(%problem, "the panel designer could not start");
-                    self.fall_back(id);
+                    self.designer_failed(id, &problem);
                 }
             }
+            Next::Failed(why) => self.designer_failed(id, &why),
             Next::Release(task) => self.release_panels(&task),
             Next::Nothing => {}
         }
@@ -303,9 +230,12 @@ impl Service {
             return;
         };
         self.spawn(Box::new(move |service| {
-            let request = service.with_scaffold_plan(request, run);
-            if let Err(problem) = service.launch_designer(&creator, request) {
+            let planned = service.with_scaffold_plan(request.clone(), run);
+            if let Err(problem) = service.launch_designer(&creator, planned) {
                 tracing::info!(%problem, "the panel designer could not start early");
+                // Its start at the end of setting up tries again, and says
+                // so when it cannot.
+                service.state().starting_panels = Some(request);
             }
         }));
     }
@@ -351,17 +281,6 @@ impl Service {
         })
     }
 
-    /// The designer will not make the panels: the generation's turn does.
-    fn fall_back(self: &Arc<Self>, id: &ConversationId) {
-        let next = {
-            let mut state = self.state();
-            let generation = conversation(&mut state, id).generation.iter_mut();
-            generation.for_each(|generation| generation.designer = Designer::Off);
-            self.decide(&mut state, id)
-        };
-        self.resume(id, next);
-    }
-
     /// Show on the Panels step when the new project's panel designer task
     /// `task` checks its builders' work, after `event`.
     pub(crate) fn designer_progress(&self, task: &TaskId, event: &TaskEvent) {
@@ -391,7 +310,7 @@ impl Service {
 
     /// A generation's designer task ended, its panels landed: post a card
     /// that says what was added, with no model turn, and finish setting
-    /// up; when it made none, have the Project Agent make them. One that
+    /// up; when it made none, say so ([`Service::designer_failed`]). One that
     /// ended before the Project Agent's conversation opened leaves the
     /// panels to that conversation.
     pub(crate) fn designer_finished(self: &Arc<Self>, record: &TaskRecord) {
@@ -407,7 +326,7 @@ impl Service {
             return;
         };
         if added.is_empty() {
-            return self.fall_back(&id);
+            return self.designer_failed(&id, NO_PANELS_MADE);
         }
         let waiting = landing_outcome(record).err();
         let ids: Vec<String> = added.iter().map(|(id, _)| id.clone()).collect();
@@ -489,36 +408,6 @@ pub(crate) fn added_card(titles: &[&str], waiting: Option<&str>) -> String {
              what is left.",
             reason.trim_end_matches('.')
         ),
-    }
-}
-
-/// When `conversation`'s turn was its workspace generation, end it and say
-/// how the Panels step ended, with its detail.
-pub(crate) fn generation_outcome(
-    conversation: &mut Conversation,
-    end: &End,
-) -> Option<(StepState, Option<String>)> {
-    let generation = conversation
-        .generation
-        .take_if(|generation| generation.running)?;
-    Some(match (generation.panels.len(), end) {
-        (0, End::Failed(error)) => (
-            StepState::Failed(failure(error).to_string()),
-            Some(error.to_string()),
-        ),
-        (0, End::Cancelled) => (StepState::Failed(PANELS_STOPPED.to_string()), None),
-        (0, _) => (StepState::Failed(NO_PANELS.to_string()), None),
-        (count, _) => (StepState::Done, Some(panels_label(count))),
-    })
-}
-
-/// Why the Panels step failed, in plain words, for a model error.
-fn failure(error: &ReasonerError) -> &'static str {
-    match error {
-        ReasonerError::NoCredentials(_) | ReasonerError::Unauthorized(_) => NEEDS_MODEL,
-        ReasonerError::RateLimited(_)
-        | ReasonerError::Transport(_)
-        | ReasonerError::Protocol(_) => GENERATION_FAILED,
     }
 }
 

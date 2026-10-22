@@ -913,7 +913,6 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
-                PROPOSE_PANEL,
                 READ_PANEL,
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
@@ -1481,27 +1480,6 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no result for {call} in {:#?}", request.history))
-}
-
-/// The version a propose_panel call with `args` and no assets on disk
-/// leaves its panel at, as the workspace holds it.
-pub(crate) fn version_of(args: &Value) -> String {
-    let text = |key: &str| args[key].as_str().unwrap_or_default().to_string();
-    let (id, title, description) = (text("id"), text("title"), text("description"));
-    let document = crate::panels::document_of(args["pipeui"].clone()).unwrap();
-    let doc = crate::panels::panel_document(document, &id, &title, &description);
-    let file = polywright_core::panel::PanelFile {
-        id,
-        title,
-        description,
-        doc,
-    };
-    polywright_core::panel_versions::PanelState {
-        storage: polywright_core::panel::PanelStorage::Committed,
-        panel: polywright_core::panel::to_json(&file),
-        assets: BTreeMap::new(),
-    }
-    .hash()
 }
 
 /// The `panel` block's version line for `view`, with no assets on disk.
