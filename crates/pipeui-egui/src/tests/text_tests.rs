@@ -39,7 +39,8 @@ fn code_pretty_prints_json_and_numbers_lines() {
     let mut harness = harness(json!({"kind": "column", "children": [
         {"kind": "code", "id": "json", "line_numbers": true, "height": 120},
         {"kind": "code", "id": "plain", "text": "fn main() {}", "wrap": true},
-        {"kind": "code", "id": "bad"}
+        {"kind": "code", "id": "bad"},
+        {"kind": "code", "id": "tail"}
     ]}));
     harness.get_by_label("fn main() {}");
     apply(
@@ -48,8 +49,15 @@ fn code_pretty_prints_json_and_numbers_lines() {
             value("json", "value", Payload::json(&json!({"a": 1}))),
             value("plain", "value", Payload::text("let x = 1;")),
             value("bad", "value", typed("application/json", "{oops")),
+            // A log's last lines, as a list, read as lines.
+            value(
+                "tail",
+                "value",
+                Payload::json(&json!(["-- Configuring", "-- Done"])),
+            ),
         ],
     );
+    harness.get_by_label("-- Configuring\n-- Done");
     harness.get_by_label("1  {\n2    \"a\": 1\n3  }");
     harness.get_by_label("let x = 1;");
     harness.get_by_label("{oops");
@@ -218,7 +226,10 @@ fn markdown_draws_every_block_and_emits_links() {
     harness.run_ok();
     harness.get_by_label("Missing: missing.png");
     harness.get_by_label("Not a picture");
-    harness.get_by_label("Ready");
+    // A small picture is drawn at its own size, never blown up to the
+    // text's width.
+    let ready = harness.get_by_label("Ready").rect();
+    assert_eq!((ready.width(), ready.height()), (4.0, 2.0));
     harness.get_by_label("the docs").click();
     harness.run_ok();
     assert_eq!(

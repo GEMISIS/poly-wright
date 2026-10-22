@@ -200,6 +200,7 @@ impl PanelView {
         self.root = compiled.doc.ui.clone();
         self.schemas = compiled.doc.schemas.clone();
         let mut nodes = BTreeMap::new();
+        let mut order = Vec::new();
         self.root.walk("/ui", &mut |_, element| {
             if let Some(id) = &element.id {
                 let info = NodeInfo {
@@ -207,10 +208,11 @@ impl PanelView {
                     props: element.props.clone(),
                 };
                 nodes.insert(id.clone(), info);
+                order.push(id.clone());
             }
         });
         self.nodes = nodes;
-        self.strips = strips(compiled, &self.nodes);
+        self.strips = strips(compiled, &self.nodes, &order);
         self.piped = BTreeMap::new();
         for edge in &compiled.edges {
             self.piped
@@ -406,10 +408,13 @@ impl PanelView {
 }
 
 /// For each element, the non-element nodes upstream of it whose issues show
-/// on it: every node that reaches it through other non-element nodes.
+/// on it: each node that reaches it through other non-element nodes shows
+/// on the first such element in `order` (the document's), so one issue
+/// reads once in a panel, however many elements the node feeds.
 fn strips(
     compiled: &Compiled,
     elements: &BTreeMap<String, NodeInfo>,
+    order: &[String],
 ) -> BTreeMap<String, Vec<String>> {
     let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for edge in &compiled.edges {
@@ -417,6 +422,12 @@ fn strips(
             .or_default()
             .push(edge.to.node.as_str());
     }
+    let rank = |element: &str| {
+        order
+            .iter()
+            .position(|id| id == element)
+            .unwrap_or(usize::MAX)
+    };
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (id, node) in &compiled.nodes {
         if matches!(node.kind, NodeKind::Element { .. }) {
@@ -424,17 +435,21 @@ fn strips(
         }
         let mut seen = BTreeSet::new();
         let mut stack = vec![id.as_str()];
+        let mut reached: Vec<&str> = Vec::new();
         while let Some(at) = stack.pop() {
             for to in next.get(at).into_iter().flatten() {
                 if !seen.insert(*to) {
                     continue;
                 }
                 if elements.contains_key(*to) {
-                    out.entry((*to).to_owned()).or_default().push(id.clone());
+                    reached.push(to);
                 } else {
                     stack.push(to);
                 }
             }
+        }
+        if let Some(first) = reached.into_iter().min_by_key(|element| rank(element)) {
+            out.entry(first.to_owned()).or_default().push(id.clone());
         }
     }
     out

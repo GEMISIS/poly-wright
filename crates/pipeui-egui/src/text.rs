@@ -47,14 +47,17 @@ pub(crate) fn text(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     ui.add(label);
 }
 
-/// Code in a monospace block, JSON pretty-printed, with optional line
-/// numbers.
+/// Code in a monospace block, JSON pretty-printed (a list of strings, such
+/// as a log's last lines, as its lines), with optional line numbers.
 pub(crate) fn code(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();
     let source = match cx.value(el.node, "value") {
         Some(payload) if payload.mime.is_json() => payload
             .as_json()
-            .map(|value| serde_json::to_string_pretty(&value).unwrap_or_default())
+            .map(|value| {
+                decode::string_lines(&value)
+                    .unwrap_or_else(|| serde_json::to_string_pretty(&value).unwrap_or_default())
+            })
             .unwrap_or_else(|_| decode::text_of(payload)),
         _ => content(el, cx),
     };

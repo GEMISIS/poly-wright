@@ -25,9 +25,13 @@ pub fn text_of(payload: &Payload) -> String {
     String::from_utf8_lossy(&payload.data).into_owned()
 }
 
-/// A JSON value as text: a string as its content, others as JSON (pretty
-/// for arrays and objects).
+/// A JSON value as text: a string as its content, a list of strings (a
+/// log's last lines) as its lines, others as JSON (pretty for arrays and
+/// objects).
 pub fn json_text(value: &Value) -> String {
+    if let Some(lines) = string_lines(value) {
+        return lines;
+    }
     match value {
         Value::String(text) => text.clone(),
         Value::Array(_) | Value::Object(_) => {
@@ -35,6 +39,14 @@ pub fn json_text(value: &Value) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// A non-empty list of strings as its lines, one per string; `None` for
+/// any other value.
+pub fn string_lines(value: &Value) -> Option<String> {
+    let items = value.as_array().filter(|items| !items.is_empty())?;
+    let lines: Option<Vec<&str>> = items.iter().map(Value::as_str).collect();
+    lines.map(|lines| lines.join("\n"))
 }
 
 /// A prop as a string.
