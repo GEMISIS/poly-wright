@@ -24,9 +24,12 @@ use crate::tasks::Launch;
 pub(crate) const NO_CONVERSATION: &str =
     "Open a conversation before using a panel that starts the project's agents.";
 
-/// The task a panel's dispatch asks of its agent, from the panel titled
-/// `panel`.
-fn task_text(panel: &str, dispatch: &PanelDispatch) -> String {
+/// The input that names the panel a dispatch came from.
+pub(crate) const PANEL: &str = "panel";
+
+/// The task a panel's dispatch asks of its agent. The panel it came from
+/// goes in the `panel` input, not here.
+fn task_text(dispatch: &PanelDispatch) -> String {
     let asked = [&dispatch.prompt, &dispatch.request.prompt];
     let mut parts: Vec<String> = asked.into_iter().flatten().cloned().collect();
     let keys: Vec<String> = dispatch.request.items.iter().map(key_text).collect();
@@ -37,7 +40,6 @@ fn task_text(panel: &str, dispatch: &PanelDispatch) -> String {
             keys.join(", ")
         ),
     });
-    parts.push(format!("(Asked from the panel \u{201c}{panel}\u{201d}.)"));
     parts.join("\n\n")
 }
 
@@ -63,7 +65,7 @@ impl Service {
         let args = DispatchArgs {
             specialist: dispatch.agent.clone(),
             title: title.clone(),
-            task: task_text(&self.pipe_title(panel), &dispatch),
+            task: task_text(&dispatch),
             constraints: Vec::new(),
             acceptance: Vec::new(),
             live_view: false,
@@ -81,7 +83,10 @@ impl Service {
             conversation,
             caller: None,
             scout: None,
-            context: vec![("project".to_owned(), project)],
+            context: vec![
+                ("project".to_owned(), project),
+                (PANEL.to_owned(), self.pipe_title(panel)),
+            ],
             allow: Vec::new(),
             filing: false,
             resolving: None,

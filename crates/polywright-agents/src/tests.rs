@@ -1480,7 +1480,34 @@ fn every_graph_is_a_well_formed_inline_graph() {
             expected.push(MEDIA_INPUT);
         }
         expected.push(AUTONOMY_INPUT);
+        // Items are dispatched to these four: what a dispatch sends is named.
+        let takes_items = [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID];
+        if takes_items.contains(&id.as_str()) {
+            expected.extend([ITEMS_INPUT, PANEL_INPUT]);
+            if id != CODER_ID {
+                expected.push(LIVE_VIEW_PROTOCOL_INPUT);
+            }
+            if id == PANEL_DESIGNER_ID {
+                expected.push(SCAFFOLD_PLAN_INPUT);
+            }
+        }
         assert_eq!(input_names, expected, "{id}: inputs");
+        // Each takes files in an `attachments` region that says what it
+        // accepts, so an item's file is never left to a default region.
+        let attachments = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .find(|region| region["name"] == ATTACHMENTS_REGION);
+        assert_eq!(
+            attachments.is_some(),
+            takes_items.contains(&id.as_str()),
+            "{id}: attachments region"
+        );
+        if let Some(region) = attachments {
+            let accepts = region["accepts"].as_array().expect("accepts");
+            assert!(accepts.contains(&json!("image/*")), "{id}: takes images");
+        }
         assert_eq!(inputs[0]["required"], true, "{id}: task is required");
         let regions: BTreeSet<&str> = graph["layout"]["regions"]
             .as_array()
@@ -2694,10 +2721,23 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
     assert!(worker["max_iterations"].as_u64() <= Some(20));
-    // Its reads stay in its conversation, after what it did, so a read
-    // never changes what a cached request starts with.
-    assert_eq!(worker["hide"], json!(["reading"]));
-    assert!(worker["tool_routing"].get("tool_regions").is_none());
+    // Its reads land in `reading`, which is rewritten and so sorts after what
+    // is stable: a read never changes what a cached request starts with.
+    assert!(worker.get("hide").is_none());
+    assert_eq!(
+        worker["tool_routing"]["tool_regions"],
+        json!({"read_file": "reading", "read_files": "reading", "list_dir": "reading"})
+    );
+    let tools = worker["tools"].as_array().expect("tools");
+    assert!(
+        tools.contains(&json!("context_read")),
+        "it can read a region"
+    );
+    let regions = graph["layout"]["regions"].as_array().expect("regions");
+    for name in ["reading", "checks", "recipes_read"] {
+        let region = regions.iter().find(|region| region["name"] == name);
+        assert_eq!(region.expect(name)["kind"], "clearable", "{name}");
+    }
     // Only the builders carry the panel format; the summary starts afresh.
     for name in ["build", "check", "repair"] {
         assert_eq!(
@@ -2962,4 +3002,93 @@ fn the_panel_designer_s_answers_match_their_types() {
     let planned = json!({"id": "a", "title": "A", "brief": "Do it"});
     assert_eq!(check(brief, &planned, "brief"), Ok(()));
     assert!(check(brief, &json!({"id": "a", "title": "A"}), "brief").is_err());
+}
+
+/// Every built-in graph that has stages: the specialists and the helpers.
+fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
+    let mut graphs: Vec<(&str, &Value)> = catalog
+        .specialists
+        .iter()
+        .map(|s| (s.id.as_str(), &s.graph))
+        .collect();
+    for helper in [
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+        &catalog.conflict_resolver,
+        &catalog.panel_builder,
+    ] {
+        graphs.push((helper.id.as_str(), &helper.graph));
+    }
+    graphs
+}
+
+#[test]
+fn tool_results_land_in_named_regions_the_stage_can_read_back() {
+    let catalog = catalog();
+    for (id, graph) in every_task_graph(&catalog) {
+        let regions: BTreeSet<&str> = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .filter_map(|region| region["name"].as_str())
+            .collect();
+        for stage in stages(graph) {
+            let name = stage["name"].as_str().expect("a stage name");
+            let tools = tools_of(stage);
+            let routed: Vec<(&str, &str)> = stage["tool_routing"]["tool_regions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(tool, region)| (tool.as_str(), region.as_str().expect("a region")))
+                .collect();
+            for (tool, region) in &routed {
+                assert!(
+                    tools.contains(tool),
+                    "{id}/{name}: routes {tool}, which it lacks"
+                );
+                assert!(regions.contains(region), "{id}/{name}: {tool} to {region}");
+                let hidden = stage["hide"].as_array().into_iter().flatten();
+                assert!(
+                    !hidden.into_iter().any(|hidden| hidden == region),
+                    "{id}/{name}: {tool} to hidden {region}"
+                );
+            }
+            // A read, a listing or a command never answers into the
+            // conversation, which only a stage's own turns fill.
+            for tool in ["read_file", "read_files", "list_dir", "shell"] {
+                if tools.contains(&tool) {
+                    assert!(
+                        routed.iter().any(|(routed, _)| *routed == tool),
+                        "{id}/{name}: {tool} is not routed"
+                    );
+                }
+            }
+            if !routed.is_empty() {
+                assert!(
+                    tools.contains(&"context_read"),
+                    "{id}/{name}: routes results but cannot read a region"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_scaffolder_reads_into_a_region_and_the_coder_s_recovery_routes_its_shell() {
+    let catalog = catalog();
+    let scaffolder = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    let plan = designer_stage(scaffolder, "plan");
+    for tool in ["read_file", "read_files", "list_dir", "which_command"] {
+        assert_eq!(
+            plan["tool_routing"]["tool_regions"][tool], "reading",
+            "{tool}"
+        );
+    }
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let recovery = designer_stage(coder, "error_recovery");
+    assert_eq!(
+        recovery["tool_routing"]["tool_regions"]["shell"],
+        "test_results"
+    );
 }

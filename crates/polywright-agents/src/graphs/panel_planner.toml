@@ -116,6 +116,30 @@ type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
 binds = [{ region = "autonomy" }]
 
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The project's items this task works on (their kind, id and what they hold), one per line. Their files are attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "panel"
+type = { kind = "text", multiline = true }
+description = "The title of the panel the user started this task from, when they did. Empty otherwise."
+binds = [{ region = "panel" }]
+
+[[graph.inputs]]
+name = "live_view_protocol"
+type = { kind = "text", multiline = true }
+description = "How to check and build a live app view's client, when the task concerns one: the protocol text."
+binds = [{ region = "live_view_protocol" }]
+
+[[graph.inputs]]
+name = "scaffold_plan"
+type = { kind = "text", multiline = true }
+description = "The plan the project scaffolder wrote for a new project, when this is its panel design."
+binds = [{ region = "scaffold_plan" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -131,6 +155,11 @@ regions = [
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "scaffold_plan", kind = "pinned", budget = "4%", volatility = "stable", description = "The scaffolder's plan for the new project.", describe_in_prompt = true },
+    { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.

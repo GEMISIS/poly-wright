@@ -233,7 +233,9 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
     assert_eq!(started[0].task, task);
     assert!(started[0].instructions.starts_with("Make them shine."));
     assert!(started[0].instructions.contains("card/a"));
-    assert!(started[0].instructions.contains("\u{201c}board\u{201d}"));
+    assert!(!started[0].instructions.contains("board"));
+    let panel = started[0].context.iter().find(|(name, _)| name == "panel");
+    assert_eq!(panel.map(|(_, text)| text.as_str()), Some("board"));
     let items = started[0]
         .context
         .iter()

@@ -193,7 +193,7 @@ impl Service {
         };
         match next {
             Next::Launch(request) => {
-                if let Err(problem) = self.launch_designer(id, request) {
+                if let Err(problem) = self.launch_designer(id, request, None) {
                     tracing::info!(%problem, "the panel designer could not start");
                     self.designer_failed(id, &problem);
                 }
@@ -230,8 +230,8 @@ impl Service {
             return;
         };
         self.spawn(Box::new(move |service| {
-            let planned = service.with_scaffold_plan(request.clone(), run);
-            if let Err(problem) = service.launch_designer(&creator, planned) {
+            let plan = service.scaffold_plan(run);
+            if let Err(problem) = service.launch_designer(&creator, request.clone(), plan) {
                 tracing::info!(%problem, "the panel designer could not start early");
                 // Its start at the end of setting up tries again, and says
                 // so when it cannot.
@@ -246,6 +246,7 @@ impl Service {
         self: &Arc<Self>,
         id: &ConversationId,
         request: String,
+        plan: Option<String>,
     ) -> Result<(), String> {
         let definition = self.catalog.specialist(PANEL_DESIGNER).cloned();
         let definition = definition.ok_or_else(|| NO_DESIGNER.to_string())?;
@@ -271,10 +272,11 @@ impl Service {
             conversation: id.clone(),
             caller: None,
             scout: None,
-            context: vec![
-                ("project".to_string(), project),
-                ("request".to_string(), request),
-            ],
+            context: [("project", project), ("request", request)]
+                .into_iter()
+                .map(|(name, text)| (name.to_string(), text))
+                .chain(plan.map(|plan| ("scaffold_plan".to_string(), plan)))
+                .collect(),
             allow: Vec::new(),
             filing: false,
             resolving: None,
