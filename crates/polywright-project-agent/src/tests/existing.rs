@@ -213,6 +213,7 @@ fn generation_ending(
     then: Vec<Step>,
     stop: bool,
 ) -> (Harness, polywright_core::worker::CreationProgress) {
+    let calls = then.len() > 1;
     let mut h = existing_rig(then).start();
     let creator = start_creator(&mut h, CreatorMode::ExistingProject);
     answer_first(&mut h, &creator);
@@ -223,6 +224,17 @@ fn generation_ending(
             "the generation's turn",
             &|e| matches!(e, Event::TurnStarted { conversation, .. } if *conversation == fresh),
         );
+        // A turn that makes something first is stopped only once it has:
+        // once Muse is asked again, with what its tool calls answered.
+        polywright_testkit::wait_until("the turn's tool calls are answered", &mut || {
+            !calls
+                || h.rig.reasoner.requests().last().is_some_and(|request| {
+                    matches!(
+                        request.history.last(),
+                        Some(polywright_backend::TurnItem::ToolResult { .. })
+                    )
+                })
+        });
         h.send(Command::StopTurn(fresh.clone()));
     }
     assert_eq!(finished(&mut h), fresh);

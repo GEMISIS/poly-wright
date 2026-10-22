@@ -419,6 +419,9 @@ tools = ["submit_output"]
 max_iterations = 6
 allow_complete = true
 require_output = true
+# It hands back the plan it was given, in words: it writes no panel, so it
+# carries no panel format.
+hide = ["guide"]
 output = { format = "json", instructions = "One JSON object: panels (each planned panel, in the order it should appear, as id, title, brief, facts and recipe) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Hand back the panels in `plan`, for PolyWright, which gives each brief to

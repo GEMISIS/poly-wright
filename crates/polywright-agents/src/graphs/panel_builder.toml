@@ -24,12 +24,16 @@
 #
 # A builder checks its panel before it submits, with PolyWright's own check:
 # PolyWright adds an MCP server to the graph when it starts the run
-# (`mcp_servers`, its own program serving `check_panel`), and the tool
-# `polywright__check_panel` to the stages that build and check panels. It
-# reads the panel's file, and says where its JSON goes wrong when it does.
-# The output validator catches a malformed answer before PolyWright sees it;
-# it is Rhai, which can't read files or run the real check, so the tool does
-# that.
+# (`mcp_servers`, its own program serving `check_panel`, named for the run's
+# workspace), and the tool `polywright__check_panel` to the stages that
+# build and check panels (renamed with the server). It reads the panel's
+# file, says where its JSON goes wrong when it does, uses the panel as a
+# user would, and has PolyWright draw it and judge its screenshot, waiting
+# for the verdict. The same check judges every submission before Leviath
+# records it: PolyWright makes it the build stage's `validator_tool`, after
+# the Rhai validator here has refused what is plainly not an answer. So a
+# builder hears why its panel isn't right while it still works, and fixes
+# it in the same turn.
 #
 # The check stage, the verifier, reads every panel against its brief, and
 # what PolyWright refused (`.polywright/local/panel-check/`, which PolyWright
@@ -137,6 +141,8 @@ regions = [
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "2%", volatility = "stable" },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
+    # Only the builders, who write panels, see it: every other stage hides
+    # it, since it is the largest thing a call carries.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # The builders' submitted panels, one equal share each.
     { name = "panel_reports", kind = "clearable", budget = "14%" },
@@ -147,7 +153,10 @@ regions = [
     { name = "repair_reports", kind = "clearable", budget = "4%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "reading", kind = "clearable", budget = "18%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "29%" },
+    # A builder's reads land here, after what it has done, so a new read
+    # never changes what a cached request starts with; room for a builder's
+    # every turn.
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = "29%" },
 ]
 
 # ─── Stage 1: Build (fan-out) ────────────────────────────────────────────────
@@ -158,6 +167,7 @@ regions = [
 name = "build"
 description = "Hand each planned panel to a builder, all at once"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+hide = ["guide"]
 system_prompt = """
 Hand the panels in `briefs` to the builders."""
 
@@ -189,16 +199,20 @@ when = "error"
 # build stage and again by the repair round. Its submitted panel is what
 # PolyWright reads; `require_output` makes one that never submits count as a
 # failed worker. No edges: a worker ends here. A panel needs a few reads, its
-# files, a check or two and one submission.
+# files, a check or two and one submission, which the check judges again:
+# room for a fix or two after each. Its reads stay in its conversation, in
+# order, rather than a region ahead of it, so each turn's request starts as
+# the last one did and its prompt cache holds.
 [[graph.stages]]
 name = "build_panel"
 description = "Write one panel's files, check the panel, then submit it"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "submit_output"]
-max_iterations = 14
+max_iterations = 20
 allow_as_worker = true
 require_output = true
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+hide = ["reading"]
+tool_routing = { default_region = "conversation", keep_results = true }
 system_prompt = """
 You build one panel of PolyWright's workspace. Your brief gives the panel's
 id, title and purpose, the elements it shows, the files it reads and
@@ -208,16 +222,15 @@ polywright__read_recipe and adapt. When `task` names the file that holds
 your brief, read that file first, with read_file; otherwise `task` is your
 brief, `project` holds the facts and `recipes` names the recipe. `guide`
 holds the panel format. You see
-nothing else: read the project's files
-when you need more, several at once with read_files. The project may be any
+nothing else. Your brief holds the facts you need: read another of the
+project's files only when your brief names it or the panel shows it,
+several at once with read_files, and never one you just wrote. The project may be any
 kind of work, not only code: use its own words for its work (episodes,
 posts, assets, chapters), and put code-only content (tests, APIs, modules)
 in a panel only when the project is software. When your brief says an
 earlier build of this panel was not added, start from your panel file (the
 submission it refused is in .polywright/local/panel-check/<id>.json) and fix
-what it says is wrong. When it says "visual:", your panel was added but its
-screenshot looked wrong: read .polywright/local/panel-check/visual/<id>.md
-and fix the layout it names, keeping what works.
+what it says is wrong.
 
 1. Write the files the panel reads, and only those: write_file for a new
    one, edit_file for one that exists. Markdown for prose under docs/; a
@@ -249,7 +262,11 @@ and fix the layout it names, keeping what works.
    missing, build the panel anyway, and its view waits for the app.
 3. Write the panel document to the panel's file, .polywright/panels/<id>.json
    (or .polywright/local/panels/<id>.json when `storage` is local): write_file
-   for a new panel, edit_file when it is there already. It is a panel
+   once for a new panel, edit_file when it is there already. Write it
+   pretty-printed, two spaces per level, one member per line, never as one
+   long line: a slip then has a line of its own. Fix it with edit_file at
+   the line or pointer the check names; never write the whole file again.
+   Every element and every transform names its `kind`. It is a panel
    document in `guide`'s format whose sources read the files you wrote,
    whose commands are the brief's (the exact argv and category), and whose
    buttons run them. Pipe what the brief says opens something (a markdown
@@ -277,16 +294,19 @@ and fix the layout it names, keeping what works.
    with the project's items and with none: it clicks every button, picks
    the first row and submits every form, and names what doesn't work (a
    control that reaches nothing, a value a sink can't take, a fixed pick,
-   a static badge, an agent the project lacks). Fix every error it names
-   in the file (the pointer, or the line and column, says where), and check again,
-   until it says the panel is clean. If it says the panel looks like a
-   placeholder, build what the brief asks for.
+   a static badge, an agent the project lacks). Once it works, PolyWright
+   draws it and judges its screenshot, which takes up to a minute or two:
+   if the look needs work, the check says what to change. Fix every error
+   it names in the file (the pointer, or the line and column, says where),
+   and check again, until it says the panel is clean. If it says the panel
+   looks like a placeholder, build what the brief asks for.
 5. Submit {"id", "title", "description"} with submit_output: the id and
    title your brief gives, a one-line description, and never the document,
-   which PolyWright reads from the panel's file. Never submit a panel the
-   check has not called clean.
-If the submission is refused, fix what the error names, check it again, and
-submit again.
+   which PolyWright reads from the panel's file. The same check judges
+   your submission before it is accepted, so submit only a panel the check
+   called clean.
+If the submission is refused, the refusal is the check's report: fix what
+it names in the file, check it again, and submit again.
 Once it is accepted you are done: end your turn with a short reply and no
 tool call. Never submit again, and don't touch your files after: PolyWright
 puts your panel in the project as soon as it is accepted, and stops you
@@ -328,53 +348,43 @@ description = "Check the builders' work against the briefs, fix small problems, 
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "edit_file", "context_append", "context_read"]
 max_iterations = 10
+# It writes no panel, so it carries no panel format.
+hide = ["guide"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 The builders are done: `panel_reports` holds each one's submission (its
 panel's id, title and description; the panel itself is its file,
-.polywright/panels/<id>.json), or why it failed. PolyWright checked each
-submitted panel's file as it came in: the
-ones it refused are listed, each with why, in
+.polywright/panels/<id>.json), or why it failed. Each submission was judged
+by PolyWright's own check before it was accepted: the panel's format, its
+files, its use as a user would use it, and its screenshot. So a panel
+`panel_reports` holds was added as it is; don't read it again to check it.
+The panels PolyWright refused after all are listed, each with why, in
 .polywright/local/panel-check/refused.md (read it first; it is missing when
 none was refused), with what each builder submitted beside it as <id>.json.
-PolyWright also looks at each added panel's screenshot: the panels whose
-look needs work are listed in .polywright/local/panel-check/visual.md
-(missing when none does), each with its critique in visual/<id>.md. A line
-there saying `pending:` is a panel still being looked at: do your other
-checks first, then read visual.md again; record only lines that say
-`visual:`, never a pending one.
 A refused panel was never added, whatever `panel_reports` says. A builder
 reported as cancelled may still have succeeded: PolyWright stops one still
 going a minute after its panel was accepted; if its panel file is in
-`.polywright/panels/`, it succeeded. Check their work, reading the files in
-one or two batches (read_files), and check a panel with
-polywright__check_panel, passing its id, when you doubt it. You can read
-files and edit them;
-you cannot make or resubmit a panel.
+`.polywright/panels/`, it succeeded. You can read files and edit them; you
+cannot make or resubmit a panel.
 
-- Every built panel does what its brief says (the file its item in
-  `briefs` names, or the item itself): the elements, the files, the
-  commands and the transforms it names.
-- Every file a panel reads exists and holds what its brief says, and every
-  JSON file parses and fits its schema.
-- Every Mermaid flowchart uses only the subset `guide` names.
-- Fix small problems with edit_file: a broken Mermaid line, a wrong path, a
-  stray comma. Don't rewrite a panel's files, and leave every file outside
-  docs/ and the panels' folders, and every panel outside `scope`, alone.
+Look only at what may be wrong: a panel refused, failed or missing from
+`panel_reports`, and a file a panel reads that its brief says should hold
+something (read those in one batch, with read_files). Fix small problems
+with edit_file: a wrong path, a stray comma in a data file. Don't touch a
+panel's own file, and leave every file outside docs/ and the panels'
+folders, and every panel outside `scope`, alone.
 
-For each panel that is still wrong (refused, failed, or not what its brief
-says), record it once (context_append), with its id first, then why:
+For each panel that is still wrong, record it once (context_append), with
+its id first, then why:
 - in `repairs`, to have it built again in the repair round: a refused panel
-  (say "refused:" and what refused.md says), one that misses its brief, or
-  one visual.md lists (its line exactly as visual.md gives it, starting
-  "visual:"; such a panel stays added if it is not built again);
+  (say "refused:" and what refused.md says), a failed one, or one missing;
 - in `failed`, to give it up: it can't be fixed by building it again, such
   as a panel waiting for a file the project doesn't have.
-A panel in either is not added as it stands, but one sent back with
-"visual:" only: it stays as built unless the repair round builds it again.
-Never call a refused panel missing. Then take the `repair` edge when `repairs` holds a panel, and the
-`summary` edge otherwise. When everything checks out, say so in a sentence
-and take the `summary` edge: there is nothing to record."""
+A panel in either is not added as it stands. Never call a refused panel
+missing. Then take the `repair` edge when `repairs` holds a panel, and the
+`summary` edge otherwise. When every planned panel was added and nothing
+was refused, say so in a sentence and take the `summary` edge at once:
+there is nothing to record."""
 
 [[graph.edges]]
 name = "repair"
@@ -404,6 +414,7 @@ when = "error"
 name = "repair"
 description = "Hand each panel the check sent back to a builder, once"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+hide = ["guide"]
 system_prompt = """
 Hand the panels in `repairs` back to the builders, once."""
 
@@ -445,17 +456,21 @@ tools = ["submit_output"]
 max_iterations = 6
 allow_complete = true
 require_output = true
+# It reports from the regions alone: it starts on a clean conversation, so
+# the stage before's fan-out calls are not there to repeat, and carries no
+# panel format or reads.
+hide = ["guide", "reading"]
+reset = ["conversation"]
 output = { format = "json", instructions = "One JSON object: panels (each built panel as id and title), failed (each panel planned but not built, as id and why) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was built, for PolyWright and the user, from `panel_reports`,
 `repair_reports`, `failed`, `repairs` and `briefs`:
 - panels: every panel a builder submitted (in `panel_reports`, or built
-  again in `repair_reports`) that neither `failed` nor `repairs` holds back
-  (one `repairs` sent back with "visual:" is not held back), as {"id",
-  "title"};
+  again in `repair_reports`) that neither `failed` nor `repairs` holds back,
+  as {"id", "title"};
 - failed: every panel in `briefs` that was not built, that `failed`
-  records, or that `repairs` sent back (but not with "visual:") and no
-  builder in `repair_reports` built again, as {"id", "why"}, with why as they say it (a refused panel is
+  records, or that `repairs` sent back and no builder in `repair_reports`
+  built again, as {"id", "why"}, with why as they say it (a refused panel is
   "refused: ..."); if `error_report` says a stage failed, every panel it
   kept from being built;
 - notes: a sentence or two the user should know, such as a panel that waits
@@ -463,5 +478,7 @@ Report what was built, for PolyWright and the user, from `panel_reports`,
   element PolyWright does not have; empty when there is nothing.
 Never list a panel no builder submitted.
 
-Call submit_output once. When it is accepted, you are done: end your turn
-with a short reply and no tool call. Never submit the same answer again."""
+Call submit_output once, with the whole report as its `content`: the JSON
+object above, never empty. When it is accepted, you are done: end your
+turn with a short reply and no tool call. Never submit the same answer
+again."""

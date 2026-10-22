@@ -1,5 +1,5 @@
 //! The visual check: every built panel is drawn headless and looked at
-//! before the user sees it.
+//! before it is accepted.
 //!
 //! Once a panel passes its smoke test ([`crate::panel_smoke`]), it is drawn
 //! by the window's own renderer, off screen, at [`SHOT_SIZE`], in the two
@@ -11,29 +11,37 @@
 //! stretched, clipped or overlapping, guidance when empty, clear labels,
 //! and the native editor the brief asks for.
 //!
-//! A panel Muse says needs work is never held back: it lands as built. Its
-//! critique goes to the builder's check stage through the task's workspace
-//! ([`VISUAL_DIR`]), which sends it to the run's one repair round, tagged
-//! [`VISUAL_TAG`]; a panel built again in that round is drawn for its
-//! preview, never critiqued again, and one that wasn't rebuilt keeps its
-//! first build. The look runs off the builder's polling thread, so a slow
-//! model never holds up the other panels.
+//! The look is part of the builder's own check, never something that may
+//! or may not arrive in time: the check asks for it through the look desk
+//! ([`crate::look_desk`]) and waits for its verdict, within a time budget,
+//! before it calls the panel clean, and every submission is judged by that
+//! check before Leviath records it. A panel whose look needs work is
+//! therefore fixed by its own builder, in the same turn, before it is
+//! accepted; each panel is critiqued once, so a repair costs one more
+//! check. A panel accepted after that is drawn again for its preview only
+//! ([`Service::preview_panel`]). The look runs off the builder's polling
+//! thread, so a slow model never holds up the other panels.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use leviath_core::mime::{Blob, MimeRegistry, Part};
 use pipeui_core::compile::Compiled;
 use pipeui_core::engine::Update;
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
-use polywright_core::panel::PanelFile;
+use polywright_core::panel::{PanelFile, PanelStorage};
 use serde::Deserialize;
+use serde_json::json;
 
+use crate::look_desk::{self, Judged, LookRequest, LookVerdict};
 use crate::panel_check::BRIEFS_DIR;
 use crate::panel_smoke::Smoke;
+use crate::panels::{PanelAt, checked};
+use crate::pipeline::LandingAssets;
 use crate::service::{BusyGuard, Service};
-use crate::verdict::CHECK_DIR;
 
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
@@ -66,23 +74,11 @@ pub const SHOT_SIZE: [u32; 2] = [1200, 800];
 /// items, `<id>-empty.png` without.
 pub(crate) const PREVIEWS_DIR: &str = ".polywright/local/panel-previews";
 
-/// Where, in a panel builder's workspace, PolyWright leaves each critique
-/// that asks for a repair, as `<id>.md`, beside [`VISUAL_LIST`].
-pub(crate) const VISUAL_DIR: &str = ".polywright/local/panel-check/visual";
+/// What a verdict says when the panel didn't compile, so can't be drawn.
+pub(crate) const UNCOMPILED: &str = "it didn't compile, so it couldn't be drawn";
 
-/// The list of panels whose look needs a repair, in [`CHECK_DIR`].
-pub(crate) const VISUAL_LIST: &str = "visual.md";
-
-/// What starts the check stage's line for a panel sent back for its look:
-/// one not built again keeps its first build.
-pub(crate) const VISUAL_TAG: &str = "visual:";
-
-/// What starts [`VISUAL_LIST`]'s line for a panel whose screenshot is still
-/// being looked at: the check stage reads the list again before it ends.
-pub(crate) const PENDING_TAG: &str = "pending:";
-
-/// Held while [`VISUAL_LIST`] is changed: looks run side by side.
-static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// What a verdict says when there is no camera to draw with.
+pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 
 /// What Muse is told to look for.
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app, drawn \
@@ -122,17 +118,17 @@ impl Critique {
         self.verdict.trim().eq_ignore_ascii_case("repair")
     }
 
-    /// It as the file the check stage reads for the panel `id`, titled
-    /// `title`.
-    fn text(&self, id: &str, title: &str) -> String {
-        let problems: Vec<String> = self.problems.iter().map(|p| format!("- {p}")).collect();
-        format!(
-            "# How the {title} panel ({id}) looks\n\n{}\n\nWhat to change:\n{}\n\nIts screenshots \
-             are {PREVIEWS_DIR}/{id}.png (with items) and {PREVIEWS_DIR}/{id}-empty.png (empty), \
-             in the project.\n",
-            self.summary.trim(),
-            problems.join("\n")
-        )
+    /// It as the verdict on the panel file `hash`.
+    fn verdict(self, hash: &str) -> LookVerdict {
+        LookVerdict {
+            hash: hash.to_string(),
+            judged: match self.repair() {
+                true => Judged::Repair,
+                false => Judged::Good,
+            },
+            problems: self.problems,
+            summary: self.summary,
+        }
     }
 }
 
@@ -163,21 +159,79 @@ pub(crate) struct Look {
     panel: PanelFile,
     /// What its smoke test left it showing.
     smoke: Smoke,
-    /// Whether it was built again in the repair round: then it is drawn
-    /// for its preview, and not critiqued again.
-    again: bool,
+    /// The hash of the panel file to judge, when its check asked for a
+    /// verdict; `None` draws it for its preview only.
+    judge: Option<String>,
+    /// How long asking Muse may take.
+    budget: Duration,
 }
 
 impl Service {
-    /// Look at `panel`, built in the workspace at `work`, once its smoke
-    /// test passed, on a thread of its own: draw it, keep its preview, and
-    /// unless it was built `again`, leave Muse's critique for the check
-    /// stage when it asks for a repair. Nothing is done without a camera.
-    pub(crate) fn inspect_panel(&self, work: &Path, panel: &PanelFile, smoke: Smoke, again: bool) {
+    /// Answer the looks the builder's checks asked for in the workspace at
+    /// `work`, where panels are kept in `storage`: each on a thread of its
+    /// own, once, as `looking` (each request's id and hash) records. The
+    /// verdict goes back through the desk.
+    pub(crate) fn answer_looks(
+        &self,
+        work: &Path,
+        storage: PanelStorage,
+        looking: &mut BTreeSet<String>,
+    ) {
+        for (id, request) in look_desk::requests(work) {
+            if looking.insert(format!("{id} {}", request.hash)) {
+                self.judge_panel(work, storage, &id, &request);
+            }
+        }
+    }
+
+    /// Judge the panel `id` a check asked about with `request`: draw it as
+    /// its smoke test leaves it and ask Muse, on a thread of its own. Said
+    /// at once when there is no camera, or it can't be used.
+    fn judge_panel(&self, work: &Path, storage: PanelStorage, id: &str, request: &LookRequest) {
+        let hash = &request.hash;
         let Some(camera) = self.camera.clone() else {
-            return;
+            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, NO_CAMERA));
         };
+        let content = json!({"id": id, "title": request.title, "description": request.description});
+        let root = &self.project.root;
+        let landing = |id: &str| LandingAssets::new(work, root, storage, id, None);
+        let at = PanelAt::own(work, storage);
+        let used =
+            checked(&self.validate_panel, &content.to_string(), at, landing).and_then(|panel| {
+                let smoke = self.smoke_fit(&panel, &landing(&panel.id), work)?;
+                Ok((panel, smoke))
+            });
+        match used {
+            Ok((panel, smoke)) => self.look(camera, work, panel, smoke, Some(hash.clone())),
+            Err((_, why)) => {
+                let why = format!("it couldn't be used: {why}");
+                look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, &why));
+            }
+        }
+    }
+
+    /// Draw `panel`, accepted from the workspace at `work`, for its
+    /// preview, on a thread of its own, as its smoke test left it. Nothing
+    /// is done without a camera.
+    pub(crate) fn preview_panel(&self, work: &Path, panel: &PanelFile, smoke: Smoke) {
+        if let Some(camera) = self.camera.clone() {
+            self.look(camera, work, panel.clone(), smoke, None);
+        }
+    }
+
+    /// Look at `panel` with `camera` on a thread of its own: draw it, keep
+    /// its preview, and when `judge` names its file's hash, leave Muse's
+    /// verdict on it.
+    fn look(
+        &self,
+        camera: Arc<dyn PanelCamera>,
+        work: &Path,
+        panel: PanelFile,
+        smoke: Smoke,
+        judge: Option<String>,
+    ) {
         let model = self.user_settings().model;
+        let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
             camera,
             reasoner: Arc::clone(&self.reasoner),
@@ -185,20 +239,11 @@ impl Service {
             model,
             root: self.project.root.clone(),
             work: work.to_path_buf(),
-            panel: panel.clone(),
+            panel,
             smoke,
-            again,
+            judge,
+            budget,
         };
-        // Said at once, so a check stage that starts before the look ends
-        // knows to read the list again.
-        if !again {
-            let line = format!(
-                "- {}: {PENDING_TAG} its screenshot is still being looked at; read this list \
-                 again before you finish\n",
-                panel.id
-            );
-            edit_list(work, &|text| format!("{text}{line}"));
-        }
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
         let runtime = self.runtime.clone();
@@ -209,51 +254,26 @@ impl Service {
     }
 }
 
-/// Change [`VISUAL_LIST`] in the workspace at `work` with `change` (its
-/// text, empty when there is none): written back, or removed once empty.
-/// One that can't be written is only logged.
-fn edit_list(work: &Path, change: &dyn Fn(&str) -> String) {
-    let _held = LIST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let list = work.join(CHECK_DIR).join(VISUAL_LIST);
-    let text = std::fs::read_to_string(&list).unwrap_or_default();
-    let changed = change(&text);
-    let written = match changed.trim().is_empty() {
-        true => std::fs::remove_file(&list).or_else(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => Ok(()),
-            _ => Err(error),
-        }),
-        false => list
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&list, changed)),
-    };
-    if let Err(error) = written {
-        tracing::warn!(%error, "the list of panels to look at again could not be written");
-    }
-}
-
 impl Look {
-    /// Look, then take back the panel's pending line.
+    /// Draw, keep, and when judging, ask and leave the verdict: one that
+    /// can't be had is left as unjudged, so the check never waits on it.
     fn run(self, runtime: &tokio::runtime::Handle) {
-        self.look(runtime);
-        if !self.again {
-            let pending = format!("- {}: {PENDING_TAG}", self.panel.id);
-            edit_list(&self.work, &|text| {
-                text.lines()
-                    .filter(|line| !line.starts_with(&pending))
-                    .map(|line| format!("{line}\n"))
-                    .collect()
-            });
-        }
+        let drawn = self.draw();
+        let Some(hash) = &self.judge else {
+            return;
+        };
+        let judged =
+            drawn.and_then(|(populated, empty)| self.judge(runtime, hash, &populated, &empty));
+        let verdict = judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why));
+        look_desk::write_verdict(&self.work, &self.panel.id, &verdict);
     }
 
-    /// Draw, keep, ask, and leave the critique.
-    fn look(&self, runtime: &tokio::runtime::Handle) {
+    /// Draw the panel with items and empty, and keep both as its preview:
+    /// the two shots, or why it couldn't be drawn.
+    fn draw(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
         let id = self.panel.id.clone();
         let Some(compiled) = self.smoke.compiled.as_ref() else {
-            return;
+            return Err(UNCOMPILED.to_string());
         };
         let read = crate::panel_smoke::reader(Some(self.work.clone()), self.root.clone());
         let shoot = |updates: &[Update]| {
@@ -262,13 +282,10 @@ impl Look {
         };
         let shots = shoot(&self.smoke.populated)
             .and_then(|populated| Ok((populated, shoot(&self.smoke.empty)?)));
-        let (populated, empty) = match shots {
-            Ok(shots) => shots,
-            Err(error) => {
-                tracing::warn!(panel = %id, %error, "a built panel could not be drawn");
-                return;
-            }
-        };
+        let (populated, empty) = shots.map_err(|error| {
+            tracing::warn!(panel = %id, %error, "a built panel could not be drawn");
+            format!("it couldn't be drawn: {error}")
+        })?;
         let previews = self.root.join(PREVIEWS_DIR);
         let kept = std::fs::create_dir_all(&previews)
             .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated))
@@ -276,14 +293,39 @@ impl Look {
         if let Err(error) = kept {
             tracing::warn!(panel = %id, %error, "a panel's preview could not be kept");
         }
-        if self.again {
-            return;
+        Ok((populated, empty))
+    }
+
+    /// Muse's verdict on the panel file `hash`, drawn as `populated` and
+    /// `empty`, within the look's budget; or why there is none.
+    fn judge(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        hash: &str,
+        populated: &[u8],
+        empty: &[u8],
+    ) -> Result<LookVerdict, String> {
+        let id = &self.panel.id;
+        let asked = runtime.block_on(tokio::time::timeout(
+            self.budget,
+            self.ask(populated, empty),
+        ));
+        let critique = match asked {
+            Ok(Some(critique)) => critique,
+            Ok(None) => {
+                tracing::info!(panel = %id, "a built panel's look could not be judged");
+                return Err("Muse didn't judge it".to_string());
+            }
+            Err(_) => {
+                tracing::info!(panel = %id, "a built panel's look wasn't judged in time");
+                return Err("Muse didn't judge it in time".to_string());
+            }
+        };
+        match critique.repair() {
+            true => tracing::info!(panel = %id, "a built panel's look needs a repair"),
+            false => tracing::info!(panel = %id, "a built panel looks right"),
         }
-        match runtime.block_on(self.ask(&populated, &empty)) {
-            Some(critique) if critique.repair() => self.leave(&critique),
-            Some(_) => tracing::info!(panel = %id, "a built panel looks right"),
-            None => tracing::info!(panel = %id, "a built panel's look could not be judged"),
-        }
+        Ok(critique.verdict(hash))
     }
 
     /// Muse's critique of the shots `populated` and `empty`, against the
@@ -345,29 +387,6 @@ impl Look {
             })
             .collect();
         critique_of(&reply)
-    }
-
-    /// Leave `critique` for the check stage: the panel's file in
-    /// [`VISUAL_DIR`], and its line in [`VISUAL_LIST`].
-    fn leave(&self, critique: &Critique) {
-        let id = &self.panel.id;
-        let dir = self.work.join(VISUAL_DIR);
-        let line = format!("- {id}: {VISUAL_TAG} {}\n", critique.summary.trim());
-        let left = std::fs::create_dir_all(&dir).and_then(|()| {
-            std::fs::write(
-                dir.join(format!("{id}.md")),
-                critique.text(id, &self.panel.title),
-            )
-        });
-        match left {
-            Ok(()) => {
-                edit_list(&self.work, &|text| format!("{text}{line}"));
-                tracing::info!(panel = %id, "a built panel's look needs a repair");
-            }
-            Err(error) => {
-                tracing::warn!(panel = %id, %error, "a panel's critique could not be left")
-            }
-        }
     }
 }
 

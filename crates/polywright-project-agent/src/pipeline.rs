@@ -135,6 +135,9 @@ pub(crate) struct Building {
     /// The version each existing panel it rebuilds was at when it started,
     /// by id: its builder built on that one.
     pub(crate) bases: BTreeMap<String, String>,
+    /// The looks its checks asked for that are answered or being
+    /// answered, each as its panel's id and file hash.
+    pub(crate) looking: BTreeSet<String>,
 }
 
 /// What came of one worker's answer.
@@ -178,6 +181,7 @@ impl Building {
             first: BTreeMap::new(),
             repaired: BTreeSet::new(),
             bases: BTreeMap::new(),
+            looking: BTreeSet::new(),
         }
     }
 
@@ -422,13 +426,11 @@ impl Service {
             work: record.workdir.clone(),
             project: self.project.root.clone(),
             storage,
+            look_wait: crate::look_desk::LOOK_WAIT,
         };
         with_check_tool(&mut graph, &own_program(), &site);
         // PolyWright's own check only reads, so it never waits on the user.
-        let allow = vec![
-            crate::panel_check::tool_name(),
-            crate::panel_check::recipe_tool_name(),
-        ];
+        let allow = crate::panel_check::check_tools(&site.server());
         let mut context = vec![
             ("project".to_string(), project),
             ("storage".to_string(), storage_word(storage).to_string()),
@@ -573,6 +575,10 @@ impl Service {
         let Some((run, record, builder, mut building)) = self.builder_of(task) else {
             return;
         };
+        // The looks its builders' checks wait for, first: they hold a
+        // builder's turn.
+        let storage = building.storage;
+        self.answer_looks(&record.workdir, storage, &mut building.looking);
         let outputs = self.runtime.block_on(self.backend.worker_outputs(run));
         let mut news = News::default();
         match outputs {
@@ -694,7 +700,8 @@ impl Service {
                 let project = &self.project.root;
                 let landing =
                     |id: &str| LandingAssets::new(root, project, storage, id, assets.as_ref());
-                checked(&self.validate_panel, &output.content, at, landing)
+                looked_right(root, &at, &id)
+                    .and_then(|()| checked(&self.validate_panel, &output.content, at, landing))
                     .and_then(|panel| self.kinds_fit(panel))
                     .and_then(|panel| {
                         let smoke = self.smoke_fit(&panel, &landing(&panel.id), root)?;
@@ -753,7 +760,7 @@ impl Service {
         if again {
             building.repaired.insert(panel.id.clone());
         }
-        self.inspect_panel(root, &panel, smoke, again);
+        self.preview_panel(root, &panel, smoke);
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
         tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");
@@ -990,6 +997,21 @@ struct Landing<'a> {
     assets: Option<&'a BTreeSet<String>>,
     /// The title of the task that lands it.
     task: &'a str,
+}
+
+/// Whether the panel `id`'s file `at`, in the builder's workspace at
+/// `work`, may be accepted for its look: refused, with what to change, when
+/// PolyWright judged this very file and its look needs work. A builder's
+/// submission is judged before Leviath records it, so this holds only a
+/// panel that reached PolyWright another way.
+fn looked_right(work: &Path, at: &PanelAt<'_>, id: &str) -> Result<(), (String, String)> {
+    let hash = at.text(id).map(|text| crate::look_desk::panel_hash(&text));
+    let verdict =
+        crate::look_desk::read_verdict(work, id).filter(|known| Some(&known.hash) == hash.as_ref());
+    match verdict.and_then(|verdict| verdict.repair_text(id)) {
+        Some(wrong) => Err((id.to_string(), wrong)),
+        None => Ok(()),
+    }
 }
 
 /// The folders the panel `id` may keep files in, each ending in `/`,
