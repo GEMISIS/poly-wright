@@ -8,11 +8,18 @@
 //! explorer's model then spends its reads on what the files mean, not on
 //! listing them.
 //!
-//! Folders that only hold what a build or a package manager made
-//! ([`SKIPPED_FOLDERS`]) are counted as folders and not walked.
+//! It walks the project the way git sees it: what its `.gitignore` and
+//! `.ignore` files, git's exclude file and the user's global excludes
+//! leave out is not the project's, whether or not the folder is a
+//! repository. Folders that only hold what a build, a package manager or
+//! a tool made ([`SKIPPED_FOLDERS`]) are left out even with no ignore file,
+//! so a Rust project's `target/` or a web app's `node_modules/` never fill
+//! the scan.
 
 use std::collections::BTreeMap;
 use std::path::Path;
+
+use ignore::WalkBuilder;
 
 use crate::MARKER_DIR;
 
@@ -22,14 +29,31 @@ pub const MAX_SCAN_FILES: usize = 20_000;
 /// How many folders deep a scan walks.
 pub const MAX_SCAN_DEPTH: usize = 16;
 
-/// Folders a build or a package manager fills, which a scan does not walk.
-pub const SKIPPED_FOLDERS: [&str; 6] = [
-    "node_modules",
+/// Folders a build, a package manager or a tool fills, which a scan never
+/// walks, by name, at any depth.
+pub const SKIPPED_FOLDERS: [&str; 22] = [
+    ".git",
+    MARKER_DIR,
     "target",
+    "node_modules",
+    "bower_components",
     "__pycache__",
+    ".venv",
     "venv",
+    ".tox",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    ".cache",
+    ".gradle",
+    "coverage",
+    ".nyc_output",
     "Pods",
     "DerivedData",
+    ".godot",
 ];
 
 /// The hidden folders whose files are evidence of how a project is kept:
@@ -62,7 +86,7 @@ pub fn scan(root: &Path) -> Scan {
 /// Scan the project at `root`, listing at most `limit` files.
 pub fn scan_at_most(root: &Path, limit: usize) -> Scan {
     let mut found = Scan::default();
-    walk(root, "", 0, limit, &mut found);
+    walk(root, limit, &mut found);
     for folder in EVIDENCE_FOLDERS {
         for (name, dir) in entries(root, folder) {
             if !dir {
@@ -76,31 +100,45 @@ pub fn scan_at_most(root: &Path, limit: usize) -> Scan {
     found
 }
 
-/// Walk the folder `at` (relative to `root`) into `found`.
-fn walk(root: &Path, at: &str, depth: usize, limit: usize, found: &mut Scan) {
-    for (name, dir) in entries(root, at) {
-        let path = match at {
-            "" => name.clone(),
-            _ => format!("{at}/{name}"),
-        };
-        if name.starts_with('.') {
-            if at.is_empty() && name != MARKER_DIR {
-                found.hidden.push(path);
+/// Walk the project at `root` into `found`, at most `limit` files: the
+/// hidden entries at its root as evidence, then everything its ignore
+/// files leave in that is not hidden and not in a [`SKIPPED_FOLDERS`].
+fn walk(root: &Path, limit: usize, found: &mut Scan) {
+    let shown = entries(root, "").into_iter().map(|(name, _)| name);
+    found
+        .hidden
+        .extend(shown.filter(|name| name.starts_with('.') && name != MARKER_DIR));
+    let walker = WalkBuilder::new(root)
+        .hidden(true)
+        .parents(false)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(Some(MAX_SCAN_DEPTH))
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_string_lossy();
+            !SKIPPED_FOLDERS.contains(&name.as_ref())
+        })
+        .build();
+    for entry in walker.flatten().filter(|entry| entry.depth() > 0) {
+        let kind = entry.file_type();
+        if kind.is_some_and(|kind| kind.is_dir()) {
+            found.folders += 1;
+        } else if kind.is_some_and(|kind| kind.is_file()) {
+            if found.files.len() >= limit {
+                found.truncated = true;
+                return;
             }
-            continue;
-        }
-        if found.files.len() >= limit {
-            found.truncated = true;
-            return;
-        }
-        match dir {
-            true => {
-                found.folders += 1;
-                if depth < MAX_SCAN_DEPTH && !SKIPPED_FOLDERS.contains(&name.as_str()) {
-                    walk(root, &path, depth + 1, limit, found);
-                }
-            }
-            false => found.files.push(path),
+            let path = entry.path().strip_prefix(root).unwrap_or(entry.path());
+            let parts: Vec<String> = path
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            found.files.push(parts.join("/"));
         }
     }
 }

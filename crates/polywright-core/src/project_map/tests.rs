@@ -161,6 +161,48 @@ fn an_empty_folder_shows_no_domain_and_nothing_to_read() {
 }
 
 #[test]
+fn the_scan_leaves_out_what_git_ignores_and_build_output_without_hitting_its_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    rust_workspace(dir.path());
+    write_files(
+        dir.path(),
+        &[
+            (".gitignore", "/target\nrenders/\n*.log\n"),
+            ("renders/final.mov", "ignored by .gitignore"),
+            ("crates/gears-core/debug.log", "ignored by pattern"),
+        ],
+    );
+    // A big ignored target/, and a node_modules/ no ignore file names.
+    let mut heavy: Vec<(String, &str)> = Vec::new();
+    for n in 0..400 {
+        heavy.push((format!("target/debug/deps/lib{n}.rlib"), ""));
+        heavy.push((format!("node_modules/pkg{n}/index.js"), ""));
+    }
+    let heavy: Vec<(&str, &str)> = heavy.iter().map(|(p, c)| (p.as_str(), *c)).collect();
+    write_files(dir.path(), &heavy);
+    let found = scan_at_most(dir.path(), 50);
+    assert!(!found.truncated, "the cap is never reached");
+    assert_eq!(found.files.len(), 10);
+    assert!(found.files.iter().all(|path| {
+        !path.starts_with("target/")
+            && !path.starts_with("node_modules/")
+            && !path.starts_with("renders/")
+            && !path.ends_with(".log")
+    }));
+    // The ignore file itself is hidden evidence, as git is.
+    assert!(found.hidden.contains(&".gitignore".to_string()));
+    let map = ProjectMap::scanned(&found, &MimeRegistry::builtin());
+    let paths: Vec<&str> = map
+        .structure
+        .iter()
+        .map(|area| area.path.as_str())
+        .collect();
+    assert_eq!(paths, [".", "crates"]);
+    assert!(scan::SKIPPED_FOLDERS.contains(&"target"));
+    assert!(scan::SKIPPED_FOLDERS.contains(&"node_modules"));
+}
+
+#[test]
 fn the_scan_skips_build_output_and_hidden_files_and_stops_where_it_must() {
     let dir = tempfile::tempdir().unwrap();
     let deep = format!("{}/deep.txt", ["d"; scan::MAX_SCAN_DEPTH + 2].join("/"));
@@ -184,15 +226,15 @@ fn the_scan_skips_build_output_and_hidden_files_and_stops_where_it_must() {
         [".circleci", ".circleci/config.yml", ".gitlab-ci.yml"]
     );
     assert!(!found.truncated);
-    assert_eq!(found.folders, 3 + scan::MAX_SCAN_DEPTH);
+    assert_eq!(found.folders, 1 + scan::MAX_SCAN_DEPTH);
     let cut = scan_at_most(dir.path(), 1);
     assert_eq!(cut.files, ["a.txt"]);
     assert!(cut.truncated);
     let map = ProjectMap::scanned(&cut, &MimeRegistry::builtin());
-    assert!(
-        map.text()
-            .contains("(1 files in 0 folders, and stopped there)")
-    );
+    // It walks depth first, so the folders above the cut were counted.
+    let stopped = format!("(1 files in {} folders, and stopped there)", cut.folders);
+    assert_eq!(cut.folders, scan::MAX_SCAN_DEPTH);
+    assert!(map.text().contains(&stopped));
     assert_eq!(
         tool_names(&ProjectMap::scanned(&found, &MimeRegistry::builtin())),
         [("GitLab CI", "ci"), ("CircleCI", "ci")]
