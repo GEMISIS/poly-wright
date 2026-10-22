@@ -639,7 +639,7 @@ fn tool_results_land_in_their_regions_and_leave_a_pointer() {
     assert_eq!(block(&turn, "file_reads"), "1: <h1>Todo</h1>");
     let read = output_of(&turn.history, "c1");
     assert!(
-        read.starts_with("[The result is in your context under [file_reads] → ### [index.html]"),
+        read.starts_with("[output (4 tokens) is in your context under the 'file_reads' heading"),
         "{read}"
     );
     // The task's whole report replaces its line.
@@ -648,7 +648,10 @@ fn tool_results_land_in_their_regions_and_leave_a_pointer() {
     assert_eq!(report, "a report");
     assert_ne!(report, task_line(&finished));
     let pointed = output_of(&turn.history, "c2");
-    assert!(pointed.contains("[tasks] → ### [task_7]"), "{pointed}");
+    assert!(
+        pointed.contains("under the 'tasks' heading") && pointed.ends_with("Preview: a report]"),
+        "{pointed}"
+    );
     // A call that failed stays as it was.
     assert_eq!(output_of(&turn.history, "c4"), "No such task");
     assert!(tasks.get_by_key("task_404").is_none());

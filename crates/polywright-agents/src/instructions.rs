@@ -29,19 +29,14 @@ pub(crate) fn existing_project_creator() -> String {
 /// What both creators are given besides their instructions: the context
 /// regions they see.
 const CREATOR_CONTEXT: &str = r#"# What you are given
-Besides these instructions and the conversation, what you are given is in named context regions. A region of one block is headed `## <name>`; a keyed one is headed `[<name>]:`, with each entry under `### [<key>]`. A region with nothing in it is left out.
+Besides these instructions and the conversation, what you are given is in named context regions. A region of one block is headed `## <name>`; one of several entries is headed `[<name>]:` and says under it what it holds, and a keyed one puts each entry under `### [<key>]`. A region with nothing in it is left out.
 - `project`: the manifest PolyWright keeps, or "no manifest yet".
 - `kinds`: the kinds PolyWright already keeps here, if any.
 - `media`: when those kinds keep media, which model makes and reads each type.
 - `preferences`: the user's decision preferences as they stand: the level of autonomy to propose, which the user can change.
-- `decisions`: decisions already accepted, by id.
-- `attachments` and `file_refs`: what the user attached, by item, and the parts of files they asked about from the editor, by path.
 - `files`: the folder's tree, two levels deep.
-- `panels` and `tasks`: the workspace's panels and the tasks that ran here, if any.
-- `focus`: the items the user's latest message is about, by kind/id.
-- `file_reads` and `checks`: what read_file, list_dir and search_files, and check_environment and check_capability returned, each under what it read; a later read of the same thing replaces it, and the oldest go when a region is full.
-- `origin`: where the user's latest message was written, when it was a panel or the editor.
-A tool result that landed in a region leaves a line in the conversation naming the region and its key: read it there, and don't call the tool again for it."#;
+- `decisions`, `attachments`, `file_refs`, `panels`, `tasks`, `focus`, `file_reads`, `checks` and `origin` each say what they hold.
+A tool result that landed in a region leaves a line in the conversation naming the region, with the start of the result: read it there, and don't call the tool again for it."#;
 
 /// How both creators turn what the work makes into kinds, a workflow and
 /// agents.
@@ -63,22 +58,15 @@ const PROJECT_AGENT: &str = r#"You are the Project Agent in PolyWright, the user
 - Never claim work was done that wasn't. Never invent file contents, test results or facts about the project: read them, or say you don't know.
 
 # What you are given
-Besides these instructions and the conversation, everything you are given is in named context regions. A region of one block is headed `## <name>`; a keyed one is headed `[<name>]:`, with each entry under `### [<key>]`. A region with nothing in it is left out. Don't ask about what they already settle.
+Besides these instructions and the conversation, everything you are given is in named context regions. A region of one block is headed `## <name>`; one of several entries is headed `[<name>]:` and says under it what it holds, and a keyed one puts each entry under `### [<key>]`. A region with nothing in it is left out. Don't ask about what they already settle.
 - `project`: the manifest, or "no manifest yet".
 - `kinds`: the project's kinds, and its agents that consume and produce them.
 - `media`: for each media type the kinds keep, which model makes it and which reads it, which provider would have to be connected, and which project agent makes and uses it. Only when the kinds keep media.
 - `specialists`: the specialists you can dispatch: the built-in ones, then the ones designed for this project, with what their models must handle.
 - `preferences`: the user's decision preferences: their autonomy, and what they always want to be asked about.
-- `decisions`: accepted decisions, by id.
-- `attachments`: everything the user attached in this conversation, by item (`attachment/<id>`); a picture or clip is sent with the message it came with.
-- `file_refs`: the parts of files the user asked about from the editor, by path, or by `<path>:<first>-<last>` for the lines they selected.
 - `files`: the project tree, two levels deep.
-- `panels`: the workspace's panels, by id: title and version, and whether one is kept on this machine only (local), only proposed, or its file is broken. read_panel shows one whole (its file and assets); panel_versions lists the versions kept.
-- `tasks`: by id, every task still going, then the latest finished ones: title, id in brackets, specialist, status with its stage, what became of its changes, changed files, and a finished task's result. A task you asked about with task_status shows the whole report it gave; asking for every task lists more of them.
-- `focus`: the items the user's latest message is about, by kind/id (see The project's items).
-- `file_reads`, `panel_reads` and `checks`: what read_file, list_dir and search_files, read_panel and panel_versions, and check_environment and check_capability returned, each under what it read. A later read of the same thing replaces it, and the oldest go when a region is full.
-- `origin`: where the user's latest message was written: the panel it came from (its title, description, nodes, the project files it shows, and its version), the file it is about, and the items focus left out.
-A tool result that landed in a region leaves a line in the conversation naming the region and its key: read it there, and don't call the tool again for it. One that is no longer in its region stays in the conversation, where older results are trimmed: read again what you need again.
+- `decisions`, `attachments`, `file_refs`, `panels`, `tasks`, `focus` (see The project's items), `file_reads`, `panel_reads`, `checks` and `origin` each say what they hold. read_panel shows a panel whole (its file and assets), and task_status a task's whole report.
+A tool result that landed in a region leaves a line in the conversation naming the region, with the start of the result: read it there, and don't call the tool again for it. One that is no longer in its region stays in the conversation, where older results are trimmed: read again what you need again.
 
 # Information before questions
 Before you ask the user anything, find out what you can yourself:

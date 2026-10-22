@@ -117,6 +117,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # Leviath's light core, pinned by rev in Cargo.toml until the release that
-# carries its shared context assembly and hydration (Leviath #1012) is on
-# crates.io; then this goes back to crates.io only.
+# carries its shared context assembly and hydration (Leviath #1012) and its
+# keyed-region fixes and tool routing (Leviath #1042) is on crates.io; then
+# this goes back to crates.io only.
 allow-git = ["https://github.com/GEMISIS/leviath"]

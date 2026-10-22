@@ -95,6 +95,7 @@ fn the_decisions_region_keeps_the_latest_thirty_accepted_by_id() {
     );
     assert_eq!(empty.volatility, Volatility::Grows);
     assert_eq!(empty.max_tokens, DECISIONS_TOKENS);
+    assert_eq!(empty.description.as_deref(), Some(DECISIONS_HOLD));
     assert_eq!(empty.entry_count(), 0);
     let mut ledger: Vec<DecisionRecord> = (1..=31)
         .map(|n| decision(n, DecisionStatus::Accepted))
@@ -121,12 +122,15 @@ fn the_decisions_budget_evicts_the_oldest() {
 
 #[test]
 fn the_tasks_region_lists_those_going_first_then_the_latest_finished() {
-    let empty = tasks_region(&[], RECENT_TASKS, &[]);
+    let (empty, pointers) = tasks_region(&[], RECENT_TASKS, &[]);
     assert_eq!(empty.name, TASKS);
     assert_eq!(empty.kind, RegionKind::HashMap { max_entries: None });
     assert_eq!(empty.volatility, Volatility::Rewritten);
     assert_eq!(empty.max_tokens, TASKS_TOKENS);
+    assert_eq!(empty.description.as_deref(), Some(TASKS_HOLD));
+    assert!(empty.describe_in_prompt);
     assert_eq!(empty.entry_count(), 0);
+    assert!(pointers.is_empty());
     // The oldest is still running: it stays however many tasks follow.
     let mut tasks = vec![task(
         1,
@@ -137,7 +141,7 @@ fn the_tasks_region_lists_those_going_first_then_the_latest_finished() {
     )];
     tasks.extend((2..=12).map(|n| task(n, TaskStatus::Succeeded, &[])));
     tasks.push(task(13, TaskStatus::Queued, &["a.js"]));
-    let region = tasks_region(&tasks, RECENT_TASKS, &[]);
+    let (region, _) = tasks_region(&tasks, RECENT_TASKS, &[]);
     let keys = region.keys();
     assert_eq!(keys.len(), 2 + RECENT_TASKS);
     assert_eq!(keys[..2], ["task_1", "task_13"]);
@@ -147,29 +151,47 @@ fn the_tasks_region_lists_those_going_first_then_the_latest_finished() {
         entries(&region)[0].1,
         "- Task 1 [task_1] (coder, running: build; changes not landed): no files changed"
     );
+    // Those going are sticky, the finished ones not.
+    let sticky: Vec<bool> = region.content.iter().map(|entry| entry.sticky).collect();
+    assert_eq!(sticky[..3], [true, true, false]);
     // More of them when the agent asked for every task.
-    assert_eq!(tasks_region(&tasks, 100, &[]).entry_count(), 13);
+    assert_eq!(tasks_region(&tasks, 100, &[]).0.entry_count(), 13);
+}
+
+fn report(call: &str, task: &str, text: &str) -> Report {
+    Report {
+        call: call.to_string(),
+        task: task.to_string(),
+        text: text.to_string(),
+    }
 }
 
 #[test]
-fn a_task_report_replaces_its_line_and_goes_last() {
+fn a_task_report_replaces_its_line_in_place_and_leaves_a_pointer() {
     let tasks: Vec<TaskRecord> = (1..=3)
         .map(|n| task(n, TaskStatus::Succeeded, &[]))
         .collect();
     let reports = [
-        ("task_1".to_string(), "Task 1 in full".to_string()),
-        ("task_0".to_string(), "An older task in full".to_string()),
+        report("c1", "task_2", "Task 2 in full"),
+        report("c2", "task_0", "An older task in full"),
     ];
-    let region = tasks_region(&tasks, 2, &reports);
+    let (region, pointers) = tasks_region(&tasks, 2, &reports);
     assert_eq!(
         entries(&region),
         [
-            ("task_2".into(), tasks_line(&tasks[1])),
+            ("task_2".into(), "Task 2 in full".into()),
             ("task_3".into(), tasks_line(&tasks[2])),
-            ("task_1".into(), "Task 1 in full".into()),
             ("task_0".into(), "An older task in full".into()),
         ]
     );
+    assert_eq!(pointers.len(), 2);
+    assert!(
+        pointers["c1"]
+            .starts_with("[output (4 tokens) is in your context under the 'tasks' heading"),
+        "{}",
+        pointers["c1"]
+    );
+    assert!(pointers["c2"].ends_with("Preview: An older task in full]"));
 }
 
 fn tasks_line(task: &TaskRecord) -> String {
@@ -197,7 +219,19 @@ fn the_tasks_budget_evicts_the_oldest_finished_never_one_going() {
     let mut tasks = vec![going(1)];
     tasks.extend((2..=40).map(|n| summarized(n, TaskStatus::Succeeded)));
     tasks.push(going(41));
-    let region = tasks_region(&tasks, 100, &[]);
+    // A report for a finished one, larger than all the room the going ones
+    // leave: cut to that room, and still never evicting one going.
+    let reports = [report("c1", "task_40", &"r".repeat(TASKS_TOKENS * 4))];
+    let (region, pointers) = tasks_region(&tasks, 100, &reports);
+    let keys = region.keys();
+    assert_eq!(keys, ["task_1", "task_41", "task_40"]);
+    assert!(region.current_tokens <= TASKS_TOKENS);
+    assert!(
+        pointers["c1"].starts_with("[output was too large for context region 'tasks'"),
+        "{}",
+        pointers["c1"]
+    );
+    let (region, _) = tasks_region(&tasks, 100, &[]);
     let keys = region.keys();
     assert_eq!(keys[..2], ["task_1", "task_41"]);
     assert!(keys.len() < 41, "{keys:?}");
@@ -224,6 +258,7 @@ fn the_panels_region_holds_each_panel_under_its_id() {
     assert_eq!(empty.kind, RegionKind::HashMap { max_entries: None });
     assert_eq!(empty.volatility, Volatility::Rewritten);
     assert_eq!(empty.max_tokens, PANELS_TOKENS);
+    assert_eq!(empty.description.as_deref(), Some(PANELS_HOLD));
     assert_eq!(empty.entry_count(), 0);
     let mut sketch = view("sketch", "Sketch");
     sketch.accepted = false;
@@ -261,6 +296,7 @@ fn the_attachments_region_keeps_the_latest_by_item() {
     );
     assert_eq!(region.volatility, Volatility::Grows);
     assert_eq!(region.max_tokens, ATTACHMENTS_TOKENS);
+    assert_eq!(region.description.as_deref(), Some(ATTACHMENTS_HOLD));
     let kept = entries(&region);
     assert_eq!(kept.len(), RECENT_ATTACHMENTS);
     assert_eq!(kept[0].0, "attachment/pic2");
@@ -301,6 +337,7 @@ fn the_file_refs_region_holds_what_the_user_selected() {
     );
     assert_eq!(region.volatility, Volatility::Grows);
     assert_eq!(region.max_tokens, FILE_REFS_TOKENS);
+    assert_eq!(region.description.as_deref(), Some(FILE_REFS_HOLD));
     assert_eq!(
         entries(&region),
         [
@@ -340,6 +377,8 @@ fn the_origin_region_holds_each_entry_and_rolls_off_the_oldest() {
     assert_eq!(region.kind, RegionKind::Temporary);
     assert_eq!(region.volatility, Volatility::Rewritten);
     assert_eq!(region.max_tokens, ORIGIN_TOKENS);
+    assert_eq!(region.description.as_deref(), Some(ORIGIN_HOLDS));
+    assert!(region.describe_in_prompt);
     assert_eq!(region_text(&region), "from the panel\n\nleft out");
     // Past its budget the oldest rolls off; one larger than it is left out.
     let half = "p".repeat(ORIGIN_TOKENS * 2);

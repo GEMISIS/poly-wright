@@ -1510,7 +1510,7 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
         let region = request.context.iter().find(|r| r.name == route.region)?;
         Some(region.get_by_key(&route.key)?.content.to_string())
     });
-    let pointed = output.contains("in your context under [");
+    let pointed = output.contains("in your context under ");
     match (route, entry) {
         (Some(route), Some(_)) if pointed && route.region == crate::selector::FOCUS => {
             let said = output.split("\n[It is in your context").next().unwrap();

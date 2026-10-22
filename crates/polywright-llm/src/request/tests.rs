@@ -425,13 +425,20 @@ fn the_contexts_stored_parts_follow_it_in_one_message_each_after_its_pointer() {
 }
 
 #[test]
-fn keyed_regions_are_sent_by_key_after_the_stable_ones_and_empty_ones_not_at_all() {
-    let mut reads = keyed_region("file_reads", Volatility::Rewritten, 1_000, Some(4));
+fn keyed_regions_are_sent_described_by_key_after_the_stable_ones_and_empty_ones_not_at_all() {
+    let reads_hold = "What was read.";
+    let mut reads = keyed_region(
+        "file_reads",
+        reads_hold,
+        Volatility::Rewritten,
+        1_000,
+        Some(4),
+    );
     put(&mut reads, "a.rs", "1: fn a()".into());
     put(&mut reads, "b.rs", "1: fn b()".into());
-    let mut decisions = keyed_region("decisions", Volatility::Grows, 1_000, None);
+    let mut decisions = keyed_region("decisions", "Accepted.", Volatility::Grows, 1_000, None);
     put(&mut decisions, "dec_1", "Accent: blue".into());
-    let empty = keyed_region("tasks", Volatility::Rewritten, 1_000, None);
+    let empty = keyed_region("tasks", "Tasks.", Volatility::Rewritten, 1_000, None);
     let mut request = asking_with(Vec::new(), &[], BlobSource::default());
     request.context = vec![
         reads,
@@ -451,8 +458,8 @@ fn keyed_regions_are_sent_by_key_after_the_stable_ones_and_empty_ones_not_at_all
         texts,
         [
             "## project\ndemo",
-            "[decisions]:\n### [dec_1]\nAccent: blue",
-            "[file_reads]:\n### [a.rs]\n1: fn a()\n\n### [b.rs]\n1: fn b()",
+            "[decisions]:\nAccepted.\n\n### [dec_1]\nAccent: blue",
+            "[file_reads]:\nWhat was read.\n\n### [a.rs]\n1: fn a()\n\n### [b.rs]\n1: fn b()",
         ]
     );
     assert_eq!(body["instructions"], request.instructions);
