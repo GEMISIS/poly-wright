@@ -339,6 +339,16 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
         json!({"format": "json", "validator_tool": {"tool": validator, "content_arg": "submission"}})
     );
     assert!(graph["stages"][2].get("output").is_none());
+    // Their answers land in regions of their own, not the conversation.
+    let recipe = recipe_tool_name(&server);
+    assert_eq!(
+        graph["stages"][1]["tool_routing"]["tool_regions"],
+        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", validator.clone(): "checks"})
+    );
+    assert_eq!(
+        graph["stages"][2]["tool_routing"]["tool_regions"],
+        json!({tool.clone(): "checks", recipe: "recipes_read"})
+    );
     // Its prompts name its tools as it serves them.
     assert_eq!(
         graph["stages"][1]["system_prompt"],

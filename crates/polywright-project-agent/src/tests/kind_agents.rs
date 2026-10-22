@@ -619,6 +619,69 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
         .iter()
         .map(|input| input["name"].as_str().unwrap())
         .collect();
-    assert_eq!(inputs, ["items", "media", "panel", "live_view_protocol"]);
+    // What the task sent is declared too, each on its own: never folded into
+    // the task text.
+    assert_eq!(
+        inputs,
+        [
+            "items",
+            "media",
+            "panel",
+            "autonomy",
+            "maintained",
+            "live_view_protocol",
+            "project",
+            "request"
+        ]
+    );
+    h.stop();
+}
+
+#[test]
+fn a_project_agent_gets_the_live_view_protocol_as_a_declared_input_not_in_its_task() {
+    let args = json!({
+        "specialist": "storyboard-artist",
+        "title": "Show it live",
+        "task": "Draw the app live",
+        "live_view": true
+    });
+    let rig = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
+        reply("Started."),
+    ])
+    .settings(polywright_core::settings::UserSettings {
+        autonomy: polywright_core::decision::AutonomyLevel::Autonomous,
+        ..polywright_core::settings::UserSettings::default()
+    });
+    with_story(&rig);
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let h = started(rig);
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    assert!(
+        request
+            .context
+            .iter()
+            .any(|(name, text)| name == "live_view_protocol" && !text.is_empty())
+    );
+    let declared = request.graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|input| input["name"] == "live_view_protocol")
+        .expect("declared on the graph");
+    assert_eq!(declared["binds"][0]["region"], "live_view_protocol");
+    assert!(
+        request.graph["layout"]["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|region| region["name"] == "live_view_protocol")
+    );
+    assert!(
+        !request.instructions.contains("protocol"),
+        "{}",
+        request.instructions
+    );
     h.stop();
 }

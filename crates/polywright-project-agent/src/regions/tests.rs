@@ -212,8 +212,8 @@ fn what_polywright_sends_is_declared_once() {
         .filter_map(|input| input["name"].as_str())
         .collect();
     // `panel` is a region already, so it is the creator's own.
-    assert_eq!(names, ["task", "items", "media"]);
-    assert_eq!(reasons.len(), 2);
+    assert_eq!(names, ["task", "items", "media", "autonomy", "maintained"]);
+    assert_eq!(reasons.len(), 4);
     assert!(reasons[0].1.contains("refuses context"));
     assert!(declare_inputs(&mut graph, &facts()).is_empty());
 
@@ -228,9 +228,17 @@ fn what_polywright_sends_is_declared_once() {
     let declared: Vec<&str> = reasons.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         declared,
-        ["items", "media", "panel", "drawing", "live_view_protocol"]
+        [
+            "items",
+            "media",
+            "panel",
+            "autonomy",
+            "maintained",
+            "drawing",
+            "live_view_protocol"
+        ]
     );
-    assert_eq!(region(&maker, "live_view_protocol")["budget"], "6%");
+    assert_eq!(region(&maker, "live_view_protocol")["budget"], "4%");
     // No layout, nothing to bind to.
     assert!(declare_inputs(&mut json!({}), &facts()).is_empty());
 }
@@ -252,7 +260,7 @@ fn budgets_are_raised_to_the_minimum_and_cut_to_fit() {
     // 1 + 70 + 50 + the 7% of declared inputs = 128, scaled by 100/128 and floored.
     assert_eq!(budget(&graph, "a"), "1%");
     assert_eq!(budget(&graph, "b"), json!({"percent": "54%", "max": 9000}));
-    assert_eq!(budget(&graph, "c"), "39%");
+    assert_eq!(budget(&graph, "c"), "38%");
     assert_eq!(budget(&graph, "d"), 4000);
     assert_eq!(budget(&graph, "e"), "lots");
     assert!(why(&reasons, "a")[0].contains("minimum"));

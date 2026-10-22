@@ -32,6 +32,10 @@ use crate::service::Service;
 /// The context block a task's items are described in.
 pub(crate) const ITEMS: &str = "items";
 
+/// The region a graph keeps the files of a task's items in, when it has no
+/// region named after an item's kind that takes them.
+pub(crate) const ATTACHMENTS: &str = "attachments";
+
 /// The context block an agent that makes pictures is told how to draw them
 /// in.
 pub(crate) const DRAWING: &str = "drawing";
@@ -359,17 +363,22 @@ fn file_name(path: &str) -> String {
 }
 
 /// The region of `graph` a file of type `mime` from an item of `kind` goes
-/// in: the one named after the kind, when it takes the type.
+/// in: the one named after the kind, when it takes the type, else the
+/// graph's [`ATTACHMENTS`] region, when it takes it. `None` when neither
+/// does, and the file lands where Leviath puts a file with no region.
 pub(crate) fn region_for(graph: &Value, kind: &str, mime: &MimeType) -> Option<String> {
     let regions = graph["layout"]["regions"].as_array()?;
-    let region = regions.iter().find(|region| region["name"] == kind)?;
-    let accepts: Vec<&str> = region["accepts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    (accepts.is_empty() || mime.matches_any(&accepts)).then(|| kind.to_string())
+    let takes = |name: &str| {
+        let region = regions.iter().find(|region| region["name"] == name)?;
+        let accepts: Vec<&str> = region["accepts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        (accepts.is_empty() || mime.matches_any(&accepts)).then(|| name.to_string())
+    };
+    takes(kind).or_else(|| takes(ATTACHMENTS))
 }
 
 #[cfg(test)]

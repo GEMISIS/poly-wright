@@ -285,6 +285,21 @@ fn a_file_goes_in_the_region_named_after_its_kind_when_it_takes_it() {
     );
     assert_eq!(region_for(&graph, "prop", &png), None);
     assert_eq!(region_for(&json!({}), "character", &png), None);
+    // A graph's attachments region takes what no kind's region does.
+    let general = json!({"layout": {"regions": [
+        {"name": "shot", "accepts": ["text/*"]},
+        {"name": "attachments", "accepts": ["image/*"]},
+    ]}});
+    assert_eq!(
+        region_for(&general, "shot", &png),
+        Some("attachments".into())
+    );
+    assert_eq!(
+        region_for(&general, "prop", &png),
+        Some("attachments".into())
+    );
+    let text = MimeType::parse("text/plain").unwrap();
+    assert_eq!(region_for(&general, "prop", &text), None);
     assert_eq!(file_name("a/b/c.png"), "c.png");
     assert_eq!(file_name("c.png"), "c.png");
 }

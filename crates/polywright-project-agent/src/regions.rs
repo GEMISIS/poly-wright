@@ -22,6 +22,7 @@ use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::RegionChoice;
 use serde_json::{Value, json};
 
+use crate::declared::known;
 use crate::items::{DRAWING, ITEMS};
 use crate::live_view::LIVE_VIEW_PROTOCOL;
 use crate::media::MEDIA;
@@ -256,37 +257,20 @@ fn ensure(layout: &mut Value, name: &str, reasons: &mut Reasons) {
 /// Declare an input and region for each thing PolyWright sends a project
 /// agent that `graph` doesn't take yet.
 pub(crate) fn declare_inputs(graph: &mut Value, facts: &Facts) -> Reasons {
-    let mut wanted = vec![
-        (
-            ITEMS,
-            "The items the task is about: their fields and links.",
-            "4%",
-        ),
-        (
-            MEDIA,
-            "Which models make and read the project's media, and which agents.",
-            "2%",
-        ),
-        (PANEL, "The panel the task came from, when it did.", "1%"),
-    ];
+    let mut wanted = vec![ITEMS, MEDIA, PANEL, "autonomy", "maintained"];
     if facts.drawing {
-        wanted.push((
-            DRAWING,
-            "How to draw the pictures the agent's kinds keep.",
-            "3%",
-        ));
+        wanted.push(DRAWING);
     }
     if !facts.read_only {
-        wanted.push((
-            LIVE_VIEW_PROTOCOL,
-            "The live view protocol, for a task about a live view.",
-            "6%",
-        ));
+        wanted.push(LIVE_VIEW_PROTOCOL);
     }
     wanted
         .into_iter()
-        .filter(|(name, description, budget)| text_input(graph, name, description, budget))
-        .map(|(name, _, _)| {
+        .filter(|name| {
+            let (budget, description) = known(name);
+            text_input(graph, name, description, budget)
+        })
+        .map(|name| {
             let why = format!("PolyWright declared the {name} input: it sends that to every agent, and Leviath refuses context a graph doesn't declare.");
             (name.to_string(), why)
         })

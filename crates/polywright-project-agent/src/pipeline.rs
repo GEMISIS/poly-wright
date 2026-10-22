@@ -441,6 +441,22 @@ impl Service {
                 briefs_input(&record.workdir, &briefs, &current),
             ),
         ];
+        // How much the user wants to be consulted, and the recipes that suit
+        // what the project is and what the briefs build, to read whole.
+        let mut about: String = briefs
+            .iter()
+            .map(|brief| format!("{}\n{}", brief.title, brief.recipe))
+            .collect::<Vec<_>>()
+            .join("\n");
+        about.push_str(&format!("\n{}", context[0].1));
+        let recipes = crate::fence::recipe_index(&about);
+        context.extend([
+            (
+                crate::tasks::AUTONOMY.to_string(),
+                crate::policy::for_specialists(&self.preferences()),
+            ),
+            ("recipes".to_string(), recipes),
+        ]);
         // Who makes each kind's media, for the panels' New and Make again.
         let media = self.media_text();
         context.extend(media.map(|text| (crate::media::MEDIA.to_string(), text)));
@@ -926,18 +942,13 @@ impl Service {
         planned
     }
 
-    /// What a new project's planner is asked: `request`, the proposal the
-    /// user accepted, and the plan the scaffolder `scaffold` wrote, when it
-    /// can be read.
-    pub(crate) fn with_scaffold_plan(&self, request: String, scaffold: Option<String>) -> String {
-        let plan = scaffold.and_then(|run| {
-            let region = self.backend.run_region(run, PLAN_REGION.to_string());
-            self.runtime.block_on(region).ok().flatten()
-        });
-        match plan {
-            Some(plan) => format!("{request}\n\nThe scaffolder's plan:\n{}", plan.trim()),
-            None => request,
-        }
+    /// The plan the scaffolder `scaffold` wrote, when it can be read: the
+    /// new project's planner gets it as its `scaffold_plan` input.
+    pub(crate) fn scaffold_plan(&self, scaffold: Option<String>) -> Option<String> {
+        let run = scaffold?;
+        let region = self.backend.run_region(run, PLAN_REGION.to_string());
+        let plan = self.runtime.block_on(region).ok().flatten()?;
+        Some(plan.trim().to_string())
     }
 }
 
