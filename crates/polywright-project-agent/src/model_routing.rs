@@ -101,7 +101,7 @@ impl Service {
     }
 
     /// Change the project's table with `change` and save it.
-    fn change_project_table(
+    pub(crate) fn change_project_table(
         &self,
         change: &mut dyn FnMut(&mut MediaRouting),
     ) -> Result<(), String> {

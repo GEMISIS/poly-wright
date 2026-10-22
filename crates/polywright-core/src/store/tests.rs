@@ -883,6 +883,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
         description: "Checks meshes".to_string(),
         read_only: true,
         needs: vec![ContentNeed {
+            purpose: None,
             mime: "model/obj".to_string(),
             direction: Direction::Read,
             why: "it reads meshes".to_string(),

@@ -1,0 +1,524 @@
+//! Media is made by a model made for its purpose, on the Music Maker that
+//! went wrong in a game project: a speech chat model chosen for music, a
+//! graph that rendered from nothing, and a prompt full of boilerplate.
+
+use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_core::capability::Direction;
+use polywright_core::capability::routing;
+use polywright_core::capability::{
+    CapabilityStatus, ConnectHow, ModelInfo, ProviderAuth, ProviderInfo,
+};
+use polywright_core::decision::AutonomyLevel;
+use polywright_core::settings::UserSettings;
+use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::store::StateStore;
+use polywright_core::task::TaskStatus;
+use polywright_core::{ConversationId, Event, MARKER_DIR};
+use serde_json::{Value, json};
+
+use super::routing::needed;
+use super::support::*;
+use crate::media::tests::agent;
+use crate::tasks::failed;
+
+fn model(provider: &str, id: &str, outputs: &[&str], configured: bool) -> ModelInfo {
+    ModelInfo {
+        provider: provider.to_string(),
+        model: id.to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string()],
+        output_types: outputs.iter().map(|s| s.to_string()).collect(),
+        supports_tools: false,
+        configured,
+        pricing: None,
+    }
+}
+
+fn provider(id: &str, configured: bool) -> ProviderInfo {
+    ProviderInfo {
+        id: id.to_string(),
+        name: id.to_uppercase(),
+        auth: ProviderAuth::ApiKey,
+        configured,
+    }
+}
+
+fn region(name: &str) -> Value {
+    json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
+}
+
+/// The Music Maker as the game project saved it: a render stage on the
+/// speech model, both of the plan's outcomes edging into it, and every
+/// input PolyWright declares visible to it.
+fn music_maker() -> ProjectSpecialist {
+    let mut maker = agent("music-maker", &[], &[], "gpt-audio-mini");
+    maker.name = "Music Maker".to_string();
+    maker.description = "Composes theme music and spell sounds tied to story beats".to_string();
+    let edge = |name: &str, when: Option<&str>| {
+        let mut edge = json!({"name": name, "from": "compose", "to": "render"});
+        match when {
+            Some(when) => edge["when"] = json!(when),
+            None => {
+                edge["gate"] = json!({"require_regions": ["brief"], "message": "Write the brief."})
+            }
+        }
+        edge
+    };
+    maker.graph = json!({
+        "entry": "compose",
+        "edges": [
+            edge("compose_done", None),
+            edge("compose_error", Some("error")),
+            edge("compose_dead_end", Some("dead_end")),
+        ],
+        "inputs": [{
+            "name": "task",
+            "type": {"kind": "text", "multiline": true},
+            "binds": [{"region": "task"}],
+            "required": true
+        }],
+        "layout": {"regions": [
+            region("task"),
+            region("brief"),
+            region("items"),
+            region("media"),
+            region("panel"),
+            region("maintained"),
+            {"name": "clip", "kind": "pinned", "budget": "8%", "accepts": ["audio/*"]},
+        ]},
+        "stages": [
+            {"name": "compose", "tools": ["context_write"],
+             "model": {"models": [{"model": "muse-spark-1.3"}]}},
+            {"name": "render", "mode": "output", "tools": ["submit_output"],
+             "model": {"models": [{"model": "gpt-audio-mini"}]},
+             "output_routing": {"audio/*": "clip"},
+             "output": {"artifacts": [{"name": "clip", "mime_type": "audio/*", "required": true}]}}
+        ]
+    });
+    maker
+}
+
+fn spark() -> ModelInfo {
+    let mut spark = model("meta", "muse-spark-1.3", &["text/*"], true);
+    spark.input_types.push("audio/*".to_string());
+    spark
+}
+
+fn speech_chat() -> ModelInfo {
+    model("openai", "gpt-audio-mini", &["text/*", "audio/*"], true)
+}
+
+fn lyria(configured: bool) -> ModelInfo {
+    model("google", "lyria-3-pro-preview", &["audio/*"], configured)
+}
+
+/// A rig whose Project Agent dispatches the Music Maker, with `models` and
+/// `providers` reported.
+fn dispatching(models: Vec<ModelInfo>, providers: Vec<ProviderInfo>) -> Rig {
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "d",
+            DISPATCH_SPECIALIST,
+            json!({"specialist": "music-maker", "title": "Score level 1", "task": "Score it"}),
+        )]),
+        reply("Waiting."),
+    ])
+    .settings(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    });
+    rig.store.inner.save_specialist(&music_maker()).unwrap();
+    rig.backend.inner.on_models(Ok(models));
+    let order = vec![
+        "meta".to_string(),
+        "openai".to_string(),
+        "google".to_string(),
+    ];
+    rig.backend.inner.on_providers(Ok((providers, order)));
+    rig
+}
+
+#[test]
+fn the_speech_model_is_not_used_for_music_and_google_is_offered_with_its_key_page() {
+    let rig = dispatching(
+        vec![spark(), speech_chat(), lyria(false)],
+        vec![
+            provider("meta", true),
+            provider("openai", true),
+            provider("google", false),
+        ],
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Score level 1");
+    let (_, status) = needed(&mut h);
+    let CapabilityStatus::NeedsProvider { offer } = status else {
+        unreachable!("{status:?}")
+    };
+    assert_eq!(offer.provider.id, "google");
+    assert_eq!(
+        offer.how,
+        ConnectHow::ApiKey {
+            provider: "google".to_string(),
+            get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+        }
+    );
+    assert_eq!(offer.models, vec![lyria(false)]);
+    assert!(h.rig.backend.started().is_empty());
+    h.stop();
+}
+
+#[test]
+fn a_configured_lyria_model_makes_the_music_and_the_old_graph_is_repaired() {
+    let rig = dispatching(
+        vec![spark(), speech_chat(), lyria(true)],
+        vec![
+            provider("meta", true),
+            provider("openai", true),
+            provider("google", true),
+        ],
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Score level 1");
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let render = &request.graph["stages"][1];
+    // The model made for music, not the speech model the old rule named.
+    assert_eq!(render["model"]["models"][0]["model"], "lyria-3-pro-preview");
+    // Its prompt is the brief alone, and it never sees what PolyWright
+    // declares on every agent.
+    assert_eq!(render["prompt_regions"], json!(["brief"]));
+    assert_eq!(
+        render["hide"],
+        json!([
+            "items",
+            "media",
+            "panel",
+            "maintained",
+            "live_view_protocol"
+        ])
+    );
+    // A plan that failed fails the run; it does not render from nothing.
+    let edges = request.graph["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0]["name"], "compose_done");
+    h.stop();
+}
+
+/// A unit whose project holds the Music Maker, with the speech model and an
+/// unknown audio model set up, and Google known.
+fn refusing() -> (Unit, polywright_core::task::TaskRecord) {
+    let rig = Rig::new(Vec::new());
+    rig.store.inner.save_specialist(&music_maker()).unwrap();
+    let mystery = model("acme", "tunesmith-1", &["audio/*"], true);
+    rig.backend
+        .inner
+        .on_models(Ok(vec![spark(), speech_chat(), mystery]));
+    rig.backend.inner.on_providers(Ok((
+        vec![
+            provider("meta", true),
+            provider("acme", true),
+            provider("google", false),
+        ],
+        vec!["meta".to_string(), "acme".to_string()],
+    )));
+    let unit = rig.unit();
+    let mut record = super::records::task(1, TaskStatus::Succeeded, &[]);
+    record.specialist = "music-maker".to_string();
+    record.title = "Score level 1".to_string();
+    record.conversation = Some(ConversationId("conv_1".to_string()));
+    (unit, record)
+}
+
+const BAD_REQUEST: &str = "the provider rejected the request: HTTP 400 unsupported modalities";
+
+#[test]
+fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
+    let (unit, record) = refusing();
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    let TaskStatus::Failed { message } = said else {
+        unreachable!("{said:?}")
+    };
+    // The unknown model was the only one that might do it; it can't.
+    assert!(
+        message.starts_with("tunesmith-1 can't make music"),
+        "{message}"
+    );
+    assert!(
+        message.contains("needs a provider for music: connect GOOGLE (Lyria)"),
+        "{message}"
+    );
+    assert!(!message.contains("400"), "{message}");
+    // It is recorded in the project's table, with why.
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-1", "music"));
+    assert!(table.unfit[0].reason.contains("unsupported modalities"));
+    // And the user is offered Google to connect.
+    let offered = unit.events().into_iter().any(|event| {
+        matches!(event, Event::CapabilityNeeded { status: CapabilityStatus::NeedsProvider { offer }, .. }
+            if offer.provider.id == "google")
+    });
+    assert!(offered);
+    // The same refusal again changes nothing in the table.
+    unit.service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert_eq!(table.unfit.len(), 1);
+}
+
+#[test]
+fn a_refused_request_with_another_model_set_up_says_to_run_again() {
+    let (unit, record) = refusing();
+    // A second unknown model is set up: it is next.
+    unit.rig.backend.inner.on_models(Ok(vec![
+        spark(),
+        model("acme", "tunesmith-1", &["audio/*"], true),
+        model("acme", "tunesmith-2", &["audio/*"], true),
+    ]));
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    let TaskStatus::Failed { message } = said else {
+        unreachable!("{said:?}")
+    };
+    assert!(message.contains("Run the task again"), "{message}");
+}
+
+#[test]
+fn only_a_refusal_of_media_by_a_project_agent_with_a_purpose_is_learned_from() {
+    let (unit, record) = refusing();
+    let unchanged = |record: &polywright_core::task::TaskRecord, status: TaskStatus| {
+        assert_eq!(
+            unit.service
+                .media_refusal((record, Some("render")), status.clone()),
+            status
+        );
+    };
+    unchanged(&record, TaskStatus::Succeeded);
+    unchanged(&record, failed("the API key was rejected: 401".to_string()));
+    let mut elsewhere = record.clone();
+    elsewhere.specialist = "coder".to_string();
+    unchanged(&elsewhere, failed(BAD_REQUEST.to_string()));
+    // A text agent has no media stage.
+    let mut plain = agent("plain", &[], &[], "muse-spark-1.3");
+    plain.graph =
+        json!({"stages": [{"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}}]});
+    unit.rig.store.inner.save_specialist(&plain).unwrap();
+    let mut text = record.clone();
+    text.specialist = "plain".to_string();
+    unchanged(&text, failed(BAD_REQUEST.to_string()));
+    // Nothing is recorded for any of them.
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.unfit.is_empty());
+}
+
+#[test]
+fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so() {
+    let (unit, mut record) = refusing();
+    record.conversation = None;
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(message.contains("needs a provider for music"), "{message}");
+    // The catalog can no longer be read after the mark.
+    let (unit, record) = refusing();
+    unit.rig
+        .backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(message.ends_with("Run the task again."), "{message}");
+}
+
+#[test]
+fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_around_the_gate() {
+    use super::media_routing::{asked, designing, game, saved};
+    let rig = game(asked("music-maker", &[], &[]), AutonomyLevel::Autonomous);
+    let maker = music_maker();
+    let draft = json!({
+        "id": "music-maker",
+        "name": maker.name,
+        "description": maker.description,
+        "read_only": false,
+        "needs": [{"mime": "audio/*", "direction": "write", "why": "it makes the tracks"}],
+        "consumes": [],
+        "produces": [],
+        "graph": maker.graph,
+    });
+    let mut h = designing(rig, &draft);
+    let saved = saved(&mut h, "music-maker");
+    // The purpose is inferred from the words and kept with the need.
+    let made = saved
+        .needs
+        .iter()
+        .find(|need| need.mime == "audio/*" && need.direction == Direction::Write)
+        .unwrap();
+    assert_eq!(made.purpose.as_deref(), Some("music"));
+    assert!(
+        saved.model_reason.contains("needs a provider for music"),
+        "{}",
+        saved.model_reason
+    );
+    let render = &saved.graph["stages"][1];
+    assert_eq!(render["prompt_regions"], json!(["brief"]));
+    assert!(render["hide"].as_array().unwrap().contains(&json!("items")));
+    let edges = saved.graph["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 1);
+    assert!(edges[0].get("gate").is_some());
+    h.stop();
+}
+
+#[test]
+fn only_wording_about_what_a_model_supports_counts_as_a_refusal() {
+    use crate::media_refusal::unsupported;
+    for yes in [
+        "[bad-request] this model does not support the requested modalities",
+        "HTTP 400: audio output is not supported for this model",
+        "400 Unsupported parameter: 'audio'",
+        "the model doesn't support that",
+    ] {
+        assert!(unsupported(yes), "{yes}");
+    }
+    for no in [
+        "[bad-request] HTTP 413: request entity too large",
+        "[bad-request] 422 unprocessable",
+        "[bad-request] blocked by the safety policy; modalities were fine",
+        "[bad-request] prompt too long for this model",
+        "[bad-request] billing quota exceeded: does not support more",
+        "[bad-request] status 400",
+        "[bad-request] invalid request",
+        "the API key was rejected: 401",
+    ] {
+        assert!(!unsupported(no), "{no}");
+    }
+}
+
+#[test]
+fn only_a_media_stage_the_task_was_last_in_is_learned_from() {
+    let (unit, record) = refusing();
+    let said = |stage: Option<&str>| {
+        unit.service
+            .media_refusal((&record, stage), failed(BAD_REQUEST.to_string()))
+    };
+    // The planning stage, a stage that isn't there, or none known: no mark.
+    for stage in [Some("compose"), Some("nowhere"), None] {
+        assert_eq!(said(stage), failed(BAD_REQUEST.to_string()), "{stage:?}");
+    }
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.unfit.is_empty());
+    // The render stage is.
+    assert_ne!(said(Some("render")), failed(BAD_REQUEST.to_string()));
+}
+
+#[test]
+fn the_model_the_graph_pins_is_the_one_marked_and_the_next_dispatch_leaves_it() {
+    let rig = Rig::new(Vec::new());
+    let mut maker = music_maker();
+    maker.graph["stages"][1]["model"]["models"][0]["model"] = json!("tunesmith-2");
+    rig.store.inner.save_specialist(&maker).unwrap();
+    rig.backend.inner.on_models(Ok(vec![
+        spark(),
+        hearing(model("acme", "tunesmith-1", &["audio/*"], true)),
+        hearing(model("acme", "tunesmith-2", &["audio/*"], true)),
+    ]));
+    rig.backend.inner.on_providers(Ok((
+        vec![provider("meta", true), provider("acme", true)],
+        vec!["meta".to_string(), "acme".to_string()],
+    )));
+    let unit = rig.unit();
+    let mut record = super::records::task(1, TaskStatus::Succeeded, &[]);
+    record.specialist = "music-maker".to_string();
+    record.title = "Score level 1".to_string();
+    // The saved pin still covers the stage, so the run used it.
+    let pinned = |unit: &Unit| match unit.service.ready(&maker).unwrap() {
+        crate::designing::Ready::Run(run) => run.graph["stages"][1]["model"]["models"][0]["model"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(pinned(&unit), "tunesmith-2");
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(
+        message.starts_with("tunesmith-2 can't make music"),
+        "{message}"
+    );
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-2", "music"));
+    assert!(!table.is_unfit("tunesmith-1", "music"));
+    // The graph that names it no longer runs on it.
+    assert_eq!(pinned(&unit), "tunesmith-1");
+}
+
+/// `model`, reading audio too, as a stage that sees a clip region needs.
+fn hearing(mut model: ModelInfo) -> ModelInfo {
+    model.input_types.push("audio/*".to_string());
+    model
+}
+
+#[test]
+fn a_project_whose_kinds_cannot_be_read_is_not_learned_from() {
+    let (unit, record) = refusing();
+    unit.rig.store.fail.set("load_kinds");
+    let status = failed(BAD_REQUEST.to_string());
+    assert_eq!(
+        unit.service
+            .media_refusal((&record, Some("render")), status.clone()),
+        status
+    );
+}
+
+#[test]
+fn a_models_table_that_cannot_be_saved_is_warned_about_and_the_refusal_still_told() {
+    let (unit, record) = refusing();
+    let marker = unit.rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(marker.join(routing::ROUTING_FILE), "not [ toml").unwrap();
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(message.contains("can't make music"), "{message}");
+    // The broken file is left as the user has it.
+    let kept = std::fs::read_to_string(marker.join(routing::ROUTING_FILE)).unwrap();
+    assert_eq!(kept, "not [ toml");
+}
+
+#[test]
+fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions() {
+    use leviath_runtime::spec::graph::RunGraph;
+    use leviath_runtime::spec::issues::SpecPath;
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let mut graph = music_maker().graph;
+    graph["layout"]["total_budget_tokens"] = json!(100_000);
+    assert!(crate::repair::media_stages(&mut graph, &registry));
+    let render = &graph["stages"][1];
+    assert_eq!(render["prompt_regions"], json!(["brief"]));
+    let parsed: RunGraph = serde_json::from_value(graph.clone()).expect("Leviath reads the graph");
+    let checked = parsed.validate(&SpecPath::root().field("graph"));
+    assert!(checked.is_ok(), "{checked:?}");
+    // The check has teeth: a prompt region the graph doesn't declare is refused.
+    let mut ghost = graph;
+    ghost["stages"][1]["prompt_regions"] = json!(["ghost"]);
+    let parsed: RunGraph = serde_json::from_value(ghost).expect("Leviath reads the graph");
+    assert!(parsed.validate(&SpecPath::root().field("graph")).is_err());
+}

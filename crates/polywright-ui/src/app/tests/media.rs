@@ -41,6 +41,7 @@ fn rule(
     source: RuleSource,
 ) -> RouteRule {
     RouteRule {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         scope,
@@ -56,6 +57,7 @@ fn rule(
 /// pictures in the app.
 fn view() -> RoutingView {
     let project = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "image/png",
@@ -88,6 +90,7 @@ fn view() -> RoutingView {
         ],
     };
     let user = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "image/*",
@@ -130,6 +133,7 @@ fn agents() -> Vec<AgentSummary> {
         built_in: false,
         read_only: false,
         needs: vec![ContentNeed {
+            purpose: None,
             mime: mime.to_string(),
             direction: Direction::Write,
             why: String::new(),

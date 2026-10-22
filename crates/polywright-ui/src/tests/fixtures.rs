@@ -317,6 +317,7 @@ pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> Vie
 /// A need to read 3D models in OBJ files.
 pub(crate) fn obj_need() -> polywright_core::capability::ContentNeed {
     polywright_core::capability::ContentNeed {
+        purpose: None,
         mime: "model/obj".to_string(),
         direction: polywright_core::capability::Direction::Read,
         why: "it reads the meshes".to_string(),

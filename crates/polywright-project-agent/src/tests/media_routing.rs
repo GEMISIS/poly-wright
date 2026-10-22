@@ -34,7 +34,7 @@ fn at(level: AutonomyLevel) -> UserSettings {
 /// A rig for the game project whose Project Agent calls create_specialist
 /// with `args`, then says "Done.", under `level`, with Muse Spark and Muse
 /// Image set up and Google's Veo known.
-fn game(args: Value, level: AutonomyLevel) -> Rig {
+pub(super) fn game(args: Value, level: AutonomyLevel) -> Rig {
     let rig = Rig::new(vec![
         calls(vec![call("c", CREATE_SPECIALIST, args)]),
         reply("Done."),
@@ -49,7 +49,7 @@ fn game(args: Value, level: AutonomyLevel) -> Rig {
     rig
 }
 
-fn asked(id: &str, consumes: &[&str], produces: &[&str]) -> Value {
+pub(super) fn asked(id: &str, consumes: &[&str], produces: &[&str]) -> Value {
     let kinds = |list: &[&str]| list.iter().map(|k| json!({"kind": k})).collect::<Vec<_>>();
     json!({
         "purpose": format!("The game's {id}"),
@@ -61,7 +61,7 @@ fn asked(id: &str, consumes: &[&str], produces: &[&str]) -> Value {
 
 /// Start `rig`, ask, and answer the agent creator's first task with
 /// `draft`.
-fn designing(rig: Rig, draft: &Value) -> Harness {
+pub(super) fn designing(rig: Rig, draft: &Value) -> Harness {
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Set up the game's agents");
@@ -85,7 +85,7 @@ fn builder_draft() -> Value {
 }
 
 /// Wait for the agents list, then read the saved agent `id`.
-fn saved(h: &mut Harness, id: &str) -> ProjectSpecialist {
+pub(super) fn saved(h: &mut Harness, id: &str) -> ProjectSpecialist {
     h.next("the agents", &|e| matches!(e, Event::Agents(_)));
     h.rig
         .store
@@ -474,6 +474,7 @@ fn every_file_a_task_writes_lands_whatever_its_folder_or_type() {
 
 fn video_rule(models: &[&str], scope: Scope) -> RouteRule {
     RouteRule {
+        purpose: None,
         mime: " video/* ".to_string(),
         direction: Direction::Write,
         scope,
@@ -959,6 +960,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
         let mut narrator = agent("narrator", &[], &[], "muse-spark-1.3");
         narrator.graph = graph.clone();
         narrator.needs = vec![polywright_core::capability::ContentNeed {
+            purpose: None,
             mime: "model/obj".to_string(),
             direction: Direction::Read,
             why: "it reads the meshes".to_string(),
@@ -1068,7 +1070,10 @@ fn the_creator_hears_the_user_s_rules_and_a_broken_table_is_warned_about() {
     rig.settings
         .inner
         .save(&UserSettings {
-            routing: polywright_core::capability::routing::MediaRouting { rules: vec![rule] },
+            routing: polywright_core::capability::routing::MediaRouting {
+                rules: vec![rule],
+                unfit: Vec::new(),
+            },
             ..UserSettings::default()
         })
         .unwrap();

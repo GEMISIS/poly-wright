@@ -67,6 +67,7 @@ mod land;
 mod live_view;
 mod look_desk;
 mod media;
+mod media_refusal;
 mod migrate;
 mod model_routing;
 mod outputs;

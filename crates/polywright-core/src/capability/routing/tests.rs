@@ -65,6 +65,7 @@ fn rule(
     source: RuleSource,
 ) -> RouteRule {
     RouteRule {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         scope,
@@ -76,11 +77,15 @@ fn rule(
 }
 
 fn table(rules: Vec<RouteRule>) -> MediaRouting {
-    MediaRouting { rules }
+    MediaRouting {
+        rules,
+        unfit: Vec::new(),
+    }
 }
 
 fn render() -> StageNeed {
     StageNeed {
+        purpose: None,
         stage: "render".to_string(),
         reads: vec!["image/*".to_string()],
         writes: vec!["image/*".to_string()],

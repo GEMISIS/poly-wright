@@ -789,6 +789,7 @@ pub(crate) fn stage_status(
             .collect()
     };
     let need = StageNeed {
+        purpose: capability::make_purpose(needs).map(str::to_string),
         stage: "the stage".to_string(),
         reads: side(Direction::Read),
         writes: side(Direction::Write),

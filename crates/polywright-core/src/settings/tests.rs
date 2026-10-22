@@ -25,7 +25,9 @@ fn custom() -> UserSettings {
         panel_storage: PanelStorage::Local,
         commit_landed: true,
         routing: MediaRouting {
+            unfit: Vec::new(),
             rules: vec![crate::capability::routing::RouteRule {
+                purpose: None,
                 mime: "video/*".to_string(),
                 direction: crate::capability::Direction::Write,
                 scope: crate::capability::resolve::Scope::Agent,

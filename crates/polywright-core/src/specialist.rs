@@ -130,16 +130,29 @@ impl ProjectSpecialist {
             for kind in kinds {
                 for slot in kind.slots(catalog) {
                     let why = format!("{verb} a {}'s {}", kind.kind, slot.name);
+                    let purpose = slot
+                        .purpose
+                        .clone()
+                        .filter(|_| direction == Direction::Write);
                     for pattern in &slot.accepts {
                         let known = needs
-                            .iter()
-                            .any(|need| need.mime == *pattern && need.direction == direction);
-                        if !known && needs_a_model(pattern, registry) {
-                            needs.push(ContentNeed {
-                                mime: pattern.clone(),
-                                direction,
-                                why: why.clone(),
-                            });
+                            .iter_mut()
+                            .find(|need| need.mime == *pattern && need.direction == direction);
+                        match known {
+                            // A need the agent named without a purpose
+                            // takes the one its kind's slot says.
+                            Some(need) => {
+                                need.purpose = need.purpose.take().or_else(|| purpose.clone());
+                            }
+                            None if needs_a_model(pattern, registry) => {
+                                needs.push(ContentNeed {
+                                    mime: pattern.clone(),
+                                    direction,
+                                    why: why.clone(),
+                                    purpose: purpose.clone(),
+                                });
+                            }
+                            None => {}
                         }
                     }
                 }
@@ -229,6 +242,7 @@ mod tests {
             description: "Checks 3D models for holes".to_string(),
             read_only: true,
             needs: vec![ContentNeed {
+                purpose: None,
                 mime: "model/obj".to_string(),
                 direction: Direction::Read,
                 why: "it reads the meshes".to_string(),
@@ -392,6 +406,49 @@ accepts = ["*/*", "text/*"]
         agent.produces = vec![kind_ref("scene")];
         assert_eq!(agent.content_needs(&story(), &registry), vec![]);
         assert!(!needs_a_model("not a type", &registry));
+    }
+
+    #[test]
+    fn a_slots_purpose_goes_to_the_need_that_makes_it() {
+        let track = r#"
+id = "track"
+name = "Track"
+[[parts]]
+name = "clip"
+accepts = ["audio/*"]
+purpose = "music"
+"#;
+        let (catalog, problems) = KindCatalog::with_project(vec![toml::from_str(track).unwrap()]);
+        assert_eq!(problems, vec![]);
+        let registry = MimeRegistry::builtin();
+        let purposes = |agent: &ProjectSpecialist| -> Vec<Option<String>> {
+            agent
+                .content_needs(&catalog, &registry)
+                .into_iter()
+                .map(|need| need.purpose)
+                .collect()
+        };
+        let mut agent = specialist();
+        agent.needs.clear();
+        agent.produces = vec![kind_ref("track")];
+        assert_eq!(purposes(&agent), [Some("music".to_string())]);
+        // A reading agent's need has none: a purpose is for making.
+        agent.produces.clear();
+        agent.consumes = vec![kind_ref("track")];
+        assert_eq!(purposes(&agent), [None]);
+        // A need the agent named without one takes the slot's.
+        agent.consumes.clear();
+        agent.produces = vec![kind_ref("track")];
+        agent.needs = vec![ContentNeed {
+            mime: "audio/*".to_string(),
+            direction: Direction::Write,
+            why: "it makes sound".to_string(),
+            purpose: None,
+        }];
+        assert_eq!(purposes(&agent), [Some("music".to_string())]);
+        // And one that named its own keeps it.
+        agent.needs[0].purpose = Some("speech".to_string());
+        assert_eq!(purposes(&agent), [Some("speech".to_string())]);
     }
 
     #[test]

@@ -22,6 +22,7 @@ use crate::specialists::describe_kinds;
 
 fn draws() -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: "image/png".to_string(),
         direction: Direction::Write,
         why: "it draws".to_string(),
@@ -371,6 +372,7 @@ fn check_capability_says_whether_muse_handles_it_and_who_else_can() {
             .unwrap()
     };
     let sees = ContentNeed {
+        purpose: None,
         mime: "image/png".to_string(),
         direction: Direction::Read,
         why: String::new(),
@@ -611,6 +613,15 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     stages[0]["model"]["models"] = json!([
         {"provider": "meta", "model": "muse-spark-1.3"},
         {"model": "muse-spark-1.3"}
+    ]);
+    // The stage that draws never sees what PolyWright declares on every
+    // agent.
+    stages[1]["hide"] = json!([
+        "items",
+        "media",
+        "panel",
+        "maintained",
+        "live_view_protocol"
     ]);
     assert_eq!(request.graph["stages"], stages);
     let inputs: Vec<&str> = request.graph["inputs"]

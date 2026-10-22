@@ -799,6 +799,10 @@ pub(crate) fn content_need() -> Value {
             "why": {
                 "type": "string",
                 "description": "Why the work needs it, in a few words the user can read, such as \"it reads the meshes\"."
+            },
+            "purpose": {
+                "type": "string",
+                "description": "For a write: what the media is for, in one or two lowercase words joined by _, such as music, speech, sound_effect, sprite, illustration, video or 3d_model. A type alone does not say which model can make it: a speech model cannot compose a song. Left out for a read."
             }
         },
         "required": ["mime", "direction"],

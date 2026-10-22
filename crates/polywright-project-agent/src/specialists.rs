@@ -362,26 +362,21 @@ impl Service {
                 Some((catalog, registry)) => specialist.content_needs(catalog, registry),
                 None => specialist.needs.clone(),
             };
-            let status =
-                snapshot
-                    .as_ref()
-                    .zip(kinds.as_ref())
-                    .and_then(|(snapshot, (_, registry))| {
-                        let stages = repair::stage_needs_with(
-                            &specialist.graph,
-                            registry,
-                            &specialist.needs,
-                        );
-                        let statuses: Vec<CapabilityStatus> = stages
-                            .iter()
-                            .filter(|stage| !stage.text_only())
-                            .map(|stage| self.status_for(&stage.content(), snapshot))
-                            .collect();
-                        let waiting = statuses
-                            .iter()
-                            .find(|status| !matches!(status, CapabilityStatus::Available { .. }));
-                        waiting.or(statuses.first()).cloned()
-                    });
+            let status = snapshot.as_ref().zip(kinds.as_ref()).and_then(
+                |(snapshot, (catalog, registry))| {
+                    let stages =
+                        repair::stage_needs_for(&specialist, &specialist.graph, catalog, registry);
+                    let statuses: Vec<CapabilityStatus> = stages
+                        .iter()
+                        .filter(|stage| !stage.text_only())
+                        .map(|stage| self.status_for(&stage.content(), snapshot))
+                        .collect();
+                    let waiting = statuses
+                        .iter()
+                        .find(|status| !matches!(status, CapabilityStatus::Available { .. }));
+                    waiting.or(statuses.first()).cloned()
+                },
+            );
             let route = match &status {
                 Some(CapabilityStatus::Available { route }) => Some(route.clone()),
                 _ => specialist.route.clone(),
@@ -521,10 +516,14 @@ pub(crate) fn describe_needs(needs: &[ContentNeed]) -> String {
                 Direction::Write => "write",
             };
             let why = need.why.trim();
+            let purpose = match (&need.purpose, need.direction) {
+                (Some(purpose), Direction::Write) => format!(" for {purpose}"),
+                _ => String::new(),
+            };
             if why.is_empty() {
-                format!("{verb} {}", need.mime)
+                format!("{verb} {}{purpose}", need.mime)
             } else {
-                format!("{verb} {} ({why})", need.mime)
+                format!("{verb} {}{purpose} ({why})", need.mime)
             }
         })
         .collect();
@@ -536,10 +535,15 @@ pub(crate) fn merged(first: &[ContentNeed], more: &[ContentNeed]) -> Vec<Content
     let mut all = first.to_vec();
     for need in more {
         let known = all
-            .iter()
-            .any(|have| have.mime == need.mime && have.direction == need.direction);
-        if !known {
-            all.push(need.clone());
+            .iter_mut()
+            .find(|have| have.mime == need.mime && have.direction == need.direction);
+        match known {
+            // One that says what its media is for completes one that
+            // doesn't.
+            Some(have) => {
+                have.purpose = have.purpose.take().or_else(|| need.purpose.clone());
+            }
+            None => all.push(need.clone()),
         }
     }
     all

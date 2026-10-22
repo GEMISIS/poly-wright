@@ -39,6 +39,7 @@ notify-debouncer-full = { workspace = true }
 leviath-core = { workspace = true }
 
 [dev-dependencies]
+leviath-runtime = { workspace = true }
 pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.

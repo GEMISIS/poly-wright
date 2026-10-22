@@ -32,8 +32,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ContentNeed, Direction, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer, connect_how,
-    handles,
+    ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
+    connect_how, handles, make_purpose, purposes, suits_all,
 };
 
 /// Meta's text model, which every stage that reads and writes text runs on.
@@ -56,6 +56,10 @@ pub struct StageNeed {
     /// Whether it calls tools beyond handing its output back.
     #[serde(default)]
     pub tools: bool,
+    /// What the media it writes is for, such as `music`: the model must
+    /// serve it, not only put out the type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 impl StageNeed {
@@ -68,6 +72,10 @@ impl StageNeed {
                     mime: mime.clone(),
                     direction,
                     why: format!("its {} stage {verb} it", self.stage),
+                    purpose: self
+                        .purpose
+                        .clone()
+                        .filter(|_| direction == Direction::Write),
                 })
                 .collect::<Vec<_>>()
         };
@@ -309,7 +317,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .copied()
         .filter(|model| handles(model, &needs))
         .collect();
-    fitting.sort_by_key(|model| key(model, catalog.order, need.tools));
+    fitting.sort_by_key(|model| key(model, &needs, catalog.order, need.tools));
     if let Some(best) = fitting.first() {
         return chosen(best, catalog);
     }
@@ -329,7 +337,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .collect();
         makers.sort_by_key(|model| {
             let missed = needs.len() - read_count(model, &needs);
-            (missed, key(model, catalog.order, need.tools))
+            (missed, key(model, &makes, catalog.order, need.tools))
         });
         if let Some(best) = makers.first() {
             return chosen(best, catalog);
@@ -375,20 +383,23 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
         .collect()
 }
 
-/// How good a fitting model is: lower is better. One without tools comes
-/// after every one with them when the stage calls tools, then Meta's own,
-/// then the user's order, then the lowest price, with an unpriced model
-/// last. Prices compare within one basis (per million tokens, per image,
-/// per second of video): models charged on different bases, which cannot
-/// be converted into one another, keep a fixed order by basis.
+/// How good a fitting model is: lower is better. One made for the purpose
+/// of what the stage makes comes before one nothing is known of, then one
+/// without tools comes after every one with them when the stage calls tools,
+/// then Meta's own, then the user's order, then the lowest price, with an
+/// unpriced model last. Prices compare within one basis (per million tokens,
+/// per image, per second of video): models charged on different bases, which
+/// cannot be converted into one another, keep a fixed order by basis.
 fn key<'a>(
     model: &'a ModelInfo,
+    needs: &[ContentNeed],
     order: &[String],
     tools: bool,
-) -> (bool, u8, usize, bool, &'a str, u64) {
+) -> (Fitness, bool, u8, usize, bool, &'a str, u64) {
     let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
     let (basis, amount) = rate.unwrap_or(("", u64::MAX));
     (
+        suits_all(model, needs),
         tools && !model.supports_tools,
         meta_rank(model),
         place(order, &model.provider),
@@ -426,13 +437,48 @@ fn offer(
     scope: Scope,
     tools: bool,
 ) -> Option<ProviderOffer> {
-    let mut fitting: Vec<&ModelInfo> = catalog
-        .models
+    let fits = |needs: &[ContentNeed]| -> Vec<&ModelInfo> {
+        let mut fitting: Vec<&ModelInfo> = catalog
+            .models
+            .iter()
+            .filter(|model| !model.configured && handles(model, needs))
+            .filter(|model| scope == Scope::Agent || is_muse(model))
+            .collect();
+        fitting.sort_by_key(|model| key(model, needs, catalog.order, tools));
+        fitting
+    };
+    // As with set up models, an agent's stage that makes media runs on a
+    // model that makes it, what it reads that the model doesn't take
+    // standing in as text.
+    let makes: Vec<ContentNeed> = needs
         .iter()
-        .filter(|model| !model.configured && handles(model, needs))
-        .filter(|model| scope == Scope::Agent || is_muse(model))
+        .filter(|want| want.direction == Direction::Write)
+        .cloned()
         .collect();
-    fitting.sort_by_key(|model| key(model, catalog.order, tools));
+    let mut fitting = fits(needs);
+    let needs = match fitting.is_empty() && scope == Scope::Agent && !makes.is_empty() {
+        true => {
+            fitting = fits(&makes);
+            &makes[..]
+        }
+        false => needs,
+    };
+    // A provider the purposes table says makes the purpose's models comes
+    // before a model nothing is known of.
+    let verified = fitting
+        .first()
+        .is_some_and(|model| suits_all(model, needs) == Fitness::Verified);
+    let table = make_purpose(needs)
+        .filter(|_| scope == Scope::Agent && !verified)
+        .and_then(|purpose| purposes::offer_for(purpose, catalog.providers));
+    if let Some((mut offer, _)) = table {
+        offer.models = fitting
+            .iter()
+            .filter(|model| model.provider == offer.provider.id)
+            .map(|model| (*model).clone())
+            .collect();
+        return Some(offer);
+    }
     fitting.iter().find_map(|candidate| {
         let provider = catalog
             .providers
@@ -488,10 +534,24 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
             "{stage} runs on {}: it {what}, and that is the best model set up that can.",
             pick.name().unwrap_or_default()
         ),
-        StagePick::Connect { offer } => format!(
-            "{stage} needs {} connected: it {what}, and no model set up can.",
-            offer.provider.name
-        ),
+        StagePick::Connect { offer } => match need.purpose.as_deref() {
+            Some(purpose) => {
+                let family = purposes::makers(purpose)
+                    .into_iter()
+                    .find(|maker| maker.provider == offer.provider.id)
+                    .map(|maker| format!(" ({})", maker.family))
+                    .unwrap_or_default();
+                format!(
+                    "{stage} needs a provider for {purpose}: connect {}{family}. It {what}, and \
+                     no model set up is made for that.",
+                    offer.provider.name
+                )
+            }
+            None => format!(
+                "{stage} needs {} connected: it {what}, and no model set up can.",
+                offer.provider.name
+            ),
+        },
         StagePick::Offload { mime } => {
             format!("{stage} goes to an agent: Meta's Muse models can't handle {mime}.")
         }
@@ -504,7 +564,35 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
 /// [`reason`], saying too what the stage reads that its model doesn't take
 /// ([`stand_ins`]), as `catalog` describes the model.
 pub fn reason_in(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> String {
-    with_stand_ins(reason(need, pick), need, pick, catalog)
+    let said = with_stand_ins(reason(need, pick), need, pick, catalog);
+    with_unverified(said, need, pick, catalog)
+}
+
+/// `said`, then that the model `pick` names is not known to be made for the
+/// purpose of what `need` makes, when it is not: nothing set up is.
+fn with_unverified(
+    said: String,
+    need: &StageNeed,
+    pick: &StagePick,
+    catalog: &Catalog<'_>,
+) -> String {
+    let model = pick.route().and_then(|route| {
+        catalog
+            .models
+            .iter()
+            .find(|known| known.provider == route.provider && known.model == route.model)
+    });
+    let content = need.content();
+    match (model, need.purpose.as_deref()) {
+        (Some(model), Some(purpose)) if suits_all(model, &content) == Fitness::Unverified => {
+            format!(
+                "{said} PolyWright can't confirm {} is made for {purpose}; it is the only model \
+                 set up that might do it.",
+                model.model
+            )
+        }
+        _ => said,
+    }
 }
 
 /// Why a stage runs on `pick`, a model the project chose before for what
@@ -521,7 +609,8 @@ pub fn kept_reason(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) ->
         ),
         _ => reason(need, pick),
     };
-    with_stand_ins(said, need, pick, catalog)
+    let said = with_stand_ins(said, need, pick, catalog);
+    with_unverified(said, need, pick, catalog)
 }
 
 /// `said`, then what `need` reads that `pick` doesn't take, when it reads
@@ -557,7 +646,12 @@ fn what(need: &StageNeed) -> String {
         parts.push(format!("reads {}", need.reads.join(", ")));
     }
     if !need.writes.is_empty() {
-        parts.push(format!("makes {}", need.writes.join(", ")));
+        let purpose = need
+            .purpose
+            .as_deref()
+            .map(|purpose| format!(" for {purpose}"))
+            .unwrap_or_default();
+        parts.push(format!("makes {}{purpose}", need.writes.join(", ")));
     }
     match parts.is_empty() {
         true => "works in text".to_string(),

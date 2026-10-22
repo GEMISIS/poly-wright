@@ -52,6 +52,7 @@ fn offer() -> ProviderOffer {
 /// Every kind of agent the page shows.
 fn every_agent() -> Vec<AgentSummary> {
     let png = ContentNeed {
+        purpose: None,
         mime: "image/png".to_string(),
         direction: Direction::Write,
         why: String::new(),

@@ -51,6 +51,7 @@ fn kind(id: &str) -> KindRef {
 
 fn need(stage: &str, reads: &[&str], writes: &[&str], tools: bool) -> StageNeed {
     StageNeed {
+        purpose: None,
         stage: stage.to_string(),
         reads: reads.iter().map(|s| s.to_string()).collect(),
         writes: writes.iter().map(|s| s.to_string()).collect(),
@@ -237,21 +238,25 @@ fn declared_needs_go_to_the_stages_that_use_them() {
     });
     let declared = [
         ContentNeed {
+            purpose: None,
             mime: "model/obj".to_string(),
             direction: Direction::Read,
             why: "it reads the meshes".to_string(),
         },
         ContentNeed {
+            purpose: None,
             mime: "audio/*".to_string(),
             direction: Direction::Write,
             why: "it speaks".to_string(),
         },
         ContentNeed {
+            purpose: None,
             mime: "text/plain".to_string(),
             direction: Direction::Read,
             why: "notes".to_string(),
         },
         ContentNeed {
+            purpose: None,
             mime: "nonsense".to_string(),
             direction: Direction::Read,
             why: "not a type".to_string(),
@@ -357,4 +362,332 @@ fn a_project_agent_gets_a_text_input_of_its_own_once() {
     let mut bare = json!({"stages": []});
     text_input(&mut bare, "media", "Media.", "2%");
     assert_eq!(bare, json!({"stages": []}));
+}
+
+/// A plan stage into a render stage that makes `audio/*`, the way the Music
+/// Maker was saved: every declared input visible to the render stage, and
+/// the plan's outcomes edging straight into it.
+fn music_graph() -> Value {
+    let region = |name: &str| json!({"name": name, "kind": "pinned"});
+    json!({
+        "layout": {"regions": [
+            region("task"), region("brief"), region("items"), region("media"),
+            region("panel"), region("maintained"), region("drawing"),
+            region("live_view_protocol"),
+            {"name": "clip", "kind": "pinned", "accepts": ["audio/*"]},
+        ]},
+        "edges": [
+            {"name": "done", "from": "plan", "to": "render",
+             "gate": {"require_regions": ["brief"], "message": "m"}},
+            {"name": "failed", "from": "plan", "to": "render", "when": "error"},
+            {"name": "stuck", "from": "plan", "to": "render", "when": "dead_end"},
+            {"name": "report", "from": "plan", "to": "report", "when": "error"},
+        ],
+        "stages": [
+            {"name": "plan", "tools": ["context_write"]},
+            {"name": "render", "mode": "output", "tools": ["submit_output"],
+             "hide": ["task"],
+             "output_routing": {"audio/*": "clip"}},
+            {"name": "report", "mode": "output", "tools": ["submit_output"]},
+        ],
+    })
+}
+
+#[test]
+fn a_media_stage_prompts_from_the_brief_and_hides_what_polywright_declares() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    assert!(media_stages(&mut graph, &registry));
+    let render = &graph["stages"][1];
+    assert_eq!(render["prompt_regions"], json!(["brief"]));
+    // What it hid already stays; every declared input it sees joins it.
+    assert_eq!(
+        render["hide"],
+        json!([
+            "task",
+            "items",
+            "media",
+            "panel",
+            "maintained",
+            "drawing",
+            "live_view_protocol"
+        ])
+    );
+    // The plan stage and the report stage that reports are left alone.
+    assert_eq!(graph["stages"][0].get("hide"), None);
+    assert_eq!(graph["stages"][2].get("prompt_regions"), None);
+    // The outcome edges that skipped the gate are gone; the gated edge and
+    // the plan's way to its report stay.
+    let names: Vec<&str> = graph["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| edge["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["done", "report"]);
+    // A second pass changes nothing.
+    assert!(!media_stages(&mut graph, &registry));
+}
+
+#[test]
+fn an_ungated_edge_into_a_media_stage_is_gated_on_the_brief() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    graph["edges"] = json!([
+        {"name": "go", "from": "plan", "to": "render"},
+        {"name": "again", "from": "render", "to": "render", "when": "error"},
+    ]);
+    assert!(media_stages(&mut graph, &registry));
+    assert_eq!(
+        graph["edges"][0]["gate"]["require_regions"],
+        json!(["brief"])
+    );
+    // A stage entering itself is not the planner failing.
+    assert_eq!(graph["edges"][1].get("gate"), None);
+    // A stage with no brief to wait for is not gated on one, and names no
+    // prompt regions.
+    let mut unbriefed = music_graph();
+    unbriefed["layout"]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|region| region["name"] != "brief");
+    unbriefed["edges"] = json!([{"name": "go", "from": "plan", "to": "render"}]);
+    assert!(media_stages(&mut unbriefed, &registry));
+    assert_eq!(unbriefed["edges"][0].get("gate"), None);
+    assert_eq!(unbriefed["stages"][1].get("prompt_regions"), None);
+}
+
+#[test]
+fn a_media_stage_keeps_the_prompt_regions_it_names_and_its_own_layout_counts() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    graph["stages"][1]["prompt_regions"] = json!(["brief", "clip"]);
+    graph["stages"][1]["hide"] = json!(["items", "media", "panel", "maintained", "drawing"]);
+    graph["stages"][1]["layout"] = json!({"regions": [{"name": "brief"}, {"name": "items"}]});
+    assert!(media_stages(&mut graph, &registry));
+    assert_eq!(
+        graph["stages"][1]["prompt_regions"],
+        json!(["brief", "clip"])
+    );
+    assert_eq!(
+        graph["stages"][1]["hide"],
+        json!(["items", "media", "panel", "maintained", "drawing"])
+    );
+    // Only the regions it sees are hidden: its own layout has no
+    // live_view_protocol, so none is added.
+    assert!(!media_stages(&mut graph, &registry));
+}
+
+#[test]
+fn a_graph_that_makes_no_media_or_has_no_edges_is_left_alone() {
+    let registry = MimeRegistry::builtin();
+    let mut text = json!({"layout": {"regions": [{"name": "brief"}]}, "stages": [{"name": "a"}]});
+    let before = text.clone();
+    assert!(!media_stages(&mut text, &registry));
+    assert_eq!(text, before);
+    let mut bare = music_graph();
+    bare.as_object_mut().unwrap().remove("edges");
+    assert!(media_stages(&mut bare, &registry));
+    assert_eq!(bare.get("edges"), None);
+    let mut nothing = Value::Null;
+    assert!(!media_stages(&mut nothing, &registry));
+}
+
+fn track_kinds() -> KindCatalog {
+    let track = r#"
+id = "track"
+name = "Track"
+description = "Sounds for levels."
+[[parts]]
+name = "clip"
+accepts = ["audio/*"]
+purpose = "music"
+[[parts]]
+name = "notes"
+accepts = ["text/markdown"]
+purpose = "ignored"
+[[parts]]
+name = "voice"
+accepts = ["audio/*"]
+description = "A spoken line."
+"#;
+    KindCatalog::with_project(vec![toml::from_str(track).unwrap()]).0
+}
+
+#[test]
+fn the_slots_of_the_kinds_an_agent_makes_say_what_the_media_is_for() {
+    let registry = MimeRegistry::builtin();
+    let found = slot_purposes(&[kind("track")], &track_kinds(), &registry);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].mime, "audio/*");
+    assert_eq!(found[0].direction, Direction::Write);
+    assert_eq!(found[0].purpose.as_deref(), Some("music"));
+    assert_eq!(found[0].why, "it makes a track's clip");
+    assert!(slot_purposes(&[kind("nope")], &track_kinds(), &registry).is_empty());
+}
+
+#[test]
+fn a_stage_that_makes_media_takes_the_purpose_a_need_names_else_the_words_say() {
+    let render = |purpose: Option<&str>| StageNeed {
+        purpose: purpose.map(str::to_string),
+        ..need("render", &[], &["audio/*"], false)
+    };
+    let known = |mime: &str, direction, purpose: Option<&str>| ContentNeed {
+        mime: mime.to_string(),
+        direction,
+        why: String::new(),
+        purpose: purpose.map(str::to_string),
+    };
+    let mut stages = [
+        need("plan", &[], &[], false),
+        render(None),
+        render(Some("speech")),
+        render(None),
+    ];
+    let needs = [
+        known("audio/*", Direction::Read, Some("ignored")),
+        known("image/*", Direction::Write, Some("sprite")),
+        known("audio/*", Direction::Write, Some("sound_effect")),
+    ];
+    assign_purposes(
+        &mut stages[..2],
+        &json!({}),
+        &needs[..2],
+        "composes theme music",
+    );
+    // The words say music; the plan stage and the named purpose are left.
+    assert_eq!(stages[0].purpose, None);
+    assert_eq!(stages[1].purpose.as_deref(), Some("music"));
+    assert_eq!(stages[2].purpose.as_deref(), Some("speech"));
+    // A need that names it wins over the words.
+    assign_purposes(&mut stages[3..], &json!({}), &needs, "composes theme music");
+    assert_eq!(stages[3].purpose.as_deref(), Some("sound_effect"));
+    // Nothing to go on: none.
+    let mut blank = [render(None)];
+    assign_purposes(&mut blank, &json!({}), &[], "reads maps");
+    assert_eq!(blank[0].purpose, None);
+}
+
+#[test]
+fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    media_stages(&mut graph, &registry);
+    let mut agent = gameplay_builder();
+    agent.name = "Music Maker".to_string();
+    agent.description = "Makes things".to_string();
+    agent.needs.clear();
+    agent.consumes.clear();
+    agent.produces = Vec::new();
+    let kinds = track_kinds();
+    let purposes = |agent: &ProjectSpecialist| -> Vec<Option<String>> {
+        stage_needs_for(agent, &graph, &kinds, &registry)
+            .into_iter()
+            .map(|stage| stage.purpose)
+            .collect()
+    };
+    // Its name says music.
+    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
+    // Without that, the kinds it makes say so: the slot's purpose, or the
+    // words of a slot, or of the kind.
+    agent.name = "Maker".to_string();
+    assert_eq!(purposes(&agent), [None, None, None]);
+    agent.produces = vec![kind("track")];
+    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
+    agent.produces = vec![KindRef {
+        kind: KindId::new("track").unwrap(),
+        slot: Some("voice".to_string()),
+    }];
+    assert_eq!(purposes(&agent), [None, Some("speech".to_string()), None]);
+    // A need the agent names itself wins.
+    agent.needs = vec![ContentNeed {
+        mime: "audio/*".to_string(),
+        direction: Direction::Write,
+        why: String::new(),
+        purpose: Some("sound_effect".to_string()),
+    }];
+    assert_eq!(
+        purposes(&agent),
+        [
+            None,
+            Some("sound_effect".to_string()),
+            Some("sound_effect".to_string())
+        ]
+    );
+}
+
+#[test]
+fn only_a_planner_s_failures_are_cut_from_a_media_stage_and_a_way_out_is_kept() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    graph["edges"] = json!([
+        {"name": "done", "from": "plan", "to": "render", "when": "always"},
+        {"name": "pick", "from": "plan", "to": "render", "when": {"llm_choice": "go"}},
+        {"name": "failed", "from": "plan", "to": "render", "when": "error"},
+        {"name": "maxed", "from": "plan", "to": "render", "when": "max_iterations"},
+        {"name": "stuck", "from": "plan", "to": "render", "when": "stuck"},
+    ]);
+    assert!(media_stages(&mut graph, &registry));
+    let edges = graph["edges"].as_array().unwrap();
+    let names: Vec<&str> = edges.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    // The ones that go on from a plan that worked are gated, not dropped.
+    assert_eq!(names, ["done", "pick"]);
+    assert!(
+        edges
+            .iter()
+            .all(|edge| edge["gate"]["require_regions"] == json!(["brief"]))
+    );
+
+    // When the failure is the planner's only way out, it stays, gated.
+    let mut only = music_graph();
+    only["edges"] = json!([{"name": "failed", "from": "plan", "to": "render", "when": "error"}]);
+    assert!(media_stages(&mut only, &registry));
+    assert_eq!(only["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        only["edges"][0]["gate"]["require_regions"],
+        json!(["brief"])
+    );
+
+    // When the media stage has no other way in, its edge stays too.
+    let mut lone = music_graph();
+    lone["edges"] = json!([
+        {"name": "failed", "from": "plan", "to": "render", "when": "error"},
+        {"name": "report", "from": "plan", "to": "report"},
+    ]);
+    media_stages(&mut lone, &registry);
+    let names: Vec<&str> = lone["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["failed", "report"]);
+}
+
+#[test]
+fn each_media_stage_takes_its_purpose_from_its_own_words() {
+    let graph = json!({"stages": [
+        {"name": "theme", "description": "Writes the theme song"},
+        {"name": "voices", "description": "Records the narration"},
+        {"name": "other"},
+    ]});
+    let mut stages = [
+        need("theme", &[], &["audio/*"], false),
+        need("voices", &[], &["audio/*"], false),
+        need("other", &[], &["audio/*"], false),
+    ];
+    // The agent's words say music and speech, which would fit both; with
+    // several media stages they are not used.
+    assign_purposes(&mut stages, &graph, &[], "makes music and narration");
+    assert_eq!(stages[0].purpose.as_deref(), Some("music"));
+    assert_eq!(stages[1].purpose.as_deref(), Some("speech"));
+    assert_eq!(stages[2].purpose, None);
+    // A lone media stage may take the agent's words.
+    let mut lone = [need("other", &[], &["audio/*"], false)];
+    assign_purposes(&mut lone, &graph, &[], "makes music");
+    assert_eq!(lone[0].purpose.as_deref(), Some("music"));
+    // A word that only starts with a keyword says nothing.
+    let mut board = [need("other", &[], &["audio/*"], false)];
+    assign_purposes(&mut board, &graph, &[], "keeps a scoreboard");
+    assert_eq!(board[0].purpose, None);
 }

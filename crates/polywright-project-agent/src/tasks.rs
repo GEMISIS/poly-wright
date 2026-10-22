@@ -744,7 +744,10 @@ impl Service {
         let live = self.take_live(task);
         let status = match live.stopping {
             true => TaskStatus::Cancelled,
-            false => with_model_hint(status),
+            false => self.media_refusal(
+                (&live.record, live.doing.stage.as_deref()),
+                with_model_hint(status),
+            ),
         };
         let (mut record, result) = self.collect(live.record, status, result);
         if record.resolves.is_some() {

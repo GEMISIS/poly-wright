@@ -48,6 +48,7 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
 fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
     let catalog = catalog();
     let obj = ContentNeed {
+        purpose: None,
         mime: "model/obj".to_string(),
         direction: Direction::Read,
         why: "meshes".to_string(),

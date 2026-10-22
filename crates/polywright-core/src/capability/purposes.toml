@@ -1,0 +1,135 @@
+# What each model family is known to be made for. PolyWright, not Leviath,
+# decides whether a model serves a task's purpose; Leviath's catalog only says
+# what a model can take in and put out. A model matching no `pattern` is
+# unverified: it may be used when nothing verified is set up, and it is said so.
+#
+# pattern  glob (`*` only) on the lowercase model id, without a gateway's vendor
+# serves   purposes it is made for (verified for these)
+# avoid    purposes it is known not to do, though its types overlap
+# provider the Leviath provider that serves the family
+# family   what to call it when offering to connect the provider
+# key_url  where the user makes a key for it
+
+[[family]]
+pattern = "lyria*"
+serves = ["music", "song", "soundtrack", "score", "jingle", "ambient"]
+provider = "google"
+family = "Lyria"
+key_url = "https://aistudio.google.com/apikey"
+
+[[family]]
+pattern = "*tts*"
+serves = ["speech", "voice", "narration", "voice_over", "dialogue"]
+avoid = ["music", "song", "soundtrack", "score"]
+provider = "openai"
+family = "text to speech"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "gpt-*audio*"
+serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
+avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
+provider = "openai"
+family = "GPT audio"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "gpt-realtime*"
+serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
+avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
+provider = "openai"
+family = "GPT realtime"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "*transcribe*"
+serves = ["transcription", "speech_to_text"]
+provider = "openai"
+family = "transcription"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "whisper*"
+serves = ["transcription", "speech_to_text"]
+provider = "openai"
+family = "Whisper"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "muse-image*"
+serves = ["illustration", "sprite", "concept_art", "portrait", "texture", "icon", "background"]
+provider = "meta"
+family = "Muse image"
+
+[[family]]
+pattern = "gpt-image*"
+serves = ["illustration", "sprite", "concept_art", "portrait", "texture", "icon", "background"]
+provider = "openai"
+family = "GPT image"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "imagen*"
+serves = ["illustration", "sprite", "concept_art", "portrait", "texture", "icon", "background"]
+provider = "google"
+family = "Imagen"
+key_url = "https://aistudio.google.com/apikey"
+
+[[family]]
+pattern = "veo*"
+serves = ["video", "animation", "cutscene"]
+provider = "google"
+family = "Veo"
+key_url = "https://aistudio.google.com/apikey"
+
+[[family]]
+pattern = "sora*"
+serves = ["video", "animation", "cutscene"]
+provider = "openai"
+family = "Sora"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "meshy*"
+serves = ["3d_model", "mesh", "prop"]
+provider = "meshy"
+family = "Meshy"
+key_url = "https://www.meshy.ai/settings/api"
+
+# Words in an agent's or kind's description that say what its media is for,
+# for agents made before a need carried a purpose. The first entry whose
+# `mime` covers the need and with a keyword in the text wins.
+[[infer]]
+mime = "audio/*"
+purpose = "music"
+keywords = ["music", "song", "soundtrack", "score", "compose", "jingle", "melody", "theme tune"]
+
+[[infer]]
+mime = "audio/*"
+purpose = "speech"
+keywords = ["speech", "voice", "narration", "narrator", "narrate", "dialogue", "spoken", "tts"]
+
+[[infer]]
+mime = "audio/*"
+purpose = "sound_effect"
+keywords = ["sound effect", "sfx", "foley", "sound"]
+
+[[infer]]
+mime = "image/*"
+purpose = "sprite"
+keywords = ["sprite", "pixel art", "tileset", "chibi"]
+
+[[infer]]
+mime = "image/*"
+purpose = "illustration"
+keywords = ["illustration", "concept art", "portrait", "painting", "artwork", "picture", "image", "draw"]
+
+[[infer]]
+mime = "video/*"
+purpose = "video"
+keywords = ["video", "clip", "cutscene", "animation", "film"]
+
+[[infer]]
+mime = "model/*"
+purpose = "3d_model"
+keywords = ["3d", "mesh", "model", "prop"]
