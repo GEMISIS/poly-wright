@@ -89,11 +89,11 @@ regions = [
     # into it waits until it holds something.
     { name = "resolutions", kind = "pinned", budget = "3%", volatility = "grows" },
     # The workers' answers, one equal share each.
-    { name = "file_reports", kind = "clearable", budget = "8%" },
+    { name = "file_reports", kind = "clearable", budget = { percent = "8%", max = 24000 } },
     { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = "25%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "19%" },
+    { name = "reading", kind = "clearable", budget = { percent = "25%", max = 24000 } },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = { percent = "19%", max = 24000 } },
 ]
 
 # ─── Stage 1: Triage ─────────────────────────────────────────────────────────

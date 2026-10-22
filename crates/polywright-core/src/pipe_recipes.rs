@@ -26,6 +26,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 "transforms/again.js",
                 include_str!("pipe_recipes/item-board/transforms/again.js"),
             ),
+            ("transforms/finished.js", SHARED_FINISHED),
         ],
     },
     Recipe {
@@ -101,6 +102,8 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 include_str!("pipe_recipes/item-sprite-editor/transforms/current.js"),
             ),
             ("transforms/again.js", SHARED_AGAIN),
+            ("transforms/fresh.js", SHARED_FRESH),
+            ("transforms/finished.js", SHARED_FINISHED),
             ("transforms/ready.js", SHARED_READY),
             ("transforms/saved.js", SHARED_SAVED),
         ],
@@ -134,6 +137,8 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 include_str!("pipe_recipes/item-map-editor/transforms/seal.js"),
             ),
             ("transforms/again.js", SHARED_AGAIN),
+            ("transforms/fresh.js", SHARED_FRESH),
+            ("transforms/finished.js", SHARED_FINISHED),
             ("transforms/ready.js", SHARED_READY),
             ("transforms/saved.js", SHARED_SAVED),
         ],
@@ -184,6 +189,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 "transforms/blank.js",
                 include_str!("pipe_recipes/item-clip-timeline/transforms/blank.js"),
             ),
+            ("transforms/finished.js", SHARED_FINISHED),
             ("transforms/ready.js", SHARED_READY),
             ("transforms/saved.js", SHARED_SAVED),
         ],
@@ -200,6 +206,13 @@ const SHARED_PICK: &str = include_str!("pipe_recipes/item-sprite-editor/transfor
 
 /// Regenerate: the open item (or its selected area) asked for again.
 const SHARED_AGAIN: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/again.js");
+
+/// Generate new: a new item asked for, from what the user typed.
+const SHARED_FRESH: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/fresh.js");
+
+/// The status line once the agent's run ends.
+const SHARED_FINISHED: &str =
+    include_str!("pipe_recipes/item-sprite-editor/transforms/finished.js");
 
 /// A button on the open item: disabled until one is open and its agent is
 /// ready.

@@ -117,7 +117,7 @@ pub(crate) fn progress(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();
     let shown = cx
         .value(el.node, "value")
-        .map_or(Shown::Idle, decode::progress_of);
+        .map_or(Shown::Resting, decode::progress_of);
     let prop = el.str("label").map(str::to_owned);
     match shown {
         Shown::Busy(label) => {
@@ -136,7 +136,6 @@ pub(crate) fn progress(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             bar(ui, &theme, 1.0, theme.level(level), Some(&label), false);
         }
         Shown::Resting => {}
-        Shown::Idle => bar(ui, &theme, 0.0, theme.ok, prop.as_deref(), true),
     }
 }
 

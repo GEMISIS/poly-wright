@@ -643,3 +643,71 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
     // Its bytes are a PNG's, and that is what the part says.
     assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
 }
+
+#[test]
+fn a_panel_s_request_is_named_for_the_users_words_not_the_panel_s_own() {
+    let panel = "Make one new 32x32 transparent pixel-art sprite.";
+    let none = "The panel names no items: make new ones.";
+    let typed = format!("{panel}\n\na blue slime with a crown\n\n{none}");
+    assert_eq!(
+        named("Make a new entry", &typed, "location", &["image"]),
+        ["blue-slime"]
+    );
+    // Nothing typed: the panel's own prompt says only what kind of thing.
+    let bare = format!("{panel}\n\n{none}");
+    assert_eq!(
+        named("Make a new entry", &bare, "location", &["image"]),
+        ["location"]
+    );
+    // A request that is only the kind of thing is the kind.
+    assert_eq!(
+        named(
+            "Make a new entry",
+            "Make one new entry.",
+            "location",
+            &["image"]
+        ),
+        ["location"]
+    );
+}
+
+#[test]
+fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
+    // `shot` has a `title`.
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut drawn = plan(&[("shot", Some("frame"))], None);
+    drawn.prompt = "Draw a blue slime".to_string();
+    let notes = keep(
+        &unit,
+        &record(drawn),
+        vec![output("image", "out/image.png", "image/png")],
+    );
+    assert_eq!(notes, Vec::<String>::new());
+    let item = saved(&dir, "shot/blue-slime").unwrap();
+    assert_eq!(item.fields["title"], "Blue slime");
+    // A kind with a `name` field.
+    let mob_kind = "id = \"mob\"\nname = \"Mob\"\nfields = { type = \"object\", properties = { name = \
+                { type = \"string\" } } }\n[[parts]]\nname = \"frame\"\naccepts = [\"image/*\"]\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(mob_kind).unwrap())
+        .unwrap();
+    let mut asked = plan(&[("mob", None)], None);
+    asked.prompt = "Draw a blue slime".to_string();
+    keep(
+        &unit,
+        &record(asked),
+        vec![output("image", "out/image.png", "image/png")],
+    );
+    let mob = saved(&dir, "mob/blue-slime").unwrap();
+    assert_eq!(mob.fields["name"], "Blue slime");
+    // A title already there stays, and an empty id has none to give.
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let mut titled_already = ItemRecord::new(kind("mob"), ItemId("x".to_string()));
+    titled_already.fields.insert("name".into(), "Mine".into());
+    fill_title(&mut titled_already, &catalog);
+    assert_eq!(titled_already.fields["name"], "Mine");
+    assert_eq!(titled(""), "");
+}

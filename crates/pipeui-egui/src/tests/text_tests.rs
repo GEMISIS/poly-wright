@@ -78,8 +78,9 @@ fn progress_shows_fractions_spinners_and_outcomes() {
         {"kind": "progress", "id": "done", "label": "Deploy"},
         {"kind": "progress", "id": "failed"}
     ]}));
-    assert_eq!(harness.get_all_by_label("0%").count(), 4);
-    harness.get_by_label("Build 0%");
+    // Nothing fed them: no bar sits at 0%.
+    assert_eq!(harness.query_all_by_label("0%").count(), 0);
+    assert_eq!(harness.query_all_by_label("Build 0%").count(), 0);
     apply(
         &mut harness,
         vec![
@@ -125,7 +126,7 @@ fn a_run_that_has_not_started_draws_no_bar() {
         {"kind": "progress", "id": "export", "label": "Export"},
         {"kind": "text", "text": "After"}
     ]}));
-    harness.get_by_label("Export 0%");
+    assert_eq!(harness.query_all_by_label("Export 0%").count(), 0);
     apply(
         &mut harness,
         vec![value("export", "value", typed(RUN, r#"{"state": "idle"}"#))],

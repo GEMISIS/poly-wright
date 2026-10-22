@@ -106,9 +106,9 @@ regions = [
     # something.
     { name = "findings", kind = "pinned", budget = "6%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "files", kind = "compacting", budget = "40%", compact_at = 0.8, volatility = "grows" },
-    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = "3%", volatility = "grows" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
+    { name = "files", kind = "compacting", budget = { percent = "40%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "3%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
 ]
 
 # ─── Stage 1: Investigate ────────────────────────────────────────────────────

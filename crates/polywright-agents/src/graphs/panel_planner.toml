@@ -168,8 +168,8 @@ regions = [
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "5%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = "19%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "26%" },
+    { name = "reading", kind = "clearable", budget = { percent = "19%", max = 24000 } },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "26%", max = 24000 } },
 ]
 
 # ─── Stage 1: Survey ─────────────────────────────────────────────────────────

@@ -24,6 +24,7 @@
       {"kind": "button", "id": "remake", "label": "Regenerate", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
     ]},
+    {"kind": "text_input", "id": "describe", "label": "Describe it", "placeholder": "What should the map be? Name the place, its size and the feel you want."},
     {"kind": "text", "id": "status", "style": "caption", "text": "Pick an entry to edit its map, or press Generate new to have the agent make one."},
     {"kind": "split", "ratio": 0.24, "children": [
       {"kind": "card", "title": "Entries", "children": [
@@ -302,14 +303,50 @@
       "src": "transforms/again.js",
       "in": {
         "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
-        "item": {"mime": "application/json", "optional": true}
+        "item": {"mime": "application/json", "optional": true},
+        "typed": {"mime": "text/plain", "optional": true}
       },
       "out": {"request": {"mime": "application/json", "mode": "event"}},
       "fire": ["click"],
       "tests": [
+        {"name": "what was typed goes with the request",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}, "typed": {"text": "a cave level"}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a", "prompt": "a cave level"}}}},
         {"name": "the open map again",
          "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
          "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}}
+      ]
+    },
+    "fresh": {
+      "kind": "js",
+      "src": "transforms/fresh.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "typed": {"mime": "text/plain", "optional": true}
+      },
+      "out": {"request": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "what was typed is what to make",
+         "inputs": {"click": {"json": {"type": "click"}}, "typed": {"text": "a cave level"}},
+         "expect": {"request": {"json": {"prompt": "a cave level"}}}},
+        {"name": "nothing typed leaves it to the agent",
+         "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {"request": {"json": {}}}}
+      ]
+    },
+    "finished": {
+      "kind": "js",
+      "src": "transforms/finished.js",
+      "in": {"agent": "application/json"},
+      "out": {"note": "text/plain"},
+      "tests": [
+        {"name": "a run that ended is said, not left at Started",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Make a new entry", "outcome": "succeeded"}}}},
+         "expect": {"note": {"text": "Make a new entry is done: it shows in the list"}}},
+        {"name": "nothing while it is working",
+         "inputs": {"agent": {"json": {"running": 1, "last": {"title": "Old", "outcome": "succeeded"}}}},
+         "expect": {}}
       ]
     },
     "remake-ready": {
@@ -419,7 +456,12 @@
     {"from": "part.written", "to": "status.value", "via": ["saved-note"]},
     {"from": "map.dirty", "to": "saved-status.dirty"},
     {"from": "saved-status.status", "to": "saved.value"},
-    {"from": "make.click", "to": "make-new.dispatch"},
+    {"from": "make.click", "to": "fresh.click"},
+    {"from": "fresh.request", "to": "make-new.dispatch"},
+    {"from": "describe.draft", "to": "fresh.typed"},
+    {"from": "describe.draft", "to": "again.typed"},
+    {"from": "maker.value", "to": "finished.agent"},
+    {"from": "finished.note", "to": "status.value"},
     {"from": "remake.click", "to": "again.click"},
     {"from": "current.item", "to": "again.item"},
     {"from": "again.request", "to": "make-again.dispatch"},

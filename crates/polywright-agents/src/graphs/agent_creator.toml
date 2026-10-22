@@ -128,9 +128,9 @@ regions = [
     # it, and the edge into the design waits until it holds something.
     { name = "findings", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "files", kind = "compacting", budget = "30%", compact_at = 0.8, volatility = "grows" },
-    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = "2%", volatility = "grows" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
+    { name = "files", kind = "compacting", budget = { percent = "30%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
 ]
 
 # ─── Stage 1: Study ──────────────────────────────────────────────────────────

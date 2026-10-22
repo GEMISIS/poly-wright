@@ -113,7 +113,7 @@ fn progress_reads_fractions_and_runs() {
         read(json!({"state": "denied"})),
         Shown::Done(Level::Error, "Denied".into())
     );
-    assert_eq!(progress_of(&Payload::text("x")), Shown::Idle);
+    assert_eq!(progress_of(&Payload::text("x")), Shown::Resting);
     for (state, label) in [
         (RunState::Idle, "Idle"),
         (RunState::AwaitingApproval, "Waiting for approval"),

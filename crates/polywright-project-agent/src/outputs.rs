@@ -50,6 +50,7 @@ use polywright_core::landing::{FileChange, Workspace};
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{ItemId, files};
+use serde_json::Value;
 
 use crate::service::Service;
 
@@ -476,8 +477,57 @@ fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String
         .map(words)
         .map(|id| id.strip_suffix("-image").unwrap_or(&id).to_string())
         .filter(|id| usable(id));
-    file.or_else(|| Some(subject_of(&landing.plan.prompt)).filter(|id| usable(id)))
+    file.or_else(|| requested(&landing.plan.prompt, kind).filter(|id| usable(id)))
         .unwrap_or_else(|| slug(kind.as_str()))
+}
+
+/// Subjects that only say which kind of thing was asked for.
+const BARE_SUBJECTS: [&str; 6] = ["sprite", "sprites", "entry", "entries", "item", "items"];
+
+/// What the panel dispatch's own sentences about its items begin with.
+const NOTES: [&str; 2] = ["The panel names no items", "Work on these items"];
+
+/// What a request is of: its first paragraph whose subject says more than
+/// the kind of thing asked for ("a sprite"), as a panel's own prompt does
+/// and the user's words after it do not; none when no paragraph does. A
+/// panel's note on which items it named is not a request.
+fn requested(prompt: &str, kind: &KindId) -> Option<String> {
+    prompt
+        .split("\n\n")
+        .filter(|paragraph| !NOTES.iter().any(|note| paragraph.starts_with(note)))
+        .map(subject_of)
+        .find(|subject| {
+            !subject.is_empty()
+                && subject != kind.as_str()
+                && !BARE_SUBJECTS.contains(&subject.as_str())
+        })
+}
+
+/// `id` as a title to read: "blue-slime" is "Blue slime".
+fn titled(id: &str) -> String {
+    let spaced = id.replace('-', " ");
+    let mut chars = spaced.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Fill `item`'s `title` or `name` field, when its kind has one that is a
+/// string and nothing has filled it, with its id as a title.
+fn fill_title(item: &mut ItemRecord, catalog: &KindCatalog) {
+    let schema = catalog
+        .get(item.kind.as_str())
+        .and_then(|kind| kind.fields.as_ref());
+    let field = ["title", "name"].into_iter().find(|field| {
+        schema.is_some_and(|schema| schema["properties"][*field]["type"] == "string")
+    });
+    if let Some(field) = field
+        && !item.fields.contains_key(field)
+    {
+        item.fields
+            .insert(field.to_owned(), Value::String(titled(&item.id.0)));
+    }
 }
 
 /// `item`'s files, each with its type and size: "art/a.png (image/png,
@@ -514,6 +564,9 @@ fn record(
         from: plan.from.clone(),
         prompt: Some(plan.prompt.clone()),
     });
+    if item.created.is_none() {
+        fill_title(&mut item, &landing.catalog);
+    }
     let now = Utc::now();
     item.created.get_or_insert(now);
     item.updated = Some(now);

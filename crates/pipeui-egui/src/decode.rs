@@ -149,17 +149,16 @@ pub enum Shown {
     Busy(Option<String>),
     /// A finished run, healthy or not, and a label.
     Done(Level, String),
-    /// Nothing is in progress.
-    Idle,
-    /// A run that has not started (or is over and cleared): nothing to
-    /// draw, not an empty bar.
+    /// Nothing is in progress: no value yet, a payload that is not JSON, or a
+    /// run that has not started (or is over and cleared). Nothing to draw,
+    /// not an empty bar.
     Resting,
 }
 
 /// What a progress or run payload shows.
 pub fn progress_of(payload: &Payload) -> Shown {
     let Ok(value) = payload.as_json() else {
-        return Shown::Idle;
+        return Shown::Resting;
     };
     if let Ok(run) = serde_json::from_value::<Run>(value.clone()) {
         let message = run.message.clone();
