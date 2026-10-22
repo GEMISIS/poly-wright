@@ -77,6 +77,7 @@ pub fn stack_question() -> Question {
         ],
         recommended: Some(0),
         allow_free_text: true,
+        long_answer: false,
         door: Door::OneWay,
         category: DecisionCategory::Architecture,
         impact: Impact::High,

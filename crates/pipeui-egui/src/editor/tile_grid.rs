@@ -479,7 +479,7 @@ fn canvas(
     map: &mut TileMap,
     (id, nudge, set): Extras,
 ) {
-    let (_, rect) = ui.allocate_space(view::canvas_size(ui, height(el)));
+    let (_, rect) = ui.allocate_space(view::canvas_size(ui, super::fitted(ui, el)));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let name = label(el, NAME);
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Canvas, true, name.clone()));

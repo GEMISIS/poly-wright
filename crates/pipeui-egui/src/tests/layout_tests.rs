@@ -107,7 +107,8 @@ fn a_split_drags_its_divider() {
     let left = harness.get_by_label("Left").rect();
     let right = harness.get_by_label("Right").rect();
     assert!(right.left() > left.right());
-    let handle = egui::pos2(right.left() - 4.0, left.center().y);
+    // The divider is mid-way between the panes, a group gap from each.
+    let handle = egui::pos2(right.left() - gutter() / 2.0, left.center().y);
     harness.hover_at(handle);
     harness.run_ok();
     harness.drag_at(handle);
@@ -131,7 +132,7 @@ fn a_vertical_split_stacks_its_panes() {
     let top = harness.get_by_label("Top").rect();
     let bottom = harness.get_by_label("Bottom").rect();
     assert!(bottom.top() > top.bottom());
-    let handle = egui::pos2(top.center().x, bottom.top() - 4.0);
+    let handle = egui::pos2(top.center().x, bottom.top() - gutter() / 2.0);
     harness.drag_at(handle);
     harness.run_ok();
     harness.drop_at(handle + egui::vec2(0.0, 40.0));
@@ -328,6 +329,11 @@ fn a_side_by_side_split_on_a_scrolling_page_has_a_finite_height() {
     assert!(after.top() >= left.bottom(), "{after:?}");
 }
 
+/// The space a split sets between its panes.
+fn gutter() -> f32 {
+    crate::layout::HANDLE + 2.0 * Theme::default().group_gap
+}
+
 fn el(ui: Value) -> pipeui_core::doc::Element {
     compiled(ui).doc.ui
 }
@@ -448,4 +454,68 @@ fn a_narrow_grid_wraps_to_fewer_columns() {
     );
     let (a, b) = (one.get_by_label("A").rect(), one.get_by_label("B").rect());
     assert!(b.top() > a.bottom());
+}
+
+#[test]
+fn a_split_sets_a_group_gap_either_side_of_its_divider() {
+    let theme = Theme::default();
+    let harness = harness(
+        json!({"kind": "split", "id": "s", "ratio": 0.5, "children": texts(&["Left", "Right"])}),
+    );
+    let left = harness.get_by_label("Left").rect();
+    let right = harness.get_by_label("Right").rect();
+    // The panes start a gutter apart, wherever the text ends.
+    let half = (800.0 - gutter()) * 0.5;
+    assert!((right.left() - left.left() - half - gutter()).abs() < 12.0);
+    assert!(right.left() - left.right() >= gutter() - 1.0);
+    assert!(theme.group_gap > 0.0);
+}
+
+#[test]
+fn a_split_too_narrow_for_its_panes_stacks_them() {
+    let ui = json!({"kind": "split", "ratio": 0.25, "children": texts(&["Side", "Main"])});
+    let wide = harness(ui.clone());
+    let (side, main) = (
+        wide.get_by_label("Side").rect(),
+        wide.get_by_label("Main").rect(),
+    );
+    assert!(main.left() > side.right() && (main.top() - side.top()).abs() < 1.0);
+    // 25% of what is left of 360 is under the narrowest a pane gets.
+    let narrow = sized(
+        PanelView::new(&compiled(ui)),
+        StandaloneHost::default(),
+        egui::vec2(360.0, 400.0),
+    );
+    let (side, main) = (
+        narrow.get_by_label("Side").rect(),
+        narrow.get_by_label("Main").rect(),
+    );
+    assert!(main.top() > side.bottom());
+    assert!((main.left() - side.left()).abs() < 1.0);
+}
+
+#[test]
+fn a_heading_sits_close_to_what_it_titles_and_apart_from_what_came_before() {
+    let theme = Theme::default();
+    let line = el(json!({"kind": "text", "text": "a"}));
+    let heading = el(json!({"kind": "text", "text": "Editing", "style": "heading"}));
+    assert_eq!(stack_gap(&line, &heading, 8.0, &theme), theme.section_gap);
+    assert_eq!(stack_gap(&heading, &line, 8.0, &theme), theme.field_gap);
+}
+
+#[test]
+fn a_row_wraps_a_control_to_the_next_line_rather_than_clipping_it() {
+    let buttons: Vec<Value> = (0..9)
+        .map(|at| json!({"kind": "button", "label": format!("Button {at}")}))
+        .collect();
+    let mut harness = sized(
+        PanelView::new(&compiled(json!({"kind": "row", "children": buttons}))),
+        StandaloneHost::default(),
+        egui::vec2(300.0, 400.0),
+    );
+    harness.run_ok();
+    for at in 0..9 {
+        let rect = harness.get_by_label(&format!("Button {at}")).rect();
+        assert!(rect.right() <= 300.0 + 0.5, "{at}: {rect:?}");
+    }
 }

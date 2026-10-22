@@ -405,6 +405,23 @@ pub(crate) fn height(el: &El<'_>) -> f32 {
     el.f64("height").map_or(HEIGHT, |height| height as f32)
 }
 
+/// The least a canvas shrinks to, to leave room for what is under it.
+pub const LEAST_HEIGHT: f32 = 120.0;
+/// What a canvas leaves under it: its status line, the zoom buttons and
+/// the page's bottom margin.
+pub const FOOTER: f32 = 64.0;
+
+/// An editing area's height as drawn at the cursor of `ui`: its `height`,
+/// or less when the page has no more room, so the controls under the
+/// canvas stay in view (never under [`LEAST_HEIGHT`]).
+pub(crate) fn fitted(ui: &Ui, el: &El<'_>) -> f32 {
+    let wanted = height(el);
+    match crate::page::room_below(ui, ui.cursor().top()) {
+        Some(room) => wanted.min((room - FOOTER).max(LEAST_HEIGHT)),
+        None => wanted,
+    }
+}
+
 /// What screen readers call the element: its `label` prop, or `fallback`.
 pub(crate) fn label(el: &El<'_>, fallback: &str) -> String {
     el.str("label").unwrap_or(fallback).to_owned()

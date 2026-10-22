@@ -32,7 +32,7 @@
       ]},
       {"kind": "column", "gap": 8, "children": [
         {"kind": "row", "gap": 8, "children": [
-          {"kind": "text", "id": "editing", "style": "body", "text": "Pick an entry on the left to edit its map."},
+          {"kind": "text", "id": "editing", "style": "heading", "text": "Pick an entry on the left to edit its map."},
           {"kind": "select", "id": "sheet", "label": "Tileset"}
         ]},
         {"kind": "row", "gap": 8, "children": [

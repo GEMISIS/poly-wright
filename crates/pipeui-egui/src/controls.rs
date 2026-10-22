@@ -211,7 +211,14 @@ impl Controls for RawControls {
             ButtonStyle::Danger => button.fill(ui.visuals().error_fg_color),
             ButtonStyle::Secondary | ButtonStyle::Plain => button,
         };
-        ui.add_enabled(spec.enabled && !spec.busy, button)
+        // A button keeps its label on one line: in a wrapping row it moves
+        // to the next line when it doesn't fit, rather than squeezing into
+        // what is left of this one.
+        let wrap = ui.style().wrap_mode;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let response = ui.add_enabled(spec.enabled && !spec.busy, button);
+        ui.style_mut().wrap_mode = wrap;
+        response
     }
 
     fn toggle(&self, ui: &mut Ui, label: &str, on: &mut bool) -> Response {

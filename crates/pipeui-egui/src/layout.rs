@@ -36,19 +36,32 @@ enum Weight {
     Canvas,
     /// A block (card, split, table...): the section gap around it.
     Block,
+    /// A section heading: a section gap above, and close to what it
+    /// titles below.
+    Heading,
 }
 
-/// What `element` wants around it in a stack. A header (a row that starts
-/// with a title or heading) is a block: the page's first line stands apart
-/// from what follows.
+/// The style of the text `element` is, or starts with when a row.
+fn lead_style(element: &Element) -> Option<&str> {
+    let text = match element.kind.as_str() {
+        "row" => element
+            .children
+            .first()
+            .filter(|first| first.kind == "text"),
+        "text" => Some(element),
+        _ => None,
+    };
+    text.and_then(|text| decode::prop_str(text, "style"))
+}
+
+/// What `element` wants around it in a stack. A page title (alone, or
+/// leading a row of actions) stands apart from what follows; a section
+/// heading sits close to what it titles and apart from what came before.
 fn weight(element: &Element) -> Weight {
-    let titled = element.kind == "row"
-        && element.children.first().is_some_and(|first| {
-            first.kind == "text"
-                && matches!(decode::prop_str(first, "style"), Some("title" | "heading"))
-        });
-    if titled {
-        return Weight::Block;
+    match lead_style(element) {
+        Some("title") if element.kind == "row" => return Weight::Block,
+        Some("title" | "heading") => return Weight::Heading,
+        _ => {}
     }
     match element.kind.as_str() {
         "raster" | "tile_grid" | "lanes" | "live_view" => Weight::Canvas,
@@ -61,12 +74,17 @@ fn weight(element: &Element) -> Weight {
 /// The space between two stacked kinds: `base`, or more when either is a
 /// canvas or a block, so sections and groups read as separate things.
 pub fn stack_gap(above: &Element, below: &Element, base: f32, theme: &Theme) -> f32 {
-    let room = |element: &Element| match weight(element) {
+    let after = |element: &Element| match weight(element) {
         Weight::Line => base,
         Weight::Canvas => theme.group_gap,
         Weight::Block => theme.section_gap,
+        Weight::Heading => theme.field_gap,
     };
-    base.max(room(above)).max(room(below))
+    let before = |element: &Element| match weight(element) {
+        Weight::Heading => theme.section_gap,
+        _ => after(element),
+    };
+    base.max(after(above)).max(before(below))
 }
 
 /// The space between two neighbours in a row: `base` between kin (the
@@ -149,6 +167,7 @@ pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .with_cross_justify(stretch)
         .with_main_wrap(wrap);
     let tall = el.id().with("row-height");
+    let widths = el.id().with("child-widths");
     let mut draw = |ui: &mut Ui| {
         let width = ui.available_size_before_wrap().x;
         let line = ui.spacing().interact_size.y;
@@ -160,13 +179,35 @@ pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             .allocate_ui_with_layout(vec2(width, height), layout, |ui| {
                 ui.spacing_mut().item_spacing = vec2(gap, gap);
                 let kids = &el.element.children;
+                // Controls squeeze into what is left of a line rather than
+                // wrapping, so a child that took more than is left last
+                // frame starts the next line instead.
+                let known: Vec<f32> = ui.data(|data| data.get_temp(widths)).unwrap_or_default();
+                let mut now = vec![0.0; kids.len()];
                 for (index, child) in kids.iter().enumerate() {
                     // The space after this child, by what comes next.
                     if let Some(next) = kids.get(index + 1) {
                         let apart = row_gap(&child.kind, &next.kind, gap, &theme);
                         ui.spacing_mut().item_spacing.x = apart;
                     }
+                    let (start, right) = (ui.max_rect().left(), ui.max_rect().right());
+                    let wide = known.get(index).copied().unwrap_or(0.0);
+                    let at = ui.cursor().left();
+                    if wrap && at > start + 0.5 && at + wide > right + 0.5 {
+                        ui.end_row();
+                    }
+                    let (before, top) = (ui.cursor().left(), ui.cursor().top());
                     element(ui, child, &child_pointer(el.pointer, index), cx);
+                    if (ui.cursor().top() - top).abs() < 1.0 {
+                        now[index] =
+                            (ui.cursor().left() - before - ui.spacing().item_spacing.x).max(0.0);
+                    }
+                }
+                if now.iter().zip(&known).any(|(a, b)| (a - b).abs() > 0.5)
+                    || known.len() != now.len()
+                {
+                    ui.data_mut(|data| data.insert_temp(widths, now));
+                    ui.ctx().request_repaint();
                 }
             })
             .response
@@ -305,25 +346,36 @@ pub(crate) fn split(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .clamp(0.1, 0.9);
     let space = ui.available_rect_before_wrap();
     let width = space.width();
+    // The panes keep a group gap of their own on each side of the divider.
+    let pad = cx.host.theme().group_gap;
+    let gutter = HANDLE + 2.0 * pad;
+    // Side by side, panes too narrow to hold their content stack instead,
+    // the second under the first, rather than being cut off.
+    let narrowest = (width - gutter) * ratio.min(1.0 - ratio);
+    if !vertical && narrowest < SPLIT_MIN_PANE {
+        stacked_panes(ui, el, cx, pad);
+        return;
+    }
     // Finite either way, so a pane's `fill` child takes the pane's height
     // rather than an endless one.
     let height = finite_or(space.height(), SPLIT_HEIGHT);
-    let total = if vertical { height } else { width } - HANDLE;
+    let total = if vertical { height } else { width } - gutter;
     let first = total * ratio;
     let bottom = space.top() + height;
     let (first_rect, handle, second_rect) = if vertical {
         let top = Rect::from_min_size(space.min, vec2(width, first));
-        let handle = Rect::from_min_size(pos2(space.left(), top.bottom()), vec2(width, HANDLE));
+        let handle =
+            Rect::from_min_size(pos2(space.left(), top.bottom() + pad), vec2(width, HANDLE));
         let rest = Rect::from_min_max(
-            pos2(space.left(), handle.bottom()),
+            pos2(space.left(), handle.bottom() + pad),
             pos2(space.right(), bottom),
         );
         (top, handle, rest)
     } else {
         let left = Rect::from_min_size(space.min, vec2(first, height));
-        let handle = Rect::from_min_size(pos2(left.right(), space.top()), vec2(HANDLE, 0.0));
+        let handle = Rect::from_min_size(pos2(left.right() + pad, space.top()), vec2(HANDLE, 0.0));
         let right = Rect::from_min_max(
-            pos2(handle.right(), space.top()),
+            pos2(handle.right() + pad, space.top()),
             pos2(space.right(), bottom),
         );
         (left, handle, right)
@@ -370,6 +422,19 @@ pub(crate) fn split(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         cx.state(el.key).ratio = Some(((first + moved) / total).clamp(0.1, 0.9));
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(space.min, vec2(width, height)));
+}
+
+/// The narrowest a side-by-side pane gets before its split stacks them.
+pub const SPLIT_MIN_PANE: f32 = 180.0;
+
+/// A split's panes one under the other, a group gap apart.
+fn stacked_panes(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, gap: f32) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = gap;
+        for (index, child) in el.element.children.iter().enumerate() {
+            element(ui, child, &child_pointer(el.pointer, index), cx);
+        }
+    });
 }
 
 /// `value` when it is finite, else `fallback`.

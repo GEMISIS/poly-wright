@@ -140,6 +140,7 @@ fn proposal_question(new: bool) -> Question {
         ],
         recommended: None,
         allow_free_text: true,
+        long_answer: false,
         door: Door::OneWay,
         category: DecisionCategory::Architecture,
         impact: Impact::High,

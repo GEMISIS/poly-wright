@@ -554,7 +554,7 @@ fn canvas(
 ) -> Response {
     let count = doc.lanes.len();
     // As tall as its lanes, or as the element's height when that is taller.
-    let tall = (RULER + count as f32 * LANE).max(super::height(el));
+    let tall = (RULER + count as f32 * LANE).max(super::fitted(ui, el));
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), tall));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let name = label(el, NAME);
