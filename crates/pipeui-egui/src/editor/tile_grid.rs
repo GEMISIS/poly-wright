@@ -668,7 +668,7 @@ fn paint(
             for x in left..=right {
                 let tile = layer.tiles[y * map.width + x];
                 if tile != EMPTY {
-                    atlas::draw(&painter, &theme, set, tile, cell([x, y]));
+                    atlas::draw(&painter, &theme, set.as_ref(), tile, cell([x, y]));
                 }
             }
         }

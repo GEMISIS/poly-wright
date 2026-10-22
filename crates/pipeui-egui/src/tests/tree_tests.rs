@@ -263,6 +263,16 @@ fn an_empty_tree_takes_the_focus_when_clicked() {
 }
 
 #[test]
+fn an_empty_tree_says_what_its_empty_text_says_wrapped_to_its_width() {
+    let said = "Nothing to add yet: the project's clips, pictures and sounds show here once \
+                they are made";
+    let harness = harness(json!({"kind": "tree", "id": "t", "empty": said}));
+    let shown = harness.get_by_label(said).rect();
+    let tree = harness.get_by_label("Tree, 0 rows").rect();
+    assert!(shown.right() <= tree.right(), "{shown:?} in {tree:?}");
+}
+
+#[test]
 fn select_shows_an_item_opening_its_folders() {
     let mut harness = explorer(json!({}), &PROJECT);
     apply(

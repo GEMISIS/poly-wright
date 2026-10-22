@@ -8,12 +8,22 @@
 use super::baseline::{IMAGE_MIMES, port, prop, required};
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{Event, Value};
-use crate::wellknown::EVENT;
+use crate::wellknown::{EVENT, FILE_REF, FILES};
 
 const ANY: &[&str] = &["*/*"];
 const JSON: &[&str] = &["application/json"];
 const PNG: &[&str] = &["image/png"];
 const EVENTS: &[&str] = &[EVENT];
+/// An atlas: one picture cut into cells, or a list of pictures, one per
+/// cell.
+const ATLAS: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    FILE_REF,
+    FILES,
+];
 
 const OPS: PortSpec = port(
     "ops",
@@ -63,7 +73,7 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "src",
                 IMAGE_MIMES,
                 Value,
-                "The picture or its file reference.",
+                "The picture or its file reference; another file is edited afresh, and {\"path\": \"\"} is one not made yet (blank).",
             ),
             port(
                 "tool",
@@ -134,9 +144,9 @@ pub(crate) const SPECS: &[ElementSpec] = &[
             VALUE_DOC,
             port(
                 "tileset",
-                IMAGE_MIMES,
+                ATLAS,
                 Value,
-                "Overrides the document's tileset.",
+                "Overrides the document's tileset: a picture, or a list of pictures (files), one per tile in order.",
             ),
             port(
                 "tool",
@@ -240,6 +250,13 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         accepts: &[
             port("items", JSON, Value, "[\"#rrggbb[aa]\", ...]."),
             port("value", JSON, Value, "Show this pick."),
+            port(
+                "atlas",
+                ATLAS,
+                Value,
+                "Offer this picture's cells, or these pictures (files), instead: a tile_grid's tileset.",
+            ),
+            port("cell", JSON, Value, "The atlas's cell pixels: \"WxH\"."),
         ],
         emits: &[
             port("value", JSON, Value, "\"#rrggbb\", or a cell number."),
@@ -337,8 +354,8 @@ Documents keep fields they don't know. tile_grid: {\"width\": 16, \"height\": 12
 \"tile_width\": 16, \"tile_height\": 16, \"tileset\": \"art/tiles.png\", \"layers\": [{\"name\": \
 \"ground\", \"tiles\": [0, 3, -1, ...], \"visible\": true, \"locked\": false}], \"objects\": \
 [{\"id\": \"o1\", \"type\": \"spawn\", \"x\": 2, \"y\": 5.5, \"properties\": {}}]}: tiles is \
-width * height numbers row by row, each counting the tileset's cells row by row from 0; \
-objects sit in cells.
+width * height numbers row by row, each counting the tileset's cells row by row from 0 (or \
+its place in a list of pictures given to the tileset port); objects sit in cells.
 lanes: {\"lanes\": [{\"id\": \"v1\", \"name\": \"Video\", \"kind\": \"video\", \"spans\": \
 [{\"id\": \"s1\", \"src\": \"media/a.mp4\", \"name\": \"Intro\", \"start\": 0, \"duration\": \
 4.5, \"in\": 0}]}]}: seconds; a lane of kind any takes every span, else spans of its kind (a \

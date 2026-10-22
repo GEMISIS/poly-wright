@@ -8,9 +8,7 @@
 //! │ │    ▯ main.rs            [M]  │
 //! ```
 
-use egui::{
-    Align2, Color32, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
-};
+use egui::{Color32, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 
 use super::icon::Glyph;
 use crate::controls::Controls;
@@ -132,14 +130,20 @@ pub fn paint(
     cut
 }
 
-/// What an empty tree says, in the first row of `rect`, labelled `id` for
-/// screen readers.
+/// What an empty tree says, from the first row of `rect` and wrapped to
+/// its width, labelled `id` for screen readers.
 pub(crate) fn empty(ui: &Ui, theme: &Theme, rect: Rect, id: Id, text: &str) {
-    let at = pos2(rect.left() + PAD + 4.0, rect.top() + ROW / 2.0);
+    let left = rect.left() + PAD + 4.0;
     let font = theme.font(theme.body_size);
-    let shown = ui
+    let wrap = (rect.right() - PAD - left).max(1.0);
+    let galley = ui
         .painter()
-        .text(at, Align2::LEFT_CENTER, text, font, theme.text_tertiary);
+        .layout(text.to_owned(), font, theme.text_tertiary, wrap);
+    // The first line sits where a first row's label would.
+    let first = galley.rows.first().map_or(0.0, |row| row.height());
+    let at = pos2(left, rect.top() + (ROW - first) / 2.0);
+    let shown = Rect::from_min_size(at, galley.size());
+    ui.painter().galley(at, galley, theme.text_tertiary);
     let response = ui.interact(shown, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
 }

@@ -382,10 +382,15 @@ impl Watched {
 /// `default`.
 pub(crate) fn size(el: &El<'_>, prop: &str, default: [usize; 2], max: usize) -> [usize; 2] {
     el.str(prop)
-        .and_then(|text| text.split_once(['x', 'X']))
+        .and_then(|text| sides(text, max))
+        .unwrap_or(default)
+}
+
+/// The `WxH` `text` names, each side within `1..=max`.
+pub(crate) fn sides(text: &str, max: usize) -> Option<[usize; 2]> {
+    text.split_once(['x', 'X'])
         .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
         .filter(|[w, h]: &[usize; 2]| (1..=max).contains(w) && (1..=max).contains(h))
-        .unwrap_or(default)
 }
 
 /// An editing area's height: its `height` prop, or [`HEIGHT`].

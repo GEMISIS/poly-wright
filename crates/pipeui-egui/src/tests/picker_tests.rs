@@ -153,6 +153,71 @@ fn atlas_swatches_offer_its_cells() {
 }
 
 #[test]
+fn an_atlas_can_be_a_list_of_pictures_one_per_cell() {
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "swatches", "id": "t", "label": "Tiles"},
+        {"kind": "tile_grid", "id": "map", "size": "2x1", "tile": 1, "label": "Map"}
+    ]}));
+    let ctx = harness.ctx.clone();
+    let sprite = ColorImage::new([4, 4], vec![Color32::RED; 16]);
+    harness
+        .state_mut()
+        .host
+        .images
+        .insert(&ctx, ImageKey::Path("art/a.png".into()), sprite);
+    let files = typed(
+        pipeui_core::wellknown::FILES,
+        r#"{"files": [{"path": "art/a.png"}, {"path": "art/b.png"}]}"#,
+    );
+    apply(
+        &mut harness,
+        vec![
+            value("t", "atlas", files.clone()),
+            value("map", "tileset", files),
+        ],
+    );
+    // One cell per picture: the one loaded drawn, the other numbered.
+    harness.get_by_label("Cell 1");
+    assert!(harness.query_by_label("Cell 2").is_none());
+    let tiles = json!({"width": 2, "height": 1, "layers": [{"name": "g", "tiles": [0, 1]}]});
+    set(&mut harness, "map", "value", tiles);
+    harness.get_by_label_contains("2 x 1 cells");
+    // A tile past the list, or none, draws a numbered cell.
+    let past = json!({"width": 2, "height": 1, "layers": [{"name": "g", "tiles": [5, -2]}]});
+    set(&mut harness, "map", "value", past);
+    harness.get_by_label_contains("2 x 1 cells");
+}
+
+#[test]
+fn an_atlas_and_its_cells_can_come_from_ports() {
+    let mut harness = harness(json!({"kind": "swatches", "id": "t", "label": "Tiles"}));
+    // A color palette until a picture arrives.
+    assert!(harness.query_by_label("Cell 0").is_none());
+    let ctx = harness.ctx.clone();
+    let sheet = ColorImage::new([32, 16], vec![Color32::BLUE; 32 * 16]);
+    harness
+        .state_mut()
+        .host
+        .images
+        .insert(&ctx, ImageKey::Path("art/set.png".into()), sheet);
+    let file = typed(
+        pipeui_core::wellknown::FILE_REF,
+        r#"{"path": "art/set.png"}"#,
+    );
+    apply(&mut harness, vec![value("t", "atlas", file)]);
+    // Cut at 16 pixels unless told: two cells.
+    harness.get_by_label("Cell 1");
+    assert!(harness.query_by_label("Cell 2").is_none());
+    set(&mut harness, "t", "cell", json!("8x8"));
+    harness.get_by_label("Cell 7");
+    assert!(harness.query_by_label("Cell 8").is_none());
+    // A cell size that isn't one is ignored.
+    set(&mut harness, "t", "cell", json!("big"));
+    harness.get_by_label("Cell 1");
+    assert!(harness.query_by_label("Cell 2").is_none());
+}
+
+#[test]
 fn a_layer_list_edits_and_emits_layer_ops() {
     let mut harness = harness(json!({"kind": "layer_list", "id": "l", "label": "Layers",
         "items": ["ground", {"name": "top", "visible": false, "locked": true}]}));

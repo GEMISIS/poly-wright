@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use egui::{Align2, Color32, FontId, Id, Margin, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, FontId, Id, Margin, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use crate::decode::{self, Grid};
@@ -133,14 +133,19 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
 
 /// What an empty table says, `empty`; whether it was clicked.
 fn empty(ui: &mut Ui, theme: &Theme, empty: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    ui.painter().text(
-        pos2(rect.left() + PAD, rect.center().y),
-        Align2::LEFT_CENTER,
-        empty,
+    // Wrapped to the table's width, so a narrow table says all of it.
+    let width = ui.available_width();
+    let galley = ui.painter().layout(
+        empty.to_owned(),
         theme.font(theme.body_size),
         theme.text_tertiary,
+        (width - 2.0 * PAD).max(1.0),
     );
+    let height = (galley.size().y + ROW - theme.body_size).max(ROW);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let top = rect.center().y - galley.size().y / 2.0;
+    ui.painter()
+        .galley(pos2(rect.left() + PAD, top), galley, theme.text_tertiary);
     let name = empty.to_owned();
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));
     response.clicked()

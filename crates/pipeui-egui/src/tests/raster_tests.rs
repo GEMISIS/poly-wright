@@ -4,6 +4,7 @@
 use egui::{Color32, ColorImage, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::kittest::Queryable;
 use pipeui_core::payload::Payload;
+use pipeui_core::wellknown::FILE_REF;
 use serde_json::{Value, json};
 
 use super::editing::{
@@ -379,6 +380,42 @@ fn a_picture_on_its_port_is_used_and_an_odd_width_is_one_frame() {
     harness.state_mut().host.images.insert(&ctx, key, odd);
     harness.run_ok();
     harness.get_by_label_contains("3 x 1 px");
+}
+
+#[test]
+fn another_file_is_edited_afresh_and_an_empty_path_is_a_picture_not_made_yet() {
+    let mut harness = harness(json!({"kind": "raster", "id": "p", "size": "4x3",
+        "tool": "pencil", "color": "#00ff00"}));
+    let file = |path: &str| typed(FILE_REF, &format!(r#"{{"path": "{path}"}}"#));
+    apply(&mut harness, vec![value("p", "src", file("art/a.png"))]);
+    decoded(&mut harness, "art/a.png", picture([RED, GREEN]));
+    let pos = cell(&harness, NAME, [2, 1], [0, 0]);
+    click_at(&mut harness, pos);
+    until(&mut harness, "change");
+    // Another item's picture: its own pixels, never the last one's edits.
+    apply(&mut harness, vec![value("p", "src", file("art/b.png"))]);
+    harness.get_by_label("Loading...");
+    decoded(
+        &mut harness,
+        "art/b.png",
+        ColorImage::new([3, 1], vec![Color32::BLUE; 3]),
+    );
+    harness.get_by_label_contains("3 x 1 px");
+    assert!(harness.query_by_label("Reload").is_none());
+    // An item with no picture yet: a blank one of the raster's size.
+    apply(&mut harness, vec![value("p", "src", file(""))]);
+    harness.get_by_label_contains("4 x 3 px");
+    let pos = cell(&harness, NAME, [4, 3], [1, 1]);
+    click_at(&mut harness, pos);
+    until(&mut harness, "change");
+    // Saved, it gets a file: the edits stay, nothing to reload.
+    press(&mut harness, Modifiers::COMMAND, Key::S);
+    let saved = png(&until(&mut harness, "save"), "save");
+    let back = ColorImage::from_rgba_unmultiplied([4, 3], saved.as_raw());
+    apply(&mut harness, vec![value("p", "src", file("art/c.png"))]);
+    decoded(&mut harness, "art/c.png", back);
+    harness.get_by_label_contains("4 x 3 px");
+    assert!(harness.query_by_label("Reload").is_none());
 }
 
 #[test]

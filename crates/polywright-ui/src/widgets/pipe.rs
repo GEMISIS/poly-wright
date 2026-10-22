@@ -119,13 +119,19 @@ impl Controls for PipeControls {
         options: &[String],
         selected: &mut Option<usize>,
     ) -> Response {
+        // Beside its label in a row, so the row's controls line up; above
+        // it elsewhere, where a long label wraps.
+        let beside = ui.layout().main_dir().is_horizontal();
         ui.push_id(id, |ui| {
-            ui.vertical(|ui| {
+            let draw = |ui: &mut Ui| {
                 ui.spacing_mut().item_spacing.y = space::S4;
                 label(ui, label_text);
                 dropdown(ui, named(label_text, "Choice"), options, selected)
-            })
-            .inner
+            };
+            match beside {
+                true => ui.horizontal(draw).inner,
+                false => ui.vertical(draw).inner,
+            }
         })
         .inner
     }

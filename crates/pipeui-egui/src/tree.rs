@@ -258,7 +258,8 @@ impl Scene<'_> {
                     background.request_focus();
                 }
                 if rows.is_empty() {
-                    row::empty(ui, theme, rect, self.id.with("empty"), EMPTY);
+                    let empty = self.el.str("empty").unwrap_or(EMPTY);
+                    row::empty(ui, theme, rect, self.id.with("empty"), empty);
                     return;
                 }
                 let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));

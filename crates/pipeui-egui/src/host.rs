@@ -82,6 +82,16 @@ pub enum ImageKey {
     Hash(ContentHash),
 }
 
+impl ImageKey {
+    /// The path of a picture asked for by path.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Hash(_) => None,
+        }
+    }
+}
+
 /// A picture's state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Picture {

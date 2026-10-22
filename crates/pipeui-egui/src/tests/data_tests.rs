@@ -81,6 +81,22 @@ fn a_table_sorts_and_picks_rows() {
 }
 
 #[test]
+fn a_narrow_empty_table_says_all_of_its_empty_text() {
+    let said = "No entries yet: press Generate new to have the agent make the first one.";
+    let view = PanelView::new(&compiled(
+        json!({"kind": "table", "id": "t", "empty": said}),
+    ));
+    let harness = sized(view, StandaloneHost::default(), egui::vec2(200.0, 300.0));
+    let shown = harness.get_by_label(said).rect();
+    assert!(shown.right() <= 200.0, "{shown:?}");
+    // Wrapped onto more lines, and the table grew to hold them.
+    assert!(
+        shown.height() > 2.0 * Theme::default().body_size,
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn a_table_reads_csv_and_table_json_and_reports_bad_data() {
     let mut harness = harness(json!({"kind": "column", "children": [
         {"kind": "table", "id": "csv", "empty": "Nothing yet", "height": 200},
