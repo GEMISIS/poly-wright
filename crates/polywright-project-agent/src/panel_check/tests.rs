@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use polywright_core::panel::PanelStorage;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ fn site(root: &Path, storage: PanelStorage) -> CheckSite {
         work: root.join("work"),
         project: root.join("project"),
         storage,
+        look_wait: Duration::ZERO,
     }
 }
 
@@ -282,33 +284,151 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
         "tool_permissions": {"shell": "deny"},
         "stages": [
             {"name": "build"},
-            {"name": "build_panel", "tools": ["read_file"]},
+            {"name": "build_panel", "tools": ["read_file"],
+             "system_prompt": "Check it with polywright__check_panel, then submit.",
+             "output": {"format": "json"}},
             {"name": "check", "tools": ["read_file"]},
             {"name": "check"},
-            {"name": "summary", "tools": ["submit_output"]}
+            {"name": "summary", "tools": ["submit_output"], "list": [1, "polywright__read_recipe"]}
         ]
     });
     let site = CheckSite {
         work: "/work".into(),
         project: "/project".into(),
         storage: PanelStorage::Local,
+        look_wait: Duration::ZERO,
     };
+    let server = site.server();
+    // Named for its workspace, so no other run's server shares its name.
+    assert!(server.starts_with("polywright-"), "{server}");
+    assert_eq!(server.len(), "polywright-".len() + 10);
+    let other = CheckSite {
+        work: "/elsewhere".into(),
+        ..site.clone()
+    };
+    assert_ne!(other.server(), server);
     with_check_tool(&mut graph, Path::new("/bin/polywright"), &site);
     assert_eq!(
         graph["mcp_servers"],
         json!([{
-            "name": "polywright",
+            "name": server,
             "command": "/bin/polywright",
             "args": ["panel-check-mcp", "--work", "/work", "--project", "/project", "--storage", "local"]
         }])
     );
-    assert_eq!(tool_name(), "polywright__check_panel");
-    assert_eq!(graph["tool_permissions"][tool_name()], "allow");
-    assert_eq!(graph["stages"][1]["tools"][1], tool_name());
-    assert_eq!(graph["stages"][2]["tools"][1], tool_name());
+    let tool = tool_name(&server);
+    assert_eq!(tool, format!("{server}__check_panel"));
+    let validator = validate_tool_name(&server);
+    assert_eq!(
+        check_tools(&server),
+        [tool.clone(), recipe_tool_name(&server), validator.clone()]
+    );
+    for name in check_tools(&server) {
+        assert_eq!(graph["tool_permissions"][name], "allow");
+    }
+    assert_eq!(graph["stages"][1]["tools"][1], tool);
+    assert_eq!(graph["stages"][2]["tools"][1], tool);
     assert!(graph["stages"][3].get("tools").is_none());
     assert_eq!(graph["stages"][4]["tools"], json!(["submit_output"]));
     assert!(graph["stages"][0].get("tools").is_none());
+    // Only a builder is judged by the check when it submits, so it is given
+    // the validator too.
+    assert_eq!(graph["stages"][1]["tools"][3], validator);
+    assert_eq!(
+        graph["stages"][1]["output"],
+        json!({"format": "json", "validator_tool": {"tool": validator, "content_arg": "submission"}})
+    );
+    assert!(graph["stages"][2].get("output").is_none());
+    // Its prompts name its tools as it serves them.
+    assert_eq!(
+        graph["stages"][1]["system_prompt"],
+        format!("Check it with {server}__check_panel, then submit.")
+    );
+    assert_eq!(
+        graph["stages"][4]["list"],
+        json!([1, format!("{server}__read_recipe")])
+    );
+}
+
+#[test]
+fn a_submission_is_judged_by_the_check() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let validate = validator();
+    put(
+        &site.work,
+        ".polywright/panels/board/transforms/count.js",
+        "export function run() { return {}; }",
+    );
+    let args = panel(&site, "transforms/count.js", "Counts.");
+    let submission = |answer: Value| json!({SUBMISSION: answer.to_string()});
+    let clean = super::validate(&validate, None, &site, &submission(args.clone()));
+    assert_eq!(clean, json!({"ok": true}));
+    // One whose file doesn't check is refused with the check's report.
+    let missing = json!({"id": "nothing", "title": "Nothing"});
+    let refused = super::validate(&validate, None, &site, &submission(missing));
+    assert_eq!(refused["ok"], false);
+    let reason = refused["reason"].as_str().unwrap();
+    assert!(reason.starts_with("nothing: Not clean yet"), "{reason}");
+    // And one that isn't an object at all.
+    for not_one in [
+        json!({SUBMISSION: "[1]"}),
+        json!({SUBMISSION: "{"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            super::validate(&validate, None, &site, &not_one),
+            json!({"ok": false, "reason": NOT_AN_ANSWER})
+        );
+    }
+    // Over MCP, a verdict is the call's text, never an error.
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": VALIDATE_TOOL, "arguments": submission(args)}});
+    let mut output = Vec::new();
+    serve(
+        &validate,
+        None,
+        &site,
+        call.to_string().as_bytes(),
+        &mut output,
+    )
+    .unwrap();
+    let answer: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(answer["result"]["isError"], false);
+    assert_eq!(answer["result"]["content"][0]["text"], r#"{"ok":true}"#);
+}
+
+#[test]
+fn a_panel_that_works_is_not_clean_until_its_look_is() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut site = site(temp.path(), PanelStorage::Committed);
+    site.look_wait = Duration::from_secs(30);
+    let validate = validator();
+    let runner = &pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let doc = json!({"pipeui": 1, "ui": {"kind": "text", "id": "t", "text": "Hi"}});
+    let file = crate::pipeline::panel_file(site.storage, "board");
+    put(&site.work, &file, &doc.to_string());
+    let hash = panel_hash(&doc.to_string());
+    let asked = json!({"id": "board", "title": "Board", "description": "Hi."});
+    // PolyWright judged this file: its look needs work.
+    let verdict = |judged| look_desk::LookVerdict {
+        hash: hash.clone(),
+        judged,
+        problems: vec!["The text is clipped.".to_owned()],
+        summary: "Cramped.".to_owned(),
+    };
+    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Repair));
+    let (text, error) = check(&validate, Some(runner), &site, &asked);
+    assert!(error);
+    assert!(text.starts_with("board: Not clean yet: it works"), "{text}");
+    assert!(text.contains("- The text is clipped."));
+    // Without a runner the panel isn't used, so its look isn't asked.
+    assert!(!check(&validate, None, &site, &asked).1);
+    // Looked at and found right, it is clean.
+    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    let (text, error) = check(&validate, Some(runner), &site, &asked);
+    assert!(!error, "{text}");
+    assert!(text.starts_with("board: Clean"), "{text}");
 }
 
 #[test]
@@ -367,7 +487,7 @@ fn a_builder_reads_a_recipe_whole_when_it_needs_it() {
     );
     assert!(missing.contains("item-board"));
     assert_eq!(answers[2]["result"]["isError"], true);
-    assert_eq!(recipe_tool_name(), "polywright__read_recipe");
+    assert_eq!(recipe_tool_name("polywright"), "polywright__read_recipe");
 }
 
 #[test]

@@ -69,12 +69,9 @@ pub(crate) fn rejections(
             .filter_map(|line| named_in(line, &ids))
             .collect::<Vec<_>>()
     };
-    // A panel sent back only for its look landed as built, and keeps
-    // that build when no repair builder built it again.
     let unrepaired = named(repairs)
         .into_iter()
-        .filter(|(id, _)| !repaired.contains(id))
-        .filter(|(_, why)| !why.starts_with(crate::panel_look::VISUAL_TAG));
+        .filter(|(id, _)| !repaired.contains(id));
     let mut rejected: Vec<(String, String)> = Vec::new();
     for (id, why) in named(failed).into_iter().chain(unrepaired) {
         if !rejected.iter().any(|(known, _)| *known == id) {

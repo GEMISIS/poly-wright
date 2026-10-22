@@ -2674,11 +2674,28 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     );
 
     // The builder may be run as a worker, must answer, writes files, and
-    // ends its own run: no edge leaves it. One panel takes a dozen turns.
+    // ends its own run: no edge leaves it. One panel takes a dozen turns,
+    // and a fix or two after its check judges its submission.
     let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
-    assert!(worker["max_iterations"].as_u64() <= Some(14));
+    assert!(worker["max_iterations"].as_u64() <= Some(20));
+    // Its reads stay in its conversation, after what it did, so a read
+    // never changes what a cached request starts with.
+    assert_eq!(worker["hide"], json!(["reading"]));
+    assert!(worker["tool_routing"].get("tool_regions").is_none());
+    // Only the builders carry the panel format; the summary starts afresh.
+    for name in ["build", "check", "repair"] {
+        assert_eq!(
+            designer_stage(graph, name)["hide"],
+            json!(["guide"]),
+            "{name}"
+        );
+    }
+    assert_eq!(terminal(graph)["hide"], json!(["guide", "reading"]));
+    assert_eq!(terminal(graph)["reset"], json!(["conversation"]));
+    let planner = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    assert_eq!(terminal(planner)["hide"], json!(["guide"]));
     let tools = tools_of(worker);
     for tool in ["write_file", "edit_file", "submit_output"] {
         assert!(tools.contains(&tool), "{tool}");
@@ -2704,7 +2721,10 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "running each transform's inline tests",
         "Check the panel with polywright__check_panel, passing its id",
         "until it says the panel is clean",
-        "Never submit a panel the check has not called clean",
+        "so submit only a panel the check called clean",
+        "PolyWright draws it and judges its screenshot",
+        "never write the whole file again",
+        "the refusal is the check's report",
         "the submission it refused is in .polywright/local/panel-check/<id>.json",
         "never under .polywright/pipeui/ or .polywright/local/pipeui/",
         "Never route an action through chat",

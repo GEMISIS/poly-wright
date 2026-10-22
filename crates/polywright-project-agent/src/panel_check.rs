@@ -23,21 +23,24 @@
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use pipeui_core::host::TransformRunner;
 use polywright_backend::tools::PanelBrief;
 use polywright_core::kind::KindCatalog;
-use polywright_core::panel::{PanelStorage, valid_panel_id};
+use polywright_core::panel::{PanelFile, PanelStorage, valid_panel_id};
 use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Value, json};
 
 use crate::PanelValidator;
 use crate::fence::asset_allowed;
 use crate::generate::storage_word;
+use crate::look_desk::{self, LOOK_POLL, LookRequest, Looked, panel_hash};
 use crate::panel_assets::panel_folder;
 use crate::panel_smoke::{World, read_agents, reader, refusal, smoke_document};
 use crate::panels::{PanelAt, checked_with_report};
 use crate::pipeline::{LandingAssets, panel_file};
+use leviath_core::mime::sha256_hex;
 
 /// The server's name, which Leviath puts before its tool's.
 pub const SERVER: &str = "polywright";
@@ -80,8 +83,8 @@ pub fn storage_of(word: &str) -> Option<PanelStorage> {
 }
 
 /// The tool's name as a builder's stage lists it: `<server>__<tool>`.
-pub fn tool_name() -> String {
-    format!("{SERVER}__{TOOL}")
+pub fn tool_name(server: &str) -> String {
+    format!("{server}__{TOOL}")
 }
 
 /// The recipe tool, as the server names it: a recipe's whole panel and
@@ -89,8 +92,8 @@ pub fn tool_name() -> String {
 pub const RECIPE_TOOL: &str = "read_recipe";
 
 /// The recipe tool's name as a builder's stage lists it.
-pub fn recipe_tool_name() -> String {
-    format!("{SERVER}__{RECIPE_TOOL}")
+pub fn recipe_tool_name(server: &str) -> String {
+    format!("{server}__{RECIPE_TOOL}")
 }
 
 /// The recipe tool as `tools/list` describes it.
@@ -136,9 +139,20 @@ pub struct CheckSite {
     pub project: PathBuf,
     /// Where the run keeps its panels.
     pub storage: PanelStorage,
+    /// How long a check of a panel that works waits for PolyWright to
+    /// judge its screenshot (up to [`crate::LOOK_WAIT`]); zero asks for no look.
+    pub look_wait: Duration,
 }
 
 impl CheckSite {
+    /// The name its server goes by: [`SERVER`] and a hash of its workspace,
+    /// so no two runs' servers share a name.
+    pub fn server(&self) -> String {
+        let hash = sha256_hex(self.work.display().to_string().as_bytes());
+        let short = hash.get(..10).unwrap_or_default();
+        format!("{SERVER}-{short}")
+    }
+
     /// The server's arguments for this site, after [`COMMAND`].
     pub fn args(&self) -> Vec<String> {
         vec![
@@ -243,6 +257,11 @@ pub fn check(
     );
     match checked {
         Ok((panel, report)) => {
+            // A panel that works has its screenshot judged before it is
+            // called clean, so its builder fixes the look in the same turn.
+            if let Some(wrong) = runner.and_then(|_| looked_wrong(site, at, &panel)) {
+                return (wrong, true);
+            }
             let brief = std::fs::read_to_string(site.work.join(brief_file(&panel.id)));
             let stub = brief.ok().and_then(|brief| placeholder(&panel.doc, &brief));
             let mut text = format!("{}: {CLEAN}", panel.id);
@@ -256,6 +275,78 @@ pub fn check(
         }
         Err((id, why)) => (format!("{id}: {NOT_CLEAN}\n{why}"), true),
     }
+}
+
+/// What to fix in `panel`'s look, from its file `at` in `site`'s
+/// workspace, when PolyWright judged its screenshot and it needs work.
+fn looked_wrong(site: &CheckSite, at: PanelAt<'_>, panel: &PanelFile) -> Option<String> {
+    let text = at.text(&panel.id).unwrap_or_default();
+    let request = LookRequest {
+        hash: panel_hash(&text),
+        title: panel.title.clone(),
+        description: panel.description.clone(),
+    };
+    match look_desk::ask(&site.work, &panel.id, &request, site.look_wait, LOOK_POLL) {
+        Looked::Verdict(verdict) => verdict.repair_text(&panel.id),
+        Looked::Skipped => None,
+    }
+}
+
+/// The verdict on a builder's submission `args` (its [`SUBMISSION`], the
+/// answer as text) for Leviath's validator tool: `{"ok": true}` when its
+/// panel checks clean as [`check`] checks it, and otherwise `{"ok": false,
+/// "reason"}` with the check's report, which goes back to the builder as
+/// the submission's refusal. Nothing is recorded until it passes.
+pub fn validate(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    args: &Value,
+) -> Value {
+    let submission = args[SUBMISSION].as_str().unwrap_or_default();
+    let answer = serde_json::from_str::<Value>(submission)
+        .ok()
+        .filter(Value::is_object);
+    let Some(answer) = answer else {
+        return json!({"ok": false, "reason": NOT_AN_ANSWER});
+    };
+    let asked = json!({
+        "id": answer["id"],
+        "title": answer["title"],
+        "description": answer["description"],
+    });
+    match check(validate, runner, site, &asked) {
+        (_, false) => json!({"ok": true}),
+        (report, true) => json!({"ok": false, "reason": report}),
+    }
+}
+
+/// Why a submission that isn't an object is refused.
+pub const NOT_AN_ANSWER: &str = "Submit one JSON object: {\"id\", \"title\", \"description\"}.";
+
+/// The argument the validator tool takes the submission in.
+pub const SUBMISSION: &str = "submission";
+
+/// The validator tool, as the server names it.
+pub const VALIDATE_TOOL: &str = "validate_panel";
+
+/// The validator tool's name as a builder's stage lists it.
+pub fn validate_tool_name(server: &str) -> String {
+    format!("{server}__{VALIDATE_TOOL}")
+}
+
+/// The validator tool as `tools/list` describes it.
+pub fn validate_tool_spec() -> Value {
+    json!({
+        "name": VALIDATE_TOOL,
+        "description": "PolyWright's check of a submitted panel, which Leviath runs on each \
+            submission before it is recorded: never call it yourself; use check_panel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {SUBMISSION: {"type": "string", "description": "The submission, as JSON text."}},
+            "required": [SUBMISSION]
+        }
+    })
 }
 
 /// What a check asked for no panel is told.
@@ -442,7 +533,7 @@ pub fn serve(
 
 /// The answer to the JSON-RPC message `line`; `None` for a notification.
 fn answer(
-    validate: &PanelValidator,
+    checker: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
     line: &str,
@@ -459,13 +550,20 @@ fn answer(
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": [tool_spec(), recipe_tool_spec()]})),
+        "tools/list" => Ok(json!({
+            "tools": [tool_spec(), recipe_tool_spec(), validate_tool_spec()]
+        })),
+        "tools/call" if params["name"] == VALIDATE_TOOL => {
+            let verdict = validate(checker, runner, site, &params["arguments"]);
+            let text = verdict.to_string();
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": false}))
+        }
         "tools/call" if params["name"] == RECIPE_TOOL => {
             let (text, error) = read_recipe(&params["arguments"]);
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
         }
         "tools/call" if params["name"] == TOOL => {
-            let (text, error) = check(validate, runner, site, &params["arguments"]);
+            let (text, error) = check(checker, runner, site, &params["arguments"]);
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
         }
         "tools/call" => Err((-32602, format!("there is no tool {}", params["name"]))),
@@ -484,23 +582,68 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
 
 /// `graph`, a panel builder's, with the check: its server, started from
 /// the program `program` for `site`, its tool on the stages that build or
-/// check panels, and allowed there without asking.
+/// check panels, and allowed there without asking. A builder's every
+/// submission is judged by the same check before Leviath records it
+/// ([`VALIDATE_TOOL`] as its output's `validator_tool`), so a panel that
+/// doesn't check, or whose look needs work, is never accepted: its builder
+/// hears why and fixes it in the same turn.
+///
+/// The server is named for the site ([`CheckSite::server`]), and every
+/// mention of its tools in the graph's prompts with it: Leviath shares one
+/// client per server name between runs, so a builder whose server was
+/// named like another run's lost its check when that run's went idle.
 pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
+    let server = site.server();
+    rename_tools(graph, &format!("{SERVER}__"), &format!("{server}__"));
     graph["mcp_servers"] = json!([{
-        "name": SERVER,
+        "name": server,
         "command": program.display().to_string(),
         "args": site.args(),
     }]);
-    let names = [tool_name(), recipe_tool_name()];
-    for name in &names {
+    let names = [tool_name(&server), recipe_tool_name(&server)];
+    let validator = validate_tool_name(&server);
+    for name in names.iter().chain([&validator]) {
         graph["tool_permissions"][name] = json!("allow");
     }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
+        let builds = stage["name"] == polywright_backend::tools::PANEL_BUILDER_STAGE;
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
             tools.extend(names.iter().map(|name| json!(name)));
+            // Leviath calls only a tool the stage is given.
+            tools.extend(builds.then_some(json!(validator)));
+        }
+        if builds {
+            stage["output"]["validator_tool"] = json!({
+                "tool": validator,
+                "content_arg": SUBMISSION,
+            });
         }
     }
+}
+
+/// Every string in `value` with `from` replaced by `to`.
+fn rename_tools(value: &mut Value, from: &str, to: &str) {
+    match value {
+        Value::String(text) if text.contains(from) => *text = text.replace(from, to),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rename_tools(item, from, to)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| rename_tools(field, from, to)),
+        _ => {}
+    }
+}
+
+/// Every tool the check's server serves, as a stage lists it: allowed
+/// without asking, since they only read.
+pub fn check_tools(server: &str) -> Vec<String> {
+    vec![
+        tool_name(server),
+        recipe_tool_name(server),
+        validate_tool_name(server),
+    ]
 }
 
 /// The panel builder's stages that are given the check.

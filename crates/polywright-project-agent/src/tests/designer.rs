@@ -335,10 +335,15 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         builder.graph["stages"],
         h.rig.catalog.panel_builder.graph["stages"]
     );
-    assert_eq!(
-        builder.graph["mcp_servers"][0]["name"],
-        crate::panel_check::SERVER
-    );
+    // Named for its own workspace, so no other run's server shares it.
+    let server = crate::panel_check::CheckSite {
+        work: builder.workdir.clone(),
+        project: h.rig.project.root.clone(),
+        storage: polywright_core::panel::PanelStorage::Committed,
+        look_wait: crate::look_desk::LOOK_WAIT,
+    }
+    .server();
+    assert_eq!(builder.graph["mcp_servers"][0]["name"], server);
     assert_eq!(builder.instructions, BUILD_TASK);
     assert!(builder.unattended);
     let lander = h.rig.fs_lander.clone().unwrap();

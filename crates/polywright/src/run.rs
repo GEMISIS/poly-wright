@@ -374,6 +374,7 @@ fn run_panel_check(
         work: args.work,
         project: args.project,
         storage: panel_check::storage_of(&args.storage).unwrap_or_default(),
+        look_wait: polywright_project_agent::LOOK_WAIT,
     };
     let runner = runner.as_deref();
     Ok(panel_check::serve(&validate, runner, &site, stdin, out)?)

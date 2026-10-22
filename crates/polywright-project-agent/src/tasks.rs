@@ -854,6 +854,10 @@ impl Service {
             panels.report(&mut result);
             panels.hold(&mut record);
         }
+        let status = match &panels {
+            Some(panels) => panels.outcome(status, &mut result),
+            None => status,
+        };
         match changed {
             Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),
             Err(error) => result.notes.push(format!(

@@ -552,3 +552,30 @@ fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
     drop_tests(&mut doc, &[("t".to_owned(), 5), ("gone".to_owned(), 0)]);
     assert_eq!(doc["transforms"]["t"]["tests"], json!([1]));
 }
+
+#[test]
+fn a_run_that_fails_after_its_panels_were_added_succeeded_with_them() {
+    let failed = || TaskStatus::Failed {
+        message: "the run finished without the final output it requires".to_owned(),
+    };
+    let added = Gathered {
+        added: vec![("cards".to_owned(), "Cards".to_owned())],
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    assert_eq!(added.outcome(failed(), &mut result), TaskStatus::Succeeded);
+    assert_eq!(
+        result.notes,
+        [format!(
+            "{RUN_ENDED_EARLY}the run finished without the final output it requires"
+        )]
+    );
+    // With nothing added, or stopped, it ended as it did.
+    let mut quiet = TaskResult::default();
+    assert_eq!(Gathered::default().outcome(failed(), &mut quiet), failed());
+    assert_eq!(
+        added.outcome(TaskStatus::Cancelled, &mut quiet),
+        TaskStatus::Cancelled
+    );
+    assert!(quiet.notes.is_empty());
+}

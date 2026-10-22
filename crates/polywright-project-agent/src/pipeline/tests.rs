@@ -717,11 +717,11 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     let left = std::fs::read_to_string(left.join("tests.md")).unwrap();
     assert_eq!(left, "Show the tests.");
     // Its builders can check their panels, in its copy, without asking.
-    let tool = crate::panel_check::tool_name();
-    let recipe = crate::panel_check::recipe_tool_name();
-    assert_eq!(request.allow, [tool.clone(), recipe]);
     let server = &request.graph["mcp_servers"][0];
-    assert_eq!(server["name"], crate::panel_check::SERVER);
+    let name = server["name"].as_str().unwrap();
+    assert!(name.starts_with(crate::panel_check::SERVER), "{name}");
+    let tool = crate::panel_check::tool_name(name);
+    assert_eq!(request.allow, crate::panel_check::check_tools(name));
     assert_eq!(server["args"][2], request.workdir.display().to_string());
     assert_eq!(request.graph["tool_permissions"][&tool], "allow");
     // A copy that cannot be made says why.
