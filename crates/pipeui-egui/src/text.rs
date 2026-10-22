@@ -132,6 +132,7 @@ pub(crate) fn progress(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             let label = prop.map_or(text.clone(), |prop| format!("{prop}: {text}"));
             bar(ui, &theme, 1.0, theme.level(level), Some(&label), false);
         }
+        Shown::Resting => {}
         Shown::Idle => bar(ui, &theme, 0.0, theme.ok, prop.as_deref(), true),
     }
 }

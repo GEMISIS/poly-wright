@@ -125,6 +125,14 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 "transforms/cells.js",
                 include_str!("pipe_recipes/item-map-editor/transforms/cells.js"),
             ),
+            (
+                "transforms/palette.js",
+                include_str!("pipe_recipes/item-map-editor/transforms/palette.js"),
+            ),
+            (
+                "transforms/seal.js",
+                include_str!("pipe_recipes/item-map-editor/transforms/seal.js"),
+            ),
             ("transforms/again.js", SHARED_AGAIN),
             ("transforms/ready.js", SHARED_READY),
             ("transforms/saved.js", SHARED_SAVED),

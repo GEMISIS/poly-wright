@@ -129,6 +129,26 @@ fn a_scroll_caps_its_height() {
 }
 
 #[test]
+fn a_card_in_a_short_scroll_is_cut_off_but_can_be_scrolled_to() {
+    // What a storyboard's Beat card looked like: the scroll's own height
+    // cuts it, as a scroll does; the renderer lays the card out whole.
+    let many: Vec<String> = (0..30).map(|at| format!("Beat line {at}")).collect();
+    let names: Vec<&str> = many.iter().map(String::as_str).collect();
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "scroll", "max_height": 120, "children": [
+            {"kind": "card", "title": "Beat", "children": texts(&names)}
+        ]},
+        {"kind": "card", "title": "Clip", "children": texts(&["Below"])}
+    ]}));
+    let below = harness.get_by_label("Below").rect();
+    assert!(below.top() < 260.0, "{below:?}");
+    harness.get_by_label("Beat line 29").scroll_to_me();
+    harness.run_ok();
+    let last = harness.get_by_label("Beat line 29").rect();
+    assert!(last.bottom() < 260.0, "{last:?}");
+}
+
+#[test]
 fn tabs_show_one_child_and_emit_the_pick() {
     let mut harness = harness(
         json!({"kind": "tabs", "id": "t", "labels": ["One", "Two"], "children": texts(&["First", "Second"])}),

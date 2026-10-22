@@ -85,7 +85,7 @@ fn progress_reads_fractions_and_runs() {
         Shown::Busy(Some("spin".into()))
     );
     assert_eq!(read(json!(7)), Shown::Busy(None));
-    assert_eq!(read(json!({"state": "idle"})), Shown::Idle);
+    assert_eq!(read(json!({"state": "idle"})), Shown::Resting);
     assert_eq!(
         read(json!({"state": "queued"})),
         Shown::Busy(Some("Queued".into()))
