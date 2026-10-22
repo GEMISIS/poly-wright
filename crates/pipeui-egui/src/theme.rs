@@ -40,8 +40,25 @@ pub struct Theme {
     pub series: Vec<Color32>,
     /// Corner radius of cards and wells.
     pub radius: u8,
-    /// Space between stacked elements when a layout names none.
+    /// Space between neighbours that belong together (the buttons of one
+    /// toolbar group, items of a list), and between stacked elements when
+    /// a layout names none.
     pub gap: f32,
+    /// Space between a label and the control it names.
+    pub label_gap: f32,
+    /// Space between the fields of a form, and between a card's title and
+    /// its body.
+    pub field_gap: f32,
+    /// Space between groups that sit side by side (a toolbar's tools, its
+    /// palette and its actions), and above a canvas.
+    pub group_gap: f32,
+    /// Space around a block (a card, a split, a table) and the elements
+    /// stacked next to it.
+    pub section_gap: f32,
+    /// A card's padding.
+    pub card_padding: f32,
+    /// The narrowest a grid's cell gets before the grid drops a column.
+    pub grid_min_cell: f32,
     /// Body text size.
     pub body_size: f32,
     /// Monospace text size.
@@ -82,6 +99,12 @@ impl Theme {
             ],
             radius: 8,
             gap: 8.0,
+            label_gap: 4.0,
+            field_gap: 12.0,
+            group_gap: 16.0,
+            section_gap: 20.0,
+            card_padding: 16.0,
+            grid_min_cell: 160.0,
             body_size: 13.0,
             mono_size: 12.0,
             caption_size: 11.0,

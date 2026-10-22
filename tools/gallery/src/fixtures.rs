@@ -338,6 +338,7 @@ pub fn ready_report() -> SetupReport {
         model: "muse-spark-1.3".to_string(),
         project_state: true,
         git_repo: true,
+        show_version_control: true,
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,

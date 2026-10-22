@@ -84,8 +84,13 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut SegmentedState) {
     let current = state.choice.clone().or(first);
     let mut chosen = None;
     let label = el.str("label").unwrap_or_default().to_owned();
+    let theme = cx.host.theme().clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(&label).color(cx.host.theme().text_secondary));
+        // The label, then the options close together as one control.
+        if !label.is_empty() {
+            ui.label(egui::RichText::new(&label).color(theme.text_secondary));
+        }
+        ui.spacing_mut().item_spacing.x = theme.label_gap;
         for choice in &options {
             let spec = ButtonSpec {
                 label: &choice.label,

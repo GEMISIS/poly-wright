@@ -190,6 +190,8 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let mut answer = None;
     ui.push_id(el.id(), |ui| {
         ui.vertical(|ui| {
+            // Fields a field gap apart; their labels sit close to them.
+            ui.spacing_mut().item_spacing.y = theme.field_gap;
             if has_conflict && state.dirty && !state.conflict_answered {
                 answer = conflict_strip(ui, &theme, cx);
             }
@@ -206,6 +208,8 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             for field in &fields {
                 form.field(ui, field);
             }
+            // The action sits a group gap under the last field.
+            ui.add_space((theme.group_gap - theme.field_gap).max(0.0));
             let label = el.str("submit_label").unwrap_or(SAVE);
             let spec = ButtonSpec {
                 label,

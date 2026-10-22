@@ -186,7 +186,15 @@ fn edit(
                     cx.host.controls().text_field(ui, &spec, &mut text)
                 })
                 .inner;
-            let remove = button(ui, cx, REMOVE, "", false, current.is_some());
+            // Level with the field, under the label's line.
+            let theme = cx.host.theme().clone();
+            let label = ui.fonts_mut(|fonts| fonts.row_height(&theme.font(theme.body_size)));
+            let remove = ui
+                .vertical(|ui| {
+                    ui.add_space(label + ui.spacing().item_spacing.y);
+                    button(ui, cx, REMOVE, "", false, current.is_some())
+                })
+                .inner;
             (response, remove)
         })
         .inner;

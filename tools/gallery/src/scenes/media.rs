@@ -189,6 +189,7 @@ fn model(
         pricing: price.map(|(input, output)| ModelPricing {
             input_per_mtok: input.to_string(),
             output_per_mtok: output.to_string(),
+            unit: None,
         }),
     }
 }

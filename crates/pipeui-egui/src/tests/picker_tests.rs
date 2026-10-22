@@ -338,3 +338,22 @@ fn a_button_is_enabled_by_its_port_and_carries_its_value() {
     press_button(&mut harness, "Add frame");
     assert!(on(&mut harness, "click").is_empty());
 }
+
+#[test]
+fn layer_rows_line_up_whatever_their_toggles_say() {
+    let mut harness = harness(json!({"kind": "layer_list", "id": "l", "label": "Layers",
+        "items": ["ground", {"name": "top", "visible": false, "locked": true}]}));
+    harness.run_ok();
+    // "Hide" and "Show", "Lock" and "Unlock" differ in width, yet each row's
+    // name starts at the same place and the rows are equally tall.
+    let ground = harness.get_by_label("ground").rect();
+    let top = harness.get_by_label("top").rect();
+    assert!(
+        (ground.left() - top.left()).abs() < 0.5,
+        "{ground:?} {top:?}"
+    );
+    assert!((ground.height() - top.height()).abs() < 0.5);
+    let hide = harness.get_by_label("Hide").rect();
+    let show = harness.get_by_label("Show").rect();
+    assert!((hide.left() - show.left()).abs() < 0.5);
+}

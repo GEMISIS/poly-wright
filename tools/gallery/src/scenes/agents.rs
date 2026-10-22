@@ -226,6 +226,7 @@ fn specialist() -> ProjectSpecialist {
         needs: vec![obj()],
         consumes: Vec::new(),
         produces: Vec::new(),
+        regions: Vec::new(),
         model_reason: String::new(),
         route: Some(route()),
         graph: serde_json::json!({

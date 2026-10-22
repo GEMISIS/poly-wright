@@ -19,7 +19,7 @@
   },
   "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
-      {"kind": "text", "text": "Maps", "style": "heading"},
+      {"kind": "text", "text": "Maps", "style": "title"},
       {"kind": "button", "id": "make", "label": "Generate new", "style": "primary"},
       {"kind": "button", "id": "remake", "label": "Regenerate", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}

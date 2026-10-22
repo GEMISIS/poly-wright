@@ -8,7 +8,7 @@
 //! a double-click or F2 renames it, Enter keeps the new name and Escape
 //! drops it; Alt with an arrow key moves it.
 
-use egui::{Key, Modifiers, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align, Key, Layout, Modifiers, Sense, Stroke, StrokeKind, Ui, vec2};
 use pipeui_core::payload::Payload;
 use serde_json::{Value, json};
 
@@ -115,6 +115,7 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut LayerListState) {
     }
     if editable {
         let picked = state.picked;
+        ui.add_space(cx.host.theme().label_gap);
         ui.horizontal_wrapped(|ui| {
             let some = !list.is_empty();
             for (name, enabled, act) in [
@@ -157,14 +158,23 @@ fn row(
     let theme = cx.host.theme().clone();
     let editable = el.bool("editable", true);
     let mut acts = Vec::new();
+    // The toggles take one width in every row, so every name starts at the
+    // same place.
+    let eye_width = el.id().with("eye-width");
+    let lock_width = el.id().with("lock-width");
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme.gap;
         let eye = if item.visible { HIDE } else { SHOW };
-        if button(ui, cx, eye, &item.name, false, true) {
+        if cell(ui, eye_width, |ui| {
+            button(ui, cx, eye, &item.name, false, true)
+        }) {
             acts.push(Act::Visible(at));
         }
         if el.bool("locks", true) {
             let lock = if item.locked { UNLOCK } else { LOCK };
-            if button(ui, cx, lock, &item.name, item.locked, true) {
+            if cell(ui, lock_width, |ui| {
+                button(ui, cx, lock, &item.name, item.locked, true)
+            }) {
                 acts.push(Act::Lock(at));
             }
         }
@@ -227,6 +237,26 @@ fn row(
         }
     });
     acts
+}
+
+/// Draw `add` in a cell as wide as the widest this toggle `id` has been in
+/// any row (as of last frame), left to right and centred on the line, so
+/// the toggles of every row take one width, whatever each says; what `add`
+/// returns.
+fn cell(ui: &mut Ui, id: egui::Id, add: impl FnOnce(&mut Ui) -> bool) -> bool {
+    let widest = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0);
+    let height = ui.spacing().interact_size.y;
+    let layout = Layout::left_to_right(Align::Center);
+    let shown = ui.allocate_ui_with_layout(vec2(widest, height), layout, |ui| {
+        ui.set_min_width(widest);
+        add(ui)
+    });
+    let width = shown.response.rect.width();
+    if width > widest + 0.5 {
+        ui.data_mut(|data| data.insert_temp(id, width));
+        ui.ctx().request_repaint();
+    }
+    shown.inner
 }
 
 /// Whether `key` was pressed, with no modifiers; it is consumed.
