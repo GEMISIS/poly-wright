@@ -2164,7 +2164,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "# Making files: pictures, video, sound, 3D models",
         "not a generic generator",
         "\"output_routing\": {\"image/*\": \"<region>\"}",
-        "\"tools\": [\"submit_output\"] (Leviath offers a model that makes files no tool",
+        "\"tools\": [\"submit_output\"] (an output stage is granted",
         "\"required\": true",
         "with \"accepts\" set to that slot's types",
         "the one `resolved_models` names for making that type",

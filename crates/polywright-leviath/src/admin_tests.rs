@@ -148,6 +148,19 @@ async fn a_server_that_never_gets_ready_says_why() {
     let text = unavailable(AdminSession::open(lev(), &slow, "w").await);
     assert!(text.contains("did not start"), "{text}");
     assert!(handle.child.killed());
+
+    // One that says why it could not start is taken at its word.
+    let (script, _handle) = process(
+        &[r#"{"event":"error","code":"bind_failed","message":"address in use"}"#],
+        &["something else"],
+    );
+    rig.spawner.spawn_next(script);
+    let text = unavailable(AdminSession::open(lev(), &parts(&rig), "w").await);
+    assert_eq!(
+        text,
+        "Leviath's API server for settings (lev serve --allow-admin) did not start: address \
+         in use"
+    );
 }
 
 #[tokio::test]
