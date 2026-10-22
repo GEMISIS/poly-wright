@@ -1087,6 +1087,7 @@ pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
         ],
         recommended: Some(0),
         allow_free_text: false,
+        long_answer: false,
         door: Door::TwoWay,
         category: DecisionCategory::Code,
         impact: Impact::High,

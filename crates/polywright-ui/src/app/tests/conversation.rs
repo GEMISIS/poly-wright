@@ -24,7 +24,7 @@ use crate::tests::fixtures::{
 use crate::views::conversation::composer::{COMPOSER_KEYS, CONNECT, CONNECT_TEXT};
 use crate::views::conversation::empty::{HELP_LINES, STARTERS};
 use crate::views::conversation::{HISTORY_PAGE, NOT_SENT, QUEUED, SENDING, WAITING_TO_OPEN};
-use crate::views::messages::{ANSWER, CHANGE_SENT};
+use crate::views::messages::{ANSWER, CHANGE_SENT, SUBMIT};
 
 /// A rig whose conversation opened with `messages`.
 pub(crate) fn rig_with(messages: Vec<polywright_core::conversation::Message>) -> Rig {
@@ -548,7 +548,7 @@ fn a_question_takes_an_answer_in_the_user_s_own_words() {
     assert!(!rig.has_label("recommended"));
     assert!(rig.has_label("Waiting for you"), "the toolbar's pill");
     rig.click("Own toggle");
-    rig.type_into(Role::TextInput, "Your answer", " Match the logo ");
+    rig.type_into(Role::MultilineTextInput, "Your answer", " Match the logo ");
     assert!(
         rig.project_screen().ui_state.chat.choices.is_empty(),
         "writing replaces the chosen option"
@@ -560,6 +560,65 @@ fn a_question_takes_an_answer_in_the_user_s_own_words() {
     );
     assert!(rig.has_label("Sending your answer: Match the logo"));
     assert!(rig.project_screen().ui_state.answer_drafts.is_empty());
+}
+
+/// An open question (no options) with `id`.
+fn open_question(id: &str, long: bool) -> polywright_core::conversation::Question {
+    let mut open = question(id);
+    open.options.clear();
+    open.recommended = None;
+    open.long_answer = long;
+    open
+}
+
+#[test]
+fn enter_sends_a_short_answer_and_shift_enter_adds_a_line() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![message(
+        Who::Agent,
+        MessageContent::Question(open_question("q5", false)),
+    )]);
+    rig.type_into(Role::MultilineTextInput, "Your answer", "   ");
+    rig.harness.key_press(Key::Enter);
+    rig.harness.run();
+    assert!(rig.commands().is_empty(), "an empty answer is not sent");
+
+    rig.type_into(Role::MultilineTextInput, "Your answer", "one");
+    rig.harness
+        .key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    rig.harness.step();
+    rig.type_into(Role::MultilineTextInput, "Your answer", "two");
+    assert!(rig.commands().is_empty(), "Shift+Enter is a new line");
+    rig.harness.key_press(Key::Enter);
+    rig.harness.run();
+    assert_eq!(
+        rig.commands(),
+        [answering("q5", Answer::Text("one\ntwo".to_string()))]
+    );
+}
+
+#[test]
+fn a_long_answer_takes_enter_as_a_line_and_the_submit_button_sends() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![message(
+        Who::Agent,
+        MessageContent::Question(open_question("q6", true)),
+    )]);
+    assert!(!rig.has_label(ANSWER), "the button reads Submit");
+    assert!(rig.control(SUBMIT).accesskit_node().is_disabled());
+    rig.type_into(Role::MultilineTextInput, "Your answer", "A magician");
+    rig.harness.key_press(Key::Enter);
+    rig.harness.run();
+    assert!(rig.commands().is_empty(), "Enter is a new line here");
+    rig.type_into(Role::MultilineTextInput, "Your answer", "wins");
+    rig.click(SUBMIT);
+    assert_eq!(
+        rig.commands(),
+        [answering(
+            "q6",
+            Answer::Text("A magician\nwins".to_string())
+        )]
+    );
 }
 
 #[test]

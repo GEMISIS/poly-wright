@@ -256,6 +256,10 @@ fn ask_user() -> ToolSpec {
                     "type": "boolean",
                     "description": "Whether the user may answer in their own words. Defaults to true."
                 },
+                "long_answer": {
+                    "type": "boolean",
+                    "description": "Set true for an open-ended question whose answer is prose, such as the premise, the story or a description. The user gets a tall field and a Submit button, and Enter adds a line. Defaults to false: a short answer sent with Enter."
+                },
                 "door": {
                     "type": "string",
                     "enum": DOORS,
@@ -648,7 +652,8 @@ fn proposed_kind() -> Value {
                     "properties": {
                         "name": text("Lowercase, such as \"title\" or \"duration\"."),
                         "type": {"type": "string", "enum": FIELD_TYPES, "description": "list: a list of texts."},
-                        "description": text("What it holds.")
+                        "description": text("What it holds."),
+                        "multiline": {"type": "boolean", "description": "For a string of prose, such as a story, description, notes or synopsis: its form field is a tall, growing text box. Leave it out for a short value."}
                     },
                     "required": ["name", "type"],
                     "additionalProperties": false

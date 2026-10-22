@@ -326,7 +326,7 @@ impl FormUi<'_, '_> {
                     id,
                     label: &field.label,
                     placeholder: "",
-                    multiline: false,
+                    multiline: field.multiline,
                     secret: field.secret,
                     max_length: None,
                 };

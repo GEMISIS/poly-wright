@@ -76,6 +76,7 @@ pub(crate) fn question(id: &str) -> Question {
         ],
         recommended: Some(0),
         allow_free_text: true,
+        long_answer: false,
         door: Door::OneWay,
         category: DecisionCategory::Design,
         impact: Impact::High,

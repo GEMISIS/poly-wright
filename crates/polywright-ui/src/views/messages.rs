@@ -36,7 +36,7 @@ use crate::model::ledger::Ledger;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
 use crate::widgets::{
-    Button, Size, chip, disclosure, divider, link, spinner, tag, text_field, text_link,
+    Button, Size, TextArea, chip, disclosure, divider, link, spinner, tag, text_field, text_link,
 };
 
 /// How much of the width a user's message may take.
@@ -479,6 +479,9 @@ pub(crate) struct QuestionCard<'a> {
 /// What a question's Answer button says.
 pub(crate) const ANSWER: &str = "Answer";
 
+/// What the Submit button of a long answer says.
+pub(crate) const SUBMIT: &str = "Submit";
+
 /// A question: the prompt as its title, how much it matters, and options to
 /// choose and then confirm with Answer. Once answered it folds down to the
 /// answer.
@@ -615,6 +618,7 @@ fn options(
         }
     }
     let mut written = String::new();
+    let mut entered = false;
     if question.allow_free_text {
         ui.add_space(space::S12);
         let draft = ui_state
@@ -622,9 +626,17 @@ fn options(
             .entry(question.id.clone())
             .or_default();
         let hint = "Or answer in your own words";
-        let field = text_field(ui, draft, "Your answer", hint);
+        let area = TextArea::new(draft, "Your answer").placeholder(hint);
+        // A short answer sends on Enter; a long one is prose, so Enter adds a
+        // line and Submit sends.
+        let area = match question.long_answer {
+            true => area.rows(4, 12),
+            false => area.rows(1, 6).submit_on_enter(),
+        };
+        let field = area.show(ui);
+        entered = field.submitted;
         written = draft.trim().to_string();
-        if field.changed() && !written.is_empty() {
+        if field.response.changed() && !written.is_empty() {
             chosen = None;
         }
     }
@@ -640,14 +652,15 @@ fn options(
     ui.add_space(space::S12);
     let mut sent = false;
     trailing(ui, &mut |ui| {
-        sent = Button::primary(ANSWER)
+        let label = if question.long_answer { SUBMIT } else { ANSWER };
+        sent = Button::primary(label)
             .size(Size::Small)
             .min_width(88.0)
             .enabled(answer.is_some())
             .show(ui)
             .clicked();
     });
-    if let Some(answer) = answer.filter(|_| sent) {
+    if let Some(answer) = answer.filter(|_| sent || entered) {
         ui_state.answer_drafts.remove(&question.id);
         ui_state.chat.choices.remove(&question.id);
         out.outbox.push(Command::AnswerQuestion {

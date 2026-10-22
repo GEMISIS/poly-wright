@@ -291,3 +291,52 @@ fn schema_fields_and_validation() {
     state.received_value();
     assert_eq!(state.saved(), None);
 }
+
+#[test]
+fn prose_properties_are_multiline_and_enter_adds_a_line() {
+    let schema = json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "story": {"type": "string", "format": "textarea"},
+        "notes": {"type": "string", "x-multiline": true},
+        "synopsis": {"type": "string", "maxLength": 500},
+        "code": {"type": "string", "maxLength": 200}
+    }});
+    let multiline: Vec<(String, bool)> = fields(&schema, None)
+        .into_iter()
+        .map(|field| (field.key, field.multiline))
+        .collect();
+    assert_eq!(
+        multiline,
+        [
+            ("code".to_string(), false),
+            ("notes".to_string(), true),
+            ("story".to_string(), true),
+            ("synopsis".to_string(), true),
+            ("title".to_string(), false),
+        ]
+    );
+
+    let compiled = compiled_doc(
+        json!({"pipeui": 1, "id": "t", "title": "T", "schemas": {"cfg": schema},
+        "ui": {"kind": "form", "id": "f", "schema": "cfg"}}),
+    );
+    let mut harness = bench(PanelView::new(&compiled), StandaloneHost::default());
+    apply(
+        &mut harness,
+        vec![value("f", "value", Payload::json(&json!({})))],
+    );
+    let role = egui::accesskit::Role::MultilineTextInput;
+    assert_eq!(harness.get_all_by_role(role).count(), 3);
+    let story = harness.get_by_label("story");
+    story.focus();
+    story.type_text("one");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    harness.get_by_label("story").type_text("two");
+    harness.run_ok();
+    assert_eq!(
+        harness.get_by_label("story").value().as_deref(),
+        Some("one\ntwo")
+    );
+}

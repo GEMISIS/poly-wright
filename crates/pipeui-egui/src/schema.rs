@@ -45,11 +45,18 @@ pub struct Field {
     pub required: bool,
     /// Whether to mask it (and leave it out of saved drafts).
     pub secret: bool,
+    /// Whether a text field is prose, edited in a tall, growing box: the
+    /// schema says `format: "textarea"` or `x-multiline: true`, or allows
+    /// more than [`MULTILINE_OVER`] characters.
+    pub multiline: bool,
     /// The least number, or the fewest characters.
     pub min: Option<f64>,
     /// The most.
     pub max: Option<f64>,
 }
+
+/// A text field whose `maxLength` is over this many characters is multiline.
+pub const MULTILINE_OVER: f64 = 200.0;
 
 /// The fields of an object `schema`, with per-field `hints`
 /// (`{"key": {"label", "help", "secret"}}`; nested fields as
@@ -103,12 +110,23 @@ fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: us
                 kind: kind(property, hints, &at, depth),
                 required: required.contains(&key.as_str()),
                 secret,
+                multiline: multiline(property),
                 min: bound(["minimum", "minLength"]),
                 max: bound(["maximum", "maxLength"]),
                 pointer: at,
             }
         })
         .collect()
+}
+
+/// Whether a string property is prose.
+fn multiline(property: &Value) -> bool {
+    property.get("format").and_then(Value::as_str) == Some("textarea")
+        || property.get("x-multiline") == Some(&Value::Bool(true))
+        || property
+            .get("maxLength")
+            .and_then(Value::as_f64)
+            .is_some_and(|limit| limit > MULTILINE_OVER)
 }
 
 /// What a property edits.

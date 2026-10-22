@@ -123,6 +123,9 @@ pub struct AskUserArgs {
     /// Whether the user may answer in their own words.
     #[serde(default = "yes")]
     pub allow_free_text: bool,
+    /// Whether the answer is open-ended prose.
+    #[serde(default)]
+    pub long_answer: bool,
     /// How reversible the decision is, in the agent's judgment.
     pub door: Door,
     /// What it is about.
@@ -352,6 +355,9 @@ pub struct ProposedField {
     /// What it is for.
     #[serde(default)]
     pub description: String,
+    /// Whether it is prose (a story, notes), edited in a tall text box.
+    #[serde(default)]
+    pub multiline: bool,
 }
 
 /// What a [`ProposedField`] holds.
@@ -1000,6 +1006,7 @@ mod tests {
                 options: vec![],
                 recommended: None,
                 allow_free_text: true,
+                long_answer: false,
                 door: Door::OneWay,
                 category: DecisionCategory::Data,
                 impact: Impact::High,

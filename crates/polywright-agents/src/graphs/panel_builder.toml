@@ -283,7 +283,9 @@ What to write:
 2. The panel's assets, in its folder, .polywright/panels/<id>/ (or
    .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
    transforms/ (each with inline tests in the document), web pages in web/,
-   JSON Schema files in schemas/. Prefer a builtin transform to a script,
+   JSON Schema files in schemas/ (mark a prose string property, such as a
+   story, description, notes or synopsis, with "format": "textarea" so its
+   form field is a tall text box). Prefer a builtin transform to a script,
    and a native element to a web page. A visual editor is native, composed
    from the catalog's primitives as its recipe shows; never a table or a
    form of numbers standing in for one, and a web page only when your brief

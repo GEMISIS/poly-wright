@@ -85,6 +85,7 @@ fn a_saved_conversation_reopens_and_an_old_question_can_still_be_answered() {
         options: Vec::new(),
         recommended: None,
         allow_free_text: true,
+        long_answer: false,
         door: Door::TwoWay,
         category: DecisionCategory::Design,
         impact: Impact::Low,
