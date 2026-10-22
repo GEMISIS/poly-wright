@@ -25,9 +25,9 @@
 #
 # A builder checks its panel before it submits, with PolyWright's own check:
 # PolyWright adds an MCP server to the graph when it starts the run
-# (`mcp_servers`, its own program serving `check_panel`, named for the run's
-# workspace), and the tool `polywright__check_panel` to the stages that
-# build and check panels (renamed with the server). It reads the panel's
+# (`mcp_servers`, its own program serving `check_panel`, always named
+# `polywright`), and the tool `polywright__check_panel` to the stages that
+# build and check panels. It reads the panel's
 # file, says where its JSON goes wrong when it does, uses the panel as a
 # user would, and has PolyWright draw it and judge its screenshot, waiting
 # for the verdict. The same check judges every submission before Leviath

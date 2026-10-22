@@ -40,7 +40,6 @@ use crate::panel_assets::panel_folder;
 use crate::panel_smoke::{World, read_agents, reader, refusal, smoke_document};
 use crate::panels::{PanelAt, checked_with_report};
 use crate::pipeline::{LandingAssets, panel_file};
-use leviath_core::mime::sha256_hex;
 
 /// The server's name, which Leviath puts before its tool's.
 pub const SERVER: &str = "polywright";
@@ -145,14 +144,6 @@ pub struct CheckSite {
 }
 
 impl CheckSite {
-    /// The name its server goes by: [`SERVER`] and a hash of its workspace,
-    /// so no two runs' servers share a name.
-    pub fn server(&self) -> String {
-        let hash = sha256_hex(self.work.display().to_string().as_bytes());
-        let short = hash.get(..10).unwrap_or_default();
-        format!("{SERVER}-{short}")
-    }
-
     /// The server's arguments for this site, after [`COMMAND`].
     pub fn args(&self) -> Vec<String> {
         vec![
@@ -640,20 +631,21 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
 /// doesn't check, or whose look needs work, is never accepted: its builder
 /// hears why and fixes it in the same turn.
 ///
-/// The server is named for the site ([`CheckSite::server`]), and every
-/// mention of its tools in the graph's prompts with it: Leviath shares one
-/// client per server name between runs, so a builder whose server was
-/// named like another run's lost its check when that run's went idle.
+/// The server is always called [`SERVER`], whatever the site: Leviath keys
+/// a connection by the server's whole launch spec (command and arguments,
+/// which carry the workspace), so runs that name their servers alike
+/// still each reach their own. (Leviath #1034 changed no schema, flag or
+/// capability a startup probe could detect, so an older `lev` is not told
+/// to update: its runs of one name would share a client.)
 pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
-    let server = site.server();
-    rename_tools(graph, &format!("{SERVER}__"), &format!("{server}__"));
+    let server = SERVER;
     graph["mcp_servers"] = json!([{
         "name": server,
         "command": program.display().to_string(),
         "args": site.args(),
     }]);
-    let names = [tool_name(&server), recipe_tool_name(&server)];
-    let validator = validate_tool_name(&server);
+    let names = [tool_name(server), recipe_tool_name(server)];
+    let validator = validate_tool_name(server);
     for name in names.iter().chain([&validator]) {
         graph["tool_permissions"][name] = json!("allow");
     }
@@ -677,20 +669,6 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
                 "content_arg": SUBMISSION,
             });
         }
-    }
-}
-
-/// Every string in `value` with `from` replaced by `to`.
-fn rename_tools(value: &mut Value, from: &str, to: &str) {
-    match value {
-        Value::String(text) if text.contains(from) => *text = text.replace(from, to),
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|item| rename_tools(item, from, to)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|field| rename_tools(field, from, to)),
-        _ => {}
     }
 }
 

@@ -460,7 +460,7 @@ impl Service {
         with_check_tool(&mut graph, &own_program(), &site);
         self.meta_first(&mut graph);
         // PolyWright's own check only reads, so it never waits on the user.
-        let allow = crate::panel_check::check_tools(&site.server());
+        let allow = crate::panel_check::check_tools(crate::panel_check::SERVER);
         let mut context = vec![
             ("project".to_string(), project),
             ("storage".to_string(), storage_word(storage).to_string()),

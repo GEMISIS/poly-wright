@@ -747,7 +747,7 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     // Its builders can check their panels, in its copy, without asking.
     let server = &request.graph["mcp_servers"][0];
     let name = server["name"].as_str().unwrap();
-    assert!(name.starts_with(crate::panel_check::SERVER), "{name}");
+    assert_eq!(name, crate::panel_check::SERVER);
     let tool = crate::panel_check::tool_name(name);
     assert_eq!(request.allow, crate::panel_check::check_tools(name));
     assert_eq!(server["args"][2], request.workdir.display().to_string());
