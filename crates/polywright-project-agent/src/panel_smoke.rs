@@ -44,9 +44,6 @@
 //!   before, never side by side with it;
 //! - a command's exit or state record is never piped straight into a text,
 //!   code or markdown element, which would show it as raw JSON.
-//! - a progress bar shown at 0% when the panel opens, with nothing running,
-//!   says nothing is happening: it is fed a run state, which draws nothing
-//!   until a run starts.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
@@ -81,7 +78,7 @@ pub(crate) use host::reader;
 use layout::layout_rules;
 pub(crate) use rules::{Rule, problem};
 use runs::run_rules;
-use uses::{edited, idle_bars, raw_cells};
+use uses::{edited, raw_cells};
 pub(crate) use world::World;
 
 /// The most effects one smoke run carries out: a panel that loops past it
@@ -610,7 +607,6 @@ impl<'a> Run<'a> {
     fn empty(mut self, graph: &Graph, report: &mut Report) -> Vec<Update> {
         let opened = std::mem::take(&mut self.fired);
         engine_errors(&opened, "opening the panel with no items", report);
-        idle_bars(&self.shown, self.compiled, report);
         let snapshot = self.updates.clone();
         let uses: Vec<&Control> = graph
             .controls

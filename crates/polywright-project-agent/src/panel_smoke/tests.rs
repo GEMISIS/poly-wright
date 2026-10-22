@@ -485,37 +485,6 @@ fn a_progress_bar_nothing_feeds_is_static() {
 }
 
 #[test]
-fn a_progress_bar_shown_at_zero_with_nothing_running_is_refused() {
-    let doc = json!({
-        "pipeui": 1, "id": "zero", "title": "Zero",
-        "ui": {"kind": "column", "children": [
-            {"kind": "progress", "id": "zero", "label": "Build"},
-            {"kind": "progress", "id": "wrapped", "label": "Export"},
-            {"kind": "progress", "id": "half", "label": "Copy"},
-            {"kind": "progress", "id": "unfed", "label": "Later"},
-            {"kind": "progress", "id": "resting", "label": "Resting"},
-            {"kind": "text", "id": "note", "text": "x"}
-        ]}
-    });
-    let assets = pipeui_core::test_support::FakeAssets::new();
-    let compiled = compile(&doc, &catalog(), &assets).unwrap();
-    let at = |id: &str| (id.to_owned(), "value".to_owned());
-    let shown = BTreeMap::from([
-        (at("zero"), json!(0)),
-        (at("wrapped"), json!({"value": 0})),
-        (at("half"), json!({"value": 0.5})),
-        (at("resting"), json!({"state": "idle"})),
-        (at("note"), json!(0)),
-    ]);
-    let mut report = Report::new();
-    uses::idle_bars(&shown, &compiled, &mut report);
-    let text = report.to_string();
-    assert_eq!(report.errors.len(), 2, "{text}");
-    assert!(text.contains("zero is shown at 0%"), "{text}");
-    assert!(text.contains("wrapped is shown at 0%"), "{text}");
-}
-
-#[test]
 fn a_table_of_whole_records_is_raw() {
     let doc = json!({
         "pipeui": 1, "id": "pieces", "title": "Pieces", "edits": ["entry"],

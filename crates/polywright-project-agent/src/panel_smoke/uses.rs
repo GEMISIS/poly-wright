@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use pipeui_core::compile::{Compiled, NodeKind};
 use pipeui_core::diag::Report;
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
@@ -43,34 +42,6 @@ pub(super) fn raw_cells(
                 ),
                 "Shape the rows with a small transform: one row per item, a few columns of plain \
                  text or numbers (its name, a field or two, whether its file is made).",
-            ));
-        }
-    }
-}
-
-/// An error for each progress bar `shown` at 0% when the panel opens, when
-/// nothing has run: a bar that says nothing is happening. A run not started
-/// (`{"state": "idle"}`) is not drawn, so it is what to feed it instead.
-pub(super) fn idle_bars(
-    shown: &BTreeMap<(String, String), Value>,
-    compiled: &Compiled,
-    report: &mut Report,
-) {
-    for (id, node) in &compiled.nodes {
-        if !matches!(&node.kind, NodeKind::Element { kind } if kind == "progress") {
-            continue;
-        }
-        let Some(value) = shown.get(&(id.clone(), "value".to_owned())) else {
-            continue;
-        };
-        let fraction = value.get("value").unwrap_or(value).as_f64();
-        if fraction == Some(0.0) {
-            report.error(problem(
-                Rule::IdleBar,
-                "/ui",
-                format!("the progress bar {id} is shown at 0% with nothing running"),
-                "Feed it a command's state, which draws nothing until a run starts, or send it \
-                 nothing until there is progress to show.",
             ));
         }
     }
