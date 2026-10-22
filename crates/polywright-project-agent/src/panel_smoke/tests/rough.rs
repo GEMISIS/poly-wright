@@ -185,7 +185,13 @@ fn a_run_started_on_its_own_is_fine_once_its_program_is_there() {
         }),
     );
     let fine = smoke(&compiled, &assets, runner(), &built);
-    for rule in [Rule::StartAndStop, Rule::StartedUnbuilt] {
+    // A Halt piped only to a cancel never has to fire: nothing runs in a smoke run.
+    for rule in [
+        Rule::StartAndStop,
+        Rule::StartedUnbuilt,
+        Rule::Unfired,
+        Rule::AtOnce,
+    ] {
         let said = fine
             .report
             .errors

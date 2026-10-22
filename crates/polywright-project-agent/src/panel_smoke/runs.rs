@@ -17,10 +17,19 @@ pub(super) fn run_rules(compiled: &Compiled, world: &World, report: &mut Report)
     raw_exits(compiled, report);
 }
 
-/// `from` starting the runs of more than one command (`into`, the edges it
-/// feeds commands through): they run side by side, so one that needs
-/// another's output (a build before its configure is done) fails.
-fn at_once(from: &PortRef, into: &[&Edge], report: &mut Report) {
+/// A control `from` starting the runs of more than one command (`into`,
+/// the edges it feeds commands through): they run side by side, so one
+/// that needs another's output (a build before its configure is done)
+/// fails. A source starting several (a file change running a check and a
+/// lint) is left alone: those are usually independent.
+fn at_once(compiled: &Compiled, from: &PortRef, into: &[&Edge], report: &mut Report) {
+    let control = compiled
+        .nodes
+        .get(&from.node)
+        .is_some_and(|node| matches!(node.kind, NodeKind::Element { .. }));
+    if !control {
+        return;
+    }
     let mut started: Vec<&Edge> = Vec::new();
     for edge in into.iter().filter(|edge| edge.to.port == "run") {
         if !started.iter().any(|known| known.to.node == edge.to.node) {
@@ -83,7 +92,7 @@ fn start_and_stop(compiled: &Compiled, report: &mut Report) {
     }
     for (from, into) in fed {
         let (node, port) = (&from.node, &from.port);
-        at_once(from, &into, report);
+        at_once(compiled, from, &into, report);
         for edge in &into {
             let command = &edge.to.node;
             let runs = into
