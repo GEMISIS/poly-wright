@@ -215,6 +215,7 @@ fn vcs_question(stage: &mut Stage) {
         ],
         recommended: Some(0),
         allow_free_text: false,
+        long_answer: false,
         door: Door::OneWay,
         category: DecisionCategory::Environment,
         impact: Impact::High,

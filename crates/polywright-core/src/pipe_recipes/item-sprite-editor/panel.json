@@ -6,7 +6,7 @@
   "edits": ["entry"],
   "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
-      {"kind": "text", "text": "Pictures", "style": "heading"},
+      {"kind": "text", "text": "Pictures", "style": "title"},
       {"kind": "button", "id": "make", "label": "Generate new", "style": "primary"},
       {"kind": "button", "id": "remake", "label": "Regenerate", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
@@ -18,7 +18,7 @@
         {"kind": "table", "id": "board", "empty": "No entries yet: press Generate new to have the agent make the first one."}
       ]},
       {"kind": "column", "gap": 8, "children": [
-        {"kind": "text", "id": "editing", "style": "body", "text": "Pick an entry on the left to edit its picture."},
+        {"kind": "text", "id": "editing", "style": "heading", "text": "Pick an entry on the left to edit its picture."},
         {"kind": "row", "gap": 8, "children": [
           {"kind": "segmented", "id": "tool", "label": "Tool", "options": [
             {"value": "pencil", "label": "Pencil", "key": "B"},

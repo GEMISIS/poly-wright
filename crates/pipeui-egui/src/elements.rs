@@ -297,13 +297,6 @@ fn closed(el: &El<'_>, cx: &mut Cx<'_>) -> bool {
         && cx.state(el.key).subject.is_none()
 }
 
-/// Draw `el`'s children, each at its pointer.
-pub(crate) fn children(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
-    for (index, child) in el.element.children.iter().enumerate() {
-        element(ui, child, &child_pointer(el.pointer, index), cx);
-    }
-}
-
 /// The pointer of child `index` under `pointer`.
 pub(crate) fn child_pointer(pointer: &str, index: usize) -> String {
     format!("{pointer}/children/{index}")

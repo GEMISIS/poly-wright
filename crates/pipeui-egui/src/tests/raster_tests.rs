@@ -350,12 +350,19 @@ fn a_picture_loads_offers_reloads_and_knows_its_own_saves() {
 
 #[test]
 fn a_missing_file_starts_blank_and_a_broken_one_says_why() {
-    let mut harness = harness(json!({"kind": "column", "children": [
+    // Tall, so every canvas has the room it asks for.
+    let ui = json!({"kind": "column", "children": [
         {"kind": "raster", "id": "new", "src": "art/new.png", "size": "3x2", "label": "New"},
         {"kind": "raster", "id": "bad", "src": "art/bad.png", "label": "Bad"},
         {"kind": "raster", "id": "odd", "size": "ax3", "height": 200, "label": "Odd"},
         {"kind": "raster", "id": "odder", "size": "3xb", "label": "Odder"}
-    ]}));
+    ]});
+    let tall = egui::vec2(800.0, 1800.0);
+    let mut harness = sized(
+        PanelView::new(&compiled(ui)),
+        StandaloneHost::default(),
+        tall,
+    );
     let images = &mut harness.state_mut().host.images;
     images.fail(ImageKey::Path("art/new.png".into()), Picture::Missing);
     images.fail(
@@ -426,4 +433,25 @@ fn a_press_off_the_picture_does_nothing() {
     click_at(&mut harness, off);
     drag(&mut harness, off, rect.center());
     assert!(json_on(&raw(&mut harness), "change").is_none());
+}
+
+#[test]
+fn a_canvas_shrinks_to_leave_its_footer_in_view() {
+    let ui = json!({"kind": "raster", "id": "r", "size": "4x4", "height": 700, "label": "Tall"});
+    let short = sized(
+        PanelView::new(&compiled(ui.clone())),
+        StandaloneHost::default(),
+        egui::vec2(800.0, 500.0),
+    );
+    let canvas = rect_of(&short, "Tall");
+    let zoom = short.get_by_label("Zoom in").rect();
+    // Asked for 700 in 500: the canvas gives way and the zoom row shows.
+    assert!(canvas.height() < 500.0, "{canvas:?}");
+    assert!(zoom.bottom() <= 500.0, "{zoom:?}");
+    let tall = sized(
+        PanelView::new(&compiled(ui)),
+        StandaloneHost::default(),
+        egui::vec2(800.0, 1000.0),
+    );
+    assert_eq!(rect_of(&tall, "Tall").height(), 700.0);
 }

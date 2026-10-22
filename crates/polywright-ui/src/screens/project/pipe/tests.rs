@@ -94,3 +94,14 @@ fn a_project_going_behind_the_start_page_hides_its_panel_once() {
         })]
     );
 }
+
+#[test]
+fn the_panels_rhythm_is_the_shells_spacing_scale() {
+    let theme = host::theme(&eframe::egui::Context::default());
+    assert_eq!(theme.gap, space::S8);
+    assert_eq!(theme.label_gap, space::S4);
+    assert_eq!(theme.field_gap, space::S12);
+    assert_eq!(theme.group_gap, space::S16);
+    assert_eq!(theme.section_gap, space::S20);
+    assert_eq!(theme.card_padding, space::S16);
+}

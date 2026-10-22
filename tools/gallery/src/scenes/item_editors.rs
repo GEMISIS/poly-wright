@@ -8,7 +8,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use eframe::egui::{Color32, ColorImage, Ui};
+use pipeui_egui::pipeui_core::catalog::Catalog;
+use pipeui_egui::pipeui_core::compile::compile;
 use pipeui_egui::pipeui_core::engine::Update;
+use pipeui_egui::pipeui_core::payload::{Payload, Signal};
 use pipeui_egui::{ImageKey, ImageRequest, ImageSource, PanelView, StandaloneHost};
 use polywright_core::pipe_recipes;
 use serde_json::{Value, json};
@@ -42,6 +45,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "editor-item-cut-empty",
             kind: Kind::Ui(cut_empty),
+        },
+        Scene {
+            name: "editor-item-form",
+            kind: Kind::Ui(form),
         },
     ]
 }
@@ -199,4 +206,91 @@ fn cut(ui: &mut Ui) {
 
 fn cut_empty(ui: &mut Ui) {
     draw(ui, "item-clip-timeline", true);
+}
+
+/// A list, a form and a raster, as an agent composes a character panel: a
+/// header with actions and the agent's badge, the cast in a card, and the
+/// open character's fields, tools, palette and picture.
+fn form_doc() -> Value {
+    json!({"pipeui": 1, "id": "art", "title": "Art",
+      "schemas": {"fields": {"type": "object", "properties": {
+          "name": {"type": "string"}, "role": {"type": "string"}}}},
+      "ui": {"kind": "column", "gap": 12, "children": [
+        {"kind": "row", "children": [
+          {"kind": "text", "text": "Art", "style": "title"},
+          {"kind": "button", "id": "new", "label": "New Character", "style": "primary"},
+          {"kind": "button", "id": "newset", "label": "New Tileset"},
+          {"kind": "button", "id": "again", "label": "Regenerate Character"},
+          {"kind": "badge", "id": "agent", "text": "sprite-artist: ready", "level": "ok"}
+        ]},
+        {"kind": "text", "style": "caption",
+         "text": "Pick a character or tileset to edit its pixels, or press New to have the agent make one."},
+        {"kind": "split", "ratio": 0.3, "children": [
+          {"kind": "card", "title": "Cast", "children": [{"kind": "table", "id": "cast"}]},
+          {"kind": "column", "gap": 8, "children": [
+            {"kind": "text", "style": "heading", "text": "Editing Mushroom"},
+            {"kind": "form", "id": "fields", "schema": "fields", "submit_label": "Save fields"},
+            {"kind": "row", "children": [
+              {"kind": "segmented", "id": "tool", "label": "Tool", "options": [
+                {"value": "pencil", "label": "Pencil"}, {"value": "eraser", "label": "Eraser"},
+                {"value": "fill", "label": "Fill"}, {"value": "line", "label": "Line"},
+                {"value": "picker", "label": "Picker"}]},
+              {"kind": "button", "id": "undo", "label": "Undo", "disabled": true},
+              {"kind": "button", "id": "redo", "label": "Redo", "disabled": true},
+              {"kind": "button", "id": "save", "label": "Save"},
+              {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+            ]},
+            {"kind": "swatches", "id": "colors", "label": "Colors", "items":
+              ["#1b1b24", "#f4f1e8", "#d94a4a", "#f0c83c", "#5da14a", "#3f7fc8", "#8a5cc8"]},
+            {"kind": "raster", "id": "picture", "size": "64x16", "height": 440,
+             "src": "art/mushroom.png", "label": "The character's picture"}
+          ]}
+        ]}
+      ]}})
+}
+
+/// What the document's ports hold: the cast and the open character.
+fn form_updates() -> Vec<Update> {
+    let port = |node: &str, port: &str, value: Value| Update::Port {
+        node: node.to_owned(),
+        port: port.to_owned(),
+        signal: Signal::Value(Payload::json(&value)),
+    };
+    vec![
+        port(
+            "cast",
+            "value",
+            json!({"columns": [{"key": "name", "label": "Name"}, {"key": "role", "label": "Role"},
+                               {"key": "sprite", "label": "Sprite"}],
+                   "rows": [
+                       {"$key": "a", "$selected": true, "name": "Mushroom", "role": "Hero", "sprite": "made"},
+                       {"$key": "b", "name": "Slime", "role": "Pest", "sprite": "made"},
+                       {"$key": "c", "name": "Bat", "role": "Scout", "sprite": "not made yet"}]}),
+        ),
+        port("fields", "value", json!({"name": "Mushroom", "role": "Hero"})),
+    ]
+}
+
+fn form(ui: &mut Ui) {
+    let key = format!("form {} {}", ui.visuals().dark_mode, ui.available_width());
+    VIEWS.with(|views| {
+        let mut views = views.borrow_mut();
+        let (view, host) = views.entry(key).or_insert_with(|| {
+            let reader = pipe_recipes::get("item-sprite-editor").expect("a recipe").reader();
+            let compiled = compile(&form_doc(), &Catalog::baseline(), &reader)
+                .expect("the panel compiles");
+            let mut view = PanelView::new(&compiled);
+            view.apply(form_updates());
+            let mut host = StandaloneHost::new(theme(ui));
+            host.images.get(&ImageRequest {
+                node: None,
+                source: ImageSource::Path("art/mushroom.png"),
+                pixels: true,
+            });
+            host.images
+                .insert(ui.ctx(), ImageKey::Path("art/mushroom.png".to_owned()), mushroom());
+            (view, host)
+        });
+        view.show(ui, host);
+    });
 }

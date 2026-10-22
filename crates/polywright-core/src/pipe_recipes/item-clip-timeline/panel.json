@@ -6,7 +6,7 @@
   "edits": ["entry"],
   "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
-      {"kind": "text", "text": "Cuts", "style": "heading"},
+      {"kind": "text", "text": "Cuts", "style": "title"},
       {"kind": "select", "id": "which", "label": "Cut"},
       {"kind": "button", "id": "add", "label": "New cut", "style": "primary"},
       {"kind": "button", "id": "export", "label": "Export", "style": "secondary", "disabled": true},

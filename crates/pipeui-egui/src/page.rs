@@ -27,7 +27,11 @@ pub fn scroll<R>(ui: &mut Ui, id_salt: impl AsIdSalt, add: impl FnOnce(&mut Ui) 
         true => ScrollArea::both(),
         false => ScrollArea::vertical(),
     };
-    let shown = area.id_salt(id).auto_shrink([false, false]).show(ui, add);
+    let viewport = ui.available_height();
+    let shown = area.id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        note_viewport(ui, viewport);
+        add(ui)
+    });
     let over = shown.content_size.x - shown.inner_rect.width();
     let now = sideways(wide, over);
     if now != wide {
@@ -35,6 +39,35 @@ pub fn scroll<R>(ui: &mut Ui, id_salt: impl AsIdSalt, add: impl FnOnce(&mut Ui) 
         ui.ctx().request_repaint();
     }
     shown.inner
+}
+
+/// Where the page's content starts (on screen, this frame) and how tall
+/// the page is, noted by [`scroll`] for [`room_below`].
+fn viewport_id() -> Id {
+    Id::unique("pipeui-page-viewport")
+}
+
+/// Note that the page's content starts at the top of `ui` and its viewport
+/// is `height` tall, as of this pass.
+fn note_viewport(ui: &Ui, height: f32) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let top = ui.min_rect().top();
+    ui.data_mut(|data| data.insert_temp(viewport_id(), (pass, top, height)));
+}
+
+/// How much of the page is left below `y` (on screen) without scrolling:
+/// the same whatever the page is scrolled to. In a page that scrolls, its
+/// viewport; elsewhere, what `ui` has left, when that has an end.
+pub fn room_below(ui: &Ui, y: f32) -> Option<f32> {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let noted = ui.data(|data| data.get_temp::<(u64, f32, f32)>(viewport_id()));
+    match noted {
+        Some((at, top, height)) if at == pass && height.is_finite() => Some(top + height - y),
+        _ => {
+            let left = ui.max_rect().bottom() - y;
+            left.is_finite().then_some(left)
+        }
+    }
 }
 
 /// Whether the page `id` scrolled sideways last frame.

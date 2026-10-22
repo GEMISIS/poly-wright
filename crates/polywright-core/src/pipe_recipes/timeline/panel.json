@@ -6,7 +6,7 @@
   "edits": ["entry"],
   "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
-      {"kind": "text", "text": "Timeline", "style": "heading"},
+      {"kind": "text", "text": "Timeline", "style": "title"},
       {"kind": "button", "id": "add", "label": "Add entry", "style": "primary"},
       {"kind": "button", "id": "play", "label": "Play"},
       {"kind": "button", "id": "pause", "label": "Pause"},

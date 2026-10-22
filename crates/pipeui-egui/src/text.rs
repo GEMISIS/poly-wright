@@ -200,7 +200,14 @@ pub(crate) fn badge(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let text = egui::RichText::new(&status.text)
         .size(theme.caption_size)
         .color(color);
-    let wrap = (ui.available_width() - 2.0 * BADGE_PAD.x).max(0.0);
+    // In a wrapping row the badge moves to the next line when it doesn't
+    // fit what is left of this one; its text wraps only when it can't fit
+    // a line of its own (the visible width), never into a sliver.
+    let room = match ui.layout().main_wrap() && ui.layout().is_horizontal() {
+        true => ui.available_width().max(ui.clip_rect().width()),
+        false => ui.available_width(),
+    };
+    let wrap = (room - 2.0 * BADGE_PAD.x).max(0.0);
     let galley = egui::WidgetText::from(text).into_galley(
         ui,
         Some(egui::TextWrapMode::Wrap),

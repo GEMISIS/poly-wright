@@ -6,7 +6,7 @@ use pipeui_core::wellknown::PROGRESS;
 use serde_json::json;
 
 use super::*;
-use crate::layout::{align, finite_or, tab_index};
+use crate::layout::{align, columns_that_fit, finite_or, row_gap, stack_gap, tab_index};
 
 fn texts(names: &[&str]) -> Value {
     Value::Array(
@@ -107,7 +107,8 @@ fn a_split_drags_its_divider() {
     let left = harness.get_by_label("Left").rect();
     let right = harness.get_by_label("Right").rect();
     assert!(right.left() > left.right());
-    let handle = egui::pos2(right.left() - 4.0, left.center().y);
+    // The divider is mid-way between the panes, a group gap from each.
+    let handle = egui::pos2(right.left() - gutter() / 2.0, left.center().y);
     harness.hover_at(handle);
     harness.run_ok();
     harness.drag_at(handle);
@@ -131,7 +132,7 @@ fn a_vertical_split_stacks_its_panes() {
     let top = harness.get_by_label("Top").rect();
     let bottom = harness.get_by_label("Bottom").rect();
     assert!(bottom.top() > top.bottom());
-    let handle = egui::pos2(top.center().x, bottom.top() - 4.0);
+    let handle = egui::pos2(top.center().x, bottom.top() - gutter() / 2.0);
     harness.drag_at(handle);
     harness.run_ok();
     harness.drop_at(handle + egui::vec2(0.0, 40.0));
@@ -326,4 +327,195 @@ fn a_side_by_side_split_on_a_scrolling_page_has_a_finite_height() {
     assert!(top.bottom() <= left.bottom() + 0.5, "{top:?} {left:?}");
     let after = harness.get_by_label("After").rect();
     assert!(after.top() >= left.bottom(), "{after:?}");
+}
+
+/// The space a split sets between its panes.
+fn gutter() -> f32 {
+    crate::layout::HANDLE + 2.0 * Theme::default().group_gap
+}
+
+fn el(ui: Value) -> pipeui_core::doc::Element {
+    compiled(ui).doc.ui
+}
+
+#[test]
+fn the_spacing_scale_climbs_from_label_to_section() {
+    for theme in [Theme::dark(), Theme::light()] {
+        assert!(theme.label_gap < theme.gap);
+        assert!(theme.gap < theme.field_gap);
+        assert!(theme.field_gap <= theme.group_gap);
+        assert!(theme.group_gap <= theme.section_gap);
+        assert!(theme.card_padding >= theme.group_gap);
+    }
+}
+
+#[test]
+fn stacked_blocks_canvases_and_headers_get_more_room_than_lines() {
+    let theme = Theme::default();
+    let line = el(json!({"kind": "text", "text": "a"}));
+    let card = el(json!({"kind": "card", "children": []}));
+    let canvas = el(json!({"kind": "raster", "size": "4x4"}));
+    let header = el(json!({"kind": "row", "children": [
+        {"kind": "text", "text": "Pictures", "style": "title"},
+        {"kind": "button", "label": "New"}
+    ]}));
+    let toolbar = el(json!({"kind": "row", "children": [
+        {"kind": "button", "label": "New"}
+    ]}));
+    assert_eq!(stack_gap(&line, &line, 8.0, &theme), 8.0);
+    assert_eq!(stack_gap(&line, &toolbar, 8.0, &theme), 8.0);
+    assert_eq!(stack_gap(&line, &canvas, 8.0, &theme), theme.group_gap);
+    assert_eq!(stack_gap(&card, &line, 8.0, &theme), theme.section_gap);
+    assert_eq!(stack_gap(&line, &card, 8.0, &theme), theme.section_gap);
+    assert_eq!(stack_gap(&header, &line, 8.0, &theme), theme.section_gap);
+    // A layout that asks for more keeps it.
+    assert_eq!(stack_gap(&card, &line, 32.0, &theme), 32.0);
+}
+
+#[test]
+fn a_row_keeps_kin_close_and_sets_groups_apart() {
+    let theme = Theme::default();
+    assert_eq!(row_gap("button", "button", 8.0, &theme), 8.0);
+    assert_eq!(row_gap("button", "badge", 8.0, &theme), theme.group_gap);
+    assert_eq!(row_gap("segmented", "button", 4.0, &theme), theme.group_gap);
+    let mut harness = harness(json!({"kind": "row", "children": [
+        {"kind": "button", "label": "Undo"},
+        {"kind": "button", "label": "Redo"},
+        {"kind": "badge", "text": "Saved", "level": "ok"}
+    ]}));
+    let undo = harness.get_by_label("Undo").rect();
+    let redo = harness.get_by_label("Redo").rect();
+    let saved = harness.get_by_label("Saved").rect();
+    assert!((redo.left() - undo.right() - theme.gap).abs() < 1.0);
+    assert!((saved.left() - redo.right() - theme.group_gap).abs() < 1.0);
+    // One line of controls and a status sit on a common centre line.
+    assert!((undo.center().y - saved.center().y).abs() < 1.0);
+    harness.run_ok();
+}
+
+#[test]
+fn a_card_sets_its_body_a_field_gap_under_its_title() {
+    let theme = Theme::default();
+    let mut harness = harness(json!({"kind": "card", "title": "Entries", "children": [
+        {"kind": "text", "text": "Body"}
+    ]}));
+    let title = harness.get_by_label("Entries").rect();
+    let body = harness.get_by_label("Body").rect();
+    assert!(body.top() - title.bottom() >= theme.field_gap - 1.0);
+    harness.run_ok();
+}
+
+#[test]
+fn columns_that_fit_drops_columns_rather_than_narrowing_cells() {
+    // Room for three cells of 160 with 8 between: 3 * 160 + 2 * 8 = 496.
+    assert_eq!(columns_that_fit(4, 496.0, 8.0, 160.0), 3);
+    assert_eq!(columns_that_fit(4, 495.0, 8.0, 160.0), 2);
+    assert_eq!(columns_that_fit(4, 2000.0, 8.0, 160.0), 4);
+    // Always one, however narrow.
+    assert_eq!(columns_that_fit(4, 40.0, 8.0, 160.0), 1);
+    assert_eq!(columns_that_fit(0, 400.0, 8.0, 160.0), 1);
+}
+
+#[test]
+fn a_narrow_grid_wraps_to_fewer_columns() {
+    let ui = json!({"kind": "grid", "columns": 4, "children": texts(&["A", "B", "C", "D"])});
+    let wide = sized(
+        PanelView::new(&compiled(ui.clone())),
+        StandaloneHost::default(),
+        egui::vec2(800.0, 400.0),
+    );
+    let (a, b, c) = (
+        wide.get_by_label("A").rect(),
+        wide.get_by_label("B").rect(),
+        wide.get_by_label("C").rect(),
+    );
+    assert!(b.left() > a.right() && c.top() < a.bottom());
+    let mut narrow = sized(
+        PanelView::new(&compiled(ui)),
+        StandaloneHost::default(),
+        egui::vec2(360.0, 400.0),
+    );
+    let (a, c, d) = (
+        narrow.get_by_label("A").rect(),
+        narrow.get_by_label("C").rect(),
+        narrow.get_by_label("D").rect(),
+    );
+    // Two columns of cells at least 160 wide: C starts the second row.
+    assert!(c.top() > a.bottom() && (c.left() - a.left()).abs() < 1.0);
+    assert!(d.left() > c.right());
+    narrow.run_ok();
+    // A grid names its own narrowest cell.
+    let one = sized(
+        PanelView::new(&compiled(
+            json!({"kind": "grid", "columns": 4, "min_cell": 300, "children": texts(&["A", "B"])}),
+        )),
+        StandaloneHost::default(),
+        egui::vec2(360.0, 400.0),
+    );
+    let (a, b) = (one.get_by_label("A").rect(), one.get_by_label("B").rect());
+    assert!(b.top() > a.bottom());
+}
+
+#[test]
+fn a_split_sets_a_group_gap_either_side_of_its_divider() {
+    let theme = Theme::default();
+    let harness = harness(
+        json!({"kind": "split", "id": "s", "ratio": 0.5, "children": texts(&["Left", "Right"])}),
+    );
+    let left = harness.get_by_label("Left").rect();
+    let right = harness.get_by_label("Right").rect();
+    // The panes start a gutter apart, wherever the text ends.
+    let half = (800.0 - gutter()) * 0.5;
+    assert!((right.left() - left.left() - half - gutter()).abs() < 12.0);
+    assert!(right.left() - left.right() >= gutter() - 1.0);
+    assert!(theme.group_gap > 0.0);
+}
+
+#[test]
+fn a_split_too_narrow_for_its_panes_stacks_them() {
+    let ui = json!({"kind": "split", "ratio": 0.25, "children": texts(&["Side", "Main"])});
+    let wide = harness(ui.clone());
+    let (side, main) = (
+        wide.get_by_label("Side").rect(),
+        wide.get_by_label("Main").rect(),
+    );
+    assert!(main.left() > side.right() && (main.top() - side.top()).abs() < 1.0);
+    // 25% of what is left of 360 is under the narrowest a pane gets.
+    let narrow = sized(
+        PanelView::new(&compiled(ui)),
+        StandaloneHost::default(),
+        egui::vec2(360.0, 400.0),
+    );
+    let (side, main) = (
+        narrow.get_by_label("Side").rect(),
+        narrow.get_by_label("Main").rect(),
+    );
+    assert!(main.top() > side.bottom());
+    assert!((main.left() - side.left()).abs() < 1.0);
+}
+
+#[test]
+fn a_heading_sits_close_to_what_it_titles_and_apart_from_what_came_before() {
+    let theme = Theme::default();
+    let line = el(json!({"kind": "text", "text": "a"}));
+    let heading = el(json!({"kind": "text", "text": "Editing", "style": "heading"}));
+    assert_eq!(stack_gap(&line, &heading, 8.0, &theme), theme.section_gap);
+    assert_eq!(stack_gap(&heading, &line, 8.0, &theme), theme.field_gap);
+}
+
+#[test]
+fn a_row_wraps_a_control_to_the_next_line_rather_than_clipping_it() {
+    let buttons: Vec<Value> = (0..9)
+        .map(|at| json!({"kind": "button", "label": format!("Button {at}")}))
+        .collect();
+    let mut harness = sized(
+        PanelView::new(&compiled(json!({"kind": "row", "children": buttons}))),
+        StandaloneHost::default(),
+        egui::vec2(300.0, 400.0),
+    );
+    harness.run_ok();
+    for at in 0..9 {
+        let rect = harness.get_by_label(&format!("Button {at}")).rect();
+        assert!(rect.right() <= 300.0 + 0.5, "{at}: {rect:?}");
+    }
 }

@@ -42,7 +42,12 @@ fn form_compiled() -> Compiled {
 }
 
 fn form_harness() -> Harness<'static, Bench> {
-    bench(PanelView::new(&form_compiled()), StandaloneHost::default())
+    // Tall enough for every field and the action under them.
+    sized(
+        PanelView::new(&form_compiled()),
+        StandaloneHost::default(),
+        egui::vec2(800.0, 900.0),
+    )
 }
 
 #[test]
