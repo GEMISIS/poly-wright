@@ -130,8 +130,17 @@ fn the_stage_that_hands_back_the_answer_has_no_revisit_budget() {
     let mut graph = json!({"stages": [
         {"name": "plan", "max_revisits": 2},
         {"name": "report", "mode": "output", "max_revisits": 0},
+        {"name": "draw", "require_output": true, "max_revisits": 1},
         {"name": "odd", "mode": 7, "max_revisits": 1},
+        {"name": "last", "max_revisits": 1},
+        {"max_revisits": 1},
         "not a stage",
+    ], "edges": [
+        {"from": "plan", "to": "report"},
+        {"from": "report", "to": "draw"},
+        {"from": "draw", "to": "odd"},
+        {"from": "odd", "to": "last"},
+        {"from": 7},
     ]});
     open_ends(&mut graph);
     assert_eq!(
@@ -139,7 +148,10 @@ fn the_stage_that_hands_back_the_answer_has_no_revisit_budget() {
         json!([
             {"name": "plan", "max_revisits": 2},
             {"name": "report", "mode": "output"},
+            {"name": "draw", "require_output": true},
             {"name": "odd", "mode": 7, "max_revisits": 1},
+            {"name": "last"},
+            {},
             "not a stage",
         ])
     );
