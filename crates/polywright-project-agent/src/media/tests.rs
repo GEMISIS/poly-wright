@@ -4,12 +4,12 @@ use chrono::Utc;
 use polywright_core::capability::resolve::META;
 use polywright_core::capability::routing::MediaRouting;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
-use polywright_core::kind::KindId;
+use polywright_core::kind::{KindCatalog, KindId};
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 use serde_json::json;
 
 use super::*;
-use crate::repair::tests::game_kinds;
+use crate::repair::tests::{game_kind_defs, game_kinds};
 
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], on: bool) -> ModelInfo {
     ModelInfo {
@@ -188,4 +188,74 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
          an agent does. No agent makes it yet: create one with create_specialist."
     );
     assert!(text.ends_with(MEDIA_RULE), "{text}");
+}
+
+#[test]
+fn a_provider_that_makes_the_purpose_is_named_without_a_model_and_with_its_key_page() {
+    let uses = [MediaUse {
+        purpose: Some("music".to_string()),
+        mime: "audio/*".to_string(),
+        slots: vec!["track's clip".to_string()],
+        makers: Vec::new(),
+        users: Vec::new(),
+    }];
+    let none = MediaRouting::default();
+    let text = section(&uses, &snapshot(), (&none, &none));
+    assert!(
+        text.contains(
+            "agents make it once Google is connected, key from https://aistudio.google.com/apikey"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_key_page_comes_from_the_guide_when_the_offer_has_none() {
+    let offer = |how| StagePick::Connect {
+        offer: polywright_core::capability::ProviderOffer {
+            provider: ProviderInfo {
+                id: "openai".to_string(),
+                name: "OpenAI".to_string(),
+                auth: ProviderAuth::ApiKey,
+                configured: false,
+            },
+            models: Vec::new(),
+            how,
+        },
+    };
+    let how = ConnectHow::ApiKey {
+        provider: "openai".to_string(),
+        get_key_url: None,
+    };
+    assert_eq!(
+        pick_words(&offer(how)),
+        "once OpenAI is connected, key from https://platform.openai.com/api-keys"
+    );
+}
+
+#[test]
+fn an_agent_that_both_makes_and_uses_a_kind_is_listed_once_per_slot() {
+    let registry = MimeRegistry::builtin();
+    let agents = [agent(
+        "sprite-artist",
+        &["sprite"],
+        &["sprite"],
+        "muse-image-1.0",
+    )];
+    let mut defs = game_kind_defs();
+    let sprite = defs
+        .iter_mut()
+        .find(|def| def.id.as_str() == "sprite")
+        .unwrap();
+    let mut alt = sprite.parts[0].clone();
+    alt.name = "alt".to_string();
+    sprite.parts.push(alt);
+    let kinds = KindCatalog::with_project(defs).0;
+    let uses = media_uses(&kinds, &registry, &agents);
+    let frames = uses
+        .iter()
+        .find(|entry| entry.slots.len() == 2)
+        .expect("one entry for both slots");
+    assert_eq!(frames.makers, ["sprite-artist"]);
+    assert_eq!(frames.users, ["sprite-artist"]);
 }

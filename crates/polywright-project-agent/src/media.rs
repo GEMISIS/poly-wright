@@ -25,6 +25,7 @@ use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
 
 use crate::capabilities::Snapshot;
+use crate::repair::push_new;
 use crate::service::Service;
 
 /// The input and region the section goes to.
@@ -110,14 +111,10 @@ pub(crate) fn media_uses(
                         .collect::<Vec<_>>()
                 };
                 for maker in names(|agent| &agent.produces) {
-                    if !entry.makers.contains(&maker) {
-                        entry.makers.push(maker);
-                    }
+                    push_new(&mut entry.makers, maker);
                 }
                 for user in names(|agent| &agent.consumes) {
-                    if !entry.users.contains(&user) {
-                        entry.users.push(user);
-                    }
+                    push_new(&mut entry.users, user);
                 }
             }
         }

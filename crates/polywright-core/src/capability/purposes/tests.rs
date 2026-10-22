@@ -14,6 +14,14 @@ fn provider(id: &str, auth: ProviderAuth, configured: bool) -> ProviderInfo {
 fn the_bundled_table_parses_and_names_every_family() {
     assert!(PURPOSES.family.len() > 5);
     assert!(PURPOSES.infer.len() > 5);
+    // A keyword with no words would match anything.
+    assert!(
+        PURPOSES
+            .infer
+            .iter()
+            .flat_map(|entry| &entry.keywords)
+            .all(|word| !words_of(word).is_empty())
+    );
 }
 
 #[test]
@@ -126,4 +134,43 @@ fn a_family_without_a_key_page_falls_back_to_the_providers_guide() {
             get_key_url: None,
         }
     );
+}
+
+#[test]
+fn keywords_match_whole_words_with_ordinary_endings() {
+    // A word that merely starts with a keyword is another word.
+    assert_eq!(infer("audio/*", "keeps a scoreboard"), None);
+    assert_eq!(infer("image/*", "reads the clipboard"), None);
+    assert_eq!(infer("model/*", "proper"), None);
+    assert_eq!(
+        infer("model/*", "stocks the props"),
+        Some("3d_model".to_string())
+    );
+    // Endings, punctuation and phrases still count.
+    assert_eq!(
+        infer("audio/*", "Narrates the story (narration)."),
+        Some("speech".to_string())
+    );
+    assert_eq!(
+        infer("audio/*", "makes sound effects for spells"),
+        Some("sound_effect".to_string())
+    );
+}
+
+#[test]
+fn speech_models_are_not_for_music() {
+    for model in [
+        "gpt-audio-mini",
+        "gpt-4o-audio-preview",
+        "gpt-realtime",
+        "gpt-realtime-mini",
+        "gpt-4o-mini-tts",
+        "openai/gpt-realtime",
+    ] {
+        assert_eq!(fitness(model, "music"), Fitness::Unfit, "{model}");
+        assert_eq!(fitness(model, "song"), Fitness::Unfit, "{model}");
+        assert_eq!(fitness(model, "speech"), Fitness::Verified, "{model}");
+    }
+    assert_eq!(fitness("gpt-4o-mini-tts", "soundtrack"), Fitness::Unfit);
+    assert_eq!(fitness("gpt-4o-mini-tts", "score"), Fitness::Unfit);
 }

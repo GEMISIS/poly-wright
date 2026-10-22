@@ -17,8 +17,9 @@
 //!   declares, and is entered only through a gated edge, so a planning stage
 //!   that failed never renders from nothing.
 //! - **Purposes** ([`assign_purposes`]): what each media-making stage's
-//!   media is for, from the design's needs, the kinds' slots, or the words of
-//!   the agent's and kinds' descriptions, which the resolver picks its model
+//!   media is for, from the design's needs, the kinds' slots, the words of
+//!   the stage's own name and description, or (for a lone media stage) the
+//!   agent's and kinds' descriptions, which the resolver picks its model
 //!   by.
 //! - **Models** ([`apply_picks`]): each stage's model list becomes the
 //!   resolver's pick, with no stand-in.
@@ -257,7 +258,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 }
 
 /// Push `item` onto `list` unless it is there.
-fn push_new(list: &mut Vec<String>, item: String) {
+pub(crate) fn push_new(list: &mut Vec<String>, item: String) {
     if !list.contains(&item) {
         list.push(item);
     }
@@ -458,9 +459,16 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
     changed | gate_edges(graph, &names, &briefed)
 }
 
+/// The outcomes an edge into a media stage may not follow: a planning stage
+/// that errored, got stuck or ran out never wrote the brief.
+const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
+
 /// Gate the edges into the media stages `names` on the brief, where the
-/// stage in `briefed` has one; edges that skip the gate on an outcome are
-/// dropped. Whether anything changed.
+/// stage in `briefed` has one; the edges that follow a failure of the stage
+/// before it are dropped. Whether anything changed.
+///
+/// An edge is dropped only while its source keeps another way out and its
+/// target another way in; otherwise it stays, gated like the rest.
 fn gate_edges(graph: &mut Value, names: &[String], briefed: &[String]) -> bool {
     let Some(edges) = graph.get_mut("edges").and_then(Value::as_array_mut) else {
         return false;
@@ -469,11 +477,28 @@ fn gate_edges(graph: &mut Value, names: &[String], briefed: &[String]) -> bool {
         let target = edge["to"].as_str().unwrap_or_default();
         edge["from"] != edge["to"] && among.iter().any(|name| name == target)
     };
-    let before = edges.len();
-    edges.retain(|edge| {
-        !(into(edge, names) && edge.get("when").is_some() && edge.get("gate").is_none())
-    });
-    let mut changed = edges.len() != before;
+    let failure = |edge: &Value| {
+        edge["when"]
+            .as_str()
+            .is_some_and(|when| FAILURES.contains(&when))
+    };
+    let mut changed = false;
+    for at in (0..edges.len()).rev() {
+        let edge = &edges[at];
+        if !(into(edge, names) && failure(edge) && edge.get("gate").is_none()) {
+            continue;
+        }
+        let out = edges.iter().enumerate().any(|(other, edge)| {
+            other != at && edge["from"] == edges[at]["from"] && edge["from"] != edge["to"]
+        });
+        let inn = edges.iter().enumerate().any(|(other, edge)| {
+            other != at && edge["to"] == edges[at]["to"] && edge["from"] != edge["to"]
+        });
+        if out && inn {
+            edges.remove(at);
+            changed = true;
+        }
+    }
     for edge in edges
         .iter_mut()
         .filter(|edge| into(edge, briefed) && edge.get("gate").is_none())
@@ -535,8 +560,19 @@ pub(crate) fn purpose_hints(
 
 /// Give each stage of `stages` that makes media and has no purpose the one
 /// `known` gives its type (a design's need or a kind's slot says it), else
-/// the one the words of `hints` say.
-pub(crate) fn assign_purposes(stages: &mut [StageNeed], known: &[ContentNeed], hints: &str) {
+/// the one the words of its own name and description in `graph` say, else,
+/// when it is the only stage that makes media, the one the agent's `hints`
+/// say.
+pub(crate) fn assign_purposes(
+    stages: &mut [StageNeed],
+    graph: &Value,
+    known: &[ContentNeed],
+    hints: &str,
+) {
+    let makers = stages
+        .iter()
+        .filter(|stage| !stage.writes.is_empty())
+        .count();
     for stage in stages
         .iter_mut()
         .filter(|stage| stage.purpose.is_none() && !stage.writes.is_empty())
@@ -546,12 +582,24 @@ pub(crate) fn assign_purposes(stages: &mut [StageNeed], known: &[ContentNeed], h
             .filter(|want| want.direction == Direction::Write)
             .filter(|want| stage.writes.iter().any(|mime| overlaps(&want.mime, mime)))
             .find_map(|want| want.purpose.clone());
-        stage.purpose = named.or_else(|| {
+        let own = graph["stages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|candidate| candidate["name"] == stage.stage.as_str())
+            .map(|found| {
+                let said = |field: &str| found[field].as_str().unwrap_or_default().to_string();
+                format!("{} {}", said("name"), said("description"))
+            })
+            .unwrap_or_default();
+        let inferred = |words: &str| {
             stage
                 .writes
                 .iter()
-                .find_map(|mime| purposes::infer(mime, hints))
-        });
+                .find_map(|mime| purposes::infer(mime, words))
+        };
+        let fallback = || (makers == 1).then_some(hints).and_then(inferred);
+        stage.purpose = named.or_else(|| inferred(&own)).or_else(fallback);
     }
 }
 
@@ -571,7 +619,7 @@ pub(crate) fn stage_needs_for(
         (&specialist.produces, &specialist.consumes),
         catalog,
     );
-    assign_purposes(&mut stages, &known, &hints);
+    assign_purposes(&mut stages, graph, &known, &hints);
     stages
 }
 

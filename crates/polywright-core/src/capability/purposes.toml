@@ -20,16 +20,25 @@ key_url = "https://aistudio.google.com/apikey"
 [[family]]
 pattern = "*tts*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue"]
+avoid = ["music", "song", "soundtrack", "score"]
 provider = "openai"
 family = "text to speech"
 key_url = "https://platform.openai.com/api-keys"
 
 [[family]]
-pattern = "gpt-audio*"
+pattern = "gpt-*audio*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
 avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
 provider = "openai"
 family = "GPT audio"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "gpt-realtime*"
+serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
+avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
+provider = "openai"
+family = "GPT realtime"
 key_url = "https://platform.openai.com/api-keys"
 
 [[family]]
@@ -98,7 +107,7 @@ keywords = ["music", "song", "soundtrack", "score", "compose", "jingle", "melody
 [[infer]]
 mime = "audio/*"
 purpose = "speech"
-keywords = ["speech", "voice", "narrat", "dialogue", "spoken", "tts"]
+keywords = ["speech", "voice", "narration", "narrator", "narrate", "dialogue", "spoken", "tts"]
 
 [[infer]]
 mime = "audio/*"

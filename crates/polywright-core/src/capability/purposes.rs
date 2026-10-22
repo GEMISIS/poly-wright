@@ -152,20 +152,49 @@ pub fn makers(purpose: &str) -> Vec<Maker> {
     found
 }
 
-/// The purpose `text` (an agent's or kind's description) says the media
-/// `mime` is for, when a keyword in the table is in it.
+/// What may follow a keyword and still be that word: `song` in `songs`,
+/// `narrat` in `narration`, but not `score` in `scoreboard`.
+const ENDINGS: [&str; 10] = ["", "s", "es", "d", "ed", "ing", "r", "rs", "ion", "ions"];
+
+/// The lowercase words of `text`, split at anything that is not a letter or
+/// digit.
+fn words_of(text: &str) -> Vec<String> {
+    text.to_ascii_lowercase()
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether `keyword` (one word or a phrase, never empty: the table's tests
+/// see to it) is in `text`: it starts a word, and only an ordinary ending
+/// follows it.
+fn mentions(text: &str, keyword: &str) -> bool {
+    let (text, keyword) = (words_of(text), words_of(keyword));
+    let last = keyword.len();
+    text.windows(last).any(|window| {
+        window
+            .iter()
+            .zip(&keyword)
+            .enumerate()
+            .all(|(at, (word, key))| match at + 1 == last {
+                true => word
+                    .strip_prefix(key.as_str())
+                    .is_some_and(|ending| ENDINGS.contains(&ending)),
+                false => word == key,
+            })
+    })
+}
+
+/// The purpose `text` (the words that describe a stage, or an agent or its
+/// kinds) says the media `mime` is for, when a keyword in the table is in it
+/// as a word.
 pub fn infer(mime: &str, text: &str) -> Option<String> {
-    let text = text.to_ascii_lowercase();
     PURPOSES
         .infer
         .iter()
         .filter(|entry| overlaps(&entry.mime, mime))
-        .find(|entry| {
-            entry
-                .keywords
-                .iter()
-                .any(|word| text.contains(word.as_str()))
-        })
+        .find(|entry| entry.keywords.iter().any(|word| mentions(text, word)))
         .map(|entry| entry.purpose.clone())
 }
 

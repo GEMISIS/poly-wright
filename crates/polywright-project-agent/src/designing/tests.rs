@@ -54,6 +54,7 @@ fn a_stage_waits_for_a_provider_or_for_anything_at_all() {
 #[test]
 fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
     let snapshot = snapshot();
+    let tables = (&MediaRouting::default(), &MediaRouting::default());
     let render = StageNeed {
         purpose: None,
         stage: "render".to_string(),
@@ -67,17 +68,29 @@ fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
             models: models.iter().map(|m| m.to_string()).collect(),
         }]
     };
-    assert!(covered(&render, &named(&["muse-image-1.0"]), &snapshot));
+    assert!(covered(
+        &render,
+        &named(&["muse-image-1.0"]),
+        &snapshot,
+        tables
+    ));
     assert!(covered(
         &render,
         &named(&["meta/muse-image-1.0"]),
-        &snapshot
+        &snapshot,
+        tables
     ));
-    assert!(!covered(&render, &named(&["muse-spark-1.3"]), &snapshot));
+    assert!(!covered(
+        &render,
+        &named(&["muse-spark-1.3"]),
+        &snapshot,
+        tables
+    ));
     assert!(!covered(
         &render,
         &named(&["google/muse-image-1.0"]),
-        &snapshot
+        &snapshot,
+        tables
     ));
     // Veo is known but not set up.
     let film = StageNeed {
@@ -85,8 +98,13 @@ fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
         reads: Vec::new(),
         ..render.clone()
     };
-    assert!(!covered(&film, &named(&["veo-3.1-fast"]), &snapshot));
-    assert!(!covered(&render, &[], &snapshot));
+    assert!(!covered(
+        &film,
+        &named(&["veo-3.1-fast"]),
+        &snapshot,
+        tables
+    ));
+    assert!(!covered(&render, &[], &snapshot, tables));
 }
 
 #[test]
@@ -104,4 +122,100 @@ fn routing_reads_as_each_stage_and_its_model() {
         routing_words(&picks),
         "PolyWright chose each stage's model: plan on muse-spark-1.3, render waits for a model."
     );
+}
+
+fn audio_model(provider: &str, id: &str) -> ModelInfo {
+    ModelInfo {
+        provider: provider.to_string(),
+        model: id.to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string()],
+        output_types: vec!["audio/*".to_string()],
+        supports_tools: false,
+        configured: true,
+        pricing: None,
+    }
+}
+
+#[test]
+fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_covered() {
+    let music = StageNeed {
+        purpose: Some("music".to_string()),
+        stage: "render".to_string(),
+        reads: Vec::new(),
+        writes: vec!["audio/*".to_string()],
+        tools: false,
+    };
+    let pinned = |name: &str| {
+        vec![StageModels {
+            stage: "render".to_string(),
+            models: vec![name.to_string()],
+        }]
+    };
+    let none = MediaRouting::default();
+    let (models, providers, order) = snapshot();
+    let with = |extra: &[ModelInfo]| {
+        let mut all = models.clone();
+        all.extend(extra.iter().cloned());
+        (all, providers.clone(), order.clone())
+    };
+    let mystery = audio_model("acme", "tunesmith-1");
+    let lyria = audio_model("google", "lyria-3-pro-preview");
+    let speech = audio_model("openai", "gpt-audio-mini");
+
+    // An unknown model covers the stage while nothing made for music is set up.
+    let alone = with(std::slice::from_ref(&mystery));
+    assert!(covered(
+        &music,
+        &pinned("tunesmith-1"),
+        &alone,
+        (&none, &none)
+    ));
+    // A speech model is known not to make music.
+    let speechy = with(std::slice::from_ref(&speech));
+    assert!(!covered(
+        &music,
+        &pinned("gpt-audio-mini"),
+        &speechy,
+        (&none, &none)
+    ));
+    // A run showed the model can't: either table's mark uncovers it.
+    let mut marked = MediaRouting::default();
+    marked.mark_unfit("tunesmith-1", "music", "refused");
+    assert!(!covered(
+        &music,
+        &pinned("tunesmith-1"),
+        &alone,
+        (&marked, &none)
+    ));
+    assert!(!covered(
+        &music,
+        &pinned("acme/tunesmith-1"),
+        &alone,
+        (&none, &marked)
+    ));
+    // A mark for another purpose changes nothing.
+    assert!(covered(
+        &StageNeed {
+            purpose: Some("sound_effect".to_string()),
+            ..music.clone()
+        },
+        &pinned("tunesmith-1"),
+        &alone,
+        (&marked, &none)
+    ));
+    // Once a model made for music is set up, the unknown one gives way.
+    let both = with(&[mystery, lyria]);
+    assert!(!covered(
+        &music,
+        &pinned("tunesmith-1"),
+        &both,
+        (&none, &none)
+    ));
+    assert!(covered(
+        &music,
+        &pinned("lyria-3-pro-preview"),
+        &both,
+        (&none, &none)
+    ));
 }

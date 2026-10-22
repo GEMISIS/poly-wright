@@ -549,17 +549,22 @@ fn a_stage_that_makes_media_takes_the_purpose_a_need_names_else_the_words_say() 
         known("image/*", Direction::Write, Some("sprite")),
         known("audio/*", Direction::Write, Some("sound_effect")),
     ];
-    assign_purposes(&mut stages[..3], &needs[..2], "composes theme music");
+    assign_purposes(
+        &mut stages[..2],
+        &json!({}),
+        &needs[..2],
+        "composes theme music",
+    );
     // The words say music; the plan stage and the named purpose are left.
     assert_eq!(stages[0].purpose, None);
     assert_eq!(stages[1].purpose.as_deref(), Some("music"));
     assert_eq!(stages[2].purpose.as_deref(), Some("speech"));
     // A need that names it wins over the words.
-    assign_purposes(&mut stages[3..], &needs, "composes theme music");
+    assign_purposes(&mut stages[3..], &json!({}), &needs, "composes theme music");
     assert_eq!(stages[3].purpose.as_deref(), Some("sound_effect"));
     // Nothing to go on: none.
     let mut blank = [render(None)];
-    assign_purposes(&mut blank, &[], "reads maps");
+    assign_purposes(&mut blank, &json!({}), &[], "reads maps");
     assert_eq!(blank[0].purpose, None);
 }
 
@@ -609,4 +614,80 @@ fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
             Some("sound_effect".to_string())
         ]
     );
+}
+
+#[test]
+fn only_a_planner_s_failures_are_cut_from_a_media_stage_and_a_way_out_is_kept() {
+    let registry = MimeRegistry::builtin();
+    let mut graph = music_graph();
+    graph["edges"] = json!([
+        {"name": "done", "from": "plan", "to": "render", "when": "always"},
+        {"name": "pick", "from": "plan", "to": "render", "when": {"llm_choice": "go"}},
+        {"name": "failed", "from": "plan", "to": "render", "when": "error"},
+        {"name": "maxed", "from": "plan", "to": "render", "when": "max_iterations"},
+        {"name": "stuck", "from": "plan", "to": "render", "when": "stuck"},
+    ]);
+    assert!(media_stages(&mut graph, &registry));
+    let edges = graph["edges"].as_array().unwrap();
+    let names: Vec<&str> = edges.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    // The ones that go on from a plan that worked are gated, not dropped.
+    assert_eq!(names, ["done", "pick"]);
+    assert!(
+        edges
+            .iter()
+            .all(|edge| edge["gate"]["require_regions"] == json!(["brief"]))
+    );
+
+    // When the failure is the planner's only way out, it stays, gated.
+    let mut only = music_graph();
+    only["edges"] = json!([{"name": "failed", "from": "plan", "to": "render", "when": "error"}]);
+    assert!(media_stages(&mut only, &registry));
+    assert_eq!(only["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        only["edges"][0]["gate"]["require_regions"],
+        json!(["brief"])
+    );
+
+    // When the media stage has no other way in, its edge stays too.
+    let mut lone = music_graph();
+    lone["edges"] = json!([
+        {"name": "failed", "from": "plan", "to": "render", "when": "error"},
+        {"name": "report", "from": "plan", "to": "report"},
+    ]);
+    media_stages(&mut lone, &registry);
+    let names: Vec<&str> = lone["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["failed", "report"]);
+}
+
+#[test]
+fn each_media_stage_takes_its_purpose_from_its_own_words() {
+    let graph = json!({"stages": [
+        {"name": "theme", "description": "Writes the theme song"},
+        {"name": "voices", "description": "Records the narration"},
+        {"name": "other"},
+    ]});
+    let mut stages = [
+        need("theme", &[], &["audio/*"], false),
+        need("voices", &[], &["audio/*"], false),
+        need("other", &[], &["audio/*"], false),
+    ];
+    // The agent's words say music and speech, which would fit both; with
+    // several media stages they are not used.
+    assign_purposes(&mut stages, &graph, &[], "makes music and narration");
+    assert_eq!(stages[0].purpose.as_deref(), Some("music"));
+    assert_eq!(stages[1].purpose.as_deref(), Some("speech"));
+    assert_eq!(stages[2].purpose, None);
+    // A lone media stage may take the agent's words.
+    let mut lone = [need("other", &[], &["audio/*"], false)];
+    assign_purposes(&mut lone, &graph, &[], "makes music");
+    assert_eq!(lone[0].purpose.as_deref(), Some("music"));
+    // A word that only starts with a keyword says nothing.
+    let mut board = [need("other", &[], &["audio/*"], false)];
+    assign_purposes(&mut board, &graph, &[], "keeps a scoreboard");
+    assert_eq!(board[0].purpose, None);
 }

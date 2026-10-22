@@ -14,25 +14,47 @@
 
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
 use polywright_core::capability::routing;
+use polywright_core::specialist::stage_models;
 use polywright_core::task::{TaskRecord, TaskStatus};
 
-use crate::designing::waits;
+use crate::designing::{Ready, waits};
 use crate::repair;
 use crate::service::Service;
 use crate::tasks::failed;
 
-/// Words in a failed task's error that say the provider refused the request
-/// as one it doesn't support or can't read, in lowercase. A key or
-/// connection trouble is not one of these.
-const UNSUPPORTED: [&str; 8] = [
-    "unsupported",
-    "not supported",
-    "invalid request",
-    "invalid_request",
-    "bad-request",
-    "bad request",
-    "rejected the request",
-    "status 400",
+/// Words in a failed task's error that say the provider can't do what the
+/// request asks of this model, in lowercase. Leviath tags many refusals
+/// `[bad-request]`; only wording about what the model supports counts.
+const UNSUPPORTED: [&str; 9] = [
+    "modalities",
+    "modality",
+    "does not support",
+    "doesn't support",
+    "do not support",
+    "not supported for this model",
+    "not supported by this model",
+    "unsupported parameter",
+    "unsupported value",
+];
+
+/// Words that say the request was refused for another reason: what it said,
+/// its size, or the account, however the error is tagged.
+const OTHER_REASONS: [&str; 15] = [
+    "policy",
+    "safety",
+    "moderation",
+    "content filter",
+    "quota",
+    "billing",
+    "payment",
+    "credit",
+    "rate limit",
+    "too long",
+    "too large",
+    "context length",
+    "token limit",
+    "413",
+    "422",
 ];
 
 /// How much of the provider's words the reason keeps.
@@ -41,7 +63,8 @@ const REASON_CHARS: usize = 160;
 /// Whether `message` says the provider refused the request as unsupported.
 pub(crate) fn unsupported(message: &str) -> bool {
     let lower = message.to_lowercase();
-    UNSUPPORTED.iter().any(|words| lower.contains(words))
+    !OTHER_REASONS.iter().any(|words| lower.contains(words))
+        && UNSUPPORTED.iter().any(|words| lower.contains(words))
 }
 
 impl Service {
@@ -49,30 +72,51 @@ impl Service {
     /// failure that says the provider refused a request for media of some
     /// purpose marks the model its stage ran on unfit for that purpose and
     /// says what happens next. Any other status is returned as it is.
-    pub(crate) fn media_refusal(&self, record: &TaskRecord, status: TaskStatus) -> TaskStatus {
+    pub(crate) fn media_refusal(
+        &self,
+        (record, stage): (&TaskRecord, Option<&str>),
+        status: TaskStatus,
+    ) -> TaskStatus {
         let TaskStatus::Failed { message } = &status else {
             return status;
         };
         if !unsupported(message) {
             return status;
         }
-        match self.refused_stage(record) {
+        match self.refused_stage(record, stage) {
             Some((stage, model)) => self.learn_from_refusal(record, &stage, &model, message),
             None => status,
         }
     }
 
-    /// The stage of the project agent `record` ran that makes media for a
-    /// purpose, and the model it ran on, as the routing tables say.
-    fn refused_stage(&self, record: &TaskRecord) -> Option<(StageNeed, String)> {
+    /// The stage `record`'s project agent was last in, when it makes media
+    /// for a purpose, and the model that stage ran on: the one its graph
+    /// names as it runs now.
+    fn refused_stage(
+        &self,
+        record: &TaskRecord,
+        last: Option<&str>,
+    ) -> Option<(StageNeed, String)> {
+        let last = last?;
         let specialist = self.project_specialist(&record.specialist)?;
         let (kinds, registry) = self.kinds().ok()?;
         let stage = repair::stage_needs_for(&specialist, &specialist.graph, &kinds, &registry)
             .into_iter()
-            .find(|stage| !stage.writes.is_empty() && stage.purpose.is_some())?;
-        let snapshot = self.snapshot().ok()?;
-        let routed = self.route_stages(std::slice::from_ref(&stage), Scope::Agent, &snapshot);
-        let model = routed.first()?.pick.route()?.model.clone();
+            .find(|stage| stage.stage == last)
+            .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())?;
+        // The graph a dispatch runs, which may re-route what the saved one
+        // names. One that would wait ran on nothing, so nothing is to blame.
+        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
+            return None;
+        };
+        // A dispatch that runs has a model on every stage that makes media:
+        // the one the graph named and set up covers, or the one routed.
+        let model = stage_models(&definition.graph)
+            .into_iter()
+            .filter(|named| named.stage == stage.stage)
+            .flat_map(|named| named.models)
+            .next()
+            .expect("a stage that runs on a model names it");
         Some((stage, model))
     }
 
@@ -88,13 +132,12 @@ impl Service {
         let purpose = stage.purpose.clone().unwrap_or_default();
         let said: String = message.chars().take(REASON_CHARS).collect();
         let reason = format!("the provider refused its request for {purpose}: {said}");
-        if self.store.exists() {
-            let marked = self.change_project_table(&mut |table| {
-                table.mark_unfit(model, &purpose, &reason);
-            });
-            if let Err(problem) = marked {
-                self.warn(problem);
-            }
+        // The agent was read from the project's state, so there is a table.
+        let marked = self.change_project_table(&mut |table| {
+            table.mark_unfit(model, &purpose, &reason);
+        });
+        if let Err(problem) = marked {
+            self.warn(problem);
         }
         let name = bare_id(model);
         let lead = format!(

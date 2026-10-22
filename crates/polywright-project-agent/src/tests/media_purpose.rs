@@ -237,7 +237,7 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
     let (unit, record) = refusing();
     let said = unit
         .service
-        .media_refusal(&record, failed(BAD_REQUEST.to_string()));
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
@@ -263,7 +263,7 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
     assert!(offered);
     // The same refusal again changes nothing in the table.
     unit.service
-        .media_refusal(&record, failed(BAD_REQUEST.to_string()));
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
     let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
     assert_eq!(table.unfit.len(), 1);
 }
@@ -279,7 +279,7 @@ fn a_refused_request_with_another_model_set_up_says_to_run_again() {
     ]));
     let said = unit
         .service
-        .media_refusal(&record, failed(BAD_REQUEST.to_string()));
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
@@ -290,7 +290,11 @@ fn a_refused_request_with_another_model_set_up_says_to_run_again() {
 fn only_a_refusal_of_media_by_a_project_agent_with_a_purpose_is_learned_from() {
     let (unit, record) = refusing();
     let unchanged = |record: &polywright_core::task::TaskRecord, status: TaskStatus| {
-        assert_eq!(unit.service.media_refusal(record, status.clone()), status);
+        assert_eq!(
+            unit.service
+                .media_refusal((record, Some("render")), status.clone()),
+            status
+        );
     };
     unchanged(&record, TaskStatus::Succeeded);
     unchanged(&record, failed("the API key was rejected: 401".to_string()));
@@ -316,7 +320,7 @@ fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so()
     record.conversation = None;
     let TaskStatus::Failed { message } = unit
         .service
-        .media_refusal(&record, failed(BAD_REQUEST.to_string()))
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
     else {
         unreachable!()
     };
@@ -331,7 +335,7 @@ fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so()
         )));
     let TaskStatus::Failed { message } = unit
         .service
-        .media_refusal(&record, failed(BAD_REQUEST.to_string()))
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
     else {
         unreachable!()
     };
@@ -374,4 +378,127 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
     assert_eq!(edges.len(), 1);
     assert!(edges[0].get("gate").is_some());
     h.stop();
+}
+
+#[test]
+fn only_wording_about_what_a_model_supports_counts_as_a_refusal() {
+    use crate::media_refusal::unsupported;
+    for yes in [
+        "[bad-request] this model does not support the requested modalities",
+        "HTTP 400: audio output is not supported for this model",
+        "400 Unsupported parameter: 'audio'",
+        "the model doesn't support that",
+    ] {
+        assert!(unsupported(yes), "{yes}");
+    }
+    for no in [
+        "[bad-request] HTTP 413: request entity too large",
+        "[bad-request] 422 unprocessable",
+        "[bad-request] blocked by the safety policy; modalities were fine",
+        "[bad-request] prompt too long for this model",
+        "[bad-request] billing quota exceeded: does not support more",
+        "[bad-request] status 400",
+        "[bad-request] invalid request",
+        "the API key was rejected: 401",
+    ] {
+        assert!(!unsupported(no), "{no}");
+    }
+}
+
+#[test]
+fn only_a_media_stage_the_task_was_last_in_is_learned_from() {
+    let (unit, record) = refusing();
+    let said = |stage: Option<&str>| {
+        unit.service
+            .media_refusal((&record, stage), failed(BAD_REQUEST.to_string()))
+    };
+    // The planning stage, a stage that isn't there, or none known: no mark.
+    for stage in [Some("compose"), Some("nowhere"), None] {
+        assert_eq!(said(stage), failed(BAD_REQUEST.to_string()), "{stage:?}");
+    }
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.unfit.is_empty());
+    // The render stage is.
+    assert_ne!(said(Some("render")), failed(BAD_REQUEST.to_string()));
+}
+
+#[test]
+fn the_model_the_graph_pins_is_the_one_marked_and_the_next_dispatch_leaves_it() {
+    let rig = Rig::new(Vec::new());
+    let mut maker = music_maker();
+    maker.graph["stages"][1]["model"]["models"][0]["model"] = json!("tunesmith-2");
+    rig.store.inner.save_specialist(&maker).unwrap();
+    rig.backend.inner.on_models(Ok(vec![
+        spark(),
+        hearing(model("acme", "tunesmith-1", &["audio/*"], true)),
+        hearing(model("acme", "tunesmith-2", &["audio/*"], true)),
+    ]));
+    rig.backend.inner.on_providers(Ok((
+        vec![provider("meta", true), provider("acme", true)],
+        vec!["meta".to_string(), "acme".to_string()],
+    )));
+    let unit = rig.unit();
+    let mut record = super::records::task(1, TaskStatus::Succeeded, &[]);
+    record.specialist = "music-maker".to_string();
+    record.title = "Score level 1".to_string();
+    // The saved pin still covers the stage, so the run used it.
+    let pinned = |unit: &Unit| match unit.service.ready(&maker).unwrap() {
+        crate::designing::Ready::Run(run) => run.graph["stages"][1]["model"]["models"][0]["model"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(pinned(&unit), "tunesmith-2");
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(
+        message.starts_with("tunesmith-2 can't make music"),
+        "{message}"
+    );
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-2", "music"));
+    assert!(!table.is_unfit("tunesmith-1", "music"));
+    // The graph that names it no longer runs on it.
+    assert_eq!(pinned(&unit), "tunesmith-1");
+}
+
+/// `model`, reading audio too, as a stage that sees a clip region needs.
+fn hearing(mut model: ModelInfo) -> ModelInfo {
+    model.input_types.push("audio/*".to_string());
+    model
+}
+
+#[test]
+fn a_project_whose_kinds_cannot_be_read_is_not_learned_from() {
+    let (unit, record) = refusing();
+    unit.rig.store.fail.set("load_kinds");
+    let status = failed(BAD_REQUEST.to_string());
+    assert_eq!(
+        unit.service
+            .media_refusal((&record, Some("render")), status.clone()),
+        status
+    );
+}
+
+#[test]
+fn a_models_table_that_cannot_be_saved_is_warned_about_and_the_refusal_still_told() {
+    let (unit, record) = refusing();
+    let marker = unit.rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(marker.join(routing::ROUTING_FILE), "not [ toml").unwrap();
+    let TaskStatus::Failed { message } = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+    else {
+        unreachable!()
+    };
+    assert!(message.contains("can't make music"), "{message}");
+    // The broken file is left as the user has it.
+    let kept = std::fs::read_to_string(marker.join(routing::ROUTING_FILE)).unwrap();
+    assert_eq!(kept, "not [ toml");
 }

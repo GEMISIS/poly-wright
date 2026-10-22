@@ -28,7 +28,10 @@ use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
 use polywright_core::capability::resolve::{MUSE_SPARK, Scope, StageNeed, StagePick, bare_id};
-use polywright_core::capability::{CapabilityStatus, ModelInfo, ModelRoute, handles};
+use polywright_core::capability::routing::MediaRouting;
+use polywright_core::capability::{
+    CapabilityStatus, Fitness, ModelInfo, ModelRoute, handles, suits_all,
+};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
@@ -266,7 +269,7 @@ impl Service {
             (&produces, &consumes),
             &kinds,
         );
-        repair::assign_purposes(&mut needs, &known, &hints);
+        repair::assign_purposes(&mut needs, &graph, &known, &hints);
         let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         // A stage that only handles text runs on Muse Spark, named bare (no
         // provider known, so none pinned), even when the catalog lists none:
@@ -391,9 +394,10 @@ impl Service {
             return Ok(Ready::Run(Box::new(definition)));
         }
         let snapshot = self.snapshot()?;
+        let (project, user) = self.routing_tables();
         let uncovered: Vec<StageNeed> = media
             .into_iter()
-            .filter(|need| !covered(need, &named, &snapshot))
+            .filter(|need| !covered(need, &named, &snapshot, (&project, &user)))
             .collect();
         let routed = self.route_stages(&uncovered, Scope::Agent, &snapshot);
         let mut picks = Vec::new();
@@ -433,17 +437,37 @@ pub(crate) fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
     }
 }
 
-/// Whether a model `need`'s stage names, set up now, handles its content.
-fn covered(need: &StageNeed, named: &[StageModels], (models, _, _): &Snapshot) -> bool {
+/// Whether a model `need`'s stage names, set up now, handles its content
+/// and is still a choice: neither table marks it unfit for the purpose, and
+/// when it is not known to be made for it, no model that is is set up.
+fn covered(
+    need: &StageNeed,
+    named: &[StageModels],
+    (models, _, _): &Snapshot,
+    (project, user): (&MediaRouting, &MediaRouting),
+) -> bool {
     let names = named
         .iter()
         .find(|stage| stage.stage == need.stage)
         .map(|stage| stage.models.as_slice())
         .unwrap_or_default();
     let content = need.content();
-    models
+    let usable: Vec<&ModelInfo> = models
         .iter()
         .filter(|model| model.configured && handles(model, &content))
+        .filter(|model| {
+            !need.purpose.as_deref().is_some_and(|purpose| {
+                project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)
+            })
+        })
+        .collect();
+    let made_for_it = need.purpose.is_some()
+        && usable
+            .iter()
+            .any(|model| suits_all(model, &content) == Fitness::Verified);
+    usable
+        .into_iter()
+        .filter(|model| !made_for_it || suits_all(model, &content) == Fitness::Verified)
         .any(|model| names.iter().any(|name| is_named(model, name)))
 }
 
