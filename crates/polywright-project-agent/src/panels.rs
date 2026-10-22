@@ -31,7 +31,7 @@ use pipeui_core::{Code, Diagnostic, Report};
 use polywright_backend::tools::{PanelsDesigned, PanelsPlanned};
 use polywright_core::kind::KindCatalog;
 use polywright_core::panel::{self, PanelFile, PanelStorage};
-use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
+use polywright_core::task::{TaskLanding, TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
 
 use crate::PanelValidator;
@@ -57,6 +57,11 @@ pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel fi
 
 /// What the summary says of a panel the builder's own check rejected.
 pub(crate) const REJECTED: &str = "the builder's check rejected it";
+
+/// The note on a panel designer task whose run failed after it added
+/// panels, before why.
+pub(crate) const RUN_ENDED_EARLY: &str =
+    "The panels above were added; the builder's run ended early, after them: ";
 
 /// The note when a designer task's workspace could not be checked.
 pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
@@ -493,6 +498,21 @@ impl Gathered {
         match &self.allowed {
             Some(allowed) => landing.fence = Some(allowed.clone()),
             None => landing.unfenced = Some(why.clone()),
+        }
+    }
+
+    /// How a panel designer task whose run ended `status` ended: one that
+    /// failed after its builders added panels succeeded with them, since
+    /// PolyWright checked and kept each as it came in and its run's later
+    /// stages only check and report; why the run failed becomes a note on
+    /// `result`. A stopped task stays stopped.
+    pub(crate) fn outcome(&self, status: TaskStatus, result: &mut TaskResult) -> TaskStatus {
+        match status {
+            TaskStatus::Failed { message } if !self.added.is_empty() => {
+                result.notes.push(format!("{RUN_ENDED_EARLY}{message}"));
+                TaskStatus::Succeeded
+            }
+            status => status,
         }
     }
 

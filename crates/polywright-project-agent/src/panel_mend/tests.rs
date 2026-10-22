@@ -180,10 +180,10 @@ fn the_common_slips_are_mended_without_a_model() {
     assert_eq!(mend_locally(UNQUOTED), None);
     assert_eq!(mend_locally(r#"{"a" 1}"#), None);
     // As many slips as it mends, and one more.
-    let four = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5}"#;
-    assert!(parses(&mend_locally(four).unwrap()));
-    let five = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5 "f": 6}"#;
-    assert_eq!(mend_locally(five), None);
+    let six = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5 "f": 6 "g": 7}"#;
+    assert!(parses(&mend_locally(six).unwrap()));
+    let seven = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5 "f": 6 "g": 7 "h": 8}"#;
+    assert_eq!(mend_locally(seven), None);
     // Cut short, even inside a string: what is open is closed.
     let cut = r#"{"a": [{"b": "x\"y"#;
     assert_eq!(
@@ -197,13 +197,69 @@ fn the_common_slips_are_mended_without_a_model() {
     assert!(parses(&mend_locally(lines).unwrap()));
 }
 
+/// The panel files builders wrote in a live run that didn't parse, each
+/// mended without a model into a document that keeps a panel's shape.
+#[test]
+fn builders_broken_panel_files_are_mended_into_panels() {
+    let files = [
+        // A closer too many in a transform's test, again and again.
+        include_str!("fixtures/overview-0163.json"),
+        include_str!("fixtures/cut-0641.json"),
+        include_str!("fixtures/levels-0090.json"),
+        // A test's object left open before its list ends.
+        include_str!("fixtures/overview-0091.json"),
+        // A closer too many at the very end: removing the nearest one
+        // would close `ui` early and hoist its `gap` and `kind`.
+        include_str!("fixtures/levels-0102.json"),
+    ];
+    for text in files {
+        assert!(!parses(text));
+        let mended = mend_locally(text).expect("mended without a model");
+        let doc: serde_json::Value = serde_json::from_str(&mended).unwrap();
+        assert!(kept_shape(&doc), "{mended}");
+        assert!(doc["ui"].is_object(), "{mended}");
+    }
+}
+
+#[test]
+fn a_mend_that_breaks_a_panel_s_shape_is_not_taken() {
+    // Parses, but `gap` has left `ui` for the top.
+    let hoisted = json!({"pipeui": 1, "ui": {"kind": "column"}, "gap": 10});
+    assert!(!kept_shape(&hoisted));
+    // An element's children are elements.
+    let flat = json!({"ui": {"kind": "column", "children": [{"kind": "text"}, "gap"]}});
+    assert!(!kept_shape(&flat));
+    assert!(!kept_shape(&json!({"pipeui": 1, "ui": {"children": 3}})));
+    // A document whose `ui` was closed into something else has none.
+    assert!(!kept_shape(
+        &json!({"pipeui": 1, "transforms": {"t": {"ui": {}}}})
+    ));
+    // Any JSON but a panel keeps its shape, and a wrapped answer does.
+    assert!(kept_shape(&json!({"gap": 10, "items": [1, "a"]})));
+    assert!(kept_shape(
+        &json!({"id": "a", "title": "A", "pipeui": {"pipeui": 1}})
+    ));
+    // A tail closer too many: the nearest removal would hoist `gap`.
+    let tail =
+        r#"{"pipeui": 1, "ui": {"children": [{"kind": "text"}]}], "gap": 10, "kind": "column"}}"#;
+    let mended: serde_json::Value = serde_json::from_str(&mend_locally(tail).unwrap()).unwrap();
+    assert_eq!(
+        mended,
+        json!({"pipeui": 1, "ui": {"children": [{"kind": "text"}], "gap": 10, "kind": "column"}})
+    );
+    // A search that runs out of errors to look at gives up.
+    let mut none = 0;
+    assert_eq!(search("{\"a\" 1}".to_string(), 3, &mut none), None);
+}
+
 #[test]
 fn containers_that_name_no_kind_get_the_one_their_fields_say() {
     let mut doc = json!({"ui": {"kind": "column", "children": [
         {"title": "Levels", "children": [{"kind": "table", "id": "t"}]},
         {"children": [{"title": "Inner", "children": []}]},
         {"text": "no children, left for the check"},
-        7
+        7,
+        {"ratio": 0.3, "children": []}
     ]}});
     let given = mend_kinds(&mut doc);
     assert_eq!(
@@ -211,7 +267,8 @@ fn containers_that_name_no_kind_get_the_one_their_fields_say() {
         [
             "/ui/children/0: card",
             "/ui/children/1: column",
-            "/ui/children/1/children/0: card"
+            "/ui/children/1/children/0: card",
+            "/ui/children/4: split"
         ]
     );
     assert_eq!(doc["ui"]["children"][0]["kind"], "card");

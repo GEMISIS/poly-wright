@@ -82,8 +82,8 @@ pub(crate) fn asking(text: &str, error: &serde_json::Error) -> String {
     )
 }
 
-/// The most single-character fixes [`mend_locally`] makes.
-pub(crate) const LOCAL_FIXES: usize = 4;
+/// The most single-character fixes [`mend_locally`] makes in a row.
+pub(crate) const LOCAL_FIXES: usize = 6;
 
 /// How far before a parse error [`mend_locally`] looks for a closing
 /// brace or bracket too many.
@@ -104,45 +104,113 @@ fn parses(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text).is_ok()
 }
 
+/// The most parse errors [`mend_locally`] looks at, across every path it
+/// tries, so a hopeless file costs little.
+pub(crate) const SEARCH_BUDGET: usize = 256;
+
+/// The keys a panel document has at its top, and the answer that wraps
+/// one (`id`, `title`, `description`, `pipeui`).
+pub(crate) const DOCUMENT_KEYS: [&str; 12] = [
+    "pipeui",
+    "id",
+    "title",
+    "description",
+    "edits",
+    "schemas",
+    "ui",
+    "sources",
+    "transforms",
+    "commands",
+    "sinks",
+    "pipes",
+];
+
 /// `text` mended without a model, for the slips a model makes most: a
 /// closing brace or bracket too many or too few, or a missing comma. At
-/// each parse error, the first of these that parses or moves the error
-/// further on is kept: removing a `}` or `]` at the error or just before
-/// it, nearest first, or adding a `,`, `}` or `]` there; up to
-/// [`LOCAL_FIXES`] times. `None` when that doesn't make it parse.
+/// each parse error it tries, in turn, removing a `}` or `]` at the error
+/// or just before it, nearest first, or adding a `,`, `}` or `]` there,
+/// following each that parses or moves the error further on, up to
+/// [`LOCAL_FIXES`] edits deep and [`SEARCH_BUDGET`] errors in all. Only a
+/// whole document that keeps a panel's shape is taken ([`kept_shape`]): a
+/// closer removed at the end of a file can close `ui` early and hoist its
+/// keys to the top, which parses but is no panel. `None` when no such
+/// mend is found.
 pub(crate) fn mend_locally(text: &str) -> Option<String> {
-    let mut text = text.to_owned();
-    for _ in 0..LOCAL_FIXES {
-        let Err(error) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return Some(text);
-        };
-        if error.is_eof() {
-            // Cut short: close what is still open, innermost first.
-            text = format!("{text}{}", unclosed(&text));
-            continue;
-        }
-        let at = offset(&text, &error);
-        let bytes = text.as_bytes();
-        // Each candidate edits ASCII bytes at character boundaries, so it
-        // stays text.
-        let edit = |cut: usize, add: &[u8], skip: usize| {
-            let (head, tail) = bytes.split_at(cut.min(bytes.len()));
-            let tail = tail.get(skip..).unwrap_or_default();
-            String::from_utf8([head, add, tail].concat()).unwrap_or_default()
-        };
-        let closers = (at.saturating_sub(LOOK_BACK)..=at)
-            .rev()
-            .filter(|&i| matches!(bytes.get(i), Some(b'}' | b']')))
-            .map(|i| edit(i, b"", 1));
-        let added = [b",", b"}", b"]"].into_iter().map(|add| edit(at, add, 0));
-        let further =
-            |candidate: &String| match serde_json::from_str::<serde_json::Value>(candidate) {
-                Ok(_) => true,
-                Err(next) => offset(candidate, &next) > at + 1,
-            };
-        text = closers.chain(added).find(further)?;
+    let mut budget = SEARCH_BUDGET;
+    search(text.to_owned(), LOCAL_FIXES, &mut budget)
+}
+
+/// [`mend_locally`] from `text`, with `depth` edits and `budget` errors
+/// left.
+fn search(text: String, depth: usize, budget: &mut usize) -> Option<String> {
+    let error = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(doc) => return kept_shape(&doc).then_some(text),
+        Err(error) => error,
+    };
+    if depth == 0 || *budget == 0 {
+        return None;
     }
-    parses(&text).then_some(text)
+    *budget -= 1;
+    if error.is_eof() {
+        // Cut short: close what is still open, innermost first.
+        let closed = format!("{text}{}", unclosed(&text));
+        return search(closed, depth - 1, budget);
+    }
+    let at = offset(&text, &error);
+    let bytes = text.as_bytes();
+    // Each candidate edits ASCII bytes at character boundaries, so it
+    // stays text.
+    let edit = |cut: usize, add: &[u8], skip: usize| {
+        let (head, tail) = bytes.split_at(cut.min(bytes.len()));
+        let tail = tail.get(skip..).unwrap_or_default();
+        String::from_utf8([head, add, tail].concat()).unwrap_or_default()
+    };
+    let closers = (at.saturating_sub(LOOK_BACK)..=at)
+        .rev()
+        .filter(|&i| matches!(bytes.get(i), Some(b'}' | b']')))
+        .map(|i| edit(i, b"", 1));
+    let added = [b",", b"}", b"]"].into_iter().map(|add| edit(at, add, 0));
+    let further = |candidate: &String| match serde_json::from_str::<serde_json::Value>(candidate) {
+        Ok(_) => true,
+        Err(next) => offset(candidate, &next) > at + 1,
+    };
+    let candidates: Vec<String> = closers.chain(added).filter(further).collect();
+    candidates
+        .into_iter()
+        .find_map(|candidate| search(candidate, depth - 1, budget))
+}
+
+/// Whether `doc` keeps a panel's shape, as far as a mend can tell: a
+/// document that has a `ui` or a `pipeui` has only a document's keys at its
+/// top ([`DOCUMENT_KEYS`]), and every `children` in it holds only
+/// elements. Any other JSON keeps its shape.
+pub(crate) fn kept_shape(doc: &serde_json::Value) -> bool {
+    let top = doc.as_object();
+    let panel = top.is_some_and(|top| top.contains_key("ui") || top.contains_key("pipeui"));
+    let keys_kept = !panel
+        || top
+            .into_iter()
+            .flat_map(|top| top.keys())
+            .all(|key| DOCUMENT_KEYS.contains(&key.as_str()));
+    // A document (not an answer wrapping one) keeps its `ui` at its top.
+    let document = doc.get("pipeui").is_some_and(serde_json::Value::is_number);
+    let ui_kept = !document || doc.get("ui").is_some_and(serde_json::Value::is_object);
+    keys_kept && ui_kept && children_kept(doc)
+}
+
+/// Whether every `children` in `value` holds only objects.
+fn children_kept(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(fields) => fields.iter().all(|(key, field)| {
+            let elements = key != "children"
+                || field
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(serde_json::Value::is_object));
+            elements && children_kept(field)
+        }),
+        serde_json::Value::Array(items) => items.iter().all(children_kept),
+        _ => true,
+    }
 }
 
 /// The closing brackets and braces `text` still needs, innermost first
@@ -239,7 +307,8 @@ pub(crate) fn mend_nodes(doc: &mut serde_json::Value) -> Vec<String> {
 }
 
 /// Give each element of `doc`'s `ui` that names no kind the one its fields
-/// say it is: a container with a `title` is a `card`, any other container
+/// say it is: a container with a `ratio` is a `split`, one with a `title` a
+/// `card`, any other container
 /// a `column`; the elements given one, by where they are.
 pub(crate) fn mend_kinds(doc: &mut serde_json::Value) -> Vec<String> {
     let mut given = Vec::new();
@@ -296,9 +365,10 @@ fn kinds_in(element: &mut serde_json::Value, at: &str, given: &mut Vec<String>) 
         return;
     };
     if !fields.contains_key("kind") && fields.contains_key("children") {
-        let kind = match fields.contains_key("title") {
-            true => "card",
-            false => "column",
+        let kind = match (fields.contains_key("ratio"), fields.contains_key("title")) {
+            (true, _) => "split",
+            (false, true) => "card",
+            (false, false) => "column",
         };
         fields.insert("kind".to_owned(), serde_json::Value::from(kind));
         given.push(format!("{at}: {kind}"));

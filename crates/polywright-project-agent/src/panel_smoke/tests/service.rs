@@ -118,6 +118,72 @@ fn a_builder_s_panel_that_doesn_t_work_is_refused_and_one_that_does_is_built() {
 }
 
 #[test]
+fn a_panel_whose_very_file_looked_wrong_is_refused_with_what_to_change() {
+    use crate::look_desk::{Judged, LookVerdict, panel_hash, read_verdict, write_verdict};
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    building(&unit, dir.path());
+    let text = plain().to_string();
+    put(dir.path(), ".polywright/panels/cards.json", &text);
+    let verdict = |hash: String| LookVerdict {
+        hash,
+        judged: Judged::Repair,
+        problems: vec!["The text is clipped.".to_owned()],
+        summary: "Cramped.".to_owned(),
+    };
+    write_verdict(dir.path(), "cards", &verdict(panel_hash(&text)));
+    // A look its check asked for meanwhile is answered, here at once.
+    put(
+        dir.path(),
+        ".polywright/local/panel-check/look/other.request.json",
+        r#"{"hash": "h", "title": "Other"}"#,
+    );
+    let output = polywright_backend::WorkerOutput {
+        run_id: "run_cards".to_owned(),
+        stage: polywright_backend::tools::PANEL_BUILDER_STAGE.to_owned(),
+        content: json!({"id": "cards", "title": "Cards", "description": "Every card."}).to_string(),
+        running: false,
+    };
+    unit.rig
+        .backend
+        .inner
+        .set_worker_outputs(Ok(vec![output.clone()]));
+    let task = TaskId("task_p".to_owned());
+    unit.service.pop_in(&task);
+    let refused = {
+        let state = unit.service.state();
+        let Phase::Building(building) = &state.panel_tasks[&task].phase else {
+            panic!("still building");
+        };
+        building.refusals()
+    };
+    assert_eq!(refused.len(), 1);
+    assert!(
+        refused[0].1.contains("its screenshot needs work: Cramped."),
+        "{}",
+        refused[0].1
+    );
+    assert_eq!(
+        read_verdict(dir.path(), "other").unwrap().judged,
+        Judged::Unjudged
+    );
+    // A verdict on an earlier file is no reason: the panel as it is now
+    // is built.
+    write_verdict(dir.path(), "cards", &verdict("earlier".to_owned()));
+    let again = polywright_backend::WorkerOutput {
+        run_id: "run_cards_again".to_owned(),
+        ..output
+    };
+    unit.rig.backend.inner.set_worker_outputs(Ok(vec![again]));
+    unit.service.pop_in(&task);
+    let state = unit.service.state();
+    let Phase::Building(building) = &state.panel_tasks[&task].phase else {
+        panic!("still building");
+    };
+    assert_eq!(building.built, [("cards".to_owned(), "Cards".to_owned())]);
+}
+
+#[test]
 fn the_service_knows_its_agents_and_its_project_as_a_world() {
     let unit = Rig::new(Vec::new()).unit();
     let service = &unit.service;
@@ -212,6 +278,7 @@ fn the_builders_check_uses_the_panel_when_it_has_a_runner() {
         work: temp.path().join("work"),
         project: temp.path().join("project"),
         storage: PanelStorage::Committed,
+        look_wait: std::time::Duration::ZERO,
     };
     let file = crate::pipeline::panel_file(site.storage, "board");
     put(&site.work, &file, &stuck().to_string());

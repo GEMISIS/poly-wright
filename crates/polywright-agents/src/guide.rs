@@ -57,7 +57,7 @@ Every panel is built around what the user does in it:
 - The primary action and the list show without scrolling at 1200x800; give tall elements (images, editors, logs) a height.
 
 ## How a panel is checked
-`polywright__check_panel`, and PolyWright when the panel lands, check its document and transforms' tests, then use it headless with the project's items and with none (every button clicked, first row picked, form submitted): engine errors, controls that never reach their sinks, values a sink can't take, the rules above and an agent the project lacks are errors. Its screenshot is then reviewed for layout, hierarchy and empty-state guidance; one that needs work is built again once.
+`polywright__check_panel`, and PolyWright when the panel lands, check its document and transforms' tests, then use it headless with the project's items and with none (every button clicked, first row picked, form submitted): engine errors, controls that never reach their sinks, values a sink can't take, the rules above and an agent the project lacks are errors. Then PolyWright draws it and judges its screenshot for layout, hierarchy and empty-state guidance, before it is accepted: a look that needs work is not clean, and the check says what to change.
 
 ## Opening things
 An `open` sink takes the user to what a panel shows: a file at a line, another panel, a task in the drawer, a History entry, a decision, the Agents page, a Settings section or the project's start page (the open targets above). Pipe a markdown `link`, a table's `select`, a graph's or a tree's `open` or a button's `click` (through a transform that builds the request) to it. It opens only when the user clicked, and never asks for approval.

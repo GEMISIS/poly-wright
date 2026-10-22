@@ -1,18 +1,19 @@
-//! The visual check, with a fake camera and a scripted Muse: previews are
-//! kept, a critique that asks for a repair is left for the check stage,
-//! and nothing is asked of a panel built again or one that can't be drawn.
+//! The visual check, with a fake camera and a scripted Muse: a look a
+//! builder's check asks for is drawn, kept as the preview and judged, and
+//! its verdict left on the look desk, always, within its budget; an
+//! accepted panel is only drawn.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use pipeui_core::compile;
 use polywright_backend::ReasonerError;
 use polywright_core::pipe_catalog::catalog;
-use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::tests::support::{Rig, Step, fails, reply};
-use crate::verdict::rejections;
+use crate::look_desk::{LOOK_DIR, read_verdict};
+use crate::tests::support::{Gate, Rig, Step, fails, reply};
 
 /// A camera that draws `bytes` for every panel, or fails, and counts.
 struct FakeCamera {
@@ -54,10 +55,15 @@ fn rig(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Rig, Arc<FakeCame
     (rig, camera)
 }
 
+/// The board panel's document.
+fn board() -> serde_json::Value {
+    json!({"pipeui": 1, "id": "board", "title": "Board",
+           "ui": {"kind": "column", "children": [{"kind": "text", "text": "Hi"}]}})
+}
+
 /// A small panel, and what its smoke test left it showing.
 fn panel() -> (PanelFile, Smoke) {
-    let doc = json!({"pipeui": 1, "id": "board", "title": "Board",
-                     "ui": {"kind": "column", "children": [{"kind": "text", "text": "Hi"}]}});
+    let doc = board();
     let compiled = compile(
         &doc,
         &catalog(),
@@ -86,19 +92,54 @@ fn workspace() -> TempDir {
     work
 }
 
+/// A builder's check of the board panel, asking for its look, as the
+/// workspace `work` holds it, with its file there when `file`.
+fn asked(work: &Path, file: bool) -> LookRequest {
+    let text = board().to_string();
+    if file {
+        let panels = work.join(".polywright/panels");
+        std::fs::create_dir_all(&panels).unwrap();
+        std::fs::write(panels.join("board.json"), &text).unwrap();
+    }
+    let request = LookRequest {
+        hash: look_desk::panel_hash(&text),
+        title: "Board".to_owned(),
+        description: "Every card.".to_owned(),
+    };
+    let dir = work.join(LOOK_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("board.request.json"),
+        serde_json::to_string(&request).unwrap(),
+    )
+    .unwrap();
+    request
+}
+
 const REPAIR: &str = r#"Here: {"verdict": "repair", "problems": ["The badge fills the panel's height."], "summary": "The toolbar is stretched."}"#;
 
 #[test]
-fn a_panel_that_needs_work_keeps_its_preview_and_leaves_its_critique() {
+fn a_look_a_check_asks_for_is_drawn_kept_and_judged_once() {
     let (rig, camera) = rig(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
     let unit = rig.unit();
     let work = workspace();
     // The panel's picture, as the builder's workspace has it.
     std::fs::create_dir_all(work.path().join("art")).unwrap();
     std::fs::write(work.path().join("art/look.png"), b"pixels").unwrap();
-    let (panel, smoke) = panel();
+    let request = asked(work.path(), true);
+    let mut looking = BTreeSet::new();
+    let storage = PanelStorage::Committed;
     unit.service
-        .inspect_panel(work.path(), &panel, smoke, false);
+        .answer_looks(work.path(), storage, &mut looking);
+    unit.events();
+    // Asked again before the verdict is read, it is not looked at twice.
+    std::fs::write(
+        work.path().join(LOOK_DIR).join("board.request.json"),
+        serde_json::to_string(&request).unwrap(),
+    )
+    .unwrap();
+    unit.service
+        .answer_looks(work.path(), storage, &mut looking);
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 2);
     let seen = camera.seen.lock().unwrap().clone();
@@ -106,17 +147,14 @@ fn a_panel_that_needs_work_keeps_its_preview_and_leaves_its_critique() {
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
     assert!(previews.join("board-empty.png").exists());
-    let critique = std::fs::read_to_string(work.path().join(VISUAL_DIR).join("board.md")).unwrap();
-    assert!(
-        critique.contains("The badge fills the panel's height."),
-        "{critique}"
-    );
-    assert!(critique.contains("board-empty.png"));
-    let list = work.path().join(CHECK_DIR).join(VISUAL_LIST);
-    let line = std::fs::read_to_string(&list).unwrap();
-    assert_eq!(line, "- board: visual: The toolbar is stretched.\n");
+    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert_eq!(verdict.hash, request.hash);
+    assert_eq!(verdict.judged, Judged::Repair);
+    assert_eq!(verdict.problems, ["The badge fills the panel's height."]);
+    assert_eq!(verdict.summary, "The toolbar is stretched.");
     // Muse saw both pictures, the rubric and the brief.
     let asked = unit.rig.reasoner.requests();
+    assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].instructions, RUBRIC);
     // Room to reason over two pictures and still answer.
     assert_eq!(asked[0].max_output_tokens, Some(LOOK_TOKENS));
@@ -127,9 +165,6 @@ fn a_panel_that_needs_work_keeps_its_preview_and_leaves_its_critique() {
     assert_eq!(parts.len(), 2);
     let PartOf(blob) = PartOf::of(&parts[0]);
     assert_eq!(asked[0].blobs.fetch(&blob).as_deref(), Some(&b"png"[..]));
-    // A panel sent back only for its look keeps its build if not rebuilt.
-    let built = [("board".to_owned(), "Board".to_owned())];
-    assert!(rejections(&built, None, Some(&line), &Default::default()).is_empty());
 }
 
 /// The stored blob of a part.
@@ -145,11 +180,12 @@ impl PartOf {
 }
 
 #[test]
-fn a_panel_that_looks_right_or_can_t_be_judged_leaves_nothing() {
+fn a_look_that_can_t_be_had_is_still_answered_so_no_check_waits_on_it() {
+    let _t = polywright_testkit::tracing_guard();
     let good = r#"{"verdict": "good", "problems": [], "summary": "Clear."}"#;
     // A reply may carry reasoning items beside its text.
     let reasoned = Step {
-        gate: crate::tests::support::Gate::Open,
+        gate: Gate::Open,
         events: Vec::new(),
         outcome: crate::tests::support::outcome(
             vec![
@@ -171,55 +207,150 @@ fn a_panel_that_looks_right_or_can_t_be_judged_leaves_nothing() {
     let (rig, _) = rig(Ok(b"png".to_vec()), steps);
     let unit = rig.unit();
     let work = workspace();
-    for _ in 0..3 {
+    let judged = |hash: &str| {
         let (panel, smoke) = panel();
+        let camera = unit.rig.camera.clone().unwrap();
         unit.service
-            .inspect_panel(work.path(), &panel, smoke, false);
+            .look(camera, work.path(), panel, smoke, Some(hash.to_owned()));
         unit.events();
-    }
+        read_verdict(work.path(), "board").unwrap()
+    };
+    assert_eq!(judged("a").judged, Judged::Good);
+    assert_eq!(
+        judged("b"),
+        LookVerdict::unjudged("b", "Muse didn't judge it")
+    );
+    assert_eq!(
+        judged("c"),
+        LookVerdict::unjudged("c", "Muse didn't judge it")
+    );
     assert_eq!(unit.rig.reasoner.request_count(), 3);
-    assert!(!work.path().join(VISUAL_DIR).exists());
+    // A Muse that doesn't answer within the budget is given up on.
+    unit.rig.reasoner.push(Step {
+        gate: Gate::Cancel,
+        ..reply(REPAIR)
+    });
+    unit.service.look_budget_ms.store(20, Ordering::SeqCst);
+    assert_eq!(
+        judged("d"),
+        LookVerdict::unjudged("d", "Muse didn't judge it in time")
+    );
 }
 
 #[test]
-fn a_panel_built_again_is_only_drawn_and_one_that_can_t_be_is_left_alone() {
+fn a_look_without_a_camera_or_a_usable_panel_is_answered_at_once() {
+    let unit = Rig::new(Vec::new()).unit();
+    let work = workspace();
+    let request = asked(work.path(), true);
+    let mut looking = BTreeSet::new();
+    let storage = PanelStorage::Committed;
+    unit.service
+        .answer_looks(work.path(), storage, &mut looking);
+    assert_eq!(
+        read_verdict(work.path(), "board"),
+        Some(LookVerdict::unjudged(&request.hash, NO_CAMERA))
+    );
+    // A panel file that isn't there can't be used.
+    let (rig, camera) = rig(Ok(b"png".to_vec()), Vec::new());
+    let unit = rig.unit();
+    let work = workspace();
+    asked(work.path(), false);
+    unit.service
+        .answer_looks(work.path(), storage, &mut BTreeSet::new());
+    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert_eq!(verdict.judged, Judged::Unjudged);
+    assert!(
+        verdict.summary.starts_with("it couldn't be used: "),
+        "{}",
+        verdict.summary
+    );
+    // Nor one that doesn't work when used.
+    let stuck = json!({"pipeui": 1, "id": "board", "title": "Board", "ui": {"kind": "row", "children": [
+        {"kind": "text", "text": "Cards"},
+        {"kind": "badge", "text": "Being set up", "level": "pending"}
+    ]}});
+    let work = workspace();
+    let request = asked(work.path(), false);
+    let panels = work.path().join(".polywright/panels");
+    std::fs::create_dir_all(&panels).unwrap();
+    std::fs::write(panels.join("board.json"), stuck.to_string()).unwrap();
+    // A look already being answered is not asked again.
+    let mut looking = BTreeSet::from([format!("board {}", request.hash)]);
+    unit.service
+        .answer_looks(work.path(), storage, &mut looking);
+    assert_eq!(read_verdict(work.path(), "board"), None);
+    unit.service
+        .answer_looks(work.path(), storage, &mut BTreeSet::new());
+    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert!(
+        verdict.summary.contains("smoke test"),
+        "{}",
+        verdict.summary
+    );
+    assert!(camera.shots.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_accepted_panel_is_only_drawn_and_one_that_can_t_be_is_left_alone() {
+    let _t = polywright_testkit::tracing_guard();
     let (rig, camera) = rig(Ok(b"png".to_vec()), Vec::new());
     let unit = rig.unit();
     let work = workspace();
     let (panel, smoke) = panel();
     unit.service
-        .inspect_panel(work.path(), &panel, smoke.clone(), true);
+        .preview_panel(work.path(), &panel, smoke.clone());
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 2);
     assert_eq!(unit.rig.reasoner.request_count(), 0);
-    // A smoke test that never compiled it leaves nothing to draw.
-    let uncompiled = Smoke::default();
-    unit.service
-        .inspect_panel(work.path(), &panel, uncompiled, false);
+    assert_eq!(read_verdict(work.path(), "board"), None);
+    // A smoke test that never compiled it leaves nothing to draw, and a
+    // look asked for says so.
+    let camera_now = unit.rig.camera.clone().unwrap();
+    unit.service.look(
+        camera_now,
+        work.path(),
+        panel.clone(),
+        Smoke::default(),
+        Some("h".to_owned()),
+    );
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 2);
+    assert_eq!(
+        read_verdict(work.path(), "board"),
+        Some(LookVerdict::unjudged("h", UNCOMPILED))
+    );
 
     let (rig, camera) = rig_failing();
     let unit = rig.unit();
     unit.service
-        .inspect_panel(work.path(), &panel, smoke.clone(), false);
+        .preview_panel(work.path(), &panel, smoke.clone());
     unit.events();
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
-    // Drawn with items, but not empty: still nothing is kept.
+    // Drawn with items, but not empty: still nothing is kept, and a look
+    // asked for says it couldn't be drawn.
     let mut drawn = smoke.clone();
     drawn.populated = vec![Update::State {
         node: "n".to_owned(),
         state: pipeui_core::engine::NodeState::Idle,
     }];
-    unit.service
-        .inspect_panel(work.path(), &panel, drawn, false);
+    let failing = unit.rig.camera.clone().unwrap();
+    unit.service.look(
+        failing,
+        work.path(),
+        panel.clone(),
+        drawn,
+        Some("h".to_owned()),
+    );
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 3);
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
+    assert_eq!(
+        read_verdict(work.path(), "board"),
+        Some(LookVerdict::unjudged("h", "it couldn't be drawn: no GPU"))
+    );
     // With no camera, nothing is drawn at all.
     let unit = Rig::new(Vec::new()).unit();
-    unit.service
-        .inspect_panel(work.path(), &panel, smoke, false);
+    unit.service.preview_panel(work.path(), &panel, smoke);
     unit.events();
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
 }
@@ -229,33 +360,23 @@ fn rig_failing() -> (Rig, Arc<FakeCamera>) {
 }
 
 #[test]
-fn a_preview_or_critique_that_can_t_be_written_is_only_logged() {
+fn a_preview_that_can_t_be_written_is_only_logged() {
+    let _t = polywright_testkit::tracing_guard();
     let (rig, _) = rig(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
     let unit = rig.unit();
     // A file where the folders go.
     let local = unit.rig.project.root.join(".polywright/local");
     std::fs::create_dir_all(&local).unwrap();
     std::fs::write(local.join("panel-previews"), "in the way").unwrap();
-    let work = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(work.path().join(".polywright/local")).unwrap();
-    std::fs::write(
-        work.path().join(".polywright/local/panel-check"),
-        "in the way",
-    )
-    .unwrap();
+    let work = workspace();
     let (panel, smoke) = panel();
+    let camera = unit.rig.camera.clone().unwrap();
     unit.service
-        .inspect_panel(work.path(), &panel, smoke.clone(), false);
+        .look(camera, work.path(), panel, smoke, Some("h".to_owned()));
     unit.events();
     assert_eq!(unit.rig.reasoner.request_count(), 1);
-    // A list that can't be opened, beside a folder that could be made.
-    unit.rig.reasoner.push(reply(REPAIR));
-    let other = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(other.path().join(CHECK_DIR).join(VISUAL_LIST)).unwrap();
-    unit.service
-        .inspect_panel(other.path(), &panel, smoke, false);
-    unit.events();
-    assert!(other.path().join(VISUAL_DIR).join("board.md").exists());
+    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert_eq!(verdict.judged, Judged::Repair);
 }
 
 #[test]
@@ -267,40 +388,21 @@ fn critiques_are_read_from_the_reply_s_json() {
     assert!(critique_of("} backwards {").is_none());
     assert!(critique_of("{ never closed").is_none());
     assert!(!critique_of("{}").unwrap().repair());
-    let text = Critique {
+    let shouted = Critique {
         verdict: "REPAIR".to_owned(),
         problems: vec!["Wider.".to_owned()],
         summary: "Cramped.".to_owned(),
     };
-    assert!(text.repair());
-    assert!(
-        text.text("board", "Board")
-            .starts_with("# How the Board panel (board) looks")
-    );
-}
-
-#[test]
-fn the_list_of_looks_keeps_pending_lines_until_their_looks_end() {
-    let work = tempfile::tempdir().unwrap();
-    let list = work.path().join(CHECK_DIR).join(VISUAL_LIST);
-    edit_list(work.path(), &|text| {
-        format!("{text}- a: {PENDING_TAG} wait\n")
-    });
-    edit_list(work.path(), &|text| {
-        format!("{text}- b: {VISUAL_TAG} cramped\n")
-    });
+    assert!(shouted.repair());
     assert_eq!(
-        std::fs::read_to_string(&list).unwrap(),
-        format!("- a: {PENDING_TAG} wait\n- b: {VISUAL_TAG} cramped\n")
+        shouted.verdict("h"),
+        LookVerdict {
+            hash: "h".to_owned(),
+            judged: Judged::Repair,
+            problems: vec!["Wider.".to_owned()],
+            summary: "Cramped.".to_owned(),
+        }
     );
-    // Emptied, it is gone; gone already, nothing changes.
-    edit_list(work.path(), &|_| String::new());
-    assert!(!list.exists());
-    edit_list(work.path(), &|_| String::new());
-    assert!(!list.exists());
-    // One that can't be written or removed is only logged.
-    std::fs::create_dir_all(&list).unwrap();
-    edit_list(work.path(), &|_| String::new());
-    edit_list(work.path(), &|_| "- c\n".to_string());
-    assert!(list.is_dir());
+    // Within the budget the check waits.
+    assert!(Duration::from_millis(look_desk::LOOK_BUDGET_MS) < look_desk::LOOK_WAIT);
 }
