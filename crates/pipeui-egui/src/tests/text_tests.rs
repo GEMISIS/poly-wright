@@ -112,6 +112,30 @@ fn progress_shows_fractions_spinners_and_outcomes() {
 }
 
 #[test]
+fn a_run_that_has_not_started_draws_no_bar() {
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "progress", "id": "export", "label": "Export"},
+        {"kind": "text", "text": "After"}
+    ]}));
+    harness.get_by_label("Export 0%");
+    apply(
+        &mut harness,
+        vec![value("export", "value", typed(RUN, r#"{"state": "idle"}"#))],
+    );
+    assert_eq!(harness.query_all_by_label("Export 0%").count(), 0);
+    assert_eq!(harness.query_all_by_label("Export: Idle").count(), 0);
+    apply(
+        &mut harness,
+        vec![value(
+            "export",
+            "value",
+            typed(RUN, r#"{"state": "running"}"#),
+        )],
+    );
+    harness.get_by_label("Export");
+}
+
+#[test]
 fn badges_show_statuses_and_text() {
     let mut harness = harness(json!({"kind": "column", "children": [
         {"kind": "badge", "id": "a", "text": "Not run", "level": "unknown"},
