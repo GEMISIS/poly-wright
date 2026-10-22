@@ -81,6 +81,24 @@ type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
 binds = [{ region = "autonomy" }]
 
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The project's items this task works on (their kind, id and what they hold), one per line. Their files are attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "panel"
+type = { kind = "text", multiline = true }
+description = "The title of the panel the user started this task from, when they did. Empty otherwise."
+binds = [{ region = "panel" }]
+
+[[graph.inputs]]
+name = "live_view_protocol"
+type = { kind = "text", multiline = true }
+description = "How to check and build a live app view's client, when the task concerns one: the protocol text."
+binds = [{ region = "live_view_protocol" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -92,6 +110,10 @@ regions = [
     { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
     # Whatever is already here: usually nothing, sometimes a few files.
     { name = "repo_files", kind = "pinned", budget = "2%", volatility = "stable", seed = { command = "git ls-files" } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
@@ -107,6 +129,8 @@ regions = [
     { name = "test_results", kind = "clearable", budget = "6%" },
     { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = "2%" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
+    # What the stages read of the project: files, listings, tool lookups.
+    { name = "reading", kind = "clearable", budget = "8%" },
     { name = "scratch", kind = "clearable", budget = "6%" },
 ]
 
@@ -122,7 +146,7 @@ tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "r
 allow_blocking_tools = true
 max_iterations = 12
 max_revisits = 2
-tool_routing = { default_region = "conversation", keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading", which_command = "reading" }, keep_results = true }
 system_prompt = """
 You are the project setup specialist working for PolyWright. The user
 accepted a new project: `project` holds its name, description, kind and
@@ -207,7 +231,7 @@ model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
-tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results", write_file = "implementation", edit_file = "implementation" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading", shell = "test_results", write_file = "implementation", edit_file = "implementation" }, keep_results = true }
 system_prompt = """
 Create the starting setup in `plan`.
 
@@ -283,7 +307,7 @@ tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3
 tool_permissions = { shell = "ask" }
-tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading", shell = "test_results" }, keep_results = true }
 transition_prompt = """
 - If anything must be fixed, take 'build'.
 - If the setup matches the plan and its check command passes (or it has
@@ -339,6 +363,7 @@ name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
 max_iterations = 8
 max_revisits = 2
 system_prompt = """

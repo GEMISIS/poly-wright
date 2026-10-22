@@ -312,7 +312,7 @@ impl Service {
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
-        mut args: DispatchArgs,
+        args: DispatchArgs,
         after: After,
         definition: SpecialistDefinition,
     ) -> Result<TaskId, String> {
@@ -327,7 +327,7 @@ impl Service {
         context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
         // The app view protocol, for a task that writes a live view's client.
         let program = std::env::current_exe().ok();
-        context.extend(live_view::give(&mut args, &definition, program.as_deref()));
+        context.extend(live_view::give(&args, program.as_deref()));
         self.launch_task(Launch {
             args,
             definition,
@@ -478,6 +478,11 @@ impl Service {
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let mut graph = definition.graph;
+        // A project agent's graph is a design, so what this task sends is
+        // declared on it; a built-in graph declares its own inputs.
+        if self.project_specialist(&args.specialist).is_some() {
+            crate::declared::declare_context(&mut graph, &context);
+        }
         self.meta_first(&mut graph);
         let request = TaskRequest {
             task: task.clone(),

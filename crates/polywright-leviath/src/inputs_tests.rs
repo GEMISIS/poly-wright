@@ -60,7 +60,7 @@ fn the_coder_graph_declares_polywright_s_five_inputs() {
 
 #[test]
 fn each_part_goes_to_its_own_input() {
-    let inputs = spawn_inputs(&request(coder()));
+    let inputs = spawn_inputs(&request(coder())).unwrap();
     assert_eq!(
         inputs,
         vec![
@@ -81,31 +81,43 @@ fn empty_parts_are_left_out() {
     req.context = vec![("project".into(), "  ".into())];
     req.instructions = String::new();
     assert_eq!(
-        spawn_inputs(&req),
+        spawn_inputs(&req).unwrap(),
         vec![json!({ "name": "task", "value": { "text": "Add a clear-done button" } })]
     );
 }
 
 #[test]
-fn parts_a_graph_does_not_declare_are_folded_into_the_task() {
-    let mut req = request(json!({ "inputs": [{ "name": "task" }, { "name": "constraints" }] }));
-    req.context.push(("task".into(), "not an input".into()));
-    let inputs = spawn_inputs(&req);
-    assert_eq!(inputs.len(), 2);
-    let task = inputs[0]["value"]["text"].as_str().expect("text");
+fn context_a_graph_does_not_declare_is_an_error_naming_graph_and_input() {
+    let graph =
+        json!({ "title": "Tiny", "inputs": [{ "name": "task" }, { "name": "constraints" }] });
+    let error = spawn_inputs(&request(graph)).unwrap_err();
     assert!(
-        task.contains("## acceptance\n\nThe button removes done items"),
-        "{task}"
+        error.contains("\"Tiny\" graph declares no input named \"acceptance\""),
+        "{error}"
     );
-    assert!(task.contains("## project\n\nname = \"todo\""), "{task}");
-    assert!(task.contains("## task\n\nnot an input"), "{task}");
-    assert_eq!(inputs[1]["name"], "constraints");
+    // Declared in full, it is fine; an empty undeclared part is left out.
+    let mut req = request(json!({ "inputs": [{ "name": "task" }, { "name": "project" }] }));
+    req.constraints.clear();
+    req.acceptance.clear();
+    req.context = vec![("project".into(), "p".into()), ("items".into(), " ".into())];
+    assert_eq!(spawn_inputs(&req).unwrap().len(), 2);
+    // `task` is never a context name; a graph with no title is named by its specialist.
+    req.context.push(("task".into(), "x".into()));
+    let error = spawn_inputs(&req).unwrap_err();
+    assert!(
+        error.contains("\"coder\" graph declares no input named \"task\""),
+        "{error}"
+    );
+    assert!(spawn_request(&req, "w", "k").is_err());
 }
 
 #[test]
 fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
-    let req = request(json!({ "entry": "a", "inputs": [{ "name": "task" }] }));
-    let spawn = spawn_request(&req, "w1", "k1");
+    let mut req = request(json!({ "entry": "a", "inputs": [{ "name": "task" }] }));
+    req.constraints.clear();
+    req.acceptance.clear();
+    req.context.clear();
+    let spawn = spawn_request(&req, "w1", "k1").unwrap();
     assert_eq!(spawn["source"], json!({ "graph": req.graph }));
     assert_eq!(spawn["workdir"], "/p/.polywright/worktrees/task_1");
     // Only the file writers go ahead; never `unattended`, which would waive
@@ -125,7 +137,7 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
     );
     let mut attended = req.clone();
     attended.unattended = false;
-    let spawn = spawn_request(&attended, "w1", "k1");
+    let spawn = spawn_request(&attended, "w1", "k1").unwrap();
     // Left out, never null: `@oneOf` refuses a null.
     assert_eq!(spawn.get("launch"), None);
     assert!(!spawn.to_string().contains("null"));
@@ -135,13 +147,13 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
 fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
     let mut req = request(coder());
     req.allow = vec!["github__create_issue".into(), "github__create_gist".into()];
-    let spawn = spawn_request(&req, "w1", "k1");
+    let spawn = spawn_request(&req, "w1", "k1").unwrap();
     assert_eq!(
         spawn["launch"],
         json!({ "allow": ["write_file", "edit_file", "github__create_issue", "github__create_gist"] })
     );
     req.unattended = false;
-    let spawn = spawn_request(&req, "w1", "k1");
+    let spawn = spawn_request(&req, "w1", "k1").unwrap();
     assert_eq!(
         spawn["launch"],
         json!({ "allow": ["github__create_issue", "github__create_gist"] })
@@ -150,7 +162,7 @@ fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
     assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     req.run_without_asking = true;
     assert_eq!(
-        spawn_request(&req, "w1", "k1")["launch"],
+        spawn_request(&req, "w1", "k1").unwrap()["launch"],
         json!({ "unattended": { "all": true } })
     );
 }
@@ -161,7 +173,7 @@ fn a_user_who_lets_agents_run_without_asking_waives_every_prompt() {
         let mut req = request(coder());
         req.unattended = unattended;
         req.run_without_asking = true;
-        let spawn = spawn_request(&req, "w1", "k1");
+        let spawn = spawn_request(&req, "w1", "k1").unwrap();
         assert_eq!(spawn["launch"], json!({ "unattended": { "all": true } }));
         assert!(spawn["launch"].get("allow").is_none(), "{spawn}");
     }
@@ -440,9 +452,12 @@ fn attachments() -> Vec<TaskAttachment> {
 #[test]
 fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
     let mut req = request(coder());
-    assert_eq!(spawn_request(&req, "w1", "k1").get("attachments"), None);
+    assert_eq!(
+        spawn_request(&req, "w1", "k1").unwrap().get("attachments"),
+        None
+    );
     req.attachments = attachments();
-    let spawn = spawn_request(&req, "w1", "k1");
+    let spawn = spawn_request(&req, "w1", "k1").unwrap();
     assert_eq!(
         spawn["attachments"],
         json!([
@@ -501,12 +516,12 @@ fn spawn_requests_match_leviath_s_schema() {
         let mut req = request(coder());
         req.unattended = unattended;
         req.run_without_asking = run_without_asking;
-        let variables = json!({ "request": spawn_request(&req, "w1", "k1") });
+        let variables = json!({ "request": spawn_request(&req, "w1", "k1").unwrap() });
         assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     }
     // The check bites: an unknown key, a wrong type, and a `@oneOf` with two
     // members are each refused.
-    let good = json!({ "request": spawn_request(&request(coder()), "w1", "k1") });
+    let good = json!({ "request": spawn_request(&request(coder()), "w1", "k1").unwrap() });
     for (launch, expected) in [
         (
             json!({ "allowed": ["write_file"] }),

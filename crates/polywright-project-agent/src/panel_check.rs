@@ -613,6 +613,12 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
             // Leviath calls only a tool the stage is given.
             tools.extend(builds.then_some(json!(validator)));
         }
+        // Their answers land in regions of their own, not the conversation.
+        let mut routed = vec![(&names[0], CHECKS_REGION), (&names[1], RECIPES_REGION)];
+        routed.extend(builds.then_some((&validator, CHECKS_REGION)));
+        for (tool, region) in routed {
+            stage["tool_routing"]["tool_regions"][tool] = json!(region);
+        }
         if builds {
             stage["output"]["validator_tool"] = json!({
                 "tool": validator,
@@ -645,6 +651,12 @@ pub fn check_tools(server: &str) -> Vec<String> {
         validate_tool_name(server),
     ]
 }
+
+/// The region the check's and the validator's answers go to.
+const CHECKS_REGION: &str = "checks";
+
+/// The region a recipe read whole goes to.
+const RECIPES_REGION: &str = "recipes_read";
 
 /// The panel builder's stages that are given the check.
 const CHECKING_STAGES: [Option<&str>; 2] = [

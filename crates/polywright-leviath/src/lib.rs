@@ -425,7 +425,9 @@ impl LeviathBackend {
     async fn spawn(&self, live: &Live, request: &TaskRequest) -> Result<Spawned, BackendError> {
         let timings = self.sidecar.timings();
         let key = polywright_core::ids::new_id(&request.task.0);
-        let variables = json!({ "request": spawn_request(request, &self.window, &key) });
+        let request_body =
+            spawn_request(request, &self.window, &key).map_err(BackendError::Rejected)?;
+        let variables = json!({ "request": request_body });
         let mut tries = 0;
         loop {
             tries += 1;

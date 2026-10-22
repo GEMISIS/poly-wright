@@ -23,7 +23,14 @@
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
 //! the scaffolder also [`MAINTAINED_INPUT`], and the coder
-//! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and
+//! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and the four that
+//! items can be dispatched to (the coder, investigator, scaffolder and panel
+//! planner) the dispatch's [`ITEMS_INPUT`] and [`PANEL_INPUT`], the
+//! [`LIVE_VIEW_PROTOCOL_INPUT`], and an [`ATTACHMENTS_REGION`] for the items'
+//! files. Every piece of context a specialist is given is a declared input,
+//! never text folded into the task. A graph also routes its tools' results
+//! to regions of their own (`tool_routing`), so only its own turns fill the
+//! conversation. And
 //! ends in an output stage that submits a Markdown summary. Every stage runs
 //! on [`MUSE_MODEL`] alone, named bare in the graph: at launch PolyWright puts
 //! Meta's own API in front of it when the user has Meta set up, and the bare
@@ -137,6 +144,22 @@ pub const MAINTAINED_INPUT: &str = "maintained";
 /// check), given only to a task that adds or fixes the client an app uses
 /// to render live into a panel's `live_view`.
 pub const LIVE_VIEW_PROTOCOL_INPUT: &str = "live_view_protocol";
+
+/// One more input of the specialists items are dispatched to: the items the
+/// task works on, one per line, whose files are in [`ATTACHMENTS_REGION`].
+pub const ITEMS_INPUT: &str = "items";
+
+/// One more input of the same specialists: the title of the panel a
+/// dispatch came from, when one did.
+pub const PANEL_INPUT: &str = "panel";
+
+/// One more input of the panel planner: the plan the scaffolder wrote for a
+/// new project.
+pub const SCAFFOLD_PLAN_INPUT: &str = "scaffold_plan";
+
+/// The region, taking files of any media type, where the files of the items
+/// a task works on land, in the graphs items are dispatched to.
+pub const ATTACHMENTS_REGION: &str = "attachments";
 
 /// One more input of the agent creator: the project's kinds, each with its
 /// slots and the file types they take, its links and where its files are

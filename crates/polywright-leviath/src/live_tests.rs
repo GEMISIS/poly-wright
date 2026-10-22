@@ -148,7 +148,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         allow: Vec::new(),
         attachments: Vec::new(),
     };
-    let variables = json!({ "request": spawn_request(&request, "live", &polywright_core::ids::new_id(&request.task.0)) });
+    let variables = json!({ "request": spawn_request(&request, "live", &polywright_core::ids::new_id(&request.task.0)).unwrap() });
     // An unattended task may write files and nothing more: no `unattended`.
     assert_eq!(
         variables["request"]["launch"],
