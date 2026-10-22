@@ -1,7 +1,7 @@
 //! Tool results routed into regions.
 
 use leviath_core::region::{RegionKind, Volatility};
-use polywright_backend::region_text;
+use polywright_backend::{region_text, route as route_into};
 use serde_json::json;
 
 use super::*;
@@ -154,10 +154,11 @@ fn a_read_is_stored_and_a_later_read_of_the_same_replaces_it() {
         result("c6", "The user answered: yes"),
     ];
     let routed = Routed::of(&history);
-    let regions = routed.regions();
+    let (regions, pointers) = routed.regions();
     let names: Vec<&str> = regions.iter().map(|region| region.name.as_str()).collect();
     assert_eq!(names, [FILE_READS, PANEL_READS, CHECKS]);
-    for (region, kept) in regions.iter().zip([16, 6, 8]) {
+    let holds = [FILE_READS_HOLD, PANEL_READS_HOLD, CHECKS_HOLD];
+    for ((region, kept), says) in regions.iter().zip([16, 6, 8]).zip(holds) {
         assert_eq!(
             region.kind,
             RegionKind::HashMap {
@@ -165,19 +166,29 @@ fn a_read_is_stored_and_a_later_read_of_the_same_replaces_it() {
             }
         );
         assert_eq!(region.volatility, Volatility::Rewritten);
+        assert_eq!(region.description.as_deref(), Some(says));
+        assert!(region.describe_in_prompt);
     }
     assert_eq!(regions[0].keys(), ["a.rs"]);
     assert_eq!(region_text(&regions[0]), "1: new", "the nudge stays behind");
     assert_eq!(region_text(&regions[1]), "the board");
     assert_eq!(region_text(&regions[2]), "git 2.4");
 
-    let sent = routed.pointed(history, &regions);
-    let pointer = "[The result is in your context under [file_reads] → ### [a.rs] (the latest \
-                   of it): it is already in this prompt, so no call is needed to see it.]";
-    assert_eq!(output_of(&sent, "c1"), pointer);
-    assert_eq!(output_of(&sent, "c4"), format!("{pointer}{HAND_OFF_NOW}"));
-    assert!(output_of(&sent, "c2").contains("[panel_reads] → ### [board]"));
-    assert!(output_of(&sent, "c3").contains("[checks] → ### [environment]"));
+    let sent = routed.pointed(history, &regions, &pointers);
+    // Leviath's own pointer, each with the start of what its call returned.
+    let pointer = |preview: &str| {
+        format!(
+            "[output (2 tokens) is in your context under the 'file_reads' heading - it is \
+             already in this prompt, so no tool call is needed to see it. Preview: {preview}]"
+        )
+    };
+    assert_eq!(output_of(&sent, "c1"), pointer("1: old"));
+    assert_eq!(
+        output_of(&sent, "c4"),
+        format!("{}{HAND_OFF_NOW}", pointer("1: new"))
+    );
+    assert!(output_of(&sent, "c2").contains("under the 'panel_reads' heading"));
+    assert!(output_of(&sent, "c3").contains("under the 'checks' heading"));
     assert_eq!(output_of(&sent, "c5"), "no such file");
     assert_eq!(output_of(&sent, "c6"), "The user answered: yes");
 }
@@ -191,18 +202,21 @@ fn reads_past_the_regions_budget_stay_in_the_conversation() {
         history.push(result(&id, &format!("file {n}")));
     }
     let routed = Routed::of(&history);
-    let regions = routed.regions();
+    let (regions, pointers) = routed.regions();
     assert_eq!(regions[0].entry_count(), FILE_READS_KEPT);
     assert!(regions[0].get_by_key("f0.rs").is_none());
-    let sent = routed.pointed(history, &regions);
+    // Held, but with no pointer (its region could not take it): as it was.
+    let unpointed = routed.pointed(history.clone(), &regions, &Pointers::new());
+    assert_eq!(output_of(&unpointed, "c1"), "file 1");
+    let sent = routed.pointed(history, &regions, &pointers);
     assert_eq!(
         output_of(&sent, "c0"),
         "file 0",
         "evicted, so it stays as it was"
     );
-    assert!(output_of(&sent, "c1").starts_with("[The result is in your context"));
+    assert!(output_of(&sent, "c1").starts_with("[output (2 tokens) is in your context"));
     // Without the region in the context, nothing is pointed at it.
-    let none = routed.pointed(sent.clone(), &[]);
+    let none = routed.pointed(sent.clone(), &[], &pointers);
     assert_eq!(output_of(&none, "c1"), output_of(&sent, "c1"));
 }
 
@@ -225,13 +239,18 @@ fn tasks_and_items_are_routed_only_since_the_user_last_wrote() {
     let routed = Routed::of(&history);
     assert_eq!(
         routed.tasks,
-        [("task_2".to_string(), "Task 2 now".to_string())]
+        [Report {
+            call: "t1".to_string(),
+            task: "task_2".to_string(),
+            text: "Task 2 now".to_string(),
+        }]
     );
     assert!(routed.all_tasks);
     assert_eq!(routed.saved, [ItemKey::parse("shot/opening").unwrap()]);
     assert_eq!(
         routed
             .regions()
+            .0
             .iter()
             .map(Region::entry_count)
             .sum::<usize>(),
@@ -239,16 +258,16 @@ fn tasks_and_items_are_routed_only_since_the_user_last_wrote() {
     );
     // The regions as the request builds them: the task's report and the
     // item, as it is now.
-    let mut tasks = keyed_region(TASKS, Volatility::Rewritten, 100, None);
-    put(&mut tasks, "task_2", "Task 2 now".into());
-    let mut focus = keyed_region(FOCUS, Volatility::Rewritten, 100, None);
-    put(&mut focus, "shot/opening", "shot/opening".into());
-    let sent = routed.pointed(history, &[tasks, focus]);
+    let mut tasks = keyed_region(TASKS, "Tasks.", Volatility::Rewritten, 100, None);
+    let pointer = route_into(&mut tasks, "task_2", "Task 2 now".into()).unwrap();
+    let mut focus = keyed_region(FOCUS, "Items.", Volatility::Rewritten, 100, None);
+    focus
+        .upsert_by_key("shot/opening", "shot/opening", 3)
+        .unwrap();
+    let pointers = Pointers::from([("t1".to_string(), pointer.clone())]);
+    let sent = routed.pointed(history, &[tasks, focus], &pointers);
     assert_eq!(output_of(&sent, "old"), "Task 1 then");
-    assert_eq!(
-        output_of(&sent, "t1"),
-        "[It is in your context under [tasks] → ### [task_2]: no call is needed to see it.]"
-    );
+    assert_eq!(output_of(&sent, "t1"), pointer);
     assert_eq!(
         output_of(&sent, "all"),
         "[The tasks are in your context under [tasks], as they are now.]"
@@ -270,8 +289,8 @@ fn every_task_is_pointed_at_only_while_the_region_lists_some() {
         result("all", "No tasks yet."),
     ];
     let routed = Routed::of(&history);
-    let empty = keyed_region(TASKS, Volatility::Rewritten, 100, None);
-    let sent = routed.pointed(history, &[empty]);
+    let empty = keyed_region(TASKS, "Tasks.", Volatility::Rewritten, 100, None);
+    let sent = routed.pointed(history, &[empty], &Pointers::new());
     assert_eq!(output_of(&sent, "all"), "No tasks yet.");
 }
 
@@ -286,5 +305,8 @@ fn a_result_without_its_call_stays_as_it_is() {
     ];
     let routed = Routed::of(&history);
     assert_eq!(routed, Routed::default());
-    assert_eq!(routed.pointed(history.clone(), &[]), history);
+    assert_eq!(
+        routed.pointed(history.clone(), &[], &Pointers::new()),
+        history
+    );
 }

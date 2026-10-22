@@ -32,7 +32,7 @@ use crate::context_regions::{
     PROJECT_TOKENS, RECENT_TASKS,
 };
 use crate::policy;
-use crate::routing::Routed;
+use crate::routing::{Pointers, Routed};
 use crate::selector::Asked;
 use crate::service::Service;
 use crate::task_tools::ALL_TASKS;
@@ -129,17 +129,20 @@ pub(crate) fn request(
             service.panel_hash(id)
         }));
     }
-    context.push(service.tasks_region(&routed));
+    let (tasks, mut pointers) = service.tasks_region(&routed);
+    context.push(tasks);
     let mut asked = Asked::latest(records);
     asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
     let focus = service.focus(&asked, &sent);
     let media = !focus.paths.is_empty() || !sent.is_empty();
     context.extend(focus.region);
-    context.extend(routed.regions());
+    let (reads, read_pointers) = routed.regions();
+    pointers.extend(read_pointers);
+    context.extend(reads);
     let origin = service.origin(&asked, latest_file(records), focus.left_out);
     context.extend(regions::origin_region(origin));
-    let history = trimmed(routed.pointed(history, &context));
+    let history = trimmed(routed.pointed(history, &context, &pointers));
     // Asked only when there is something besides text to send.
     let input_types = match media {
         true => service.model_inputs(&settings.model),
@@ -166,8 +169,9 @@ pub(crate) fn request(
 impl Service {
     /// The `tasks` region: the latest tasks, or more of them when the agent
     /// asked about every task since the user last wrote, and the report
-    /// task_status gave of each task it asked about since then.
-    fn tasks_region(&self, routed: &Routed) -> Region {
+    /// task_status gave of each task it asked about since then; beside it,
+    /// the pointer each of those reports leaves.
+    fn tasks_region(&self, routed: &Routed) -> (Region, Pointers) {
         let tasks = self.store.load_tasks().unwrap_or_default();
         let recent = match routed.all_tasks {
             true => ALL_TASKS,

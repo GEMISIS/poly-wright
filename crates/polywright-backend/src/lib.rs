@@ -28,9 +28,9 @@ pub use backend::{
 pub use credentials::{CredentialError, CredentialProvider};
 pub use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
 pub use reasoner::{
-    BlobSource, CUT_TO_FIT, CancelToken, FetchBlob, Reasoner, ReasonerError, StopReason, ToolSpec,
-    TurnEvent, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, keyed_region, pinned_region,
-    put, region_text,
+    BlobSource, CancelToken, FetchBlob, Reasoner, ReasonerError, StopReason, ToolSpec, TurnEvent,
+    TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, keyed_region, pinned_region, put,
+    region_text, route,
 };
 
 /// A boxed, sendable future: what every trait method that can take time returns.

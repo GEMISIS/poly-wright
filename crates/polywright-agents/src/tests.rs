@@ -863,7 +863,6 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "their conversation would be included",
         "exclude it in the Report dialog",
         "never say a report was filed",
-        "id in brackets",
         "dispatch the `panel_designer`",
         "Make a panel that",
         "name the panel's id in the task",
@@ -912,8 +911,14 @@ fn every_agent_lists_the_context_regions_it_is_given() {
         .nth(1)
         .and_then(|rest| rest.split("\n# ").next())
         .unwrap();
-    assert!(given.contains("- `file_reads`, `panel_reads` and `checks`: "));
-    assert!(given.contains("- `origin`: "));
+    // The keyed regions and `origin` say what they hold under their own
+    // headings, so the instructions only name them.
+    assert!(
+        given.contains(
+            ", `file_reads`, `panel_reads`, `checks` and `origin` each say what they hold."
+        )
+    );
+    assert!(!given.contains("- `origin`: "));
     for gone in [
         "after these instructions",
         "`panel` context",
@@ -927,6 +932,7 @@ fn every_agent_lists_the_context_regions_it_is_given() {
     ] {
         assert!(creator.contains("# What you are given"));
         assert!(creator.contains("- `preferences`"));
+        assert!(creator.contains("`file_reads`, `checks` and `origin` each say what they hold."));
         assert!(
             !creator.contains("- `specialists`"),
             "creators dispatch nothing"

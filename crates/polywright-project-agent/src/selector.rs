@@ -28,7 +28,7 @@ use leviath_core::mime::{Part, sha256_hex};
 use leviath_core::region::Volatility::Rewritten;
 use leviath_core::region::{EntryContent, Region};
 use pipeui_core::path::ProjectPath;
-use polywright_backend::{BlobSource, keyed_region, put};
+use polywright_backend::{BlobSource, keyed_region};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -42,6 +42,9 @@ use crate::service::Service;
 
 /// The region the selected items are in.
 pub(crate) const FOCUS: &str = "focus";
+/// What `focus` holds, shown under its heading.
+const FOCUS_HOLDS: &str = "The items the user's latest message is about, by kind/id, each with \
+                           why it is here.";
 /// The most items in focus.
 pub(crate) const MAX_ITEMS: usize = 12;
 /// The most tokens the items in focus take together, their files counted
@@ -275,9 +278,11 @@ impl Service {
                 )
             })
             .collect();
-        let mut region = keyed_region(FOCUS, Rewritten, FOCUS_TOKENS, Some(MAX_ITEMS));
+        let mut region = keyed_region(FOCUS, FOCUS_HOLDS, Rewritten, FOCUS_TOKENS, Some(MAX_ITEMS));
         for (key, content, _) in entries.iter().rev() {
-            put(&mut region, key, content.clone());
+            // An item larger than the whole region is left out, and nothing
+            // is evicted for it: `origin` names it.
+            let _ = region.upsert_by_key(key, content.clone(), content.tokens(None));
         }
         region.content.reverse();
         let (kept, left): (Vec<&FocusEntry>, Vec<&FocusEntry>) = entries
