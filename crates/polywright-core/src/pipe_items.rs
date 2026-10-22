@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+use pipeui_core::path::ProjectPath;
 
 use crate::ItemId;
 use crate::item::{ItemKey, ItemRecord, ItemRef, PartRef, PartStatus, Provenance};
@@ -58,6 +59,10 @@ pub struct ItemView {
     /// When it last changed (or was made), when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<DateTime<Utc>>,
+    /// When it was made, when that is known: an order that never changes,
+    /// as a list of pictures standing for tiles needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<DateTime<Utc>>,
 }
 
 /// One part: a file ref (`path`, `mime`, `size`) with what the record
@@ -196,6 +201,7 @@ impl ItemView {
             refs,
             provenance: record.provenance.as_ref().map(provenance),
             updated: record.updated.or(record.created),
+            created: record.created,
         }
     }
 }
@@ -550,17 +556,29 @@ pub fn write_part(
     let slot = slot_of(target, catalog, Some(&mime))?;
     let registry = MimeRegistry::builtin();
     let at = record.parts.iter().position(|part| part.slot == slot);
-    let path = match at {
-        Some(at) => record.parts[at].path.clone(),
+    let info = registry.info(&mime);
+    let ext = info.extensions.first().map_or("bin", String::as_str);
+    let (path, was) = match at {
+        Some(at) => {
+            // A file of another type than the part's (a picture a model
+            // made as WebP, saved by an editor as PNG) takes its type's
+            // extension, and replaces the file it was.
+            let was = record.parts[at].path.clone();
+            let named = registry.from_name(was.as_str());
+            let same = named.is_some_and(|named| named.as_str() == mime.as_str());
+            match same || info.extensions.is_empty() {
+                true => (was, None),
+                false => (with_extension(&was, ext), Some(was)),
+            }
+        }
         None => {
             let kind = target.key.kind.as_str();
             let layout = catalog.get(kind).and_then(|def| def.layout.as_ref());
-            let info = registry.info(&mime);
-            let ext = info.extensions.first().map_or("bin", String::as_str);
             // A kind the catalog took always names a project path.
             let placed =
                 layout.and_then(|layout| layout.path_for(&target.key.id.0, &slot, 1, ext).ok());
-            placed.ok_or_else(|| format!("{kind} keeps no folder for its files"))?
+            let placed = placed.ok_or_else(|| format!("{kind} keeps no folder for its files"))?;
+            (placed, None)
         }
     };
     let file = root.join(path.as_str());
@@ -569,6 +587,10 @@ pub fn write_part(
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&file, bytes));
     written.map_err(|error| format!("couldn't write {}: {error}", path.as_str()))?;
+    if let Some(was) = was.filter(|was| *was != path) {
+        // Gone already is as good as removed.
+        let _ = std::fs::remove_file(root.join(was.as_str()));
+    }
     let part = PartRef::describe(&slot, path, &Blob::new(mime, bytes.to_vec()), &registry);
     match at {
         Some(at) => record.parts[at] = part,
@@ -576,6 +598,22 @@ pub fn write_part(
     }
     record.updated = Some(now);
     save(store, fits(record, catalog)?)
+}
+
+/// `path` with its extension `ext`, in place of the one it has.
+fn with_extension(path: &ProjectPath, ext: &str) -> ProjectPath {
+    let text = path.as_str();
+    let (folder, name) = text.rsplit_once('/').unwrap_or(("", text));
+    let stem = match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    };
+    let stem = match folder.is_empty() {
+        true => stem.to_owned(),
+        false => format!("{folder}/{stem}"),
+    };
+    // A project path with its extension swapped is still one.
+    ProjectPath::new(&format!("{stem}.{ext}")).unwrap_or(path.clone())
 }
 
 /// The item `key` in `store`.

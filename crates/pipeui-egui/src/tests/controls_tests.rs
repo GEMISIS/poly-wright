@@ -193,6 +193,25 @@ fn selects_pick_options() {
 }
 
 #[test]
+fn a_select_in_a_row_sits_beside_its_label_and_above_it_elsewhere() {
+    let harness = harness(json!({"kind": "column", "children": [
+        {"kind": "row", "children": [
+            {"kind": "text", "text": "Cuts"},
+            {"kind": "select", "id": "which", "label": "Cut", "options": ["a"]}
+        ]},
+        {"kind": "select", "id": "alone", "label": "Region", "options": ["us"]}
+    ]}));
+    let (cut, cuts) = (harness.get_by_label("Cut"), harness.get_by_label("Cuts"));
+    // In the row: the label is left of its dropdown, on the row's line.
+    let label = harness.get_all_by_label("Cut").next().unwrap().rect();
+    assert!((label.center().y - cuts.rect().center().y).abs() < 8.0);
+    assert!(cut.rect().left() >= label.left());
+    // Alone: the label is above the dropdown.
+    let region = harness.get_by_label("Region").rect();
+    assert!(region.top() > cuts.rect().bottom());
+}
+
+#[test]
 fn themes_have_levels_and_series() {
     assert_eq!(StandaloneHost::new(Theme::light()).theme, Theme::light());
     let dark = Theme::default();

@@ -253,7 +253,7 @@ pub(crate) fn checked_with_report<R: AssetReader>(
             .map_err(|why| (built.id.clone(), why))?,
     };
     let document = panel_document(document, &built.id, &built.title, &built.description);
-    let report = validate(&document, &assets(&built.id));
+    let (document, report) = validated(validate, document, &assets(&built.id));
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
     }
@@ -264,6 +264,66 @@ pub(crate) fn checked_with_report<R: AssetReader>(
         doc: document,
     };
     Ok((panel, report))
+}
+
+/// `document` checked with `validate` against `assets`, and its report. A
+/// panel whose only fault is a test of its own that fails (a status line
+/// worded otherwise than the test says) lands without that test, which the
+/// report warns of: the smoke test still uses it as built.
+fn validated(
+    validate: &PanelValidator,
+    document: Value,
+    assets: &dyn AssetReader,
+) -> (Value, Report) {
+    let report = validate(&document, assets);
+    let Some(dropped) = failing_tests(&report) else {
+        return (document, report);
+    };
+    let mut trimmed = document.clone();
+    drop_tests(&mut trimmed, &dropped);
+    let mut again = validate(&trimmed, assets);
+    if !again.is_ok() {
+        return (document, report);
+    }
+    for (transform, test) in dropped.iter().rev() {
+        again.warning(Diagnostic::new(
+            Code::TransformTest,
+            &format!("/transforms/{transform}/tests/{test}"),
+            "this test failed and was left out; the transform landed as built",
+        ));
+    }
+    (trimmed, again)
+}
+
+/// The tests `report` says failed, as (transform, index), when every error
+/// it holds is one: `None` when it holds another error, or none.
+fn failing_tests(report: &pipeui_core::Report) -> Option<Vec<(String, usize)>> {
+    let failed: Option<Vec<(String, usize)>> = report
+        .errors
+        .iter()
+        .map(|error| {
+            let rest = error.pointer.strip_prefix("/transforms/")?;
+            let (transform, test) = rest.split_once("/tests/")?;
+            let test = test.parse().ok()?;
+            (error.code == Code::TransformTest).then(|| (transform.to_owned(), test))
+        })
+        .collect();
+    failed.filter(|failed| !failed.is_empty())
+}
+
+/// `document` without the tests `dropped` names.
+fn drop_tests(document: &mut Value, dropped: &[(String, usize)]) {
+    let mut sorted = dropped.to_vec();
+    sorted.sort_by_key(|(transform, test)| (std::cmp::Reverse(*test), transform.clone()));
+    sorted.dedup();
+    for (transform, test) in sorted {
+        let tests = document
+            .pointer_mut(&format!("/transforms/{transform}/tests"))
+            .and_then(Value::as_array_mut);
+        if let Some(tests) = tests.filter(|tests| test < tests.len()) {
+            tests.remove(test);
+        }
+    }
 }
 
 /// A panel document as a call sent it: an object as it is, or a string

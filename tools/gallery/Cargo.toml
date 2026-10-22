@@ -18,6 +18,9 @@ polywright-ui = { path = "../../crates/polywright-ui" }
 polywright-core = { path = "../../crates/polywright-core" }
 polywright-audio = { path = "../../crates/polywright-audio" }
 pipeui-egui = { path = "../../crates/pipeui-egui" }
+# The item editors, run through their own scripts as the smoke test runs them.
+polywright-project-agent = { path = "../../crates/polywright-project-agent" }
+pipeui-wasm = { path = "../../crates/pipeui-wasm" }
 # A scripted fake app, for a live app view fed real frames.
 pipeui-surface = { path = "../../crates/pipeui-surface", features = ["test-support"] }
 eframe = { version = "0.37", features = ["persistence"] }

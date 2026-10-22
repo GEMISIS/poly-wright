@@ -25,16 +25,19 @@
 //! - with no items, at least one control must do something;
 //! - a `pick` of `/items/0` (any fixed index) ignores what the user
 //!   selected, when the panel has a selection;
-//! - a badge nothing feeds is static text: an agent's or a run's state is
-//!   bound to a live source;
+//! - a badge nothing feeds is static text, and a progress bar nothing
+//!   feeds sits at 0%: an agent's or a run's state is bound to a live
+//!   source;
 //! - every agent the panel starts or shows is one the project has or is
-//!   setting up.
+//!   setting up;
+//! - a table shows rows of words and numbers, never whole records as JSON.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
 //! check.
 
 mod host;
+mod uses;
 mod world;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -56,6 +59,7 @@ use polywright_core::pipe_status::{AgentState, AgentStatus};
 use serde_json::{Value, json};
 
 pub(crate) use host::reader;
+use uses::{edited, raw_cells};
 pub(crate) use world::World;
 
 /// The most effects one smoke run carries out: a panel that loops past it
@@ -99,6 +103,8 @@ pub(crate) enum Rule {
     StaticBadge,
     /// An agent the project does not have.
     MissingAgent,
+    /// A table shows records as raw JSON.
+    RawCells,
 }
 
 impl Rule {
@@ -114,6 +120,7 @@ impl Rule {
             Self::FixedPick => "smoke test: ignores the selection",
             Self::StaticBadge => "smoke test: static status",
             Self::MissingAgent => "smoke test: no such agent",
+            Self::RawCells => "smoke test: raw records",
         }
     }
 }
@@ -314,6 +321,16 @@ fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
                  command's state; or make it plain text if it is a label.",
             ));
         }
+        if element.kind == "progress" && !fed.contains(id) {
+            report.error(problem(
+                Rule::StaticBadge,
+                at,
+                "a progress bar nothing feeds sits at 0% forever".to_owned(),
+                "Give it an id and feed it a command's state or progress, or leave it out: an \
+                 agent's run shows on a badge fed by its agent_status status, and its buttons' \
+                 busy.",
+            ));
+        }
     }
 }
 
@@ -331,6 +348,9 @@ fn fixed_index(pointer: &str) -> bool {
 struct Graph {
     /// The nodes each node's ports feed.
     next: BTreeMap<String, BTreeSet<String>>,
+    /// The nodes each editor's `change` and `save` feed: what using it
+    /// in a smoke run reaches first.
+    edited: BTreeMap<String, BTreeSet<String>>,
     /// The kind of each sink and command, by node: a host sink's kind,
     /// `file`, `state`, `agent`, `notify`, `open` or `command`.
     acts: BTreeMap<String, String>,
@@ -355,10 +375,16 @@ impl Graph {
     /// The graph of `compiled`.
     fn of(compiled: &Compiled) -> Self {
         let mut next: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut edited: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for edge in &compiled.edges {
             next.entry(edge.from.node.clone())
                 .or_default()
                 .insert(edge.to.node.clone());
+            let saved = matches!(edge.from.port.as_str(), "change" | "save");
+            edited
+                .entry(edge.from.node.clone())
+                .or_default()
+                .extend(saved.then(|| edge.to.node.clone()));
         }
         let acts = compiled
             .nodes
@@ -381,7 +407,7 @@ impl Graph {
         compiled.doc.ui.walk("/ui", &mut |at, element| {
             let usable = matches!(
                 element.kind.as_str(),
-                "button" | "table" | "tree" | "select" | "form"
+                "button" | "table" | "tree" | "select" | "form" | "raster" | "tile_grid" | "lanes"
             );
             if let (true, Some(id)) = (usable, &element.id) {
                 let label = element
@@ -399,6 +425,7 @@ impl Graph {
         });
         Self {
             next,
+            edited,
             acts,
             controls,
         }
@@ -411,7 +438,12 @@ impl Graph {
         let mut seen = BTreeSet::new();
         let mut stack = vec![control.to_owned()];
         while let Some(at) = stack.pop() {
-            for to in self.next.get(&at).into_iter().flatten() {
+            // An editor is used by changing and saving its document.
+            let edges = match at == control && self.editors().any(|id| id == control) {
+                true => &self.edited,
+                false => &self.next,
+            };
+            for to in edges.get(&at).into_iter().flatten() {
                 if !seen.insert(to.clone()) || elements.contains(to) {
                     continue;
                 }
@@ -424,6 +456,14 @@ impl Graph {
             }
         }
         found
+    }
+
+    /// The editors' ids.
+    fn editors(&self) -> impl Iterator<Item = &str> {
+        self.controls
+            .iter()
+            .filter(|control| matches!(control.kind.as_str(), "raster" | "tile_grid" | "lanes"))
+            .map(|control| control.id.as_str())
     }
 
     /// Whether `from` feeds `to`, through any nodes.
@@ -533,10 +573,10 @@ impl<'a> Run<'a> {
             if !control.picks() && shown.is_none() {
                 shown = Some(self.updates.len());
             }
-            let Some(event) = self.event_of(control, Pick::First) else {
+            let Some(events) = self.event_of(control, Pick::First) else {
                 continue;
             };
-            let fired = self.use_control(event);
+            let fired = self.use_control(events);
             let doing = format!("using {} ({})", control.label, control.id);
             engine_errors(&fired, &doing, report);
             check_acts(control, &fired, graph, report);
@@ -548,8 +588,8 @@ impl<'a> Run<'a> {
         }
         if !unfired.is_empty() {
             for pick in &picks {
-                if let Some(event) = self.event_of(pick, Pick::Last) {
-                    self.use_control(event);
+                if let Some(events) = self.event_of(pick, Pick::Last) {
+                    self.use_control(events);
                 }
             }
             for (control, left) in &mut unfired {
@@ -573,6 +613,7 @@ impl<'a> Run<'a> {
             }
         }
         duplicates(&asked, report);
+        raw_cells(&self.shown, graph, report);
         let mut updates = self.updates;
         updates.truncate(shown.unwrap_or(usize::MAX));
         updates
@@ -613,10 +654,10 @@ impl<'a> Run<'a> {
         snapshot
     }
 
-    /// The event using `control` sends, as the renderer would: a click, a
-    /// select of the first (or last) row, that option, or the form's
-    /// value.
-    fn event_of(&self, control: &Control, pick: Pick) -> Option<ElementEvent> {
+    /// The events using `control` sends, as the renderer would: a click, a
+    /// select of the first (or last) row, that option, the form's value, or
+    /// an editor's document changed and saved.
+    fn event_of(&self, control: &Control, pick: Pick) -> Option<Vec<ElementEvent>> {
         let shown = |port: &str| self.shown.get(&(control.id.clone(), port.to_owned()));
         let (port, payload) = match control.kind.as_str() {
             "table" => {
@@ -638,35 +679,42 @@ impl<'a> Run<'a> {
             }
             _ => return Some(self.act_event(control)),
         };
-        Some(ElementEvent {
+        Some(vec![ElementEvent {
             node: control.id.clone(),
             port: port.to_owned(),
             signal: payload,
-        })
+        }])
     }
 
-    /// The event using the button or form `control` sends: a click, or
-    /// the form's value submitted.
-    fn act_event(&self, control: &Control) -> ElementEvent {
+    /// The events using the button, form or editor `control` sends: a
+    /// click, the form's value submitted, or the editor's document (what
+    /// it was shown, else a small one of its kind) changed, then saved.
+    fn act_event(&self, control: &Control) -> Vec<ElementEvent> {
         let shown = self.shown.get(&(control.id.clone(), "value".to_owned()));
-        let (port, payload) = match control.kind == "button" {
-            true => ("click", event("click", None, None)),
-            false => {
-                let value = shown.cloned().unwrap_or_else(|| json!({}));
-                ("submit", Payload::json(&value))
-            }
-        };
-        ElementEvent {
+        let at = |port: &str, signal: Payload| ElementEvent {
             node: control.id.clone(),
             port: port.to_owned(),
-            signal: payload,
+            signal,
+        };
+        match control.kind.as_str() {
+            "button" => vec![at("click", event("click", None, None))],
+            "form" => {
+                let value = shown.cloned().unwrap_or_else(|| json!({}));
+                vec![at("submit", Payload::json(&value))]
+            }
+            kind => {
+                let document = edited(kind, shown);
+                vec![at("change", document.clone()), at("save", document)]
+            }
         }
     }
 
-    /// Send `event` and say what it set off.
-    fn use_control(&mut self, event: ElementEvent) -> Fired {
+    /// Send `events` and say what they set off.
+    fn use_control(&mut self, events: Vec<ElementEvent>) -> Fired {
         self.fired = Fired::default();
-        self.feed(Input::Element(event));
+        for event in events {
+            self.feed(Input::Element(event));
+        }
         std::mem::take(&mut self.fired)
     }
 

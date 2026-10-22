@@ -1038,22 +1038,25 @@ fn tool_state_holding_the_workspace_s_path_stays_behind() {
     let source = "const home = \"/usr/local/share\";\n";
     rig.task_writes(&workspace, "src/paths.js", source);
     let landing = rig.lander.land(&workspace, None).unwrap();
-    assert_eq!(landing.left_out, ["build/CMakeCache.txt"]);
-    assert_eq!(landing.landed, ["build/Makefile", "src/paths.js"]);
+    // The cache marks its folder as the tool's build tree: the Makefile
+    // generated beside it stays behind with it.
+    assert_eq!(landing.left_out, ["build/CMakeCache.txt", "build/Makefile"]);
+    assert_eq!(landing.landed, ["src/paths.js"]);
     assert_eq!(rig.project_file("build/CMakeCache.txt"), None);
+    assert_eq!(rig.project_file("build/Makefile"), None);
     assert_eq!(rig.project_file("src/paths.js").unwrap(), source);
     let history = rig.lander.history().unwrap();
     assert_eq!(
         history[0].files,
-        [added("build/Makefile"), added("src/paths.js")],
+        [added("src/paths.js")],
         "what stayed behind is not recorded as landed"
     );
     // It stays in the workspace, and stays behind again.
     assert_eq!(
         rig.lander.changes(&workspace),
-        Ok(vec![added("build/CMakeCache.txt")])
+        Ok(vec![added("build/CMakeCache.txt"), added("build/Makefile")])
     );
     let again = rig.lander.land(&workspace, None).unwrap();
-    assert_eq!(again.left_out, ["build/CMakeCache.txt"]);
+    assert_eq!(again.left_out, ["build/CMakeCache.txt", "build/Makefile"]);
     assert!(again.landed.is_empty());
 }

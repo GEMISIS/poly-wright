@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::atlas;
 use super::sheet::{hex, parse_hex};
-use super::{Watched, button, size};
+use super::{Watched, button, sides, size};
 use crate::controls::FieldSpec;
 use crate::elements::{Cx, El};
 
@@ -70,10 +70,17 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut SwatchState) {
         state.current = Some(value);
         state.sent = true;
     }
-    if el.str("atlas").is_some() {
-        let cell = size(el, "cell", CELL_SIZE, 4096);
+    if el.str("atlas").is_some() || cx.value(el.node, "atlas").is_some() {
+        let given = cx
+            .value(el.node, "cell")
+            .and_then(|cell| cell.as_json().ok());
+        let cell = given
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(|text| sides(text, 4096))
+            .unwrap_or_else(|| size(el, "cell", CELL_SIZE, 4096));
         let set = atlas::load(ui, el, cx, ("atlas", el.str("atlas")), cell);
-        let count = set.map_or(atlas::PLAIN, |set| set.count);
+        let count = set.as_ref().map_or(atlas::PLAIN, |set| set.count);
         let count = el.f64("count").map_or(count, |n| (n as i64).min(count));
         let picked = grid(ui, cx, state, count, set);
         return finish(el, cx, state, picked, json!(0));
@@ -224,7 +231,7 @@ fn grid(
     ui.horizontal_wrapped(|ui| {
         for cell in 0..count {
             let (rect, response) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
-            atlas::draw(ui.painter(), &theme, set, cell, rect);
+            atlas::draw(ui.painter(), &theme, set.as_ref(), cell, rect);
             let stroke = match cell == current {
                 true => Stroke::new(2.0, theme.accent),
                 false => Stroke::new(1.0, theme.hairline),

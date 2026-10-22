@@ -75,6 +75,8 @@ pub(crate) struct RasterState {
     sheet: Option<Sheet>,
     /// The picture that arrived last, as decoded.
     loaded: Option<Arc<ColorImage>>,
+    /// The file the `src` port named last.
+    source: Option<String>,
     /// Whether a changed picture waits for Reload.
     offered: bool,
     /// History, unsaved edits and focus.
@@ -229,7 +231,14 @@ fn load(
     let port = cx.value(el.node, "src").cloned();
     let file = file_path(port.as_ref());
     let blank = || Sheet::blank(size(el, "size", BLANK, MAX_SIDE), frames);
-    let Some(source) = source(port.as_ref(), file.as_deref(), el.str("src")) else {
+    if let Some(path) = &file {
+        moved(state, path);
+    }
+    // A file reference with no path is a picture not made yet.
+    let named = file.as_deref().filter(|path| !path.is_empty());
+    let none = file.is_some() && named.is_none();
+    let found = source(port.as_ref(), named, el.str("src")).filter(|_| !none);
+    let Some(source) = found else {
         return Ok(state.sheet.take().unwrap_or_else(blank));
     };
     let request = ImageRequest {
@@ -249,6 +258,27 @@ fn load(
         Picture::Failed(why) => Err(why),
         _ => Err(LOADING.to_owned()),
     }
+}
+
+/// The `src` port now names the file at `path`: another file than the
+/// one it named (a picture of another item) is edited afresh, its history
+/// and selection forgotten, never the last one's pixels under its name.
+/// A picture not made yet (an empty path) that is saved and so gets a
+/// file stays as it is.
+fn moved(state: &mut RasterState, path: &str) {
+    let other = state
+        .source
+        .as_deref()
+        .is_some_and(|was| !was.is_empty() && was != path);
+    if other {
+        state.sheet = None;
+        state.loaded = None;
+        state.offered = false;
+        state.doc.reset();
+        state.cursor = Cursor::default();
+        state.stale = true;
+    }
+    state.source = Some(path.to_owned());
 }
 
 /// A decoded picture arrived: load it, offer it, or know it as the

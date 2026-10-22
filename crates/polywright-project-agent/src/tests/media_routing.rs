@@ -463,6 +463,58 @@ fn a_coder_s_hand_written_sprite_is_held_back_and_the_note_names_the_artist() {
 }
 
 #[test]
+fn a_folder_keeper_lands_and_the_note_names_the_artist_being_set_up() {
+    let rig = Rig::new(Vec::new()).with_lander();
+    for kind in game_kind_defs() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    rig.backend.inner.on_models(Ok(snapshot().0));
+    let lander = rig.fs_lander.clone().unwrap();
+    let unit = rig.unit();
+    let starting = polywright_backend::tools::ProposedAgent {
+        id: "sprite-artist".to_string(),
+        name: "Sprite Artist".to_string(),
+        purpose: "Makes the sprites.".to_string(),
+        consumes: Vec::new(),
+        produces: vec![polywright_core::kind::KindRef {
+            kind: polywright_core::kind::KindId::new("sprite").unwrap(),
+            slot: None,
+        }],
+        read_only: false,
+        why: "Pictures.".to_string(),
+    };
+    unit.service
+        .state()
+        .starting_agents
+        .insert(starting.id.clone(), starting);
+    let workspace =
+        polywright_core::landing::Lander::open(lander.as_ref(), &TaskId("t3".into())).unwrap();
+    std::fs::create_dir_all(workspace.dir.join("art/sprites")).unwrap();
+    std::fs::write(workspace.dir.join("art/sprites/.keep"), b"").unwrap();
+    std::fs::write(
+        workspace.dir.join("art/sprites/hero.ppm"),
+        b"P3\n1 1\n255\n0 0 0\n",
+    )
+    .unwrap();
+    let mut task = coder_task("t3");
+    unit.service.settle(&mut task);
+    let root = &unit.rig.project.root;
+    assert!(
+        root.join("art/sprites/.keep").exists(),
+        "the folder is kept"
+    );
+    assert!(!root.join("art/sprites/hero.ppm").exists());
+    let notes = &task.result.as_ref().unwrap().notes;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].ends_with(
+            "sprite files are made by sprite-artist (being set up); dispatch it instead."
+        ),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn a_picture_from_a_model_that_makes_pictures_lands_unless_its_bytes_lie() {
     let rig = Rig::new(Vec::new()).with_lander();
     for kind in game_kind_defs() {

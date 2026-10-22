@@ -738,6 +738,11 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 PropType::String,
                 "A row above everything, such as the project's name, that folds the whole tree.",
             ),
+            prop(
+                "empty",
+                PropType::String,
+                "What to show when there are no items.",
+            ),
             HEIGHT,
         ],
         surface: Surface::Native,

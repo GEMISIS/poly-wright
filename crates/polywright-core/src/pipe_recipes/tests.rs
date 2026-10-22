@@ -56,7 +56,7 @@ fn every_item_recipe_fits_the_schema_and_uses_its_assets() {
 #[test]
 fn polywright_offers_pipeui_s_recipes_and_its_own() {
     let all = recipes();
-    assert_eq!(all.len(), pipeui_core::recipes::recipes().len() + 3);
+    assert_eq!(all.len(), pipeui_core::recipes::recipes().len() + 6);
     assert_eq!(
         get("item-board").map(|recipe| recipe.name),
         Some("item-board")

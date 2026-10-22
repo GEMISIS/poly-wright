@@ -1377,6 +1377,10 @@
       "additionalProperties": false,
       "description": "Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
       "properties": {
+        "empty": {
+          "description": "What to show when there are no items.",
+          "type": "string"
+        },
         "expand": {
           "description": "How many levels show at first: 1 (default) the top level, its folders closed; 2 opens those, and so on.",
           "maximum": 32,

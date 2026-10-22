@@ -271,8 +271,9 @@ never route making media through the Project Agent or an `agent` sink. An
 agent's state is always live: an `agent_status` source feeds the panel's
 badge and its buttons' busy and disabled ports, never static words like
 "being set up". `recipes` indexes starting points, by the kind of project
-each suits (item-board, item-editor and timeline for a kind's items; an
-editor's for pictures, maps or clips): name the one closest to the stage,
+each suits (item-board, item-editor and timeline for a kind's items;
+item-sprite-editor, item-map-editor and item-clip-timeline to edit an item's
+picture, map or edit list in place): name the one closest to the stage,
 to adapt, or none and compose from the catalog. A workflow step done by a
 command is a button that runs it, with its exact argv and category (make,
 for a program that writes the project's files). Never plan a panel of
@@ -355,8 +356,10 @@ Prefer the native elements. A 3D model file in the project goes in a
 model3d, a site in the project in a webview that serves its folder. A
 visual editor is native, never a table or a form of numbers: compose it
 from the catalog's primitives in `guide`, starting from the editor recipe
-`recipes` lists for pictures (sprite-editor), tile maps (tile-map) or clips
-in order (clip-timeline). The editor is for the user's own edits; making a
+`recipes` lists for an item's picture (item-sprite-editor), map
+(item-map-editor) or edit list (item-clip-timeline), or for a project file
+that is no item's (sprite-editor, tile-map, clip-timeline). The editor is
+for the user's own edits; making a
 new picture or clip, or making one again, is still a dispatch to the agent
 that makes that kind. An editor of an item's file loads and saves it
 through an `item_part` sink. Only when nothing native can show what a

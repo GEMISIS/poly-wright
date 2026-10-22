@@ -280,32 +280,36 @@ impl Controls for RawControls {
             .unwrap_or_default();
         let mut picked = None;
         // The label above, where it wraps, rather than beside, where a long
-        // one would run off the side.
-        let mut response = ui
-            .vertical(|ui| {
-                let name = (!label.is_empty()).then(|| ui.label(label));
-                let combo = egui::ComboBox::from_id_salt(id)
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (at, option) in options.iter().enumerate() {
-                            if ui.selectable_label(*selected == Some(at), option).clicked() {
-                                picked = Some(at);
-                            }
+        // one would run off the side; beside it in a row, so the row's
+        // controls line up.
+        let beside = ui.layout().main_dir().is_horizontal();
+        let draw = |ui: &mut Ui| {
+            let name = (!label.is_empty()).then(|| ui.label(label));
+            let combo = egui::ComboBox::from_id_salt(id)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (at, option) in options.iter().enumerate() {
+                        if ui.selectable_label(*selected == Some(at), option).clicked() {
+                            picked = Some(at);
                         }
-                    })
-                    .response;
-                match name {
-                    Some(name) => combo.labelled_by(name.id),
-                    None => {
-                        let enabled = ui.is_enabled();
-                        combo.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, CHOICE)
-                        });
-                        combo
                     }
+                })
+                .response;
+            match name {
+                Some(name) => combo.labelled_by(name.id),
+                None => {
+                    let enabled = ui.is_enabled();
+                    combo.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, CHOICE)
+                    });
+                    combo
                 }
-            })
-            .inner;
+            }
+        };
+        let mut response = match beside {
+            true => ui.horizontal(draw).inner,
+            false => ui.vertical(draw).inner,
+        };
         if let Some(at) = picked.filter(|at| *selected != Some(*at)) {
             *selected = Some(at);
             response.mark_changed();

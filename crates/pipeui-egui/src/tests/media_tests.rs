@@ -43,6 +43,12 @@ fn images_load_through_the_host_and_report_hits() {
     let keys: Vec<ImageKey> = wanted.iter().map(|wanted| wanted.key.clone()).collect();
     assert!(keys.contains(&ImageKey::Hash(png.hash())));
     assert!(keys.contains(&ImageKey::Path("pics/f.png".into())));
+    // A host reads a picture asked for by path from its file.
+    assert_eq!(
+        ImageKey::Path("pics/f.png".into()).path(),
+        Some("pics/f.png")
+    );
+    assert_eq!(ImageKey::Hash(png.hash()).path(), None);
     assert!(
         wanted
             .iter()
@@ -173,4 +179,31 @@ fn unknown_kinds_go_to_the_host() {
     ]}));
     harness.get_by_label(&unknown_note("diagram"));
     assert!(take(&mut harness).is_empty());
+}
+
+#[test]
+fn a_missing_picture_names_the_file_its_port_named_or_says_none_was_made() {
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "image", "id": "named", "alt": "Named"},
+        {"kind": "image", "id": "unmade", "alt": "Unmade"}
+    ]}));
+    apply(
+        &mut harness,
+        vec![
+            value(
+                "named",
+                "src",
+                typed(FILE_REF, r#"{"path": "art/frame.png"}"#),
+            ),
+            value("unmade", "src", typed(FILE_REF, r#"{"path": ""}"#)),
+        ],
+    );
+    {
+        let images = &mut harness.state_mut().host.images;
+        images.fail(ImageKey::Path("art/frame.png".into()), Picture::Missing);
+        images.fail(ImageKey::Path(String::new()), Picture::Missing);
+    }
+    harness.run_ok();
+    harness.get_by_label("Missing: art/frame.png");
+    harness.get_by_label(NO_PICTURE);
 }

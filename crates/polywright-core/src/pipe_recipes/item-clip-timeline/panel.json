@@ -1,0 +1,385 @@
+{
+  "pipeui": 1,
+  "id": "item-clip-timeline",
+  "title": "Cuts",
+  "description": "Each entry's edit list, cut on lanes: choose an entry (or New for an empty one), add the project's clips, pictures and sounds from Media (the items whose files they are) as spans, move and trim them, and watch the preview follow the playhead; Save writes the lanes back as the entry's edit list (JSON, as Editor documents say) and records it. Export has the agent render the edit list into one file. A project with ffmpeg on its PATH (in the evidence) can export with a make command instead: a script of its own that reads the edit list, never assumed.",
+  "edits": ["entry"],
+  "ui": {"kind": "column", "gap": 12, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "text": "Cuts", "style": "heading"},
+      {"kind": "select", "id": "which", "label": "Cut"},
+      {"kind": "button", "id": "add", "label": "New cut", "style": "primary"},
+      {"kind": "button", "id": "export", "label": "Export", "style": "secondary", "disabled": true},
+      {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
+    ]},
+    {"kind": "text", "id": "status", "style": "caption", "text": "Choose a cut, or press New cut to start one; then add media from the left."},
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "button", "id": "play", "label": "Play / Pause"},
+      {"kind": "button", "id": "split", "label": "Split"},
+      {"kind": "button", "id": "delete", "label": "Delete span"},
+      {"kind": "toggle", "id": "snap", "label": "Snap"},
+      {"kind": "button", "id": "undo", "label": "Undo", "disabled": true},
+      {"kind": "button", "id": "redo", "label": "Redo", "disabled": true},
+      {"kind": "button", "id": "save", "label": "Save"},
+      {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+    ]},
+    {"kind": "split", "ratio": 0.26, "children": [
+      {"kind": "card", "title": "Media", "children": [
+        {"kind": "tree", "id": "media", "expand": 2, "height": 320, "empty": "No clips, pictures or sounds yet: they show here once they are made."},
+        {"kind": "button", "id": "put", "label": "Add to the cut"}
+      ]},
+      {"kind": "column", "gap": 8, "children": [
+        {"kind": "tabs", "id": "preview", "labels": ["Video", "Picture"], "children": [
+          {"kind": "video", "id": "picture-video", "height": 160, "fit": "contain"},
+          {"kind": "image", "id": "picture-still", "alt": "The picture under the playhead", "fit": "contain", "height": 160}
+        ]},
+        {"kind": "audio", "id": "sound", "height": 120},
+        {"kind": "lanes", "id": "cut", "height": 220, "label": "The entry's cut"}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "entries": {"kind": "items", "of": "entry"},
+    "media-items": {"kind": "items", "of": "asset"},
+    "maker": {"kind": "agent_status", "agent": "entry-maker"},
+    "held": {"kind": "state", "key": "editing", "initial": ""},
+    "snapping": {"kind": "state", "initial": true}
+  },
+  "transforms": {
+    "choices": {
+      "kind": "js",
+      "src": "transforms/choices.js",
+      "in": {"items": "application/vnd.polywright.items+json"},
+      "out": {"options": "application/json"},
+      "tests": [
+        {"name": "one option per item, by name",
+         "inputs": {"items": {"json": {"kind": "entry", "items": [
+           {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"}, "parts": [], "refs": []},
+           {"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}
+         ]}}},
+         "expect": {"options": {"json": [{"value": "entry/a", "label": "First"}, {"value": "entry/b", "label": "b"}]}}}
+      ]
+    },
+    "choose": {
+      "kind": "js",
+      "src": "transforms/choose.js",
+      "in": {
+        "choice": "application/json",
+        "held": {"mime": "application/json", "optional": true},
+        "dirty": {"mime": "application/json", "optional": true}
+      },
+      "out": {"key": "application/json", "back": "application/json", "note": "text/plain"},
+      "fire": ["choice"],
+      "tests": [
+        {"name": "the chosen item is the one edited",
+         "inputs": {"choice": {"json": "entry/a"}, "held": {"json": "entry/b"}, "dirty": {"json": false}},
+         "expect": {"key": {"json": "entry/a"}}},
+        {"name": "unsaved edits to another item put the dropdown back",
+         "inputs": {"choice": {"json": "entry/a"}, "held": {"json": "entry/b"}, "dirty": {"json": true}},
+         "expect": {"back": {"json": "entry/b"}, "note": {"text": "Save your edits to entry/b before opening entry/a."}}}
+      ]
+    },
+    "current": {
+      "kind": "js",
+      "src": "transforms/current.js",
+      "in": {
+        "key": "application/json",
+        "items": "application/vnd.polywright.items+json"
+      },
+      "out": {
+        "item": "application/vnd.polywright.item+json",
+        "chosen": "application/json",
+        "target": "application/json",
+        "fresh": "application/json"
+      },
+      "config": {"slot": "edit", "lanes": [
+        {"id": "v1", "name": "Video", "kind": "video"},
+        {"id": "a1", "name": "Sound", "kind": "audio"},
+        {"id": "t1", "name": "Pictures", "kind": "image"}
+      ]},
+      "tests": [
+        {"name": "an item with no edit list gets empty lanes",
+         "inputs": {
+           "key": {"json": "entry/a"},
+           "items": {"json": {"kind": "entry", "items": [{"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []}]}}},
+         "expect": {
+           "chosen": {"json": "entry/a"},
+           "target": {"json": {"key": "entry/a", "slot": "edit"}},
+           "fresh": {"json": {"lanes": [
+             {"id": "v1", "name": "Video", "kind": "video", "spans": []},
+             {"id": "a1", "name": "Sound", "kind": "audio", "spans": []},
+             {"id": "t1", "name": "Pictures", "kind": "image", "spans": []}
+           ]}}}}
+      ]
+    },
+    "library": {
+      "kind": "js",
+      "src": "transforms/library.js",
+      "in": {"items": "application/vnd.polywright.items+json"},
+      "out": {"tree": "application/vnd.pipeui.tree+json"},
+      "tests": [
+        {"name": "files by kind, named by their items",
+         "inputs": {"items": {"json": {"kind": "asset", "items": [
+           {"key": "asset/a", "kind": "asset", "id": "a", "fields": {"name": "Opening"},
+            "parts": [
+              {"path": "media/a.mp4", "mime": "video/mp4", "size": 3, "slot": "clip", "sha256": "x", "status": "present"},
+              {"path": "media/a.png", "mime": "image/png", "size": 3, "slot": "frame", "sha256": "y", "status": "missing"}
+            ], "refs": []}
+         ]}}},
+         "expect": {"tree": {"json": {"items": [
+           {"id": "clips", "label": "Clips", "badge": "1", "children": [
+             {"id": "media/a.mp4", "label": "Opening", "detail": "clip", "icon": "file-media",
+              "open": {"target": "file", "path": "media/a.mp4"}}
+           ]}
+         ]}}}}
+      ]
+    },
+    "span": {
+      "kind": "js",
+      "src": "transforms/span.js",
+      "in": {"select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"}},
+      "out": {"span": "application/json"},
+      "tests": [
+        {"name": "a picked file is held to add",
+         "inputs": {"select": {"json": {"type": "select", "hit": "media/a.mp4", "value": {"id": "media/a.mp4", "label": "Opening", "folder": false}}}},
+         "expect": {"span": {"json": {"src": "media/a.mp4", "name": "Opening"}}}},
+        {"name": "a folder is nothing to add",
+         "inputs": {"select": {"json": {"type": "select", "hit": "clips", "value": {"id": "clips", "label": "Clips", "folder": true}}}},
+         "expect": {"span": {"json": null}}}
+      ]
+    },
+    "put-span": {
+      "kind": "js",
+      "src": "transforms/add.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "span": {"mime": "application/json", "optional": true}
+      },
+      "out": {"op": {"mime": "application/json", "mode": "event"}, "note": "text/plain"},
+      "fire": ["click"],
+      "tests": [
+        {"name": "the picked file goes on the lanes",
+         "inputs": {"click": {"json": {"type": "click"}}, "span": {"json": {"src": "media/a.mp4", "name": "Opening"}}},
+         "expect": {"op": {"json": {"op": "add", "src": "media/a.mp4", "name": "Opening"}}}},
+        {"name": "nothing picked says so",
+         "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {"note": {"text": "Pick a clip, picture or sound in Media first."}}}
+      ]
+    },
+    "opened": {
+      "kind": "js",
+      "src": "transforms/opened.js",
+      "in": {"open": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}},
+      "out": {"op": {"mime": "application/json", "mode": "event"}},
+      "tests": [
+        {"name": "a double-clicked file is added",
+         "inputs": {"open": {"json": {"target": "file", "path": "media/a.mp4"}}},
+         "expect": {"op": {"json": {"op": "add", "src": "media/a.mp4"}}}}
+      ]
+    },
+    "preview-cue": {
+      "kind": "js",
+      "src": "transforms/preview.js",
+      "in": {"cue": {"mime": "application/json", "mode": "event"}},
+      "out": {
+        "video": "application/vnd.pipeui.file-ref+json",
+        "still": "application/vnd.pipeui.file-ref+json",
+        "tab": "application/json",
+        "video_seek": {"mime": "application/json", "mode": "event"},
+        "video_play": {"mime": "application/json", "mode": "event"},
+        "video_pause": {"mime": "application/json", "mode": "event"},
+        "sound": "application/vnd.pipeui.file-ref+json",
+        "sound_seek": {"mime": "application/json", "mode": "event"},
+        "sound_play": {"mime": "application/json", "mode": "event"},
+        "sound_pause": {"mime": "application/json", "mode": "event"}
+      },
+      "tests": [
+        {"name": "a playing clip and its sound are cued",
+         "inputs": {"cue": {"json": {"time": 6, "playing": true, "spans": [
+           {"lane": "v1", "kind": "video", "span": {"id": "s2", "src": "media/a.mp4", "start": 4.5, "duration": 6, "in": 2}, "offset": 3.5},
+           {"lane": "a1", "kind": "audio", "span": {"id": "s4", "src": "media/b.wav", "start": 0, "duration": 15}, "offset": 6}
+         ]}}},
+         "expect": {"video": {"json": {"path": "media/a.mp4"}}, "tab": {"json": 0},
+                    "video_seek": {"json": 3.5}, "video_play": {"json": null},
+                    "sound": {"json": {"path": "media/b.wav"}}, "sound_seek": {"json": 6},
+                    "sound_play": {"json": null}}},
+        {"name": "a picture shows in its tab and nothing plays",
+         "inputs": {"cue": {"json": {"time": 1, "playing": false, "spans": [
+           {"lane": "t1", "kind": "image", "span": {"id": "s5", "src": "media/c.png", "start": 1, "duration": 3}, "offset": 0}
+         ]}}},
+         "expect": {"still": {"json": {"path": "media/c.png"}}, "tab": {"json": 1},
+                    "video_pause": {"json": null}, "sound_pause": {"json": null}}}
+      ]
+    },
+    "export-request": {
+      "kind": "js",
+      "src": "transforms/export.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"request": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "the open cut is rendered",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"request": {"json": {"items": ["entry/a"]}}}}
+      ]
+    },
+    "export-ready": {
+      "kind": "js",
+      "src": "transforms/ready.js",
+      "in": {
+        "blocked": {"mime": "application/json", "optional": true},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"disabled": "application/json"},
+      "tests": [
+        {"name": "ready once a cut is open",
+         "inputs": {"blocked": {"json": false}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"disabled": {"json": false}}}
+      ]
+    },
+    "blank": {
+      "kind": "js",
+      "src": "transforms/blank.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "items": {"mime": "application/vnd.polywright.items+json", "optional": true}
+      },
+      "out": {"create": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "config": {"field": "name", "name": "Cut"},
+      "tests": [
+        {"name": "a new cut, numbered after the others",
+         "inputs": {"click": {"json": {"type": "click"}},
+                    "items": {"json": {"kind": "entry", "items": [{"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []}]}}},
+         "expect": {"create": {"json": {"fields": {"name": "Cut 2"}}}}}
+      ]
+    },
+    "made-key": {
+      "kind": "builtin",
+      "name": "pick",
+      "in": {"in": "application/json"},
+      "out": {"out": "application/json"},
+      "config": {"pointer": "/key"},
+      "tests": [
+        {"inputs": {"in": {"json": {"key": "entry/c"}}}, "expect": {"out": {"json": "entry/c"}}}
+      ]
+    },
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {"dirty": "application/json"},
+      "out": {"status": "application/vnd.pipeui.status+json"},
+      "tests": [
+        {"name": "unsaved edits warn",
+         "inputs": {"dirty": {"json": true}},
+         "expect": {"status": {"json": {"level": "warn", "text": "Unsaved edits"}}}}
+      ]
+    },
+    "started-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Started {{title}}: it shows here when it lands"},
+      "tests": [
+        {"inputs": {"in": {"json": {"task": "t1", "title": "Export the cut"}}},
+         "expect": {"out": {"text": "Started Export the cut: it shows here when it lands"}}}
+      ]
+    },
+    "made-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Made {{key}}: add media from the left, then Save"},
+      "tests": [
+        {"inputs": {"in": {"json": {"key": "entry/c"}}}, "expect": {"out": {"text": "Made entry/c: add media from the left, then Save"}}}
+      ]
+    },
+    "saved-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Saved {{key}}'s cut"},
+      "tests": [
+        {"inputs": {"in": {"json": {"key": "entry/a"}}}, "expect": {"out": {"text": "Saved entry/a's cut"}}}
+      ]
+    }
+  },
+  "sinks": {
+    "hold": {"kind": "state", "key": "editing"},
+    "part": {"kind": "item_part", "of": "entry"},
+    "create": {"kind": "item_create", "of": "entry"},
+    "render": {"kind": "dispatch", "agent": "entry-maker", "title": "Export the cut", "prompt": "Render this edit list into one file: its spans in order on their lanes, each from its in point for its duration, the sound lanes mixed under them."}
+  },
+  "pipes": [
+    {"from": "entries.value", "to": "choices.items"},
+    {"from": "choices.options", "to": "which.options"},
+    {"from": "which.value", "to": "choose.choice"},
+    {"from": "held.value", "to": "choose.held"},
+    {"from": "cut.dirty", "to": "choose.dirty"},
+    {"from": "choose.key", "to": "hold.set"},
+    {"from": "choose.back", "to": "which.value"},
+    {"from": "choose.note", "to": "status.value"},
+    {"from": "held.value", "to": "current.key"},
+    {"from": "entries.value", "to": "current.items"},
+    {"from": "current.chosen", "to": "which.value"},
+    {"from": "current.target", "to": "part.target"},
+    {"from": "part.content", "to": "cut.value"},
+    {"from": "current.fresh", "to": "cut.value"},
+    {"from": "media-items.value", "to": "library.items"},
+    {"from": "library.tree", "to": "media.value"},
+    {"from": "media.select", "to": "span.select"},
+    {"from": "put.click", "to": "put-span.click"},
+    {"from": "span.span", "to": "put-span.span"},
+    {"from": "put-span.op", "to": "cut.ops"},
+    {"from": "put-span.note", "to": "status.value"},
+    {"from": "media.open", "to": "opened.open"},
+    {"from": "opened.op", "to": "cut.ops"},
+    {"from": "play.click", "to": "cut.play"},
+    {"from": "split.click", "to": "cut.split"},
+    {"from": "delete.click", "to": "cut.delete"},
+    {"from": "snapping.value", "to": "snap.value"},
+    {"from": "snapping.value", "to": "cut.snap"},
+    {"from": "snap.value", "to": "cut.snap"},
+    {"from": "undo.click", "to": "cut.undo"},
+    {"from": "redo.click", "to": "cut.redo"},
+    {"from": "save.click", "to": "cut.save"},
+    {"from": "cut.can_undo", "to": "undo.enabled"},
+    {"from": "cut.can_redo", "to": "redo.enabled"},
+    {"from": "cut.save", "to": "part.write"},
+    {"from": "part.written", "to": "status.value", "via": ["saved-note"]},
+    {"from": "cut.dirty", "to": "saved-status.dirty"},
+    {"from": "saved-status.status", "to": "saved.value"},
+    {"from": "cut.cue", "to": "preview-cue.cue"},
+    {"from": "preview-cue.video", "to": "picture-video.src"},
+    {"from": "preview-cue.still", "to": "picture-still.src"},
+    {"from": "preview-cue.tab", "to": "preview.selected"},
+    {"from": "preview-cue.video_seek", "to": "picture-video.seek"},
+    {"from": "preview-cue.video_play", "to": "picture-video.play"},
+    {"from": "preview-cue.video_pause", "to": "picture-video.pause"},
+    {"from": "preview-cue.sound", "to": "sound.src"},
+    {"from": "preview-cue.sound_seek", "to": "sound.seek"},
+    {"from": "preview-cue.sound_play", "to": "sound.play"},
+    {"from": "preview-cue.sound_pause", "to": "sound.pause"},
+    {"from": "add.click", "to": "blank.click"},
+    {"from": "entries.value", "to": "blank.items"},
+    {"from": "blank.create", "to": "create.create"},
+    {"from": "create.created", "to": "status.value", "via": ["made-note"]},
+    {"from": "create.created", "to": "choose.choice", "via": ["made-key"]},
+    {"from": "export.click", "to": "export-request.click"},
+    {"from": "current.item", "to": "export-request.item"},
+    {"from": "export-request.request", "to": "render.dispatch"},
+    {"from": "maker.disabled", "to": "export-ready.blocked"},
+    {"from": "current.item", "to": "export-ready.item"},
+    {"from": "export-ready.disabled", "to": "export.disabled"},
+    {"from": "render.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "render.error", "to": "status.value"},
+    {"from": "maker.status", "to": "agent.value"},
+    {"from": "maker.busy", "to": "export.busy"}
+  ]
+}

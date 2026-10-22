@@ -148,19 +148,50 @@ pub(crate) fn bound(
         }
     }
     let folders: BTreeSet<&str> = found.iter().filter_map(|path| folder(path)).collect();
-    let near = |path: &&str| {
-        let mut at = folder(path);
-        while let Some(dir) = at {
-            if folders.contains(dir) {
-                return true;
-            }
-            at = folder(dir);
-        }
-        false
-    };
-    let large: Vec<String> = large.into_iter().filter(near).map(str::to_string).collect();
+    let large: Vec<String> = large
+        .into_iter()
+        .filter(|path| within(path, &folders))
+        .map(str::to_string)
+        .collect();
     found.extend(large);
+    // A configure step's cache bound to the copy marks its folder as that
+    // tool's build tree: every file there was generated with it, the ones
+    // that happen not to hold the path too (a compiler probe, a progress
+    // count).
+    let trees: BTreeSet<&str> = found
+        .iter()
+        .filter(|path| TREE_MARKERS.contains(&name(path)))
+        .filter_map(|path| folder(path))
+        .collect();
+    let built: Vec<String> = paths
+        .iter()
+        .filter(|path| within(path, &trees) && work.join(path).is_file())
+        .map(|path| path.to_string())
+        .collect();
+    found.extend(built);
     found
+}
+
+/// The files a build tool's configure step writes at the top of its build
+/// tree, holding the folder it ran in: one bound to the workspace marks
+/// its folder as generated, whole.
+pub(crate) const TREE_MARKERS: &[&str] = &["CMakeCache.txt", "build.ninja", "config.status"];
+
+/// Whether `path` is in one of `folders`, or a folder below one.
+fn within(path: &str, folders: &BTreeSet<&str>) -> bool {
+    let mut at = folder(path);
+    while let Some(dir) = at {
+        if folders.contains(dir) {
+            return true;
+        }
+        at = folder(dir);
+    }
+    false
+}
+
+/// The file name of `path`.
+fn name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
 /// The folder `path` is in, or `None` at the top: a file there says

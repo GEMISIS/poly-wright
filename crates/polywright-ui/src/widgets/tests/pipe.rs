@@ -131,6 +131,11 @@ fn board_ui(ui: &mut Ui, board: &mut Board) {
     {
         board.envs += 1;
     }
+    // In a row, the dropdown sits beside its label.
+    ui.horizontal(|ui| {
+        let mut region = None;
+        c.select(ui, Id::unique("region"), "Region", &options, &mut region);
+    });
     let tabs = ["Logs".to_owned(), "Runs".to_owned()];
     if c.tabs(ui, Id::unique("tabs"), &tabs, &mut board.tab)
         .changed()
@@ -160,6 +165,29 @@ fn board_ui(ui: &mut Ui, board: &mut Board) {
 
 fn board() -> egui_kittest::Harness<'static, Board> {
     themed(board_ui, Board::default())
+}
+
+#[test]
+fn a_dropdown_in_a_row_sits_beside_its_label() {
+    let harness = board();
+    let named: Vec<eframe::egui::Rect> = harness
+        .get_all_by_label("Region")
+        .map(|node| node.rect())
+        .collect();
+    let left = named
+        .iter()
+        .map(|rect| rect.left())
+        .fold(f32::MAX, f32::min);
+    let right = named
+        .iter()
+        .map(|rect| rect.left())
+        .fold(f32::MIN, f32::max);
+    // The label and the dropdown share a line, one after the other.
+    assert!(named.len() >= 2 && right > left, "{named:?}");
+    assert!(
+        (named[0].center().y - named[1].center().y).abs() < 12.0,
+        "{named:?}"
+    );
 }
 
 #[test]

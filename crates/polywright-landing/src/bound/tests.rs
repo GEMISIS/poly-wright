@@ -150,3 +150,42 @@ fn the_note_counts_what_was_left_out_by_its_top_folder() {
          out/…)."
     );
 }
+
+#[test]
+fn a_bound_configure_cache_marks_its_whole_build_tree() {
+    let (_temp, work) = workspace();
+    let dir = work.display().to_string();
+    put(&work, "build/CMakeCache.txt", dir.as_bytes());
+    // Generated beside it, holding nothing of the copy's path.
+    put(
+        &work,
+        "build/CMakeFiles/4.2.1/CMakeSystem.cmake",
+        b"set(CMAKE_SYSTEM Darwin)",
+    );
+    put(&work, "build/CMakeFiles/Progress/count.txt", b"6");
+    // In the project's top folder, a cache says nothing of its sources.
+    put(&work, "CMakeCache.txt", dir.as_bytes());
+    put(&work, "src/main.cpp", b"int main() {}");
+    // A file named like a cache that isn't bound marks nothing.
+    put(&work, "docs/build.ninja", b"rule cc");
+    put(&work, "docs/guide.md", b"# Guide");
+    let needles = Needles::of(&[&work]);
+    let paths = [
+        "build/CMakeCache.txt",
+        "build/CMakeFiles/4.2.1/CMakeSystem.cmake",
+        "build/CMakeFiles/Progress/count.txt",
+        "build/removed.txt",
+        "CMakeCache.txt",
+        "src/main.cpp",
+        "docs/build.ninja",
+        "docs/guide.md",
+    ];
+    let found = bound(&work, &paths, &needles, CHUNK, SCAN_CAP);
+    let expected = [
+        "CMakeCache.txt",
+        "build/CMakeCache.txt",
+        "build/CMakeFiles/4.2.1/CMakeSystem.cmake",
+        "build/CMakeFiles/Progress/count.txt",
+    ];
+    assert_eq!(found, expected.iter().map(ToString::to_string).collect());
+}

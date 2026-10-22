@@ -135,7 +135,14 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect, picture: &Picture) {
             return;
         }
         Picture::Loading | Picture::Pixels(_) => LOADING.to_owned(),
-        Picture::Missing => format!("Missing: {}", el.str("src").unwrap_or_default()),
+        // The file its src port names, else its src prop; a picture named
+        // by neither is one not made yet.
+        Picture::Missing => {
+            match file_path(cx.value(el.node, "src")).or(el.str("src").map(str::to_owned)) {
+                Some(path) if !path.is_empty() => format!("Missing: {path}"),
+                _ => NO_PICTURE.to_owned(),
+            }
+        }
         Picture::Failed(why) => why.clone(),
     };
     placeholder(ui, theme, el.id().with("note"), rect, &note);

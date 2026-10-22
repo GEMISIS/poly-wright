@@ -20,7 +20,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id, is_muse, reason, resolve};
+use super::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id, is_muse, reason_in, resolve};
 use super::{Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches};
 
 /// Who wrote a rule.
@@ -258,7 +258,7 @@ pub fn resolve_routed(
 ) -> Routed {
     let Some((mime, direction)) = governing(need) else {
         let pick = resolve(need, catalog, scope);
-        let reason = reason(need, &pick);
+        let reason = reason_in(need, &pick, catalog);
         return Routed {
             pick,
             reason,
@@ -294,7 +294,7 @@ pub fn resolve_routed(
         };
     }
     let pick = resolve(need, catalog, scope);
-    let reason = reason(need, &pick);
+    let reason = reason_in(need, &pick, catalog);
     let record = pick
         .name()
         .filter(|_| pick.route().is_some())
