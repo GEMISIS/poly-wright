@@ -21,6 +21,12 @@
 //! routing would land on the chosen provider: it is the first provider in
 //! the user's order that serves the model. Otherwise it is pinned as
 //! `provider/model`.
+//!
+//! A Muse model is the exception: when the user has Meta set up and it
+//! serves the model, Meta's own API comes first (a gateway's relay can fail
+//! in ways Leviath does not fail over on), and the bare name follows as the
+//! fallback, so Leviath still follows the user's provider order if Meta
+//! cannot be reached ([`StagePick::entries`], [`pin_meta`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -144,19 +150,40 @@ impl StagePick {
         }
     }
 
-    /// The entry of a stage's `model.models` list for it, as Leviath reads
-    /// one: `{"model"}` when bare, else `{"provider", "model"}`.
-    pub fn entry(&self) -> Option<Value> {
+    /// Every name a rule or a model list gives it, best first: a Muse model
+    /// on Meta is Meta's `meta/muse-…` and then the bare name; any other
+    /// pick is [`StagePick::name`] alone.
+    pub fn names(&self) -> Vec<String> {
         match self {
-            Self::Model { route, bare: true } => Some(json!({"model": bare_id(&route.model)})),
+            Self::Model { route, .. } if on_meta(route) => vec![
+                format!("{}/{}", route.provider, route.model),
+                bare_id(&route.model).to_string(),
+            ],
+            other => other.name().into_iter().collect(),
+        }
+    }
+
+    /// The entries of a stage's `model.models` list for it, as Leviath reads
+    /// them, best first: `{"model"}` when bare, else `{"provider", "model"}`.
+    /// A Muse model on Meta is Meta pinned, then the bare name as the
+    /// fallback.
+    pub fn entries(&self) -> Vec<Value> {
+        match self {
+            Self::Model { route, .. } if on_meta(route) => vec![
+                json!({"provider": route.provider, "model": route.model}),
+                json!({"model": bare_id(&route.model)}),
+            ],
+            Self::Model { route, bare: true } => vec![json!({"model": bare_id(&route.model)})],
             Self::Model { route, .. } => {
-                Some(json!({"provider": route.provider, "model": route.model}))
+                vec![json!({"provider": route.provider, "model": route.model})]
             }
             Self::Connect { offer } => offer
                 .models
                 .first()
-                .map(|model| json!({"provider": model.provider, "model": model.model})),
-            Self::Offload { .. } | Self::Unknown { .. } => None,
+                .map(|model| json!({"provider": model.provider, "model": model.model}))
+                .into_iter()
+                .collect(),
+            Self::Offload { .. } | Self::Unknown { .. } => Vec::new(),
         }
     }
 
@@ -167,6 +194,56 @@ impl StagePick {
             _ => None,
         }
     }
+}
+
+/// Whether `route` is a Muse model on Meta's own API.
+fn on_meta(route: &ModelRoute) -> bool {
+    route.provider == META && bare_id(&route.model).starts_with("muse-")
+}
+
+/// `graph` with Meta's own API first for every Muse model a stage names
+/// bare, when the user has Meta set up and it serves that model: the
+/// pinned `{provider = "meta", model}` entry goes in front of the bare one,
+/// which stays as the fallback. A stage that already pins a provider for it,
+/// names another model, or has no model list is left as it is. Whether
+/// anything changed.
+pub fn pin_meta(graph: &mut Value, catalog: &Catalog<'_>) -> bool {
+    let served = |id: &str| {
+        catalog
+            .models
+            .iter()
+            .any(|model| model.configured && model.provider == META && model.model == id)
+    };
+    let mut changed = false;
+    let stages = graph
+        .get_mut("stages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten();
+    for stage in stages {
+        let models = stage
+            .get_mut("model")
+            .and_then(|model| model.get_mut("models"))
+            .and_then(Value::as_array_mut);
+        let Some(models) = models else {
+            continue;
+        };
+        let mut pinned = Vec::with_capacity(models.len());
+        for entry in models.drain(..) {
+            let id = entry["model"].as_str().unwrap_or_default();
+            let bare = entry.get("provider").is_none() && id.starts_with("muse-");
+            if bare && served(id) {
+                let pin = json!({"provider": META, "model": id});
+                if !pinned.contains(&pin) {
+                    pinned.push(pin);
+                    changed = true;
+                }
+            }
+            pinned.push(entry);
+        }
+        *models = pinned;
+    }
+    changed
 }
 
 /// The model id a bare name gives: a gateway's `vendor/model` id answers to
@@ -180,9 +257,14 @@ pub fn is_muse(model: &ModelInfo) -> bool {
     bare_id(&model.model).starts_with("muse-")
 }
 
-/// Whether `model` is Meta's own: on Meta, or a Muse model on a gateway.
-fn is_meta(model: &ModelInfo) -> bool {
-    model.provider == META || is_muse(model)
+/// How much Meta's own `model` is: 0 on Meta's own API, 1 a Muse model on
+/// a gateway, 2 anyone else's.
+fn meta_rank(model: &ModelInfo) -> u8 {
+    match (model.provider == META, is_muse(model)) {
+        (true, _) => 0,
+        (false, true) => 1,
+        (false, false) => 2,
+    }
 }
 
 /// Where `provider` stands in the user's order; one it leaves out comes
@@ -212,7 +294,12 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .copied()
             .filter(|model| bare_id(&model.model) == MUSE_SPARK && handles(model, &needs))
             .collect();
-        spark.sort_by_key(|model| place(catalog.order, &model.provider));
+        spark.sort_by_key(|model| {
+            (
+                model.provider != META,
+                place(catalog.order, &model.provider),
+            )
+        });
         if let Some(best) = spark.first() {
             return chosen(best, catalog);
         }
@@ -298,12 +385,12 @@ fn key<'a>(
     model: &'a ModelInfo,
     order: &[String],
     tools: bool,
-) -> (bool, bool, usize, bool, &'a str, u64) {
+) -> (bool, u8, usize, bool, &'a str, u64) {
     let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
     let (basis, amount) = rate.unwrap_or(("", u64::MAX));
     (
         tools && !model.supports_tools,
-        !is_meta(model),
+        meta_rank(model),
         place(order, &model.provider),
         rate.is_none(),
         basis,
@@ -385,8 +472,17 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
     let stage = &need.stage;
     let what = what(need);
     match pick {
+        StagePick::Model { route, .. } if on_meta(route) => format!(
+            "{stage} runs on Meta's {}, through Meta's own API first and then your provider \
+             order if Meta is unavailable: it {what}.",
+            if pick_is_spark(pick) {
+                "Muse Spark"
+            } else {
+                &route.model
+            }
+        ),
         StagePick::Model { .. } if need.writes.is_empty() && pick_is_spark(pick) => {
-            format!("{stage} runs on Meta's Muse Spark: it {what}.")
+            format!("{stage} runs on Meta's Muse Spark, on your provider order: it {what}.")
         }
         StagePick::Model { .. } => format!(
             "{stage} runs on {}: it {what}, and that is the best model set up that can.",

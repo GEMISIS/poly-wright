@@ -27,9 +27,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
-use polywright_core::capability::resolve::{
-    META, MUSE_SPARK, Scope, StageNeed, StagePick, bare_id,
-};
+use polywright_core::capability::resolve::{MUSE_SPARK, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::{CapabilityStatus, ModelInfo, ModelRoute, handles};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
@@ -251,9 +249,10 @@ impl Service {
         let declared = merged(&args.needs, &draft.needs);
         let needs = repair::stage_needs_with(&graph, &registry, &declared);
         let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
-        // A stage that only handles text runs on Muse Spark, named bare,
-        // like every built-in stage, even when the catalog lists none: it
-        // never waits for a provider, nor runs on another vendor's model.
+        // A stage that only handles text runs on Muse Spark, named bare (no
+        // provider known, so none pinned), even when the catalog lists none:
+        // it never waits for a provider, nor runs on another vendor's model.
+        // Meta's own API goes first when it is set up (`pin_meta` at launch).
         for (need, routed) in needs.iter().zip(routed.iter_mut()) {
             let spark = routed
                 .pick
@@ -262,7 +261,7 @@ impl Service {
             if need.text_only() && !spark {
                 routed.pick = StagePick::Model {
                     route: ModelRoute {
-                        provider: META.to_string(),
+                        provider: String::new(),
                         model: MUSE_SPARK.to_string(),
                     },
                     bare: true,

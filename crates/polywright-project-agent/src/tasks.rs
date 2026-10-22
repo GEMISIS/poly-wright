@@ -477,6 +477,8 @@ impl Service {
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
+        let mut graph = definition.graph;
+        self.meta_first(&mut graph);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
@@ -485,7 +487,7 @@ impl Service {
             constraints: args.constraints,
             acceptance: args.acceptance,
             workdir,
-            graph: definition.graph,
+            graph,
             context,
             metadata,
             unattended: !definition.read_only,

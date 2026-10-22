@@ -122,20 +122,27 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}})
     );
     // Text and reading pictures stay on Muse Spark; drawing goes to Meta's
-    // own image model, named bare since Meta is first in the order.
+    // own image model. Meta's own API comes first for both, the bare name
+    // behind it as the fallback.
     assert_eq!(
         stage_model(&artist, 0),
-        json!({"allow_user_default": false, "models": [{"model": "muse-spark-1.3"}]})
+        json!({"allow_user_default": false, "models": [
+            {"provider": "meta", "model": "muse-spark-1.3"},
+            {"model": "muse-spark-1.3"}
+        ]})
     );
     assert_eq!(
         stage_model(&artist, 1)["models"],
-        json!([{"model": "muse-image-1.0"}])
+        json!([
+            {"provider": "meta", "model": "muse-image-1.0"},
+            {"model": "muse-image-1.0"}
+        ])
     );
     assert_eq!(artist.route, None);
     assert!(
         artist
             .model_reason
-            .contains("render runs on muse-image-1.0: it reads image/* and makes image/*"),
+            .contains("render runs on Meta's muse-image-1.0, through Meta's own API first"),
         "{}",
         artist.model_reason
     );
@@ -157,7 +164,13 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         .unwrap();
     assert_eq!(
         (made.models.clone(), made.source),
-        (vec!["muse-image-1.0".to_string()], RuleSource::Auto)
+        (
+            vec![
+                "meta/muse-image-1.0".to_string(),
+                "muse-image-1.0".to_string()
+            ],
+            RuleSource::Auto
+        )
     );
     // The creator heard the picks it had to use.
     let request = &h.rig.backend.started()[0];
@@ -211,7 +224,10 @@ fn the_gameplay_builder_gets_picture_regions_and_a_decline_is_said() {
     for stage in 0..3 {
         assert_eq!(
             stage_model(&specialist, stage)["models"],
-            json!([{"model": "muse-spark-1.3"}])
+            json!([
+                {"provider": "meta", "model": "muse-spark-1.3"},
+                {"model": "muse-spark-1.3"}
+            ])
         );
     }
     assert!(
@@ -322,7 +338,10 @@ fn an_answer_that_is_not_a_design_is_asked_for_again() {
     let artist = saved(&mut h, "sprite-artist");
     assert_eq!(
         stage_model(&artist, 1)["models"],
-        json!([{"model": "muse-image-1.0"}])
+        json!([
+            {"provider": "meta", "model": "muse-image-1.0"},
+            {"model": "muse-image-1.0"}
+        ])
     );
     h.stop();
 }
@@ -1166,4 +1185,49 @@ fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
     );
     let requests = h.requests(2);
     result_of(requests.last().unwrap(), id)
+}
+
+#[test]
+fn a_launch_puts_meta_first_for_muse_when_meta_serves_it() {
+    let graph = || {
+        json!({"stages": [{"name": "plan", "model": {
+            "models": [{"model": "muse-spark-1.3"}], "allow_user_default": false
+        }}]})
+    };
+    let pinned = json!([
+        {"provider": "meta", "model": "muse-spark-1.3"},
+        {"model": "muse-spark-1.3"}
+    ]);
+    // Meta is set up and serves Muse Spark: Meta first, the bare name behind.
+    let rig = Rig::new(Vec::new());
+    let (models, providers, order) = crate::media::tests::snapshot();
+    rig.backend.inner.on_models(Ok(models));
+    rig.backend.inner.on_providers(Ok((providers, order)));
+    let unit = rig.unit();
+    let mut with_meta = graph();
+    unit.service.meta_first(&mut with_meta);
+    assert_eq!(with_meta["stages"][0]["model"]["models"], pinned);
+    drop(unit);
+    // Only a gateway serves it: the bare name alone.
+    let rig = Rig::new(Vec::new());
+    let (mut models, providers, order) = crate::media::tests::snapshot();
+    models.retain(|model| model.provider != "meta");
+    rig.backend.inner.on_models(Ok(models));
+    rig.backend.inner.on_providers(Ok((providers, order)));
+    let unit = rig.unit();
+    let mut without = graph();
+    unit.service.meta_first(&mut without);
+    assert_eq!(without, graph());
+    drop(unit);
+    // What the task runner offers can't be read: the graph is left as it is.
+    let rig = Rig::new(Vec::new());
+    rig.backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    let unit = rig.unit();
+    let mut unread = graph();
+    unit.service.meta_first(&mut unread);
+    assert_eq!(unread, graph());
 }

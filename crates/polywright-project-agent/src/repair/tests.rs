@@ -262,17 +262,37 @@ fn picks_become_each_stage_s_only_model() {
     let mut graph = sprite_artist()["graph"].clone();
     let picks = [
         ("plan".to_string(), model("meta", "muse-spark-1.3", true)),
-        ("render".to_string(), model("meta", "muse-image-1.0", false)),
+        ("render".to_string(), model("openai", "gpt-image-2", false)),
         ("missing".to_string(), model("x", "y", true)),
     ];
     apply_picks(&mut graph, &picks);
+    // A Muse model on Meta: Meta pinned first, the bare name behind it.
     assert_eq!(
         graph["stages"][0]["model"],
-        json!({"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false})
+        json!({
+            "models": [
+                {"provider": "meta", "model": "muse-spark-1.3"},
+                {"model": "muse-spark-1.3"}
+            ],
+            "allow_user_default": false
+        })
     );
     assert_eq!(
         graph["stages"][1]["model"]["models"],
-        json!([{"provider": "meta", "model": "muse-image-1.0"}])
+        json!([{"provider": "openai", "model": "gpt-image-2"}])
+    );
+    // Any other Muse pick is its one entry, as before.
+    let mut gateway = sprite_artist()["graph"].clone();
+    apply_picks(
+        &mut gateway,
+        &[(
+            "plan".to_string(),
+            model("openrouter", "meta/muse-spark-1.3", true),
+        )],
+    );
+    assert_eq!(
+        gateway["stages"][0]["model"]["models"],
+        json!([{"model": "muse-spark-1.3"}])
     );
     // A pick with no model leaves the stage as it was.
     let unknown = StagePick::Unknown {

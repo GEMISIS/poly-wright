@@ -25,7 +25,7 @@
 #   of guessing.
 # - No `prototype` spike: a bounded task with acceptance criteria verifies its
 #   riskiest assumption at the baseline step of `implement`.
-# - Stages name models and never a provider, so Leviath starts each one on
+# - Stages name models and no provider (at launch PolyWright puts Meta's own API ahead of a Muse model, with the bare name behind it as the fallback), so Leviath starts each one on
 #   the user's own provider preference (`default_provider`, `provider_order`,
 #   `override_model`), as it does its bundled agents. Every stage runs on
 #   Meta's muse-spark-1.3 alone, with `allow_user_default = false`, so no
