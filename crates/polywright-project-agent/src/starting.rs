@@ -49,7 +49,7 @@ use polywright_core::capability::routing::MediaRouting;
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::kind::{
-    DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot, RefDef,
+    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot, RefDef,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::StoreError;
@@ -475,22 +475,28 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let parts = kind
-        .parts
-        .iter()
-        .map(|slot| PartSlot {
-            name: slot.name.clone(),
-            accepts: slot
-                .accepts
-                .split(',')
-                .map(str::trim)
-                .filter(|pattern| !pattern.is_empty())
-                .map(str::to_string)
-                .collect(),
-            many: slot.many,
-            description: slot.description.clone(),
-        })
-        .collect();
+    let parts =
+        kind.parts
+            .iter()
+            .map(|slot| PartSlot {
+                name: slot.name.clone(),
+                accepts: slot
+                    .accepts
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|pattern| !pattern.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                many: slot.many,
+                description: slot.description.clone(),
+                image: (slot.image_size.is_some() || slot.image_alpha || slot.image_pixel_art)
+                    .then(|| ImageSpec {
+                        size: slot.image_size.as_ref().map(|size| size.trim().to_string()),
+                        alpha: slot.image_alpha,
+                        pixel_art: slot.image_pixel_art,
+                    }),
+            })
+            .collect();
     let folder = kind
         .folder
         .as_deref()
