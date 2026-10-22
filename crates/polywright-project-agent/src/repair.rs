@@ -125,14 +125,14 @@ pub(crate) fn media_types(
 
 /// Give each kind in `consumes` whose slots take media a region named after
 /// it that takes those types, where a dispatch puts its items' files: a
-/// region of that name without `accepts` gets them. Returns what was added
-/// or changed, in words.
+/// region of that name without `accepts` gets them. Returns why, for each
+/// region added or changed: the reason the design's record keeps.
 pub(crate) fn kind_regions(
     graph: &mut Value,
     consumes: &[KindRef],
     catalog: &KindCatalog,
     registry: &MimeRegistry,
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let mut done = Vec::new();
     for kind in consumes {
         let types = media_types(kind, catalog, registry);
@@ -151,7 +151,12 @@ pub(crate) fn kind_regions(
             Some(region) if region.get("accepts").is_some() => {}
             Some(region) => {
                 region["accepts"] = json!(types);
-                done.push(format!("the {name} region now takes {}", types.join(", ")));
+                let why = format!(
+                    "PolyWright made it take {}: the files of the {name} items a task works on \
+                     land here.",
+                    types.join(", ")
+                );
+                done.push((name.to_string(), why));
             }
             None => {
                 regions.push(json!({
@@ -161,10 +166,12 @@ pub(crate) fn kind_regions(
                     "volatility": "stable",
                     "accepts": types,
                 }));
-                done.push(format!(
-                    "added a {name} region for its {}",
+                let why = format!(
+                    "PolyWright added it for the {name} items a task works on: their {} files \
+                     land here, pinned so the agent sees them whole.",
                     types.join(", ")
-                ));
+                );
+                done.push((name.to_string(), why));
             }
         }
     }

@@ -271,11 +271,14 @@ pub(crate) fn declare_inputs(graph: &mut Value, facts: &Facts) -> Reasons {
             text_input(graph, name, description, budget)
         })
         .map(|name| {
-            let why = format!("PolyWright declared the {name} input: it sends that to every agent, and Leviath refuses context a graph doesn't declare.");
+            let why = format!("{DECLARED}{name} input: it sends that to every agent, and Leviath refuses context a graph doesn't declare.");
             (name.to_string(), why)
         })
         .collect()
 }
+
+/// What the reason of a region [`declare_inputs`] added starts with.
+const DECLARED: &str = "PolyWright declared the ";
 
 /// The percentage a budget is, when it is one.
 fn share(budget: &Value) -> Option<f64> {
@@ -354,7 +357,9 @@ fn budget_text(budget: &Value) -> String {
 
 /// The record of `graph`'s layout: each region's kind and budget as the
 /// graph has them, with the creator's reason and continuation from `chosen`
-/// and what each repair in `repairs` did.
+/// and what each repair in `repairs` did. A region the creator gave no
+/// reason for, and no repair declared, that an input binds is said to hold
+/// that input, in the input's own words: no region goes unexplained.
 pub(crate) fn choices(
     graph: &Value,
     chosen: &[RegionChoice],
@@ -365,16 +370,21 @@ pub(crate) fn choices(
         .map(|region| {
             let name = region["name"].as_str().unwrap_or_default();
             let mine = chosen.iter().find(|choice| choice.name == name);
-            let mut reasons: Vec<&str> = mine
-                .map(|choice| choice.reason.trim())
+            let mut reasons: Vec<String> = mine
+                .map(|choice| choice.reason.trim().to_string())
                 .into_iter()
                 .collect();
-            reasons.extend(
-                repairs
-                    .iter()
-                    .filter(|(region, _)| region == name)
-                    .map(|(_, why)| why.as_str()),
-            );
+            let repaired: Vec<&str> = repairs
+                .iter()
+                .filter(|(region, _)| region == name)
+                .map(|(_, why)| why.as_str())
+                .collect();
+            reasons.retain(|why| !why.is_empty());
+            let declared = repaired.iter().any(|why| why.starts_with(DECLARED));
+            if reasons.is_empty() && !declared {
+                reasons.extend(input_reason(graph, name));
+            }
+            reasons.extend(repaired.into_iter().map(str::to_string));
             reasons.retain(|why| !why.is_empty());
             RegionChoice {
                 name: name.to_string(),
@@ -385,6 +395,31 @@ pub(crate) fn choices(
             }
         })
         .collect()
+}
+
+/// Why the region `name` is there, when an input of `graph` binds it: it
+/// holds that input, said in the input's own description when it has one.
+fn input_reason(graph: &Value, name: &str) -> Option<String> {
+    let mut inputs = graph["inputs"].as_array().into_iter().flatten();
+    let input = inputs.find(|input| {
+        let mut binds = input["binds"].as_array().into_iter().flatten();
+        binds.any(|bind| bind["region"] == name)
+    })?;
+    let input_name = input["name"].as_str().unwrap_or(name);
+    let held = format!("It holds the {input_name} input, which PolyWright fills on each task");
+    let about = input["description"].as_str().map(str::trim);
+    Some(match about.filter(|about| !about.is_empty()) {
+        Some(about) => format!("{held}: {}", sentence(about)),
+        None => format!("{held}."),
+    })
+}
+
+/// `text` ending as a sentence does.
+fn sentence(text: &str) -> String {
+    match text.ends_with(['.', '!', '?']) {
+        true => text.to_string(),
+        false => format!("{text}."),
+    }
 }
 
 #[cfg(test)]

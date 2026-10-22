@@ -609,6 +609,18 @@ pub(crate) fn no_stand_in(graph: &mut Value) {
     }
 }
 
+/// Take any revisit budget off the stages that hand the run's answer back
+/// (`mode = "output"`): the stages that error or strand go there, and
+/// Leviath warns that a run whose every way out has a budget can end
+/// dead-ended once they are spent.
+pub(crate) fn open_ends(graph: &mut Value) {
+    for stage in stages_mut(graph) {
+        if stage.get("mode").and_then(Value::as_str) == Some("output") {
+            stage.remove("max_revisits");
+        }
+    }
+}
+
 /// The media families whose exact format a model that makes files picks
 /// for itself.
 const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];

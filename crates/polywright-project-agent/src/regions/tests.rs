@@ -363,6 +363,68 @@ fn the_record_says_what_each_region_is_and_why() {
 }
 
 #[test]
+fn a_region_an_input_binds_is_explained_by_the_input() {
+    let graph = json!({
+        "inputs": [
+            {"name": "task", "description": "The sprite to draw", "binds": [{"region": "task"}]},
+            {"name": "constraints", "description": "  ", "binds": [{"region": "limits"}]},
+            {"name": "request", "description": "What they said!", "binds": [{"region": "request"}]},
+            {"name": "items", "binds": [{"region": "items"}]},
+            {"binds": [{"region": "nameless"}]},
+            {"name": "stray"},
+        ],
+        "layout": {"regions": [
+            {"name": "task", "kind": "pinned", "budget": "4%"},
+            {"name": "limits", "kind": "pinned", "budget": "2%"},
+            {"name": "request", "kind": "pinned", "budget": "2%"},
+            {"name": "items", "kind": "pinned", "budget": "3%"},
+            {"name": "nameless", "kind": "pinned", "budget": "1%"},
+            {"name": "notes", "kind": "pinned", "budget": "1%"},
+        ]},
+    });
+    let chosen = vec![RegionChoice {
+        name: "request".to_string(),
+        reason: "The user's words, for intent.".to_string(),
+        ..RegionChoice::default()
+    }];
+    let repairs: Reasons = vec![
+        ("task".to_string(), "PolyWright cut its budget.".to_string()),
+        (
+            "items".to_string(),
+            format!("{DECLARED}items input: it sends that to every agent."),
+        ),
+    ];
+    let record = choices(&graph, &chosen, &repairs);
+    let reason = |name: &str| {
+        record
+            .iter()
+            .find(|choice| choice.name == name)
+            .map(|choice| choice.reason.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        reason("task"),
+        "It holds the task input, which PolyWright fills on each task: The sprite to draw. \
+         PolyWright cut its budget."
+    );
+    assert_eq!(
+        reason("limits"),
+        "It holds the constraints input, which PolyWright fills on each task."
+    );
+    // The creator's own reason, and a declaration's, are not repeated.
+    assert_eq!(reason("request"), "The user's words, for intent.");
+    assert_eq!(
+        reason("items"),
+        format!("{DECLARED}items input: it sends that to every agent.")
+    );
+    assert_eq!(
+        reason("nameless"),
+        "It holds the nameless input, which PolyWright fills on each task."
+    );
+    assert_eq!(reason("notes"), "");
+}
+
+#[test]
 fn the_sprite_artist_and_gameplay_builder_meet_the_rules() {
     let mut artist = sprite_artist()["graph"].clone();
     crate::repair::region_shapes(&mut artist);

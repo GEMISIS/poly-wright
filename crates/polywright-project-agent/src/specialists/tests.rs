@@ -126,6 +126,26 @@ fn no_stage_lets_the_users_default_stand_in() {
 }
 
 #[test]
+fn the_stage_that_hands_back_the_answer_has_no_revisit_budget() {
+    let mut graph = json!({"stages": [
+        {"name": "plan", "max_revisits": 2},
+        {"name": "report", "mode": "output", "max_revisits": 0},
+        {"name": "odd", "mode": 7, "max_revisits": 1},
+        "not a stage",
+    ]});
+    open_ends(&mut graph);
+    assert_eq!(
+        graph["stages"],
+        json!([
+            {"name": "plan", "max_revisits": 2},
+            {"name": "report", "mode": "output"},
+            {"name": "odd", "mode": 7, "max_revisits": 1},
+            "not a stage",
+        ])
+    );
+}
+
+#[test]
 fn a_stage_that_makes_files_declares_them_by_family() {
     let artifacts = |mimes: &[&str]| -> Value {
         mimes

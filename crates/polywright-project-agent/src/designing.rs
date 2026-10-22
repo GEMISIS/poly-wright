@@ -43,7 +43,7 @@ use crate::repair;
 use crate::service::Service;
 use crate::specialists::{
     NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
-    keep_asking, kind_issues, merged, merged_kinds, no_stand_in,
+    keep_asking, kind_issues, merged, merged_kinds, no_stand_in, open_ends,
 };
 use crate::starting::starting_task;
 use crate::tasks::{After, Caller};
@@ -245,13 +245,14 @@ impl Service {
         repair::region_shapes(&mut graph);
         keep_asking(&mut graph);
         no_stand_in(&mut graph);
-        repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
+        open_ends(&mut graph);
+        let mut repairs = repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
         family_artifacts(&mut graph);
         let facts = regions::Facts {
             read_only: !changes_things(&graph),
             drawing: regions::drawing(&produces, &kinds),
         };
-        let repairs = regions::enforce(&mut graph, &facts);
+        repairs.extend(regions::enforce(&mut graph, &facts));
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let needs = repair::stage_needs_with(&graph, &registry, &declared);
