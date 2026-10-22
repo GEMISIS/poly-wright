@@ -16,6 +16,10 @@
 //! It also refuses to run with any `*_API_KEY` in its environment, which
 //! `lev serve` would inherit and use: prefix the command with `env -u NAME`
 //! for each one it names.
+//!
+//! With `PWL_HOLD=1` it holds the sidecar up once the catalog is read, so
+//! killing the test (`kill -9`) shows `lev serve` stop on its own when its
+//! stdin closes.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -183,6 +187,24 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     let models = crate::catalog::models(&client, t).await;
     println!("models: {models:?}");
     assert!(models.is_ok());
+    let priced = models
+        .iter()
+        .flatten()
+        .filter(|m| m.pricing.is_some())
+        .count();
+    let per_unit = models
+        .iter()
+        .flatten()
+        .filter(|m| m.pricing.as_ref().is_some_and(|p| p.unit.is_some()))
+        .count();
+    println!("models priced: {priced}, by the unit: {per_unit}");
+
+    // With PWL_HOLD set, hold the sidecar up here: killing the test then
+    // shows `lev serve` stopping on its own once its stdin closes.
+    if std::env::var_os("PWL_HOLD").is_some() {
+        println!("holding the sidecar");
+        tokio::time::sleep(Duration::from_secs(600)).await;
+    }
     let (providers, order) = crate::catalog::providers(&client, t)
         .await
         .expect("providers");
