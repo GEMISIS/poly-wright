@@ -154,20 +154,20 @@ regions = [
     # it, since it is the largest thing a call carries.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # The builders' submitted panels, one equal share each.
-    { name = "panel_reports", kind = "clearable", budget = "13%" },
+    { name = "panel_reports", kind = "clearable", budget = { percent = "13%", max = 24000 } },
     { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
     # The panels the check sends back to be built again, one line each.
     { name = "repairs", kind = "pinned", budget = "1%", volatility = "grows" },
     # The repair round's builders' submitted panels.
-    { name = "repair_reports", kind = "clearable", budget = "4%" },
+    { name = "repair_reports", kind = "clearable", budget = { percent = "4%", max = 24000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = "12%" },
+    { name = "reading", kind = "clearable", budget = { percent = "12%", max = 24000 } },
     # What PolyWright's check and format validator answered, and the recipes
     # a builder read whole: each in a region of its own, not the conversation.
-    { name = "checks", kind = "clearable", budget = "4%", description = "What the panel check and the format validator last answered.", describe_in_prompt = true },
-    { name = "recipes_read", kind = "clearable", budget = "6%", description = "The recipes read whole, to adapt.", describe_in_prompt = true },
+    { name = "checks", kind = "clearable", budget = { percent = "4%", max = 24000 }, description = "What the panel check and the format validator last answered.", describe_in_prompt = true },
+    { name = "recipes_read", kind = "clearable", budget = { percent = "6%", max = 24000 }, description = "The recipes read whole, to adapt.", describe_in_prompt = true },
     # A builder's own turns: room for every one.
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = "26%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = { percent = "26%", max = 24000 } },
 ]
 
 # ─── Stage 1: Build (fan-out) ────────────────────────────────────────────────

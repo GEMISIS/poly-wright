@@ -2,6 +2,7 @@
 
 use egui_kittest::kittest::Queryable;
 use pipeui_core::payload::Payload;
+use pipeui_core::wellknown::PROGRESS;
 use serde_json::json;
 
 use super::*;
@@ -254,6 +255,11 @@ fn a_toolbar_row_on_a_scrolling_page_is_one_line_tall() {
             {"kind": "text", "text": "Below the bar"}
         ]}));
         let mut harness = super::bounds_tests::paged(&compiled, 900.0);
+        harness.state_mut().view.apply(vec![value(
+            "busy",
+            "value",
+            typed(PROGRESS, r#"{"value": 0}"#),
+        )]);
         // A stretched row settles on its tallest child's height.
         harness.run_ok();
         let badge = harness.get_by_label("Ready").rect();
@@ -286,8 +292,14 @@ fn a_stretched_row_stretches_to_its_tallest_child_and_follows_its_width() {
 
 #[test]
 fn a_progress_in_a_column_takes_the_columns_width() {
-    let compiled = compiled(json!({"kind": "progress", "label": "Wide"}));
-    let harness = super::bounds_tests::paged(&compiled, 900.0);
+    let compiled = compiled(json!({"kind": "progress", "id": "wide", "label": "Wide"}));
+    let mut harness = super::bounds_tests::paged(&compiled, 900.0);
+    harness.state_mut().view.apply(vec![value(
+        "wide",
+        "value",
+        typed(PROGRESS, r#"{"value": 0}"#),
+    )]);
+    harness.run_ok();
     let bar = harness.get_by_label("Wide 0%").rect();
     assert!(bar.width() > crate::text::BAR_IN_ROW, "{bar:?}");
 }

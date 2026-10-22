@@ -11,6 +11,7 @@
       {"kind": "button", "id": "remake", "label": "Regenerate", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
     ]},
+    {"kind": "text_input", "id": "describe", "label": "Describe it", "placeholder": "What should the picture show? Name the subject and the look you want."},
     {"kind": "text", "id": "status", "style": "caption", "text": "Pick an entry to edit its picture, or press Generate new to have the agent make one."},
     {"kind": "split", "ratio": 0.28, "children": [
       {"kind": "card", "title": "Entries", "children": [
@@ -143,11 +144,24 @@
       "in": {
         "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
         "item": {"mime": "application/json", "optional": true},
-        "selection": {"mime": "application/json", "optional": true}
+        "selection": {"mime": "application/json", "optional": true},
+        "typed": {"mime": "text/plain", "optional": true}
       },
       "out": {"request": {"mime": "application/json", "mode": "event"}},
       "fire": ["click"],
       "tests": [
+        {"name": "what was typed goes with the request, before the area",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}},
+                    "typed": {"text": "  a blue slime  "},
+                    "selection": {"json": {"x": 1, "y": 2, "width": 3, "height": 4}}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a",
+           "prompt": "a blue slime\n\nRedraw only the area at x 1, y 2, 3 by 4 pixels, keeping every pixel outside it as it is."}}}},
+        {"name": "what was typed alone is the prompt",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}, "typed": {"text": "a blue slime"}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a", "prompt": "a blue slime"}}}},
+        {"name": "blank text asks nothing extra",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}, "typed": {"text": "  "}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}},
         {"name": "the whole picture again",
          "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
          "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}},
@@ -158,6 +172,51 @@
            "prompt": "Redraw only the area at x 4, y 2, 8 by 6 pixels, keeping every pixel outside it as it is."}}}},
         {"name": "nothing open, nothing asked",
          "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {}}
+      ]
+    },
+    "fresh": {
+      "kind": "js",
+      "src": "transforms/fresh.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "typed": {"mime": "text/plain", "optional": true}
+      },
+      "out": {"request": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "what was typed is what to make",
+         "inputs": {"click": {"json": {"type": "click"}}, "typed": {"text": " a blue slime "}},
+         "expect": {"request": {"json": {"prompt": "a blue slime"}}}},
+        {"name": "nothing typed leaves it to the agent",
+         "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {"request": {"json": {}}}}
+      ]
+    },
+    "finished": {
+      "kind": "js",
+      "src": "transforms/finished.js",
+      "in": {"agent": "application/json"},
+      "out": {"note": "text/plain"},
+      "tests": [
+        {"name": "a run that ended is said, not left at Started",
+         "inputs": {"agent": {"json": {"agent": "entry-maker", "state": "ready", "running": 0, "tasks": [],
+           "last": {"task": "t1", "title": "Make a new entry", "outcome": "succeeded"}}}},
+         "expect": {"note": {"text": "Make a new entry is done: it shows in the list"}}},
+        {"name": "a failed run says so",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Make a new entry", "outcome": "failed"}}}},
+         "expect": {"note": {"text": "Make a new entry failed: press it again to retry"}}},
+        {"name": "a stopped run says so",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Make a new entry", "outcome": "cancelled"}}}},
+         "expect": {"note": {"text": "Make a new entry was stopped"}}},
+        {"name": "any other end is still said",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Make a new entry", "outcome": "odd"}}}},
+         "expect": {"note": {"text": "Make a new entry ended"}}},
+        {"name": "nothing while it is working",
+         "inputs": {"agent": {"json": {"running": 1, "last": {"title": "Old", "outcome": "succeeded"}}}},
+         "expect": {}},
+        {"name": "nothing before a run has ended",
+         "inputs": {"agent": {"json": {"running": 0}}},
          "expect": {}}
       ]
     },
@@ -245,7 +304,12 @@
     {"from": "part.written", "to": "status.value", "via": ["saved-note"]},
     {"from": "picture.dirty", "to": "saved-status.dirty"},
     {"from": "saved-status.status", "to": "saved.value"},
-    {"from": "make.click", "to": "make-new.dispatch"},
+    {"from": "make.click", "to": "fresh.click"},
+    {"from": "fresh.request", "to": "make-new.dispatch"},
+    {"from": "describe.draft", "to": "fresh.typed"},
+    {"from": "describe.draft", "to": "again.typed"},
+    {"from": "maker.value", "to": "finished.agent"},
+    {"from": "finished.note", "to": "status.value"},
     {"from": "remake.click", "to": "again.click"},
     {"from": "current.item", "to": "again.item"},
     {"from": "picture.selection", "to": "again.selection"},

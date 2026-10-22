@@ -37,6 +37,8 @@ pub(crate) enum Rule {
     AtOnce,
     /// A command's JSON record is shown as raw JSON.
     RawText,
+    /// A progress bar sits at 0% with nothing running.
+    IdleBar,
 }
 
 impl Rule {
@@ -59,6 +61,7 @@ impl Rule {
             Self::StartedUnbuilt => "smoke test: starts what isn't built",
             Self::AtOnce => "smoke test: starts commands at once",
             Self::RawText => "smoke test: raw JSON shown",
+            Self::IdleBar => "smoke test: a bar at 0% with nothing running",
         }
     }
 }

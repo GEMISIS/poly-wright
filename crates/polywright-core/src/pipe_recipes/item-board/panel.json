@@ -95,6 +95,20 @@
          "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}}
       ]
     },
+    "finished": {
+      "kind": "js",
+      "src": "transforms/finished.js",
+      "in": {"agent": "application/json"},
+      "out": {"note": "text/plain"},
+      "tests": [
+        {"name": "a run that ended is said, not left at Started",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Make a new entry", "outcome": "succeeded"}}}},
+         "expect": {"note": {"text": "Make a new entry is done: it shows in the list"}}},
+        {"name": "nothing while it is working",
+         "inputs": {"agent": {"json": {"running": 1, "last": {"title": "Old", "outcome": "succeeded"}}}},
+         "expect": {}}
+      ]
+    },
     "started-note": {
       "kind": "builtin",
       "name": "template",
@@ -125,6 +139,8 @@
     {"from": "again.request", "to": "make-again.dispatch"},
     {"from": "make-new.started", "to": "status.value", "via": ["started-note"]},
     {"from": "make-again.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "maker.value", "to": "finished.agent"},
+    {"from": "finished.note", "to": "status.value"},
     {"from": "make-new.error", "to": "status.value"},
     {"from": "make-again.error", "to": "status.value"},
     {"from": "maker.status", "to": "agent.value"},

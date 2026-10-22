@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+mod caps;
 mod resolver;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────

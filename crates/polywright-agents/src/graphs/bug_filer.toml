@@ -82,7 +82,7 @@ regions = [
     # waits until it holds something.
     { name = "filed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "29%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = { percent = "29%", max = 24000 } },
 ]
 
 # ─── Stage 1: File ───────────────────────────────────────────────────────────

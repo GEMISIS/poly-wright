@@ -122,16 +122,16 @@ regions = [
     { name = "plan", kind = "pinned", budget = "4%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "stuck_report", kind = "pinned", budget = "1%" },
-    { name = "decisions", kind = { kind = "sliding_window", max_items = 10 }, budget = "2%" },
-    { name = "changelog", kind = { kind = "sliding_window", max_items = 40 }, budget = "3%" },
-    { name = "implementation", kind = "compacting", budget = "25%", compact_at = 0.8 },
-    { name = "impl_history", kind = { kind = "compact_history", source = "implementation" }, budget = "2%", volatility = "grows" },
-    { name = "test_results", kind = "clearable", budget = "6%" },
-    { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = "2%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
+    { name = "decisions", kind = { kind = "sliding_window", max_items = 10 }, budget = { percent = "2%", max = 24000 } },
+    { name = "changelog", kind = { kind = "sliding_window", max_items = 40 }, budget = { percent = "3%", max = 24000 } },
+    { name = "implementation", kind = "compacting", budget = { percent = "25%", max = 24000 }, compact_at = 0.8 },
+    { name = "impl_history", kind = { kind = "compact_history", source = "implementation" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
+    { name = "test_results", kind = "clearable", budget = { percent = "6%", max = 24000 } },
+    { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = { percent = "2%", max = 24000 } },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
     # What the stages read of the project: files, listings, tool lookups.
-    { name = "reading", kind = "clearable", budget = "8%" },
-    { name = "scratch", kind = "clearable", budget = "6%" },
+    { name = "reading", kind = "clearable", budget = { percent = "8%", max = 24000 } },
+    { name = "scratch", kind = "clearable", budget = { percent = "6%", max = 24000 } },
 ]
 
 # ─── Stage 1: Plan ───────────────────────────────────────────────────────────

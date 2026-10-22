@@ -12,6 +12,7 @@
       {"kind": "button", "id": "export", "label": "Export", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
     ]},
+    {"kind": "text_input", "id": "describe", "label": "Describe the export", "placeholder": "How should the exported cut look or sound? Leave empty to export it as cut."},
     {"kind": "text", "id": "status", "style": "caption", "text": "Choose a cut, or press New cut to start one; then add media from the left."},
     {"kind": "row", "gap": 8, "children": [
       {"kind": "button", "id": "play", "label": "Play / Pause"},
@@ -216,14 +217,32 @@
       "src": "transforms/export.js",
       "in": {
         "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
-        "item": {"mime": "application/json", "optional": true}
+        "item": {"mime": "application/json", "optional": true},
+        "typed": {"mime": "text/plain", "optional": true}
       },
       "out": {"request": {"mime": "application/json", "mode": "event"}},
       "fire": ["click"],
       "tests": [
+        {"name": "what was typed goes with the request",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}, "typed": {"text": "720p, no audio"}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "prompt": "720p, no audio"}}}},
         {"name": "the open cut is rendered",
          "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
          "expect": {"request": {"json": {"items": ["entry/a"]}}}}
+      ]
+    },
+    "finished": {
+      "kind": "js",
+      "src": "transforms/finished.js",
+      "in": {"agent": "application/json"},
+      "out": {"note": "text/plain"},
+      "tests": [
+        {"name": "a run that ended is said, not left at Started",
+         "inputs": {"agent": {"json": {"running": 0, "last": {"title": "Export the cut", "outcome": "succeeded"}}}},
+         "expect": {"note": {"text": "Export the cut is done: it shows in the list"}}},
+        {"name": "nothing while it is working",
+         "inputs": {"agent": {"json": {"running": 1, "last": {"title": "Old", "outcome": "succeeded"}}}},
+         "expect": {}}
       ]
     },
     "export-ready": {
@@ -374,6 +393,9 @@
     {"from": "export.click", "to": "export-request.click"},
     {"from": "current.item", "to": "export-request.item"},
     {"from": "export-request.request", "to": "render.dispatch"},
+    {"from": "describe.draft", "to": "export-request.typed"},
+    {"from": "maker.value", "to": "finished.agent"},
+    {"from": "finished.note", "to": "status.value"},
     {"from": "maker.disabled", "to": "export-ready.blocked"},
     {"from": "current.item", "to": "export-ready.item"},
     {"from": "export-ready.disabled", "to": "export.disabled"},
