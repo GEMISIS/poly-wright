@@ -121,7 +121,7 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
             { "key": "polywright.project", "value": "todo" },
             { "key": "polywright.task", "value": "task_1" },
             { "key": "polywright.window", "value": "w1" },
-        ] })
+        ], "idempotencyKey": "task_1" })
     );
     let mut attended = req.clone();
     attended.unattended = false;
@@ -452,10 +452,11 @@ fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
                 "caption": "character/mira: sheet",
             },
             { "name": "dropped.webp", "content": { "base64": "UklGRg==" }, "mimeType": "image/webp" },
-            // A text file goes as its text.
+            // A text file names no delivery: Leviath sends any text type as
+            // its text.
             {
                 "name": "pilot-script.md", "content": { "path": "scenes/pilot-script.md" },
-                "mimeType": "text/markdown", "deliver": "TEXT",
+                "mimeType": "text/markdown",
             },
         ])
     );
@@ -468,7 +469,7 @@ fn a_message_s_attachments_match_leviath_s_schema() {
     let mut sent = attachments();
     sent.remove(1);
     let files = message_attachments(&sent).unwrap();
-    assert_eq!(files[1]["deliver"], "TEXT");
+    assert_eq!(files[1].get("deliver"), None);
     let variables = json!({ "request": { "runId": "r1", "text": "see", "attachments": files } });
     assert_eq!(
         check_variables(crate::messages::SEND, &variables),

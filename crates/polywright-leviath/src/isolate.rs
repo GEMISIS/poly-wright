@@ -7,9 +7,7 @@
 //! (preflight, `lev serve` sidecars, settings servers, `lev daemon start` and
 //! `stop`) gets `LEVIATH_HOME`, and every read of Leviath's data directory
 //! (the daemon's pid file) looks there too. The user's own daemon is never
-//! contacted. The same `lev` from `PATH` is used. The sidecars it starts are
-//! written down in the sandbox's own registry ([`Isolation::sidecars`]), so
-//! it never sweeps or records the real installation's.
+//! contacted. The same `lev` from `PATH` is used.
 //!
 //! A sandbox can also keep the environment's API keys away from Leviath
 //! ([`Isolation::remove`]), so a key exported in the user's shell does not
@@ -37,8 +35,6 @@ pub struct Isolation {
     pub home: PathBuf,
     /// Variables kept from every child, such as the environment's API keys.
     pub remove: Vec<OsString>,
-    /// The sandbox's own sidecar registry.
-    pub sidecars: PathBuf,
 }
 
 impl LeviathParts {
@@ -53,7 +49,6 @@ impl LeviathParts {
             host: Arc::new(IsolatedHost {
                 inner: self.host,
                 home,
-                sidecars: isolation.sidecars.clone(),
             }),
             spawner: Arc::new(IsolatedSpawner {
                 inner: self.spawner,
@@ -64,11 +59,10 @@ impl LeviathParts {
     }
 }
 
-/// A [`Host`] whose `LEVIATH_HOME` and sidecar registry are the sandbox's.
+/// A [`Host`] whose `LEVIATH_HOME` is the sandbox's.
 struct IsolatedHost {
     inner: Arc<dyn Host>,
     home: OsString,
-    sidecars: PathBuf,
 }
 
 impl Host for IsolatedHost {
@@ -103,16 +97,8 @@ impl Host for IsolatedHost {
         self.inner.random(buf)
     }
 
-    fn pid(&self) -> u32 {
-        self.inner.pid()
-    }
-
     fn make_dir(&self, path: &Path) -> io::Result<()> {
         self.inner.make_dir(path)
-    }
-
-    fn sidecars(&self) -> Option<PathBuf> {
-        Some(self.sidecars.clone())
     }
 }
 

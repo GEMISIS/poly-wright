@@ -345,33 +345,5 @@ pub(crate) fn apply_picks(graph: &mut Value, picks: &[(String, StagePick)]) {
     }
 }
 
-/// Pin the stage `stage`'s bare model to `pick`'s provider: Leviath routes
-/// the bare name somewhere that doesn't serve it.
-pub(crate) fn pin(graph: &mut Value, stage: &str, pick: &StagePick) {
-    let Some(route) = pick.route() else {
-        return;
-    };
-    let pinned = StagePick::Model {
-        route: route.clone(),
-        bare: false,
-    };
-    apply_picks(graph, &[(stage.to_string(), pinned)]);
-}
-
-/// The stages `issue` (one of Leviath's validation issues) says name a
-/// model no provider it routes to serves, among `stages`.
-pub(crate) fn unserved<'a>(issue: &str, stages: &'a [String]) -> Vec<&'a String> {
-    if !issue.contains("does not serve") {
-        return Vec::new();
-    }
-    stages
-        .iter()
-        .filter(|stage| {
-            issue.contains(&format!("stages.{stage}.model"))
-                || issue.contains(&format!("'{stage}'"))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 pub(crate) mod tests;

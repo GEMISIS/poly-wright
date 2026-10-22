@@ -471,14 +471,25 @@ fn the_wire_words_are_snake_case_and_optional_fields_default() {
 }
 
 #[test]
-fn a_price_reads_as_micros_and_nonsense_reads_as_none() {
+fn a_price_reads_as_a_rate_on_its_basis_and_nonsense_reads_as_none() {
     let price = |input: &str, output: &str| ModelPricing {
         input_per_mtok: input.to_string(),
         output_per_mtok: output.to_string(),
+        unit: None,
     };
-    assert_eq!(price("1.25", " 4.25 ").micros(), Some(5_500_000));
-    assert_eq!(price("free", "1").micros(), None);
-    assert_eq!(price("1", "-1").micros(), None);
+    assert_eq!(price("1.25", " 4.25 ").rate(), Some(("", 5_500_000)));
+    assert_eq!(price("free", "1").rate(), None);
+    assert_eq!(price("1", "-1").rate(), None);
+    let per_image = |usd: &str| ModelPricing {
+        unit: Some(super::UnitPrice {
+            usd: usd.to_string(),
+            unit: "IMAGE".to_string(),
+            label: "img".to_string(),
+        }),
+        ..price("0", "0")
+    };
+    assert_eq!(per_image("0.04").rate(), Some(("IMAGE", 40_000)));
+    assert_eq!(per_image("?").rate(), None);
 }
 
 #[test]

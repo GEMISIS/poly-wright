@@ -18,6 +18,20 @@ fn priced(mut model: ModelInfo, input: &str, output: &str) -> ModelInfo {
     model.pricing = Some(ModelPricing {
         input_per_mtok: input.to_string(),
         output_per_mtok: output.to_string(),
+        unit: None,
+    });
+    model
+}
+
+fn per_unit(mut model: ModelInfo, usd: &str, unit: &str) -> ModelInfo {
+    model.pricing = Some(ModelPricing {
+        input_per_mtok: "0".to_string(),
+        output_per_mtok: "0".to_string(),
+        unit: Some(crate::capability::UnitPrice {
+            usd: usd.to_string(),
+            unit: unit.to_string(),
+            label: "img".to_string(),
+        }),
     });
     model
 }
@@ -256,6 +270,41 @@ fn the_cheapest_of_equals_wins_and_an_unpriced_one_comes_last() {
         Scope::Agent,
     );
     assert_eq!(picked, pick("x", "cheap", true));
+}
+
+#[test]
+fn unit_prices_compare_with_unit_prices_of_the_same_unit() {
+    let models = vec![
+        per_unit(model("x", "dear-image", &[], &["image/*"]), "0.08", "IMAGE"),
+        per_unit(
+            model("x", "cheap-image", &[], &["image/*"]),
+            "0.02",
+            "IMAGE",
+        ),
+        per_unit(model("x", "odd-image", &[], &["image/*"]), "much", "IMAGE"),
+        // A token price is on another basis: it is not "cheaper" than an
+        // image at $0.02 for reading as 0.5.
+        priced(model("x", "token-image", &[], &["image/*"]), "0.25", "0.25"),
+    ];
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &names(&["x"]),
+    };
+    let draw = need("draw", &[], &["image/*"], false);
+    assert_eq!(
+        resolve(&draw, &catalog, Scope::Agent),
+        pick("x", "token-image", true)
+    );
+    let unit_only = &models[..3];
+    let catalog = Catalog {
+        models: unit_only,
+        ..catalog
+    };
+    assert_eq!(
+        resolve(&draw, &catalog, Scope::Agent),
+        pick("x", "cheap-image", true)
+    );
 }
 
 #[test]

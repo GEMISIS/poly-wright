@@ -302,12 +302,12 @@ async fn a_refused_spawn_says_why() {
         Err(BackendError::Rejected("bad (BAD_USER_INPUT)".into()))
     );
     assert!(recorded(&events).is_empty());
-    // No reconciliation for a definite refusal.
-    assert!(rig.mock.requests("PolywrightFind").is_empty());
+    // A definite refusal is not sent again.
+    assert_eq!(rig.mock.requests("PolywrightSpawn").len(), 3);
 }
 
 #[tokio::test]
-async fn a_spawn_whose_answer_was_lost_is_reconciled_by_its_metadata() {
+async fn a_spawn_whose_answer_was_lost_is_sent_again_under_its_key() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
     let backend = backend(&rig);
@@ -316,43 +316,40 @@ async fn a_spawn_whose_answer_was_lost_is_reconciled_by_its_metadata() {
             "PolywrightSpawn",
             Reply::Status(408, "request took longer than 330 s".into()),
         )
-        .on(
-            "PolywrightFind",
-            data(json!({ "runs": { "results": [{ "id": "r9", "status": "RUNNING" }] } })),
-        )
+        .on("PolywrightSpawn", spawned("r9"))
         .on("PolywrightRun", run_reply(run("r9", "COMPLETE")))
         .on("PolywrightResult", result_reply("r9", "COMPLETE", "Did it"));
     let (sink, events) = recorder();
     backend
         .start(request("t1"), sink)
         .await
-        .expect("reconciled");
+        .expect("sent again");
     let all = wait_finished(&events).await;
     assert_eq!(all[0], accepted("t1", "r9"));
-    let find = rig.mock.requests("PolywrightFind");
+    let sent = rig.mock.requests("PolywrightSpawn");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].variables, sent[1].variables);
     assert_eq!(
-        find[0].variables,
-        json!({ "filter": inputs::task_filter(&TaskId("t1".into())) })
+        sent[0].variables["request"]["delivery"]["idempotencyKey"],
+        "t1"
     );
 }
 
 #[tokio::test]
-async fn a_lost_spawn_with_no_run_to_find_fails_as_transport() {
+async fn a_spawn_lost_every_time_fails_as_transport() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
     let backend = backend(&rig);
-    rig.mock
-        .on("PolywrightSpawn", Reply::Drop)
-        .on("PolywrightFind", data(json!({ "runs": { "results": [] } })))
-        .on("PolywrightFind", data(json!({ "runs": 1 })))
-        .on("PolywrightFind", gql_error("INTERNAL", "x"));
-    for _ in 0..3 {
-        let error = backend.start(request("t1"), recorder().0).await;
-        assert!(
-            format!("{error:?}").starts_with("Err(Transport(\"Leviath did not confirm the run"),
-            "{error:?}"
-        );
-    }
+    rig.mock.on("PolywrightSpawn", Reply::Drop);
+    let error = backend.start(request("t1"), recorder().0).await;
+    assert!(
+        format!("{error:?}").starts_with("Err(Transport("),
+        "{error:?}"
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightSpawn").len(),
+        SPAWN_TRIES as usize
+    );
 }
 
 #[tokio::test]

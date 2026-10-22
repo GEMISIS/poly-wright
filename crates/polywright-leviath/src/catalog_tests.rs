@@ -100,6 +100,8 @@ fn catalog_row(provider: &str, model: &str, configured: bool) -> Value {
         "modelId": model, "providerName": provider, "displayName": "Shown",
         "supportsTools": false, "inputTypes": ["text/*"], "outputTypes": ["video/*"],
         "isConfigured": configured, "auth": "API_KEY",
+        "pricing": { "inputPerMtok": "0", "outputPerMtok": "0",
+            "unit": { "usd": "0.15", "unit": "VIDEO_SECOND", "label": "s" } },
     })
 }
 
@@ -123,6 +125,7 @@ async fn a_routable_model_carries_its_price() {
         Some(ModelPricing {
             input_per_mtok: "0.4".into(),
             output_per_mtok: "0".into(),
+            unit: None,
         })
     );
     assert_eq!(models[1].pricing, None);
@@ -181,7 +184,15 @@ async fn the_catalog_adds_models_on_providers_not_set_up() {
             output_types: vec!["video/*".into()],
             supports_tools: false,
             configured: false,
-            pricing: None,
+            pricing: Some(ModelPricing {
+                input_per_mtok: "0".into(),
+                output_per_mtok: "0".into(),
+                unit: Some(UnitPrice {
+                    usd: "0.15".into(),
+                    unit: "VIDEO_SECOND".into(),
+                    label: "s".into(),
+                }),
+            }),
         }
     );
     let pages: Vec<Value> = mock
@@ -669,116 +680,118 @@ async fn a_sign_in_that_fails_lapses_or_cannot_be_turned_on_comes_to_nothing() {
 
 // ─── web tools ───────────────────────────────────────────────────────────────
 
-fn tools_reply(installed: Value, agents: Value) -> Reply {
-    let mut answer = json!({ "installed": { "results": installed } });
-    for agent in [
-        "researcher",
-        "deep_researcher",
-        "wide_researcher",
-        "data_analyst",
-    ] {
-        answer[agent] = agents.get(agent).cloned().unwrap_or(Value::Null);
-    }
-    data(answer)
-}
-
-fn shipping(tools: &[&str]) -> Value {
-    let results: Vec<Value> = tools
+/// `bundledTools` answering `tools`: (name, installed, current).
+pub(crate) fn bundled(tools: &[(&str, bool, bool)]) -> Reply {
+    let tools: Vec<Value> = tools
         .iter()
-        .map(|t| json!({ "name": t, "content": format!("// @tool {t}") }))
-        .collect();
-    json!({ "scripts": { "results": results } })
-}
-
-#[tokio::test]
-async fn web_tools_are_copied_from_the_first_research_agent_that_ships_them() {
-    let (mock, client) = mock().await;
-    mock.on(
-        "PolywrightWebTools",
-        tools_reply(
-            json!([
-                { "name": "web_search", "compiles": true },
-                { "name": "web_fetch", "compiles": false },
-            ]),
-            json!({
-                "wide_researcher": shipping(&["web_search"]),
-                "data_analyst": shipping(&["web_search", "web_fetch"]),
-            }),
-        ),
-    );
-    let plan = plan_web_tools(&client, T).await.expect("plan");
-    assert_eq!(
-        plan,
-        [("web_fetch".to_string(), "// @tool web_fetch".to_string())]
-    );
-    let filter = |scope: &str| {
-        json!({
-            "kind": { "eq": "TOOL" }, "scope": { "eq": scope },
-            "name": { "in": ["web_search", "web_fetch"] },
+        .map(|(name, installed, current)| {
+            json!({ "name": name, "isInstalled": installed, "isCurrent": current })
         })
-    };
-    assert_eq!(
-        mock.requests("PolywrightWebTools")[0].variables,
-        json!({ "global": filter("GLOBAL"), "own": filter("BLUEPRINT") })
-    );
+        .collect();
+    data(json!({ "bundledTools": tools }))
+}
+
+/// `installBundledTool` answering that the tool compiles, or not.
+pub(crate) fn installed(compiles: Option<bool>, error: Option<&str>) -> Reply {
+    data(json!({ "installBundledTool": {
+        "script": { "name": "web_search", "compiles": compiles, "compileError": error },
+        "outcome": "INSTALLED",
+    } }))
 }
 
 #[tokio::test]
-async fn web_tools_already_installed_need_nothing_and_none_to_copy_is_refused() {
+async fn web_tools_missing_or_out_of_date_are_planned() {
     let (mock, client) = mock().await;
     mock.on(
-        "PolywrightWebTools",
-        tools_reply(
-            json!([
-                { "name": "web_search", "compiles": true },
-                { "name": "web_fetch", "compiles": true },
-            ]),
-            json!({}),
-        ),
+        "PolywrightBundledTools",
+        bundled(&[
+            ("web_search", true, true),
+            ("web_fetch", true, false),
+            ("other", false, false),
+        ]),
     )
     .on(
-        "PolywrightWebTools",
-        tools_reply(
-            json!([]),
-            json!({ "researcher": shipping(&["web_search"]) }),
-        ),
+        "PolywrightBundledTools",
+        bundled(&[("web_search", false, false), ("web_fetch", true, true)]),
     );
-    assert_eq!(plan_web_tools(&client, T).await, Ok(vec![]));
     assert_eq!(
         plan_web_tools(&client, T).await,
-        Err(rejected(NO_WEB_TOOLS))
+        Ok(vec!["web_fetch".to_string()])
+    );
+    assert_eq!(
+        plan_web_tools(&client, T).await,
+        Ok(vec!["web_search".to_string()])
     );
 }
 
 #[tokio::test]
-async fn web_tools_cannot_be_planned_without_an_answer() {
-    let (_mock, client) = mock().await;
+async fn web_tools_this_leviath_does_not_ship_are_refused() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightBundledTools",
+        bundled(&[("web_search", true, true)]),
+    );
+    assert_eq!(
+        plan_web_tools(&client, T).await,
+        Err(rejected(&format!("{NO_WEB_TOOLS} (it has no web_fetch)")))
+    );
+    let (_mock, client) = self::mock().await;
     assert!(plan_web_tools(&client, T).await.is_err());
 }
 
 #[tokio::test]
-async fn planned_tools_are_written_for_every_agent() {
+async fn planned_tools_are_installed_from_leviath_s_own_copy() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightUpsertScript", upserted(Some(true), None));
-    let plan = vec![
-        ("web_search".to_string(), "a".to_string()),
-        ("web_fetch".to_string(), "b".to_string()),
-    ];
-    assert_eq!(write_tools(&client, &plan, T).await, Ok(()));
-    let written: Vec<Value> = mock
-        .requests("PolywrightUpsertScript")
+    mock.on("PolywrightInstallTool", installed(Some(true), None));
+    let plan = vec!["web_search".to_string(), "web_fetch".to_string()];
+    assert_eq!(install_tools(&client, &plan, T).await, Ok(()));
+    let asked: Vec<Value> = mock
+        .requests("PolywrightInstallTool")
         .into_iter()
-        .map(|r| r.variables["request"]["script"].clone())
+        .map(|r| r.variables)
         .collect();
     assert_eq!(
-        written,
+        asked,
         [
-            json!({ "kind": "TOOL", "name": "web_search" }),
-            json!({ "kind": "TOOL", "name": "web_fetch" }),
+            json!({ "request": { "name": "web_search" } }),
+            json!({ "request": { "name": "web_fetch" } }),
         ]
     );
+    let (mock, client) = self::mock().await;
+    mock.on(
+        "PolywrightInstallTool",
+        installed(Some(false), Some("line 3")),
+    )
+    .on("PolywrightInstallTool", installed(None, None));
+    assert_eq!(
+        install_tools(&client, &plan, T).await,
+        Err(rejected(
+            "Leviath's web_search tool does not compile: line 3"
+        ))
+    );
+    assert_eq!(
+        install_tools(&client, &plan, T).await,
+        Err(rejected(
+            "Leviath's web_search tool does not compile: Leviath did not say why"
+        ))
+    );
     let (_mock, client) = self::mock().await;
-    assert!(write_tools(&client, &plan, T).await.is_err());
+    assert!(install_tools(&client, &plan, T).await.is_err());
+}
+
+#[tokio::test]
+async fn a_brave_key_is_stored_as_the_secret_web_search_reads() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightUpdateConfig",
+        data(json!({ "updateConfig": { "config": { "gateways": [] } } })),
+    );
+    let key = Secret::new("brave-1".into());
+    assert_eq!(store_brave_key(&client, &key, T).await, Ok(()));
+    assert_eq!(
+        mock.requests("PolywrightUpdateConfig")[0].variables,
+        json!({ "request": { "toolCredentials": [{ "name": "BRAVE_API_KEY", "value": "brave-1" }] } })
+    );
 }
 
 // ─── validation ──────────────────────────────────────────────────────────────

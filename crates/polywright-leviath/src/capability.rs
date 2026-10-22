@@ -116,18 +116,21 @@ impl LeviathBackend {
         }
     }
 
-    /// Install the web tools for every agent: nothing to do when they are
-    /// already there, refused before anything is written when no research
-    /// agent is installed to copy them from.
-    pub(crate) async fn web_tools(&self) -> Result<(), BackendError> {
+    /// Install the web tools for every agent, and store `brave_key` for
+    /// `web_search` when one is given: nothing to do when the tools are
+    /// already there as this Leviath ships them and there is no key.
+    pub(crate) async fn web_tools(&self, brave_key: Option<&Secret>) -> Result<(), BackendError> {
         let live = self.live().await?;
         let timeout = self.parts.timings.request;
         let plan = catalog::plan_web_tools(&live.client, timeout).await?;
-        if plan.is_empty() {
+        if plan.is_empty() && brave_key.is_none() {
             return Ok(());
         }
         let session = self.admin().await?;
-        let written = catalog::write_tools(session.client(), &plan, timeout).await;
+        let mut written = catalog::install_tools(session.client(), &plan, timeout).await;
+        if let (Ok(()), Some(key)) = (&written, brave_key) {
+            written = catalog::store_brave_key(session.client(), key, timeout).await;
+        }
         session.close().await;
         written
     }

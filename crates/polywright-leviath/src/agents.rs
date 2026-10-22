@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polywright_backend::BackendError;
-use polywright_core::agents::{AgentDetail, AgentNode, AgentState, AgentTree};
+use polywright_core::agents::{AgentDetail, AgentNode, AgentState, AgentTree, SubtreeTotals};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -29,7 +29,14 @@ use crate::ops::{Below, Cost, RunState, RunStatus, Specced, StageName, WaitReaso
 /// A run and a page of the runs below it, oldest first, with what the tree
 /// shows of each.
 pub const TREE: &str = "query PolywrightTree($id: ID!, $below: RunInput!, $after: Cursor) {
-  run(id: $id) { ...PolywrightAgent }
+  run(id: $id) {
+    ...PolywrightAgent
+    treeStatus {
+      rollup { promptTokens completionTokens }
+      cost { costUsd costPricedUsd unpricedCalls }
+      workingSecs workingNow
+    }
+  }
   below: runs(
     filter: $below
     first: 100
@@ -122,6 +129,23 @@ pub struct AgentRun {
     pub usage: Option<Usage>,
     /// What it cost.
     pub cost: Option<Cost>,
+    /// What its whole subtree added up to: read for the task's run alone.
+    #[serde(default)]
+    pub tree_status: Option<TreeStatus>,
+}
+
+/// A run's subtree summed, as [`TREE`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeStatus {
+    /// Its tokens.
+    pub rollup: Usage,
+    /// What it cost.
+    pub cost: Cost,
+    /// The seconds its runs worked between them.
+    pub working_secs: u64,
+    /// How many of its runs are working now.
+    pub working_now: u32,
 }
 
 /// A page of runs below.
@@ -151,6 +175,8 @@ pub struct Fetched {
     pub below: Vec<AgentRun>,
     /// Whether every page was read.
     pub whole: bool,
+    /// When it was read, in unix seconds.
+    pub read_at: u64,
 }
 
 /// Read `run` and every run below it, page by page.
@@ -159,6 +185,7 @@ pub async fn fetch(client: &Client, run: &str, timeout: Duration) -> Result<Fetc
         root: None,
         below: Vec::new(),
         whole: false,
+        read_at: unix_now(),
     };
     let mut after: Option<String> = None;
     for _ in 0..MAX_TREE_PAGES {
@@ -173,6 +200,13 @@ pub async fn fetch(client: &Client, run: &str, timeout: Duration) -> Result<Fetc
         }
     }
     Ok(fetched)
+}
+
+/// Now, in unix seconds.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The answer as [`DETAIL`] reads it.
@@ -519,6 +553,9 @@ impl AgentBook {
             let item = self.items.get(&run.id).cloned();
             self.edit(&run.id, |node| {
                 read_into(node, run, parent, item.as_deref());
+                if let Some(status) = &run.tree_status {
+                    node.subtree = Some(subtree(status, fetched.read_at));
+                }
             });
         }
         if fetched.whole {
@@ -602,6 +639,24 @@ fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>, item:
     node.priced_micros = priced.unwrap_or(0);
     // Leviath's rule: no whole cost means some call went unpriced.
     node.unpriced = cost.is_some_and(|cost| cost.cost_usd.is_none() || cost.unpriced_calls > 0);
+}
+
+/// What [`TREE`] read of a run's subtree, as read at `read_at`.
+fn subtree(status: &TreeStatus, read_at: u64) -> SubtreeTotals {
+    let cost = &status.cost;
+    let usd = |usd: Option<&String>| usd.map(String::as_str).and_then(cost_micros);
+    SubtreeTotals {
+        working_secs: status.working_secs,
+        working_now: status.working_now,
+        read_at,
+        tokens: status
+            .rollup
+            .prompt_tokens
+            .saturating_add(status.rollup.completion_tokens),
+        cost_micros: usd(cost.cost_usd.as_ref()),
+        priced_micros: usd(cost.cost_priced_usd.as_ref()).unwrap_or(0),
+        unpriced: cost.cost_usd.is_none() || cost.unpriced_calls > 0,
+    }
 }
 
 #[cfg(test)]

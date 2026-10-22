@@ -10,15 +10,15 @@
 //! `LEVIATH_HOME`. It is closed as soon as the act is done, and it needs no
 //! project, so it also serves settings made with no project open.
 //!
-//! Like a window's sidecar it is written down in PolyWright's sidecar registry
-//! while it runs, so one a crash left behind is stopped by the next start.
+//! Like a window's sidecar it attaches to the running daemon and stops when
+//! PolyWright's end of its stdin closes, so a crash leaves none behind.
 //!
 //! The same kind of server, without `--allow-admin`, reads the settings when
 //! no project is open ([`AdminSession::open_reader`]). Reading starts
 //! nothing the user did not already have running: with the daemon stopped,
 //! it is refused rather than started.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,9 +30,8 @@ use crate::LeviathParts;
 use crate::gql::{Client, Endpoint};
 use crate::host::new_token;
 use crate::preflight::{self, attention, lev_command};
-use crate::registry::{self, Entry};
 use crate::resolve;
-use crate::sidecar::{Tail, check, drain_stderr, drain_stdout, ready, serve_name};
+use crate::sidecar::{SERVE_ARGS, Tail, check, drain_stderr, drain_stdout, ready, serve_name};
 use crate::spawn::{ChildProcess, ProcessSpec};
 
 /// Why the settings are not read with the daemon stopped.
@@ -43,11 +42,10 @@ pub const DAEMON_STOPPED: &str =
 /// serve` that reads the settings.
 ///
 /// Dropping it kills the server; [`AdminSession::close`] also waits for it
-/// to exit and takes its registry entry away.
+/// to exit.
 pub struct AdminSession {
     client: Client,
     process: Arc<dyn ChildProcess>,
-    entry: Option<PathBuf>,
     grace: Duration,
 }
 
@@ -87,10 +85,6 @@ impl AdminSession {
         let host = parts.host.as_ref();
         let spawner = parts.spawner.as_ref();
         let timings = &parts.timings;
-        let registry = registry::dir(host);
-        if let Some(dir) = &registry {
-            registry::sweep(dir, host, spawner, timings.command).await;
-        }
         let lev = resolve::lev_path(lev, host, spawner, timings.shell).await;
         let found = preflight::serve_checks(&lev, host, spawner, timings.command)
             .await
@@ -123,7 +117,6 @@ impl AdminSession {
                 subscriptions: false,
             }),
             process: spawned.child,
-            entry: None,
             grace: timings.grace,
         };
         let tail = Tail::default();
@@ -133,31 +126,25 @@ impl AdminSession {
                 tokio::spawn(drain_stdout(rest));
                 url
             }
-            Ok(Err(())) | Err(_) => {
+            not_ready => {
                 session.close().await;
-                // What it said before it gave up, for the message.
+                // Why it said it gave up, or else what it said on stderr
+                // before it did.
+                let said = not_ready.ok().and_then(Result::err).unwrap_or_default();
                 let _ = tokio::time::timeout(timings.grace, stderr).await;
+                let why = match said.is_empty() {
+                    true => tail.text(),
+                    false => said,
+                };
                 let command = match admin {
                     true => "lev serve --allow-admin",
                     false => "lev serve",
                 };
                 return Err(BackendError::Unavailable(format!(
-                    "Leviath's API server for settings ({command}) did not start: {}",
-                    tail.text()
+                    "Leviath's API server for settings ({command}) did not start: {why}"
                 )));
             }
         };
-        session.entry = registry
-            .zip(session.process.id())
-            .and_then(|(dir, serve_pid)| {
-                let entry = Entry {
-                    owner_pid: host.pid(),
-                    serve_pid,
-                    port: registry::port_of(&url),
-                    started_at: registry::now(),
-                };
-                registry::save(&dir, &entry).ok()
-            });
         session.client = Client::new(Endpoint {
             url,
             token: Secret::new(token),
@@ -175,19 +162,12 @@ impl AdminSession {
         &self.client
     }
 
-    /// Stop it, wait at most the grace period for it to exit, and take its
-    /// registry entry away once it has.
+    /// Stop it, and wait at most the grace period for it to exit.
     pub async fn close(self) {
         self.process.kill();
         let exited = tokio::time::timeout(self.grace, self.process.wait()).await;
-        match (exited, &self.entry) {
-            (Ok(_), Some(path)) => registry::remove(path),
-            (Err(_), _) => {
-                tracing::warn!(
-                    "the settings lev serve did not stop in time; the next start stops it"
-                );
-            }
-            (Ok(_), None) => {}
+        if exited.is_err() {
+            tracing::warn!("the settings lev serve did not stop in time");
         }
     }
 }
@@ -222,6 +202,7 @@ pub fn serve_spec(
         "--name",
         &name,
     ];
+    args.extend(SERVE_ARGS);
     args.extend(flag);
     let mut spec = lev_command(lev, host, &args);
     spec.env.push(("LEVIATH_API_TOKEN".into(), token.into()));

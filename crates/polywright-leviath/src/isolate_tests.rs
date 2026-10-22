@@ -8,7 +8,6 @@ fn isolation() -> Isolation {
     Isolation {
         home: PathBuf::from("/sandbox/leviath"),
         remove: vec!["META_AI_API_KEY".into(), "LEVIATH_API_TOKEN".into()],
-        sidecars: PathBuf::from("/sandbox/sidecars"),
     }
 }
 
@@ -19,7 +18,6 @@ fn host() -> FakeHost {
     host.files.insert(PathBuf::from("/f"), "text".into());
     host.links.insert(PathBuf::from("/l"), PathBuf::from("/t"));
     host.existing.push(PathBuf::from("/f"));
-    host.pid = 42;
     host
 }
 
@@ -53,12 +51,7 @@ fn the_host_reports_the_sandbox_s_leviath_home_and_passes_the_rest_on() {
     let mut bytes = [9u8; 3];
     host.random(&mut bytes).unwrap();
     assert_eq!(bytes, [0, 1, 2]);
-    assert_eq!(host.pid(), 42);
     assert!(host.make_dir(Path::new("/made")).is_ok());
-    assert_eq!(
-        crate::registry::dir(host),
-        Some(PathBuf::from("/sandbox/sidecars"))
-    );
 }
 
 #[tokio::test]
@@ -125,5 +118,4 @@ fn a_failed_spawn_is_passed_on() {
 fn the_real_installation_is_left_as_it_is() {
     let parts = parts(Arc::new(FakeSpawner::default()), None);
     assert_eq!(parts.host.var("LEVIATH_HOME"), Some("/real/home".into()));
-    assert_eq!(parts.host.sidecars(), None);
 }

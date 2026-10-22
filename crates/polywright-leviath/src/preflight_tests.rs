@@ -4,7 +4,10 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use super::*;
-use crate::mock_tests::{DOCTOR_OK, FakeHost, FakeSpawner, error, failed, ok};
+use crate::mock_tests::{
+    DOCTOR_OK, FakeHost, FakeSpawner, SERVE_HELP, STATUS, daemon_status as status_json, error,
+    failed, ok,
+};
 
 const T: Duration = Duration::from_secs(1);
 
@@ -37,7 +40,7 @@ async fn a_healthy_machine_passes_preflight() {
         }
     );
     let calls = spawner.calls.lock().expect("calls").clone();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     for call in &calls {
         assert_eq!(call.program, "/opt/lev");
         assert_eq!(call.cwd, Some(PathBuf::from("/home/u")));
@@ -106,68 +109,103 @@ fn versions_parse_from_the_first_line() {
 }
 
 #[tokio::test]
-async fn a_daemon_of_another_build_is_never_replaced() {
-    for (word, line) in [
-        (
-            "older",
-            "build: 87296d6e, older than this lev (93edfd0c); `lev daemon restart` replaces it",
-        ),
-        (
-            "newer",
-            "build: 99, newer than this lev (93edfd0c); use the newer lev",
-        ),
-    ] {
-        let spawner = FakeSpawner::default();
-        spawner.on("--version", ok("lev 0.6.4")).on(
-            "daemon status",
-            ok(&format!("daemon running (2 agents)\n{line}\n")),
-        );
-        let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
-        assert_eq!(
-            status,
-            Err(BackendStatus::NeedsAttention {
-                problem: format!("The Leviath daemon is another build: {line}"),
-                remedy: BUILD_REMEDY.to_string(),
-            }),
-            "{word}"
-        );
-        // Nothing after the status check ran: no doctor, no serve.
-        assert_eq!(spawner.args(), vec!["--version", "daemon status"]);
-    }
-}
-
-#[test]
-fn daemon_status_reads_running_stopped_and_mismatched() {
+async fn a_lev_whose_server_lacks_a_flag_is_too_old() {
+    let spawner = FakeSpawner::default();
+    spawner
+        .on("--version", ok("lev 0.6.4"))
+        .on("serve --help", ok("Usage: lev serve\n  --json\n"));
+    let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
     assert_eq!(
-        parse_daemon_status("daemon running (1 agent)\nsupervised: no\n"),
-        DaemonStatus::Running
+        status,
+        Err(BackendStatus::NeedsAttention {
+            problem: format!("{OUTDATED} (its `lev serve` takes no --exit-on-stdin-eof, --daemon)"),
+            remedy: UPDATE_REMEDY.to_string(),
+        })
     );
-    assert_eq!(
-        parse_daemon_status("daemon not running\nsupervised: no\n"),
-        DaemonStatus::Stopped
-    );
-    assert_eq!(
-        parse_daemon_status("daemon running\nbuild: x, the same\n"),
-        DaemonStatus::Running
+    assert!(UPDATE_REMEDY.contains("cargo install --path crates/leviath-cli --locked"));
+    // Nothing after it ran.
+    assert_eq!(spawner.args(), vec!["--version", "serve --help"]);
+    // A help that fails says nothing it takes.
+    let spawner = FakeSpawner::default();
+    spawner
+        .on("--version", ok("lev 0.6.4"))
+        .on("serve --help", failed(SERVE_HELP, "boom"));
+    let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+    assert!(format!("{status:?}").contains(OUTDATED), "{status:?}");
+    let spawner = FakeSpawner::default();
+    spawner
+        .on("--version", ok("lev 0.6.4"))
+        .on("serve --help", error(ErrorKind::PermissionDenied));
+    let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+    assert!(
+        format!("{status:?}").contains("could not run"),
+        "{status:?}"
     );
 }
 
 #[tokio::test]
-async fn a_failing_daemon_status_needs_attention() {
+async fn a_daemon_of_another_build_is_never_replaced() {
+    for standing in ["older", "newer"] {
+        let spawner = FakeSpawner::default();
+        spawner
+            .capable()
+            .on(STATUS, ok(&status_json(true, Some(standing))));
+        let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+        assert_eq!(
+            status,
+            Err(BackendStatus::NeedsAttention {
+                problem: format!(
+                    "The Leviath daemon is another build: 0.6.4 (8729), {standing} than this \
+                     lev (93ed)"
+                ),
+                remedy: BUILD_REMEDY.to_string(),
+            }),
+        );
+        // Nothing after the status check ran: no doctor, no serve.
+        assert_eq!(spawner.args(), vec!["--version", "serve --help", STATUS]);
+    }
+    // A daemon that did not say which build it is still another one.
     let spawner = FakeSpawner::default();
-    spawner.on("--version", ok("lev 0.6.4")).on(
-        "daemon status",
-        failed("", "cannot resolve a home directory"),
+    spawner.capable().on(
+        STATUS,
+        ok(r#"{"running":true,"standing":"older","cli":{"build":"93ed"}}"#),
     );
     let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
     assert!(
-        format!("{status:?}").contains("cannot resolve a home"),
+        format!("{status:?}").contains("unknown version (unknown build), older"),
         "{status:?}"
     );
+}
+
+#[tokio::test]
+async fn the_same_build_or_an_unordered_one_runs_as_it_is() {
+    for standing in ["same", "unordered"] {
+        let spawner = FakeSpawner::default();
+        spawner
+            .capable()
+            .on(STATUS, ok(&status_json(true, Some(standing))))
+            .on("doctor --offline --json", ok(DOCTOR_OK));
+        let found = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+        assert_eq!(found.map(|found| found.daemon_running), Ok(true));
+    }
+}
+
+#[tokio::test]
+async fn a_failing_daemon_status_needs_attention() {
+    for output in [
+        failed("", "cannot resolve a home directory"),
+        ok("cannot resolve a home directory"),
+    ] {
+        let spawner = FakeSpawner::default();
+        spawner.capable().on(STATUS, output);
+        let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+        assert!(
+            format!("{status:?}").contains("cannot resolve a home"),
+            "{status:?}"
+        );
+    }
     let spawner = FakeSpawner::default();
-    spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", error(ErrorKind::TimedOut));
+    spawner.capable().on(STATUS, error(ErrorKind::TimedOut));
     let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
     assert!(
         format!("{status:?}").contains("could not run"),
@@ -179,8 +217,8 @@ async fn a_failing_daemon_status_needs_attention() {
 async fn a_stopped_daemon_is_reported_for_starting() {
     let spawner = FakeSpawner::default();
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running\n"))
+        .capable()
+        .on(STATUS, ok(&status_json(false, None)))
         .on("doctor --offline --json", ok(DOCTOR_OK));
     let found = run(&lev(), &FakeHost::plain(), &spawner, T)
         .await
@@ -192,8 +230,8 @@ async fn a_stopped_daemon_is_reported_for_starting() {
 async fn doctor_failures_are_summarised() {
     let spawner = FakeSpawner::default();
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon running"))
+        .capable()
+        .on(STATUS, ok(&status_json(true, Some("same"))))
         .on(
             "doctor --offline --json",
             failed(DOCTOR_NO_PROVIDER, "Error: doctor failed at: resolve"),
@@ -210,8 +248,8 @@ async fn doctor_failures_are_summarised() {
     );
     let spawner = FakeSpawner::default();
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon running"))
+        .capable()
+        .on(STATUS, ok(&status_json(true, Some("same"))))
         .on("doctor --offline --json", error(ErrorKind::TimedOut));
     assert!(run(&lev(), &FakeHost::plain(), &spawner, T).await.is_err());
 }
@@ -243,7 +281,7 @@ fn doctor_verdicts() {
 }
 
 #[tokio::test]
-async fn the_daemon_starts_without_the_sidecar_token() {
+async fn the_daemon_starts_through_lev() {
     let spawner = FakeSpawner::default();
     spawner.on("daemon start", ok("daemon started\n"));
     assert_eq!(
@@ -251,7 +289,7 @@ async fn the_daemon_starts_without_the_sidecar_token() {
         Ok(())
     );
     let calls = spawner.calls.lock().expect("calls").clone();
-    assert_eq!(calls[0].env_remove, vec!["LEVIATH_API_TOKEN"]);
+    assert!(calls[0].env_remove.is_empty());
     assert_eq!(calls[0].cwd, Some(PathBuf::from("/home/u")));
     let spawner = FakeSpawner::default();
     spawner.on("daemon start", failed("", "socket path too long"));

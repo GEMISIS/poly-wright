@@ -184,8 +184,37 @@ fn words_for_rows() {
     let pricing = ModelPricing {
         input_per_mtok: " 3 ".to_string(),
         output_per_mtok: "15".to_string(),
+        unit: None,
     };
     assert_eq!(price_text(&pricing), "$3 in · $15 out per 1M tokens");
+    let unit = polywright_core::capability::UnitPrice {
+        usd: "0.04".to_string(),
+        unit: "IMAGE".to_string(),
+        label: "img".to_string(),
+    };
+    let image = ModelPricing {
+        input_per_mtok: "0".to_string(),
+        output_per_mtok: "0.0".to_string(),
+        unit: Some(unit.clone()),
+    };
+    assert_eq!(price_text(&image), "$0.04/img");
+    // Billed both ways, or only partly by the token.
+    let both = ModelPricing {
+        unit: Some(unit),
+        ..pricing.clone()
+    };
+    assert_eq!(
+        price_text(&both),
+        "$0.04/img · $3 in · $15 out per 1M tokens"
+    );
+    let half = ModelPricing {
+        input_per_mtok: "0".to_string(),
+        ..both
+    };
+    assert_eq!(
+        price_text(&half),
+        "$0.04/img · $0 in · $15 out per 1M tokens"
+    );
     let auths = [
         ProviderAuth::ApiKey,
         ProviderAuth::SignIn,

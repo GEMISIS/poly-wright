@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -70,7 +70,6 @@ pub struct FakeHost {
     pub links: BTreeMap<PathBuf, PathBuf>,
     pub existing: Vec<PathBuf>,
     pub random_fails: bool,
-    pub pid: u32,
     /// The folders `make_dir` was asked for.
     pub made: Mutex<Vec<PathBuf>>,
     /// Whether `make_dir` fails.
@@ -122,9 +121,6 @@ impl Host for FakeHost {
         }
         Ok(())
     }
-    fn pid(&self) -> u32 {
-        self.pid
-    }
     fn make_dir(&self, path: &Path) -> io::Result<()> {
         self.made.lock().unwrap().push(path.to_path_buf());
         match self.make_dir_fails {
@@ -141,21 +137,15 @@ impl Host for FakeHost {
 pub struct FakeChild {
     exit: watch::Sender<Option<String>>,
     killed: AtomicBool,
-    /// Its pid; 0 for a child whose pid is unknown.
-    pid: AtomicU32,
     /// Whether a kill leaves it running.
     stubborn: AtomicBool,
 }
-
-/// The pid every fake child has unless told otherwise.
-pub const FAKE_PID: u32 = 4242;
 
 impl FakeChild {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             exit: watch::channel(None).0,
             killed: AtomicBool::new(false),
-            pid: AtomicU32::new(FAKE_PID),
             stubborn: AtomicBool::new(false),
         })
     }
@@ -168,11 +158,6 @@ impl FakeChild {
     /// Whether it was killed.
     pub fn killed(&self) -> bool {
         self.killed.load(Ordering::SeqCst)
-    }
-
-    /// Give it another pid; 0 makes it unknown.
-    pub fn set_pid(&self, pid: u32) {
-        self.pid.store(pid, Ordering::SeqCst);
     }
 
     /// Make a kill leave it running.
@@ -194,9 +179,6 @@ impl ChildProcess for FakeChild {
         if !self.stubborn.load(Ordering::SeqCst) {
             self.exit.send_replace(Some("killed".into()));
         }
-    }
-    fn id(&self) -> Option<u32> {
-        Some(self.pid.load(Ordering::SeqCst)).filter(|pid| *pid != 0)
     }
 }
 
@@ -300,6 +282,29 @@ pub fn error(kind: io::ErrorKind) -> io::Result<ProcessOutput> {
 pub const DOCTOR_OK: &str =
     r#"{"checks":[{"name":"config","status":"ok","detail":"fine"}],"passed":true}"#;
 
+/// The arguments of the daemon status check.
+pub const STATUS: &str = "daemon status --json";
+
+/// The flags of a `lev serve --help` new enough for PolyWright.
+pub const SERVE_HELP: &str = "Usage: lev serve [OPTIONS]\n  --daemon <MODE>\n  \
+     --exit-on-stdin-eof\n  --json\n";
+
+/// What `lev daemon status --json` prints: a daemon running or not, standing
+/// as `standing` to this `lev`.
+pub fn daemon_status(running: bool, standing: Option<&str>) -> String {
+    json!({
+        "running": running,
+        "pid": running.then_some(7),
+        "version": running.then_some("0.6.4"),
+        "build": running.then_some("8729"),
+        "runs": 0,
+        "cli": { "exe": "/opt/lev", "version": "0.6.4", "build": "93ed" },
+        "standing": standing,
+        "spawn_would_replace": false,
+    })
+    .to_string()
+}
+
 fn clone_output(output: &io::Result<ProcessOutput>) -> io::Result<ProcessOutput> {
     match output {
         Ok(output) => Ok(output.clone()),
@@ -325,9 +330,15 @@ impl FakeSpawner {
 
     /// The preflight of a healthy machine whose daemon runs.
     pub fn healthy(&self) -> &Self {
-        self.on("--version", ok("lev 0.6.4\n"))
-            .on("daemon status", ok("daemon running (0 agents)\n"))
+        self.capable()
+            .on(STATUS, ok(&daemon_status(true, Some("same"))))
             .on("doctor --offline --json", ok(DOCTOR_OK))
+    }
+
+    /// A `lev` new enough for PolyWright: `--version` and `serve --help`.
+    pub fn capable(&self) -> &Self {
+        self.on("--version", ok("lev 0.6.4\n"))
+            .on("serve --help", ok(SERVE_HELP))
     }
 
     /// The argument lists of every call, spawns included.
@@ -418,14 +429,24 @@ pub fn gql_error(code: &str, message: &str) -> Reply {
 
 /// The probe answer of a healthy sidecar.
 pub fn probe_reply(subscriptions: bool) -> Reply {
-    let mut caps = vec!["graphql"];
+    let mut caps = vec!["graphql", "spawn.idempotency"];
     if subscriptions {
         caps.push("graphql.subscriptions");
     }
-    data(json!({
+    let mut probe = json!({
         "config": { "server": { "apiVersion": "0.6.4", "capabilities": caps } },
         "daemon": { "reachable": true, "version": "0.6.4", "build": "abc", "restartAdvised": null },
-    }))
+    });
+    served_types(&mut probe);
+    data(probe)
+}
+
+/// Add to a probe answer every type the probe asks about, with the field
+/// PolyWright needs of it: what a new enough Leviath serves.
+pub fn served_types(probe: &mut Value) {
+    for (ty, field) in crate::ops::REQUIRED_FIELDS {
+        probe[ty] = json!({ "fields": [{ "name": "other" }, { "name": field }] });
+    }
 }
 
 /// A WebSocket script: what the mock does with one `/ws/graphql` connection.
@@ -848,7 +869,7 @@ impl Rig {
 
     /// The ready line for the mock.
     pub fn ready_line(&self) -> String {
-        format!("Leviath API server listening on {}", self.mock.url)
+        json!({ "event": "ready", "schema": 1, "url": self.mock.url, "pid": 1 }).to_string()
     }
 
     /// Queue a `lev serve` that prints its ready line at once.

@@ -54,9 +54,10 @@
 #
 # Guardrails (contract 16.7): `scope` names the existing panels the run may
 # change and how many new ones it may create. PolyWright holds the run to it
-# when it reads the panels, and fences its workspace to docs/ and the panel
-# files and their asset folders, since Leviath cannot limit what a stage
-# writes.
+# when it reads the panels. Leviath holds every write to `write_paths`
+# (docs/ and the panel files and their asset folders), and PolyWright's
+# fence still checks what lands: the asset types and sizes a panel may
+# keep, and which panels this run may change.
 #
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
@@ -73,6 +74,10 @@ entry = "build"
 # panels are made of files, and nothing here needs to run a command; the
 # commands a panel declares run later, in the panel, as the user approves.
 tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "ask", edit_file = "ask", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+# Every write of every stage, workers included, stays in docs/ and the
+# panels: shared ones, and local ones (`storage = "local"`).
+write_paths = ["docs/**", ".polywright/panels/**", ".polywright/local/panels/**"]
 
 [[graph.inputs]]
 name = "task"

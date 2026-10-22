@@ -14,17 +14,18 @@
 //!   key (or its switch, a gateway, or a provider script) and nothing else, so
 //!   an unconfigured provider's models are not listed there. Every model it
 //!   lists therefore reads as configured, unless the config says its provider
-//!   is turned off, and carries its price when Leviath's price file knows it.
+//!   is turned off, and carries its price when Leviath's price file knows it:
+//!   per million tokens, and per unit (image, second of video) for a media
+//!   model billed that way.
 //! - `catalog` lists every model this build of Leviath knows, on every
 //!   provider it carries, set up or not. [`models`] adds the ones on
 //!   providers this machine has not set up (`isConfigured: false`) as
 //!   unconfigured, so a need only such a model meets becomes a real offer to
-//!   connect its provider rather than "nothing known".
-//! - A Brave Search key cannot be stored through the API: `updateConfig` has
-//!   no `[security] allow_env_vars` and no tool credentials, and `web_search`
-//!   reads the key from the daemon's own environment.
-//! - The web tools are not installable as such: they ship beside Leviath's
-//!   research agents, so their source is read from an installed one.
+//!   connect its provider rather than "nothing known". Its rows carry their
+//!   price too, so such an offer can be ranked.
+//! - The web tools are installed from Leviath's own copy
+//!   (`installBundledTool`), and a Brave Search key is stored as the tool
+//!   secret `web_search` reads (`updateConfig.toolCredentials`).
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -32,16 +33,16 @@ use std::time::Duration;
 use polywright_backend::{BackendError, McpServer, Providers};
 use polywright_core::Secret;
 use polywright_core::capability::{
-    ConnectHow, ModelInfo, ModelPricing, ProviderAuth, ProviderInfo,
+    ConnectHow, ModelInfo, ModelPricing, ProviderAuth, ProviderInfo, UnitPrice,
 };
 use serde_json::{Map, Value, json};
 
 use crate::catalog_ops::{
-    AgentTools, AuthKind, CATALOG, CONFIG, CatalogData, CatalogRow, ConfigData, ConfigShape,
-    DELETE_SCRIPT, KIND_PROVIDER, KIND_TOOL, MCP_SERVERS, MODELS, McpServerRow, McpServersData,
-    ModelRow, ModelsData, PROVIDER, ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData,
-    UPDATE_CONFIG, UPSERT_SCRIPT, UpsertData, VALIDATE, ValidateData, ValidateOutcome, WEB_TOOLS,
-    WebToolsData,
+    AuthKind, BUNDLED_TOOLS, BundledToolsData, CATALOG, CONFIG, CatalogData, CatalogRow,
+    ConfigData, ConfigShape, DELETE_SCRIPT, INSTALL_TOOL, InstallToolData, KIND_PROVIDER,
+    MCP_SERVERS, MODELS, McpServerRow, McpServersData, ModelRow, ModelsData, PROVIDER, PricingRow,
+    ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData, UPDATE_CONFIG, UPSERT_SCRIPT,
+    UpsertData, VALIDATE, ValidateData, ValidateOutcome,
 };
 use crate::gql::{Client, backend_error, decode};
 use crate::ops::Issue;
@@ -57,16 +58,12 @@ pub const MAX_MCP_PAGES: usize = 20;
 /// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
 pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
 
-/// What a Brave key gets, after the tools are installed without it.
-pub const NO_BRAVE_KEY: &str = "The web tools are installed, but Leviath cannot take a Brave \
-     Search key through its API yet, so PolyWright did not send it, and web search falls back to \
-     Wikipedia. To search with Brave, put BRAVE_API_KEY in the Leviath daemon's environment and \
-     add `allow_env_vars = [\"BRAVE_API_KEY\"]` under `[security]` in ~/.leviath/config.toml.";
+/// The secret `web_search` reads its Brave Search key from.
+pub const BRAVE_KEY_NAME: &str = "BRAVE_API_KEY";
 
-/// What installing the web tools gets with no research agent to copy them
-/// from.
-pub const NO_WEB_TOOLS: &str = "Install Leviath's researcher agent first (`lev setup` offers \
-     it), or skip web research.";
+/// What installing the web tools gets from a Leviath that does not ship one.
+pub const NO_WEB_TOOLS: &str = "This Leviath does not ship the web tools PolyWright installs; update \
+     Leviath, or skip web research";
 
 /// Run `query` with `variables` on `client` and read its answer as `T`.
 async fn ask<T: serde::de::DeserializeOwned>(
@@ -151,7 +148,20 @@ fn catalog_info(row: CatalogRow) -> ModelInfo {
         output_types: row.output_types,
         supports_tools: row.supports_tools,
         configured: false,
-        pricing: None,
+        pricing: row.pricing.map(pricing),
+    }
+}
+
+/// A price as Leviath reads it, as a [`ModelPricing`].
+fn pricing(row: PricingRow) -> ModelPricing {
+    ModelPricing {
+        input_per_mtok: row.input_per_mtok,
+        output_per_mtok: row.output_per_mtok,
+        unit: row.unit.map(|unit| UnitPrice {
+            usd: unit.usd,
+            unit: unit.unit,
+            label: unit.label,
+        }),
     }
 }
 
@@ -222,10 +232,7 @@ fn mcp_server(row: McpServerRow) -> McpServer {
 fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
     ModelInfo {
         configured: !off.contains(&row.provider_name),
-        pricing: row.pricing.map(|price| ModelPricing {
-            input_per_mtok: price.input_per_mtok,
-            output_per_mtok: price.output_per_mtok,
-        }),
+        pricing: row.pricing.map(pricing),
         provider: row.provider_name,
         model: row.model_id,
         display_name: row.display_name,
@@ -490,56 +497,60 @@ pub async fn wait_for_sign_in(
     }
 }
 
-/// The web tools to write, with their source: each of [`WEB_TOOL_NAMES`]
-/// not already installed for every agent (and compiling), copied from the
-/// first of Leviath's research agents that is installed and ships it.
-/// Refused, before anything is written, when one has no source.
+/// The web tools to install: each of [`WEB_TOOL_NAMES`] not yet installed for
+/// every agent as this build of Leviath ships it. Refused, before anything is
+/// written, when this build ships one of them under no such name.
 pub async fn plan_web_tools(
     client: &Client,
     timeout: Duration,
-) -> Result<Vec<(String, String)>, BackendError> {
-    let names = json!(WEB_TOOL_NAMES);
-    let filter = |scope: &str| json!({ "kind": { "eq": KIND_TOOL }, "scope": { "eq": scope }, "name": { "in": names } });
-    let variables = json!({ "global": filter("GLOBAL"), "own": filter("BLUEPRINT") });
-    let found: WebToolsData = ask(client, WEB_TOOLS, variables, timeout).await?;
-    let ready: BTreeSet<String> = found
-        .installed
-        .results
-        .into_iter()
-        .filter(|tool| tool.compiles == Some(true))
-        .map(|tool| tool.name)
-        .collect();
-    let agents: Vec<AgentTools> = [
-        found.researcher,
-        found.deep_researcher,
-        found.wide_researcher,
-        found.data_analyst,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+) -> Result<Vec<String>, BackendError> {
+    let found: BundledToolsData = ask(client, BUNDLED_TOOLS, json!({}), timeout).await?;
     let mut plan = Vec::new();
-    for tool in WEB_TOOL_NAMES.iter().filter(|tool| !ready.contains(**tool)) {
-        let source = agents
+    for name in WEB_TOOL_NAMES {
+        let tool = found
+            .bundled_tools
             .iter()
-            .flat_map(|agent| &agent.scripts.results)
-            .find(|source| source.name == *tool)
-            .ok_or_else(|| BackendError::Rejected(NO_WEB_TOOLS.to_string()))?;
-        plan.push((source.name.clone(), source.content.clone()));
+            .find(|tool| tool.name == name)
+            .ok_or_else(|| BackendError::Rejected(format!("{NO_WEB_TOOLS} (it has no {name})")))?;
+        if !(tool.is_installed && tool.is_current) {
+            plan.push(name.to_string());
+        }
     }
     Ok(plan)
 }
 
-/// Write `plan`'s tools for every agent through `admin`.
-pub async fn write_tools(
+/// Install `plan`'s tools for every agent through `admin`, each from
+/// Leviath's own copy. One that does not compile is refused with the
+/// compiler's words.
+pub async fn install_tools(
     admin: &Client,
-    plan: &[(String, String)],
+    plan: &[String],
     timeout: Duration,
 ) -> Result<(), BackendError> {
-    for (name, content) in plan {
-        write_script(admin, KIND_TOOL, name, content, timeout).await?;
+    for name in plan {
+        let request = json!({ "request": { "name": name } });
+        let installed: InstallToolData = ask(admin, INSTALL_TOOL, request, timeout).await?;
+        let script = installed.install_bundled_tool.script;
+        if script.compiles != Some(true) {
+            let why = script
+                .compile_error
+                .unwrap_or_else(|| "Leviath did not say why".to_string());
+            return Err(BackendError::Rejected(format!(
+                "Leviath's {name} tool does not compile: {why}"
+            )));
+        }
     }
     Ok(())
+}
+
+/// Store `key` as the Brave Search key `web_search` reads, through `admin`.
+pub async fn store_brave_key(
+    admin: &Client,
+    key: &Secret,
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    let credential = json!({ "name": BRAVE_KEY_NAME, "value": key.expose() });
+    update_config(admin, json!({ "toolCredentials": [credential] }), timeout).await
 }
 
 /// What a spawn of `graph`, working in `workdir`, would be refused for, in
@@ -584,4 +595,4 @@ pub fn mask(error: BackendError, key: Option<&Secret>) -> BackendError {
 
 #[cfg(test)]
 #[path = "catalog_tests.rs"]
-mod tests;
+pub(crate) mod tests;

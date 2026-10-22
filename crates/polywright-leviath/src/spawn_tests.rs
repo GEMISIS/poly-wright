@@ -35,6 +35,20 @@ fn child_main() {
             writeln!(out, "MARK stdin={read}").expect("write");
             eprintln!("MARK err");
         }
+        "say" => {
+            writeln!(
+                out,
+                "MARK set={}",
+                std::env::var("PWL_SET").unwrap_or_default()
+            )
+            .expect("write");
+            eprintln!("MARK err");
+        }
+        // Stops at stdin's end, as `lev serve --exit-on-stdin-eof` does.
+        "eof" => {
+            let mut stdin = String::new();
+            let _ = std::io::stdin().read_to_string(&mut stdin);
+        }
         "fail" => std::process::exit(3),
         _ => std::thread::sleep(Duration::from_secs(60)),
     }
@@ -151,8 +165,8 @@ async fn spawning_a_missing_program_fails() {
 #[tokio::test]
 async fn spawn_pipes_output_and_reports_the_exit() {
     let spawner = ProcessSpawner::default();
-    let mut spawned = spawner.spawn(&child("echo")).expect("spawned");
-    assert!(spawned.child.id().is_some_and(|pid| pid > 0));
+    let mut spawned = spawner.spawn(&child("say")).expect("spawned");
+
     let mut stdout = String::new();
     spawned
         .stdout
@@ -171,6 +185,20 @@ async fn spawn_pipes_output_and_reports_the_exit() {
     assert!(!exit.is_empty());
     // Waiting again answers at once.
     assert_eq!(spawned.child.wait().await, exit);
+}
+
+#[tokio::test]
+async fn a_spawned_child_s_stdin_stays_open_until_it_is_stopped() {
+    let spawner = ProcessSpawner::default();
+    let spawned = spawner.spawn(&child("eof")).expect("spawned");
+    // With stdin closed it would have read its end and exited at once.
+    let early = tokio::time::timeout(Duration::from_millis(500), spawned.child.wait()).await;
+    assert!(early.is_err(), "{early:?}");
+    spawned.child.kill();
+    let exit = tokio::time::timeout(Duration::from_secs(30), spawned.child.wait())
+        .await
+        .expect("it stopped");
+    assert!(!exit.is_empty());
 }
 
 #[tokio::test]

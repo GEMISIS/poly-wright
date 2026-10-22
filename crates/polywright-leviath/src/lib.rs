@@ -50,7 +50,6 @@ mod messages;
 mod ops;
 mod preference;
 mod preflight;
-mod registry;
 mod resolve;
 mod sidecar;
 mod user;
@@ -59,8 +58,8 @@ mod workers;
 mod ws;
 
 use crate::gql::{Client, backend_error, decode};
-use crate::inputs::{answer_write, spawn_request, task_filter};
-use crate::ops::{ANSWER, AnswerData, CANCEL, FIND, FindData, SPAWN, SpawnData, SpawnOutcome};
+use crate::inputs::{answer_write, spawn_request};
+use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
 use crate::watch::{Stream, Watcher, open, read_run};
 
@@ -92,8 +91,8 @@ pub struct LeviathConfig {
 pub struct Timings {
     /// Asking the login shell where `lev` is.
     pub shell: Duration,
-    /// Each preflight command (`lev --version`, `daemon status`, `doctor`),
-    /// and each process lookup of the sidecar sweep.
+    /// Each preflight command (`lev --version`, `serve --help`, `daemon
+    /// status`, `doctor`).
     pub command: Duration,
     /// `lev serve` printing its ready line, and `lev daemon start`.
     pub ready: Duration,
@@ -102,7 +101,7 @@ pub struct Timings {
     pub grace: Duration,
     /// One GraphQL query or mutation, other than a spawn.
     pub request: Duration,
-    /// A spawn: past the sidecar's own 330 s request deadline.
+    /// A spawn: past Leviath's own 330 s spawn deadline.
     pub spawn: Duration,
     /// Opening a subscription.
     pub ws: Duration,
@@ -418,26 +417,24 @@ impl LeviathBackend {
         }
     }
 
-    /// Start `request` and return its run id, reconciling a spawn whose
-    /// answer was lost.
+    /// Start `request` and return its run id. A spawn whose answer was lost
+    /// (a deadline, a dropped connection) is sent again as it was: its
+    /// `idempotencyKey` makes Leviath answer with the run the first one
+    /// started, if it started one, rather than start a second.
     async fn spawn(&self, live: &Live, request: &TaskRequest) -> Result<Spawned, BackendError> {
         let timings = self.sidecar.timings();
         let variables = json!({ "request": spawn_request(request, &self.window) });
-        let error = match live.client.request(SPAWN, variables, timings.spawn).await {
-            Ok(data) => return accepted(data),
-            Err(error) if error.is_uncertain() => error,
-            Err(error) => return Err(backend_error(error)),
-        };
-        // A 408 or a dropped connection may still have started the run
-        // (Leviath gap G8): look for it before saying it failed.
-        match find(&live.client, &request.task, timings.request).await {
-            Some(run_id) => Ok(Spawned {
-                run_id,
-                warnings: Vec::new(),
-            }),
-            None => Err(BackendError::Transport(format!(
-                "Leviath did not confirm the run ({error}), and none was found for this task"
-            ))),
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let sent = live.client.request(SPAWN, variables.clone(), timings.spawn);
+            match sent.await {
+                Ok(data) => return accepted(data),
+                Err(error) if error.is_uncertain() && tries < SPAWN_TRIES => {
+                    tracing::warn!(%error, "Leviath did not confirm a spawn; sending it again");
+                }
+                Err(error) => return Err(backend_error(error)),
+            }
         }
     }
 
@@ -458,6 +455,9 @@ impl Drop for LeviathBackend {
         self.sidecar.stop();
     }
 }
+
+/// How many times a spawn is sent before a lost answer counts as a failure.
+const SPAWN_TRIES: u32 = 3;
 
 /// The error for a sidecar that is not up.
 fn unavailable(status: BackendStatus) -> BackendError {
@@ -493,16 +493,6 @@ fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
                 .join("; "),
         )),
     }
-}
-
-/// The newest run Leviath has for `task`, found by its metadata.
-async fn find(client: &Client, task: &TaskId, timeout: Duration) -> Option<String> {
-    let data = client
-        .request(FIND, json!({ "filter": task_filter(task) }), timeout)
-        .await
-        .ok()?;
-    let found: FindData = decode(data).ok()?;
-    found.runs.results.into_iter().next().map(|run| run.id)
 }
 
 /// The options of `interaction`, while it is the question `run_id` is
@@ -705,11 +695,8 @@ impl Backend for LeviathBackend {
         brave_key: Option<Secret>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
-            self.web_tools().await?;
-            match brave_key {
-                Some(_) => Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.to_string())),
-                None => Ok(()),
-            }
+            let installed = self.web_tools(brave_key.as_ref()).await;
+            installed.map_err(|error| catalog::mask(error, brave_key.as_ref()))
         })
     }
 

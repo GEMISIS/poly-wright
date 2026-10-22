@@ -341,8 +341,8 @@ fn a_text_file_is_sent_as_its_text_and_an_inline_part_as_itself() {
         content[3],
         json!({ "type": "input_text", "text": "# Notes" })
     );
-    // Muse takes text/*, and still gets the text: Meta refuses a Markdown
-    // file sent as an input_file.
+    // Muse takes text/*, and still gets the text: Leviath never sends a
+    // text type natively, and Meta refuses a Markdown input_file.
     let request = asking_with(vec![notes], &["text/*", "image/*"], blobs);
     let content = last_content(&body(&request));
     assert_eq!(

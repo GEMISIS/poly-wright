@@ -291,18 +291,23 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
 /// How good a fitting model is: lower is better. One without tools comes
 /// after every one with them when the stage calls tools, then Meta's own,
 /// then the user's order, then the lowest price, with an unpriced model
-/// last.
-fn key(model: &ModelInfo, order: &[String], tools: bool) -> (bool, bool, usize, u64) {
-    let price = model
-        .pricing
-        .as_ref()
-        .and_then(super::ModelPricing::micros)
-        .unwrap_or(u64::MAX);
+/// last. Prices compare within one basis (per million tokens, per image,
+/// per second of video): models charged on different bases, which cannot
+/// be converted into one another, keep a fixed order by basis.
+fn key<'a>(
+    model: &'a ModelInfo,
+    order: &[String],
+    tools: bool,
+) -> (bool, bool, usize, bool, &'a str, u64) {
+    let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
+    let (basis, amount) = rate.unwrap_or(("", u64::MAX));
     (
         tools && !model.supports_tools,
         !is_meta(model),
         place(order, &model.provider),
-        price,
+        rate.is_none(),
+        basis,
+        amount,
     )
 }
 

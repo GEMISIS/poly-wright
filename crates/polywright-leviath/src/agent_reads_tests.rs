@@ -150,6 +150,7 @@ fn fetched(below: Vec<Value>) -> Fetched {
             .map(|run| serde_json::from_value(run).expect("run"))
             .collect(),
         whole: true,
+        read_at: 0,
     }
 }
 

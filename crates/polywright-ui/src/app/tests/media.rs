@@ -155,6 +155,7 @@ fn model(provider: &str, id: &str, configured: bool, priced: bool) -> ModelInfo 
         pricing: priced.then(|| ModelPricing {
             input_per_mtok: "2".to_string(),
             output_per_mtok: "30".to_string(),
+            unit: None,
         }),
     }
 }

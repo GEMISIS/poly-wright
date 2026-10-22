@@ -13,7 +13,6 @@
 //! | `logs/` | `polywright.log` |
 //! | `leviath/` | the sandbox's own `LEVIATH_HOME`: its daemon, config and keys |
 //! | `Projects/` | the default projects folder |
-//! | `sidecars/` | the `lev serve` processes it started, so a crash's are stopped later |
 //! | `landing/` | tasks' workspaces and the history of what landed (see [`crate::landing`]) |
 //!
 //! Leviath's control socket is `$LEVIATH_HOME/.leviath/control.sock`, and a
@@ -55,8 +54,6 @@ pub const LOGS_DIR: &str = "logs";
 pub const LEVIATH_DIR: &str = "leviath";
 /// A sandbox's default projects folder.
 pub const PROJECTS_DIR: &str = "Projects";
-/// A sandbox's record of the `lev serve` processes it started.
-pub const SIDECARS_DIR: &str = "sidecars";
 /// Where bug reports go, in PolyWright's data folder, when the system has
 /// no Downloads folder.
 pub const REPORTS_DIR: &str = "reports";
@@ -260,11 +257,6 @@ impl Sandbox {
     /// The folder that holds everything it keeps.
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// Its own record of the `lev serve` processes it started.
-    pub fn sidecars(&self) -> PathBuf {
-        self.root.join(SIDECARS_DIR)
     }
 
     /// Its Leviath home on the operating system named `os` (a value of

@@ -287,7 +287,7 @@ impl Service {
             .map(|(_, routed)| routed.reason.as_str())
             .collect();
         let mut issues = self
-            .checked(&mut graph, &picks, &waiting)
+            .checked(&graph, &waiting)
             .map_err(Unusable::Elsewhere)?;
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
@@ -317,26 +317,14 @@ impl Service {
     }
 
     /// What Leviath finds wrong with `graph`, less what a waiting stage's
-    /// model can't help: a bare model Leviath routes somewhere that doesn't
-    /// serve it is pinned to its pick, and the graph checked again.
+    /// model can't help. A bare model name routes only to a provider that
+    /// lists the model, so a pick named bare is never sent elsewhere.
     fn checked(
         &self,
-        graph: &mut Value,
-        picks: &[(String, StagePick)],
+        graph: &Value,
         waiting: &[(StageNeed, CapabilityStatus)],
     ) -> Result<Vec<String>, String> {
-        let stages: Vec<String> = picks.iter().map(|(stage, _)| stage.clone()).collect();
-        let mut issues = self.validated(graph)?;
-        let unserved: Vec<&String> = issues
-            .iter()
-            .flat_map(|issue| repair::unserved(issue, &stages))
-            .collect();
-        if !unserved.is_empty() {
-            for (stage, pick) in picks.iter().filter(|(stage, _)| unserved.contains(&stage)) {
-                repair::pin(graph, stage, pick);
-            }
-            issues = self.validated(graph)?;
-        }
+        let issues = self.validated(graph)?;
         let waits = |issue: &String| {
             waiting.iter().any(|(need, _)| {
                 let stage = &need.stage;

@@ -28,7 +28,12 @@ fn a_healthy_leviath_is_ready_and_nothing_is_started() {
     );
     assert_eq!(
         spawner.args(),
-        ["--version", "daemon status", "doctor --offline --json"]
+        [
+            "--version",
+            "serve --help",
+            "daemon status --json",
+            "doctor --offline --json"
+        ]
     );
 }
 

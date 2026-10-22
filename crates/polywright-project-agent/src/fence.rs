@@ -1,5 +1,7 @@
-//! The panel designer's guardrails (contract 16.7), held by PolyWright since
-//! Leviath cannot limit what a stage writes.
+//! The panel designer's guardrails (contract 16.7). Leviath holds every
+//! write the panel builder makes to its graph's `write_paths` (`docs/` and the
+//! panel folders); what only PolyWright knows (which panels a run may change,
+//! and what a panel's folder may keep) is held here, as the task lands.
 //!
 //! - **Scope lock.** Every run is told, in its `scope` input, the existing
 //!   panels it may change and how many new ones it may create: up to
@@ -10,7 +12,8 @@
 //!   outside the scope is not added, and a panel file outside it is put
 //!   back.
 //! - **Write fence.** Before the task lands, every path its workspace
-//!   changed outside `docs/` and the panel folders is put back, through
+//!   changed outside `docs/` and the panel folders is put back (a second
+//!   line behind Leviath's `write_paths`), through
 //!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
 //!   task's summary says so. The fence fails closed: when those paths
 //!   cannot be put back, only the paths it allows land, and when what the

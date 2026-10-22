@@ -16,6 +16,10 @@
 //! It also refuses to run with any `*_API_KEY` in its environment, which
 //! `lev serve` would inherit and use: prefix the command with `env -u NAME`
 //! for each one it names.
+//!
+//! With `PWL_HOLD=1` it holds the sidecar up once the catalog is read, so
+//! killing the test (`kill -9`) shows `lev serve` stop on its own when its
+//! stdin closes.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,8 +31,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::catalog_ops::VALIDATE as VALIDATE_SPAWN;
 use crate::host::SystemHost;
-use crate::inputs::{spawn_request, task_filter};
-use crate::ops::{FIND, RUN};
+use crate::inputs::spawn_request;
+use crate::ops::RUN;
 use crate::spawn::ProcessSpawner;
 
 /// The isolated home, or a refusal.
@@ -73,19 +77,13 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     );
     println!("version: {version:?}");
     assert!(version.is_some());
-    let status = spawner
-        .output(&lev_command(&lev, host.as_ref(), &["daemon", "status"]), t)
+    let checks = preflight::serve_checks(&lev, host.as_ref(), spawner.as_ref(), t)
         .await
-        .expect("daemon status");
-    println!("daemon status: {}", status.stdout.trim());
-    let daemon = preflight::parse_daemon_status(&status.stdout);
-    assert!(
-        !format!("{daemon:?}").starts_with("Mismatch"),
-        "the isolated home's daemon is another build"
-    );
+        .expect("this lev is new enough, and its daemon is its own build");
+    println!("serve checks: {checks:?}");
     let doctor = preflight::run(&lev, host.as_ref(), spawner.as_ref(), t).await;
     println!("preflight: {doctor:?}");
-    if daemon == preflight::DaemonStatus::Stopped {
+    if !checks.daemon_running {
         preflight::start_daemon(
             &lev,
             host.as_ref(),
@@ -114,7 +112,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     let ready = tokio::time::timeout(Duration::from_secs(120), ready(spawned.stdout)).await;
     let (url, rest) = ready
         .expect("ready in time")
-        .unwrap_or_else(|()| panic!("serve exited: {}", tail.text()));
+        .unwrap_or_else(|why| panic!("serve exited: {why} {}", tail.text()));
     tokio::spawn(drain_stdout(rest));
     println!("listening on {url}");
     let endpoint = Endpoint {
@@ -182,12 +180,6 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         .request(RUN, json!({ "id": "run_does_not_exist" }), t)
         .await;
     println!("run: {run:?}");
-    let found = client
-        .request(FIND, json!({ "filter": task_filter(&task) }), t)
-        .await
-        .expect("runs by metadata");
-    println!("find: {found}");
-    assert_eq!(found["runs"]["results"], json!([]));
 
     // The capability reads, against the live schema. This home has no key,
     // so whatever `models` lists, every provider this build knows is in
@@ -195,6 +187,24 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     let models = crate::catalog::models(&client, t).await;
     println!("models: {models:?}");
     assert!(models.is_ok());
+    let priced = models
+        .iter()
+        .flatten()
+        .filter(|m| m.pricing.is_some())
+        .count();
+    let per_unit = models
+        .iter()
+        .flatten()
+        .filter(|m| m.pricing.as_ref().is_some_and(|p| p.unit.is_some()))
+        .count();
+    println!("models priced: {priced}, by the unit: {per_unit}");
+
+    // With PWL_HOLD set, hold the sidecar up here: killing the test then
+    // shows `lev serve` stopping on its own once its stdin closes.
+    if std::env::var_os("PWL_HOLD").is_some() {
+        println!("holding the sidecar");
+        tokio::time::sleep(Duration::from_secs(600)).await;
+    }
     let (providers, order) = crate::catalog::providers(&client, t)
         .await
         .expect("providers");
@@ -209,14 +219,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     println!("coder graph issues: {issues:?}");
     let plan = crate::catalog::plan_web_tools(&client, t).await;
     println!("web tools plan: {:?}", plan.as_ref().map(|p| p.len()));
-    assert!(
-        plan.is_ok()
-            || plan
-                == Err(polywright_backend::BackendError::Rejected(
-                    crate::catalog::NO_WEB_TOOLS.into()
-                )),
-        "{plan:?}"
-    );
+    assert!(plan.is_ok(), "{plan:?}");
 
     // The subscription opens with the task filter.
     let endpoint = Endpoint {
