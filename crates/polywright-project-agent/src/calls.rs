@@ -174,6 +174,7 @@ impl Service {
             prompt: args.question,
             recommended: args.recommended.filter(|index| *index < options.len()),
             allow_free_text: args.allow_free_text || options.is_empty(),
+            long_answer: args.long_answer,
             door: policy::door(args.category, args.door),
             category: args.category,
             impact: args.impact,

@@ -261,6 +261,10 @@ pub struct Question {
     pub recommended: Option<usize>,
     /// Whether the user may answer in their own words.
     pub allow_free_text: bool,
+    /// Whether the answer is open-ended prose, so it gets a tall field and a
+    /// Submit button instead of sending on Enter.
+    #[serde(default)]
+    pub long_answer: bool,
     /// How reversible the decision behind the question is.
     pub door: Door,
     /// What the decision is about.
@@ -353,6 +357,7 @@ mod tests {
             ],
             recommended: Some(0),
             allow_free_text: true,
+            long_answer: false,
             door: Door::OneWay,
             category: DecisionCategory::Data,
             impact: Impact::High,

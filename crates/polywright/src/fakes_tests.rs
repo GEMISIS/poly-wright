@@ -297,6 +297,7 @@ pub(crate) fn question_with(options: &[(&str, &str)], free_text: bool, door: Doo
             .collect(),
         recommended: Some(1),
         allow_free_text: free_text,
+        long_answer: false,
         door,
         category: DecisionCategory::Product,
         impact: Impact::High,

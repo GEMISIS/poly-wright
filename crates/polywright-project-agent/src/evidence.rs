@@ -159,6 +159,7 @@ pub(crate) fn version_control_question(reason: &str, found: &[String]) -> Questi
         ],
         recommended: Some(0),
         allow_free_text: false,
+        long_answer: false,
         door: Door::OneWay,
         category: DecisionCategory::Environment,
         impact: Impact::High,

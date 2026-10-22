@@ -638,6 +638,9 @@ fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {
             FieldType::Boolean => json!({"type": "boolean"}),
             FieldType::List => json!({"type": "array", "items": {"type": "string"}}),
         };
+        if field.multiline && field.value == FieldType::String {
+            schema["format"] = json!("textarea");
+        }
         if !field.description.trim().is_empty() {
             schema["description"] = json!(field.description.trim());
         }

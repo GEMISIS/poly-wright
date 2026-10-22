@@ -498,7 +498,8 @@ fn every_project_creator_tool_matches_its_argument_type() {
     holds_item::<WorkflowStep>(&propose["workflow"]["items"], workflow_step());
     holds_item::<ProposedAgent>(&propose["agents"]["items"], proposed_agent());
     let kind = &propose["kinds"]["items"]["properties"];
-    let field = json!({"name": "title", "type": "string", "description": "Its title."});
+    let field =
+        json!({"name": "title", "type": "string", "description": "Its title.", "multiline": true});
     holds_item::<ProposedField>(&kind["fields"]["items"], field);
     let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d",
                       "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
@@ -3166,5 +3167,28 @@ fn the_creators_use_the_users_autonomy_choose_structured_formats_and_offer_a_liv
         live["description"]
             .as_str()
             .is_some_and(|text| text.contains("a coder adds the app's small client"))
+    );
+}
+
+#[test]
+fn the_creators_keep_the_interview_short() {
+    let catalog = catalog();
+    for phrase in [
+        "aim for three to six questions, never more than six",
+        "check whether the earlier answers already settle it",
+        "Ask one concern per question, never two in one",
+        "low-impact topics (the testing approach, concerns and priorities) are never asked",
+        "set long_answer for an open-ended question",
+    ] {
+        assert!(
+            catalog.project_creator.instructions.contains(phrase),
+            "the new-project interview says {phrase:?}"
+        );
+    }
+    assert!(
+        catalog
+            .existing_project_creator
+            .instructions
+            .contains("never what an earlier answer settles"),
     );
 }

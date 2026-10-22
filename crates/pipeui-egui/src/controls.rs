@@ -181,6 +181,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, name: &str, color: Color32) {
     }
 }
 
+/// How many lines a multiline field starts at.
+const MULTILINE_ROWS: usize = 3;
+
+/// How many lines a multiline field grows to before it scrolls.
+const MULTILINE_MAX_ROWS: f32 = 12.0;
+
 /// What the confirm popover's buttons say.
 pub const CONFIRM: &str = "Confirm";
 /// See [`CONFIRM`].
@@ -249,7 +255,7 @@ impl Controls for RawControls {
         ui.vertical(|ui| {
             let name = ui.label(spec.label);
             let edit = match spec.multiline {
-                true => egui::TextEdit::multiline(text),
+                true => egui::TextEdit::multiline(text).desired_rows(MULTILINE_ROWS),
                 false => egui::TextEdit::singleline(text),
             };
             let edit = edit
@@ -261,7 +267,21 @@ impl Controls for RawControls {
                 Some(limit) => edit.char_limit(limit),
                 None => edit,
             };
-            ui.add(edit).labelled_by(name.id)
+            // Enter is a new line; a multiline field grows with its text up
+            // to a cap, then scrolls.
+            let response = match spec.multiline {
+                true => {
+                    let cap = ui.text_style_height(&egui::TextStyle::Body) * MULTILINE_MAX_ROWS;
+                    egui::ScrollArea::vertical()
+                        .id_salt(spec.id.with("scroll"))
+                        .max_height(cap)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| ui.add(edit))
+                        .inner
+                }
+                false => ui.add(edit),
+            };
+            response.labelled_by(name.id)
         })
         .inner
     }

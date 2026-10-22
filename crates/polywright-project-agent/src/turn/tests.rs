@@ -15,6 +15,7 @@ fn question() -> Question {
         }],
         recommended: None,
         allow_free_text: true,
+        long_answer: false,
         door: Door::TwoWay,
         category: DecisionCategory::Design,
         impact: Impact::Low,
