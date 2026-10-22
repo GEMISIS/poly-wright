@@ -227,10 +227,11 @@ pub(crate) fn media_for(
     let named = registry
         .from_name(path)
         .map(|mime| mime.as_str().to_string());
-    let hidden = path
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| name.starts_with('.'));
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let hidden = name.starts_with('.');
+    // A folder's notes (a README, a markdown file) describe its media rather
+    // than pose as it, so only other files there count as the kind's media.
+    let notes = named.as_deref() == Some("text/markdown") || is_notes(name);
     kinds.kinds().into_iter().find_map(|kind| {
         let types: Vec<&String> = kind.parts.iter().flat_map(|slot| &slot.accepts).collect();
         let media: Vec<&String> = types
@@ -246,12 +247,24 @@ pub(crate) fn media_for(
         let typed = named
             .clone()
             .filter(|mime| media.iter().any(|pattern| matches(pattern, mime)));
-        let folder = (in_folder && !hidden && media.len() == types.len()).then(|| (*first).clone());
+        let folder = (in_folder && !hidden && !notes && media.len() == types.len())
+            .then(|| (*first).clone());
         typed.or(folder).map(|mime| MediaFile {
             mime,
             kind: kind.id.to_string(),
         })
     })
+}
+
+/// Whether the file `name` is a folder's notes by its name, such as
+/// `README`, `NOTES.txt` or `LICENSE`, whatever its extension.
+fn is_notes(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(stem.as_str(), "readme" | "notes" | "license" | "changelog")
 }
 
 /// Whether `bytes` really are `mime`: a type Leviath knows the leading
