@@ -1,0 +1,24 @@
+id = "character"
+name = "Character"
+description = "Biscuit's fixed look that keeps all frames consistent."
+
+[fields]
+type = "object"
+
+[fields.properties.look]
+description = "What Biscuit looks like."
+type = "string"
+
+[fields.properties.name]
+description = "Who this is."
+type = "string"
+
+[[parts]]
+name = "reference"
+accepts = ["image/*"]
+many = false
+description = "Reference portrait for consistency."
+
+[layout]
+folder = "characters"
+file = "{id}-{slot}.{ext}"

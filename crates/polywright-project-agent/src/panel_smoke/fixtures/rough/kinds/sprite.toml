@@ -1,0 +1,20 @@
+id = "sprite"
+name = "Sprite"
+description = "A pixel-art sprite for player, enemy, spell, or tile."
+
+[fields]
+type = "object"
+
+[fields.properties.title]
+description = "What it is, e.g. player, slime, fireball"
+type = "string"
+
+[[parts]]
+name = "image"
+accepts = ["image/*"]
+many = false
+description = "The sprite PNG"
+
+[layout]
+folder = "assets/sprites"
+file = "{id}-{slot}.{ext}"
