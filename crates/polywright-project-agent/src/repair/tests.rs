@@ -309,21 +309,21 @@ fn picks_become_each_stage_s_only_model() {
 #[test]
 fn a_project_agent_gets_a_text_input_of_its_own_once() {
     let mut graph = json!({"layout": {"regions": [{"name": "task"}]}});
-    text_input(&mut graph, "media");
+    text_input(&mut graph, "media", "Media.", "2%");
     assert_eq!(graph["inputs"][0]["name"], "media");
     assert_eq!(graph["inputs"][0]["binds"], json!([{"region": "media"}]));
     assert_eq!(region(&graph, "media")["kind"], "pinned");
     let once = graph.clone();
-    text_input(&mut graph, "media");
+    text_input(&mut graph, "media", "Media.", "2%");
     assert_eq!(graph, once);
     let mut more = json!({"inputs": [{"name": "task"}], "layout": {"regions": []}});
-    text_input(&mut more, "media");
+    text_input(&mut more, "media", "Media.", "2%");
     assert_eq!(more["inputs"][1]["name"], "media");
     // A region of that name already there, or no layout: nothing changes.
     let mut taken = json!({"layout": {"regions": [{"name": "media"}]}});
-    text_input(&mut taken, "media");
+    text_input(&mut taken, "media", "Media.", "2%");
     assert_eq!(taken.get("inputs"), None);
     let mut bare = json!({"stages": []});
-    text_input(&mut bare, "media");
+    text_input(&mut bare, "media", "Media.", "2%");
     assert_eq!(bare, json!({"stages": []}));
 }

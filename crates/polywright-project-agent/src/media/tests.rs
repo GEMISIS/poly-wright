@@ -92,6 +92,7 @@ pub(crate) fn agent(
         consumes: consumes.iter().map(|k| kind(k)).collect(),
         produces: produces.iter().map(|k| kind(k)).collect(),
         route: None,
+        regions: Vec::new(),
         model_reason: String::new(),
         graph: json!({"stages": [
             {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},

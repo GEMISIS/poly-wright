@@ -80,6 +80,7 @@ mod pipeline;
 mod pipeui;
 pub mod policy;
 mod record;
+mod regions;
 mod repair;
 mod resolve;
 mod restart;

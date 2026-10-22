@@ -175,6 +175,7 @@ pub(crate) fn artist() -> ProjectSpecialist {
             slot: Some("frame".to_string()),
         }],
         route: None,
+        regions: Vec::new(),
         model_reason: "Its draw stage makes pictures, which Muse Spark can't.".to_string(),
         graph: artist_graph(),
         created_at: Utc::now(),

@@ -887,6 +887,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
             direction: Direction::Read,
             why: "it reads meshes".to_string(),
         }],
+        regions: Vec::new(),
         model_reason: String::new(),
         route: Some(ModelRoute {
             provider: "acme".to_string(),

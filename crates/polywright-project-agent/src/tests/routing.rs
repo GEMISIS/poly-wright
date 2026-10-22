@@ -102,6 +102,7 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         description: format!("does {id} work"),
         read_only,
         needs,
+        regions: Vec::new(),
         model_reason: String::new(),
         route: None,
         graph: graph(&["read_file"]),
