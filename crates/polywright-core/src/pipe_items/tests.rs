@@ -444,6 +444,41 @@ fn a_part_s_file_is_named_read_and_written_and_recorded() {
     )
     .unwrap();
     assert_eq!(tiles.parts[1].slot, "tileset");
+    // A picture of another type takes its extension and replaces the file
+    // it was; one of the same type, or of a type with no extension, stays.
+    let webp = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item, "image/webp", b"webp"),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(webp.parts[1].path.as_str(), "levels/one-tileset.webp");
+    assert!(!root.path().join("levels/one-tileset.png").exists());
+    let png = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item, "image/png", b"png"),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(png.parts[1].path.as_str(), "levels/one-tileset.png");
+    assert_eq!(png.parts[1].blob.mime_type.as_str(), "image/png");
+    assert!(!root.path().join("levels/one-tileset.webp").exists());
+    let odd = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item, "image/x-odd", b"odd"),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(odd.parts[1].path.as_str(), "levels/one-tileset.png");
     // A file gone reads as nothing.
     std::fs::remove_file(root.path().join("levels/one-map.json")).unwrap();
     assert_eq!(read_part(&store, &catalog, root.path(), &target), Ok(None));
@@ -504,4 +539,22 @@ fn a_part_that_can_t_be_written_says_why() {
         bytes: b"{}",
     };
     assert!(write_part(&unsaved, &catalog, root.path(), write, None, now()).is_err());
+}
+
+#[test]
+fn a_path_takes_another_extension_in_place_of_its_own() {
+    let path = |text: &str| ProjectPath::new(text).unwrap();
+    assert_eq!(
+        with_extension(&path("art/b.c.webp"), "png").as_str(),
+        "art/b.c.png"
+    );
+    assert_eq!(
+        with_extension(&path("art/noext"), "png").as_str(),
+        "art/noext.png"
+    );
+    assert_eq!(
+        with_extension(&path("a.dir/.hidden"), "png").as_str(),
+        "a.dir/.hidden.png"
+    );
+    assert_eq!(with_extension(&path("top.webp"), "png").as_str(), "top.png");
 }

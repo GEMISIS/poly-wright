@@ -218,12 +218,35 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         }
     }
     let mut fitting: Vec<&ModelInfo> = configured
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|model| handles(model, &needs))
         .collect();
     fitting.sort_by_key(|model| key(model, catalog.order, need.tools));
     if let Some(best) = fitting.first() {
         return chosen(best, catalog);
+    }
+    // An agent's stage that makes media runs on a model that makes it: what
+    // it reads that no such model takes (a clip beside the pictures it draws
+    // from) reaches it as text standing in, as Leviath delivers it. Of
+    // those that make it, the one that reads the most.
+    if scope == Scope::Agent && !need.writes.is_empty() {
+        let makes: Vec<ContentNeed> = needs
+            .iter()
+            .filter(|want| want.direction == Direction::Write)
+            .cloned()
+            .collect();
+        let mut makers: Vec<&ModelInfo> = configured
+            .into_iter()
+            .filter(|model| handles(model, &makes))
+            .collect();
+        makers.sort_by_key(|model| {
+            let missed = needs.len() - read_count(model, &needs);
+            (missed, key(model, catalog.order, need.tools))
+        });
+        if let Some(best) = makers.first() {
+            return chosen(best, catalog);
+        }
     }
     if let Some(offer) = offer(&needs, catalog, scope, need.tools) {
         return StagePick::Connect { offer };
@@ -233,6 +256,36 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         Scope::InApp => StagePick::Offload { mime },
         Scope::Agent => StagePick::Unknown { mime },
     }
+}
+
+/// How many of `needs` `model` handles one by one.
+fn read_count(model: &ModelInfo, needs: &[ContentNeed]) -> usize {
+    needs
+        .iter()
+        .filter(|want| handles(model, std::slice::from_ref(*want)))
+        .count()
+}
+
+/// What `need` reads that the model `pick` names, as `catalog` describes
+/// it, doesn't take: what reaches that stage as text standing in. None for
+/// a pick that is no model set up.
+pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> Vec<String> {
+    let Some(route) = pick.route() else {
+        return Vec::new();
+    };
+    let model = catalog
+        .models
+        .iter()
+        .find(|known| known.provider == route.provider && known.model == route.model);
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    need.content()
+        .into_iter()
+        .filter(|want| want.direction == Direction::Read)
+        .filter(|want| !handles(model, std::slice::from_ref(want)))
+        .map(|want| want.mime)
+        .collect()
 }
 
 /// How good a fitting model is: lower is better. One without tools comes
@@ -344,6 +397,21 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
         StagePick::Unknown { mime } => {
             format!("{stage} can't run yet: nothing PolyWright knows of handles {mime}.")
         }
+    }
+}
+
+/// [`reason`], saying too what the stage reads that its model doesn't take
+/// ([`stand_ins`]), as `catalog` describes the model.
+pub fn reason_in(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> String {
+    let said = reason(need, pick);
+    let missed = stand_ins(need, pick, catalog);
+    match missed.is_empty() {
+        true => said,
+        false => format!(
+            "{said} It reads {} as text standing in: no model set up both reads that and makes \
+             what it makes.",
+            missed.join(", ")
+        ),
     }
 }
 

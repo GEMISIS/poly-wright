@@ -383,11 +383,53 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
         order: &[],
     };
     let both = need("mix", &["image/*"], &["audio/*"], false);
+    // In the app, where each is handled by some model but none does both,
+    // the first need is the one named.
     assert_eq!(
-        resolve(&both, &catalog, Scope::Agent),
-        StagePick::Unknown {
+        resolve(&both, &catalog, Scope::InApp),
+        StagePick::Offload {
             mime: "image/*".to_string()
         }
+    );
+    // An agent's stage that makes media runs on the model that makes it,
+    // what it reads reaching it as text standing in.
+    let maker = resolve(&both, &catalog, Scope::Agent);
+    assert_eq!(maker.name().as_deref(), Some("b/maker"));
+    assert_eq!(stand_ins(&both, &maker, &catalog), ["image/*"]);
+    assert!(
+        reason_in(&both, &maker, &catalog)
+            .ends_with("It reads image/* as text standing in: no model set up both reads that and makes what it makes."),
+    );
+    // Of those that make it, the one that reads the most.
+    let more = vec![
+        model("b", "maker", &[], &["audio/*"]),
+        model("c", "reader-maker", &["image/*"], &["audio/*"]),
+    ];
+    let catalog_more = Catalog {
+        models: &more,
+        providers: &[],
+        order: &[],
+    };
+    let three = need("mix", &["image/*", "video/*"], &["audio/*"], false);
+    let best = resolve(&three, &catalog_more, Scope::Agent);
+    assert_eq!(best.name().as_deref(), Some("c/reader-maker"));
+    assert_eq!(stand_ins(&three, &best, &catalog_more), ["video/*"]);
+    // No stand-ins for a pick that is no model, or one the catalog lost.
+    let gone = StagePick::Model {
+        route: ModelRoute {
+            provider: "z".to_string(),
+            model: "gone".to_string(),
+        },
+        bare: false,
+    };
+    assert!(stand_ins(&three, &gone, &catalog_more).is_empty());
+    let unknown = StagePick::Unknown {
+        mime: "x/y".to_string(),
+    };
+    assert!(stand_ins(&three, &unknown, &catalog_more).is_empty());
+    assert_eq!(
+        reason_in(&three, &unknown, &catalog_more),
+        reason(&three, &unknown)
     );
     let none = need("x", &["image/*", "model/obj"], &[], false);
     assert_eq!(

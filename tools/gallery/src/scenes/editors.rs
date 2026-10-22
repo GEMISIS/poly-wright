@@ -61,7 +61,7 @@ const MUSHROOM: [&str; 16] = [
 ];
 
 /// The mushroom as a strip of four frames, bobbing a pixel up and down.
-fn mushroom() -> ColorImage {
+pub(super) fn mushroom() -> ColorImage {
     let color = |letter: char| match letter {
         'k' => Color32::from_rgb(0x2b, 0x1d, 0x2e),
         'r' => Color32::from_rgb(0xd9, 0x4a, 0x4a),
@@ -82,7 +82,7 @@ fn mushroom() -> ColorImage {
 
 /// A tileset of eight 16x16 tiles, four across: grass, dirt, water, stone,
 /// wall, flowers, sand, shadow; each speckled so its pattern shows.
-fn tileset() -> ColorImage {
+pub(super) fn tileset() -> ColorImage {
     let tiles: [(Color32, Color32); 8] = [
         (Color32::from_rgb(0x5d, 0xa1, 0x4a), Color32::from_rgb(0x4c, 0x8a, 0x3c)),
         (Color32::from_rgb(0x9a, 0x6b, 0x3f), Color32::from_rgb(0x85, 0x5a, 0x33)),
@@ -159,7 +159,7 @@ fn cut() -> Value {
 
 /// The shell's palette and type scale as pipeui's theme, as a project
 /// window gives its panels.
-fn theme(ui: &Ui) -> Theme {
+pub(super) fn theme(ui: &Ui) -> Theme {
     let p = colors(ui);
     let series = match ui.visuals().dark_mode {
         true => DARK_SERIES.to_vec(),

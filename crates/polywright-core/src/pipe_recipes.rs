@@ -88,7 +88,117 @@ pub const ITEM_RECIPES: &[Recipe] = &[
             ),
         ],
     },
+    Recipe {
+        name: "item-sprite-editor",
+        categories: &["items", "art", "game"],
+        summary: "A kind's pictures edited in place: pick an item in a table and paint its picture in a raster (tools, colors, undo, Save through item_part, which records it); Generate new and Regenerate (the whole picture or the selected area) start the agent that makes them (dispatch), bound to its live state (agent_status).",
+        panel: include_str!("pipe_recipes/item-sprite-editor/panel.json"),
+        assets: &[
+            ("transforms/rows.js", SHARED_ROWS),
+            ("transforms/pick.js", SHARED_PICK),
+            (
+                "transforms/current.js",
+                include_str!("pipe_recipes/item-sprite-editor/transforms/current.js"),
+            ),
+            ("transforms/again.js", SHARED_AGAIN),
+            ("transforms/ready.js", SHARED_READY),
+            ("transforms/saved.js", SHARED_SAVED),
+        ],
+    },
+    Recipe {
+        name: "item-map-editor",
+        categories: &["items", "game"],
+        summary: "A kind's maps (a JSON tile document part) edited in place: pick an item and paint its map in a tile_grid whose tiles are another kind's pictures (one item's picture per tile, or one linked picture cut into cells, chosen in a dropdown), with a tile palette, layers and an object form; Save through item_part; Generate new and Regenerate start the agent (dispatch), bound to its live state (agent_status).",
+        panel: include_str!("pipe_recipes/item-map-editor/panel.json"),
+        assets: &[
+            ("transforms/rows.js", SHARED_ROWS),
+            ("transforms/pick.js", SHARED_PICK),
+            (
+                "transforms/current.js",
+                include_str!("pipe_recipes/item-map-editor/transforms/current.js"),
+            ),
+            (
+                "transforms/link.js",
+                include_str!("pipe_recipes/item-map-editor/transforms/link.js"),
+            ),
+            (
+                "transforms/cells.js",
+                include_str!("pipe_recipes/item-map-editor/transforms/cells.js"),
+            ),
+            ("transforms/again.js", SHARED_AGAIN),
+            ("transforms/ready.js", SHARED_READY),
+            ("transforms/saved.js", SHARED_SAVED),
+        ],
+    },
+    Recipe {
+        name: "item-clip-timeline",
+        categories: &["items", "media"],
+        summary: "A kind's edit lists (a JSON lanes document part) cut in place: choose or make an item, add other items' clips, pictures and sounds from a media tree as spans on lanes, preview them under the playhead (cue), Save through item_part, and Export through the agent (dispatch) or, with ffmpeg in the evidence, a make command.",
+        panel: include_str!("pipe_recipes/item-clip-timeline/panel.json"),
+        assets: &[
+            (
+                "transforms/choices.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/choices.js"),
+            ),
+            (
+                "transforms/choose.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/choose.js"),
+            ),
+            (
+                "transforms/current.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/current.js"),
+            ),
+            (
+                "transforms/library.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/library.js"),
+            ),
+            (
+                "transforms/span.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/span.js"),
+            ),
+            (
+                "transforms/add.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/add.js"),
+            ),
+            (
+                "transforms/opened.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/opened.js"),
+            ),
+            (
+                "transforms/preview.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/preview.js"),
+            ),
+            (
+                "transforms/export.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/export.js"),
+            ),
+            (
+                "transforms/blank.js",
+                include_str!("pipe_recipes/item-clip-timeline/transforms/blank.js"),
+            ),
+            ("transforms/ready.js", SHARED_READY),
+            ("transforms/saved.js", SHARED_SAVED),
+        ],
+    },
 ];
+
+/// The item editors' table rows: each item's name and its edited file's
+/// state.
+const SHARED_ROWS: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/rows.js");
+
+/// The item editors' pick: the picked row's item held, unless unsaved
+/// edits to another wait.
+const SHARED_PICK: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/pick.js");
+
+/// Regenerate: the open item (or its selected area) asked for again.
+const SHARED_AGAIN: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/again.js");
+
+/// A button on the open item: disabled until one is open and its agent is
+/// ready.
+const SHARED_READY: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/ready.js");
+
+/// An editor's dirty flag as a badge.
+const SHARED_SAVED: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/saved.js");
 
 /// Every recipe PolyWright offers: pipeui's, then the item recipes.
 pub fn recipes() -> Vec<&'static Recipe> {

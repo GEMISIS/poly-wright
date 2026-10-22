@@ -1,0 +1,361 @@
+{
+  "pipeui": 1,
+  "id": "item-map-editor",
+  "title": "Maps",
+  "description": "Each entry's map, edited in place: pick an entry on the left and paint its map in the tile_grid with its tiles (every picture of the tileset kind's items, one per tile, oldest first; or the picture of the item its tileset link names, cut into cells, chosen in the Tileset dropdown), its layers and the picked object's fields beside it; Save writes the map back as the entry's map file (JSON, as Editor documents say) and records it. Generate new has the agent make a new entry; Regenerate has it make the open one's map again. The agent's state is live on the badge and its buttons.",
+  "edits": ["entry"],
+  "schemas": {
+    "object": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "type": {"enum": ["start", "marker", "goal"]},
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "properties": {"type": "object"}
+      }
+    }
+  },
+  "ui": {"kind": "column", "gap": 12, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "text": "Maps", "style": "heading"},
+      {"kind": "button", "id": "make", "label": "Generate new", "style": "primary"},
+      {"kind": "button", "id": "remake", "label": "Regenerate", "style": "secondary", "disabled": true},
+      {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
+    ]},
+    {"kind": "text", "id": "status", "style": "caption", "text": "Pick an entry to edit its map, or press Generate new to have the agent make one."},
+    {"kind": "split", "ratio": 0.24, "children": [
+      {"kind": "card", "title": "Entries", "children": [
+        {"kind": "table", "id": "board", "empty": "No entries yet: press Generate new to have the agent make the first one."}
+      ]},
+      {"kind": "column", "gap": 8, "children": [
+        {"kind": "row", "gap": 8, "children": [
+          {"kind": "text", "id": "editing", "style": "body", "text": "Pick an entry on the left to edit its map."},
+          {"kind": "select", "id": "sheet", "label": "Tileset"}
+        ]},
+        {"kind": "row", "gap": 8, "children": [
+          {"kind": "segmented", "id": "tool", "label": "Tool", "options": [
+            {"value": "paint", "label": "Paint", "key": "B"},
+            {"value": "erase", "label": "Erase", "key": "E"},
+            {"value": "fill", "label": "Fill", "key": "G"},
+            {"value": "rect", "label": "Rectangle", "key": "R"},
+            {"value": "pick", "label": "Pick tile", "key": "I"},
+            {"value": {"tool": "object", "type": "start"}, "label": "Start", "key": "1"},
+            {"value": {"tool": "object", "type": "marker"}, "label": "Marker", "key": "2"},
+            {"value": {"tool": "object", "type": "goal"}, "label": "Goal", "key": "3"}
+          ]},
+          {"kind": "button", "id": "undo", "label": "Undo", "disabled": true},
+          {"kind": "button", "id": "redo", "label": "Redo", "disabled": true},
+          {"kind": "button", "id": "save", "label": "Save"},
+          {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+        ]},
+        {"kind": "swatches", "id": "tiles", "label": "Tiles", "count": 64},
+        {"kind": "split", "ratio": 0.74, "children": [
+          {"kind": "tile_grid", "id": "map", "size": "16x12", "layers": ["ground", "decor"], "height": 420, "label": "The entry's map"},
+          {"kind": "column", "gap": 8, "children": [
+            {"kind": "card", "title": "Layers", "children": [
+              {"kind": "layer_list", "id": "layers", "label": "Layers"}
+            ]},
+            {"kind": "card", "title": "Picked object", "children": [
+              {"kind": "form", "id": "object", "schema": "object", "submit_label": "Apply"}
+            ]}
+          ]}
+        ]}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "entries": {"kind": "items", "of": "entry"},
+    "sheets": {"kind": "items", "of": "asset"},
+    "maker": {"kind": "agent_status", "agent": "entry-maker"},
+    "held": {"kind": "state", "key": "editing", "initial": ""}
+  },
+  "transforms": {
+    "rows": {
+      "kind": "js",
+      "src": "transforms/rows.js",
+      "in": {"items": "application/vnd.polywright.items+json"},
+      "out": {"table": "application/vnd.pipeui.table+json"},
+      "config": {"slot": "map", "label": "Map"},
+      "tests": [
+        {"name": "one row per item, saying whether its map is made",
+         "inputs": {"items": {"json": {"kind": "entry", "items": [
+           {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"},
+            "parts": [{"path": "maps/a.json", "mime": "application/json", "size": 3, "slot": "map", "sha256": "x", "status": "changed"}],
+            "refs": []}
+         ]}}},
+         "expect": {"table": {"json": {
+           "columns": [{"key": "name", "label": "Name"}, {"key": "file", "label": "Map"}],
+           "rows": [{"name": "First", "file": "changed"}]}}}}
+      ]
+    },
+    "pick": {
+      "kind": "js",
+      "src": "transforms/pick.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "items": {"mime": "application/vnd.polywright.items+json", "optional": true},
+        "held": {"mime": "application/json", "optional": true},
+        "dirty": {"mime": "application/json", "optional": true}
+      },
+      "out": {"key": "application/json", "note": "text/plain"},
+      "fire": ["select"],
+      "tests": [
+        {"name": "the picked row's item is the one edited",
+         "inputs": {
+           "select": {"json": {"type": "select", "hit": {"row": 0}}},
+           "items": {"json": {"kind": "entry", "items": [{"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []}]}},
+           "held": {"json": "entry/a"},
+           "dirty": {"json": true}},
+         "expect": {"key": {"json": "entry/a"}}}
+      ]
+    },
+    "current": {
+      "kind": "js",
+      "src": "transforms/current.js",
+      "in": {
+        "key": "application/json",
+        "items": "application/vnd.polywright.items+json",
+        "sheets": {"mime": "application/vnd.polywright.items+json", "optional": true}
+      },
+      "out": {
+        "item": "application/vnd.polywright.item+json",
+        "target": "application/json",
+        "fresh": "application/json",
+        "tileset": "application/vnd.pipeui.file-ref+json",
+        "tiles": "application/vnd.pipeui.files+json",
+        "choices": "application/json",
+        "sheet": "application/json",
+        "title": "text/plain"
+      },
+      "config": {"slot": "map", "link": "tileset", "every": "Every picture, one per tile", "tile": 16, "across": 8, "width": 16, "height": 12, "layers": ["ground", "decor"]},
+      "tests": [
+        {"name": "a map to edit over the linked tileset",
+         "inputs": {
+           "key": {"json": "entry/a"},
+           "items": {"json": {"kind": "entry", "items": [
+             {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"},
+              "parts": [{"path": "maps/a.json", "mime": "application/json", "size": 3, "slot": "map", "sha256": "x", "status": "present"}],
+              "refs": [{"name": "tileset", "key": "asset/rock"}]}
+           ]}},
+           "sheets": {"json": {"kind": "asset", "items": [
+             {"key": "asset/grass", "kind": "asset", "id": "grass", "fields": {"name": "Grass"},
+              "parts": [{"path": "art/grass.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "g", "status": "present"}], "refs": []},
+             {"key": "asset/rock", "kind": "asset", "id": "rock", "fields": {},
+              "parts": [{"path": "art/rock.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "r", "status": "present"}], "refs": []},
+             {"key": "asset/song", "kind": "asset", "id": "song", "fields": {},
+              "parts": [{"path": "audio/song.wav", "mime": "audio/wav", "size": 3, "slot": "sound", "sha256": "s", "status": "present"}], "refs": []}
+           ]}}},
+         "expect": {
+           "target": {"json": {"key": "entry/a", "slot": "map"}},
+           "choices": {"json": [{"value": "", "label": "Every picture, one per tile"}, {"value": "asset/grass", "label": "Grass"}, {"value": "asset/rock", "label": "rock"}]},
+           "title": {"text": "Editing First"},
+           "tileset": {"json": {"path": "art/rock.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "r", "status": "present"}},
+           "sheet": {"json": "asset/rock"}}},
+        {"name": "with no link every picture is a tile, oldest first, and a new map is made",
+         "inputs": {
+           "key": {"json": "entry/b"},
+           "items": {"json": {"kind": "entry", "items": [{"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}]}},
+           "sheets": {"json": {"kind": "asset", "items": [
+             {"key": "asset/a-late", "kind": "asset", "id": "a-late", "fields": {}, "created": "2026-02-01T00:00:00Z",
+              "parts": [{"path": "art/late.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "l", "status": "present"}], "refs": []},
+             {"key": "asset/z-early", "kind": "asset", "id": "z-early", "fields": {}, "created": "2026-01-01T00:00:00Z",
+              "parts": [{"path": "art/early.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "e", "status": "present"}], "refs": []},
+             {"key": "asset/b-same", "kind": "asset", "id": "b-same", "fields": {}, "created": "2026-02-01T00:00:00Z",
+              "parts": [{"path": "art/same.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "s", "status": "present"}], "refs": []}
+           ]}}},
+         "expect": {
+           "target": {"json": {"key": "entry/b", "slot": "map"}},
+           "sheet": {"json": ""},
+           "tiles": {"json": {"files": [{"path": "art/early.png"}, {"path": "art/late.png"}, {"path": "art/same.png"}]}},
+           "title": {"text": "b has no map yet: paint one and Save, or press Regenerate"},
+           "fresh": {"json": {"width": 16, "height": 12, "tile_width": 16, "tile_height": 16,
+             "layers": [{"name": "ground"}, {"name": "decor"}], "objects": []}}}},
+        {"name": "a linked sheet sets a new map's tile size",
+         "inputs": {
+           "key": {"json": "entry/c"},
+           "items": {"json": {"kind": "entry", "items": [{"key": "entry/c", "kind": "entry", "id": "c", "fields": {}, "parts": [], "refs": [{"name": "tileset", "key": "asset/grass"}]}]}},
+           "sheets": {"json": {"kind": "asset", "items": [
+             {"key": "asset/grass", "kind": "asset", "id": "grass", "fields": {},
+              "parts": [{"path": "art/grass.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "g", "status": "present", "width": 256, "height": 256}], "refs": []}
+           ]}}},
+         "expect": {
+           "fresh": {"json": {"width": 16, "height": 12, "tile_width": 32, "tile_height": 32,
+             "layers": [{"name": "ground"}, {"name": "decor"}], "objects": [], "tileset": "art/grass.png"}}}},
+        {"name": "with nothing to draw with, the map still opens",
+         "inputs": {
+           "key": {"json": "entry/b"},
+           "items": {"json": {"kind": "entry", "items": [{"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}]}}},
+         "expect": {
+           "choices": {"json": [{"value": "", "label": "Every picture, one per tile"}]},
+           "tiles": {"json": {"files": []}}}}
+      ]
+    },
+    "link": {
+      "kind": "js",
+      "src": "transforms/link.js",
+      "in": {
+        "choice": "application/json",
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"update": {"mime": "application/json", "mode": "event"}},
+      "fire": ["choice"],
+      "config": {"link": "tileset"},
+      "tests": [
+        {"name": "the chosen tileset replaces the link, other links kept",
+         "inputs": {"choice": {"json": "asset/rock"},
+                    "item": {"json": {"key": "entry/a", "refs": [{"name": "tileset", "key": "asset/grass"}, {"name": "art", "key": "asset/tree"}]}}},
+         "expect": {"update": {"json": {"key": "entry/a", "refs": [{"name": "art", "key": "asset/tree"}, {"name": "tileset", "key": "asset/rock"}]}}}},
+        {"name": "every picture takes the link away",
+         "inputs": {"choice": {"json": ""},
+                    "item": {"json": {"key": "entry/a", "refs": [{"name": "tileset", "key": "asset/grass"}]}}},
+         "expect": {"update": {"json": {"key": "entry/a", "refs": []}}}},
+        {"name": "the linked one again changes nothing",
+         "inputs": {"choice": {"json": "asset/grass"},
+                    "item": {"json": {"key": "entry/a", "refs": [{"name": "tileset", "key": "asset/grass"}]}}},
+         "expect": {}}
+      ]
+    },
+    "cells": {
+      "kind": "js",
+      "src": "transforms/cells.js",
+      "in": {"map": "application/json"},
+      "out": {"cell": "application/json"},
+      "tests": [
+        {"name": "the palette cuts the tileset as the map does",
+         "inputs": {"map": {"json": {"tile_width": 32, "tile_height": 24}}},
+         "expect": {"cell": {"json": "32x24"}}}
+      ]
+    },
+    "again": {
+      "kind": "js",
+      "src": "transforms/again.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"request": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "the open map again",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}}
+      ]
+    },
+    "remake-ready": {
+      "kind": "js",
+      "src": "transforms/ready.js",
+      "in": {
+        "blocked": {"mime": "application/json", "optional": true},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"disabled": "application/json"},
+      "tests": [
+        {"name": "disabled while the agent isn't ready",
+         "inputs": {"blocked": {"json": true}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"disabled": {"json": true}}}
+      ]
+    },
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {"dirty": "application/json"},
+      "out": {"status": "application/vnd.pipeui.status+json"},
+      "tests": [
+        {"name": "saved is fine",
+         "inputs": {"dirty": {"json": false}},
+         "expect": {"status": {"json": {"level": "ok", "text": "Saved"}}}}
+      ]
+    },
+    "started-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Started {{title}}: it shows here when it lands"},
+      "tests": [
+        {"inputs": {"in": {"json": {"task": "t1", "title": "Make a new entry"}}},
+         "expect": {"out": {"text": "Started Make a new entry: it shows here when it lands"}}}
+      ]
+    },
+    "saved-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Saved {{key}}'s map"},
+      "tests": [
+        {"inputs": {"in": {"json": {"key": "entry/a"}}}, "expect": {"out": {"text": "Saved entry/a's map"}}}
+      ]
+    }
+  },
+  "sinks": {
+    "hold": {"kind": "state", "key": "editing"},
+    "part": {"kind": "item_part", "of": "entry"},
+    "relink": {"kind": "item_update", "of": "entry"},
+    "make-new": {"kind": "dispatch", "agent": "entry-maker", "title": "Make a new entry", "prompt": "Make one new entry."},
+    "make-again": {"kind": "dispatch", "agent": "entry-maker", "title": "Make the entry's map again", "prompt": "Make this entry's map again, keeping what it is and what it links to."}
+  },
+  "pipes": [
+    {"from": "entries.value", "to": "rows.items"},
+    {"from": "rows.table", "to": "board.value"},
+    {"from": "board.select", "to": "pick.select"},
+    {"from": "entries.value", "to": "pick.items"},
+    {"from": "held.value", "to": "pick.held"},
+    {"from": "map.dirty", "to": "pick.dirty"},
+    {"from": "pick.key", "to": "hold.set"},
+    {"from": "pick.note", "to": "status.value"},
+    {"from": "held.value", "to": "current.key"},
+    {"from": "entries.value", "to": "current.items"},
+    {"from": "sheets.value", "to": "current.sheets"},
+    {"from": "current.target", "to": "part.target"},
+    {"from": "part.content", "to": "map.value"},
+    {"from": "current.fresh", "to": "map.value"},
+    {"from": "part.content", "to": "cells.map"},
+    {"from": "current.fresh", "to": "cells.map"},
+    {"from": "cells.cell", "to": "tiles.cell"},
+    {"from": "current.tileset", "to": "map.tileset"},
+    {"from": "current.tileset", "to": "tiles.atlas"},
+    {"from": "current.tiles", "to": "map.tileset"},
+    {"from": "current.tiles", "to": "tiles.atlas"},
+    {"from": "current.choices", "to": "sheet.options"},
+    {"from": "current.sheet", "to": "sheet.value"},
+    {"from": "current.title", "to": "editing.value"},
+    {"from": "sheet.value", "to": "link.choice"},
+    {"from": "current.item", "to": "link.item"},
+    {"from": "link.update", "to": "relink.update"},
+    {"from": "tool.value", "to": "map.tool"},
+    {"from": "tiles.value", "to": "map.tile"},
+    {"from": "map.tile", "to": "tiles.value"},
+    {"from": "map.layers", "to": "layers.value"},
+    {"from": "layers.select", "to": "map.layer"},
+    {"from": "layers.change", "to": "map.ops"},
+    {"from": "map.select", "to": "object.value"},
+    {"from": "object.submit", "to": "map.object"},
+    {"from": "undo.click", "to": "map.undo"},
+    {"from": "redo.click", "to": "map.redo"},
+    {"from": "save.click", "to": "map.save"},
+    {"from": "map.can_undo", "to": "undo.enabled"},
+    {"from": "map.can_redo", "to": "redo.enabled"},
+    {"from": "map.save", "to": "part.write"},
+    {"from": "part.written", "to": "status.value", "via": ["saved-note"]},
+    {"from": "map.dirty", "to": "saved-status.dirty"},
+    {"from": "saved-status.status", "to": "saved.value"},
+    {"from": "make.click", "to": "make-new.dispatch"},
+    {"from": "remake.click", "to": "again.click"},
+    {"from": "current.item", "to": "again.item"},
+    {"from": "again.request", "to": "make-again.dispatch"},
+    {"from": "maker.disabled", "to": "remake-ready.blocked"},
+    {"from": "current.item", "to": "remake-ready.item"},
+    {"from": "remake-ready.disabled", "to": "remake.disabled"},
+    {"from": "make-new.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "make-again.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "make-new.error", "to": "status.value"},
+    {"from": "make-again.error", "to": "status.value"},
+    {"from": "maker.status", "to": "agent.value"},
+    {"from": "maker.busy", "to": "make.busy"},
+    {"from": "maker.busy", "to": "remake.busy"},
+    {"from": "maker.disabled", "to": "make.disabled"}
+  ]
+}

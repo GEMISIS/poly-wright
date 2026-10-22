@@ -334,7 +334,10 @@ ones it refused are listed, each with why, in
 none was refused), with what each builder submitted beside it as <id>.json.
 PolyWright also looks at each added panel's screenshot: the panels whose
 look needs work are listed in .polywright/local/panel-check/visual.md
-(missing when none does), each with its critique in visual/<id>.md.
+(missing when none does), each with its critique in visual/<id>.md. A line
+there saying `pending:` is a panel still being looked at: do your other
+checks first, then read visual.md again; record only lines that say
+`visual:`, never a pending one.
 A refused panel was never added, whatever `panel_reports` says. A builder
 reported as cancelled may still have succeeded: PolyWright stops one still
 going a minute after its panel was accepted; if its panel file is in

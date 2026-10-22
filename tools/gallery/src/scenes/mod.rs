@@ -26,6 +26,7 @@
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 //! | `editors.rs` | pipeui's editor recipes: a sprite, a level, a cut | editing primitives |
+//! | `item_editors.rs` | the item editors: an item's sprite, map and cut, with items and without | item editors |
 //! | `media.rs` | Models & media and Project models: the routing tables, the picker | routing |
 
 mod about;
@@ -38,6 +39,7 @@ mod editor;
 mod editors;
 mod files;
 mod graph;
+mod item_editors;
 mod landing;
 mod live_view;
 mod media;
@@ -157,6 +159,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(task_agents::scenes());
     scenes.extend(files::scenes());
     scenes.extend(editors::scenes());
+    scenes.extend(item_editors::scenes());
     scenes.extend(media::scenes());
     scenes
 }
