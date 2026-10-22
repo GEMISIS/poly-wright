@@ -506,3 +506,33 @@ fn the_server_stops_when_its_streams_fail() {
         assert!(serve(&validate, None, &site, ping.as_bytes(), &mut out).is_err());
     }
 }
+
+#[test]
+fn an_editor_that_could_save_the_wrong_item_does_not_check() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let validate = validator();
+    let hero = json!({
+        "pipeui": 1, "edits": ["hero"],
+        "ui": {"kind": "form", "id": "fields", "schema": "hero"},
+        "sinks": {"update": {"kind": "item_update", "of": "hero"}},
+        "pipes": [{"from": "fields.submit", "to": "update.update"}]
+    });
+    put(
+        &site.work,
+        ".polywright/panels/hero.json",
+        &hero.to_string(),
+    );
+    let (text, error) = check(
+        &validate,
+        None,
+        &site,
+        &json!({"id": "hero", "title": "Hero"}),
+    );
+    assert!(error, "{text}");
+    assert!(text.starts_with(&format!("hero: {NOT_CLEAN}\n")), "{text}");
+    assert!(
+        text.contains("nothing says which item it has open"),
+        "{text}"
+    );
+}

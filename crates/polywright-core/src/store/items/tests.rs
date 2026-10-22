@@ -575,3 +575,30 @@ discover = "*.toml"
     );
     drop(temp);
 }
+
+#[test]
+fn an_adopting_kind_whose_mime_rows_are_unreadable_fails_to_read_its_items() {
+    let (_temp, store) = workspace_with_crates();
+    write(&store.file(MIME_TYPES_FILE), "= not toml");
+    let key = key("crate", "gears-core");
+    assert_eq!(variant(&store.load_item(&key).unwrap_err()), "Invalid");
+    assert_eq!(
+        variant(&store.load_items(&id("crate")).unwrap_err()),
+        "Invalid"
+    );
+    assert_eq!(variant(&store.load_all_items().unwrap_err()), "Invalid");
+}
+
+#[test]
+fn items_cannot_be_read_while_the_kinds_cannot() {
+    let (_temp, store) = workspace_with_crates();
+    let kinds = store.file(KINDS_DIR);
+    std::fs::remove_dir_all(&kinds).unwrap();
+    write(&kinds, "a file where the kinds are");
+    assert_eq!(
+        variant(&store.load_item(&key("crate", "gears-core")).unwrap_err()),
+        "Io"
+    );
+    assert_eq!(variant(&store.load_items(&id("crate")).unwrap_err()), "Io");
+    assert_eq!(variant(&store.load_all_items().unwrap_err()), "Io");
+}

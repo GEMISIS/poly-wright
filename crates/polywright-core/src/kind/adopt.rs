@@ -79,13 +79,17 @@ impl Layout {
     /// nothing, and for one whose items' folder can't be told from their
     /// id (`packages/**/package.json`).
     pub fn item_dir(&self, id: &str) -> Option<String> {
-        let segments: Vec<&str> = self.discover.as_deref()?.split('/').collect();
-        let (last, dirs) = segments.split_last()?;
+        let discover = self.discover.as_deref()?;
+        let (dirs, last) = discover
+            .rsplit_once('/')
+            .map_or((Vec::new(), discover), |(dirs, last)| {
+                (dirs.split('/').collect::<Vec<&str>>(), last)
+            });
         let wild: Vec<usize> = (0..dirs.len()).filter(|at| is_glob(dirs[*at])).collect();
         match (is_glob(last), wild.as_slice()) {
             (true, []) if !dirs.is_empty() => Some(dirs.join("/")),
             (false, [at]) if dirs[*at] == "*" => {
-                let mut dirs: Vec<&str> = dirs.to_vec();
+                let mut dirs = dirs.clone();
                 dirs[*at] = id;
                 Some(dirs.join("/"))
             }

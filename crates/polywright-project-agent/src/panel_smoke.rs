@@ -1119,9 +1119,12 @@ fn rows_of(value: &Value) -> usize {
 
 /// Row `row`'s key in a table's value, when its rows are keyed.
 fn row_key(value: &Value, row: usize) -> Option<String> {
-    let rows = value.get("rows").unwrap_or(value);
-    let key = rows.get(row)?.get("$key")?.as_str()?;
-    Some(key.to_owned())
+    let rows = value.get("rows").unwrap_or(value).as_array();
+    let found = rows.into_iter().flatten().nth(row);
+    found
+        .and_then(|row| row.get("$key"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Every `id` in a tree's value, depth first.

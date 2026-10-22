@@ -799,6 +799,9 @@ mod tests {
             listed.unwrap().keys,
             Some(vec!["shot/a".to_owned(), "shot/b".to_owned()])
         );
+        // Keys that are not a list say nothing of the list.
+        let unlisted = Subject::of(&json!({"key": "shot/a", "keys": "all"}));
+        assert_eq!(unlisted.unwrap().keys, None);
         let bare = Subject::of(&json!(" shot/b ")).unwrap();
         assert_eq!((bare.key.as_str(), bare.fields()), ("shot/b", json!({})));
         for none in [

@@ -53,6 +53,14 @@ fn a_segmented_control_emits_its_first_choice_then_each_one() {
 }
 
 #[test]
+fn a_segmented_control_without_a_label_draws_only_its_choices() {
+    let mut harness = harness(json!({"kind": "segmented", "id": "bare", "options": ["x", "y"]}));
+    assert_eq!(on(&mut harness, "value"), [json!("x")]);
+    press_button(&mut harness, "y");
+    assert_eq!(on(&mut harness, "value"), [json!("y")]);
+}
+
+#[test]
 fn a_segmented_control_set_before_it_draws_emits_nothing() {
     let mut view = PanelView::new(&compiled(json!({"kind": "segmented", "id": "t",
         "label": "Tool", "options": ["a", "b"], "value": "b"})));

@@ -26,9 +26,9 @@ use super::creator::start_creator;
 use super::support::*;
 use crate::evidence::NOT_CODE;
 use crate::explore::{
-    BASE_ITERATIONS, EXPLORE_FAILED, EXPLORE_TITLE, EXPLORING, ITERATIONS_PER_AREA, MAX_ITERATIONS,
-    NOT_A_MAP, NOT_NEEDED, PROJECT_MAP, READ_ONLY, SCAN_FRESH, TOO_LONG, explore_task, report,
-    scale,
+    BASE_ITERATIONS, EXPLORE_FAILED, EXPLORE_TITLE, EXPLORING, ITERATIONS_PER_AREA, LOST,
+    MAX_ITERATIONS, NOT_A_MAP, NOT_NEEDED, PROJECT_MAP, READ_ONLY, SCAN_FRESH, TOO_LONG,
+    explore_task, report, scale,
 };
 
 /// A graph for the explorer, enough to see it scaled.
@@ -535,4 +535,19 @@ fn a_folder_that_says_nothing_yet_lists_version_control_and_scans_are_reused() {
     unit.service.state().scanned = Some((stale, kept));
     assert_eq!(unit.service.scanned_map().domains[0].domain, "film");
     assert!(!unit.service.shows_version_control());
+}
+
+#[test]
+fn an_explorer_the_backend_loses_track_of_is_abandoned() {
+    let rig = folder(rust_workspace, vec![stalled()], Vec::new());
+    rig.backend.fail.set("lose");
+    let unit = rig.unit();
+    let creator = unit
+        .service
+        .new_conversation(ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service.explore(creator, false);
+    let events = unit.events();
+    assert!(failure(&events).ends_with(LOST), "{events:?}");
+    // The scan's map stands.
+    assert!(!unit.service.project_map().explored);
 }

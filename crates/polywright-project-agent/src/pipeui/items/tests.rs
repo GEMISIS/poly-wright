@@ -725,3 +725,28 @@ fn a_sink_with_its_subject_piped_is_closed_until_one_arrives_and_forgets_on_reop
         .unwrap();
     assert!(items.send(&update, &rename).is_err());
 }
+
+#[test]
+fn a_panel_opening_again_forgets_the_part_its_sink_was_saving_into() {
+    let setup = setup();
+    let items = &setup.items;
+    let sink = call("item_part", json!({"of": "card"}));
+    let named = |port: &str, payload: Payload| Named {
+        port: port.to_owned(),
+        payload,
+    };
+    let aimed = named("target", Payload::json(&json!({"key": "card/a"})));
+    items.send(&sink, &aimed).unwrap();
+    let png = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&b"edited"[..]));
+    assert!(items.send(&sink, &named("write", png.clone())).is_ok());
+    // The panel opening again leaves the sink with no item to save into.
+    let (output, _rx) = output();
+    let _source = items
+        .subscribe(&call("items", json!({"of": "card"})), output)
+        .unwrap();
+    let refused = items.send(&sink, &named("write", png)).unwrap_err();
+    assert!(
+        refused.message.contains("pick the item first"),
+        "{refused:?}"
+    );
+}

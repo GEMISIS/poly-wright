@@ -171,17 +171,24 @@ fn walk(root: &Path, limit: usize, found: &mut Scan) {
         .hidden
         .extend(shown.filter(|name| name.starts_with('.') && name != MARKER_DIR));
     let walker = project_walk(root, Some(MAX_SCAN_DEPTH), Box::new(|_| true));
-    for entry in walker.flatten().filter(|entry| entry.depth() > 0) {
-        let kind = entry.file_type();
-        if kind.is_some_and(|kind| kind.is_dir()) {
+    // Links are neither files nor folders here: they are left out.
+    let kept = walker
+        .flatten()
+        .filter(|entry| entry.depth() > 0)
+        .filter_map(|entry| {
+            let kind = entry.file_type().filter(|kind| !kind.is_symlink());
+            kind.map(|kind| (entry, kind.is_dir()))
+        });
+    for (entry, dir) in kept {
+        if dir {
             found.folders += 1;
-        } else if kind.is_some_and(|kind| kind.is_file()) {
-            if found.files.len() >= limit {
-                found.truncated = true;
-                return;
-            }
-            found.files.push(relative(root, entry.path()));
+            continue;
         }
+        if found.files.len() >= limit {
+            found.truncated = true;
+            return;
+        }
+        found.files.push(relative(root, entry.path()));
     }
 }
 

@@ -6,7 +6,7 @@
 use polywright_backend::tools::{ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PROJECT};
 use polywright_core::conversation::{Answer, CreatorMode};
 use polywright_core::store::StateStore;
-use polywright_core::{Command, Event};
+use polywright_core::{Command, Event, MARKER_DIR};
 use serde_json::{Value, json};
 
 use super::creator::{creator_rig, start_creator};
@@ -122,4 +122,33 @@ fn a_bakery_s_social_media_gets_a_starting_setup_with_no_stack_or_tests() {
             assert!(!text.contains(word), "{word} in {text}");
         }
     }
+}
+
+#[test]
+fn a_new_project_in_an_empty_folder_is_not_mapped_and_has_no_map_to_keep() {
+    let rig = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, bakery())])]);
+    let root = rig.project.root.clone();
+    std::fs::remove_file(root.join("index.html")).unwrap();
+    std::fs::remove_dir_all(root.join("src")).unwrap();
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    // Nothing to read, so no explorer runs.
+    h.say(&creator, "Social media for my bakery");
+    let proposal = h.question();
+    h.send(Command::AnswerQuestion {
+        conversation: creator.clone(),
+        question: proposal.id,
+        answer: Answer::Option(0),
+    });
+    h.next("the state", &|e| *e == Event::ProjectStateReady);
+    h.task_started();
+    assert!(h.rig.store.inner.load_manifest().unwrap().is_some());
+    assert!(
+        !root
+            .join(MARKER_DIR)
+            .join(polywright_core::project_map::PROJECT_MAP_FILE)
+            .exists()
+    );
+    let setup = &h.rig.backend.wait_started(1)[0];
+    assert_eq!(setup.specialist, "scaffolder");
 }
