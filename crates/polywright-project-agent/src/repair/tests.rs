@@ -99,6 +99,26 @@ fn flat_region_kinds_fold_into_the_table_leviath_reads() {
     let mut nothing = Value::Null;
     region_shapes(&mut nothing);
     assert_eq!(nothing, Value::Null);
+    // A bulk written straight in a kind table (Leviath: "unknown field
+    // `bulk`") moves under its eviction, beside what is there already.
+    let mut tables = json!({"layout": {"regions": [
+        {"name": "a", "kind": {"kind": "sliding_window", "max_items": 20, "bulk": 5}},
+        {"name": "b", "kind": {"kind": "sliding_window", "bulk": 5, "eviction": {"bulk": 9}}},
+        {"name": "c", "kind": {"kind": "sliding_window", "bulk": 5, "eviction": "odd"}},
+    ]}});
+    region_shapes(&mut tables);
+    assert_eq!(
+        region(&tables, "a")["kind"],
+        json!({"kind": "sliding_window", "max_items": 20, "eviction": {"bulk": 5}})
+    );
+    assert_eq!(
+        region(&tables, "b")["kind"],
+        json!({"kind": "sliding_window", "eviction": {"bulk": 9}})
+    );
+    assert_eq!(
+        region(&tables, "c")["kind"],
+        json!({"kind": "sliding_window", "eviction": {"bulk": 5}})
+    );
 }
 
 #[test]

@@ -156,7 +156,33 @@ fn a_stage_without_routing_gets_one_and_an_existing_region_is_reused() {
     assert_eq!(routing["default_region"], "conversation");
     assert_eq!(routing["tool_regions"]["read_files"], "files");
     assert_eq!(region(&graph, "files")["kind"], "compacting");
-    assert_eq!(why(&reasons, "files").len(), 1);
+    // Routed into, and capped: one reason each.
+    assert_eq!(why(&reasons, "files").len(), 2);
+}
+
+#[test]
+fn a_region_that_evicts_is_capped_so_it_evicts_on_a_large_window() {
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "log", "kind": "temporary", "budget": "10%"},
+        {"name": "chat", "kind": {"kind": "sliding_window", "max_items": 9}, "budget": {"percent": "20%"}},
+        {"name": "kept", "kind": "sliding_window", "budget": {"percent": "5%", "max": 9000}},
+        {"name": "brief", "kind": "pinned", "budget": "5%"},
+        {"name": "tokens", "kind": "temporary", "budget": 4000},
+    ]}});
+    let reasons = enforce(&mut graph, &facts());
+    let capped = |percent: &str| json!({"percent": percent, "max": REGION_CAP});
+    assert_eq!(region(&graph, "log")["budget"], capped("10%"));
+    assert_eq!(region(&graph, "chat")["budget"], capped("20%"));
+    // A cap already there, a region that never evicts, and a budget in
+    // tokens are left as they are.
+    assert_eq!(
+        region(&graph, "kept")["budget"],
+        json!({"percent": "5%", "max": 9000})
+    );
+    assert_eq!(region(&graph, "brief")["budget"], "5%");
+    assert_eq!(region(&graph, "tokens")["budget"], 4000);
+    assert!(why(&reasons, "log")[0].contains("capped it at 24000 tokens"));
+    assert!(why(&reasons, "brief").is_empty());
 }
 
 #[test]

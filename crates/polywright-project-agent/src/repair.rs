@@ -72,8 +72,13 @@ fn shape_layout(layout: Option<&mut Value>) {
     }
 }
 
-/// [`region_shapes`] for one region.
+/// [`region_shapes`] for one region. A kind table with an eviction setting
+/// written straight in it (`{"kind": "sliding_window", "bulk": 5}`) has it
+/// moved under `eviction` too.
 fn shape(region: &mut Map<String, Value>) {
+    if let Some(table) = region.get_mut("kind").and_then(Value::as_object_mut) {
+        evictions_in(table);
+    }
     let Some(word) = region
         .get("kind")
         .and_then(Value::as_str)
@@ -103,6 +108,25 @@ fn shape(region: &mut Map<String, Value>) {
         kind.insert("eviction".to_string(), Value::Object(eviction));
     }
     region.insert("kind".to_string(), Value::Object(kind));
+}
+
+/// Move the eviction settings written straight in the kind table `table`
+/// under its `eviction`, beside any already there.
+fn evictions_in(table: &mut Map<String, Value>) {
+    for key in EVICTION_FIELDS {
+        let Some(value) = table.remove(key) else {
+            continue;
+        };
+        let eviction = table
+            .entry("eviction")
+            .or_insert_with(|| Value::Object(Map::new()));
+        match eviction.as_object_mut() {
+            Some(eviction) => {
+                eviction.entry(key).or_insert(value);
+            }
+            None => *eviction = json!({ key: value }),
+        }
+    }
 }
 
 /// The media types of `kind`'s slots in `catalog`: those a model has to

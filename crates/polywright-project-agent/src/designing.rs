@@ -176,11 +176,13 @@ impl Service {
                     .is_ok()
             }
         };
+        // Going back is the design working as it should: the user hears it
+        // in plain words, and the creator gets what was wrong (its fix
+        // task's instructions list it), never the user a checker's raw text.
         if started {
             let text = format!(
-                "The agent creator's design had problems, so it is fixing them (try {round} of \
-                 {DESIGN_ROUNDS}): {}",
-                problems.join("; ")
+                "The agent creator is fixing a few things in its design (try {round} of \
+                 {DESIGN_ROUNDS})."
             );
             self.design_notice(caller, text, NoticeTone::Warning);
         }

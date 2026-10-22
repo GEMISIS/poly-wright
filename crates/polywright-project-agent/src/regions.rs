@@ -87,7 +87,40 @@ pub(crate) fn enforce(graph: &mut Value, facts: &Facts) -> Reasons {
     route_tools(graph, &mut reasons);
     reasons.extend(declare_inputs(graph, facts));
     each_layout(graph, |layout| budgets(layout, &mut reasons));
+    each_layout(graph, |layout| caps(layout, &mut reasons));
     reasons
+}
+
+/// The most tokens a region that evicts at its bound holds, whatever its
+/// share of the window: Leviath measured a 24000-token cap ending a run
+/// whose uncapped share of a 1M window never evicted.
+pub(crate) const REGION_CAP: u64 = 24_000;
+
+/// The kinds that evict, drop or summarize once they reach their bound.
+const EVICTING: [&str; 4] = ["temporary", "clearable", "sliding_window", "compacting"];
+
+/// Cap each evicting region whose budget is a bare share of the window at
+/// [`REGION_CAP`]: on a large window the share is a bound never reached,
+/// so the region would hoard instead of evicting.
+fn caps(layout: &mut Value, reasons: &mut Reasons) {
+    for region in regions_of(layout) {
+        let capped = region["budget"].get("max").is_some();
+        let Some(percent) = share(&region["budget"]).filter(|_| !capped) else {
+            continue;
+        };
+        if !EVICTING.contains(&kind_word(region)) {
+            continue;
+        }
+        region["budget"] = json!({"percent": format!("{percent}%"), "max": REGION_CAP});
+        let name = region["name"].as_str().unwrap_or_default().to_string();
+        reasons.push((
+            name,
+            format!(
+                "PolyWright capped it at {REGION_CAP} tokens, so it keeps evicting on a large \
+                 window instead of hoarding."
+            ),
+        ));
+    }
 }
 
 /// Run `apply` on the graph's layout and on each stage's own.
