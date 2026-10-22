@@ -169,7 +169,7 @@ fn guide_me_refuses_every_assumption() {
         text.ends_with("(the user chose Guide me, which asks before every decision)"),
         "{text}"
     );
-    assert!(request.instructions.contains("Autonomy: Guide me."));
+    assert!(block(request, "preferences").contains("Autonomy: Guide me."));
     h.stop();
 }
 
@@ -217,12 +217,8 @@ fn a_projects_category_rules_override_its_autonomy() {
     assert!(deps.ends_with("(the user's preferences always ask about dependencies decisions)"));
     assert_eq!(result_of(request, "tests").0, "recorded");
     assert_eq!(result_of(request, "claimed").0, "recorded");
-    assert!(request.instructions.contains("Autonomy: Autonomous."));
-    assert!(
-        request
-            .instructions
-            .contains("always ask about dependencies")
-    );
+    assert!(block(request, "preferences").contains("Autonomy: Autonomous."));
+    assert!(block(request, "preferences").contains("always ask about dependencies"));
     h.stop();
 }
 

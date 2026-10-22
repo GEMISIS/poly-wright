@@ -649,8 +649,7 @@ fn a_project_specialist_is_dispatched_with_its_own_graph() {
     // The Project Agent was offered it, and told what it is.
     let request = &h.requests(1)[0];
     assert!(
-        request
-            .instructions
+        block(request, "specialists")
             .contains("- tidy: does tidy work (designed for this project)")
     );
     h.stop();

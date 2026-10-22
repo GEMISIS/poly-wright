@@ -155,7 +155,18 @@ fn a_mentioned_item_and_what_it_links_to_are_in_focus_with_their_files() {
         .focus(&asking("Redraw @shot/opening please"), &BTreeSet::new());
     let region = focus.region.as_ref().unwrap();
     assert_eq!(region.name, FOCUS);
-    assert_eq!(region.volatility, Volatility::Rewritten);
+    assert_eq!(
+        region.volatility,
+        leviath_core::region::Volatility::Rewritten
+    );
+    assert_eq!(
+        region.kind,
+        leviath_core::region::RegionKind::HashMap {
+            max_entries: Some(MAX_ITEMS)
+        }
+    );
+    assert_eq!(region.max_tokens, FOCUS_TOKENS);
+    assert_eq!(focus.left_out, None);
     assert_eq!(keys(&focus), ["shot/opening", "character/mira"]);
     let text = entries(&focus);
     assert!(text[0].1.contains("the user mentioned it"), "{}", text[0].1);
@@ -301,12 +312,16 @@ fn the_budgets_leave_out_items_and_files_and_say_so() {
     let unit = rig.unit();
     let focus = unit.service.focus(&asking(&text), &BTreeSet::new());
     let all = entries(&focus);
+    assert_eq!(all.len(), MAX_ITEMS);
     assert_eq!(keys(&focus).len(), MAX_ITEMS);
     assert_eq!(focus.paths.len(), MAX_FILES);
-    let (key, note) = all.last().unwrap();
-    assert_eq!(*key, None);
-    assert!(note.starts_with(LEFT_OUT), "{note}");
-    assert!(note.contains("character/extra12, character/extra13, location/ghost"));
+    assert_eq!(
+        focus.left_out.as_deref(),
+        Some(
+            "Left out of focus to keep the context small: character/extra12, \
+             character/extra13, location/ghost, character/mira."
+        )
+    );
 }
 
 #[test]
@@ -326,8 +341,13 @@ fn an_item_over_the_text_budget_is_cut_and_the_region_stops_at_its_total() {
     let all = entries(&focus);
     assert!(all[0].1.ends_with(crate::context::CUT), "{}", all[0].1);
     let kept = keys(&focus).len();
-    assert_eq!(kept, MAX_BYTES / (ITEM_BYTES + crate::context::CUT.len()));
-    assert!(all.last().unwrap().1.starts_with(LEFT_OUT));
+    let each = (ITEM_BYTES + crate::context::CUT.len()).div_ceil(4);
+    assert_eq!(kept, FOCUS_TOKENS / each);
+    let region = focus.region.as_ref().unwrap();
+    assert!(region.current_tokens <= FOCUS_TOKENS);
+    // The strongest stay: the first mentioned, in the order mentioned.
+    assert_eq!(keys(&focus)[0], "location/long00");
+    assert!(focus.left_out.unwrap().starts_with(LEFT_OUT));
 }
 
 #[test]

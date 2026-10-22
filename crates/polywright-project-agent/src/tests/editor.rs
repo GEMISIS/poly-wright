@@ -65,8 +65,8 @@ fn a_message_about_part_of_a_file_shows_the_file_and_tells_the_agent_the_selecti
     h.turn_finished();
     let requests = h.requests(1);
     let asked = TurnItem::User {
-        text: "About `src/app.js`, line 1 (selected in the editor):\n```\n\
-               const accent = 'red';\n```\n\nWhat does this do?"
+        text: "About `src/app.js`, line 1 (selected in the editor; the selection is in \
+               [file_refs] → ### [src/app.js:1-1]):\n\nWhat does this do?"
             .to_owned(),
         parts: Vec::new(),
     };
@@ -75,5 +75,11 @@ fn a_message_about_part_of_a_file_shows_the_file_and_tells_the_agent_the_selecti
         "{:?}",
         requests[0].history
     );
+    // The selection itself is in the `file_refs` region, under its lines.
+    assert_eq!(
+        block(&requests[0], "file_refs"),
+        "Lines 1-1 of `src/app.js`, selected in the editor:\n```\nconst accent = 'red';\n```"
+    );
+    assert!(block(&requests[0], "origin").contains("[file_refs] → ### [src/app.js:1-1]"));
     h.stop();
 }

@@ -1,161 +1,13 @@
 //! Context assembly's pure parts.
 
-use std::path::PathBuf;
-
-use chrono::Utc;
-use polywright_core::conversation::{Message, MessageContent, Role};
-use polywright_core::decision::{
-    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
-};
+use polywright_core::conversation::{FileContext, MessageContent, Role};
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::task::{
-    ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult, TaskStatus,
-};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
-use polywright_core::{DecisionId, MessageId, TaskId};
 use serde_json::json;
 
 use super::*;
-use crate::tests::support::catalog;
-
-fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
-    TaskRecord {
-        id: TaskId(format!("task_{n}")),
-        conversation: None,
-        specialist: "coder".to_string(),
-        title: format!("Task {n}"),
-        instructions: String::new(),
-        constraints: Vec::new(),
-        workdir: PathBuf::from("w"),
-        branch: None,
-        base: None,
-        created_at: Utc::now(),
-        status,
-        run_id: None,
-        result: (!files.is_empty()).then(|| TaskResult {
-            changed_files: files
-                .iter()
-                .map(|path| ChangedFile {
-                    path: path.to_string(),
-                    change: FileChange::Modified,
-                })
-                .collect(),
-            ..TaskResult::default()
-        }),
-        disposition: TaskDisposition::Pending,
-        sub_agents: 0,
-        auto_approved: Vec::new(),
-        landing: None,
-        resolves: None,
-    }
-}
-
-fn decision(n: usize, status: DecisionStatus) -> DecisionRecord {
-    DecisionRecord {
-        id: DecisionId(format!("dec_{n}")),
-        at: Utc::now(),
-        conversation: None,
-        task: None,
-        summary: format!("Decision {n}"),
-        choice: format!("choice {n}"),
-        rationale: String::new(),
-        door: Door::TwoWay,
-        category: DecisionCategory::Code,
-        impact: Impact::Low,
-        decided_by: DecidedBy::Agent,
-        status,
-        revert: None,
-    }
-}
-
-fn message(role: Role, content: MessageContent) -> TranscriptRecord {
-    TranscriptRecord::Message {
-        message: Message {
-            id: MessageId::generate(),
-            role,
-            author: None,
-            panel: None,
-            attachments: Vec::new(),
-            file: None,
-            at: Utc::now(),
-            content,
-        },
-    }
-}
-
-fn text(role: Role, text: &str) -> TranscriptRecord {
-    message(
-        role,
-        MessageContent::Text {
-            text: text.to_string(),
-        },
-    )
-}
-
-#[test]
-fn instructions_list_specialists_then_preferences() {
-    let catalog = catalog();
-    let preferences = policy::effective_preferences(None, &Default::default());
-    let text = instructions(
-        &catalog.project_agent,
-        &catalog.specialists,
-        &[],
-        &preferences,
-    );
-    assert_eq!(
-        text,
-        format!(
-            "You are the Project Agent.\n\n# Specialists you can dispatch\n- coder: does coder \
-             work\n- investigator: does investigator work (read-only)\n- scaffolder: does \
-             scaffolder work\n\n# The user's decision preferences\n{}",
-            policy::describe(&preferences)
-        )
-    );
-}
-
-#[test]
-fn the_projects_own_specialists_follow_the_built_in_ones() {
-    use polywright_core::capability::{ContentNeed, Direction};
-    use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
-    let catalog = catalog();
-    let preferences = policy::effective_preferences(None, &Default::default());
-    let mine = |id: &str, needs: Vec<ContentNeed>, read_only| ProjectSpecialist {
-        schema: SPECIALIST_SCHEMA,
-        id: id.to_string(),
-        name: id.to_string(),
-        description: format!("does {id} work"),
-        read_only,
-        needs,
-        model_reason: String::new(),
-        route: None,
-        graph: json!({}),
-        created_at: Utc::now(),
-        consumes: Vec::new(),
-        produces: Vec::new(),
-    };
-    let obj = ContentNeed {
-        mime: "model/obj".to_string(),
-        direction: Direction::Read,
-        why: "meshes".to_string(),
-    };
-    let text = instructions(
-        &catalog.project_agent,
-        &catalog.specialists[..1],
-        &[
-            mine("mesh-checker", vec![obj], true),
-            mine("tidy", Vec::new(), false),
-        ],
-        &preferences,
-    );
-    assert!(
-        text.contains(
-            "- coder: does coder work\n- mesh-checker: does mesh-checker work (read-only) \
-             (designed for this project; its model must read model/obj (meshes))\n- tidy: does \
-             tidy work (designed for this project)\n"
-        ),
-        "{text}"
-    );
-}
+use crate::tests::records::{about_file, asked, attachment, message, task, text, with_attachments};
 
 #[test]
 fn dispatch_may_name_the_projects_own_specialists() {
@@ -196,45 +48,7 @@ fn the_project_block_is_the_manifest_or_the_folder() {
 }
 
 #[test]
-fn the_tasks_block_lists_the_latest_ten() {
-    assert_eq!(tasks_block(&[]), "No tasks yet.");
-    let mut tasks: Vec<TaskRecord> = (1..=11)
-        .map(|n| task(n, TaskStatus::Succeeded, &[]))
-        .collect();
-    tasks.push(task(
-        12,
-        TaskStatus::Running { stage: None },
-        &["a.js", "b.js"],
-    ));
-    let mut applied = task(13, TaskStatus::Cancelled, &[]);
-    applied.disposition = TaskDisposition::Applied;
-    tasks.push(applied);
-    let mut discarded = task(14, TaskStatus::Queued, &[]);
-    discarded.disposition = TaskDisposition::Discarded;
-    tasks.push(discarded);
-    let text = tasks_block(&tasks);
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 10);
-    assert_eq!(
-        lines[0],
-        "- Task 5 [task_5] (coder, succeeded; changes not landed): no files changed"
-    );
-    assert_eq!(
-        lines[7],
-        "- Task 12 [task_12] (coder, running; changes not landed): changed a.js, b.js"
-    );
-    assert_eq!(
-        lines[8],
-        "- Task 13 [task_13] (coder, cancelled; changes applied): no files changed"
-    );
-    assert_eq!(
-        lines[9],
-        "- Task 14 [task_14] (coder, queued; changes discarded): no files changed"
-    );
-}
-
-#[test]
-fn the_tasks_block_keeps_every_task_still_going_and_each_result() {
+fn the_task_list_keeps_every_task_still_going_and_each_result() {
     let summarized = |n: usize, summary: &str| TaskRecord {
         result: Some(TaskResult {
             summary: summary.to_string(),
@@ -258,7 +72,8 @@ fn the_tasks_block_keeps_every_task_still_going_and_each_result() {
     ));
     tasks.push(summarized(13, "   "));
     tasks.push(summarized(14, &"x".repeat(TASK_SUMMARY_BYTES + 10)));
-    let text = tasks_block(&tasks);
+    assert_eq!(tasks_list(&[], 10), "No tasks yet.");
+    let text = tasks_list(&tasks, 10);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[0],
@@ -310,24 +125,6 @@ fn statuses_read_as_words() {
     for (status, label) in cases {
         assert_eq!(status_label(&status), label);
     }
-}
-
-#[test]
-fn the_decisions_block_lists_the_latest_thirty_accepted() {
-    assert_eq!(decisions_block(&[]), "No decisions recorded yet.");
-    assert_eq!(
-        decisions_block(&[decision(1, DecisionStatus::Superseded)]),
-        "No decisions recorded yet."
-    );
-    let mut ledger: Vec<DecisionRecord> = (1..=31)
-        .map(|n| decision(n, DecisionStatus::Accepted))
-        .collect();
-    ledger.push(decision(32, DecisionStatus::Rejected));
-    let text = decisions_block(&ledger);
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 30);
-    assert_eq!(lines[0], "- Decision 2: choice 2");
-    assert_eq!(lines[29], "- Decision 31: choice 31");
 }
 
 #[test]
@@ -562,30 +359,6 @@ fn a_panels_data_and_description_are_cut_to_a_small_size() {
 }
 
 #[test]
-fn the_panels_block_lists_every_panel_with_its_version() {
-    assert_eq!(
-        panels_block(&WorkspaceManifest::default(), |_| None),
-        NO_PANELS
-    );
-    let mut all = workspace(json!({"pipeui": 1}), "");
-    let mut sketch = all.views[0].clone();
-    sketch.id = "sketch".to_string();
-    sketch.title = "Sketch".to_string();
-    sketch.accepted = false;
-    sketch.storage = panel::PanelStorage::Local;
-    sketch.error = Some("not JSON".to_string());
-    all.views.push(sketch);
-    let version = |id: &str| (id == "roadmap").then(|| "1a2b3c4d".to_string());
-    assert_eq!(
-        panels_block(&all, version),
-        format!(
-            "{PANELS_HEAD}\n- roadmap · Roadmap · 1a2b3c4d\n- sketch · Sketch · local · proposed · \
-             its file is broken"
-        )
-    );
-}
-
-#[test]
 fn a_panel_that_is_gone_is_named_by_its_id() {
     let text = panel_block("removed-panel", &WorkspaceManifest::default());
     assert_eq!(
@@ -621,52 +394,6 @@ fn every_landing_state_has_words() {
             "undone",
         ]
     );
-}
-
-fn attachment(n: usize) -> polywright_core::conversation::Attachment {
-    let blob = leviath_core::mime::Blob::new("image/png".parse().unwrap(), vec![n as u8])
-        .named(format!("pic{n}.png"))
-        .describe(&leviath_core::mime::MimeRegistry::builtin());
-    polywright_core::conversation::Attachment {
-        item: polywright_core::ItemId(format!("pic{n}")),
-        name: format!("pic{n}.png"),
-        path: pipeui_core::path::ProjectPath::new(&format!(
-            ".polywright/local/blobs/{}",
-            blob.sha256
-        ))
-        .unwrap(),
-        blob,
-    }
-}
-
-fn with_attachments(
-    text: &str,
-    attachments: Vec<polywright_core::conversation::Attachment>,
-) -> TranscriptRecord {
-    let TranscriptRecord::Message { mut message } =
-        message(Role::User, MessageContent::Text { text: text.into() })
-    else {
-        unreachable!("message makes a message")
-    };
-    message.attachments = attachments;
-    TranscriptRecord::Message { message }
-}
-
-#[test]
-fn the_attachments_region_lists_the_latest_by_item_oldest_first() {
-    assert_eq!(attachments_block(&[]), None);
-    let records: Vec<TranscriptRecord> = (0..RECENT_ATTACHMENTS + 2)
-        .map(|n| with_attachments("look", vec![attachment(n)]))
-        .collect();
-    let text = attachments_block(&records).unwrap();
-    let lines: Vec<&str> = text.lines().skip(1).collect();
-    assert_eq!(lines.len(), RECENT_ATTACHMENTS);
-    assert!(
-        lines[0].starts_with("- attachment/pic2: [image/png"),
-        "{}",
-        lines[0]
-    );
-    assert!(lines[0].ends_with("pic2.png"), "{}", lines[0]);
 }
 
 #[test]
@@ -719,12 +446,17 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
             "project",
             "kinds",
             "media",
-            "files",
+            "specialists",
+            "preferences",
             "decisions",
-            "tasks",
-            "panels",
             "attachments",
-            "focus"
+            "files",
+            "panels",
+            "tasks",
+            "focus",
+            "file_reads",
+            "panel_reads",
+            "checks",
         ]
     );
     // The story's kinds keep pictures and clips: the media region says who
@@ -744,4 +476,235 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
         text_only.input_types.is_empty(),
         "never asked for text alone"
     );
+}
+
+/// The region `name` of `turn`.
+fn region<'a>(turn: &'a TurnRequest, name: &str) -> &'a Region {
+    turn.context
+        .iter()
+        .find(|region| region.name == name)
+        .unwrap_or_else(|| panic!("no {name} region"))
+}
+
+/// The keys `turn`'s region `name` holds.
+fn keys(turn: &TurnRequest, name: &str) -> Vec<String> {
+    region(turn, name)
+        .keys()
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Model items, as the transcript records them.
+fn recorded(items: &[TurnItem]) -> TranscriptRecord {
+    TranscriptRecord::ModelItems {
+        items: items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap())
+            .collect(),
+    }
+}
+
+#[test]
+fn the_instructions_are_the_agents_own_and_the_rest_is_in_regions_stable_first() {
+    use leviath_core::context::assemble_system;
+    use polywright_core::conversation::{ConversationKind, CreatorMode};
+    use polywright_core::decision::DecisionStatus;
+    use polywright_core::store::StateStore;
+
+    use crate::tests::records::decision;
+    use crate::tests::support::{Rig, block};
+    let rig = Rig::new(Vec::new());
+    crate::tests::kinds::with_story(&rig);
+    let accepted = decision(1, DecisionStatus::Accepted);
+    rig.store.inner.append_decision(&accepted).unwrap();
+    let unit = rig.unit();
+    let selected = FileContext::selected("a.md", (1, 2), "one\ntwo\n");
+    let records = [
+        with_attachments("look", vec![attachment(1)]),
+        about_file("Why?", selected),
+    ];
+    let agent = unit.service.agent(ConversationKind::ProjectAgent);
+    let turn = request(&unit.service, agent, &records, CancelToken::new());
+    assert_eq!(turn.instructions, "You are the Project Agent.");
+    assert_eq!(
+        block(&turn, "specialists"),
+        "- coder: does coder work\n- investigator: does investigator work (read-only)\n\
+         - scaffolder: does scaffolder work"
+    );
+    assert_eq!(keys(&turn, "decisions"), ["dec_1"]);
+    // Laid out the way they are sent: stable first, then what grows, then
+    // what is rewritten, the per-message origin last of all; empty ones are
+    // left out.
+    let assembly = assemble_system(&turn.context, |_, _| {});
+    let mut order: Vec<&str> = assembly
+        .blocks
+        .iter()
+        .map(|block| block.region.as_str())
+        .collect();
+    order.dedup();
+    assert_eq!(
+        order,
+        [
+            "project",
+            "kinds",
+            "media",
+            "specialists",
+            "preferences",
+            "decisions",
+            "attachments",
+            "file_refs",
+            "files",
+            "origin",
+        ]
+    );
+    // The same turn again lays out the same prefix, for the provider's cache.
+    let again = request(&unit.service, agent, &records, CancelToken::new());
+    let next = assemble_system(&again.context, |_, _| {});
+    assert_eq!(next.block_hashes[..5], assembly.block_hashes[..5]);
+
+    // A creator dispatches nothing, so it has no specialists, but it is told
+    // the user's preferences.
+    let creator = unit
+        .service
+        .agent(ConversationKind::Creator(CreatorMode::NewProject));
+    let turn = request(&unit.service, creator, &records, CancelToken::new());
+    assert_eq!(turn.instructions, "You are the Project Creator.");
+    let names: Vec<&str> = turn.context.iter().map(|r| r.name.as_str()).collect();
+    assert!(!names.contains(&"specialists"), "{names:?}");
+    assert!(names.contains(&"preferences"), "{names:?}");
+}
+
+#[test]
+fn where_the_latest_message_was_written_is_its_origin() {
+    use crate::tests::support::{Rig, block};
+    let rig = Rig::new(Vec::new());
+    let unit = rig.unit();
+    let board = workspace(json!({"pipeui": 1}), "Art");
+    unit.service.store.save_workspace(&board).unwrap();
+    let records = [asked("make it brighter", |message| {
+        message.panel = Some("roadmap".to_string());
+        message.file = Some(Box::new(FileContext::whole("notes.md")));
+    })];
+    let agent = unit.service.agent(Default::default());
+    let turn = request(&unit.service, agent, &records, CancelToken::new());
+    let origin = block(&turn, "origin");
+    assert!(
+        origin.starts_with("The user is asking from the panel \"roadmap\".\nTitle: Roadmap"),
+        "{origin}"
+    );
+    assert!(
+        origin.ends_with(
+            "\n\nThe user is asking from the editor, about `notes.md`: it is in [file_refs] → \
+             ### [notes.md]."
+        ),
+        "{origin}"
+    );
+    assert_eq!(keys(&turn, "file_refs"), ["notes.md"]);
+    assert_eq!(keys(&turn, "panels"), ["roadmap"]);
+    // Nothing to say about a message written from nowhere in particular.
+    let hi = [text(Role::User, "hi")];
+    let plain = request(&unit.service, agent, &hi, CancelToken::new());
+    assert!(plain.context.iter().all(|region| region.name != "origin"));
+}
+
+#[test]
+fn tool_results_land_in_their_regions_and_leave_a_pointer() {
+    use polywright_backend::tools::{READ_FILE, SAVE_ITEM, TASK_STATUS};
+    use polywright_core::store::StateStore;
+
+    use crate::tests::support::{Rig, block, call};
+    let rig = Rig::new(Vec::new());
+    crate::tests::kinds::with_story(&rig);
+    let finished = task(7, TaskStatus::Succeeded, &["a.js"]);
+    rig.store.inner.save_task(&finished).unwrap();
+    let unit = rig.unit();
+    let records = [recorded(&[
+        TurnItem::user("what changed?"),
+        call("c1", READ_FILE, json!({"path": "index.html"})),
+        result("c1", "1: <h1>Todo</h1>".to_string()),
+        call("c2", TASK_STATUS, json!({"task": "task_7"})),
+        result("c2", "a report".to_string()),
+        call("c3", SAVE_ITEM, json!({"kind": "shot", "item": "opening"})),
+        result("c3", "Saved shot/opening.".to_string()),
+        call("c4", TASK_STATUS, json!({"task": "task_404"})),
+        TurnItem::ToolResult {
+            id: "c4".to_string(),
+            output: "No such task".to_string(),
+            is_error: true,
+        },
+    ])];
+    let agent = unit.service.agent(Default::default());
+    let turn = request(&unit.service, agent, &records, CancelToken::new());
+    assert_eq!(block(&turn, "file_reads"), "1: <h1>Todo</h1>");
+    let read = output_of(&turn.history, "c1");
+    assert!(
+        read.starts_with("[The result is in your context under [file_reads] → ### [index.html]"),
+        "{read}"
+    );
+    // The task's whole report replaces its line.
+    let tasks = region(&turn, "tasks");
+    let report = tasks.get_by_key("task_7").unwrap().content.to_string();
+    assert_eq!(report, "a report");
+    assert_ne!(report, task_line(&finished));
+    let pointed = output_of(&turn.history, "c2");
+    assert!(pointed.contains("[tasks] → ### [task_7]"), "{pointed}");
+    // A call that failed stays as it was.
+    assert_eq!(output_of(&turn.history, "c4"), "No such task");
+    assert!(tasks.get_by_key("task_404").is_none());
+    // The item saved is in focus, as it is now.
+    let focus = region(&turn, "focus");
+    let opening = focus
+        .get_by_key("shot/opening")
+        .unwrap()
+        .content
+        .to_string();
+    assert!(opening.contains("(you saved it)"), "{opening}");
+    let saved = output_of(&turn.history, "c3");
+    assert!(
+        saved.starts_with("Saved shot/opening.\n[It is in your context"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn asking_for_every_task_lists_more_of_them() {
+    use polywright_backend::tools::TASK_STATUS;
+    use polywright_core::store::StateStore;
+
+    use crate::tests::support::{Rig, call};
+    let rig = Rig::new(Vec::new());
+    for n in 0..RECENT_TASKS + 2 {
+        let done = task(n, TaskStatus::Succeeded, &[]);
+        rig.store.inner.save_task(&done).unwrap();
+    }
+    let unit = rig.unit();
+    let agent = unit.service.agent(Default::default());
+    let plain = request(&unit.service, agent, &[], CancelToken::new());
+    assert_eq!(region(&plain, "tasks").entry_count(), RECENT_TASKS);
+    let records = [recorded(&[
+        TurnItem::user("list them all"),
+        call("all", TASK_STATUS, json!({})),
+        result("all", "every task".to_string()),
+    ])];
+    let turn = request(&unit.service, agent, &records, CancelToken::new());
+    assert_eq!(region(&turn, "tasks").entry_count(), RECENT_TASKS + 2);
+    assert_eq!(
+        output_of(&turn.history, "all"),
+        "[The tasks are in your context under [tasks], as they are now.]"
+    );
+}
+
+#[test]
+fn the_latest_file_asked_about_is_the_latest_user_texts() {
+    assert_eq!(latest_file(&[]), None);
+    let file = FileContext::whole("a.md");
+    let records = [about_file("this?", file.clone()), text(Role::Agent, "yes")];
+    assert_eq!(latest_file(&records), Some(file.clone()));
+    assert_eq!(
+        file_line(&file),
+        "The user is asking from the editor, about `a.md`: it is in [file_refs] → ### [a.md]."
+    );
+    let moved_on = [about_file("this?", file), text(Role::User, "and?")];
+    assert_eq!(latest_file(&moved_on), None);
 }

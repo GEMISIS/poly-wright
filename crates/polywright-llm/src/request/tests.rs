@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use leviath_core::mime::{Blob, Delivery, MimeRegistry};
 use leviath_core::region::{EntryContent, RegionKind, Volatility};
-use polywright_backend::{CancelToken, text_region};
+use polywright_backend::{CancelToken, keyed_region, pinned_region, put};
 
 use super::*;
 
@@ -12,12 +12,18 @@ fn request() -> TurnRequest {
     TurnRequest {
         instructions: "You are the Project Agent.".to_string(),
         context: vec![
-            text_region(
+            pinned_region(
                 "files",
                 Volatility::Rewritten,
+                100,
                 "src/\nREADME.md".to_string(),
             ),
-            text_region("project", Volatility::Stable, "name = \"todo\"".to_string()),
+            pinned_region(
+                "project",
+                Volatility::Stable,
+                100,
+                "name = \"todo\"".to_string(),
+            ),
         ],
         history: vec![
             TurnItem::user("Read the readme"),
@@ -397,7 +403,7 @@ fn the_contexts_stored_parts_follow_it_in_one_message_each_after_its_pointer() {
     more.add_entry(vec![hidden], 1).unwrap();
     let mut request = asking_with(Vec::new(), &["image/*"], source(&[(&sheet, b"png")]));
     request.context = vec![
-        text_region("project", Volatility::Stable, "demo".to_string()),
+        pinned_region("project", Volatility::Stable, 100, "demo".to_string()),
         focus,
         more,
     ];
@@ -416,6 +422,40 @@ fn the_contexts_stored_parts_follow_it_in_one_message_each_after_its_pointer() {
         ])
     );
     assert_eq!(input[4]["content"][0]["text"], "What is this?");
+}
+
+#[test]
+fn keyed_regions_are_sent_by_key_after_the_stable_ones_and_empty_ones_not_at_all() {
+    let mut reads = keyed_region("file_reads", Volatility::Rewritten, 1_000, Some(4));
+    put(&mut reads, "a.rs", "1: fn a()".into());
+    put(&mut reads, "b.rs", "1: fn b()".into());
+    let mut decisions = keyed_region("decisions", Volatility::Grows, 1_000, None);
+    put(&mut decisions, "dec_1", "Accent: blue".into());
+    let empty = keyed_region("tasks", Volatility::Rewritten, 1_000, None);
+    let mut request = asking_with(Vec::new(), &[], BlobSource::default());
+    request.context = vec![
+        reads,
+        empty,
+        decisions,
+        pinned_region("project", Volatility::Stable, 100, "demo".to_string()),
+    ];
+    let body = body(&request);
+    let texts: Vec<&str> = body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .map(|item| item["content"][0]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "## project\ndemo",
+            "[decisions]:\n### [dec_1]\nAccent: blue",
+            "[file_reads]:\n### [a.rs]\n1: fn a()\n\n### [b.rs]\n1: fn b()",
+        ]
+    );
+    assert_eq!(body["instructions"], request.instructions);
 }
 
 #[test]

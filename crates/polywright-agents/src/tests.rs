@@ -883,6 +883,58 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
 }
 
 #[test]
+fn every_agent_lists_the_context_regions_it_is_given() {
+    let catalog = catalog();
+    let agent = &catalog.project_agent.instructions;
+    for region in [
+        "project",
+        "kinds",
+        "media",
+        "specialists",
+        "preferences",
+        "decisions",
+        "attachments",
+        "file_refs",
+        "files",
+        "panels",
+        "tasks",
+        "focus",
+        "file_reads",
+        "panel_reads",
+        "checks",
+        "origin",
+    ] {
+        assert!(agent.contains(&format!("`{region}`")), "names {region}");
+    }
+    let given = agent
+        .split("# What you are given")
+        .nth(1)
+        .and_then(|rest| rest.split("\n# ").next())
+        .unwrap();
+    assert!(given.contains("- `file_reads`, `panel_reads` and `checks`: "));
+    assert!(given.contains("- `origin`: "));
+    for gone in [
+        "after these instructions",
+        "`panel` context",
+        "fenced excerpt",
+    ] {
+        assert!(!agent.contains(gone), "still says {gone:?}");
+    }
+    for creator in [
+        &catalog.project_creator.instructions,
+        &catalog.existing_project_creator.instructions,
+    ] {
+        assert!(creator.contains("# What you are given"));
+        assert!(creator.contains("- `preferences`"));
+        assert!(
+            !creator.contains("- `specialists`"),
+            "creators dispatch nothing"
+        );
+        assert!(!creator.contains("{CONTEXT}"));
+    }
+}
+
+#[test]
 fn the_project_agent_asks_before_dispatching_an_unclear_request() {
     let catalog = catalog();
     let text = &catalog.project_agent.instructions;

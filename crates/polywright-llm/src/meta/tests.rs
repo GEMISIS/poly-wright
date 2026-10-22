@@ -10,7 +10,7 @@ use std::time::Instant;
 use leviath_core::region::Volatility;
 use polywright_backend::fake::FakeCredentials;
 use polywright_backend::{
-    BlobSource, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage, text_region,
+    BlobSource, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage, pinned_region,
 };
 use polywright_core::settings::{MemorySettingsStore, SettingsError, UserSettings};
 use serde_json::json;
@@ -234,9 +234,10 @@ fn reasoner(url: &str, key: Option<&str>) -> MetaReasoner {
 fn request() -> TurnRequest {
     TurnRequest {
         instructions: "Be brief.".to_string(),
-        context: vec![text_region(
+        context: vec![pinned_region(
             "project",
             Volatility::Stable,
+            100,
             "todo".to_string(),
         )],
         history: vec![TurnItem::user("hi")],

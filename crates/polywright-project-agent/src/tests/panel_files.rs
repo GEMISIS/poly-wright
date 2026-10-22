@@ -108,15 +108,15 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
     h.turn_finished();
     let requests = h.requests(2);
     assert!(
-        block(&requests[0], "panel").ends_with(&format!(
+        block(&requests[0], "origin").ends_with(&format!(
             "\nIt shows these project files: docs/a.md, docs/b.md{}",
             version_line_of(&panel("arch", &["docs/a.md", "docs/b.md"]))
         )),
         "{}",
-        block(&requests[0], "panel")
+        block(&requests[0], "origin")
     );
     assert_eq!(
-        block(&requests[1], "panel"),
+        block(&requests[1], "origin"),
         "The user is asking from the panel \"broken\", whose file, \
          .polywright/local/panels/broken.json, has an error: not a panel file: EOF\nTo fix it, \
          dispatch the `panel_designer` and name the panel \"broken\" in the task."

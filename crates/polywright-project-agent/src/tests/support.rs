@@ -1466,8 +1466,9 @@ pub(crate) fn last_item(request: &TurnRequest) -> TurnItem {
     request.history.last().unwrap().clone()
 }
 
-/// The tool result in a request's history for `call`.
-pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
+/// The tool result in a request's history for `call`, as it is sent: its
+/// text, or for a result routed into a region, a pointer to it.
+pub(crate) fn pointer_of(request: &TurnRequest, call: &str) -> (String, bool) {
     request
         .history
         .iter()
@@ -1480,6 +1481,41 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no result for {call} in {:#?}", request.history))
+}
+
+/// What the model is shown of `call`'s result in a request, and whether it
+/// failed: the result itself, or, when it was routed into a region
+/// ([`crate::routing`]), the region's entry it points at (with any
+/// hand-off nudge after it), or the save it followed.
+pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
+    let (output, is_error) = pointer_of(request, call);
+    let route = request.history.iter().find_map(|item| match item {
+        TurnItem::ToolCall {
+            id,
+            name,
+            arguments,
+        } if id == call => crate::routing::route(name, arguments),
+        _ => None,
+    });
+    let entry = route.as_ref().and_then(|route| {
+        let region = request.context.iter().find(|r| r.name == route.region)?;
+        Some(region.get_by_key(&route.key)?.content.to_string())
+    });
+    let pointed = output.contains("in your context under [");
+    match (route, entry) {
+        (Some(route), Some(_)) if pointed && route.region == crate::selector::FOCUS => {
+            let said = output.split("\n[It is in your context").next().unwrap();
+            (said.to_string(), is_error)
+        }
+        (Some(_), Some(entry)) if pointed => {
+            let nudge = match output.ends_with(crate::budget::HAND_OFF_NOW) {
+                true => crate::budget::HAND_OFF_NOW,
+                false => "",
+            };
+            (format!("{entry}{nudge}"), is_error)
+        }
+        _ => (output, is_error),
+    }
 }
 
 /// The `panel` block's version line for `view`, with no assets on disk.
