@@ -529,7 +529,8 @@ fn every_project_creator_tool_matches_its_argument_type() {
     let kind = &propose["kinds"]["items"]["properties"];
     let field = json!({"name": "title", "type": "string", "description": "Its title."});
     holds_item::<ProposedField>(&kind["fields"]["items"], field);
-    let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d"});
+    let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d",
+                      "image_size": "64x64", "image_alpha": true, "image_pixel_art": true});
     holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
     let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
     holds_item::<ProposedRef>(&kind["refs"]["items"], link);
@@ -608,7 +609,8 @@ fn proposed_kind() -> Value {
         "description": "A character's animation frames.",
         "extends": "file",
         "fields": [{"name": "frames", "type": "integer", "description": "How many."}],
-        "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d"}],
+        "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d",
+                   "image_size": "64x64", "image_alpha": true, "image_pixel_art": true}],
         "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
         "folder": "art/sprites"
     })

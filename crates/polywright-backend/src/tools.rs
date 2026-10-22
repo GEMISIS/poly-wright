@@ -426,6 +426,16 @@ pub struct ProposedSlot {
     /// What goes in it.
     #[serde(default)]
     pub description: String,
+    /// For a slot of sprites, icons or tiles: the size its pictures are
+    /// kept at, `<width>x<height>` in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_size: Option<String>,
+    /// Whether its pictures have a transparent background.
+    #[serde(default)]
+    pub image_alpha: bool,
+    /// Whether its pictures are pixel art.
+    #[serde(default)]
+    pub image_pixel_art: bool,
 }
 
 /// One link of a [`ProposedKind`] to items of another kind.

@@ -30,13 +30,18 @@
 //!   source;
 //! - every agent the panel starts or shows is one the project has or is
 //!   setting up;
-//! - a table shows rows of words and numbers, never whole records as JSON.
+//! - a table shows rows of words and numbers, never whole records as JSON;
+//! - one source feeds one picture: an `image` and a `raster` (or two of
+//!   either) fed the same `src` draw it twice;
+//! - a `scroll` with a fixed `max_height` holds no card, form or text
+//!   input: they would sit half hidden behind a bar nobody sees.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
 //! check.
 
 mod host;
+mod layout;
 mod uses;
 mod world;
 
@@ -59,6 +64,7 @@ use polywright_core::pipe_status::{AgentState, AgentStatus};
 use serde_json::{Value, json};
 
 pub(crate) use host::reader;
+use layout::layout_rules;
 use uses::{edited, raw_cells};
 pub(crate) use world::World;
 
@@ -105,6 +111,10 @@ pub(crate) enum Rule {
     MissingAgent,
     /// A table shows records as raw JSON.
     RawCells,
+    /// Two pictures in one panel show the same source.
+    TwicePictured,
+    /// A scroll of a fixed height hides a card or an input.
+    CutOff,
 }
 
 impl Rule {
@@ -121,6 +131,8 @@ impl Rule {
             Self::StaticBadge => "smoke test: static status",
             Self::MissingAgent => "smoke test: no such agent",
             Self::RawCells => "smoke test: raw records",
+            Self::TwicePictured => "smoke test: the same picture twice",
+            Self::CutOff => "smoke test: cut off by a scroll",
         }
     }
 }
@@ -305,6 +317,7 @@ fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
             ));
         }
     }
+    layout_rules(compiled, &elements, report);
     let fed: BTreeSet<&str> = compiled
         .edges
         .iter()

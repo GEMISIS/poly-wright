@@ -160,20 +160,17 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
 }
 
 #[test]
-fn without_a_target_a_new_item_is_named_after_the_task() {
+fn without_a_target_a_new_item_is_named_after_its_file() {
     let (unit, dir) = rig();
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     let record = record(plan(&[("location", None)], Some("shot/opening")));
     let frame = || vec![output("plate", "out/plate.png", "image/png")];
     assert_eq!(keep(&unit, &record, frame()), Vec::<String>::new());
-    let first = saved(&dir, "location/draw-the-opening").unwrap();
-    assert_eq!(
-        first.parts[0].path.as_str(),
-        "location/draw-the-opening-plate.png"
-    );
+    let first = saved(&dir, "location/plate").unwrap();
+    assert_eq!(first.parts[0].path.as_str(), "location/plate-plate.png");
     assert_eq!(keep(&unit, &record, frame()), Vec::<String>::new());
     assert!(
-        saved(&dir, "location/draw-the-opening-2").is_some(),
+        saved(&dir, "location/plate-2").is_some(),
         "the name was taken"
     );
     // The file stays where the run wrote it when the task didn't add it.
@@ -370,7 +367,7 @@ fn a_picture_in_a_format_its_slot_does_not_keep_is_redrawn_in_one_it_does() {
         let record = record(plan(&[("still", None)], None));
         let made = vec![output("frame", "image-1.webp", "image/webp")];
         assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
-        let item = saved(&dir, "still/draw-the-opening").unwrap();
+        let item = saved(&dir, "still/frame").unwrap();
         assert_eq!(item.parts[0].blob.mime_type.as_str(), accepts);
         let path = item.parts[0].path.as_str().to_string();
         assert!(path.ends_with(&format!(".{ext}")), "{path}");
@@ -400,6 +397,188 @@ fn a_picture_that_cannot_be_read_is_not_kept_and_other_types_are_not_redrawn() {
     // A clip has no other format to be redrawn in.
     let clip = vec![output("frame", "c.webm", "video/webm")];
     assert_eq!(keep(&unit, &record, clip), Vec::<String>::new());
-    let item = saved(&dir, "still/draw-the-opening").unwrap();
+    let item = saved(&dir, "still/frame").unwrap();
     assert!(item.parts.is_empty(), "{item:?}");
+}
+
+/// A task titled `title` asked for `prompt`, whose `outputs` land as new
+/// `location` items (one `plate` each) or `shot` items (many `boards`);
+/// the ids of the items it made.
+fn named(title: &str, prompt: &str, kind: &str, outputs: &[&str]) -> Vec<String> {
+    named_in(title, prompt, (kind, None), outputs)
+}
+
+/// [`named`], filling `slot` of the kind.
+fn named_in(
+    title: &str,
+    prompt: &str,
+    (kind, slot): (&str, Option<&str>),
+    outputs: &[&str],
+) -> Vec<String> {
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut plan = plan(&[(kind, slot)], None);
+    plan.prompt = prompt.to_string();
+    let mut record = record(plan);
+    record.title = title.to_string();
+    let made = outputs
+        .iter()
+        .map(|name| output(name, &format!("out/{name}"), "image/png"))
+        .collect();
+    assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
+    let ids: Vec<String> = std::fs::read_dir(dir.join(format!(".polywright/items/{kind}")))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let mut ids: Vec<String> = ids
+        .into_iter()
+        .map(|file| file.trim_end_matches(".toml").to_string())
+        .filter(|id| id != "opening")
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
+    // The file's own name.
+    assert_eq!(
+        named(
+            "Generate sprites",
+            "x",
+            "location",
+            &["bat-enemy-sprite-image.webp"]
+        ),
+        ["bat-enemy-sprite"]
+    );
+    // A file named for the button, or for nothing, gives way to the request.
+    for file in [
+        "generate-sprites-image.png",
+        "generate-sprites.png",
+        "image-1.png",
+        "output",
+    ] {
+        assert_eq!(
+            named(
+                "Generate sprites",
+                "Draw a green slime enemy, facing left. Pixel art.",
+                "location",
+                &[file]
+            ),
+            ["green-slime-enemy"],
+            "{file}"
+        );
+    }
+    // And with neither, the kind.
+    assert_eq!(
+        named(
+            "Generate sprites",
+            "Please make it.",
+            "location",
+            &["image"]
+        ),
+        ["location"]
+    );
+    assert_eq!(
+        named("Generate sprites", "...", "location", &["output-2.png"]),
+        ["location"]
+    );
+}
+
+#[test]
+fn outputs_for_a_slot_that_holds_one_make_items_of_their_own() {
+    let both = ["wizard.png", "bat.png"];
+    assert_eq!(
+        named("Generate sprites", "x", "location", &both),
+        ["bat", "wizard"]
+    );
+    // A slot that holds many keeps them together, named after the first.
+    let boards = ("shot", Some("boards"));
+    assert_eq!(named_in("Generate sprites", "x", boards, &both), ["wizard"]);
+    // The same name twice is numbered.
+    assert_eq!(
+        named(
+            "Generate sprites",
+            "x",
+            "location",
+            &["a/wizard.png", "b/wizard.png"]
+        ),
+        ["wizard", "wizard-2"]
+    );
+}
+
+/// A slot of `sprite` items that keeps pictures as `image`.
+fn sprite_rig(accepts: &str, image: &str) -> (Unit, PathBuf) {
+    let (unit, dir) = rig();
+    let text = format!(
+        "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+         accepts = [\"{accepts}\"]\nimage = {image}\n"
+    );
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(&text).unwrap())
+        .unwrap();
+    (unit, dir)
+}
+
+const SLIME: &[u8] = include_bytes!("cutout/fixtures/slime-checkerboard.webp");
+
+#[test]
+fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
+    let spec = "{ size = \"16x16\", alpha = true, pixel_art = true }";
+    for accepts in ["image/*", "image/png"] {
+        let (unit, dir) = sprite_rig(accepts, spec);
+        unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
+        let record = record(plan(&[("sprite", None)], None));
+        let made = vec![output("slime", "image-1.webp", "image/webp")];
+        assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
+        let item = saved(&dir, "sprite/slime").unwrap();
+        let part = &item.parts[0];
+        assert_eq!(part.blob.mime_type.as_str(), "image/png");
+        let bytes = std::fs::read(dir.join(part.path.as_str())).unwrap();
+        let sprite = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(sprite.dimensions(), (16, 16));
+        assert_eq!(sprite.get_pixel(0, 0)[3], 0, "the checkerboard is gone");
+        assert_eq!(sprite.get_pixel(8, 10)[3], 255);
+    }
+}
+
+#[test]
+fn a_picture_that_is_only_background_is_not_kept_and_a_slot_without_png_is_left_alone() {
+    let spec = "{ alpha = true }";
+    let (unit, _) = sprite_rig("image/png", spec);
+    let junk = record(plan(&[("sprite", None)], None));
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(b"not a picture".to_vec()));
+    let notes = keep(&unit, &junk, vec![output("junk", "j.png", "image/png")]);
+    assert!(
+        notes[0].starts_with("\"junk\" wasn't kept: PolyWright couldn't make it image/png: "),
+        "{notes:?}"
+    );
+    let (unit, _) = sprite_rig("image/png", spec);
+    let blank = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        4,
+        4,
+        image::Rgba([255, 255, 255, 255]),
+    ));
+    let mut out = std::io::Cursor::new(Vec::new());
+    blank.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(out.into_inner()));
+    let first = record(plan(&[("sprite", None)], None));
+    let made = vec![output("blank", "b.png", "image/png")];
+    let notes = keep(&unit, &first, made);
+    assert!(
+        notes[0].starts_with("\"blank\" wasn't kept: PolyWright couldn't make it fit its slot"),
+        "{notes:?}"
+    );
+    let (unit, dir) = sprite_rig("image/jpeg", spec);
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let again = record(plan(&[("sprite", None)], None));
+    let made = vec![output("jpg", "j.jpg", "image/jpeg")];
+    assert_eq!(keep(&unit, &again, made), Vec::<String>::new());
+    let item = saved(&dir, "sprite/jpg").unwrap();
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/jpeg");
 }
