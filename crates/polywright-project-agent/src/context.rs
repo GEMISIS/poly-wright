@@ -1,5 +1,5 @@
 //! What a conversational agent sees on each turn: its instructions, alone;
-//! its context, as the named Leviath regions [`crate::regions`] lays out,
+//! its context, as the named Leviath regions [`crate::context_regions`] lays out,
 //! stable ones first so providers can cache the prefix; and the
 //! conversation's history, rebuilt verbatim from the transcript with each
 //! tool result routed into a region ([`crate::routing`]) left as a pointer,
@@ -27,11 +27,11 @@ use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
 use serde_json::Value;
 
-use crate::policy;
-use crate::regions::{
-    self, FILE_REFS, FILES, FILES_TOKENS, KINDS, KINDS_TOKENS, MEDIA_TOKENS, PROJECT,
+use crate::context_regions::{
+    self as regions, FILE_REFS, FILES, FILES_TOKENS, KINDS, KINDS_TOKENS, MEDIA_TOKENS, PROJECT,
     PROJECT_TOKENS, RECENT_TASKS,
 };
+use crate::policy;
 use crate::routing::Routed;
 use crate::selector::Asked;
 use crate::service::Service;

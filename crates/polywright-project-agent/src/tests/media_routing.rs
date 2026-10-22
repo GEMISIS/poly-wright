@@ -13,7 +13,7 @@ use polywright_core::capability::{CapabilityStatus, Direction};
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
-use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::specialist::{Continuation, ProjectSpecialist};
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{Command, Event, MARKER_DIR, Subject, TaskId};
@@ -114,7 +114,12 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         asked("sprites", &["sprite"], &["sprite"]),
         AutonomyLevel::Autonomous,
     );
-    let mut h = designing(rig, &sprite_artist());
+    let mut draft = sprite_artist();
+    draft["regions"] = json!([
+        {"name": "sprite", "reason": "Reference sprites keep the look consistent.", "on_continue": "keep"},
+        {"name": "ghost", "reason": "no such region"}
+    ]);
+    let mut h = designing(rig, &draft);
     let artist = saved(&mut h, "sprite-artist");
     // The flat regions Leviath refused are in shape.
     assert_eq!(
@@ -138,6 +143,18 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
             {"model": "muse-image-1.0"}
         ])
     );
+    // The region choices are recorded with their reasons: the creator's own
+    // and PolyWright's repairs.
+    let record = |name: &str| artist.regions.iter().find(|choice| choice.name == name);
+    let sprite = record("sprite").expect("the sprite region");
+    assert_eq!(
+        (sprite.kind.as_str(), sprite.budget.as_str()),
+        ("pinned", "10%")
+    );
+    assert_eq!(sprite.reason, "Reference sprites keep the look consistent.");
+    assert_eq!(sprite.on_continue, Some(Continuation::Keep));
+    assert!(record("run_output").unwrap().reason.contains("shell"));
+    assert!(record("items").unwrap().reason.contains("declared"));
     assert_eq!(artist.route, None);
     assert!(
         artist
@@ -836,7 +853,13 @@ fn the_project_agent_and_every_agent_run_hear_the_media_section() {
     assert!(text.contains("image/*"), "{text}");
     // The project's agent gets the section as an input of its own.
     let started = &h.rig.backend.started()[0];
-    assert_eq!(started.graph["inputs"][0]["name"], "media");
+    assert!(
+        started.graph["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|input| input["name"] == "media")
+    );
     let given = started
         .context
         .iter()

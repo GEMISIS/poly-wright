@@ -131,8 +131,8 @@ pub(crate) fn with_file(text: &str, file: Option<&FileContext>) -> String {
         return text.to_owned();
     };
     let path = &file.path;
-    let key = crate::regions::file_ref_key(file);
-    let refs = crate::regions::FILE_REFS;
+    let key = crate::context_regions::file_ref_key(file);
+    let refs = crate::context_regions::FILE_REFS;
     match file.lines {
         None => format!("About `{path}` (open in the editor; [{refs}] → ### [{key}]):\n\n{text}"),
         Some((first, last)) => {

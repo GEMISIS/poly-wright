@@ -21,6 +21,43 @@ use crate::kind::{KindCatalog, KindRef};
 /// The project specialist file's current format version.
 pub const SPECIALIST_SCHEMA: u32 = 1;
 
+/// What a specialist's run does with a region when the run is continued after
+/// it finished. Leviath cannot apply it yet (leviath#1035 proposes
+/// `on_continue` per region), so it is recorded with the design, not put in
+/// the graph, to be applied later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Continuation {
+    /// The region's contents carry into the continued run.
+    Keep,
+    /// The region starts empty again.
+    Clear,
+    /// The region's contents carry as a summary.
+    Compact,
+}
+
+/// One region of a specialist's context: what it is, how big, and why it was
+/// chosen that way, the way [`ProjectSpecialist::model_reason`] says why a
+/// model was.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionChoice {
+    /// The region's name in the graph's layout.
+    pub name: String,
+    /// Its kind: `pinned`, `keyed`, `sliding_window`, `temporary`,
+    /// `compacting`, `clearable` and so on. Set from the graph by PolyWright.
+    #[serde(default)]
+    pub kind: String,
+    /// Its budget, such as `5%`. Set from the graph by PolyWright.
+    #[serde(default)]
+    pub budget: String,
+    /// One line on why: what it holds and why that kind and size fit.
+    #[serde(default)]
+    pub reason: String,
+    /// What a continued run does with it, when the design says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_continue: Option<Continuation>,
+}
+
 /// A specialist designed for this project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSpecialist {
@@ -49,6 +86,10 @@ pub struct ProjectSpecialist {
     /// files its run hands back become items of these kinds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub produces: Vec<KindRef>,
+    /// Its context regions and why each is the kind and size it is,
+    /// including what PolyWright's design repair changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<RegionChoice>,
     /// The model its stages try first, chosen by the capability check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<ModelRoute>,
@@ -194,6 +235,7 @@ mod tests {
             }],
             consumes: Vec::new(),
             produces: Vec::new(),
+            regions: Vec::new(),
             model_reason: String::new(),
             route: Some(ModelRoute {
                 provider: "acme".to_string(),

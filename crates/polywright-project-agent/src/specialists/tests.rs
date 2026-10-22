@@ -199,6 +199,7 @@ fn specialist_for(graph: Value) -> ProjectSpecialist {
         description: "Checks meshes".to_string(),
         read_only: true,
         needs: Vec::new(),
+        regions: Vec::new(),
         model_reason: String::new(),
         route: None,
         graph,

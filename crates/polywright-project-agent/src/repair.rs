@@ -171,34 +171,37 @@ pub(crate) fn kind_regions(
     done
 }
 
-/// Give `graph` a text input `name` bound to a region of its own, when it
-/// has neither: a project agent hears what every built-in one does.
-pub(crate) fn text_input(graph: &mut Value, name: &str) {
+/// Give `graph` a text input `name` bound to a pinned region of its own
+/// (`description` says what it holds, `budget` is the region's share), when
+/// it has neither: a project agent hears what every built-in one does.
+/// Whether it was added.
+pub(crate) fn text_input(graph: &mut Value, name: &str, description: &str, budget: &str) -> bool {
     let named = |list: &Value| {
         list.as_array()
             .is_some_and(|items| items.iter().any(|item| item["name"] == name))
     };
     if named(&graph["inputs"]) || named(&graph["layout"]["regions"]) {
-        return;
+        return false;
     }
     let regions = graph
         .get_mut("layout")
         .and_then(|layout| layout.get_mut("regions"))
         .and_then(Value::as_array_mut);
     let Some(regions) = regions else {
-        return;
+        return false;
     };
-    regions.push(json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"}));
+    regions.push(json!({"name": name, "kind": "pinned", "budget": budget, "volatility": "stable"}));
     let input = json!({
         "name": name,
         "type": {"kind": "text", "multiline": true},
-        "description": "Which models make and read the project's media, and which agents.",
+        "description": description,
         "binds": [{"region": name}],
     });
     match graph.get_mut("inputs").and_then(Value::as_array_mut) {
         Some(inputs) => inputs.push(input),
         None => graph["inputs"] = json!([input]),
     }
+    true
 }
 
 /// The strings of `value`'s array, or none.

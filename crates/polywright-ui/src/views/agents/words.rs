@@ -13,7 +13,7 @@
 
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
 use polywright_core::kind::KindRef;
-use polywright_core::specialist::stage_models;
+use polywright_core::specialist::{Continuation, RegionChoice, stage_models};
 use serde_json::Value;
 
 /// The essence of `mime`: lowercase, without parameters or space.
@@ -267,6 +267,38 @@ pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
         .map(|stage| match stage.models.is_empty() {
             true => format!("{}: no model named", stage.stage),
             false => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
+        })
+        .collect()
+}
+
+/// Each context region of an agent with its kind, share and the reason it
+/// was chosen, such as `brief: pinned, 5% (the plan every stage follows;
+/// keeps when continued)`.
+pub(crate) fn region_lines(regions: &[RegionChoice]) -> Vec<String> {
+    regions
+        .iter()
+        .map(|region| {
+            let mut notes: Vec<&str> = Vec::new();
+            if !region.reason.is_empty() {
+                notes.push(&region.reason);
+            }
+            match region.on_continue {
+                Some(Continuation::Keep) => notes.push("keeps when continued"),
+                Some(Continuation::Clear) => notes.push("clears when continued"),
+                Some(Continuation::Compact) => notes.push("compacts when continued"),
+                None => {}
+            }
+            let shape = [region.kind.as_str(), region.budget.as_str()]
+                .iter()
+                .filter(|part| !part.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let shape = format!("{}: {shape}", region.name);
+            match notes.is_empty() {
+                true => shape,
+                false => format!("{shape} ({})", notes.join("; ")),
+            }
         })
         .collect()
 }

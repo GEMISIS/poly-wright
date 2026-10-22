@@ -8,6 +8,11 @@
 //! dispatches, the live view protocol, how much to consult the user), so
 //! the inputs a task actually sends are declared on its copy of the graph
 //! first, each with a pinned region.
+//!
+//! This is the safety net behind the design-time declarations of
+//! [`crate::regions`]: an agent saved before a rule existed, or one the user
+//! edited by hand, still launches. It stays because a saved agent is a file
+//! the user may change, and the cost is one check of the graph per launch.
 
 use serde_json::{Value, json};
 
@@ -54,6 +59,17 @@ const KNOWN: [(&str, &str, &str); 7] = [
 /// The share and the description of an input not in [`KNOWN`].
 const OTHER: (&str, &str) = ("2%", "Context PolyWright gives this agent.");
 
+/// The share and the description of the input `name`: what PolyWright says
+/// it is, or the generic words. One table serves both the design-time
+/// declarations ([`crate::regions::declare_inputs`]) and this launch-time
+/// safety net, so a design and a launch never disagree.
+pub(crate) fn known(name: &str) -> (&'static str, &'static str) {
+    KNOWN
+        .iter()
+        .find(|(known, ..)| *known == name)
+        .map_or(OTHER, |(_, share, about)| (share, about))
+}
+
 /// Declare, on `graph`, each input of `context` with text that it does not
 /// declare yet: a text input bound to a pinned region of the same name,
 /// unless that region exists. `task` is never declared here. A graph with
@@ -63,10 +79,7 @@ pub(crate) fn declare_context(graph: &mut Value, context: &[(String, String)]) {
         if name == "task" || text.trim().is_empty() || declares(&graph["inputs"], name) {
             continue;
         }
-        let (share, about) = KNOWN
-            .iter()
-            .find(|(known, ..)| known == name)
-            .map_or(OTHER, |(_, share, about)| (share, about));
+        let (share, about) = known(name);
         let Some(regions) = graph
             .get_mut("layout")
             .and_then(|layout| layout.get_mut("regions"))

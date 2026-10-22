@@ -1,344 +1,390 @@
-//! The conversational agents' context, region by region.
+//! Holding a design's context regions to sane rules, in code, after the
+//! agent creator chose them: it decides each region's kind and budget per
+//! what the agent needs, and what it chose is repaired here where it would
+//! break a run. Each repair is recorded as a reason beside the creator's own
+//! (see [`choices`]), the way model choices are.
 //!
-//! Everything an agent sees on a turn, besides its own instructions and the
-//! conversation, is one of these Leviath regions. Each is sent under its
-//! name, stable ones first so a provider caches the prefix, and each holds
-//! to its budget (in tokens) by Leviath's rules: a pinned region keeps the
-//! start of what is too long, a keyed region evicts its least recently
-//! written entries, and a temporary one rolls its oldest off.
-//!
-//! | Region | Kind | Key | Budget | Volatility | Filled from |
-//! |---|---|---|---|---|---|
-//! | `project` | pinned | | 4,000 | stable | the manifest |
-//! | `kinds` | pinned | | 6,000 | stable | the kinds, and the agents that work on items |
-//! | `media` | pinned | | 3,000 | stable | which model makes and reads each kind's media |
-//! | `specialists` | pinned | | 4,000 | stable | the specialists an agent that dispatches can name |
-//! | `preferences` | pinned | | 1,000 | stable | the user's decision preferences |
-//! | `decisions` | keyed, 30 | decision id | 4,000 | grows | accepted decisions |
-//! | `attachments` | keyed, 20 | `attachment/<id>` | 2,000 | grows | what the user attached |
-//! | `file_refs` | keyed, 8 | path, or `path:a-b` | 8,000 | grows | files asked about from the editor |
-//! | `files` | pinned | | 4,000 | rewritten | the project tree |
-//! | `panels` | keyed | panel id | 3,000 | rewritten | the workspace's panels |
-//! | `tasks` | keyed | task id | 8,000 | rewritten | tasks still going, the latest finished, and task_status |
-//! | `focus` | keyed, 12 | `kind/id` | 3,000 | rewritten | the items the latest message is about, and save_item |
-//! | `file_reads` | keyed, 16 | path, listing or search | 32,000 | rewritten | read_file, list_dir, search_files |
-//! | `panel_reads` | keyed, 6 | panel id | 16,000 | rewritten | read_panel, panel_versions |
-//! | `checks` | keyed, 8 | what was checked | 6,000 | rewritten | check_environment, check_capability |
-//! | `origin` | temporary | | 2,000 | rewritten | where the latest message was written |
-//!
-//! The conversation itself is the only thing that compacts: older tool
-//! results are trimmed in a request ([`crate::context::trimmed`]), and the
-//! results routed into a region ([`crate::routing`]) leave only a pointer
-//! behind.
+//! - **Declared inputs** ([`declare_inputs`]): everything PolyWright sends a
+//!   project agent (`items`, `media`, `panel`, `drawing` for an agent that
+//!   makes pictures to a size, `live_view_protocol` for one that changes
+//!   files) is a declared text input bound to a region, because Leviath
+//!   refuses context a graph doesn't declare.
+//! - **Media regions are pinned**: a picture a stage must see whole (a
+//!   character sheet, a style reference) is never summarized or evicted.
+//! - **The task and the brief are never compacted**: they are what the run
+//!   is for.
+//! - **Tool results leave the conversation**: every tool of every stage routes
+//!   to a named region, unless the design maps it to the conversation on
+//!   purpose.
+//! - **Budgets add up**: shares total at most 100%, each at least 1%.
 
-use leviath_core::region::EntryContent;
-use leviath_core::region::Volatility::{Grows, Rewritten, Stable};
-use leviath_core::region::{Region, RegionKind};
-use polywright_backend::{SpecialistDefinition, keyed_region, pinned_region, put};
-use polywright_core::conversation::FileContext;
-use polywright_core::decision::{DecisionRecord, DecisionStatus};
-use polywright_core::kind;
-use polywright_core::panel;
-use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::store::TranscriptRecord;
-use polywright_core::task::TaskRecord;
-use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::specialist::RegionChoice;
+use serde_json::{Value, json};
 
-use crate::context::{messages, task_line};
-use crate::policy::{self, EffectivePreferences};
-use crate::specialists::describe_needs;
+use crate::declared::known;
+use crate::items::{DRAWING, ITEMS};
+use crate::live_view::LIVE_VIEW_PROTOCOL;
+use crate::media::MEDIA;
+use crate::repair::text_input;
 
-/// The project's manifest.
-pub(crate) const PROJECT: &str = "project";
-/// The most tokens `project` holds.
-pub(crate) const PROJECT_TOKENS: usize = 4_000;
-/// The project's kinds, and its agents that work on items.
-pub(crate) const KINDS: &str = "kinds";
-/// The most tokens `kinds` holds.
-pub(crate) const KINDS_TOKENS: usize = 6_000;
-/// The most tokens [`crate::media::MEDIA`] holds.
-pub(crate) const MEDIA_TOKENS: usize = 3_000;
-/// The specialists the agent can dispatch.
-pub(crate) const SPECIALISTS: &str = "specialists";
-/// The most tokens `specialists` holds.
-pub(crate) const SPECIALISTS_TOKENS: usize = 4_000;
-/// The user's decision preferences, in words.
-pub(crate) const PREFERENCES: &str = "preferences";
-/// The most tokens `preferences` holds.
-pub(crate) const PREFERENCES_TOKENS: usize = 1_000;
-/// Accepted decisions.
-pub(crate) const DECISIONS: &str = "decisions";
-/// The most tokens `decisions` holds.
-pub(crate) const DECISIONS_TOKENS: usize = 4_000;
-/// How many accepted decisions `decisions` keeps, the latest.
-pub(crate) const RECENT_DECISIONS: usize = 30;
-/// What the user attached in this conversation.
-pub(crate) const ATTACHMENTS: &str = "attachments";
-/// The most tokens `attachments` holds.
-pub(crate) const ATTACHMENTS_TOKENS: usize = 2_000;
-/// How many attachments `attachments` keeps, the latest.
-pub(crate) const RECENT_ATTACHMENTS: usize = 20;
-/// The parts of files the user asked about from the editor.
-pub(crate) const FILE_REFS: &str = "file_refs";
-/// The most tokens `file_refs` holds.
-pub(crate) const FILE_REFS_TOKENS: usize = 8_000;
-/// How many file references `file_refs` keeps, the latest.
-pub(crate) const RECENT_FILE_REFS: usize = 8;
-/// The project tree.
-pub(crate) const FILES: &str = "files";
-/// The most tokens `files` holds.
-pub(crate) const FILES_TOKENS: usize = 4_000;
-/// The workspace's panels.
-pub(crate) const PANELS: &str = "panels";
-/// The most tokens `panels` holds.
-pub(crate) const PANELS_TOKENS: usize = 3_000;
-/// The tasks.
-pub(crate) const TASKS: &str = "tasks";
-/// The most tokens `tasks` holds.
-pub(crate) const TASKS_TOKENS: usize = 8_000;
-/// How many finished tasks `tasks` lists, the latest, besides any still
-/// going.
-pub(crate) const RECENT_TASKS: usize = 10;
-/// What read_file, list_dir and search_files returned.
-pub(crate) const FILE_READS: &str = "file_reads";
-/// The most tokens `file_reads` holds.
-pub(crate) const FILE_READS_TOKENS: usize = 32_000;
-/// How many reads `file_reads` keeps, the latest.
-pub(crate) const FILE_READS_KEPT: usize = 16;
-/// What read_panel and panel_versions returned.
-pub(crate) const PANEL_READS: &str = "panel_reads";
-/// The most tokens `panel_reads` holds.
-pub(crate) const PANEL_READS_TOKENS: usize = 16_000;
-/// How many reads `panel_reads` keeps, the latest.
-pub(crate) const PANEL_READS_KEPT: usize = 6;
-/// What check_environment and check_capability found.
-pub(crate) const CHECKS: &str = "checks";
-/// The most tokens `checks` holds.
-pub(crate) const CHECKS_TOKENS: usize = 6_000;
-/// How many checks `checks` keeps, the latest.
-pub(crate) const CHECKS_KEPT: usize = 8;
-/// Where the user's latest message was written.
-pub(crate) const ORIGIN: &str = "origin";
-/// The most tokens `origin` holds.
-pub(crate) const ORIGIN_TOKENS: usize = 2_000;
+/// The input a task's origin panel is described in.
+pub(crate) const PANEL: &str = "panel";
 
-/// A keyed region's entry that is never the least recently written: a
-/// task still going, which the budget must not evict for a finished one.
-const ALWAYS_RECENT: i64 = i64::MAX;
+/// The region the reads of project files land in when a design routes them
+/// nowhere.
+const FILES: &str = "files";
 
-/// The `specialists` region: the built-in specialists, then the project's
-/// own with what their models must handle, a line each.
-pub(crate) fn specialists_region(
-    specialists: &[SpecialistDefinition],
-    mine: &[ProjectSpecialist],
-) -> Region {
-    let built_in = specialists.iter().map(|specialist| {
-        specialist_line(
-            &specialist.id,
-            &specialist.description,
-            specialist.read_only,
-        )
-    });
-    let own = mine.iter().map(|specialist| {
-        let line = specialist_line(
-            &specialist.id,
-            &specialist.description,
-            specialist.read_only,
-        );
-        let needs = match specialist.needs.is_empty() {
-            true => String::new(),
-            false => format!("; its model must {}", describe_needs(&specialist.needs)),
-        };
-        format!("{line} (designed for this project{needs})")
-    });
-    let lines: Vec<String> = built_in.chain(own).collect();
-    pinned_region(SPECIALISTS, Stable, SPECIALISTS_TOKENS, lines.join("\n"))
+/// The region run and write results land in when a design routes them
+/// nowhere.
+const RUN_OUTPUT: &str = "run_output";
+
+/// The conversation region's name.
+const CONVERSATION: &str = "conversation";
+
+/// The least share a region may have.
+const MIN_SHARE: f64 = 1.0;
+
+/// The tools whose results are file contents.
+const READS: [&str; 3] = ["read_file", "read_files", "list_dir"];
+
+/// Kinds that lose or summarize their contents under pressure.
+const LOSSY: [&str; 5] = [
+    "compacting",
+    "compact_history",
+    "sliding_window",
+    "temporary",
+    "clearable",
+];
+
+/// The names whose regions hold what the run is for.
+const NEVER_COMPACTED: [&str; 2] = ["task", "brief"];
+
+/// What a repair says, by the region it concerns.
+pub(crate) type Reasons = Vec<(String, String)>;
+
+/// What the rules depend on about the agent.
+pub(crate) struct Facts {
+    /// Whether it only reads.
+    pub(crate) read_only: bool,
+    /// Whether it makes pictures of a size its kinds set.
+    pub(crate) drawing: bool,
 }
 
-/// One specialist, such as "- investigator: ... (read-only)".
-fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
-    let read_only = if read_only { " (read-only)" } else { "" };
-    format!("- {id}: {description}{read_only}")
-}
-
-/// The `preferences` region: the user's decision preferences in words.
-pub(crate) fn preferences_region(preferences: &EffectivePreferences) -> Region {
-    pinned_region(
-        PREFERENCES,
-        Stable,
-        PREFERENCES_TOKENS,
-        policy::describe(preferences),
-    )
-}
-
-/// The `decisions` region: each accepted decision, oldest first, under its
-/// id, the oldest evicted past [`RECENT_DECISIONS`] or the budget.
-pub(crate) fn decisions_region(ledger: &[DecisionRecord]) -> Region {
-    let mut region = keyed_region(DECISIONS, Grows, DECISIONS_TOKENS, Some(RECENT_DECISIONS));
-    let accepted = ledger
+/// Whether any kind in `produces` has a slot with image rules, which is when
+/// PolyWright sends the agent how to draw.
+pub(crate) fn drawing(produces: &[KindRef], catalog: &KindCatalog) -> bool {
+    produces
         .iter()
-        .filter(|record| record.status == DecisionStatus::Accepted);
-    for record in accepted {
-        let text = format!("{}: {}", record.summary, record.choice);
-        put(&mut region, &record.id.0, text.into());
-    }
-    region
+        .flat_map(|kind| kind.slots(catalog))
+        .any(|slot| slot.image.is_some())
 }
 
-/// The `tasks` region, one entry per task under its id: every task still
-/// going, first and never evicted, then the latest `recent` finished ones,
-/// oldest first, the oldest evicted first past the budget. `reports` (a
-/// task's id and its full report, for the tasks the agent asked about) go
-/// last, each replacing its task's line.
-pub(crate) fn tasks_region(
-    tasks: &[TaskRecord],
-    recent: usize,
-    reports: &[(String, String)],
-) -> Region {
-    let mut region = keyed_region(TASKS, Rewritten, TASKS_TOKENS, None);
-    let (going, finished): (Vec<&TaskRecord>, Vec<&TaskRecord>) =
-        tasks.iter().partition(|task| !task.status.is_terminal());
-    let ids: Vec<&str> = going.iter().map(|task| task.id.0.as_str()).collect();
-    for task in &going {
-        put(&mut region, &task.id.0, task_line(task).into());
-    }
-    keep_going(&mut region, &ids);
-    let skip = finished.len().saturating_sub(recent);
-    for task in &finished[skip..] {
-        put(&mut region, &task.id.0, task_line(task).into());
-    }
-    for (id, report) in reports {
-        put(&mut region, id, report.clone().into());
-        keep_going(&mut region, &ids);
-    }
-    region
+/// Every rule, in order. What changed, by region.
+pub(crate) fn enforce(graph: &mut Value, facts: &Facts) -> Reasons {
+    let mut reasons = Reasons::new();
+    each_layout(graph, |layout| pin(layout, &mut reasons));
+    route_tools(graph, &mut reasons);
+    reasons.extend(declare_inputs(graph, facts));
+    each_layout(graph, |layout| budgets(layout, &mut reasons));
+    reasons
 }
 
-/// Mark the entries of the tasks `going` in `region` as never the least
-/// recently written, so its budget evicts finished tasks first.
-fn keep_going(region: &mut Region, going: &[&str]) {
-    for entry in &mut region.content {
-        if entry.key.as_deref().is_some_and(|key| going.contains(&key)) {
-            entry.timestamp = ALWAYS_RECENT;
-        }
+/// Run `apply` on the graph's layout and on each stage's own.
+fn each_layout(graph: &mut Value, mut apply: impl FnMut(&mut Value)) {
+    if let Some(layout) = graph.get_mut("layout") {
+        apply(layout);
+    }
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for layout in stages
+        .into_iter()
+        .flatten()
+        .filter_map(|stage| stage.get_mut("layout"))
+    {
+        apply(layout);
     }
 }
 
-/// The `panels` region: every panel in `workspace` under its id, with its
-/// title, the version `version` gives it, where it is kept when that is
-/// this machine only, and whether it is only proposed or its file is
-/// broken.
-pub(crate) fn panels_region(
-    workspace: &WorkspaceManifest,
-    version: impl Fn(&str) -> Option<String>,
-) -> Region {
-    let mut region = keyed_region(PANELS, Rewritten, PANELS_TOKENS, None);
-    for view in &workspace.views {
-        let notes = [
-            version(&view.id),
-            (view.storage == panel::PanelStorage::Local).then(|| "local".to_string()),
-            (!view.accepted).then(|| "proposed".to_string()),
-            view.error
-                .as_ref()
-                .map(|_| "its file is broken".to_string()),
-        ];
-        let mut line = view.title.clone();
-        for note in notes.into_iter().flatten() {
-            line.push_str(&format!(" · {note}"));
-        }
-        put(&mut region, &view.id, line.into());
-    }
-    region
+/// The regions of `layout`, to change.
+fn regions_of(layout: &mut Value) -> impl Iterator<Item = &mut Value> {
+    layout
+        .get_mut("regions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
 }
 
-/// The `attachments` region: what the user attached in this conversation,
-/// each under its item as `attachment/<id>` with its stand-in, oldest
-/// first, the oldest evicted past [`RECENT_ATTACHMENTS`]; `None` when
-/// nothing was.
-pub(crate) fn attachments_region(records: &[TranscriptRecord]) -> Option<Region> {
-    let mut region = keyed_region(
-        ATTACHMENTS,
-        Grows,
-        ATTACHMENTS_TOKENS,
-        Some(RECENT_ATTACHMENTS),
-    );
-    for message in messages(records) {
-        for attachment in &message.attachments {
-            let key = format!("{}/{}", kind::ATTACHMENT, attachment.item.0);
-            put(&mut region, &key, attachment.blob.stand_in.clone().into());
-        }
-    }
-    (region.entry_count() > 0).then_some(region)
+/// A region's kind word, whether written as a word or a table.
+fn kind_word(region: &Value) -> &str {
+    let kind = &region["kind"];
+    kind.as_str()
+        .or_else(|| kind["kind"].as_str())
+        .unwrap_or_default()
 }
 
-/// The key a file reference is kept under in `file_refs`: the path, with
-/// the lines selected when there are any, such as `src/app.rs:3-9`.
-pub(crate) fn file_ref_key(file: &FileContext) -> String {
-    match file.lines {
-        Some((first, last)) => format!("{}:{first}-{last}", file.path),
-        None => file.path.clone(),
-    }
+/// Whether `region` takes pictures, sound, video or 3D models.
+fn takes_media(region: &Value) -> bool {
+    region["accepts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|pattern| {
+            ["image/", "audio/", "video/", "model/"]
+                .iter()
+                .any(|family| pattern.starts_with(family))
+        })
 }
 
-/// The `file_refs` region: the parts of files the user asked about from
-/// the editor in this conversation, each under [`file_ref_key`] with the
-/// lines selected, oldest first, the oldest evicted past
-/// [`RECENT_FILE_REFS`] or the budget; `None` when there are none.
-pub(crate) fn file_refs_region(records: &[TranscriptRecord]) -> Option<Region> {
-    let mut region = keyed_region(FILE_REFS, Grows, FILE_REFS_TOKENS, Some(RECENT_FILE_REFS));
-    for message in messages(records) {
-        let Some(file) = &message.file else {
-            continue;
+/// Pin the media regions, and the task's and the brief's.
+fn pin(layout: &mut Value, reasons: &mut Reasons) {
+    for region in regions_of(layout) {
+        let name = region["name"].as_str().unwrap_or_default().to_string();
+        let lossy = LOSSY.contains(&kind_word(region));
+        let why = match (
+            lossy,
+            takes_media(region),
+            NEVER_COMPACTED.contains(&name.as_str()),
+        ) {
+            (false, _, _) => continue,
+            (true, true, _) => {
+                "its media is reference the stage must see whole, so it is pinned, \
+                 never summarized or dropped"
+            }
+            (true, false, true) => "it is what the run is for, so it is pinned and never compacted",
+            (true, false, false) => continue,
         };
-        put(&mut region, &file_ref_key(file), file_ref(file).into());
+        region["kind"] = json!("pinned");
+        reasons.push((name, format!("PolyWright pinned it: {why}.")));
     }
-    (region.entry_count() > 0).then_some(region)
 }
 
-/// What `file_refs` holds of `file`: the lines selected, fenced, or a
-/// line saying the whole file was open.
-fn file_ref(file: &FileContext) -> String {
-    let path = &file.path;
-    match file.lines {
-        None => format!("The whole of `{path}`, open in the editor; read_file reads it."),
-        Some((first, last)) => {
-            let fence = "`".repeat(longest_run(&file.selection, '`').max(2) + 1);
-            let selection = file.selection.trim_end_matches('\n');
-            format!(
-                "Lines {first}-{last} of `{path}`, selected in the editor:\n{fence}\n{selection}\n{fence}"
-            )
+/// Whether `tool` is exempt from routing: it asks, answers or writes to a
+/// region it names itself.
+fn exempt(tool: &str) -> bool {
+    tool == "submit_output"
+        || tool.starts_with("ask_user_")
+        || tool.starts_with("context_")
+        || tool.starts_with("todo_")
+}
+
+/// Send each tool a stage uses that has no region of its own, and would land
+/// in the conversation, to the region for its kind of result.
+fn route_tools(graph: &mut Value, reasons: &mut Reasons) {
+    let shared = graph["layout"]["regions"].is_array();
+    let mut stages = graph["stages"].take();
+    for stage in stages.as_array_mut().into_iter().flatten() {
+        let own = stage["layout"]["regions"].is_array();
+        if !own && !shared {
+            continue;
+        }
+        // The layout and the stage are separate values, so the layout is
+        // lent out while the stage's routing is changed.
+        let mut layout = match own {
+            true => stage["layout"].take(),
+            false => graph["layout"].take(),
+        };
+        route_stage(&mut layout, stage, reasons);
+        match own {
+            true => stage["layout"] = layout,
+            false => graph["layout"] = layout,
         }
     }
+    graph["stages"] = stages;
 }
 
-/// The longest run of `mark` in `text`.
-fn longest_run(text: &str, mark: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for char in text.chars() {
-        run = if char == mark { run + 1 } else { 0 };
-        longest = longest.max(run);
+/// [`route_tools`] for one stage, whose regions are in `layout`.
+fn route_stage(layout: &mut Value, stage: &mut Value, reasons: &mut Reasons) {
+    let routing = &stage["tool_routing"];
+    if routing["default_region"]
+        .as_str()
+        .is_some_and(|name| name != CONVERSATION)
+    {
+        return;
     }
-    longest
+    let loose: Vec<String> = stage["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|tool| !exempt(tool) && routing["tool_regions"].get(*tool).is_none())
+        .map(str::to_string)
+        .collect();
+    if loose.is_empty() {
+        return;
+    }
+    let stage_name = stage["name"].as_str().unwrap_or_default().to_string();
+    if stage["tool_routing"]["default_region"].is_null() {
+        stage["tool_routing"] = json!({"default_region": CONVERSATION, "keep_results": true});
+    }
+    for tool in loose {
+        let region = if READS.contains(&tool.as_str()) {
+            FILES
+        } else {
+            RUN_OUTPUT
+        };
+        ensure(layout, region, reasons);
+        stage["tool_routing"]["tool_regions"][&tool] = json!(region);
+        reasons.push((
+            region.to_string(),
+            format!("PolyWright routed {tool}'s results of the {stage_name} stage here, out of the conversation."),
+        ));
+    }
 }
 
-/// The `origin` region: what is said about where the user's latest message
-/// was written (the panel it came from, the file it is about) and what its
-/// focus left out, an entry each; `None` when there is nothing to say.
-pub(crate) fn origin_region(entries: Vec<String>) -> Option<Region> {
-    if entries.is_empty() {
-        return None;
+/// Give `layout` the standard region `name` when it has none.
+fn ensure(layout: &mut Value, name: &str, reasons: &mut Reasons) {
+    if regions_of(layout).any(|region| region["name"] == name) {
+        return;
     }
-    let mut region = Region::new(ORIGIN.to_string(), RegionKind::Temporary, ORIGIN_TOKENS);
-    region.volatility = Rewritten;
-    for text in entries {
-        let content = EntryContent::from(text);
-        let tokens = content.tokens(None);
-        // A temporary region rolls its oldest entries off to take a new one;
-        // an entry larger than the whole region is left out.
-        let _ = region.add_entry(content, tokens);
+    let region = match name {
+        FILES => json!({
+            "name": FILES,
+            "kind": {"kind": "sliding_window", "max_items": 20, "eviction": {"bulk": 10}},
+            "budget": "15%",
+            "volatility": "grows",
+        }),
+        _ => json!({"name": name, "kind": "temporary", "budget": "8%", "volatility": "grows"}),
+    };
+    let regions = layout["regions"].as_array_mut().into_iter();
+    regions.for_each(|regions| regions.push(region.clone()));
+    reasons.push((
+        name.to_string(),
+        "PolyWright added it to hold tool results.".to_string(),
+    ));
+}
+
+/// Declare an input and region for each thing PolyWright sends a project
+/// agent that `graph` doesn't take yet.
+pub(crate) fn declare_inputs(graph: &mut Value, facts: &Facts) -> Reasons {
+    let mut wanted = vec![ITEMS, MEDIA, PANEL, "autonomy", "maintained"];
+    if facts.drawing {
+        wanted.push(DRAWING);
     }
-    Some(region)
+    if !facts.read_only {
+        wanted.push(LIVE_VIEW_PROTOCOL);
+    }
+    wanted
+        .into_iter()
+        .filter(|name| {
+            let (budget, description) = known(name);
+            text_input(graph, name, description, budget)
+        })
+        .map(|name| {
+            let why = format!("PolyWright declared the {name} input: it sends that to every agent, and Leviath refuses context a graph doesn't declare.");
+            (name.to_string(), why)
+        })
+        .collect()
+}
+
+/// The percentage a budget is, when it is one.
+fn share(budget: &Value) -> Option<f64> {
+    let text = budget.as_str().or_else(|| budget["percent"].as_str())?;
+    text.trim().strip_suffix('%')?.trim().parse().ok()
+}
+
+/// `budget` with its share set to `percent`.
+fn with_share(budget: &mut Value, percent: f64) {
+    let text = json!(format!("{percent}%"));
+    match budget.is_object() {
+        true => budget["percent"] = text,
+        false => *budget = text,
+    }
+}
+
+/// Raise each share to the minimum and cut them all, in proportion, when they
+/// add up to more than the window.
+fn budgets(layout: &mut Value, reasons: &mut Reasons) {
+    let mut shares: Vec<(usize, f64, f64)> = Vec::new();
+    for (index, region) in regions_of(layout).enumerate() {
+        if let Some(percent) = share(&region["budget"]) {
+            shares.push((index, percent, percent));
+        }
+    }
+    for entry in &mut shares {
+        entry.2 = entry.2.max(MIN_SHARE);
+    }
+    let total: f64 = shares.iter().map(|entry| entry.2).sum();
+    if total > 100.0 {
+        for entry in &mut shares {
+            entry.2 = (entry.2 * 100.0 / total).floor().max(MIN_SHARE);
+        }
+        while shares.iter().map(|entry| entry.2).sum::<f64>() > 100.0 {
+            // The largest gives up a point, until only minimums are left.
+            let largest = shares.iter_mut().max_by(|a, b| a.2.total_cmp(&b.2));
+            let Some(largest) = largest.filter(|entry| entry.2 > MIN_SHARE) else {
+                break;
+            };
+            largest.2 -= 1.0;
+        }
+    }
+    let mut changed: Vec<(String, f64, f64)> = Vec::new();
+    for (index, region) in regions_of(layout).enumerate() {
+        let moved = shares
+            .iter()
+            .find(|(at, before, after)| *at == index && before != after);
+        if let Some(&(_, before, after)) = moved {
+            with_share(&mut region["budget"], after);
+            let name = region["name"].as_str().unwrap_or_default().to_string();
+            changed.push((name, before, after));
+        }
+    }
+    for (name, before, after) in changed {
+        let why = match after > before {
+            true => {
+                format!("PolyWright raised its budget from {before}% to the {MIN_SHARE}% minimum.")
+            }
+            false => format!(
+                "PolyWright cut its budget from {before}% to {after}% so the layout adds up to at most 100%."
+            ),
+        };
+        reasons.push((name, why));
+    }
+}
+
+/// The text of `budget` as a record shows it.
+fn budget_text(budget: &Value) -> String {
+    match (budget.as_str(), budget.as_u64(), share(budget)) {
+        (Some(text), _, _) => text.to_string(),
+        (_, Some(tokens), _) => format!("{tokens} tokens"),
+        (_, _, Some(percent)) => format!("{percent}%"),
+        _ => String::new(),
+    }
+}
+
+/// The record of `graph`'s layout: each region's kind and budget as the
+/// graph has them, with the creator's reason and continuation from `chosen`
+/// and what each repair in `repairs` did.
+pub(crate) fn choices(
+    graph: &Value,
+    chosen: &[RegionChoice],
+    repairs: &Reasons,
+) -> Vec<RegionChoice> {
+    let regions = graph["layout"]["regions"].as_array().into_iter().flatten();
+    regions
+        .map(|region| {
+            let name = region["name"].as_str().unwrap_or_default();
+            let mine = chosen.iter().find(|choice| choice.name == name);
+            let mut reasons: Vec<&str> = mine
+                .map(|choice| choice.reason.trim())
+                .into_iter()
+                .collect();
+            reasons.extend(
+                repairs
+                    .iter()
+                    .filter(|(region, _)| region == name)
+                    .map(|(_, why)| why.as_str()),
+            );
+            reasons.retain(|why| !why.is_empty());
+            RegionChoice {
+                name: name.to_string(),
+                kind: kind_word(region).to_string(),
+                budget: budget_text(&region["budget"]),
+                reason: reasons.join(" "),
+                on_continue: mine.and_then(|choice| choice.on_continue),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

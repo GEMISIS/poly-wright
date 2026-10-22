@@ -189,7 +189,8 @@ fn issues_line(ui: &mut Ui, count: usize) {
 }
 
 /// The technical details: the id, the tools and how each may be used, the
-/// content types, and what Leviath's validation said.
+/// content types, each context region and why, and what Leviath's validation
+/// said.
 fn details(ui: &mut Ui, proposal: &Proposal) {
     let p = colors(ui);
     let specialist = &proposal.specialist;
@@ -226,6 +227,11 @@ fn details(ui: &mut Ui, proposal: &Proposal) {
     if !specialist.model_reason.is_empty() {
         lines.push(format!("Why: {}", specialist.model_reason));
     }
+    lines.extend(
+        words::region_lines(&specialist.regions)
+            .into_iter()
+            .map(|line| format!("Region {line}")),
+    );
     for line in lines {
         ui.add(egui::Label::new(Text::Mono.color(line, p.text_secondary)).wrap());
     }

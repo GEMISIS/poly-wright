@@ -1,349 +1,407 @@
-//! The regions' shapes, keys and budgets.
+//! The region rules, on small graphs and on the magic game's drafts.
 
-use chrono::Utc;
-use leviath_core::region::Volatility;
-use polywright_backend::region_text;
-use polywright_core::capability::{ContentNeed, Direction};
-use polywright_core::conversation::Role;
-use polywright_core::specialist::SPECIALIST_SCHEMA;
-use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::workspace::ViewSpec;
-use serde_json::json;
+use polywright_core::kind::{KindCatalog, KindDef, KindId};
+use polywright_core::specialist::Continuation;
 
 use super::*;
-use crate::tests::records::{about_file, attachment, decision, task, text, with_attachments};
-use crate::tests::support::catalog;
+use crate::repair::tests::{game_kinds, gameplay_builder, sprite_artist};
 
-/// The texts of `region`'s entries, by key.
-fn entries(region: &Region) -> Vec<(String, String)> {
-    region
-        .content
+fn kind_ref(id: &str) -> KindRef {
+    KindRef {
+        kind: KindId::new(id).unwrap(),
+        slot: None,
+    }
+}
+
+fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|entry| {
-            let key = entry.key.clone().unwrap_or_default();
-            (key, entry.content.to_string())
-        })
+        .find(|region| region["name"] == name)
+        .unwrap_or_else(|| unreachable!("no region {name}"))
+}
+
+fn has_region(graph: &Value, name: &str) -> bool {
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|region| region["name"] == name)
+}
+
+fn why<'a>(reasons: &'a Reasons, name: &str) -> Vec<&'a str> {
+    reasons
+        .iter()
+        .filter(|(region, _)| region == name)
+        .map(|(_, why)| why.as_str())
         .collect()
 }
 
-fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist {
-    ProjectSpecialist {
-        schema: SPECIALIST_SCHEMA,
-        id: id.to_string(),
-        name: id.to_string(),
-        description: format!("does {id} work"),
-        read_only,
-        needs,
-        model_reason: String::new(),
-        route: None,
-        graph: json!({}),
-        created_at: Utc::now(),
-        consumes: Vec::new(),
-        produces: Vec::new(),
+fn facts() -> Facts {
+    Facts {
+        read_only: true,
+        drawing: false,
     }
 }
 
 #[test]
-fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
-    let catalog = catalog();
-    let obj = ContentNeed {
-        mime: "model/obj".to_string(),
-        direction: Direction::Read,
-        why: "meshes".to_string(),
-    };
-    let region = specialists_region(
-        &catalog.specialists,
-        &[
-            mine("mesh-checker", vec![obj], true),
-            mine("tidy", Vec::new(), false),
-        ],
-    );
-    assert_eq!(region.name, SPECIALISTS);
-    assert_eq!(region.kind, RegionKind::Pinned);
-    assert_eq!(region.volatility, Volatility::Stable);
-    assert_eq!(region.max_tokens, SPECIALISTS_TOKENS);
-    assert_eq!(
-        region_text(&region),
-        "- coder: does coder work\n- investigator: does investigator work (read-only)\n\
-         - scaffolder: does scaffolder work\n- mesh-checker: does mesh-checker work (read-only) \
-         (designed for this project; its model must read model/obj (meshes))\n- tidy: does \
-         tidy work (designed for this project)"
-    );
-}
-
-#[test]
-fn the_preferences_region_says_them_in_words() {
-    let preferences = policy::effective_preferences(None, &Default::default());
-    let region = preferences_region(&preferences);
-    assert_eq!(region.name, PREFERENCES);
-    assert_eq!(region.kind, RegionKind::Pinned);
-    assert_eq!(region.volatility, Volatility::Stable);
-    assert_eq!(region.max_tokens, PREFERENCES_TOKENS);
-    assert_eq!(region_text(&region), policy::describe(&preferences));
-}
-
-#[test]
-fn the_decisions_region_keeps_the_latest_thirty_accepted_by_id() {
-    let empty = decisions_region(&[decision(1, DecisionStatus::Superseded)]);
-    assert_eq!(empty.name, DECISIONS);
-    assert_eq!(
-        empty.kind,
-        RegionKind::HashMap {
-            max_entries: Some(RECENT_DECISIONS)
-        }
-    );
-    assert_eq!(empty.volatility, Volatility::Grows);
-    assert_eq!(empty.max_tokens, DECISIONS_TOKENS);
-    assert_eq!(empty.entry_count(), 0);
-    let mut ledger: Vec<DecisionRecord> = (1..=31)
-        .map(|n| decision(n, DecisionStatus::Accepted))
-        .collect();
-    ledger.push(decision(32, DecisionStatus::Rejected));
-    let region = decisions_region(&ledger);
-    let kept = entries(&region);
-    assert_eq!(kept.len(), RECENT_DECISIONS);
-    assert_eq!(kept[0], ("dec_2".into(), "Decision 2: choice 2".into()));
-    assert_eq!(kept[29], ("dec_31".into(), "Decision 31: choice 31".into()));
-}
-
-#[test]
-fn the_decisions_budget_evicts_the_oldest() {
-    let mut ledger: Vec<DecisionRecord> = (1..=3)
-        .map(|n| decision(n, DecisionStatus::Accepted))
-        .collect();
-    ledger[0].choice = "x".repeat(DECISIONS_TOKENS * 4 - 100);
-    ledger[1].choice = "y".repeat(400);
-    let region = decisions_region(&ledger);
-    assert_eq!(region.keys(), ["dec_2", "dec_3"]);
-    assert!(region.current_tokens <= DECISIONS_TOKENS);
-}
-
-#[test]
-fn the_tasks_region_lists_those_going_first_then_the_latest_finished() {
-    let empty = tasks_region(&[], RECENT_TASKS, &[]);
-    assert_eq!(empty.name, TASKS);
-    assert_eq!(empty.kind, RegionKind::HashMap { max_entries: None });
-    assert_eq!(empty.volatility, Volatility::Rewritten);
-    assert_eq!(empty.max_tokens, TASKS_TOKENS);
-    assert_eq!(empty.entry_count(), 0);
-    // The oldest is still running: it stays however many tasks follow.
-    let mut tasks = vec![task(
-        1,
-        TaskStatus::Running {
-            stage: Some("build".into()),
-        },
-        &[],
-    )];
-    tasks.extend((2..=12).map(|n| task(n, TaskStatus::Succeeded, &[])));
-    tasks.push(task(13, TaskStatus::Queued, &["a.js"]));
-    let region = tasks_region(&tasks, RECENT_TASKS, &[]);
-    let keys = region.keys();
-    assert_eq!(keys.len(), 2 + RECENT_TASKS);
-    assert_eq!(keys[..2], ["task_1", "task_13"]);
-    assert_eq!(keys[2], "task_3");
-    assert_eq!(keys.last(), Some(&"task_12"));
-    assert_eq!(
-        entries(&region)[0].1,
-        "- Task 1 [task_1] (coder, running: build; changes not landed): no files changed"
-    );
-    // More of them when the agent asked for every task.
-    assert_eq!(tasks_region(&tasks, 100, &[]).entry_count(), 13);
-}
-
-#[test]
-fn a_task_report_replaces_its_line_and_goes_last() {
-    let tasks: Vec<TaskRecord> = (1..=3)
-        .map(|n| task(n, TaskStatus::Succeeded, &[]))
-        .collect();
-    let reports = [
-        ("task_1".to_string(), "Task 1 in full".to_string()),
-        ("task_0".to_string(), "An older task in full".to_string()),
-    ];
-    let region = tasks_region(&tasks, 2, &reports);
-    assert_eq!(
-        entries(&region),
-        [
-            ("task_2".into(), tasks_line(&tasks[1])),
-            ("task_3".into(), tasks_line(&tasks[2])),
-            ("task_1".into(), "Task 1 in full".into()),
-            ("task_0".into(), "An older task in full".into()),
-        ]
-    );
-}
-
-fn tasks_line(task: &TaskRecord) -> String {
-    crate::context::task_line(task)
-}
-
-#[test]
-fn the_tasks_budget_evicts_the_oldest_finished_never_one_going() {
-    let summarized = |n: usize, status: TaskStatus| TaskRecord {
-        result: Some(TaskResult {
-            summary: "z".repeat(crate::context::TASK_SUMMARY_BYTES),
-            ..TaskResult::default()
-        }),
-        ..task(n, status, &[])
-    };
-    let going = |n| {
-        summarized(
-            n,
-            TaskStatus::Running {
-                stage: Some("s".repeat(TASKS_TOKENS)),
-            },
+fn an_agent_with_image_rules_is_told_how_to_draw() {
+    let catalog = KindCatalog::with_project(vec![
+        toml::from_str::<KindDef>(
+            r#"
+id = "icon"
+name = "Icon"
+description = "An icon"
+[[parts]]
+name = "art"
+accepts = ["image/png"]
+image = { size = "64x64" }
+"#,
         )
-    };
-    // Two long lines going, and finished ones that don't all fit beside them.
-    let mut tasks = vec![going(1)];
-    tasks.extend((2..=40).map(|n| summarized(n, TaskStatus::Succeeded)));
-    tasks.push(going(41));
-    let region = tasks_region(&tasks, 100, &[]);
-    let keys = region.keys();
-    assert_eq!(keys[..2], ["task_1", "task_41"]);
-    assert!(keys.len() < 41, "{keys:?}");
-    assert_eq!(keys.last(), Some(&"task_40"));
-    assert!(region.current_tokens <= TASKS_TOKENS);
+        .unwrap(),
+    ])
+    .0;
+    assert!(drawing(&[kind_ref("icon")], &catalog));
+    assert!(!drawing(&[kind_ref("icon")], &game_kinds()));
+    assert!(!drawing(&[kind_ref("sprite")], &game_kinds()));
+    assert!(!drawing(&[], &catalog));
 }
 
-fn view(id: &str, title: &str) -> ViewSpec {
-    ViewSpec {
-        id: id.to_string(),
-        title: title.to_string(),
-        description: String::new(),
-        doc: json!({"pipeui": 1}),
-        accepted: true,
-        storage: Default::default(),
-        error: None,
+#[test]
+fn media_regions_the_task_and_the_brief_are_pinned() {
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "task", "kind": "compacting", "budget": "2%"},
+        {"name": "brief", "kind": {"kind": "sliding_window", "max_items": 4}, "budget": "2%"},
+        {"name": "sheet", "kind": "compacting", "budget": "2%", "accepts": ["image/*"]},
+        {"name": "refs", "kind": "temporary", "budget": "2%", "accepts": ["video/mp4", "text/plain"]},
+        {"name": "ok", "kind": "pinned", "budget": "2%", "accepts": ["image/*"]},
+        {"name": "findings", "kind": "temporary", "budget": "2%", "accepts": ["text/plain"]},
+        {"name": "files", "kind": "compacting", "budget": "2%"},
+        {"name": "anything", "kind": "clearable", "budget": "2%", "accepts": ["*/*"]},
+    ]}});
+    let reasons = enforce(&mut graph, &facts());
+    for name in ["task", "brief", "sheet", "refs", "ok"] {
+        assert_eq!(region(&graph, name)["kind"], "pinned", "{name}");
     }
+    assert_eq!(region(&graph, "findings")["kind"], "temporary");
+    assert_eq!(region(&graph, "files")["kind"], "compacting");
+    assert_eq!(region(&graph, "anything")["kind"], "clearable");
+    assert!(why(&reasons, "sheet")[0].contains("see whole"));
+    assert!(why(&reasons, "task")[0].contains("never compacted"));
+    assert!(why(&reasons, "ok").is_empty());
+}
+
+fn staged(stage: Value) -> Value {
+    json!({
+        "layout": {"regions": [{"name": "conversation", "kind": "pinned", "budget": "10%"}]},
+        "stages": [stage],
+    })
 }
 
 #[test]
-fn the_panels_region_holds_each_panel_under_its_id() {
-    let empty = panels_region(&WorkspaceManifest::default(), |_| None);
-    assert_eq!(empty.name, PANELS);
-    assert_eq!(empty.kind, RegionKind::HashMap { max_entries: None });
-    assert_eq!(empty.volatility, Volatility::Rewritten);
-    assert_eq!(empty.max_tokens, PANELS_TOKENS);
-    assert_eq!(empty.entry_count(), 0);
-    let mut sketch = view("sketch", "Sketch");
-    sketch.accepted = false;
-    sketch.storage = panel::PanelStorage::Local;
-    sketch.error = Some("not JSON".to_string());
-    let workspace = WorkspaceManifest {
-        views: vec![view("roadmap", "Roadmap"), sketch],
-    };
-    let version = |id: &str| (id == "roadmap").then(|| "1a2b3c4d".to_string());
+fn every_tool_routes_out_of_the_conversation() {
+    let mut graph = staged(json!({"name": "build", "tools": [
+        "read_file", "list_dir", "write_file", "shell", "context_append", "ask_user_text",
+        "submit_output", "todo_add", "@mcp_tool", "which_command"
+    ], "tool_routing": {
+        "default_region": "conversation", "keep_results": true,
+        "tool_regions": {"write_file": "conversation", "which_command": "notes"}
+    }}));
+    let reasons = enforce(&mut graph, &facts());
+    let routes = &graph["stages"][0]["tool_routing"]["tool_regions"];
+    assert_eq!(routes["read_file"], "files");
+    assert_eq!(routes["list_dir"], "files");
+    assert_eq!(routes["shell"], "run_output");
+    assert_eq!(routes["@mcp_tool"], "run_output");
+    // On purpose: mapped to the conversation, or to a region of its own.
+    assert_eq!(routes["write_file"], "conversation");
+    assert_eq!(routes["which_command"], "notes");
+    for exempt in [
+        "context_append",
+        "ask_user_text",
+        "submit_output",
+        "todo_add",
+    ] {
+        assert_eq!(routes.get(exempt), None, "{exempt}");
+    }
+    assert_eq!(region(&graph, "files")["kind"]["kind"], "sliding_window");
+    assert_eq!(region(&graph, "run_output")["kind"], "temporary");
+    assert!(why(&reasons, "files")[0].contains("added"));
+    assert!(why(&reasons, "files")[1].contains("read_file"));
+    assert!(
+        why(&reasons, "run_output")
+            .iter()
+            .any(|why| why.contains("shell"))
+    );
+    // Routing a second time changes nothing.
+    let once = graph.clone();
+    assert!(
+        enforce(&mut graph, &facts())
+            .iter()
+            .all(|(name, _)| name != "files")
+    );
+    assert_eq!(graph, once);
+}
+
+#[test]
+fn a_stage_without_routing_gets_one_and_an_existing_region_is_reused() {
+    let mut graph = staged(json!({"name": "build", "tools": ["read_files", "shell"]}));
+    graph["layout"]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "files", "kind": "compacting", "budget": "20%"}));
+    let reasons = enforce(&mut graph, &facts());
+    let routing = &graph["stages"][0]["tool_routing"];
+    assert_eq!(routing["default_region"], "conversation");
+    assert_eq!(routing["tool_regions"]["read_files"], "files");
+    assert_eq!(region(&graph, "files")["kind"], "compacting");
+    assert_eq!(why(&reasons, "files").len(), 1);
+}
+
+#[test]
+fn a_default_region_outside_the_conversation_is_left_alone() {
+    let mut graph = staged(json!({"name": "build", "tools": ["shell"],
+        "tool_routing": {"default_region": "files"}}));
+    enforce(&mut graph, &facts());
     assert_eq!(
-        entries(&panels_region(&workspace, version)),
+        graph["stages"][0]["tool_routing"],
+        json!({"default_region": "files"})
+    );
+    assert!(!has_region(&graph, "run_output"));
+}
+
+#[test]
+fn a_stage_with_its_own_layout_is_routed_into_it_and_without_one_is_skipped() {
+    let mut own = json!({"stages": [{
+        "name": "build", "tools": ["shell"],
+        "layout": {"regions": [{"name": "conversation", "kind": "pinned", "budget": "50%"}]},
+    }]});
+    enforce(&mut own, &facts());
+    assert_eq!(
+        own["stages"][0]["layout"]["regions"][1]["name"],
+        "run_output"
+    );
+    assert_eq!(
+        own["stages"][0]["tool_routing"]["tool_regions"]["shell"],
+        "run_output"
+    );
+    let mut bare = json!({"stages": [{"name": "build", "tools": ["shell"]}, "odd"]});
+    let reasons = enforce(&mut bare, &facts());
+    assert_eq!(bare["stages"][0].get("tool_routing"), None);
+    assert!(reasons.iter().all(|(name, _)| !name.contains("run_output")));
+    let mut none = Value::Null;
+    assert!(
+        enforce(&mut none, &facts())
+            .iter()
+            .all(|(name, _)| name != "files")
+    );
+}
+
+#[test]
+fn what_polywright_sends_is_declared_once() {
+    let mut graph = json!({"inputs": [{"name": "task"}], "layout": {"regions": [
+        {"name": "task", "kind": "pinned", "budget": "2%"},
+        {"name": "panel", "kind": "pinned", "budget": "2%"},
+    ]}});
+    let reasons = declare_inputs(&mut graph, &facts());
+    let names: Vec<&str> = graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|input| input["name"].as_str())
+        .collect();
+    // `panel` is a region already, so it is the creator's own.
+    assert_eq!(names, ["task", "items", "media", "autonomy", "maintained"]);
+    assert_eq!(reasons.len(), 4);
+    assert!(reasons[0].1.contains("refuses context"));
+    assert!(declare_inputs(&mut graph, &facts()).is_empty());
+
+    let mut maker = json!({"layout": {"regions": []}});
+    let reasons = declare_inputs(
+        &mut maker,
+        &Facts {
+            read_only: false,
+            drawing: true,
+        },
+    );
+    let declared: Vec<&str> = reasons.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        declared,
         [
-            ("roadmap".into(), "Roadmap · 1a2b3c4d".into()),
-            (
-                "sketch".into(),
-                "Sketch · local · proposed · its file is broken".into()
-            ),
+            "items",
+            "media",
+            "panel",
+            "autonomy",
+            "maintained",
+            "drawing",
+            "live_view_protocol"
         ]
     );
+    assert_eq!(region(&maker, "live_view_protocol")["budget"], "4%");
+    // No layout, nothing to bind to.
+    assert!(declare_inputs(&mut json!({}), &facts()).is_empty());
+}
+
+fn budget(graph: &Value, name: &str) -> Value {
+    region(graph, name)["budget"].clone()
 }
 
 #[test]
-fn the_attachments_region_keeps_the_latest_by_item() {
-    assert!(attachments_region(&[text(Role::User, "hi")]).is_none());
-    let records: Vec<TranscriptRecord> = (0..RECENT_ATTACHMENTS + 2)
-        .map(|n| with_attachments("look", vec![attachment(n)]))
+fn budgets_are_raised_to_the_minimum_and_cut_to_fit() {
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "a", "kind": "pinned", "budget": "0.5%"},
+        {"name": "b", "kind": "pinned", "budget": {"percent": "70%", "max": 9000}},
+        {"name": "c", "kind": "pinned", "budget": "50%"},
+        {"name": "d", "kind": "pinned", "budget": 4000},
+        {"name": "e", "kind": "pinned", "budget": "lots"},
+    ]}});
+    let reasons = enforce(&mut graph, &facts());
+    // 1 + 70 + 50 + the 7% of declared inputs = 128, scaled by 100/128 and floored.
+    assert_eq!(budget(&graph, "a"), "1%");
+    assert_eq!(budget(&graph, "b"), json!({"percent": "54%", "max": 9000}));
+    assert_eq!(budget(&graph, "c"), "38%");
+    assert_eq!(budget(&graph, "d"), 4000);
+    assert_eq!(budget(&graph, "e"), "lots");
+    assert!(why(&reasons, "a")[0].contains("minimum"));
+    assert!(why(&reasons, "b")[0].contains("cut its budget from 70% to 54%"));
+}
+
+#[test]
+fn a_layout_that_fits_is_untouched_and_the_largest_gives_up_the_rounding() {
+    let mut fits =
+        json!({"layout": {"regions": [{"name": "a", "kind": "pinned", "budget": "60%"}]}});
+    enforce(&mut fits, &facts());
+    assert_eq!(budget(&fits, "a"), "60%");
+    // 33.4 x 3 and the declared inputs overflow: every share is cut and floored.
+    let mut thirds = json!({"layout": {"regions": [
+        {"name": "a", "kind": "pinned", "budget": "33.4%"},
+        {"name": "b", "kind": "pinned", "budget": "33.4%"},
+        {"name": "c", "kind": "pinned", "budget": "33.4%"},
+    ]}});
+    enforce(&mut thirds, &facts());
+    assert!(share(&budget(&thirds, "a")).unwrap() <= 33.0);
+    // So many regions that the minimums alone overflow: they stay at the
+    // minimum rather than looping.
+    let many: Vec<Value> = (0..120)
+        .map(|index| json!({"name": format!("r{index}"), "kind": "pinned", "budget": "1%"}))
         .collect();
-    let region = attachments_region(&records).unwrap();
-    assert_eq!(region.name, ATTACHMENTS);
-    assert_eq!(
-        region.kind,
-        RegionKind::HashMap {
-            max_entries: Some(RECENT_ATTACHMENTS)
-        }
+    let mut crowded = json!({"layout": {"regions": many}});
+    enforce(&mut crowded, &facts());
+    assert_eq!(budget(&crowded, "r0"), "1%");
+    // A mix where the floor of the minimum overshoots and the largest pays.
+    let mut mixed_regions = vec![json!({"name": "big", "kind": "pinned", "budget": "50%"})];
+    mixed_regions.extend(
+        (0..60)
+            .map(|index| json!({"name": format!("s{index}"), "kind": "pinned", "budget": "1.2%"})),
     );
-    assert_eq!(region.volatility, Volatility::Grows);
-    assert_eq!(region.max_tokens, ATTACHMENTS_TOKENS);
-    let kept = entries(&region);
-    assert_eq!(kept.len(), RECENT_ATTACHMENTS);
-    assert_eq!(kept[0].0, "attachment/pic2");
-    assert!(kept[0].1.starts_with("[image/png"), "{}", kept[0].1);
-    assert!(kept[0].1.ends_with("pic2.png"), "{}", kept[0].1);
+    let mut mixed = json!({"layout": {"regions": mixed_regions}});
+    enforce(&mut mixed, &facts());
+    let total: f64 = mixed["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|region| share(&region["budget"]))
+        .sum();
+    assert!(total <= 100.0, "{total}");
 }
 
 #[test]
-fn a_file_reference_is_kept_under_its_path_and_lines() {
-    let whole = FileContext::whole("README.md");
-    let lines = FileContext::selected("src/a.rs", (3, 9), "let a = 1;\n");
-    assert_eq!(file_ref_key(&whole), "README.md");
-    assert_eq!(file_ref_key(&lines), "src/a.rs:3-9");
+fn a_regionless_graph_and_a_stage_layout_budget_are_handled() {
+    let mut graph = json!({"layout": {}, "stages": [{"layout": {"regions": [
+        {"name": "a", "kind": "pinned", "budget": "80%"},
+        {"name": "b", "kind": "pinned", "budget": "80%"},
+    ]}}]});
+    enforce(&mut graph, &facts());
+    assert_eq!(graph["stages"][0]["layout"]["regions"][0]["budget"], "50%");
 }
 
 #[test]
-fn the_file_refs_region_holds_what_the_user_selected() {
-    assert!(file_refs_region(&[text(Role::User, "hi")]).is_none());
-    let records = [
-        about_file("Summarize it", FileContext::whole("README.md")),
-        about_file(
-            "Fix it",
-            FileContext::selected("README.md", (2, 5), "```sh\nls\n```\n"),
-        ),
-        // Asked again about the same lines: the newer replaces the older.
-        about_file(
-            "And now?",
-            FileContext::selected("README.md", (2, 5), "ls -la\n"),
-        ),
+fn the_record_says_what_each_region_is_and_why() {
+    let graph = json!({"layout": {"regions": [
+        {"name": "brief", "kind": "pinned", "budget": "5%"},
+        {"name": "shots", "kind": {"kind": "keyed", "max_entries": 10}, "budget": {"percent": "7%"}},
+        {"name": "log", "kind": "temporary", "budget": 500},
+        {"name": "odd", "kind": "temporary", "budget": true},
+        {"kind": "temporary"},
+    ]}});
+    let chosen = vec![
+        RegionChoice {
+            name: "brief".to_string(),
+            reason: " The brief is what the run is for. ".to_string(),
+            on_continue: Some(Continuation::Keep),
+            ..RegionChoice::default()
+        },
+        RegionChoice {
+            name: "gone".to_string(),
+            reason: "not in the graph".to_string(),
+            ..RegionChoice::default()
+        },
     ];
-    let region = file_refs_region(&records).unwrap();
-    assert_eq!(region.name, FILE_REFS);
+    let repairs: Reasons = vec![("brief".to_string(), "PolyWright pinned it.".to_string())];
+    let record = choices(&graph, &chosen, &repairs);
+    assert_eq!(record.len(), 5);
     assert_eq!(
-        region.kind,
-        RegionKind::HashMap {
-            max_entries: Some(RECENT_FILE_REFS)
+        record[0],
+        RegionChoice {
+            name: "brief".to_string(),
+            kind: "pinned".to_string(),
+            budget: "5%".to_string(),
+            reason: "The brief is what the run is for. PolyWright pinned it.".to_string(),
+            on_continue: Some(Continuation::Keep),
         }
     );
-    assert_eq!(region.volatility, Volatility::Grows);
-    assert_eq!(region.max_tokens, FILE_REFS_TOKENS);
     assert_eq!(
-        entries(&region),
-        [
-            (
-                "README.md".into(),
-                "The whole of `README.md`, open in the editor; read_file reads it.".into()
-            ),
-            (
-                "README.md:2-5".into(),
-                "Lines 2-5 of `README.md`, selected in the editor:\n```\nls -la\n```".into()
-            ),
-        ]
+        (record[1].kind.as_str(), record[1].budget.as_str()),
+        ("keyed", "7%")
     );
-    // A selection holding a fence is fenced with a longer one.
-    let fenced = file_ref(&FileContext::selected("a.md", (1, 3), "```sh\nls\n```"));
-    assert_eq!(
-        fenced,
-        "Lines 1-3 of `a.md`, selected in the editor:\n````\n```sh\nls\n```\n````"
-    );
+    assert_eq!(record[1].reason, "");
+    assert_eq!(record[2].budget, "500 tokens");
+    assert_eq!(record[3].budget, "");
+    assert_eq!(record[4].name, "");
+    assert!(choices(&json!({}), &chosen, &repairs).is_empty());
 }
 
 #[test]
-fn the_file_refs_region_keeps_the_latest_eight() {
-    let records: Vec<TranscriptRecord> = (0..RECENT_FILE_REFS + 1)
-        .map(|n| about_file("this?", FileContext::whole(&format!("f{n}.md"))))
-        .collect();
-    let region = file_refs_region(&records).unwrap();
-    assert_eq!(region.entry_count(), RECENT_FILE_REFS);
-    assert_eq!(region.keys()[0], "f1.md");
-}
+fn the_sprite_artist_and_gameplay_builder_meet_the_rules() {
+    let mut artist = sprite_artist()["graph"].clone();
+    crate::repair::region_shapes(&mut artist);
+    let reasons = enforce(&mut artist, &facts());
+    // Its picture regions were pinned already; its plan stage's shell and
+    // writes now have a region instead of the conversation.
+    assert_eq!(region(&artist, "sprite")["kind"], "pinned");
+    let routes = &artist["stages"][0]["tool_routing"]["tool_regions"];
+    assert_eq!(routes["shell"], "run_output");
+    assert_eq!(routes["write_file"], "run_output");
+    assert_eq!(routes["read_file"], "sprite");
+    assert!(has_region(&artist, "run_output"));
+    for name in ["items", "media", "panel"] {
+        assert_eq!(region(&artist, name)["kind"], "pinned");
+        assert!(!why(&reasons, name).is_empty(), "{name}");
+    }
 
-#[test]
-fn the_origin_region_holds_each_entry_and_rolls_off_the_oldest() {
-    assert!(origin_region(Vec::new()).is_none());
-    let region = origin_region(vec!["from the panel".into(), "left out".into()]).unwrap();
-    assert_eq!(region.name, ORIGIN);
-    assert_eq!(region.kind, RegionKind::Temporary);
-    assert_eq!(region.volatility, Volatility::Rewritten);
-    assert_eq!(region.max_tokens, ORIGIN_TOKENS);
-    assert_eq!(region_text(&region), "from the panel\n\nleft out");
-    // Past its budget the oldest rolls off; one larger than it is left out.
-    let half = "p".repeat(ORIGIN_TOKENS * 2);
-    let full = origin_region(vec![half.clone(), half.clone(), "last".into()]).unwrap();
-    assert_eq!(region_text(&full), format!("{half}\n\nlast"));
-    let huge = origin_region(vec!["x".repeat(ORIGIN_TOKENS * 5), "kept".into()]).unwrap();
-    assert_eq!(region_text(&huge), "kept");
+    let mut builder = gameplay_builder().graph;
+    let builder_facts = Facts {
+        read_only: false,
+        drawing: false,
+    };
+    enforce(&mut builder, &builder_facts);
+    assert!(has_region(&builder, "live_view_protocol"));
+    assert_eq!(
+        builder["stages"][0]["tool_routing"]["tool_regions"]["write_file"],
+        "run_output"
+    );
+    assert_eq!(
+        builder["stages"][1]["tool_routing"]["tool_regions"]["shell"],
+        "run_output"
+    );
+    // The report stage has only submit_output, which is exempt.
+    assert_eq!(builder["stages"][2].get("tool_routing"), None);
+    let total: f64 = builder["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|region| share(&region["budget"]))
+        .sum();
+    assert!(total <= 100.0, "{total}");
 }

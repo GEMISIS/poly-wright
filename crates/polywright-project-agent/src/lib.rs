@@ -49,6 +49,7 @@ mod builder_briefs;
 mod calls;
 mod capabilities;
 mod context;
+mod context_regions;
 mod conversation;
 mod creator;
 mod declared;

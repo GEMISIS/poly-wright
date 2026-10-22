@@ -568,6 +568,7 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
         read_only: agent.read_only,
         needs: Vec::new(),
         route: None,
+        regions: Vec::new(),
         model_reason: String::new(),
         graph: Value::Null,
         created_at: Utc::now(),

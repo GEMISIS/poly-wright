@@ -266,7 +266,15 @@ fn propose(rig: &Rig, specialist: polywright_core::specialist::ProjectSpecialist
 fn a_proposal_shows_what_the_specialist_may_do_and_needs() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![text(Who::User, "Check the meshes")]);
-    propose(&rig, mesh_specialist(), &[]);
+    let mut meshes = mesh_specialist();
+    meshes.regions = vec![polywright_core::specialist::RegionChoice {
+        name: "brief".to_string(),
+        kind: "pinned".to_string(),
+        budget: "5%".to_string(),
+        reason: "the plan every stage follows".to_string(),
+        on_continue: Some(polywright_core::specialist::Continuation::Keep),
+    }];
+    propose(&rig, meshes, &[]);
     rig.harness.run();
     assert!(rig.has_label("NEW SPECIALIST"));
     assert!(rig.has_label("Mesh checker"));
@@ -283,6 +291,9 @@ fn a_proposal_shows_what_the_specialist_may_do_and_needs() {
     assert!(rig.has_label_containing("Tools: read_file (allow), list_dir (allow)"));
     assert!(rig.has_label("Content: model/obj (Read) — it reads the meshes"));
     assert!(rig.has_label("First model: openai/gpt-4o"));
+    assert!(rig.has_label(
+        "Region brief: pinned, 5% (the plan every stage follows; keeps when continued)"
+    ));
     assert!(!rig.has_label("Leviath’s check of its graph found:"));
 }
 

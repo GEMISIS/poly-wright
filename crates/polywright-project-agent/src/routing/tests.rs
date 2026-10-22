@@ -5,7 +5,7 @@ use polywright_backend::region_text;
 use serde_json::json;
 
 use super::*;
-use crate::regions::{CHECKS, FILE_READS, PANEL_READS};
+use crate::context_regions::{CHECKS, FILE_READS, PANEL_READS};
 
 fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
     TurnItem::ToolCall {

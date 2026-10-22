@@ -38,7 +38,7 @@ use polywright_core::item::ItemKey;
 use serde_json::Value;
 
 use crate::budget::HAND_OFF_NOW;
-use crate::regions::{
+use crate::context_regions::{
     CHECKS, CHECKS_KEPT, CHECKS_TOKENS, FILE_READS, FILE_READS_KEPT, FILE_READS_TOKENS,
     PANEL_READS, PANEL_READS_KEPT, PANEL_READS_TOKENS, TASKS,
 };

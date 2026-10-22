@@ -1075,6 +1075,24 @@ pub(crate) fn specialist_draft() -> Value {
             },
             "consumes": kind_refs("The project's kinds it takes in, from `kinds`."),
             "produces": kind_refs("The project's kinds it hands back, from `kinds`: each file its run hands back becomes an item of one of these, by its type."),
+            "regions": {
+                "type": "array",
+                "description": "One entry per context region that is not a plain text input: why it is the kind and size it is, and what a continued run does with it. PolyWright reads the kind and budget from the graph.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "The region's name in the graph's layout."},
+                        "reason": {"type": "string", "description": "One line: what it holds and why that kind and size fit."},
+                        "on_continue": {
+                            "type": "string",
+                            "enum": ["keep", "clear", "compact"],
+                            "description": "What a follow-up task on a finished run does with it."
+                        }
+                    },
+                    "required": ["name", "reason"],
+                    "additionalProperties": false
+                }
+            },
             "graph": {
                 "type": "object",
                 "description": "Its run graph: the JSON form of a Leviath [graph] table."

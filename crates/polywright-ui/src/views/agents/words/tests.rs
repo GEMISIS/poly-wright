@@ -157,3 +157,50 @@ fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
         ]
     );
 }
+
+#[test]
+fn a_region_reads_as_its_kind_budget_and_reason() {
+    let region = |name: &str, kind: &str, budget: &str, reason: &str, on_continue| RegionChoice {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        budget: budget.to_string(),
+        reason: reason.to_string(),
+        on_continue,
+    };
+    let lines = region_lines(&[
+        region(
+            "brief",
+            "pinned",
+            "5%",
+            "the plan every stage follows",
+            Some(Continuation::Keep),
+        ),
+        region(
+            "run_output",
+            "temporary",
+            "8%",
+            "",
+            Some(Continuation::Clear),
+        ),
+        region(
+            "conversation",
+            "compacting",
+            "",
+            "old turns may go",
+            Some(Continuation::Compact),
+        ),
+        region("task", "pinned", "2%", "", None),
+        region("bare", "", "", "", None),
+    ]);
+    assert_eq!(
+        lines,
+        [
+            "brief: pinned, 5% (the plan every stage follows; keeps when continued)",
+            "run_output: temporary, 8% (clears when continued)",
+            "conversation: compacting (old turns may go; compacts when continued)",
+            "task: pinned, 2%",
+            "bare: ",
+        ]
+    );
+    assert!(region_lines(&[]).is_empty());
+}
