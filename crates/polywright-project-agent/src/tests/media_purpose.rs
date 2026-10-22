@@ -502,3 +502,23 @@ fn a_models_table_that_cannot_be_saved_is_warned_about_and_the_refusal_still_tol
     let kept = std::fs::read_to_string(marker.join(routing::ROUTING_FILE)).unwrap();
     assert_eq!(kept, "not [ toml");
 }
+
+#[test]
+fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions() {
+    use leviath_runtime::spec::graph::RunGraph;
+    use leviath_runtime::spec::issues::SpecPath;
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let mut graph = music_maker().graph;
+    graph["layout"]["total_budget_tokens"] = json!(100_000);
+    assert!(crate::repair::media_stages(&mut graph, &registry));
+    let render = &graph["stages"][1];
+    assert_eq!(render["prompt_regions"], json!(["brief"]));
+    let parsed: RunGraph = serde_json::from_value(graph.clone()).expect("Leviath reads the graph");
+    let checked = parsed.validate(&SpecPath::root().field("graph"));
+    assert!(checked.is_ok(), "{checked:?}");
+    // The check has teeth: a prompt region the graph doesn't declare is refused.
+    let mut ghost = graph;
+    ghost["stages"][1]["prompt_regions"] = json!(["ghost"]);
+    let parsed: RunGraph = serde_json::from_value(ghost).expect("Leviath reads the graph");
+    assert!(parsed.validate(&SpecPath::root().field("graph")).is_err());
+}
