@@ -105,7 +105,7 @@ fn parts_a_graph_does_not_declare_are_folded_into_the_task() {
 #[test]
 fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
     let req = request(json!({ "entry": "a", "inputs": [{ "name": "task" }] }));
-    let spawn = spawn_request(&req, "w1");
+    let spawn = spawn_request(&req, "w1", "k1");
     assert_eq!(spawn["source"], json!({ "graph": req.graph }));
     assert_eq!(spawn["workdir"], "/p/.polywright/worktrees/task_1");
     // Only the file writers go ahead; never `unattended`, which would waive
@@ -121,11 +121,11 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
             { "key": "polywright.project", "value": "todo" },
             { "key": "polywright.task", "value": "task_1" },
             { "key": "polywright.window", "value": "w1" },
-        ], "idempotencyKey": "task_1" })
+        ], "idempotencyKey": "k1" })
     );
     let mut attended = req.clone();
     attended.unattended = false;
-    let spawn = spawn_request(&attended, "w1");
+    let spawn = spawn_request(&attended, "w1", "k1");
     // Left out, never null: `@oneOf` refuses a null.
     assert_eq!(spawn.get("launch"), None);
     assert!(!spawn.to_string().contains("null"));
@@ -135,13 +135,13 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
 fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
     let mut req = request(coder());
     req.allow = vec!["github__create_issue".into(), "github__create_gist".into()];
-    let spawn = spawn_request(&req, "w1");
+    let spawn = spawn_request(&req, "w1", "k1");
     assert_eq!(
         spawn["launch"],
         json!({ "allow": ["write_file", "edit_file", "github__create_issue", "github__create_gist"] })
     );
     req.unattended = false;
-    let spawn = spawn_request(&req, "w1");
+    let spawn = spawn_request(&req, "w1", "k1");
     assert_eq!(
         spawn["launch"],
         json!({ "allow": ["github__create_issue", "github__create_gist"] })
@@ -150,7 +150,7 @@ fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
     assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     req.run_without_asking = true;
     assert_eq!(
-        spawn_request(&req, "w1")["launch"],
+        spawn_request(&req, "w1", "k1")["launch"],
         json!({ "unattended": { "all": true } })
     );
 }
@@ -161,7 +161,7 @@ fn a_user_who_lets_agents_run_without_asking_waives_every_prompt() {
         let mut req = request(coder());
         req.unattended = unattended;
         req.run_without_asking = true;
-        let spawn = spawn_request(&req, "w1");
+        let spawn = spawn_request(&req, "w1", "k1");
         assert_eq!(spawn["launch"], json!({ "unattended": { "all": true } }));
         assert!(spawn["launch"].get("allow").is_none(), "{spawn}");
     }
@@ -440,9 +440,9 @@ fn attachments() -> Vec<TaskAttachment> {
 #[test]
 fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
     let mut req = request(coder());
-    assert_eq!(spawn_request(&req, "w1").get("attachments"), None);
+    assert_eq!(spawn_request(&req, "w1", "k1").get("attachments"), None);
     req.attachments = attachments();
-    let spawn = spawn_request(&req, "w1");
+    let spawn = spawn_request(&req, "w1", "k1");
     assert_eq!(
         spawn["attachments"],
         json!([
@@ -501,12 +501,12 @@ fn spawn_requests_match_leviath_s_schema() {
         let mut req = request(coder());
         req.unattended = unattended;
         req.run_without_asking = run_without_asking;
-        let variables = json!({ "request": spawn_request(&req, "w1") });
+        let variables = json!({ "request": spawn_request(&req, "w1", "k1") });
         assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     }
     // The check bites: an unknown key, a wrong type, and a `@oneOf` with two
     // members are each refused.
-    let good = json!({ "request": spawn_request(&request(coder()), "w1") });
+    let good = json!({ "request": spawn_request(&request(coder()), "w1", "k1") });
     for (launch, expected) in [
         (
             json!({ "allowed": ["write_file"] }),

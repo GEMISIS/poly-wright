@@ -329,10 +329,46 @@ async fn a_spawn_whose_answer_was_lost_is_sent_again_under_its_key() {
     let sent = rig.mock.requests("PolywrightSpawn");
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].variables, sent[1].variables);
-    assert_eq!(
-        sent[0].variables["request"]["delivery"]["idempotencyKey"],
-        "t1"
-    );
+    let key = sent[0].variables["request"]["delivery"]["idempotencyKey"]
+        .as_str()
+        .expect("a key");
+    assert!(key.starts_with("t1_"), "{key}");
+}
+
+#[tokio::test]
+async fn each_run_a_task_starts_is_spawned_under_its_own_key() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    // One task starts a planner, then a builder: two spawns, two runs.
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on(
+            "PolywrightResult",
+            result_reply("r1", "COMPLETE", "Planned"),
+        );
+    let (sink, events) = recorder();
+    backend.start(request("t1"), sink).await.expect("first");
+    wait_finished(&events).await;
+    rig.mock
+        .on("PolywrightSpawn", spawned("r2"))
+        .on("PolywrightRun", run_reply(run("r2", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r2", "COMPLETE", "Built"));
+    let (sink, events) = recorder();
+    backend.start(request("t1"), sink).await.expect("second");
+    wait_finished(&events).await;
+    let sent = rig.mock.requests("PolywrightSpawn");
+    let keys: Vec<&str> = sent
+        .iter()
+        .map(|sent| {
+            sent.variables["request"]["delivery"]["idempotencyKey"]
+                .as_str()
+                .expect("a key")
+        })
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
 }
 
 #[tokio::test]
