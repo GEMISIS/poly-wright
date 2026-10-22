@@ -18,6 +18,9 @@ uuid = { workspace = true }
 dirs = { workspace = true }
 thiserror = { workspace = true }
 dunce = { workspace = true }
+# The explorer's scan walks a project the way git sees it: .gitignore,
+# .ignore and the global excludes.
+ignore = { workspace = true }
 tracing = { workspace = true }
 pipeui-core = { workspace = true }
 # The live app views' registry the worker shares with the window.

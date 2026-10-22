@@ -169,6 +169,7 @@ impl Service {
             model: settings.model,
             project_state: self.store.exists(),
             git_repo: self.vcs.is_repo(),
+            show_version_control: self.shows_version_control(),
             git_note,
             autonomy: project_level.unwrap_or(settings.autonomy),
             autonomy_from_project: project_level.is_some(),

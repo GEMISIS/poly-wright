@@ -89,6 +89,12 @@ description = "The project's kinds: each one's slots and the file types they tak
 binds = [{ region = "kinds" }]
 
 [[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "What PolyWright's explorer found reading the project: its domains, structure, workflows, docs, tools and kinds on disk, and which agents suit its kind of work."
+binds = [{ region = "project_map" }]
+
+[[graph.inputs]]
 name = "models"
 type = { kind = "text", multiline = true }
 description = "The models the user can reach, with what each takes and makes, and the user's provider order."
@@ -115,6 +121,7 @@ regions = [
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "resolved_models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -176,8 +183,11 @@ that writes, edits or runs a command. Don't try.
 
 Before designing anything, learn what the specialist will work with in THIS
 project:
-1. Start from `tree`, `architecture` and `project`: the project's kind,
+1. Start from `project_map` (what PolyWright's explorer found: the kind of
+   work, every area, its workflows and tools, and which agents suit that
+   work), then `tree`, `architecture` and `project`: the project's kind,
    its layout and its workflow (for software, how it is built and tested).
+   Don't re-read what the map already says.
 2. Find the files of the kind the task is about (for a mesh checker: where
    the .obj files live, how big they are, what makes them) and read a few.
    When it consumes or produces the project's kinds, read a few of their

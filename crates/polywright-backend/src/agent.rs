@@ -62,6 +62,12 @@ pub struct AgentCatalog {
     /// builder per panel, in parallel. Not dispatchable itself; a panel
     /// designer task runs it once its plan is in.
     pub panel_builder: SpecialistDefinition,
+    /// The project explorer: reads a project that already has files, before
+    /// it is set up, and hands back its map. Not dispatchable itself;
+    /// PolyWright starts it before the Project Creator's interview. A
+    /// catalog whose explorer has no graph (`null`) maps projects from
+    /// PolyWright's scan alone.
+    pub project_explorer: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -105,6 +111,7 @@ mod tests {
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
             panel_builder: specialist("panel_builder", false),
+            project_explorer: specialist("project-explorer", true),
         }
     }
 

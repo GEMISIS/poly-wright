@@ -6,6 +6,7 @@
 //! addressed: a blob is written once, under the hash of its bytes, and a
 //! write whose bytes do not hash to the name it gives is refused.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use leviath_core::mime::{is_sha256_hex, sha256_hex};
@@ -14,12 +15,12 @@ use serde::de::DeserializeOwned;
 
 use super::{
     BLOBS_DIR, FsStateStore, ITEMS_DIR, ItemStore, KINDS_DIR, MIME_TYPES_FILE, MemoryStateStore,
-    StoreError, file_stem, invalid, io, is_record_id, list_files, panels,
+    StoreError, adopted, file_stem, invalid, io, is_record_id, list_files, panels,
 };
-use crate::MARKER_DIR;
 use crate::files;
 use crate::item::{ItemKey, ItemRecord};
-use crate::kind::{KindDef, KindId};
+use crate::kind::{KindDef, KindId, Layout};
+use crate::{ItemId, MARKER_DIR};
 
 /// A kind's or an item's file extension.
 const RECORD_EXTENSION: &str = "toml";
@@ -161,41 +162,61 @@ impl ItemStore for FsStateStore {
 
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         let path = self.item_path(key)?;
-        match files::read_if_exists(&path).map_err(io(&path))? {
-            Some(text) => toml::from_str(&text)
-                .map(Some)
-                .map_err(|e| invalid(&path, &e)),
-            None => Ok(None),
-        }
+        let record = match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => Some(toml::from_str(&text).map_err(|e| invalid(&path, &e))?),
+            None => None,
+        };
+        let adopting = self.adopting(&key.kind)?;
+        let found = adopting.and_then(|adopting| adopting.one(&key.id));
+        Ok(match (record, found) {
+            (Some(record), found) => Some(adopted::in_place(&self.root, record, found)),
+            (None, found) => found,
+        })
     }
 
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
         let dir = self.items_dir(kind);
         let records = read_records::<ItemRecord>(&dir, "item")?;
-        Ok(records
+        let mut items: BTreeMap<ItemId, ItemRecord> = records
             .into_iter()
             .filter(|(name, item)| {
                 let file = record_file(&dir, name);
                 let holds = format!("{}/{}", item.kind, item.id.0);
                 named_after(&file, &format!("{kind}/{name}"), &holds)
             })
-            .map(|(_, item)| item)
-            .collect())
+            .map(|(_, item)| (item.id.clone(), item))
+            .collect();
+        let adopted = self.adopting(kind)?.map(|adopting| adopting.all());
+        for found in adopted.into_iter().flatten() {
+            let record = items.remove(&found.id);
+            let item = match record {
+                Some(record) => adopted::in_place(&self.root, record, Some(found)),
+                None => found,
+            };
+            items.insert(item.id.clone(), item);
+        }
+        Ok(items.into_values().collect())
     }
 
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         let dir = self.file(ITEMS_DIR);
         let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Ok(entries) => entries.flatten().collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(io(&dir)(error)),
         };
+        let adopting = self
+            .load_kinds()?
+            .into_iter()
+            .filter(|kind| kind.layout.as_ref().is_some_and(Layout::adopts));
         let mut kinds: Vec<KindId> = entries
-            .flatten()
+            .iter()
             .filter(|entry| entry.path().is_dir())
             .filter_map(|entry| KindId::new(&entry.file_name().to_string_lossy()).ok())
+            .chain(adopting.map(|kind| kind.id))
             .collect();
         kinds.sort();
+        kinds.dedup();
         let mut items = Vec::new();
         for kind in &kinds {
             items.extend(self.load_items(kind)?);
@@ -212,7 +233,14 @@ impl ItemStore for FsStateStore {
 
     fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
         self.require()?;
-        remove(&self.item_path(key)?)
+        let path = self.item_path(key)?;
+        // An item read from the project's own files would only be found
+        // again: its files are the user's to remove.
+        let adopting = self.adopting(&key.kind)?;
+        if let Some(dir) = adopting.and_then(|adopting| adopting.folder_of(&key.id)) {
+            return Err(adopted::not_removed(path, &key.kind, &key.id, &dir));
+        }
+        remove(&path)
     }
 
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {

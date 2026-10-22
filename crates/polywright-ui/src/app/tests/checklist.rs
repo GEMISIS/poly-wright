@@ -177,12 +177,31 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
     );
     let git = rows(&loaded(SetupReport {
         git_repo: false,
+        show_version_control: true,
         git_note: Some("Inside the repository at /code.".to_string()),
         ..ready_report()
     }));
     assert_eq!(git[2].details, "Inside the repository at /code.");
     assert_eq!(git[2].state, RowState::Optional, "never required");
     assert_eq!(summary(&git), ALL_SET);
+    // A film edit with no repository: its work is not code, so version
+    // control is not on its list at all.
+    let film = rows(&loaded(SetupReport {
+        git_repo: false,
+        show_version_control: false,
+        ..ready_report()
+    }));
+    let items: Vec<Item> = film.iter().map(|row| row.item).collect();
+    assert_eq!(items, [Item::Model, Item::TaskRunner, Item::ProjectConfig]);
+    assert_eq!(summary(&film), ALL_SET);
+    // A folder that already is a repository shows it whatever its work.
+    let kept = rows(&loaded(SetupReport {
+        git_repo: true,
+        show_version_control: false,
+        ..ready_report()
+    }));
+    assert_eq!(kept[2].item, Item::VersionControl);
+    assert_eq!(kept[2].state, RowState::Ready);
     assert_eq!(
         Item::VersionControl.step(),
         "set up version control, if you want it."

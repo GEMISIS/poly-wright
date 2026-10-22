@@ -140,6 +140,12 @@ type = { kind = "text", multiline = true }
 description = "The plan the project scaffolder wrote for a new project, when this is its panel design."
 binds = [{ region = "scaffold_plan" }]
 
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "What PolyWright's explorer found reading the project: its domains, every top folder by type and count, workflows and commands, docs, tools and kinds on disk, and which panels suit its kind of work and what to leave out."
+binds = [{ region = "project_map" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -152,6 +158,7 @@ regions = [
     { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -163,7 +170,7 @@ regions = [
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
-    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "SUMMARY.md", "OUTLINE.md", "outline.md", "PLAN.md", "NOTES.md", "book.toml", "_quarto.yml", "DESCRIPTION", "project.godot"] } },
+    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "SUMMARY.md", "OUTLINE.md", "outline.md", "PLAN.md", "NOTES.md", "book.toml", "_quarto.yml", "DESCRIPTION", "project.godot"] } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "5%" },
@@ -202,10 +209,15 @@ briefs.
 
 This stage only reads. Find out what the panels should show, in a few
 batched reads (read_files takes several paths at once):
-1. What the project is: `project` and `request` say its kind, its tools and
-   its workflow. It may be any kind of work: a weekly video channel, a
-   bakery's social media, a book, research, or software. Never assume it is
-   code.
+1. What the project is: `project_map`, when it is there, is what
+   PolyWright's explorer found reading the whole project (its kinds of
+   work, every top folder by type and count, its commands, tools and kinds
+   on disk) and which panels suit that work and what to leave out: start
+   from it, and don't read again what it already says. `project` and
+   `request` say its kind, its tools and its workflow. It may be any kind
+   of work: a weekly video channel, a bakery's social media, a book, a video
+   edit, research, or software. Never assume it is code, and never plan
+   source control, commit or build panels for work that isn't.
 2. The tree (`tree`) and what is written about the project already
    (`docs`): its folders, its files (footage, drafts, images, data, code)
    and how they are kept.
@@ -215,9 +227,12 @@ batched reads (read_files takes several paths at once):
    software: the manifests (package.json, Cargo.toml, pyproject.toml, go.mod
    and the like), the main parts and the files that implement each, and the
    exact commands that build, test, lint or deploy it, as an argv.
-4. What exists already: `.polywright/project.toml`, and the panels in
-   `.polywright/panels/` (one JSON file each, its assets in a folder of the
-   same name), so you add to them rather than repeat them.
+4. What exists already: the panels in `.polywright/panels/` (one JSON file
+   each, its assets in a folder of the same name), so you add to them
+   rather than repeat them. `project`, `kinds` and `scope` already carry
+   the rest of `.polywright/`: list `.polywright/panels/` once and read at
+   most two files under `.polywright/` in all. Your reads are for the
+   project, not PolyWright's own configuration.
 A new project may hold little more than its starting setup: then the
 proposal and the setup plan in `request` are the source of truth for what
 is planned, and you need not look for files that are not there yet.

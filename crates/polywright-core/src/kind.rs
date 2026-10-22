@@ -257,7 +257,22 @@ pub struct RefDef {
 }
 
 /// Where a kind's files go in the project: a folder, and a file name
-/// pattern within it.
+/// pattern within it, for the items PolyWright makes.
+///
+/// A layout may also adopt items already on disk, as they are (see
+/// [`adopt`]): `discover` is a glob, relative to the project root, whose
+/// every match is one item, and `parts` says which of the item's files
+/// fill each slot, as globs relative to the item's folder. The item store
+/// reads such items in place; new ones still go where `folder` and `file`
+/// say.
+///
+/// ```toml
+/// [layout]
+/// folder = "crates"
+/// file = "{id}/{slot}.{ext}"
+/// discover = "crates/*/Cargo.toml"
+/// parts = { manifest = "Cargo.toml", source = "src/**/*.rs" }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
     /// The folder, relative to the project root, such as `art/characters`.
@@ -268,6 +283,16 @@ pub struct Layout {
     /// extension. [`DEFAULT_LAYOUT_FILE`] when none is given.
     #[serde(default = "default_layout_file")]
     pub file: String,
+    /// The glob whose every match is an item already on disk, such as
+    /// `crates/*/Cargo.toml` (each crate's folder is an item, named after
+    /// the folder) or `levels/*.json` (each file is an item, named after
+    /// the file); `None` adopts nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discover: Option<String>,
+    /// For an adopting layout, each slot's files as a glob relative to the
+    /// item's folder, such as `src/**/*.rs`; `{id}` is the item's id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, String>,
 }
 
 fn default_layout_file() -> String {
@@ -275,9 +300,24 @@ fn default_layout_file() -> String {
 }
 
 impl Layout {
+    /// A layout that keeps new items' files in `folder`, named by `file`,
+    /// and adopts nothing.
+    pub fn new(folder: &str, file: &str) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            file: file.to_owned(),
+            discover: None,
+            parts: BTreeMap::new(),
+        }
+    }
+
     /// The project file for part `n` of `slot` of the item `id`, with the
     /// extension `ext`; the message says why the result is not a project
-    /// path.
+    /// path. An adopting layout puts a new item's part in the item's own
+    /// folder, when it knows where that is ([`Layout::item_dir`]), at a
+    /// path its slot's glob matches, so the item store finds it there: one
+    /// named file as it is (`manifest = "Cargo.toml"`), and a glob filled
+    /// in (`src/**/*.rs` is `src/<id>.rs`, `{id}.*` is `<id>.<ext>`).
     pub fn path_for(
         &self,
         id: &str,
@@ -285,6 +325,15 @@ impl Layout {
         n: usize,
         ext: &str,
     ) -> Result<ProjectPath, String> {
+        let named = self
+            .parts
+            .get(slot)
+            .map(|glob| glob.replace("{id}", id))
+            .and_then(|glob| adopt::fill(&glob, &adopt::numbered(id, n), ext))
+            .zip(self.item_dir(id));
+        if let Some((name, dir)) = named {
+            return ProjectPath::new(&format!("{dir}/{name}"));
+        }
         let file = self
             .file
             .replace("{id}", id)
@@ -296,7 +345,7 @@ impl Layout {
 
     /// Whether the layout can place files: a folder in the project, and a
     /// file pattern that names the item and uses no other placeholders.
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if !self.file.contains("{id}") {
             return Err(format!(
                 "its layout's file {:?} must contain {{id}}, so each item's files are its own",
@@ -311,7 +360,7 @@ impl Layout {
                 self.file
             ));
         }
-        Ok(())
+        adopt::check(self)
     }
 }
 
@@ -389,10 +438,7 @@ pub fn core_kinds() -> Vec<KindDef> {
             vec![link("members", None, true, "The items it groups.")],
         ),
         KindDef {
-            layout: Some(Layout {
-                folder: ".polywright/panels".to_owned(),
-                file: "{id}.json".to_owned(),
-            }),
+            layout: Some(Layout::new(".polywright/panels", "{id}.json")),
             ..core(
                 PANEL,
                 "Panel",
@@ -414,10 +460,7 @@ pub fn core_kinds() -> Vec<KindDef> {
             )
         },
         KindDef {
-            layout: Some(Layout {
-                folder: ".polywright/agents".to_owned(),
-                file: "{id}.toml".to_owned(),
-            }),
+            layout: Some(Layout::new(".polywright/agents", "{id}.toml")),
             ..core(
                 AGENT,
                 "Agent",
@@ -753,6 +796,21 @@ impl KindCatalog {
     /// Whether `kind` extends a core kind, if it extends one, and only
     /// narrows the parts it shares with it.
     fn check_parts(&self, kind: &KindDef) -> Result<(), String> {
+        let base = kind.extends.as_ref().and_then(|id| self.kinds.get(id));
+        let slots = kind
+            .parts
+            .iter()
+            .chain(base.into_iter().flat_map(|b| &b.parts));
+        let names: BTreeSet<&str> = slots.map(|slot| slot.name.as_str()).collect();
+        let adopted = kind.layout.iter().flat_map(|layout| layout.parts.keys());
+        if let Some(unknown) = adopted
+            .into_iter()
+            .find(|name| !names.contains(name.as_str()))
+        {
+            return Err(format!(
+                "its layout adopts files for the part {unknown:?}, which it does not have"
+            ));
+        }
         let Some(base) = &kind.extends else {
             return Ok(());
         };
@@ -924,6 +982,8 @@ pub fn project_registry(
 ) -> Result<MimeRegistry, RegistryError> {
     base.layered(rows, PROJECT_MIME_SOURCE)
 }
+
+pub mod adopt;
 
 #[cfg(test)]
 mod tests;

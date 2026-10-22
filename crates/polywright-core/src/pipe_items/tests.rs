@@ -527,6 +527,7 @@ fn a_part_that_can_t_be_written_says_why() {
         let target = PartTarget {
             key: parse_key(key).unwrap(),
             slot: (!slot.is_empty()).then(|| slot.to_owned()),
+            path: None,
         };
         let write = PartWrite {
             target: &target,
@@ -548,6 +549,7 @@ fn a_part_that_can_t_be_written_says_why() {
     let unslotted = PartTarget {
         key: parse_key("board/b").unwrap(),
         slot: Some("nope".to_owned()),
+        path: None,
     };
     assert!(read_part(&store, &catalog, root.path(), &unslotted).is_err());
     // A folder that can't be made.
@@ -599,4 +601,55 @@ fn a_sink_bound_to_the_open_item_changes_only_that_item() {
         for_subject(Some(None), "card/a").unwrap_err(),
         "this is for card/a, but no item is open in the panel, so nothing was saved"
     );
+}
+
+#[test]
+fn an_adopted_part_is_written_where_it_is_by_its_path_and_never_renamed() {
+    use crate::manifest::ProjectManifest;
+    use crate::store::{FsStateStore, StateStore};
+    let root = tempfile::tempdir().unwrap();
+    polywright_testkit::projects::rust_workspace(root.path());
+    let store = FsStateStore::new(root.path());
+    store.init(&ProjectManifest::named("gears")).unwrap();
+    let crate_kind: KindDef = toml::from_str(
+        r#"
+id = "crate"
+name = "Crate"
+[[parts]]
+name = "source"
+accepts = ["text/*"]
+many = true
+[layout]
+folder = "crates"
+file = "{id}/{slot}.{ext}"
+discover = "crates/*/Cargo.toml"
+parts = { source = "src/**/*.rs" }
+"#,
+    )
+    .unwrap();
+    store.save_kind(&crate_kind).unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![crate_kind]);
+    assert_eq!(problems, vec![]);
+    // The second of the slot's files, by its path, as plain text.
+    let wheel = "crates/gears-core/src/wheel.rs";
+    let target =
+        part_target(&json!({"key": "crate/gears-core", "slot": "source", "path": wheel})).unwrap();
+    assert_eq!(
+        read_part(&store, &catalog, root.path(), &target).unwrap(),
+        Some(b"pub struct Wheel;\n".to_vec())
+    );
+    let write = PartWrite {
+        target: &target,
+        mime: "text/plain",
+        bytes: b"pub struct Wheel(u8);\n",
+    };
+    write_part(&store, &catalog, root.path(), write, None, now()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.path().join(wheel)).unwrap(),
+        "pub struct Wheel(u8);\n"
+    );
+    let lib = root.path().join("crates/gears-core/src/lib.rs");
+    assert_eq!(std::fs::read_to_string(lib).unwrap(), "pub fn turn() {}\n");
+    assert!(!root.path().join("crates/gears-core/src/wheel.txt").exists());
+    assert!(part_target(&json!({"key": "crate/gears-core", "path": "../x"})).is_err());
 }

@@ -137,10 +137,7 @@ fn a_kind_round_trips_through_toml_and_takes_its_defaults() {
     assert_eq!(character.refs[0].description, "");
     assert_eq!(
         character.layout,
-        Some(Layout {
-            folder: "art/characters".to_string(),
-            file: DEFAULT_LAYOUT_FILE.to_string(),
-        })
+        Some(Layout::new("art/characters", DEFAULT_LAYOUT_FILE))
     );
     let text = toml::to_string_pretty(&character).unwrap();
     assert_eq!(toml::from_str::<KindDef>(&text).unwrap(), character);
@@ -159,10 +156,7 @@ fn a_kind_round_trips_through_toml_and_takes_its_defaults() {
 
 #[test]
 fn a_layout_places_each_item_s_files_in_its_folder() {
-    let layout = Layout {
-        folder: "art/shots".to_string(),
-        file: "{id}/{slot}-{n}.{ext}".to_string(),
-    };
+    let layout = Layout::new("art/shots", "{id}/{slot}-{n}.{ext}");
     assert_eq!(layout.check(), Ok(()));
     assert_eq!(
         layout.path_for("s1", "frame", 2, "png").unwrap().as_str(),
@@ -367,10 +361,7 @@ kind = "conversation"
         catalog.get("reel").unwrap().layout,
         KindCatalog::core().get(PANEL).unwrap().layout
     );
-    let own = Layout {
-        folder: "reels".to_string(),
-        file: DEFAULT_LAYOUT_FILE.to_string(),
-    };
+    let own = Layout::new("reels", DEFAULT_LAYOUT_FILE);
     reel.layout = Some(own.clone());
     let (catalog, _) = build(vec![reel]);
     assert_eq!(catalog.get("reel").unwrap().layout, Some(own));

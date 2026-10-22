@@ -49,7 +49,8 @@ use polywright_core::capability::routing::MediaRouting;
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::kind::{
-    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot, RefDef,
+    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
+    RefDef, adopt,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::StoreError;
@@ -575,14 +576,49 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
         fields: fields_schema(&kind.fields)?,
         parts,
         refs,
-        layout: folder
-            .filter(|folder| !folder.is_empty())
-            .map(|folder| Layout {
-                folder: folder.to_string(),
-                file: DEFAULT_LAYOUT_FILE.to_string(),
-            }),
+        layout: layout(kind, folder.filter(|folder| !folder.is_empty())),
     })
 }
+
+/// Where `kind`'s files go: its `folder`, and for a kind adopted where it
+/// already is, how its items are found and which of their files fill each
+/// slot. New items of an adopted kind get a folder each.
+fn layout(kind: &ProposedKind, folder: Option<&str>) -> Option<Layout> {
+    let discover = kind
+        .discover
+        .as_deref()
+        .map(str::trim)
+        .filter(|discover| !discover.is_empty());
+    let Some(discover) = discover else {
+        return folder.map(|folder| Layout::new(folder, DEFAULT_LAYOUT_FILE));
+    };
+    let parts = kind
+        .parts
+        .iter()
+        .filter_map(|slot| {
+            let glob = slot.glob.as_deref().map(str::trim)?;
+            (!glob.is_empty()).then(|| (slot.name.clone(), glob.to_string()))
+        })
+        .collect();
+    let prefix: Vec<&str> = discover
+        .split('/')
+        .take_while(|part| !adopt::is_glob(part))
+        .collect();
+    let folder = match (folder, prefix.join("/")) {
+        (Some(folder), _) => folder.to_string(),
+        (None, prefix) if prefix.is_empty() => kind.id.trim().to_string(),
+        (None, prefix) => prefix,
+    };
+    Some(Layout {
+        discover: Some(discover.to_string()),
+        parts,
+        ..Layout::new(&folder, ADOPTED_LAYOUT_FILE)
+    })
+}
+
+/// Where a new item of an adopted kind keeps the files its layout does
+/// not name: in a folder of its own, one file per slot.
+pub(crate) const ADOPTED_LAYOUT_FILE: &str = "{id}/{slot}.{ext}";
 
 /// `fields` as a kind's fields schema; `None` for none.
 fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {

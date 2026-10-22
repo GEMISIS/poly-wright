@@ -23,7 +23,7 @@ use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId}
 
 use crate::budget::Budget;
 use crate::context;
-use crate::creator::{Proposal, READ_FIRST};
+use crate::creator::Proposal;
 use crate::generate::Generation;
 use crate::service::{Service, State};
 
@@ -343,23 +343,22 @@ impl Service {
     /// StartCreator: the interview for a folder without project state. Once
     /// the project is set up it is refused, and the Project Agent's
     /// conversation opens instead. For a codebase that already exists, the
-    /// creator starts at once by reading it: its first turn is asked for
-    /// with [`READ_FIRST`], which the model sees and the transcript does not
-    /// show, so the user's first sight of the interview is the summary.
+    /// explorer maps it first ([`crate::explore`]), then the creator starts
+    /// by reading the map: its first turn is asked for with
+    /// [`READ_FIRST`](crate::creator::READ_FIRST),
+    /// which the model sees and the transcript does not show, so the user's
+    /// first sight of the interview is the summary. A new project's folder
+    /// that already has files is mapped too, while the interview goes on.
     pub(crate) fn start_creator(self: &Arc<Self>, mode: CreatorMode) {
         if self.store.exists() {
             let id = self.open_conversation();
             return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
         }
         let id = self.new_conversation(ConversationKind::Creator(mode));
-        if mode == CreatorMode::ExistingProject {
-            let next = {
-                let mut state = self.state();
-                let interview = crate::turn::conversation(&mut state, &id);
-                interview.queue.push_back(READ_FIRST.to_string().into());
-                self.decide(&mut state, &id)
-            };
-            self.resume(&id, next);
+        match mode {
+            CreatorMode::ExistingProject => self.explore(id, true),
+            CreatorMode::NewProject if !self.scanned_map().is_empty() => self.explore(id, false),
+            CreatorMode::NewProject => {}
         }
     }
 }

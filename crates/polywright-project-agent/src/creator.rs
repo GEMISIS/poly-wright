@@ -215,6 +215,11 @@ impl Service {
             return Err(format!("Could not create {MARKER_DIR}/: {error}"));
         }
         self.progress(CreationStep::SaveConfig, StepState::Done, None);
+        // The project has its folder now: its map is kept with it.
+        let mapped = self.state().project_map.clone();
+        if let Some(map) = mapped {
+            self.keep_project_map(map);
+        }
         self.state().starting_panels = Some(starting_request(&args));
         self.refresh_setup();
         let tools = args.tools.join(", ");

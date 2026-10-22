@@ -225,10 +225,7 @@ impl Service {
             .catalog
             .get(key.kind.as_str())
             .and_then(|kind| kind.layout.clone())
-            .unwrap_or_else(|| Layout {
-                folder: key.kind.to_string(),
-                file: DEFAULT_LAYOUT_FILE.to_string(),
-            });
+            .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
         let path = layout.path_for(&key.id.0, slot, n, ext)?;
         let file = RunFile::Artifact(output.name.clone());
         let fetched = self.backend.run_file(landing.run.to_string(), file);

@@ -71,6 +71,7 @@
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
+mod explorer;
 mod guide;
 mod instructions;
 mod panels;
@@ -104,6 +105,13 @@ pub const BUG_FILER_ID: &str = "bug-filer";
 /// The conflict resolver's id: settles the files a landing task and the
 /// project both changed in ways that did not merge.
 pub const CONFLICT_RESOLVER_ID: &str = "conflict_resolver";
+/// The project explorer's id: maps a project that already has files before
+/// it is set up.
+pub const PROJECT_EXPLORER_ID: &str = "project-explorer";
+
+/// One more input of the panel planner and the agent creator: the project
+/// map the explorer made ([`polywright_core::project_map`]), in words.
+pub const PROJECT_MAP_INPUT: &str = "project_map";
 
 /// The inputs every specialist graph declares, all Leviath `text` inputs. A
 /// spawn may send any of them and no others:
@@ -214,5 +222,6 @@ pub fn catalog() -> AgentCatalog {
         bug_filer: specialists::bug_filer(),
         conflict_resolver: specialists::conflict_resolver(),
         panel_builder: specialists::panel_builder(),
+        project_explorer: explorer::project_explorer(),
     }
 }

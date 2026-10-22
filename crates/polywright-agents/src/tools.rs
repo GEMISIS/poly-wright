@@ -666,7 +666,8 @@ fn proposed_kind() -> Value {
                         "description": text("What goes in it."),
                         "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is."),
                         "image_alpha": {"type": "boolean", "description": "true for a transparent background: the picture is cut out of the plain background it was drawn on."},
-                        "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."}
+                        "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."},
+                        "glob": text("Only for a kind with discover: the item's files it takes, relative to the item's folder, such as \"src/**/*.rs\", \"Cargo.toml\" or \"{id}.*\".")
                     },
                     "required": ["name", "accepts"],
                     "additionalProperties": false
@@ -688,7 +689,8 @@ fn proposed_kind() -> Value {
                 },
                 "description": "Its links to items of other kinds, which keep work consistent: a picture made from an item is made with the items it links to."
             },
-            "folder": text("The project folder its items' files go in, such as \"art/levels\".")
+            "folder": text("The project folder its items' files go in, such as \"art/levels\"."),
+            "discover": text("Only for a kind whose items are already on disk: the glob from the project root whose every match is one item, such as \"crates/*/Cargo.toml\" (each crate's folder) or \"footage/*\" (each file). Its parts then say which files they take with glob.")
         },
         "required": ["id", "name"],
         "additionalProperties": false

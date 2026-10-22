@@ -35,6 +35,7 @@ pub mod progress;
 pub mod project;
 pub mod project_dir;
 pub mod project_file;
+pub mod project_map;
 pub mod recents;
 pub mod secret;
 pub mod settings;

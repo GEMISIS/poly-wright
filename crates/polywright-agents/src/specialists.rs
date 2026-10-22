@@ -207,7 +207,7 @@ pub(crate) fn conflict_resolver() -> SpecialistDefinition {
 }
 
 /// Set the output schema of `graph`'s output stage.
-fn set_schema(graph: &mut Value, schema: Value) {
+pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
     let output = graph["stages"]
         .as_array_mut()
         .expect("a graph has stages")
@@ -257,7 +257,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
     ]
 }
 
-fn specialist(
+pub(crate) fn specialist(
     id: &str,
     name: &str,
     description: &str,

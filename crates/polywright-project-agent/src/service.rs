@@ -126,6 +126,15 @@ pub(crate) struct State {
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
+    /// The project's map, once the explorer made it this session
+    /// ([`crate::explore`]).
+    pub(crate) project_map: Option<polywright_core::project_map::ProjectMap>,
+    /// The project's last scan, and when it was made, reused while it is
+    /// fresh ([`crate::explore::SCAN_FRESH`]).
+    pub(crate) scanned: Option<(std::time::Instant, polywright_core::project_map::ProjectMap)>,
+    /// How long the explorer may run; [`crate::explore::EXPLORE_WAIT`]
+    /// unless a test says otherwise.
+    pub(crate) explore_wait: Option<std::time::Duration>,
 }
 
 /// Counts work in flight; dropping it marks the work done.

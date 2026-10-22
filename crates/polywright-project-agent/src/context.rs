@@ -13,7 +13,7 @@ use std::path::Path;
 use leviath_core::mime::{BlobRef, Part};
 use leviath_core::region::Region;
 use leviath_core::region::Volatility::{Rewritten, Stable};
-use polywright_backend::tools::{DISPATCH_SPECIALIST, FOLLOW_UP_TASK};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, FOLLOW_UP_TASK, PROPOSE_PROJECT};
 use polywright_backend::{
     AgentDefinition, CancelToken, ToolSpec, TurnItem, TurnRequest, pinned_region,
 };
@@ -31,6 +31,7 @@ use crate::context_regions::{
     self as regions, FILE_REFS, FILES, FILES_TOKENS, KINDS, KINDS_TOKENS, MEDIA_TOKENS, PROJECT,
     PROJECT_TOKENS, RECENT_TASKS,
 };
+use crate::explore::{PROJECT_MAP, PROJECT_MAP_TOKENS};
 use crate::policy;
 use crate::routing::{Pointers, Routed};
 use crate::selector::Asked;
@@ -91,6 +92,15 @@ pub(crate) fn request(
             kinds_block(&service.kinds_text(), &mine),
         ),
     ];
+    // A creator sets the project up from its map, when its folder has
+    // anything in it.
+    if agent.tools.iter().any(|tool| tool.name == PROPOSE_PROJECT) {
+        let map = service.project_map();
+        context.extend(
+            (!map.is_empty())
+                .then(|| pinned_region(PROJECT_MAP, Stable, PROJECT_MAP_TOKENS, map.text())),
+        );
+    }
     // Which model makes and reads each of the kinds' media, and which agent.
     context.extend(
         service

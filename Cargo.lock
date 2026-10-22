@@ -4782,6 +4782,7 @@ dependencies = [
  "chrono",
  "dirs",
  "dunce",
+ "ignore",
  "leviath-core",
  "pipeui-core",
  "pipeui-surface",

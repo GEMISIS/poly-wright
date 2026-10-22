@@ -20,7 +20,10 @@
 //! Version control is never required, nor recommended out of habit: a
 //! folder without it is not "not ready". Its row says it is optional and
 //! offers to set git up, as a secondary action; the Project Creator asks
-//! about it when a project's evidence calls for it.
+//! about it when a project's evidence calls for it. It is listed only for a
+//! project it suits (`SetupReport::show_version_control`): one already in a
+//! repository, or whose work is code. A film edit or a manuscript never
+//! sees it.
 //!
 //! Two variants, one entry point, [`show`] (or [`Variant::fitting`] to
 //! choose by the space there is):
@@ -243,9 +246,9 @@ pub(crate) fn rows(setup: &SetupState) -> Vec<Row> {
     let mut rows = vec![
         model_row(report, setup.saving_key),
         runner_row(&report.backend),
-        git_row(report, setup.initializing_git),
-        config_row(report.project_state, setup.initializing_state),
     ];
+    rows.extend(git_row(report, setup.initializing_git));
+    rows.push(config_row(report.project_state, setup.initializing_state));
     rows.extend(specialists_row(report, setup.preferring_meta));
     rows
 }
@@ -318,19 +321,22 @@ fn runner_row(backend: &BackendStatus) -> Row {
     }
 }
 
-/// Version control's row.
-fn git_row(report: &SetupReport, initializing: bool) -> Row {
+/// Version control's row, for a project it suits: one already in a
+/// repository, or whose work is code. A film edit or a manuscript with no
+/// repository has none.
+fn git_row(report: &SetupReport, initializing: bool) -> Option<Row> {
     let (state, value) = match (report.git_repo, initializing) {
         (_, true) => (RowState::Working, "Making it a repository…"),
         (true, false) => (RowState::Ready, "Ready"),
-        (false, false) => (RowState::Optional, "Not used"),
+        (false, false) if report.show_version_control => (RowState::Optional, "Not used"),
+        (false, false) => return None,
     };
-    Row {
+    Some(Row {
         item: Item::VersionControl,
         state,
         value,
         details: git_detail(report),
-    }
+    })
 }
 
 /// The project configuration's row.
