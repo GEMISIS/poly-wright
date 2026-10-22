@@ -417,13 +417,15 @@ impl LeviathBackend {
         }
     }
 
-    /// Start `request` and return its run id. A spawn whose answer was lost
-    /// (a deadline, a dropped connection) is sent again as it was: its
+    /// Start `request` and return its run id. Each spawn gets a key of its
+    /// own, minted from the task id. A spawn whose answer was lost (a
+    /// deadline, a dropped connection) is sent again as it was: its
     /// `idempotencyKey` makes Leviath answer with the run the first one
     /// started, if it started one, rather than start a second.
     async fn spawn(&self, live: &Live, request: &TaskRequest) -> Result<Spawned, BackendError> {
         let timings = self.sidecar.timings();
-        let variables = json!({ "request": spawn_request(request, &self.window) });
+        let key = polywright_core::ids::new_id(&request.task.0);
+        let variables = json!({ "request": spawn_request(request, &self.window, &key) });
         let mut tries = 0;
         loop {
             tries += 1;

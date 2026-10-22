@@ -90,8 +90,8 @@ pub fn spawn_inputs(request: &TaskRequest) -> Vec<Value> {
     inputs
 }
 
-/// The `request` variable of `spawnRun`.
-pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
+/// The `request` variable of `spawnRun`, sent under the idempotency `key`.
+pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Value {
     let mut metadata = request.metadata.clone();
     metadata.insert(TASK_KEY.to_string(), request.task.0.clone());
     metadata.insert(WINDOW_KEY.to_string(), window.to_string());
@@ -113,12 +113,13 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
     if let Some(launch) = launch(request) {
         spawn.insert("launch".into(), launch);
     }
-    // The task id names the spawn, so sending it again after an answer was
+    // The key names this one spawn, so sending it again after an answer was
     // lost starts nothing new: Leviath answers with the run the first one
-    // started. A task is started once, under an id minted for it.
+    // started. It is never the task id alone, because one task starts
+    // several runs (a planner, then its builders), each under its own key.
     spawn.insert(
         "delivery".into(),
-        json!({ "metadata": metadata, "idempotencyKey": request.task.0 }),
+        json!({ "metadata": metadata, "idempotencyKey": key }),
     );
     Value::Object(spawn)
 }
