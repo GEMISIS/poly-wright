@@ -1,0 +1,369 @@
+{
+  "commands": {
+    "build": {
+      "argv": [
+        "cmake",
+        "--build",
+        "build"
+      ],
+      "category": "make",
+      "title": "Build Mage Tale",
+      "triggers": [
+        {
+          "from": "src-files.changed",
+          "min_interval_ms": 2000
+        },
+        {
+          "from": "levels-files.changed",
+          "min_interval_ms": 2000
+        }
+      ]
+    },
+    "configure": {
+      "argv": [
+        "cmake",
+        "-B",
+        "build"
+      ],
+      "category": "make",
+      "title": "Configure Mage Tale",
+      "triggers": [
+        {
+          "from": "cmake-files.changed",
+          "min_interval_ms": 5000
+        }
+      ]
+    },
+    "run-game": {
+      "argv": [
+        "build/mage-tale"
+      ],
+      "category": "run",
+      "on_busy": "restart",
+      "surface": {
+        "max_fps": 60,
+        "profiles": [
+          "gpu",
+          "file"
+        ]
+      },
+      "title": "Run Mage Tale",
+      "triggers": [
+        {
+          "from": "panel-open.open",
+          "min_interval_ms": 1000
+        }
+      ]
+    }
+  },
+  "description": "One-click CMake build and live playtest of Mage Tale.",
+  "id": "play",
+  "pipes": [
+    {
+      "from": "build-btn.click",
+      "to": "configure.run"
+    },
+    {
+      "from": "configure.exit",
+      "min_interval_ms": 1000,
+      "to": "build.run"
+    },
+    {
+      "from": "run-btn.click",
+      "to": "run-game.run"
+    },
+    {
+      "from": "stop-btn.click",
+      "to": "run-game.run"
+    },
+    {
+      "from": "stop-btn.click",
+      "to": "run-game.cancel"
+    },
+    {
+      "from": "snapshot-btn.click",
+      "to": "view.capture"
+    },
+    {
+      "from": "configure.state",
+      "to": "build-status.value"
+    },
+    {
+      "from": "build.state",
+      "to": "build-status.value"
+    },
+    {
+      "from": "run-game.state",
+      "to": "build-status.value"
+    },
+    {
+      "from": "configure.state",
+      "to": "build-progress.value"
+    },
+    {
+      "from": "build.state",
+      "to": "build-progress.value"
+    },
+    {
+      "from": "configure.stdout",
+      "to": "log-view.append"
+    },
+    {
+      "from": "configure.stderr",
+      "to": "log-view.append"
+    },
+    {
+      "from": "build.stdout",
+      "to": "log-view.append"
+    },
+    {
+      "from": "build.stderr",
+      "to": "log-view.append"
+    },
+    {
+      "from": "run-game.stdout",
+      "to": "log-view.append"
+    },
+    {
+      "from": "run-game.stderr",
+      "to": "log-view.append"
+    },
+    {
+      "from": "configure.exit",
+      "to": "error-caption.value",
+      "via": [
+        "exit-message"
+      ]
+    },
+    {
+      "from": "build.exit",
+      "to": "error-caption.value",
+      "via": [
+        "exit-message"
+      ]
+    },
+    {
+      "from": "run-game.exit",
+      "to": "error-caption.value",
+      "via": [
+        "exit-message"
+      ]
+    },
+    {
+      "from": "help.link",
+      "to": "opener.open",
+      "via": [
+        "open-file"
+      ]
+    },
+    {
+      "from": "configure.state",
+      "to": "build-btn.busy"
+    },
+    {
+      "from": "build.state",
+      "to": "build-btn.busy"
+    },
+    {
+      "from": "run-game.state",
+      "to": "run-btn.busy"
+    }
+  ],
+  "pipeui": 1,
+  "sinks": {
+    "opener": {
+      "kind": "open"
+    }
+  },
+  "sources": {
+    "cmake-files": {
+      "globs": [
+        "CMakeLists.txt"
+      ],
+      "kind": "files"
+    },
+    "levels-files": {
+      "globs": [
+        "assets/levels/*.json"
+      ],
+      "kind": "files"
+    },
+    "panel-open": {
+      "kind": "panel"
+    },
+    "readme-files": {
+      "globs": [
+        "README.md"
+      ],
+      "kind": "files"
+    },
+    "src-files": {
+      "globs": [
+        "src/main.cpp"
+      ],
+      "kind": "files"
+    }
+  },
+  "title": "Build",
+  "transforms": {
+    "exit-message": {
+      "in": {
+        "exit": "application/json"
+      },
+      "kind": "js",
+      "out": {
+        "status": "application/json"
+      },
+      "src": "transforms/exit-message.js",
+      "tests": [
+        {
+          "expect": {
+            "status": {
+              "json": {
+                "level": "ok",
+                "text": "Succeeded"
+              }
+            }
+          },
+          "inputs": {
+            "exit": {
+              "json": {
+                "code": 0,
+                "success": true
+              }
+            }
+          },
+          "name": "success"
+        },
+        {
+          "expect": {
+            "status": {
+              "json": {
+                "level": "error",
+                "text": "Failed (exit 2)"
+              }
+            }
+          },
+          "inputs": {
+            "exit": {
+              "json": {
+                "code": 2,
+                "success": false
+              }
+            }
+          },
+          "name": "failure with code"
+        },
+        {
+          "expect": {
+            "status": {
+              "json": {
+                "level": "pending",
+                "text": "Cancelled"
+              }
+            }
+          },
+          "inputs": {
+            "exit": {
+              "json": {
+                "cancelled": true,
+                "success": false
+              }
+            }
+          },
+          "name": "cancelled"
+        }
+      ]
+    },
+    "open-file": {
+      "kind": "builtin",
+      "name": "to-open"
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "children": [
+          {
+            "kind": "text",
+            "style": "heading",
+            "text": "Mage Tale"
+          },
+          {
+            "id": "build-btn",
+            "kind": "button",
+            "label": "Build",
+            "style": "primary"
+          },
+          {
+            "id": "run-btn",
+            "kind": "button",
+            "label": "Run"
+          },
+          {
+            "id": "stop-btn",
+            "kind": "button",
+            "label": "Stop"
+          },
+          {
+            "id": "snapshot-btn",
+            "kind": "button",
+            "label": "Snapshot"
+          },
+          {
+            "id": "build-status",
+            "kind": "badge",
+            "level": "unknown",
+            "text": "Not built yet \u2014 press Build"
+          }
+        ],
+        "gap": 8,
+        "kind": "row"
+      },
+      {
+        "id": "build-progress",
+        "kind": "progress",
+        "label": "Build progress"
+      },
+      {
+        "id": "error-caption",
+        "kind": "text",
+        "style": "caption",
+        "text": "No build errors yet."
+      },
+      {
+        "children": [
+          {
+            "focus_on": "click",
+            "height": 360,
+            "id": "view",
+            "interactive": true,
+            "kind": "live_view",
+            "placeholder": "Press Run to launch Mage Tale",
+            "src": "run-game"
+          },
+          {
+            "id": "help",
+            "kind": "markdown",
+            "text": "**Controls:** WASD/arrows move, Space spell, ESC quit. Click the view for keyboard focus."
+          }
+        ],
+        "kind": "card",
+        "title": "Live playtest"
+      },
+      {
+        "children": [
+          {
+            "height": 240,
+            "id": "log-view",
+            "kind": "log"
+          }
+        ],
+        "kind": "card",
+        "title": "Build log"
+      }
+    ],
+    "gap": 10,
+    "kind": "column"
+  }
+}

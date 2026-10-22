@@ -199,10 +199,44 @@ fn an_automatic_choice_sticks_while_it_still_routes() {
             Scope::Agent,
             (&project, &MediaRouting::default()),
         );
-        // A fresh choice would be Meta's own; the recorded one is kept.
+        // A fresh choice would be Meta's own; the recorded one is kept, and
+        // said for this stage, not in the words recorded for the first.
         assert_eq!(routed.pick, route("openai", "gpt-image-2", false));
-        assert_eq!(routed.reason, "Auto chose it");
+        assert_eq!(
+            routed.reason,
+            "render runs on openai/gpt-image-2, as this project chose before: it reads image/* \
+             and makes image/*."
+        );
         assert_eq!(routed.record, None);
+    });
+    // A kept Meta model is said as Meta's own, for the stage that asks.
+    let meta = rule(
+        "image/*",
+        Direction::Write,
+        Scope::Agent,
+        &["meta/muse-image-1.0", "muse-image-1.0"],
+        RuleSource::Auto,
+    );
+    with(|catalog| {
+        let project = table(vec![meta]);
+        let paint = StageNeed {
+            stage: "paint".to_string(),
+            ..render()
+        };
+        let routed = resolve_routed(
+            &paint,
+            catalog,
+            Scope::Agent,
+            (&project, &MediaRouting::default()),
+        );
+        assert_eq!(routed.from, Some(RoutingLevel::Project));
+        assert!(
+            routed
+                .reason
+                .starts_with("paint runs on Meta's muse-image-1.0"),
+            "{}",
+            routed.reason
+        );
     });
     // Once its model is gone, the resolver chooses again and records it.
     let gone = rule(

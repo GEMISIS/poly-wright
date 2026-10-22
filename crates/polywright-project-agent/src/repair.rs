@@ -72,8 +72,13 @@ fn shape_layout(layout: Option<&mut Value>) {
     }
 }
 
-/// [`region_shapes`] for one region.
+/// [`region_shapes`] for one region. A kind table with an eviction setting
+/// written straight in it (`{"kind": "sliding_window", "bulk": 5}`) has it
+/// moved under `eviction` too.
 fn shape(region: &mut Map<String, Value>) {
+    if let Some(table) = region.get_mut("kind").and_then(Value::as_object_mut) {
+        evictions_in(table);
+    }
     let Some(word) = region
         .get("kind")
         .and_then(Value::as_str)
@@ -105,6 +110,25 @@ fn shape(region: &mut Map<String, Value>) {
     region.insert("kind".to_string(), Value::Object(kind));
 }
 
+/// Move the eviction settings written straight in the kind table `table`
+/// under its `eviction`, beside any already there.
+fn evictions_in(table: &mut Map<String, Value>) {
+    for key in EVICTION_FIELDS {
+        let Some(value) = table.remove(key) else {
+            continue;
+        };
+        let eviction = table
+            .entry("eviction")
+            .or_insert_with(|| Value::Object(Map::new()));
+        match eviction.as_object_mut() {
+            Some(eviction) => {
+                eviction.entry(key).or_insert(value);
+            }
+            None => *eviction = json!({ key: value }),
+        }
+    }
+}
+
 /// The media types of `kind`'s slots in `catalog`: those a model has to
 /// read or write, each once.
 pub(crate) fn media_types(
@@ -125,14 +149,14 @@ pub(crate) fn media_types(
 
 /// Give each kind in `consumes` whose slots take media a region named after
 /// it that takes those types, where a dispatch puts its items' files: a
-/// region of that name without `accepts` gets them. Returns what was added
-/// or changed, in words.
+/// region of that name without `accepts` gets them. Returns why, for each
+/// region added or changed: the reason the design's record keeps.
 pub(crate) fn kind_regions(
     graph: &mut Value,
     consumes: &[KindRef],
     catalog: &KindCatalog,
     registry: &MimeRegistry,
-) -> Vec<String> {
+) -> Vec<(String, String)> {
     let mut done = Vec::new();
     for kind in consumes {
         let types = media_types(kind, catalog, registry);
@@ -151,7 +175,12 @@ pub(crate) fn kind_regions(
             Some(region) if region.get("accepts").is_some() => {}
             Some(region) => {
                 region["accepts"] = json!(types);
-                done.push(format!("the {name} region now takes {}", types.join(", ")));
+                let why = format!(
+                    "PolyWright made it take {}: the files of the {name} items a task works on \
+                     land here.",
+                    types.join(", ")
+                );
+                done.push((name.to_string(), why));
             }
             None => {
                 regions.push(json!({
@@ -161,10 +190,12 @@ pub(crate) fn kind_regions(
                     "volatility": "stable",
                     "accepts": types,
                 }));
-                done.push(format!(
-                    "added a {name} region for its {}",
+                let why = format!(
+                    "PolyWright added it for the {name} items a task works on: their {} files \
+                     land here, pinned so the agent sees them whole.",
                     types.join(", ")
-                ));
+                );
+                done.push((name.to_string(), why));
             }
         }
     }

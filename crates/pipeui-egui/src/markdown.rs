@@ -196,7 +196,9 @@ fn flush(ui: &mut Ui, theme: &Theme, pending: &mut Vec<Span>, font: &FontId) {
     }
 }
 
-/// A Markdown image: as wide as the text, as tall as its shape makes it.
+/// A Markdown image: at its own size, never wider than the text, as tall
+/// as its shape makes it. A small picture (an icon, a sprite) is never
+/// blown up past its own size.
 fn image(ui: &mut Ui, theme: &Theme, alt: &str, url: &str, el: &El<'_>, cx: &mut Cx<'_>) {
     let request = ImageRequest {
         node: el.node,
@@ -204,9 +206,10 @@ fn image(ui: &mut Ui, theme: &Theme, alt: &str, url: &str, el: &El<'_>, cx: &mut
         pixels: false,
     };
     let picture = cx.host.image(ui.ctx(), &request);
-    let width = ui.available_width();
+    let room = ui.available_width();
     match picture.ready() {
         Some((texture, size)) => {
+            let width = room.min(size.x);
             let height = (width / aspect(size)).min(MAX_IMAGE_HEIGHT);
             let image = egui::Image::from_texture((texture, vec2(width, height)))
                 .alt_text(alt)
@@ -220,7 +223,7 @@ fn image(ui: &mut Ui, theme: &Theme, alt: &str, url: &str, el: &El<'_>, cx: &mut
                 Picture::Failed(why) => why,
                 _ => format!("{LOADING} {alt}"),
             };
-            let (id, rect) = ui.allocate_space(vec2(width, 48.0));
+            let (id, rect) = ui.allocate_space(vec2(room, 48.0));
             placeholder(ui, theme, id, rect, &note);
         }
     }

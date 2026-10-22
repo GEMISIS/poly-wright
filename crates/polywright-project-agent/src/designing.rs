@@ -43,7 +43,7 @@ use crate::repair;
 use crate::service::Service;
 use crate::specialists::{
     NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
-    keep_asking, kind_issues, merged, merged_kinds, no_stand_in,
+    keep_asking, kind_issues, merged, merged_kinds, no_stand_in, open_ends,
 };
 use crate::starting::starting_task;
 use crate::tasks::{After, Caller};
@@ -176,11 +176,13 @@ impl Service {
                     .is_ok()
             }
         };
+        // Going back is the design working as it should: the user hears it
+        // in plain words, and the creator gets what was wrong (its fix
+        // task's instructions list it), never the user a checker's raw text.
         if started {
             let text = format!(
-                "The agent creator's design had problems, so it is fixing them (try {round} of \
-                 {DESIGN_ROUNDS}): {}",
-                problems.join("; ")
+                "The agent creator is fixing a few things in its design (try {round} of \
+                 {DESIGN_ROUNDS})."
             );
             self.design_notice(caller, text, NoticeTone::Warning);
         }
@@ -245,13 +247,14 @@ impl Service {
         repair::region_shapes(&mut graph);
         keep_asking(&mut graph);
         no_stand_in(&mut graph);
-        repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
+        open_ends(&mut graph);
+        let mut repairs = repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
         family_artifacts(&mut graph);
         let facts = regions::Facts {
             read_only: !changes_things(&graph),
             drawing: regions::drawing(&produces, &kinds),
         };
-        let repairs = regions::enforce(&mut graph, &facts);
+        repairs.extend(regions::enforce(&mut graph, &facts));
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let needs = repair::stage_needs_with(&graph, &registry, &declared);

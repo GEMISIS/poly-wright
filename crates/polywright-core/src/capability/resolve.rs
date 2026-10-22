@@ -504,7 +504,34 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
 /// [`reason`], saying too what the stage reads that its model doesn't take
 /// ([`stand_ins`]), as `catalog` describes the model.
 pub fn reason_in(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> String {
-    let said = reason(need, pick);
+    with_stand_ins(reason(need, pick), need, pick, catalog)
+}
+
+/// Why a stage runs on `pick`, a model the project chose before for what
+/// it handles and kept: [`reason_in`] for Meta's own Muse models, whose
+/// reason holds whenever they are picked; for any other, that the project
+/// chose it before, since a fresh choice may differ.
+pub fn kept_reason(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> String {
+    let said = match pick {
+        StagePick::Model { route, .. } if !on_meta(route) => format!(
+            "{} runs on {}, as this project chose before: it {}.",
+            need.stage,
+            pick.name().unwrap_or_default(),
+            what(need)
+        ),
+        _ => reason(need, pick),
+    };
+    with_stand_ins(said, need, pick, catalog)
+}
+
+/// `said`, then what `need` reads that `pick` doesn't take, when it reads
+/// any ([`stand_ins`]).
+fn with_stand_ins(
+    said: String,
+    need: &StageNeed,
+    pick: &StagePick,
+    catalog: &Catalog<'_>,
+) -> String {
     let missed = stand_ins(need, pick, catalog);
     match missed.is_empty() {
         true => said,

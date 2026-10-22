@@ -156,7 +156,33 @@ fn a_stage_without_routing_gets_one_and_an_existing_region_is_reused() {
     assert_eq!(routing["default_region"], "conversation");
     assert_eq!(routing["tool_regions"]["read_files"], "files");
     assert_eq!(region(&graph, "files")["kind"], "compacting");
-    assert_eq!(why(&reasons, "files").len(), 1);
+    // Routed into, and capped: one reason each.
+    assert_eq!(why(&reasons, "files").len(), 2);
+}
+
+#[test]
+fn a_region_that_evicts_is_capped_so_it_evicts_on_a_large_window() {
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "log", "kind": "temporary", "budget": "10%"},
+        {"name": "chat", "kind": {"kind": "sliding_window", "max_items": 9}, "budget": {"percent": "20%"}},
+        {"name": "kept", "kind": "sliding_window", "budget": {"percent": "5%", "max": 9000}},
+        {"name": "brief", "kind": "pinned", "budget": "5%"},
+        {"name": "tokens", "kind": "temporary", "budget": 4000},
+    ]}});
+    let reasons = enforce(&mut graph, &facts());
+    let capped = |percent: &str| json!({"percent": percent, "max": REGION_CAP});
+    assert_eq!(region(&graph, "log")["budget"], capped("10%"));
+    assert_eq!(region(&graph, "chat")["budget"], capped("20%"));
+    // A cap already there, a region that never evicts, and a budget in
+    // tokens are left as they are.
+    assert_eq!(
+        region(&graph, "kept")["budget"],
+        json!({"percent": "5%", "max": 9000})
+    );
+    assert_eq!(region(&graph, "brief")["budget"], "5%");
+    assert_eq!(region(&graph, "tokens")["budget"], 4000);
+    assert!(why(&reasons, "log")[0].contains("capped it at 24000 tokens"));
+    assert!(why(&reasons, "brief").is_empty());
 }
 
 #[test]
@@ -360,6 +386,68 @@ fn the_record_says_what_each_region_is_and_why() {
     assert_eq!(record[3].budget, "");
     assert_eq!(record[4].name, "");
     assert!(choices(&json!({}), &chosen, &repairs).is_empty());
+}
+
+#[test]
+fn a_region_an_input_binds_is_explained_by_the_input() {
+    let graph = json!({
+        "inputs": [
+            {"name": "task", "description": "The sprite to draw", "binds": [{"region": "task"}]},
+            {"name": "constraints", "description": "  ", "binds": [{"region": "limits"}]},
+            {"name": "request", "description": "What they said!", "binds": [{"region": "request"}]},
+            {"name": "items", "binds": [{"region": "items"}]},
+            {"binds": [{"region": "nameless"}]},
+            {"name": "stray"},
+        ],
+        "layout": {"regions": [
+            {"name": "task", "kind": "pinned", "budget": "4%"},
+            {"name": "limits", "kind": "pinned", "budget": "2%"},
+            {"name": "request", "kind": "pinned", "budget": "2%"},
+            {"name": "items", "kind": "pinned", "budget": "3%"},
+            {"name": "nameless", "kind": "pinned", "budget": "1%"},
+            {"name": "notes", "kind": "pinned", "budget": "1%"},
+        ]},
+    });
+    let chosen = vec![RegionChoice {
+        name: "request".to_string(),
+        reason: "The user's words, for intent.".to_string(),
+        ..RegionChoice::default()
+    }];
+    let repairs: Reasons = vec![
+        ("task".to_string(), "PolyWright cut its budget.".to_string()),
+        (
+            "items".to_string(),
+            format!("{DECLARED}items input: it sends that to every agent."),
+        ),
+    ];
+    let record = choices(&graph, &chosen, &repairs);
+    let reason = |name: &str| {
+        record
+            .iter()
+            .find(|choice| choice.name == name)
+            .map(|choice| choice.reason.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        reason("task"),
+        "It holds the task input, which PolyWright fills on each task: The sprite to draw. \
+         PolyWright cut its budget."
+    );
+    assert_eq!(
+        reason("limits"),
+        "It holds the constraints input, which PolyWright fills on each task."
+    );
+    // The creator's own reason, and a declaration's, are not repeated.
+    assert_eq!(reason("request"), "The user's words, for intent.");
+    assert_eq!(
+        reason("items"),
+        format!("{DECLARED}items input: it sends that to every agent.")
+    );
+    assert_eq!(
+        reason("nameless"),
+        "It holds the nameless input, which PolyWright fills on each task."
+    );
+    assert_eq!(reason("notes"), "");
 }
 
 #[test]

@@ -66,9 +66,11 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
         [
             "Connect a model so the Project Agent can talk with you.",
             "Install the task runner so specialists can make changes.",
-            "Make this folder a git repository so every change stays reversible.",
         ]
     );
+    // A folder without git misses nothing: tasks land without it.
+    assert!(!missing_report().git_repo);
+    assert_eq!(git_detail(&missing_report()), GIT_OPTIONAL);
     let attention = SetupReport {
         backend: BackendStatus::NeedsAttention {
             problem: "Old daemon.".to_string(),

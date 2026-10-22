@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::resolve::{
-    Catalog, META, Scope, StageNeed, StagePick, bare_id, is_muse, reason_in, resolve,
+    Catalog, META, Scope, StageNeed, StagePick, bare_id, is_muse, kept_reason, reason_in, resolve,
 };
 use super::{Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches};
 
@@ -283,14 +283,14 @@ pub fn resolve_routed(
             };
         }
     }
-    // A choice made before is kept while it still routes and fits.
+    // A choice made before is kept while it still routes and fits. Its
+    // recorded reason was written for the stage it was first made for, so
+    // the reason is said again for this one.
     let sticky = project.governing(&mime, direction, scope, RuleSource::Auto);
-    if let Some((rule, pick)) =
-        sticky.and_then(|rule| still_fits(rule, need, catalog).map(|pick| (rule, pick)))
-    {
+    if let Some(pick) = sticky.and_then(|rule| still_fits(rule, need, catalog)) {
         return Routed {
+            reason: kept_reason(need, &pick, catalog),
             pick,
-            reason: rule.reason.clone(),
             from: Some(RoutingLevel::Project),
             record: None,
         };

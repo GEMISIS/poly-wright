@@ -116,6 +116,35 @@ pub fn tool_summary(tool: &str, arguments: &Value) -> String {
     }
 }
 
+/// The tools that only read the project, for which a path that isn't there
+/// is an answer rather than a failure.
+const READS: [&str; 4] = ["read_file", "read_files", "list_dir", "search_files"];
+
+/// What the OS says of a path that isn't there, on each platform.
+const NOT_THERE: [&str; 4] = [
+    "No such file or directory",
+    "(os error 2)",
+    "(os error 3)",
+    "cannot find the",
+];
+
+/// The path a reading `tool` looked for and found missing, as `summary`
+/// (its result) names it in quotes, or "a path it looked for" when it
+/// names none; `None` when the tool doesn't only read, or failed another
+/// way. An agent looking for what may not exist yet (a fresh project's
+/// panels folder) is exploring, not failing.
+fn missing(tool: &str, summary: &str) -> Option<String> {
+    let reads = READS.contains(&tool.trim().to_ascii_lowercase().as_str());
+    if !reads || !NOT_THERE.iter().any(|said| summary.contains(said)) {
+        return None;
+    }
+    let quoted = summary
+        .split(['\'', '"', '`'])
+        .nth(1)
+        .filter(|path| !path.trim().is_empty());
+    Some(quoted.unwrap_or("a path it looked for").to_string())
+}
+
 /// `text`, cut to `max` characters with `...` when it is longer.
 pub fn cap(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
@@ -425,7 +454,11 @@ impl Tracker {
             } => {
                 if !ok {
                     let doing = sentence(tool_phrase(tool));
-                    self.activity(cap(&format!("{doing} failed: {summary}"), 200), out);
+                    let said = match missing(tool, summary) {
+                        Some(path) => format!("{doing}: {path} isn't there yet"),
+                        None => format!("{doing} failed: {summary}"),
+                    };
+                    self.activity(cap(&said, 200), out);
                 }
                 Next::Continue
             }

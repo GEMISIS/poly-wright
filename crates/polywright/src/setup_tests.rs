@@ -298,8 +298,8 @@ fn every_missing_piece_says_what_to_do() {
         "  API key:  missing (PolyWright shares Leviath's key); store one with \
          `polywright key [--share] < FILE`\n            Leviath has no Meta key.\n  \
          Leviath:  not installed; install Leviath\n  Model:    muse-spark-1.3\n  \
-         Git:      not a git repository; specialist tasks need one (the window can create \
-         it)\n  State:    not kept yet; conversations stay in memory until you agree to \
+         Git:      not a git repository; optional: tasks land without it and History \
+         undoes each (the window can create one)\n  State:    not kept yet; conversations stay in memory until you agree to \
          .polywright/\n  Autonomy: Balanced (your default)\n"
     );
 }
@@ -311,7 +311,8 @@ fn a_folder_inside_another_repository_says_so() {
     assert!(
         lines(&report).contains(
             "  Git:      not a git repository of its own (inside the repository at /work); \
-             specialist tasks need one here (the window can create it)\n"
+             optional: tasks land without it and History undoes each (the window can create \
+             one)\n"
         ),
         "{}",
         lines(&report)

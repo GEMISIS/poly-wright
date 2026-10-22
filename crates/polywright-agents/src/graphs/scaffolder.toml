@@ -189,12 +189,20 @@ Plan before you create anything:
    - the README's sections, when a README helps: what the project is and how
      its workflow runs, and for software how to run it and how to test it
    - the check command, only when there is one: for software with tests, the
-     test command and the one smoke test it runs at first. Never a test
-     command for a project without tests
+     test command and the one smoke test it runs at first; for software
+     that is built but has no tests, its build command alone, so the
+     starting setup is known to build. Never one that starts the program
+     itself (a window, a game or a server opens on the user's screen and
+     never ends on its own), and never a test command for a project
+     without tests
    - a .gitignore, only when the instructions ask for one or this folder is
      a git repository (`repo_files` lists its files)
    - any dependency to install, with why: only what the instructions name or
-     the project cannot do without
+     the project cannot do without. A library the code builds against that
+     `machine` and which_command don't show installed is one: the project
+     gets it itself, pinned, through its own manifest or its build system's
+     own fetch (such as CMake's FetchContent), never a global install, so
+     the setup builds on this machine as it is
    - what you chose where the instructions were open, and the evidence for it
      (the instructions, the files here, the tools installed); never a tool
      picked only because it is popular

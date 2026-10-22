@@ -1080,8 +1080,10 @@ fn the_project_agent_never_assumes_a_project_is_software() {
         "the user's partner for this project",
         "You don't do the work yourself",
         "\"keep the intro under a minute\"",
-        // A visual editor gets a web view canvas, never number inputs.
-        "never tell it to avoid a web view or to make do with number inputs",
+        // A visual editor is drawn natively where it can be, never as
+        // number inputs.
+        "a raster for pixel art, a tile grid for maps",
+        "never tell it to make do with a table or number inputs",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
@@ -1834,7 +1836,12 @@ fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
         "templates, checklists, scripts or configuration",
         "when a README helps",
         "the check command, only when there is one",
-        "Never a test",
+        "never a test command for a project",
+        // Software is known to build, without its window ever opening, and
+        // gets the libraries it builds against itself.
+        "its build command alone",
+        "Never one that starts the program",
+        "never a global install",
         "smallest useful starting setup for this kind of project",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");

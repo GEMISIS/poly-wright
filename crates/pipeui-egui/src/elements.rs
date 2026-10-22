@@ -184,7 +184,21 @@ pub(crate) fn renderer(kind: &str) -> Option<(Draw, Click)> {
         .map(|(_, draw, click)| (*draw, *click))
 }
 
-/// Draw `element`, at `pointer` in the document, and its issue strips.
+/// The kinds drawn as a stack of parts (a canvas with its controls and
+/// status below it, a list with its buttons): in a row they keep a column
+/// of their own, so their parts never spread sideways past the panel.
+const STACKED: [&str; 6] = [
+    "raster",
+    "tile_grid",
+    "lanes",
+    "layer_list",
+    "swatches",
+    "live_view",
+];
+
+/// Draw `element`, at `pointer` in the document, and its issue strips. In
+/// a row, a stacked kind, or one with an issue to show above it, gets a
+/// column of its own.
 pub(crate) fn element(ui: &mut Ui, element: &Element, pointer: &str, cx: &mut Cx<'_>) {
     let key = element.id.clone().unwrap_or_else(|| pointer.to_owned());
     let el = El {
@@ -193,23 +207,45 @@ pub(crate) fn element(ui: &mut Ui, element: &Element, pointer: &str, cx: &mut Cx
         node: element.id.as_deref(),
         pointer,
     };
-    strips(ui, &el, cx);
-    match renderer(&element.kind) {
+    let stacked = STACKED.contains(&element.kind.as_str()) || has_strips(&el, cx);
+    match ui.layout().is_horizontal() && stacked {
+        true => {
+            ui.vertical(|ui| draw(ui, &el, cx));
+        }
+        false => draw(ui, &el, cx),
+    }
+}
+
+/// Whether an issue shows above `el`: its own, or a node's feeding it.
+fn has_strips(el: &El<'_>, cx: &Cx<'_>) -> bool {
+    let Some(node) = el.node else {
+        return false;
+    };
+    let fed = cx.strips.get(node).into_iter().flatten();
+    std::iter::once(node)
+        .chain(fed.map(String::as_str))
+        .any(|from| cx.store.issues.contains_key(from))
+}
+
+/// Draw `el` with its issue strips above it.
+fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    strips(ui, el, cx);
+    match renderer(&el.element.kind) {
         Some((draw, Click::Wrap)) if el.node.is_some() => {
-            let builder = UiBuilder::new().id_salt(&key).sense(Sense::click());
+            let builder = UiBuilder::new().id_salt(el.key).sense(Sense::click());
             let response = ui
                 .scope_builder(builder, |ui| {
                     // Selectable text would take the click for selecting.
                     ui.style_mut().interaction.selectable_labels = false;
-                    draw(ui, &el, cx);
+                    draw(ui, el, cx);
                 })
                 .response;
             if response.clicked() {
                 cx.pointer(ui, el.node, "click", None);
             }
         }
-        Some((draw, _)) => draw(ui, &el, cx),
-        None => extension(ui, &el, cx),
+        Some((draw, _)) => draw(ui, el, cx),
+        None => extension(ui, el, cx),
     }
 }
 

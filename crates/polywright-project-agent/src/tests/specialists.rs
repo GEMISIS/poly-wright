@@ -247,16 +247,13 @@ fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
     let answer_text = draft("mesh-checker", false, &["shell"]);
     let first = h.task_started();
     answer(&h, &first, TaskStatus::Succeeded, &answer_text);
-    // The user sees why it goes back, and the creator gets the list and its
-    // own answer.
+    // The user hears it goes back, in plain words, never the checker's raw
+    // text; the creator gets the list and its own answer.
     let second = h.task_started();
     let notice = h.notice_message();
-    assert!(
-        notice.starts_with(
-            "The agent creator's design had problems, so it is fixing them (try 1 of 2): \
-             stages.0: no usable provider"
-        ),
-        "{notice}"
+    assert_eq!(
+        notice,
+        "The agent creator is fixing a few things in its design (try 1 of 2)."
     );
     let fix = h.rig.backend.wait_started(2)[1].clone();
     assert_eq!(fix.title, "Fix the agent design");

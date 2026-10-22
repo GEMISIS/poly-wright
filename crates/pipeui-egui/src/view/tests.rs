@@ -202,6 +202,59 @@ fn issues_show_on_their_element_and_downstream_with_ask_fix() {
 }
 
 #[test]
+fn a_node_feeding_many_elements_shows_its_issue_once_on_the_first() {
+    let mut doc = compiled_doc(
+        json!({"pipeui": 1, "id": "t", "title": "T", "ui": {"kind": "column", "children": [
+            {"kind": "text", "id": "caption", "text": "Caption"},
+            {"kind": "badge", "id": "status"},
+            {"kind": "log", "id": "log"}
+        ]}}),
+    );
+    let node = |id: &str, kind: NodeKind| Node {
+        id: id.into(),
+        pointer: format!("/x/{id}"),
+        kind,
+        accepts: Vec::new(),
+        emits: Vec::new(),
+    };
+    let element = |id: &str, kind: &str| node(id, NodeKind::Element { kind: kind.into() });
+    doc.nodes = BTreeMap::from([
+        (
+            "run".into(),
+            node("run", NodeKind::Source(Source::Panel {})),
+        ),
+        ("caption".into(), element("caption", "text")),
+        ("status".into(), element("status", "badge")),
+        ("log".into(), element("log", "log")),
+    ]);
+    let edge = |to: &str| Edge {
+        from: PortRef::new("run", "value"),
+        to: PortRef::new(to, "value"),
+        collect: false,
+        debounce_ms: None,
+        min_interval_ms: None,
+        pointer: String::new(),
+        fast: false,
+    };
+    // Fed in another order than the document's: the document's first wins.
+    doc.edges = vec![edge("log"), edge("status"), edge("caption")];
+    let mut harness = bench(PanelView::new(&doc), StandaloneHost::default());
+    apply(
+        &mut harness,
+        vec![Update::Issue {
+            node: "run".into(),
+            issue: Some(diag("couldn't start")),
+        }],
+    );
+    assert_eq!(harness.get_all_by_label("run: couldn't start").count(), 1);
+    assert_eq!(harness.get_all_by_label(ASK_FIX).count(), 1);
+    // Its strip is above the first element, the caption.
+    let issue = harness.get_by_label("run: couldn't start").rect();
+    let caption = harness.get_by_label("Caption").rect();
+    assert!(issue.top() < caption.top(), "{issue:?} {caption:?}");
+}
+
+#[test]
 fn reload_keeps_the_state_of_elements_that_remain() {
     let first = compiled(json!({"kind": "column", "children": [
         {"kind": "tabs", "id": "t", "labels": ["A", "B"], "children": [{"kind": "text", "text": "a"}, {"kind": "text", "text": "b"}]},

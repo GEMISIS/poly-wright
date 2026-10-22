@@ -17,6 +17,34 @@ fn texts(names: &[&str]) -> Value {
 }
 
 #[test]
+fn a_canvas_in_a_row_keeps_its_controls_under_it_and_inside_the_panel() {
+    let mut harness = harness(json!({"kind": "row", "align": "center", "children": [
+        {"kind": "button", "id": "before", "label": "Before"},
+        {"kind": "raster", "id": "art", "size": "4x3", "label": "Art"},
+        {"kind": "text", "id": "after", "text": "After"}
+    ]}));
+    let canvas = harness.get_by_label("Art").rect();
+    let zoom = harness.get_by_label("Zoom in").rect();
+    assert!(zoom.top() >= canvas.bottom(), "{zoom:?} under {canvas:?}");
+    assert!(zoom.right() <= 800.0, "{zoom:?}");
+    // An issue on an element in a row sits above it, not beside it.
+    let at = harness.get_by_label("Before").rect();
+    harness.state_mut().view.apply(vec![Update::Issue {
+        node: "before".into(),
+        issue: Some(pipeui_core::diag::Diagnostic::new(
+            pipeui_core::diag::Code::BadValue,
+            "/ui/children/0",
+            "broken",
+        )),
+    }]);
+    harness.run_ok();
+    let issue = harness.get_by_label("broken").rect();
+    let button = harness.get_by_label("Before").rect();
+    assert!(issue.bottom() <= button.top(), "{issue:?} above {button:?}");
+    assert!((button.left() - at.left()).abs() < 1.0, "{button:?} {at:?}");
+}
+
+#[test]
 fn columns_and_rows_lay_out_and_click_through_to_the_container() {
     for alignment in ["start", "center", "end", "stretch"] {
         let mut harness = harness(

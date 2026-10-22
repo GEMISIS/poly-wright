@@ -107,6 +107,119 @@ fn cut_feeds_its_bar_a_run_the_renderer_draws_nothing_for_while_idle() {
 }
 
 #[test]
+fn play_restarts_the_game_on_stop_and_runs_it_unbuilt_when_opened() {
+    // A magic game's Build panel: its Stop both ran and cancelled the game,
+    // and opening it started build/mage-tale before anything built it.
+    let lines = found("play", &[]);
+    let both = said(&lines, Rule::StartAndStop);
+    assert_eq!(both.len(), 1, "{lines:?}");
+    assert!(
+        both[0].contains("stop-btn.click both starts run-game and stops it"),
+        "{both:?}"
+    );
+    let unbuilt = said(&lines, Rule::StartedUnbuilt);
+    assert_eq!(unbuilt.len(), 1, "{lines:?}");
+    assert!(
+        unbuilt[0].contains("panel-open.open starts run-game on its own")
+            && unbuilt[0].contains("build/mage-tale isn't in the project yet"),
+        "{unbuilt:?}"
+    );
+}
+
+#[test]
+fn check_builds_before_it_configures_and_shows_exits_as_json() {
+    // A magic game's Build panel: one click ran configure and build side by
+    // side, so the build failed for want of a configured folder, and each
+    // command's exit record showed as raw JSON in a caption.
+    let lines = found("check", &[]);
+    let at_once = said(&lines, Rule::AtOnce);
+    assert_eq!(at_once.len(), 1, "{lines:?}");
+    assert!(
+        at_once[0].contains("build.click starts cmd-build and cmd-configure at once"),
+        "{at_once:?}"
+    );
+    let raw = said(&lines, Rule::RawText);
+    assert_eq!(raw.len(), 2, "{lines:?}");
+    assert!(
+        raw.iter()
+            .all(|line| line.contains("is a JSON record, and error-text shows it as raw JSON")),
+        "{raw:?}"
+    );
+}
+
+#[test]
+fn a_run_started_on_its_own_is_fine_once_its_program_is_there() {
+    let doc = serde_json::json!({
+        "pipeui": 1, "id": "ok", "title": "Ok",
+        "ui": {"kind": "column", "children": [
+            {"kind": "button", "id": "go", "label": "Go"},
+            {"kind": "button", "id": "halt", "label": "Halt"},
+            {"kind": "log", "id": "log"}
+        ]},
+        "sources": {"open": {"kind": "panel"}, "src": {"kind": "files", "globs": ["src/*"]}},
+        "commands": {
+            "game": {"argv": ["./bin/game"], "cwd": "out", "category": "run",
+                     "triggers": [{"from": "open.open"}]},
+            "tool": {"argv": ["tools/gen"], "category": "make",
+                     "triggers": [{"from": "src.changed"}]},
+            "tests": {"argv": ["cargo", "test"], "category": "check",
+                      "triggers": [{"from": "src.changed"}]},
+            "home": {"argv": ["/usr/bin/true"], "category": "check",
+                     "triggers": [{"from": "open.open"}]}
+        },
+        "pipes": [
+            {"from": "go.click", "to": "tool.run"},
+            {"from": "halt.click", "to": "tool.cancel"},
+            {"from": "game.stdout", "to": "log.append"}
+        ]
+    });
+    let assets = pipeui_core::test_support::FakeAssets::new();
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    let built = World::new(
+        std::collections::BTreeMap::new(),
+        None,
+        Arc::new(|path: &str| {
+            ["out/bin/game", "tools/gen"]
+                .contains(&path)
+                .then(|| Arc::from(&b"\x7fELF"[..]))
+        }),
+    );
+    let fine = smoke(&compiled, &assets, runner(), &built);
+    // A Halt piped only to a cancel never has to fire: nothing runs in a smoke run.
+    for rule in [
+        Rule::StartAndStop,
+        Rule::StartedUnbuilt,
+        Rule::Unfired,
+        Rule::AtOnce,
+    ] {
+        let said = fine
+            .report
+            .errors
+            .iter()
+            .filter(|e| e.message.starts_with(rule.word()));
+        assert_eq!(said.count(), 0, "{}", fine.report);
+    }
+    // Before they are built, both are refused, where each is started.
+    let unbuilt = smoke(&compiled, &assets, runner(), &world(&[]));
+    let lines: Vec<String> = unbuilt
+        .report
+        .errors
+        .iter()
+        .map(|error| format!("{} {}", error.pointer, error.message))
+        .collect();
+    let refused = said(&lines, Rule::StartedUnbuilt);
+    assert_eq!(refused.len(), 2, "{lines:?}");
+    assert!(
+        refused[0].starts_with("/commands/game/triggers/0"),
+        "{refused:?}"
+    );
+    assert!(
+        refused[1].starts_with("/commands/tool/triggers/0"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_fixed_scroll_of_plain_reading_and_one_picture_per_source_are_fine() {
     let doc = serde_json::json!({
         "pipeui": 1, "id": "ok", "title": "Ok",

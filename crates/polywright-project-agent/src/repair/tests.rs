@@ -99,6 +99,26 @@ fn flat_region_kinds_fold_into_the_table_leviath_reads() {
     let mut nothing = Value::Null;
     region_shapes(&mut nothing);
     assert_eq!(nothing, Value::Null);
+    // A bulk written straight in a kind table (Leviath: "unknown field
+    // `bulk`") moves under its eviction, beside what is there already.
+    let mut tables = json!({"layout": {"regions": [
+        {"name": "a", "kind": {"kind": "sliding_window", "max_items": 20, "bulk": 5}},
+        {"name": "b", "kind": {"kind": "sliding_window", "bulk": 5, "eviction": {"bulk": 9}}},
+        {"name": "c", "kind": {"kind": "sliding_window", "bulk": 5, "eviction": "odd"}},
+    ]}});
+    region_shapes(&mut tables);
+    assert_eq!(
+        region(&tables, "a")["kind"],
+        json!({"kind": "sliding_window", "max_items": 20, "eviction": {"bulk": 5}})
+    );
+    assert_eq!(
+        region(&tables, "b")["kind"],
+        json!({"kind": "sliding_window", "eviction": {"bulk": 9}})
+    );
+    assert_eq!(
+        region(&tables, "c")["kind"],
+        json!({"kind": "sliding_window", "eviction": {"bulk": 5}})
+    );
 }
 
 #[test]
@@ -108,13 +128,16 @@ fn a_consumed_kind_s_pictures_get_a_region_named_after_it() {
     let mut graph = gameplay_builder().graph;
     let consumed = [kind("spell"), kind("sprite"), kind("level")];
     let done = kind_regions(&mut graph, &consumed, &kinds, &registry);
-    assert_eq!(
-        done,
-        [
-            "added a spell region for its image/*",
-            "added a sprite region for its image/*"
-        ]
-    );
+    let added = |name: &str| {
+        (
+            name.to_string(),
+            format!(
+                "PolyWright added it for the {name} items a task works on: their image/* files \
+                 land here, pinned so the agent sees them whole."
+            ),
+        )
+    };
+    assert_eq!(done, [added("spell"), added("sprite")]);
     for name in ["spell", "sprite"] {
         assert_eq!(
             region(&graph, name),
@@ -134,7 +157,15 @@ fn a_consumed_kind_s_pictures_get_a_region_named_after_it() {
     // that takes some keeps them; a graph with no layout gets nothing.
     let mut named = json!({"layout": {"regions": [{"name": "sprite", "kind": "pinned"}]}});
     let done = kind_regions(&mut named, &[kind("sprite")], &kinds, &registry);
-    assert_eq!(done, ["the sprite region now takes image/*"]);
+    assert_eq!(
+        done,
+        [(
+            "sprite".to_string(),
+            "PolyWright made it take image/*: the files of the sprite items a task works on \
+             land here."
+                .to_string()
+        )]
+    );
     assert_eq!(named["layout"]["regions"][0]["accepts"], json!(["image/*"]));
     assert!(kind_regions(&mut named, &[kind("sprite")], &kinds, &registry).is_empty());
     let mut bare = json!({"stages": []});

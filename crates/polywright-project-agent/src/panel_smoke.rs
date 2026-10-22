@@ -34,7 +34,16 @@
 //! - one source feeds one picture: an `image` and a `raster` (or two of
 //!   either) fed the same `src` draw it twice;
 //! - a `scroll` with a fixed `max_height` holds no card, form or text
-//!   input: they would sit half hidden behind a bar nobody sees.
+//!   input: they would sit half hidden behind a bar nobody sees;
+//! - one event never both starts a command and stops it (a Stop that
+//!   restarts it);
+//! - a command whose program is a project file that isn't there yet (a
+//!   build's output) is never started by a source on its own, such as the
+//!   panel opening: it would fail every time until something builds it;
+//! - one event starts one command: the next starts from the exit of the one
+//!   before, never side by side with it;
+//! - a command's exit or state record is never piped straight into a text,
+//!   code or markdown element, which would show it as raw JSON.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
@@ -42,6 +51,8 @@
 
 mod host;
 mod layout;
+mod rules;
+mod runs;
 mod uses;
 mod world;
 
@@ -49,7 +60,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use pipeui_core::compile::{Compiled, NodeKind};
-use pipeui_core::diag::{Code, Diagnostic, Report};
+use pipeui_core::diag::Report;
 use pipeui_core::doc::{Element, Sink, Source, TransformEngine};
 use pipeui_core::engine::{Effect, ElementEvent, Engine, Input, Update};
 use pipeui_core::host::{
@@ -65,6 +76,8 @@ use serde_json::{Value, json};
 
 pub(crate) use host::reader;
 use layout::layout_rules;
+pub(crate) use rules::{Rule, problem};
+use runs::run_rules;
 use uses::{edited, raw_cells};
 pub(crate) use world::World;
 
@@ -86,60 +99,6 @@ pub(crate) struct Smoke {
     pub(crate) populated: Vec<Update>,
     /// The panel it used, compiled.
     pub(crate) compiled: Option<Compiled>,
-}
-
-/// The rules, by the word each error starts with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Rule {
-    /// The engine raised an error.
-    Engine,
-    /// A sink a control reaches never fired.
-    Unfired,
-    /// A sink was sent a value it can't take.
-    IllFormed,
-    /// One event both created an item and dispatched an agent.
-    FanOut,
-    /// Two controls ask the same agent for the same thing.
-    Duplicate,
-    /// Nothing works with no items.
-    NoFirstAction,
-    /// A fixed index ignores the selection.
-    FixedPick,
-    /// A badge is static text.
-    StaticBadge,
-    /// An agent the project does not have.
-    MissingAgent,
-    /// A table shows records as raw JSON.
-    RawCells,
-    /// Two pictures in one panel show the same source.
-    TwicePictured,
-    /// A scroll of a fixed height hides a card or an input.
-    CutOff,
-}
-
-impl Rule {
-    /// What starts the rule's errors.
-    pub(crate) fn word(self) -> &'static str {
-        match self {
-            Self::Engine => "smoke test: the engine failed",
-            Self::Unfired => "smoke test: never fired",
-            Self::IllFormed => "smoke test: wrong value",
-            Self::FanOut => "smoke test: one event does two things",
-            Self::Duplicate => "smoke test: two controls do the same",
-            Self::NoFirstAction => "smoke test: nothing to do when empty",
-            Self::FixedPick => "smoke test: ignores the selection",
-            Self::StaticBadge => "smoke test: static status",
-            Self::MissingAgent => "smoke test: no such agent",
-            Self::RawCells => "smoke test: raw records",
-            Self::TwicePictured => "smoke test: the same picture twice",
-            Self::CutOff => "smoke test: cut off by a scroll",
-        }
-    }
-}
-
-/// An error of `rule` at `at`, saying `message`, and how to fix it.
-fn problem(rule: Rule, at: &str, message: String, hint: &str) -> Diagnostic {
-    Diagnostic::new(Code::BadValue, at, format!("{}: {message}", rule.word())).with_hint(hint)
 }
 
 /// Use the panel `compiled`, its assets read through `assets` and its
@@ -319,6 +278,7 @@ fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
         }
     }
     layout_rules(compiled, &elements, report);
+    run_rules(compiled, world, report);
     let fed: BTreeSet<&str> = compiled
         .edges
         .iter()
@@ -391,6 +351,15 @@ impl Graph {
         let mut next: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut edited: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for edge in &compiled.edges {
+            // A Stop piped to a command's cancel does nothing while nothing
+            // runs, as in a smoke run: it never has to fire.
+            let command = compiled
+                .nodes
+                .get(&edge.to.node)
+                .is_some_and(|node| matches!(node.kind, NodeKind::Command(_)));
+            if command && edge.to.port == "cancel" {
+                continue;
+            }
             next.entry(edge.from.node.clone())
                 .or_default()
                 .insert(edge.to.node.clone());

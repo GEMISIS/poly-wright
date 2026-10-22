@@ -284,8 +284,9 @@ fn a_design_with_problems_goes_back_twice_then_the_user_is_told() {
         let MessageContent::Notice { text, .. } = notice.content else {
             unreachable!()
         };
+        // The user hears the round; the checker's words go to the creator.
         assert!(
-            text.contains(&format!("try {round} of 2")) && text.contains("no tool named paint"),
+            text.contains(&format!("try {round} of 2")) && !text.contains("no tool named paint"),
             "{text}"
         );
         let request = h.rig.backend.started().pop().unwrap();
@@ -761,7 +762,7 @@ fn the_project_agent_and_every_agent_run_hear_the_media_section() {
     let text = format!("{media:?}");
     assert!(text.contains("image/*"), "{text}");
     // The project's agent gets the section as an input of its own.
-    let started = &h.rig.backend.started()[0];
+    let started = &h.rig.backend.wait_started(1)[0];
     assert!(
         started.graph["inputs"]
             .as_array()

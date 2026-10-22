@@ -64,6 +64,11 @@ pub struct PanelPlan {
     /// The builder's workers whose panel is in, by run, so their answers
     /// are not brought in again.
     pub workers: Vec<String>,
+    /// What the planner said the user should know about its plan, such as
+    /// a step a panel needs before it shows anything; said again when the
+    /// task ends.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 #[cfg(test)]
@@ -86,10 +91,17 @@ mod tests {
                 landed: true,
             }],
             workers: vec!["run_w".to_string()],
+            notes: "The view needs a client first.".to_string(),
         };
         let json = serde_json::to_string(&plan).unwrap();
         assert!(json.contains("\"phase\":\"building\""));
         assert_eq!(serde_json::from_str::<PanelPlan>(&json).unwrap(), plan);
+        // A plan with nothing to say keeps no notes on disk.
+        let quiet = PanelPlan {
+            notes: String::new(),
+            ..plan
+        };
+        assert!(!serde_json::to_string(&quiet).unwrap().contains("notes"));
         let later: PanelPlan =
             serde_json::from_str(r#"{"task": "task_2", "later": 1, "built": [{"id": "a"}]}"#)
                 .unwrap();

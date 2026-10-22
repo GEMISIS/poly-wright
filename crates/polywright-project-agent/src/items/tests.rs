@@ -340,7 +340,11 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
         ),
         "{text}"
     );
-    assert!(!text.contains("sheet"), "{text}");
+    // Asked for a cast, an image model drew six sprites in one 32x32 picture.
+    assert!(
+        text.contains("Never a sheet, grid or set of several in one picture"),
+        "{text}"
+    );
     let kinds = unit.service.kinds_text();
     assert!(
         kinds.contains(

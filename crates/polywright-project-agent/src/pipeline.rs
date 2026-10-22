@@ -368,6 +368,12 @@ impl Service {
         drop(state);
         tracing::info!(task = %task.0, panels = count, "the panel designer planned its panels");
         self.plan_planned(task, &briefs, starting);
+        // What the planner said the user should know (a view that needs a
+        // client first) is said again when the task ends.
+        let notes = plan.notes.trim().to_string();
+        if !notes.is_empty() {
+            self.keep_plan(task, |kept| kept.notes = notes);
+        }
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         if starting {

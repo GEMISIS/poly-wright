@@ -564,7 +564,9 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
             .contains("read-only context: don't change their files: roadmap.")
     );
     running_in(&h, &task, "run_plan", "plan");
-    finish(&h, &task, TaskStatus::Succeeded, &plan(&["tests"]));
+    let mut planned: Value = serde_json::from_str(&plan(&["tests"])).unwrap();
+    planned["notes"] = json!("The tests panel shows nothing until the tests run once.");
+    finish(&h, &task, TaskStatus::Succeeded, &planned.to_string());
 
     // The builder starts at once, on the same task, in a fresh copy.
     let builder = h.rig.backend.wait_started(2)[1].clone();
@@ -580,10 +582,11 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
     // Its card, and what the agent reads of it, say what it built.
+    // The planner's notes are said too.
     h.message("the task's card", &|c| {
         matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
             "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
-        )))
+        )) && summary.ends_with("The tests panel shows nothing until the tests run once."))
     });
     let saved = record(&h, &task);
     let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());

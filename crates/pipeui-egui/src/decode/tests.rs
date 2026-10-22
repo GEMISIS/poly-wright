@@ -20,6 +20,13 @@ fn text_reads_text_json_and_bytes() {
     assert_eq!(text_of(&Payload::json(&json!("quoted"))), "quoted");
     assert_eq!(text_of(&Payload::json(&json!(3))), "3");
     assert_eq!(text_of(&Payload::json(&json!([1]))), "[\n  1\n]");
+    // A list of strings, such as a log's last lines, is its lines.
+    assert_eq!(text_of(&Payload::json(&json!(["one", "two"]))), "one\ntwo");
+    assert_eq!(
+        text_of(&Payload::json(&json!(["one", 2]))),
+        "[\n  \"one\",\n  2\n]"
+    );
+    assert_eq!(text_of(&Payload::json(&json!([]))), "[]");
     assert_eq!(text_of(&typed("application/json", "{bad")), "{bad");
     let binary = Payload::new(Mime::octet_stream(), Arc::from(&[0xff_u8][..]));
     assert_eq!(text_of(&binary), "\u{fffd}");

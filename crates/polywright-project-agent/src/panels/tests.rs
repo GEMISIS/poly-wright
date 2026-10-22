@@ -339,6 +339,49 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
 }
 
 #[test]
+fn the_planner_s_notes_are_said_when_the_builder_has_none() {
+    let gathered = Gathered {
+        added: vec![("build".to_string(), "Build".to_string())],
+        plan_notes: " Its live view needs a client first. ".to_string(),
+        ..Gathered::default()
+    };
+    let quiet = json!({"panels": [{"id": "build", "title": "Build"}], "failed": [], "notes": ""});
+    assert_eq!(
+        summarized(&gathered, &quiet.to_string()),
+        "Added Build.\n\nIts live view needs a client first."
+    );
+    // With notes of its own, the builder's follow the planner's.
+    let noted = json!({
+        "panels": [{"id": "build", "title": "Build"}],
+        "failed": [],
+        "notes": "Built fine."
+    });
+    assert_eq!(
+        summarized(&gathered, &noted.to_string()),
+        "Added Build.\n\nIts live view needs a client first.\n\nBuilt fine."
+    );
+    // A builder saying none were built is contradicted, and its notes go;
+    // the planner's stay.
+    let wrong = json!({"panels": [], "failed": [], "notes": "None were submitted."});
+    assert_eq!(
+        summarized(&gathered, &wrong.to_string()),
+        "Added Build.\n\nIts live view needs a client first."
+    );
+    // The same words are said once: a task that ended with its plan.
+    let plan = json!({"panels": [], "notes": "Its live view needs a client first."});
+    assert_eq!(
+        summarized(
+            &Gathered {
+                added: Vec::new(),
+                ..gathered
+            },
+            &plan.to_string()
+        ),
+        "No panels were added.\n\nIts live view needs a client first."
+    );
+}
+
+#[test]
 fn what_polywright_accepted_wins_over_what_the_designer_says() {
     let gathered = Gathered {
         added: vec![

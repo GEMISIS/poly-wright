@@ -128,10 +128,16 @@ fn the_check_stage_is_told_what_was_refused_in_the_workspace() {
         !dir.join("a panel.json").exists(),
         "only a panel's own id names a file"
     );
-    // Nothing refused any more: the list goes, and going twice is fine.
+    // Nothing refused any more: the list says so, so reading it never
+    // fails, and saying it twice is fine.
     write_refusals(work.path(), &[], &[]).unwrap();
-    assert!(!dir.join(REFUSED_FILE).exists());
+    let none = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
+    assert_eq!(none.trim_end(), NONE_REFUSED.trim_end());
     write_refusals(work.path(), &[], &[]).unwrap();
+    // A fresh workspace gets the list too.
+    let fresh = tempfile::tempdir().unwrap();
+    write_refusals(fresh.path(), &[], &[]).unwrap();
+    assert!(fresh.path().join(CHECK_DIR).join(REFUSED_FILE).is_file());
     // A workspace that can't hold it says so.
     let file = work.path().join("file");
     std::fs::write(&file, "").unwrap();

@@ -400,7 +400,14 @@ impl PolyItems {
         let kinds = self.kinds()?;
         let store = self.store.as_ref();
         if input.port == "target" {
-            let target = pipe_items::part_target(&json_of(&input.payload)?).map_err(invalid)?;
+            let value = json_of(&input.payload)?;
+            // Nothing picked (no items yet, or the pick cleared): the sink
+            // forgets its item and waits for one, with nothing to show.
+            if nothing_picked(&value) {
+                lock(&self.targets).remove(&at);
+                return Ok(Vec::new());
+            }
+            let target = pipe_items::part_target(&value).map_err(invalid)?;
             let read =
                 pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
             lock(&self.targets).insert(at, target);
@@ -423,6 +430,20 @@ impl PolyItems {
         let saved = pipe_items::write_part(store, &kinds, &self.root, write, of, Utc::now())
             .map_err(invalid)?;
         Ok(vec![self.item("written", &saved)])
+    }
+}
+
+/// Whether a part sink's `target` names no item, as a selection with
+/// nothing picked sends it: null, an empty object, or a null or blank key.
+fn nothing_picked(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Object(fields) => match fields.get("key") {
+            None => fields.is_empty(),
+            Some(Value::Null) => true,
+            Some(key) => key.as_str().is_some_and(|key| key.trim().is_empty()),
+        },
+        _ => false,
     }
 }
 

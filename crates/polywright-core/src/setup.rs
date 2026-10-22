@@ -128,8 +128,8 @@ pub struct SetupReport {
     pub model: String,
     /// Whether the project has a `.polywright/` directory yet.
     pub project_state: bool,
-    /// Whether the project folder is the root of a git repository, which
-    /// task branches need.
+    /// Whether the project folder is the root of a git repository: optional,
+    /// since tasks land without one, but committing landed tasks needs it.
     pub git_repo: bool,
     /// Why git is not usable as it is, such as "inside the repository at
     /// /code/app": a folder nested in another repository is not its own

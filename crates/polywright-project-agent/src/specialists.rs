@@ -609,6 +609,31 @@ pub(crate) fn no_stand_in(graph: &mut Value) {
     }
 }
 
+/// Take any revisit budget off the stages that hand the run's answer back
+/// (`mode = "output"`, `require_output`, or no edge leading on): the stages
+/// that error or strand go there, and Leviath warns that a run whose every
+/// way out has a budget can end dead-ended once they are spent.
+pub(crate) fn open_ends(graph: &mut Value) {
+    let leading: Vec<String> = graph["edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|edge| edge["from"].as_str().map(str::to_string))
+        .collect();
+    for stage in stages_mut(graph) {
+        let output = stage.get("mode").and_then(Value::as_str) == Some("output")
+            || stage.get("require_output").and_then(Value::as_bool) == Some(true);
+        let name = stage
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let last = !leading.iter().any(|from| from == name);
+        if output || last {
+            stage.remove("max_revisits");
+        }
+    }
+}
+
 /// The media families whose exact format a model that makes files picks
 /// for itself.
 const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];

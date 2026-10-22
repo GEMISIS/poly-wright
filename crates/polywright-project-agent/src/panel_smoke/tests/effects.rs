@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pipeui_core::compile;
-use pipeui_core::diag::Diagnostic;
+use pipeui_core::diag::{Code, Diagnostic};
 use pipeui_core::engine::{Effect, Input};
 use pipeui_core::host::{CommandCategory, HostCall, ResolvedCommand, TransformCall};
 use pipeui_core::open::OpenRequest;
