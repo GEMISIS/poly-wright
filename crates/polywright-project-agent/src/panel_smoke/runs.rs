@@ -30,12 +30,13 @@ fn at_once(compiled: &Compiled, from: &PortRef, into: &[&Edge], report: &mut Rep
     if !control {
         return;
     }
-    let mut started: Vec<&Edge> = Vec::new();
-    for edge in into.iter().filter(|edge| edge.to.port == "run") {
-        if !started.iter().any(|known| known.to.node == edge.to.node) {
-            started.push(edge);
-        }
-    }
+    let mut started: Vec<&Edge> = into
+        .iter()
+        .copied()
+        .filter(|edge| edge.to.port == "run")
+        .collect();
+    started.sort_by(|a, b| a.to.node.cmp(&b.to.node));
+    started.dedup_by(|a, b| a.to.node == b.to.node);
     if let [first, rest @ ..] = started.as_slice() {
         for edge in rest {
             report.error(problem(

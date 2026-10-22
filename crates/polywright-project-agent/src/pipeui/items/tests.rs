@@ -520,6 +520,9 @@ fn an_item_part_sink_with_nothing_picked_waits_for_an_item() {
         let saved = setup.items.send(&sink, &write);
         assert!(saved.unwrap_err().message.contains("pick the item first"));
     }
+    // A bare key is no target: it says how to name one.
+    let bare = setup.items.send(&sink, &named("target", json!("card/a")));
+    assert!(bare.unwrap_err().message.contains("say which item's file"));
 }
 
 #[test]

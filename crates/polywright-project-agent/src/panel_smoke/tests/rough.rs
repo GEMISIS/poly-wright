@@ -135,7 +135,7 @@ fn check_builds_before_it_configures_and_shows_exits_as_json() {
     let at_once = said(&lines, Rule::AtOnce);
     assert_eq!(at_once.len(), 1, "{lines:?}");
     assert!(
-        at_once[0].contains("build.click starts cmd-configure and cmd-build at once"),
+        at_once[0].contains("build.click starts cmd-build and cmd-configure at once"),
         "{at_once:?}"
     );
     let raw = said(&lines, Rule::RawText);
