@@ -182,7 +182,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "net", 
 # (Metal, Vulkan, DX12 for its own headless tests) and WGSL for the swizzle;
 # pollster to wait on a headless adapter.
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
-pollster = "0.4"
+pollster = "1.0"
 # macOS: IOSurfaces, their Metal textures and the Mach rendezvous.
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
