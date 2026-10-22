@@ -31,7 +31,9 @@ use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
 use polywright_core::creation::CreationRecord;
-use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact, Preferences};
+use polywright_core::decision::{
+    AutonomyLevel, DecisionCategory, DecisionStatus, Door, Impact, Preferences,
+};
 use polywright_core::manifest::{MANIFEST_SCHEMA, ProjectManifest};
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::TaskStatus;
@@ -107,6 +109,14 @@ impl Service {
             return Err(format!("{FIX_PROPOSAL}\n- {}", problems.join("\n- ")));
         }
         let kind = conversation(&mut self.state(), id).kind;
+        // Only a new project's formats are the creator's to choose: an
+        // existing project's kinds are the files as they are.
+        if kind != ConversationKind::Creator(CreatorMode::ExistingProject) {
+            let advice = self.format_advice(id, &args);
+            if !advice.is_empty() {
+                return Err(advice);
+            }
+        }
         let proposal = match kind {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
                 if !args.starting_setup.trim().is_empty() {
@@ -175,6 +185,8 @@ impl Service {
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
+        record.live_view = Some(proposal.args.live_view.trim().to_string())
+            .filter(|view| scaffolds && !view.is_empty());
         self.begin_record(record);
         let args = proposal.args;
         let manifest = ProjectManifest {
@@ -432,6 +444,14 @@ pub(crate) fn project_question(proposal: &Proposal, lines: &str) -> Question {
         ),
         CreatorMode::ExistingProject => ("Set up", EXISTING_EFFECT, "Set it up"),
     };
+    let consulted = args.autonomy.map_or(String::new(), |level| {
+        let level = match level {
+            AutonomyLevel::GuideMe => "Guide me",
+            AutonomyLevel::Balanced => "Balanced",
+            AutonomyLevel::Autonomous => "Autonomous",
+        };
+        format!("\nHow much I check with you: {level}, as your settings say. Choose \"Change something\" to pick another.")
+    });
     let agents = match args.agents.is_empty() {
         true => "",
         false => AGENTS_EFFECT,
@@ -439,7 +459,8 @@ pub(crate) fn project_question(proposal: &Proposal, lines: &str) -> Question {
     Question {
         id: QuestionId::generate(),
         prompt: format!(
-            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}{lines}\n\n{effect}{agents}",
+            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}{consulted}{lines}\n\n\
+             {effect}{agents}",
             args.name, args.description, args.kind, args.rationale
         ),
         options: vec![

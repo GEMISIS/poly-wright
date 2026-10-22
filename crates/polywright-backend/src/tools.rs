@@ -298,6 +298,12 @@ pub struct ProposeProjectArgs {
     /// the Project Agent can't make itself.
     #[serde(default)]
     pub agents: Vec<ProposedAgent>,
+    /// For a new project whose app draws its own picture: what the user
+    /// agreed to have shown live in a panel, with the app's run command
+    /// and language. Empty when they did not agree. Accepting the proposal
+    /// has the coder add the app's client once the starting setup lands.
+    #[serde(default)]
+    pub live_view: String,
 }
 
 /// One kind a proposal defines: a project kind
@@ -1118,6 +1124,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(args.starting_setup, "");
+        assert_eq!(args.live_view, "", "no live view unless one is asked for");
         assert!(args.kinds.is_empty() && args.workflow.is_empty() && args.agents.is_empty());
     }
 

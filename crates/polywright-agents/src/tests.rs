@@ -1281,7 +1281,8 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
         "Summarize what you found",
         "plain language",
         "Ask only what you cannot infer",
-        "How much they want to be consulted. Always ask this",
+        "How much they want to be consulted is already set",
+        "never ask about it",
         "What the project is for and how its work flows, only when",
         "Don't ask what the files answer",
         "Guide me",
@@ -1293,7 +1294,6 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
         "no test runner",
         "starting_setup: leave it empty",
         "Call check_environment too",
-        "recommending none of them",
         "only when the folder has none and the evidence says the project needs it",
         "If the folder is already under version control, or the project doesn't need it, don't ask",
         "changes nothing else",
@@ -3111,5 +3111,42 @@ fn the_scaffolder_reads_into_a_region_and_the_coder_s_recovery_routes_its_shell(
     assert_eq!(
         recovery["tool_routing"]["tool_regions"]["shell"],
         "test_results"
+    );
+}
+
+#[test]
+fn the_creators_use_the_users_autonomy_choose_structured_formats_and_offer_a_live_view() {
+    let catalog = catalog();
+    for creator in [&catalog.project_creator, &catalog.existing_project_creator] {
+        let text = &creator.instructions;
+        assert!(
+            text.contains("the `preferences` region says their level"),
+            "reads the level from preferences"
+        );
+        assert!(
+            !text.contains("Always ask this"),
+            "never asks how much to be consulted"
+        );
+        assert!(text.contains("autonomy: the level the `preferences` region shows"));
+        assert!(text.contains("whatever is laid out in space"));
+        assert!(text.contains("is application/json, edited as lanes"));
+        assert!(text.contains("PolyWright sends such a proposal back once"));
+    }
+    let new = &catalog.project_creator.instructions;
+    assert!(
+        new.contains("- live_view: only when the project is an app that draws its own picture")
+    );
+    let schema = catalog
+        .project_creator
+        .tools
+        .iter()
+        .find(|tool| tool.name == PROPOSE_PROJECT)
+        .expect("propose_project");
+    let live = &schema.parameters["properties"]["live_view"];
+    assert_eq!(live["type"], "string");
+    assert!(
+        live["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("a coder adds the app's small client"))
     );
 }

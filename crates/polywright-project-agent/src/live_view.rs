@@ -13,8 +13,19 @@
 //! PolyWright's own program: the app a user opened is rarely on `PATH`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::ConversationId;
+
+use crate::service::Service;
+
+/// The coder, which adds an app's live view client.
+pub(crate) const CODER: &str = "coder";
+
+/// The call the coder that wires an accepted live view runs under: nothing
+/// waits for it.
+pub(crate) const LIVE_VIEW_CALL: &str = "live_view";
 
 /// The input that carries the protocol: the coder, investigator, scaffolder
 /// and panel planner declare it, and a project agent's graph gets it
@@ -44,6 +55,59 @@ pub(crate) fn protocol(program: Option<&Path>) -> String {
 pub(crate) fn give(args: &DispatchArgs, program: Option<&Path>) -> Option<(String, String)> {
     args.live_view
         .then(|| (LIVE_VIEW_PROTOCOL.to_owned(), protocol(program)))
+}
+
+impl Service {
+    /// Start the coder that adds the live view client the accepted proposal
+    /// asked for, in the Project Agent's conversation `agent`, now that the
+    /// starting setup has landed. The request is made once.
+    ///
+    /// It is queued rather than only offered in the closing notice: the
+    /// user approved it by accepting a proposal that said so, so asking
+    /// again would be a second question about the same thing, and an offer
+    /// nobody takes up leaves the panel the plan notes needing a client it
+    /// never gets. The coder is an ordinary task: it works in its own
+    /// copy, lands like the rest with undo, and its report reaches the
+    /// Project Agent, which builds the panel from it.
+    pub(crate) fn start_live_view(self: &Arc<Self>, agent: &ConversationId) {
+        let mut wanted = None;
+        self.change_record(&mut |record| wanted = record.live_view.take());
+        let Some(wanted) = wanted else {
+            return;
+        };
+        let args = DispatchArgs {
+            specialist: CODER.to_string(),
+            title: "Add the live view client".to_string(),
+            task: format!(
+                "The user approved a live view of this project's app in a panel: {wanted}. Add \
+                 the app's small client, in its own language, from the live view protocol."
+            ),
+            constraints: vec![
+                "The client only runs when `PIPEUI_VIEW` is set, so normal runs are unchanged."
+                    .to_string(),
+                "No new dependency.".to_string(),
+            ],
+            acceptance: vec![
+                "`surface-test -- <the app's run command>` passes, and the project's own tests \
+                 still pass."
+                    .to_string(),
+            ],
+            live_view: true,
+            items: Vec::new(),
+            target: None,
+            new_panels: Vec::new(),
+        };
+        let started = match self.dispatch_problem(CODER) {
+            Some(problem) => Err(problem),
+            None => self.begin_task(agent, LIVE_VIEW_CALL, args, None).map(drop),
+        };
+        if let Err(problem) = started {
+            self.warn(format!(
+                "The live view's client couldn't be started: {problem} Ask the Project Agent to \
+                 add it when you're ready."
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

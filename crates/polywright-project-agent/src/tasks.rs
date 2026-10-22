@@ -811,6 +811,7 @@ impl Service {
             }
             _ => None,
         };
+        let wire_live_view = matches!(landed, Some(Ok(())));
         let (open, next) = {
             let mut state = self.state();
             self.post(id, conversation(&mut state, id), Role::System, finished);
@@ -836,6 +837,9 @@ impl Service {
         };
         self.resume(&open, next);
         self.start_designer(&open);
+        if wire_live_view {
+            self.start_live_view(&open);
+        }
     }
 
     /// Gather the task's result, with the files its workspace changed as
@@ -851,8 +855,10 @@ impl Service {
         // is fenced.
         let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
-        // What its run handed back joins the workspace's changes as items.
+        // What its run handed back joins the workspace's changes as items,
+        // and so do the files the starting setup made in a kind's folder.
         self.keep_outputs(&record, &status, &mut result);
+        self.keep_scaffold_items(&record, &status, &mut result);
         let changed = self
             .lander
             .find(&record.id)
