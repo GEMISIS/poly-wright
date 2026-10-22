@@ -1,13 +1,16 @@
 //! Checking Leviath before PolyWright starts anything of its own.
 //!
-//! In order: `lev --version` (is it installed?), `lev daemon status` (is the
-//! running daemon this `lev`'s build? A different build would be replaced by
-//! the sidecar, so PolyWright stops there), and `lev doctor --offline --json`
-//! (is a provider configured?). When no daemon runs, one is started on its
-//! own from a neutral directory, so it never inherits the sidecar's token or
-//! the project's `.env` (Leviath gap G7).
+//! In order: `lev --version` (is it installed?), `lev serve --help` (is this
+//! `lev` new enough: does its server take the flags PolyWright starts it
+//! with?), `lev daemon status --json` (is the running daemon this `lev`'s
+//! build? PolyWright never replaces one that is not, so it stops there), and
+//! `lev doctor --offline --json` (is a provider configured?). When no daemon
+//! runs, `lev daemon start` starts one; Leviath runs it in its own data
+//! directory and keeps the starter's serve token and `.env` from it.
+//!
+//! The rest of the minimum is checked once a server is up, against the
+//! schema it serves (`sidecar::verdict`).
 
-use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -26,6 +29,16 @@ pub const INSTALL_HINT: &str = "Install Leviath with its installer from https://
 pub const BUILD_REMEDY: &str = "Your Leviath daemon is a different build from `lev`. Run `lev \
      daemon restart` (this restarts running Leviath agents) or use the matching lev. PolyWright \
      will not replace it for you.";
+
+/// What a `lev` older than PolyWright needs is, as the start of a problem.
+pub const OUTDATED: &str = "Your lev is older than PolyWright needs";
+
+/// What to do about a `lev` that is too old.
+pub const UPDATE_REMEDY: &str = "Update Leviath from main: in your Leviath checkout, run `git \
+     pull && cargo install --path crates/leviath-cli --locked`, then check again.";
+
+/// The `lev serve` flags PolyWright starts every server with.
+pub const SERVE_FLAGS: [&str; 3] = ["--exit-on-stdin-eof", "--json", "--daemon"];
 
 /// What preflight found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,10 +62,10 @@ pub async fn run(
     Ok(found)
 }
 
-/// The checks a settings server needs: `lev --version` and `lev daemon
-/// status`, without the doctor. A settings server is how a provider gets set
-/// up in the first place, so a Leviath with none must still be able to
-/// start one.
+/// The checks a settings server needs: `lev --version`, `lev serve --help`
+/// and `lev daemon status`, without the doctor. A settings server is how a
+/// provider gets set up in the first place, so a Leviath with none must
+/// still be able to start one.
 pub async fn serve_checks(
     lev: &Path,
     host: &dyn Host,
@@ -60,6 +73,7 @@ pub async fn serve_checks(
     timeout: Duration,
 ) -> Result<Preflight, BackendStatus> {
     let version = version(lev, host, spawner, timeout).await?;
+    serve_flags(lev, host, spawner, timeout).await?;
     let daemon_running = daemon_status(lev, host, spawner, timeout).await?;
     Ok(Preflight {
         version,
@@ -130,56 +144,102 @@ pub fn parse_version(stdout: &str) -> Option<String> {
     valid.then(|| format!("lev {version}"))
 }
 
-/// `lev daemon status`: whether a daemon runs, refusing one of another build.
+/// `lev serve --help`: refused, as too old, when it lacks any of
+/// [`SERVE_FLAGS`].
+async fn serve_flags(
+    lev: &Path,
+    host: &dyn Host,
+    spawner: &dyn Spawner,
+    timeout: Duration,
+) -> Result<(), BackendStatus> {
+    let spec = lev_command(lev, host, &["serve", "--help"]);
+    let output = spawner
+        .output(&spec, timeout)
+        .await
+        .map_err(could_not_run)?;
+    let missing: Vec<&str> = SERVE_FLAGS
+        .into_iter()
+        .filter(|flag| !output.success || !output.stdout.contains(flag))
+        .collect();
+    match missing.is_empty() {
+        true => Ok(()),
+        false => Err(outdated(&format!(
+            "its `lev serve` takes no {}",
+            missing.join(", ")
+        ))),
+    }
+}
+
+/// The status for a `lev` too old for PolyWright, saying what it `lacks`.
+pub fn outdated(lacks: &str) -> BackendStatus {
+    attention(format!("{OUTDATED} ({lacks})"), UPDATE_REMEDY)
+}
+
+/// `lev daemon status --json`: whether a daemon runs, refusing one of
+/// another build.
 async fn daemon_status(
     lev: &Path,
     host: &dyn Host,
     spawner: &dyn Spawner,
     timeout: Duration,
 ) -> Result<bool, BackendStatus> {
-    let spec = lev_command(lev, host, &["daemon", "status"]);
+    let spec = lev_command(lev, host, &["daemon", "status", "--json"]);
     let output = spawner
         .output(&spec, timeout)
         .await
         .map_err(could_not_run)?;
-    if !output.success {
+    let status = match output.success {
+        true => serde_json::from_str::<DaemonStatus>(&output.stdout).ok(),
+        false => None,
+    };
+    let Some(status) = status else {
         return Err(attention(
-            format!("`lev daemon status` failed: {}", tail(&output.stderr)),
+            format!(
+                "`lev daemon status --json` failed: {}",
+                tail(&format!("{}\n{}", output.stdout, output.stderr))
+            ),
             "Run `lev daemon status` in a terminal to see what is wrong.",
         ));
-    }
-    match parse_daemon_status(&output.stdout) {
-        DaemonStatus::Mismatch(line) => Err(attention(
-            format!("The Leviath daemon is another build: {line}"),
+    };
+    match status.standing.as_deref() {
+        Some(standing @ ("older" | "newer")) => Err(attention(
+            format!(
+                "The Leviath daemon is another build: {} ({}), {standing} than this lev ({})",
+                status.version.as_deref().unwrap_or("unknown version"),
+                status.build.as_deref().unwrap_or("unknown build"),
+                status.cli.build
+            ),
             BUILD_REMEDY,
         )),
-        DaemonStatus::Running => Ok(true),
-        DaemonStatus::Stopped => Ok(false),
+        _ => Ok(status.running),
     }
 }
 
-/// What `lev daemon status` says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DaemonStatus {
-    /// A daemon of this `lev`'s build runs.
-    Running,
-    /// None runs.
-    Stopped,
-    /// One of another build runs; the line saying so.
-    Mismatch(String),
+/// The part of `lev daemon status --json` PolyWright reads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DaemonStatus {
+    /// Whether a daemon answers.
+    pub running: bool,
+    /// The daemon's version.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The daemon's build id.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// How the daemon's build stands to this `lev`'s: `same`, `older`,
+    /// `newer` or `unordered` (another build of the same version, which a
+    /// default spawn would not replace either). Null when none runs.
+    #[serde(default)]
+    pub standing: Option<String>,
+    /// The `lev` asking.
+    pub cli: CliBuild,
 }
 
-/// Read `lev daemon status`'s output.
-pub fn parse_daemon_status(stdout: &str) -> DaemonStatus {
-    let mismatch = stdout.lines().map(str::trim).find(|line| {
-        line.starts_with("build:")
-            && (line.contains("older than this lev") || line.contains("newer than this lev"))
-    });
-    match mismatch {
-        Some(line) => DaemonStatus::Mismatch(line.to_string()),
-        None if stdout.contains("daemon running") => DaemonStatus::Running,
-        None => DaemonStatus::Stopped,
-    }
+/// The `lev` that answered `lev daemon status --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CliBuild {
+    /// Its build id.
+    pub build: String,
 }
 
 /// One check in `lev doctor --json`.
@@ -267,16 +327,15 @@ fn doctor_remedy(check: &str) -> &'static str {
     }
 }
 
-/// Start the daemon from the home directory, without the sidecar's token in
-/// its environment.
+/// Start the daemon. Every server PolyWright starts attaches to a running
+/// one and starts none, so this is the one place a daemon is started.
 pub async fn start_daemon(
     lev: &Path,
     host: &dyn Host,
     spawner: &dyn Spawner,
     timeout: Duration,
 ) -> Result<(), BackendStatus> {
-    let mut spec = lev_command(lev, host, &["daemon", "start"]);
-    spec.env_remove = vec![OsStr::new("LEVIATH_API_TOKEN").to_os_string()];
+    let spec = lev_command(lev, host, &["daemon", "start"]);
     let output = spawner
         .output(&spec, timeout)
         .await

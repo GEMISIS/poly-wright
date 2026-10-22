@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::mock_tests::{
-    FAKE_PID, FakeHost, Mock, Rig, SpawnScript, data, eventually, failed, fast, gql_error, held,
-    ok, probe_reply, process,
+    FakeHost, Mock, Rig, STATUS, SpawnScript, daemon_status, data, eventually, failed, fast,
+    gql_error, held, ok, probe_reply, process, served_types,
 };
-use crate::ops::{ConfigInfo, DaemonInfo, ServerInfo};
+use crate::ops::{Named, TypeShape};
 
 fn is_up(sidecar: &Sidecar) -> bool {
     matches!(sidecar.phase(), Phase::Up(_))
@@ -47,7 +47,8 @@ async fn a_sidecar_starts_once_and_reports_its_version() {
     let serve = calls.last().expect("serve").clone();
     assert_eq!(
         crate::mock_tests::args_of(&serve),
-        "serve --host 127.0.0.1 --port 0 --name pw-w-1 --request-timeout-secs 330 --workdir-root /p"
+        "serve --host 127.0.0.1 --port 0 --name pw-w-1 --daemon attach --exit-on-stdin-eof --json \
+         --workdir-root /p"
     );
     assert!(!crate::mock_tests::args_of(&serve).contains(endpoint.token.expose()));
     assert!(
@@ -69,7 +70,7 @@ async fn a_sidecar_starts_once_and_reports_its_version() {
         .map_err(|s| format!("{s:?}"))
         .expect("up");
     assert!(Arc::ptr_eq(&live, &again));
-    assert_eq!(rig.spawner.args().len(), 4);
+    assert_eq!(rig.spawner.args().len(), 5);
     // Output after the ready line is drained to its end.
     handle.say("more output").await;
     handle.stdout = None;
@@ -83,12 +84,12 @@ async fn a_sidecar_starts_once_and_reports_its_version() {
 }
 
 #[tokio::test]
-async fn a_stopped_daemon_is_started_first_without_the_token() {
+async fn a_stopped_daemon_is_started_first() {
     let rig = Rig::new(false).await;
     let spawner = Arc::new(crate::mock_tests::FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"))
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)))
         .on("doctor --offline --json", ok(crate::mock_tests::DOCTOR_OK))
         .on("daemon start", ok("started"));
     let rig = Rig {
@@ -104,7 +105,7 @@ async fn a_stopped_daemon_is_started_first_without_the_token() {
         .expect("up");
     assert!(!live.client.endpoint().subscriptions);
     assert_eq!(
-        rig.spawner.args()[3],
+        rig.spawner.args()[4],
         "daemon start",
         "{:?}",
         rig.spawner.args()
@@ -117,8 +118,8 @@ async fn a_daemon_that_will_not_start_stops_the_launch() {
     let rig = Rig::new(true).await;
     let spawner = Arc::new(crate::mock_tests::FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"))
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)))
         .on("doctor --offline --json", ok(crate::mock_tests::DOCTOR_OK))
         .on("daemon start", failed("", "no"));
     let rig = Rig {
@@ -134,10 +135,9 @@ async fn a_daemon_that_will_not_start_stops_the_launch() {
 async fn a_daemon_of_another_build_means_no_sidecar() {
     let rig = Rig::new(true).await;
     let spawner = Arc::new(crate::mock_tests::FakeSpawner::default());
-    spawner.on("--version", ok("lev 0.6.4")).on(
-        "daemon status",
-        ok("daemon running (3 agents)\nbuild: 8729, older than this lev (93ed); restart\n"),
-    );
+    spawner
+        .capable()
+        .on(STATUS, ok(&daemon_status(true, Some("older"))));
     let rig = Rig {
         mock: rig.mock,
         spawner,
@@ -147,7 +147,10 @@ async fn a_daemon_of_another_build_means_no_sidecar() {
     assert!(format!("{status:?}").contains(BUILD_REMEDY), "{status:?}");
     assert!(is_failed(&sidecar));
     // No serve was started.
-    assert_eq!(rig.spawner.args(), vec!["--version", "daemon status"]);
+    assert_eq!(
+        rig.spawner.args(),
+        vec!["--version", "serve --help", STATUS]
+    );
 }
 
 #[tokio::test]
@@ -220,6 +223,23 @@ async fn a_sidecar_that_exits_early_says_why() {
 }
 
 #[tokio::test]
+async fn a_sidecar_that_says_why_it_could_not_start_is_believed() {
+    let rig = Rig::new(true).await;
+    let (script, _handle) = process(
+        &[
+            r#"{"event":"error","code":"daemon_unavailable","message":"no leviath daemon is running"}"#,
+        ],
+        &["something else"],
+    );
+    rig.spawner.spawn_next(script);
+    let status = Sidecar::new(rig.ctx(fast())).ensure().await.err();
+    assert!(
+        format!("{status:?}").contains("stopped before it was ready: no leviath daemon is running"),
+        "{status:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_sidecar_that_never_gets_ready_is_killed() {
     let rig = Rig::new(true).await;
     let (script, handle) = process(&[], &[]);
@@ -271,21 +291,19 @@ async fn a_sidecar_whose_probe_fails_is_killed() {
     );
 }
 
+/// What a probe answers with `capabilities` (and `spawn.idempotency`), a
+/// daemon `reachable` that advises `advised`, and every type PolyWright
+/// needs.
 fn probe(capabilities: &[&str], reachable: bool, advised: Option<&str>) -> ProbeData {
-    ProbeData {
-        config: ConfigInfo {
-            server: ServerInfo {
-                api_version: "0.6.4".into(),
-                capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
-            },
-        },
-        daemon: DaemonInfo {
-            reachable,
-            version: None,
-            build: None,
-            restart_advised: advised.map(str::to_string),
-        },
-    }
+    let mut answer = serde_json::json!({
+        "config": { "server": {
+            "apiVersion": "0.6.4",
+            "capabilities": capabilities.iter().chain(&["spawn.idempotency"]).collect::<Vec<_>>(),
+        } },
+        "daemon": { "reachable": reachable, "version": null, "build": null, "restartAdvised": advised },
+    });
+    served_types(&mut answer);
+    serde_json::from_value(answer).expect("a probe")
 }
 
 #[test]
@@ -310,13 +328,48 @@ fn probe_verdicts() {
     assert!(format!("{:?}", verdict(&probe(&["graphql"], false, None))).contains("cannot reach"));
 }
 
+#[test]
+fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
+    let mut old = probe(&["graphql"], true, None);
+    // A type it does not have at all, and one that lacks the field.
+    old.types.insert("ModelPricingOutput".into(), None);
+    old.types.insert(
+        "RunTreeStatusOutput".into(),
+        Some(TypeShape {
+            fields: vec![Named {
+                name: "rollup".into(),
+            }],
+        }),
+    );
+    old.config
+        .server
+        .capabilities
+        .retain(|c| c != "spawn.idempotency");
+    assert_eq!(
+        verdict(&old),
+        Err(outdated(
+            "its API lacks ModelPricingOutput.unit, RunTreeStatusOutput.cost, spawn.idempotency"
+        ))
+    );
+    assert!(format!("{:?}", verdict(&old)).contains("Your lev is older than PolyWright needs"));
+    // A type the answer left out altogether.
+    let mut bare = probe(&["graphql"], true, None);
+    bare.types.remove("ConfigOutput");
+    assert_eq!(
+        verdict(&bare),
+        Err(outdated("its API lacks ConfigOutput.toolCredentials"))
+    );
+}
+
 /// A probe answer whose daemon is `reachable`, and advises a restart when
 /// `advised`.
 fn daemon_says(reachable: bool, advised: Option<&str>) -> crate::mock_tests::Reply {
-    data(serde_json::json!({
-        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql"] } },
+    let mut answer = serde_json::json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql", "spawn.idempotency"] } },
         "daemon": { "reachable": reachable, "version": "0.6.5", "build": "b", "restartAdvised": advised },
-    }))
+    });
+    served_types(&mut answer);
+    data(answer)
 }
 
 #[tokio::test]
@@ -379,19 +432,14 @@ async fn an_exited_sidecar_is_started_again_after_a_failed_try() {
         rig.spawner
             .args()
             .iter()
-            .filter(|a| a.starts_with("serve"))
+            .filter(|a| a.starts_with("serve --host"))
             .count()
             == 3
             && is_up(&sidecar)
     })
     .await;
     // Preflight ran again before each start.
-    let versions = rig
-        .spawner
-        .args()
-        .iter()
-        .filter(|a| *a == "daemon status")
-        .count();
+    let versions = rig.spawner.args().iter().filter(|a| *a == STATUS).count();
     assert_eq!(versions, 3);
     sidecar.stop();
 }
@@ -408,7 +456,7 @@ async fn restarts_start_over_after_a_stable_run() {
         rig.spawner
             .args()
             .iter()
-            .filter(|a| a.starts_with("serve"))
+            .filter(|a| a.starts_with("serve --host"))
             .count()
             == 2
             && is_up(&sidecar)
@@ -435,7 +483,7 @@ async fn a_sidecar_that_exits_during_shutdown_is_not_restarted() {
         rig.spawner
             .args()
             .iter()
-            .filter(|a| a.starts_with("serve"))
+            .filter(|a| a.starts_with("serve --host"))
             .count(),
         1
     );
@@ -465,7 +513,7 @@ async fn a_shutdown_during_the_backoff_stops_the_restart() {
         rig.spawner
             .args()
             .iter()
-            .filter(|a| a.starts_with("serve"))
+            .filter(|a| a.starts_with("serve --host"))
             .count(),
         1
     );
@@ -507,7 +555,10 @@ async fn a_shutdown_while_serve_starts_stops_it_at_once() {
         async move { sidecar.ensure().await.map(drop) }
     });
     eventually("serve to start", &mut || {
-        rig.spawner.args().iter().any(|a| a.starts_with("serve"))
+        rig.spawner
+            .args()
+            .iter()
+            .any(|a| a.starts_with("serve --host"))
     })
     .await;
     // Waits for the start under way to undo itself.
@@ -517,143 +568,27 @@ async fn a_shutdown_while_serve_starts_stops_it_at_once() {
     assert_eq!(starting.await.expect("joined"), Err(shutting_down()));
 }
 
-/// A context whose machine keeps its local data in `dir`, as process 77.
-fn registered(rig: &Rig, timings: Timings, dir: &std::path::Path) -> Ctx {
-    let mut host = FakeHost::plain();
-    host.vars.insert("LOCALAPPDATA".into(), dir.into());
-    host.pid = 77;
-    Ctx {
-        host: Arc::new(host),
-        ..rig.ctx(timings)
-    }
-}
-
-/// Where the fake sidecar's entry is written under `dir`.
-fn entry_path(dir: &std::path::Path) -> PathBuf {
-    dir.join("dev.polywright.app")
-        .join("sidecars")
-        .join(format!("{FAKE_PID}.json"))
-}
-
 #[tokio::test]
-async fn a_sidecar_is_written_down_while_it_runs() {
-    let rig = Rig::new(true).await;
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let first = rig.serve();
-    let second = rig.serve();
-    second.child.set_pid(4343);
-    let sidecar = Sidecar::new(registered(&rig, fast(), data_dir.path()));
-    sidecar.ensure().await.map(drop).expect("up");
-    let path = entry_path(data_dir.path());
-    let text = std::fs::read_to_string(&path).expect("written down");
-    let entry: Entry = serde_json::from_str(&text).expect("an entry");
-    let port = crate::registry::port_of(&rig.mock.url);
-    assert_eq!((entry.owner_pid, entry.serve_pid), (77, FAKE_PID));
-    assert_eq!(entry.port, port);
-    assert!(entry.started_at > 0);
-    // It exits: its entry goes, and the restart writes its own.
-    first.child.exit("exit status: 1");
-    eventually("a restart", &mut || {
-        rig.spawner
-            .args()
-            .iter()
-            .filter(|a| a.starts_with("serve"))
-            .count()
-            == 2
-            && is_up(&sidecar)
-    })
-    .await;
-    let restarted = path.with_file_name("4343.json");
-    eventually("the first entry to go", &mut || !path.exists()).await;
-    assert!(restarted.exists(), "the new sidecar's entry");
-    // A clean shutdown waits for it to exit, and drops its entry.
-    sidecar.shutdown().await;
-    assert!(second.child.killed());
-    assert!(!restarted.exists());
-}
-
-#[tokio::test]
-async fn a_sidecar_with_no_pid_or_no_place_is_not_written_down() {
+async fn a_sidecar_that_will_not_die_is_given_up_on() {
     let _t = polywright_testkit::tracing_guard();
     let rig = Rig::new(true).await;
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let handle = rig.serve();
-    handle.child.set_pid(0);
-    let sidecar = Sidecar::new(registered(&rig, fast(), data_dir.path()));
-    sidecar.ensure().await.map(drop).expect("up");
-    assert!(!entry_path(data_dir.path()).exists());
-    sidecar.shutdown().await;
-    // The registry's place is a file: the sidecar starts all the same.
-    let blocked = data_dir.path().join("blocked");
-    std::fs::write(&blocked, "x").expect("write");
-    let _handle = rig.serve();
-    let sidecar = Sidecar::new(registered(&rig, fast(), &blocked));
-    sidecar.ensure().await.map(drop).expect("up");
-    sidecar.shutdown().await;
-}
-
-#[tokio::test]
-async fn a_start_sweeps_what_a_dead_polywright_left_running() {
-    let _t = polywright_testkit::tracing_guard();
-    let rig = Rig::new(true).await;
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let sidecars = data_dir.path().join("dev.polywright.app").join("sidecars");
-    let orphan = Entry {
-        owner_pid: 5,
-        serve_pid: 6,
-        port: Some(1),
-        started_at: 1,
-    };
-    crate::registry::save(&sidecars, &orphan).expect("saved");
-    rig.spawner.on("-o command= -p 5", failed("", "")).on(
-        "-o command= -p 6",
-        ok("/opt/lev serve --host 127.0.0.1 --name pw-old"),
-    );
-    rig.spawner.on("-KILL 6", ok(""));
-    // A Linux machine, so `ps` and `kill` are what it asks.
-    let mut host = FakeHost {
-        os: "linux",
-        pid: 77,
-        ..FakeHost::default()
-    };
-    host.vars
-        .insert("XDG_DATA_HOME".into(), data_dir.path().into());
-    let ctx = Ctx {
-        host: Arc::new(host),
-        ..rig.ctx(fast())
-    };
-    let _handle = rig.serve();
-    let sidecar = Sidecar::new(ctx);
-    sidecar.ensure().await.map(drop).expect("up");
-    assert!(rig.spawner.args().contains(&"-KILL 6".to_string()));
-    assert!(!sidecars.join("6.json").exists());
-    sidecar.shutdown().await;
-}
-
-#[tokio::test]
-async fn a_sidecar_that_will_not_die_is_left_for_the_next_sweep() {
-    let _t = polywright_testkit::tracing_guard();
-    let rig = Rig::new(true).await;
-    let data_dir = tempfile::tempdir().expect("temp dir");
     let mut timings = fast();
     timings.shutdown = Duration::from_millis(50);
     let handle = rig.serve();
     handle.child.ignore_kills();
-    let sidecar = Sidecar::new(registered(&rig, timings.clone(), data_dir.path()));
+    let sidecar = Sidecar::new(rig.ctx(timings.clone()));
     sidecar.ensure().await.map(drop).expect("up");
     sidecar.shutdown().await;
     assert!(handle.child.killed());
-    assert!(entry_path(data_dir.path()).exists());
-    // The same at a failed start: killed, waited for, written down still.
+    // The same at a failed start: killed, and waited for no longer.
     let (script, handle) = process(&[], &[]);
     handle.child.ignore_kills();
     rig.spawner.spawn_next(script);
     timings.ready = Duration::from_millis(50);
     timings.grace = Duration::from_millis(50);
-    let sidecar = Sidecar::new(registered(&rig, timings, data_dir.path()));
+    let sidecar = Sidecar::new(rig.ctx(timings));
     assert!(sidecar.ensure().await.is_err());
     assert!(handle.child.killed());
-    assert!(entry_path(data_dir.path()).exists());
 }
 
 #[tokio::test]
@@ -675,7 +610,10 @@ async fn a_start_that_fails_after_shutdown_reports_its_own_failure() {
         async move { sidecar.ensure().await.map(drop) }
     });
     eventually("serve to start", &mut || {
-        rig.spawner.args().iter().any(|a| a.starts_with("serve"))
+        rig.spawner
+            .args()
+            .iter()
+            .any(|a| a.starts_with("serve --host"))
     })
     .await;
     sidecar.stop();
@@ -704,14 +642,22 @@ fn pipe(text: &str) -> Pipe {
 #[tokio::test]
 async fn the_pipes_are_read_to_their_end() {
     let _t = polywright_testkit::tracing_guard();
-    let (url, rest) = ready(pipe(
-        "booting\nLeviath API server listening on http://127.0.0.1:9\nafter\nmore\n",
-    ))
+    let (url, rest) = ready(pipe(concat!(
+        "{\"event\":\"daemon_starting\",\"step\":\"models\",\"done\":1,\"total\":2}\n",
+        "{\"event\":\"ready\",\"schema\":1,\"url\":\"http://127.0.0.1:9\",\"pid\":3}\n",
+        "after\nmore\n",
+    )))
     .await
     .expect("ready");
     assert_eq!(url, "http://127.0.0.1:9");
     drain_stdout(rest).await;
-    assert_eq!(ready(pipe("booting\n")).await.err(), Some(()));
+    assert_eq!(ready(pipe("booting\n")).await.err(), Some(String::new()));
+    let failed =
+        r#"{"event":"error","code":"daemon_unavailable","message":"no leviath daemon is running"}"#;
+    assert_eq!(
+        ready(pipe(failed)).await.err(),
+        Some("no leviath daemon is running".to_string())
+    );
     let tail = Tail::default();
     drain_stderr(pipe("leviath: loading models\nwarning: x\n"), tail.clone()).await;
     assert_eq!(tail.text(), "leviath: loading models / warning: x");
@@ -737,19 +683,20 @@ fn serve_names_use_only_the_letters_leviath_allows() {
 #[test]
 fn ready_lines_parse() {
     assert_eq!(
-        parse_ready("Leviath API server listening on http://127.0.0.1:5123"),
-        Some("http://127.0.0.1:5123".into())
+        parse_ready(r#"{"event":"ready","url":"http://127.0.0.1:5123","pid":1}"#),
+        Some(Ok("http://127.0.0.1:5123".into()))
     );
     assert_eq!(
-        parse_ready("2026 INFO Leviath API server listening on http://127.0.0.1:1 now"),
-        Some("http://127.0.0.1:1".into())
+        parse_ready(r#"{"event":"error","code":"bind_failed","message":"in use"}"#),
+        Some(Err("in use".into()))
     );
-    assert_eq!(parse_ready("Leviath API server listening on "), None);
+    assert_eq!(parse_ready(r#"{"event":"ready","url":"https://x"}"#), None);
+    assert_eq!(parse_ready(r#"{"event":"ready"}"#), None);
+    assert_eq!(parse_ready(r#"{"event":"daemon_started"}"#), None);
     assert_eq!(
-        parse_ready("Leviath API server listening on https://x"),
+        parse_ready("Leviath API server listening on http://127.0.0.1:1"),
         None
     );
-    assert_eq!(parse_ready("Listening on http://x"), None);
 }
 
 #[test]

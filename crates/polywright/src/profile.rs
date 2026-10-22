@@ -71,7 +71,6 @@ pub fn leviath_isolation(profile: &Profile, os: &str, env: &dyn Env) -> Option<I
     Some(Isolation {
         home: sandbox.leviath_home(os).home,
         remove,
-        sidecars: sandbox.sidecars(),
     })
 }
 

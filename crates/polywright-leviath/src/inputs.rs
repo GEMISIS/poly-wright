@@ -113,7 +113,13 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
     if let Some(launch) = launch(request) {
         spawn.insert("launch".into(), launch);
     }
-    spawn.insert("delivery".into(), json!({ "metadata": metadata }));
+    // The task id names the spawn, so sending it again after an answer was
+    // lost starts nothing new: Leviath answers with the run the first one
+    // started. A task is started once, under an id minted for it.
+    spawn.insert(
+        "delivery".into(),
+        json!({ "metadata": metadata, "idempotencyKey": request.task.0 }),
+    );
     Value::Object(spawn)
 }
 
@@ -127,12 +133,6 @@ fn placed(attachment: &TaskAttachment) -> Map<String, Value> {
     }
     if let Some(caption) = &attachment.caption {
         write.insert("caption".into(), json!(caption));
-    }
-    // A text file (a script, notes) reaches the model as its text: sent as
-    // a file to a model that takes text/*, Meta refuses it ("Invalid upload
-    // request").
-    if attachment.mime.starts_with("text/") {
-        write.insert("deliver".into(), json!("TEXT"));
     }
     write
 }

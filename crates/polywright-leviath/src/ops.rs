@@ -10,11 +10,26 @@ use polywright_core::AnswerChoice;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The readiness probe: the server's capabilities and the daemon behind it.
+/// The readiness probe: the server's capabilities, the daemon behind it, and
+/// the fields of each type [`REQUIRED_FIELDS`] names, each under its own name.
 pub const PROBE: &str = "query PolywrightProbe {
   config { server { apiVersion capabilities } }
   daemon { reachable version build restartAdvised }
+  ModelPricingOutput: __type(name: \"ModelPricingOutput\") { fields { name } }
+  CatalogModelOutput: __type(name: \"CatalogModelOutput\") { fields { name } }
+  RunTreeStatusOutput: __type(name: \"RunTreeStatusOutput\") { fields { name } }
+  ConfigOutput: __type(name: \"ConfigOutput\") { fields { name } }
 }";
+
+/// The fields PolyWright reads that the oldest Leviath it works with
+/// introduced, by type: media unit prices, catalog prices, a run tree's
+/// spend, and the names of the stored tool secrets.
+pub const REQUIRED_FIELDS: [(&str, &str); 4] = [
+    ("ModelPricingOutput", "unit"),
+    ("CatalogModelOutput", "pricing"),
+    ("RunTreeStatusOutput", "cost"),
+    ("ConfigOutput", "toolCredentials"),
+];
 
 /// Start a run.
 pub const SPAWN: &str = "mutation PolywrightSpawn($request: SpawnRunRequest!) {
@@ -49,11 +64,6 @@ pub const RESULT: &str = "query PolywrightResult($id: ID!) {
     artifacts { results { name path mimeType sha256 size } }
     cost { costUsd }
   }
-}";
-
-/// The runs PolyWright started for one task, found by their metadata.
-pub const FIND: &str = "query PolywrightFind($filter: RunInput!) {
-  runs(filter: $filter, first: 5) { results { id status } }
 }";
 
 /// Cancel a run.
@@ -128,6 +138,9 @@ pub const EVENT_TYPES: [&str; 7] = [
 pub const CAP_GRAPHQL: &str = "graphql";
 /// The capability that says `/ws/graphql` exists.
 pub const CAP_SUBSCRIPTIONS: &str = "graphql.subscriptions";
+/// The capability that says a spawn sent again under its
+/// `delivery.idempotencyKey` starts nothing new.
+pub const CAP_IDEMPOTENCY: &str = "spawn.idempotency";
 
 /// Where a run stands, in Leviath's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -460,29 +473,6 @@ pub struct SpawnData {
     pub spawn_run: SpawnOutcome,
 }
 
-/// A run found by [`FIND`].
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Found {
-    /// Its id.
-    pub id: String,
-    /// Where it stands.
-    pub status: RunStatus,
-}
-
-/// A page of runs.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct FoundPage {
-    /// The runs.
-    pub results: Vec<Found>,
-}
-
-/// `{ runs }` from [`FIND`].
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct FindData {
-    /// The runs.
-    pub runs: FoundPage,
-}
-
 /// What `answerInteraction` answered.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +527,35 @@ pub struct ProbeData {
     pub config: ConfigInfo,
     /// The daemon.
     pub daemon: DaemonInfo,
+    /// The types the probe asked about, by name; `None` for one the schema
+    /// does not have.
+    #[serde(flatten)]
+    pub types: std::collections::BTreeMap<String, Option<TypeShape>>,
+}
+
+impl ProbeData {
+    /// Whether the served type `ty` has a field `field`.
+    pub fn has_field(&self, ty: &str, field: &str) -> bool {
+        self.types
+            .get(ty)
+            .and_then(Option::as_ref)
+            .is_some_and(|shape| shape.fields.iter().any(|known| known.name == field))
+    }
+}
+
+/// A type as introspection describes it: its fields.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TypeShape {
+    /// Its fields; none for a type that has none.
+    #[serde(default)]
+    pub fields: Vec<Named>,
+}
+
+/// Anything introspection names.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Named {
+    /// The name.
+    pub name: String,
 }
 
 /// One frame of [`EVENTS`].

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::*;
-use crate::mock_tests::{FakeSpawner, Rig, data, error, failed, fast, gql_error, ok};
+use crate::mock_tests::{
+    FakeSpawner, Rig, STATUS, daemon_status, data, error, failed, fast, gql_error, ok,
+};
 
 fn key() -> Secret {
     Secret::new("sk-secret-123".into())
@@ -74,10 +76,12 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
         .spawner
         .args()
         .into_iter()
-        .find(|args| args.starts_with("serve"))
+        .find(|args| args.starts_with("serve --host"))
         .expect("a settings server");
     assert!(
-        serve.ends_with("--name pw-admin-key --allow-admin"),
+        serve.ends_with(
+            "--name pw-admin-key --daemon attach --exit-on-stdin-eof --json --allow-admin"
+        ),
         "{serve}"
     );
 }
@@ -118,12 +122,9 @@ async fn letting_specialists_use_meta_puts_it_after_the_default() {
         vec![json!({ "set": { "providerOrder": ["anthropic", "meta"] } })]
     );
     assert!(admin.child.killed(), "the settings server is closed");
-    assert!(
-        rig.spawner
-            .args()
-            .iter()
-            .any(|args| args.ends_with("--name pw-admin-prefer --allow-admin"))
-    );
+    assert!(rig.spawner.args().iter().any(|args| args.ends_with(
+        "--name pw-admin-prefer --daemon attach --exit-on-stdin-eof --json --allow-admin"
+    )));
 }
 
 #[test]
@@ -159,9 +160,12 @@ async fn the_preference_is_read_without_admin_rights() {
         .spawner
         .args()
         .into_iter()
-        .find(|args| args.starts_with("serve"))
+        .find(|args| args.starts_with("serve --host"))
         .expect("a reading server");
-    assert!(serve.ends_with("--name pw-read-read"), "{serve}");
+    assert!(
+        serve.ends_with("--name pw-read-read --daemon attach --exit-on-stdin-eof --json"),
+        "{serve}"
+    );
     assert!(writes(&rig).is_empty());
 }
 
@@ -172,8 +176,8 @@ async fn a_preference_that_cannot_be_read_is_unknown() {
     let rig = Rig::new(false).await;
     let spawner = Arc::new(FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"));
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)));
     let stopped = Rig {
         mock: rig.mock.clone(),
         spawner,
@@ -184,7 +188,7 @@ async fn a_preference_that_cannot_be_read_is_unknown() {
     );
     assert_eq!(
         stopped.spawner.args(),
-        vec!["--version".to_string(), "daemon status".to_string()]
+        vec!["--version", "serve --help", STATUS]
     );
     // The config cannot be read.
     let reader = rig.serve();

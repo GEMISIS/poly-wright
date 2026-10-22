@@ -86,7 +86,6 @@ fn a_sandbox_keeps_everything_under_its_root() {
     let root = base.join("data/dev.polywright.app/profiles/sandbox");
     let sandbox = profile.as_sandbox().unwrap();
     assert_eq!(sandbox.root(), root);
-    assert_eq!(sandbox.sidecars(), root.join("sidecars"));
     assert_eq!(profile.label(), Some("Sandbox"));
     assert_eq!(profile.config_dir(), Some(root.join("config")));
     assert_eq!(

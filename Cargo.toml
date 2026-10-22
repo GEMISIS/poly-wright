@@ -227,7 +227,7 @@ apollo-compiler = "1"
 # Leviath run unchanged. Pinned to a rev for the shared context assembly
 # (`context`) and hydration (`mime::hydrate`) of Leviath #1012 until a
 # release carries them; deny.toml allows this one git source.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "ef9635cc73161bdd206250926949e06efd605b73" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "8e23c0177f9d6f971f84a4d53349db9e8a6b54e2" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

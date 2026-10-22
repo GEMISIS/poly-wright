@@ -1697,6 +1697,15 @@ input CatalogModelInput {
 	"""
 	supportsTools: BooleanFilter
 	"""
+	Filter on `CatalogModelOutput.pricing`.
+	
+	What it costs, from the same price file and config a run on its
+	provider is billed by, so offers from a provider not set up here can be
+	ranked. Absent where nothing prices the model, and for a gateway, whose
+	rates come only from its live listing (`models` has those).
+	"""
+	pricing: ModelPricingInput
+	"""
 	Filter on `CatalogModelOutput.isConfigured`.
 	
 	Whether this machine has its provider set up, so a run can route to it.
@@ -1771,6 +1780,13 @@ type CatalogModelOutput {
 	maxOutputTokens: Int!
 	"Whether the model takes tool definitions."
 	supportsTools: Boolean!
+	"""
+	What it costs, from the same price file and config a run on its
+	provider is billed by, so offers from a provider not set up here can be
+	ranked. Absent where nothing prices the model, and for a gateway, whose
+	rates come only from its live listing (`models` has those).
+	"""
+	pricing: ModelPricingOutput
 	"""
 	Whether this machine has its provider set up, so a run can route to it.
 	False means connecting the provider is what it takes.
@@ -8185,7 +8201,7 @@ input ModelPricingInput {
 	"""
 	Filter on `ModelPricingOutput.inputPerMtok`.
 	
-	Input tokens, per million.
+	Input tokens, per million. Zero for a model billed by the unit alone.
 	"""
 	inputPerMtok: DecimalFilter
 	"""
@@ -8203,9 +8219,17 @@ input ModelPricingInput {
 	"""
 	Filter on `ModelPricingOutput.outputPerMtok`.
 	
-	Output tokens, per million.
+	Output tokens, per million. Zero for a model billed by the unit alone.
 	"""
 	outputPerMtok: DecimalFilter
+	"""
+	Filter on `ModelPricingOutput.unit`.
+	
+	What it charges per unit of media it makes or reads, for a model billed
+	that way rather than, or as well as, by the token. A run prices such a
+	call by this.
+	"""
+	unit: UnitPriceInput
 	"Every filter in this list has to hold."
 	and: [ModelPricingInput!]
 	"At least one filter in this list has to hold."
@@ -8221,20 +8245,27 @@ input ModelPricingInput {
 }
 
 """
-What one model costs per million tokens.
+What one model costs: per million tokens, and per unit for a media model
+billed by the image, the second of video, the clip or the character.
 
 Absent where the price file has no entry for the model, which is why a run
 can report an unpriced call rather than a cost of zero.
 """
 type ModelPricingOutput {
-	"Input tokens, per million."
+	"Input tokens, per million. Zero for a model billed by the unit alone."
 	inputPerMtok: Decimal!
 	"Input tokens served from the provider's cache, per million."
 	cachedInputPerMtok: Decimal!
 	"Tokens written to that cache, per million."
 	cacheWritePerMtok: Decimal!
-	"Output tokens, per million."
+	"Output tokens, per million. Zero for a model billed by the unit alone."
 	outputPerMtok: Decimal!
+	"""
+	What it charges per unit of media it makes or reads, for a model billed
+	that way rather than, or as well as, by the token. A run prices such a
+	call by this.
+	"""
+	unit: UnitPriceOutput
 }
 
 """
@@ -8394,7 +8425,7 @@ type ModelValueOutput {
 
 """
 The whole write side: the acts on runs and blueprints, plus the ones
-`--allow-admin` or an admin token opens.
+`--allow-admin` opens.
 
 Merged rather than nested, so an admin mutation reads the same as every
 other mutation to a client that is allowed to use it, and does not exist to
@@ -9192,8 +9223,16 @@ type OutputShapeOutput {
 	schema: JSON
 	"Code that checks the answer."
 	validator: CodeRefOutput
-	"What happens when that code refuses an answer. Null is `REJECT`."
+	"""
+	What happens when that code, or the validator tool, cannot check an
+	answer. Null is `REJECT`.
+	"""
 	onValidatorError: ValidatorErrorPolicy
+	"""
+	A tool the stage can call that judges the answer before it is
+	recorded.
+	"""
+	validatorTool: ValidatorToolOutput
 	"Whether a later answer may replace files an earlier one wrote."
 	overwriteArtifacts: Boolean
 	"Files the answer hands back beside its text."
@@ -9215,8 +9254,13 @@ input OutputShapeWrite {
 	schema: JSON
 	"Code that checks the answer."
 	validator: CodeRefWrite
-	"What happens when that code refuses an answer. Absent is `REJECT`."
+	"""
+	What happens when that code, or the validator tool, cannot check an
+	answer. Absent is `REJECT`.
+	"""
 	onValidatorError: ValidatorErrorPolicy
+	"A tool that judges the answer after the schema and the code."
+	validatorTool: ValidatorToolWrite
 	"Whether a later answer may replace files an earlier one wrote."
 	overwriteArtifacts: Boolean
 	"Files the answer hands back beside its text."
@@ -9263,10 +9307,18 @@ input OutputSpecInput {
 	"""
 	Filter on `OutputSpecOutput.onValidatorError`.
 	
-	What happens when that script refuses an answer. Null leaves the default,
-	which is to refuse the output and ask again.
+	What happens when that script, or the validator tool, cannot check an
+	answer. Null leaves the default, which is to refuse the output and ask
+	again.
 	"""
 	onValidatorError: ValidatorErrorPolicyFilter
+	"""
+	Filter on `OutputSpecOutput.validatorTool`.
+	
+	A tool the stage can call that judges the answer before it is
+	recorded, after the schema and the script.
+	"""
+	validatorTool: ValidatorToolInput
 	"""
 	Filter on `OutputSpecOutput.overwriteArtifacts`.
 	
@@ -9316,10 +9368,16 @@ type OutputSpecOutput {
 	"""
 	validator: String
 	"""
-	What happens when that script refuses an answer. Null leaves the default,
-	which is to refuse the output and ask again.
+	What happens when that script, or the validator tool, cannot check an
+	answer. Null leaves the default, which is to refuse the output and ask
+	again.
 	"""
 	onValidatorError: ValidatorErrorPolicy
+	"""
+	A tool the stage can call that judges the answer before it is
+	recorded, after the schema and the script.
+	"""
+	validatorTool: ValidatorToolOutput
 	"""
 	Whether an artifact may replace a file of the same name in the working
 	directory.
@@ -9675,6 +9733,34 @@ type PresentForReviewCallOutput implements ToolCall {
 	rawArguments: JSON!
 	"The call's arguments."
 	args: PresentForReviewArgsOutput!
+}
+
+"The unit a media price counts."
+enum PriceUnit {
+	"One generated or edited image."
+	IMAGE
+	"One second of generated video."
+	VIDEO_SECOND
+	"One hour of audio read or written."
+	AUDIO_HOUR
+	"One million characters of text spoken."
+	MILLION_CHARS
+	"One generated clip of music, whatever its length."
+	CLIP
+}
+
+"Exact and set tests on `PriceUnit` (IMAGE, VIDEO_SECOND, AUDIO_HOUR, MILLION_CHARS, CLIP)."
+input PriceUnitFilter {
+	"Exactly this value."
+	eq: PriceUnit
+	"Anything but this value."
+	ne: PriceUnit
+	"One of these values."
+	in: [PriceUnit!]
+	"None of these values."
+	notIn: [PriceUnit!]
+	"Match where there is no value at all."
+	isNull: Boolean
 }
 
 "A file an execution produced."
@@ -12676,11 +12762,12 @@ type RunOutput implements Node {
 		after: Cursor
 	): RunConnection!
 	"""
-	How deep and how wide this run's sub-agent tree is, without walking it.
+	How deep and how wide this run's sub-agent tree is, and what it all
+	added up to, without walking it.
 	
-	The roll-up covers the whole subtree, which is the figure a fan-out is
-	judged by: a parent that spent little and whose fifty workers spent a
-	great deal is not a cheap run.
+	The tokens, spend and working time cover the whole subtree, which is
+	the figure a fan-out is judged by: a parent that spent little and whose
+	fifty workers spent a great deal is not a cheap run.
 	"""
 	treeStatus: RunTreeStatusOutput!
 	"""
@@ -13380,6 +13467,22 @@ input RunStatusFilter {
 type RunTreeStatusOutput {
 	"Token roll-up over the whole subtree, this run included."
 	rollup: TokenUsageOutput!
+	"""
+	Spend over the whole subtree, this run included. `costUsd` is null
+	once any run in it has an unpriced call; the rest add up regardless.
+	"""
+	cost: CostBreakdownOutput!
+	"""
+	Every run's `workingSecs` added up, this run included. Agent-seconds:
+	two workers busy side by side for a minute count two minutes.
+	"""
+	workingSecs: BigInt!
+	"""
+	How many runs in the subtree, this one included, have their working
+	clock running. Add this many seconds to `workingSecs` per second to
+	keep a live total without asking again.
+	"""
+	workingNow: Int!
 	"The deepest nesting below this run."
 	depth: Int!
 	"How many runs are below it, at any depth."
@@ -14419,9 +14522,8 @@ type ServerInfoOutput {
 	"""
 	capabilities: [String!]!
 	"""
-	Whether this request may run the mutations that change the machine,
-	rather than have them answer `FORBIDDEN`: the server was started with
-	`--allow-admin`, or with an admin token this request presented. Worth
+	Whether this server was started with `--allow-admin`, so the mutations
+	that change the machine will run rather than answer `FORBIDDEN`. Worth
 	asking before offering a settings screen that cannot save.
 	"""
 	isAdminEnabled: Boolean!
@@ -19221,6 +19323,58 @@ input UnattendedWrite @oneOf {
 }
 
 """
+Filter on `UnitPriceOutput`. Every field here mirrors the same-named field there; set the ones that have to hold.
+
+`and`, `or` and `not` compose filters of this same type, and `isNull` asks about the value being absent rather than about its contents.
+"""
+input UnitPriceInput {
+	"""
+	Filter on `UnitPriceOutput.usd`.
+	
+	USD for one `unit`.
+	"""
+	usd: DecimalFilter
+	"""
+	Filter on `UnitPriceOutput.unit`.
+	
+	What is counted.
+	"""
+	unit: PriceUnitFilter
+	"""
+	Filter on `UnitPriceOutput.label`.
+	
+	The short label a price column shows after the amount: `img`, `s`,
+	`hr`, `M chr`, `clip`.
+	"""
+	label: StringFilter
+	"Every filter in this list has to hold."
+	and: [UnitPriceInput!]
+	"At least one filter in this list has to hold."
+	or: [UnitPriceInput!]
+	"This filter must not hold."
+	not: UnitPriceInput
+	"""
+	Match where the value itself is absent.
+	
+	`true` matches only where there is no value, `false` only where there is one.
+	"""
+	isNull: Boolean
+}
+
+"A media model's price for one unit of what it makes or reads."
+type UnitPriceOutput {
+	"USD for one `unit`."
+	usd: Decimal!
+	"What is counted."
+	unit: PriceUnit!
+	"""
+	The short label a price column shows after the amount: `img`, `s`,
+	`hr`, `M chr`, `clip`.
+	"""
+	label: String!
+}
+
+"""
 Why a call came back untyped.
 
 The two are different situations and a client should treat them differently.
@@ -19830,6 +19984,74 @@ input ValidatorErrorPolicyFilter {
 	notIn: [ValidatorErrorPolicy!]
 	"Match where there is no value at all."
 	isNull: Boolean
+}
+
+"""
+Filter on `ValidatorToolOutput`. Every field here mirrors the same-named field there; set the ones that have to hold.
+
+`and`, `or` and `not` compose filters of this same type, and `isNull` asks about the value being absent rather than about its contents.
+"""
+input ValidatorToolInput {
+	"""
+	Filter on `ValidatorToolOutput.tool`.
+	
+	The tool, spelled as the agent would call it.
+	"""
+	tool: StringFilter
+	"""
+	Filter on `ValidatorToolOutput.contentArg`.
+	
+	The argument the answer is passed as.
+	"""
+	contentArg: StringFilter
+	"""
+	Filter on `ValidatorToolOutput.args`.
+	
+	Fixed arguments passed beside the answer.
+	"""
+	args: JSONFilter
+	"Every filter in this list has to hold."
+	and: [ValidatorToolInput!]
+	"At least one filter in this list has to hold."
+	or: [ValidatorToolInput!]
+	"This filter must not hold."
+	not: ValidatorToolInput
+	"""
+	Match where the value itself is absent.
+	
+	`true` matches only where there is no value, `false` only where there is one.
+	"""
+	isNull: Boolean
+}
+
+"""
+A tool that judges an answer before it is recorded. It answers
+`{"ok": true}` or `{"ok": false, "reason": "..."}`.
+"""
+type ValidatorToolOutput {
+	"The tool, spelled as the agent would call it."
+	tool: String!
+	"The argument the answer is passed as."
+	contentArg: String!
+	"Fixed arguments passed beside the answer."
+	args: JSON!
+}
+
+"""
+A tool that judges the answer before it is recorded. It answers
+`{"ok": true}` or `{"ok": false, "reason": "..."}`, and the stage must be
+given it.
+"""
+input ValidatorToolWrite {
+	"The tool, spelled as the agent would call it."
+	tool: String!
+	"""
+	Fixed arguments passed beside the answer: a JSON object. Absent is
+	none.
+	"""
+	args: JSON
+	"The argument the answer is passed as. Absent is `content`."
+	contentArg: String
 }
 
 "A stage was entered again."

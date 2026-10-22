@@ -108,10 +108,6 @@ fn the_sandbox_runs_lev_in_its_own_home_without_the_environment_s_secrets() {
         ]
     );
     assert_eq!(
-        isolation.sidecars,
-        base.join("data/dev.polywright.app/profiles/sandbox/sidecars")
-    );
-    assert_eq!(
         leviath_isolation(&Profile::real(dirs_in(base)), "linux", &env),
         None
     );

@@ -1,10 +1,9 @@
 //! What the adapter reads from the machine it runs on, behind one seam.
 //!
 //! Finding `lev` reads environment variables, the daemon's pid file and, on
-//! Linux, `/proc`; the sidecar's token needs random bytes; the sidecar
-//! registry needs this process's id and the local data directory. Tests
-//! replace all of it with a scripted [`Host`], so no test depends on the
-//! machine running it.
+//! Linux, `/proc`; the sidecar's token needs random bytes. Tests replace
+//! all of it with a scripted [`Host`], so no test depends on the machine
+//! running it.
 
 use std::ffi::OsString;
 use std::io;
@@ -26,16 +25,9 @@ pub trait Host: Send + Sync {
     fn is_file(&self, path: &Path) -> bool;
     /// Fill `buf` with random bytes from the operating system.
     fn random(&self, buf: &mut [u8]) -> Result<(), String>;
-    /// This process's id.
-    fn pid(&self) -> u32;
     /// Make the folder `path`, and the folders above it, if they are not
     /// there yet.
     fn make_dir(&self, path: &Path) -> io::Result<()>;
-    /// Where the sidecar registry goes instead of its usual place, such as a
-    /// sandbox's own folder; `None` keeps the usual place.
-    fn sidecars(&self) -> Option<PathBuf> {
-        None
-    }
 }
 
 /// The real machine.
@@ -71,10 +63,6 @@ impl Host for SystemHost {
         getrandom::fill(buf).map_err(random_error)
     }
 
-    fn pid(&self) -> u32 {
-        std::process::id()
-    }
-
     fn make_dir(&self, path: &Path) -> io::Result<()> {
         std::fs::create_dir_all(path)
     }
@@ -92,27 +80,6 @@ pub fn data_dir(host: &dyn Host) -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| host.home_dir())
         .map(|home| home.join(".leviath"))
-}
-
-/// Where the user's applications keep local data, as `dirs::data_local_dir`
-/// finds it: `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
-/// Windows, and elsewhere `$XDG_DATA_HOME` when it is absolute, otherwise
-/// `~/.local/share`.
-pub fn data_local_dir(host: &dyn Host) -> Option<PathBuf> {
-    match host.os() {
-        "macos" => host
-            .home_dir()
-            .map(|home| home.join("Library").join("Application Support")),
-        "windows" => host.var("LOCALAPPDATA").map(PathBuf::from),
-        _ => host
-            .var("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| {
-                host.home_dir()
-                    .map(|home| home.join(".local").join("share"))
-            }),
-    }
 }
 
 /// A fresh bearer token for one sidecar: 32 random bytes, as lowercase hex.

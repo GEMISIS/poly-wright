@@ -51,7 +51,7 @@ fn serve_args(rig: &Rig) -> Vec<String> {
     rig.spawner
         .args()
         .into_iter()
-        .filter(|args| args.starts_with("serve"))
+        .filter(|args| args.starts_with("serve --host"))
         .collect()
 }
 
@@ -350,7 +350,9 @@ async fn a_key_is_written_by_a_settings_server_and_the_catalog_refreshed() {
     let serves = serve_args(&rig);
     assert!(!serves[0].contains("--allow-admin"), "{serves:?}");
     assert!(
-        serves[1].ends_with("--name pw-admin-w1 --allow-admin"),
+        serves[1].ends_with(
+            "--name pw-admin-w1 --daemon attach --exit-on-stdin-eof --json --allow-admin"
+        ),
         "{serves:?}"
     );
     assert_eq!(

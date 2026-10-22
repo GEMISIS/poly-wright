@@ -1,14 +1,15 @@
 //! The `lev serve` sidecar: one per window, started on demand, restarted
 //! when it dies, killed when the window closes.
 //!
-//! The daemon is never stopped. Preflight runs before every start, restarts
-//! included, because a `lev` of another build than the daemon's would replace
-//! it. Every sidecar is written down in the [`registry`] while it runs, and
-//! each start first sweeps the ones a PolyWright that has since died left
-//! running.
+//! The daemon is never stopped or replaced: every sidecar attaches to the
+//! running one (`--daemon attach`), and preflight, which runs before every
+//! start, restarts included, starts one when none runs and refuses one of
+//! another build. Every sidecar runs with `--exit-on-stdin-eof` on a stdin
+//! PolyWright holds open, so one whose PolyWright died, however it died,
+//! stops on its own.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ use futures_util::future::{Either, select};
 use polywright_backend::BoxFuture;
 use polywright_core::Secret;
 use polywright_core::setup::BackendStatus;
+use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::sync::watch;
@@ -24,21 +26,21 @@ use tokio::task::JoinHandle;
 use crate::Timings;
 use crate::gql::{Client, Endpoint, GqlError, decode};
 use crate::host::{Host, data_dir, new_token};
-use crate::ops::{CAP_GRAPHQL, CAP_SUBSCRIPTIONS, PROBE, ProbeData};
-use crate::preflight::{self, BUILD_REMEDY, attention, lev_command, tail};
-use crate::registry::{self, Entry};
+use crate::ops::{
+    CAP_GRAPHQL, CAP_IDEMPOTENCY, CAP_SUBSCRIPTIONS, PROBE, ProbeData, REQUIRED_FIELDS,
+};
+use crate::preflight::{self, BUILD_REMEDY, attention, lev_command, outdated, tail};
 use crate::resolve;
 use crate::spawn::{ChildProcess, Pipe, ProcessSpec, Spawner};
-
-/// The ready line `lev serve` prints once it listens.
-const READY: &str = "Leviath API server listening on ";
 
 /// How many of the sidecar's last stderr lines to keep for messages.
 const TAIL_LINES: usize = 20;
 
-/// The request deadline the sidecar runs with: past a model call's own, so a
-/// slow spawn is not cut off (Leviath gap G8).
-const REQUEST_TIMEOUT_SECS: &str = "330";
+/// The flags every `lev serve` PolyWright starts carries after its name:
+/// attach to the running daemon and never start or replace one, stop when
+/// PolyWright's end of stdin closes, and say when it is ready (or why it
+/// could not start) in JSON lines.
+pub const SERVE_ARGS: [&str; 4] = ["--daemon", "attach", "--exit-on-stdin-eof", "--json"];
 
 /// Everything a sidecar needs from its window.
 pub struct Ctx {
@@ -99,33 +101,21 @@ impl Tail {
     }
 }
 
-/// A `lev serve` this sidecar started, and where it is written down.
+/// A `lev serve` this sidecar started.
 #[derive(Clone)]
 pub struct Child {
     /// The process.
     pub process: Arc<dyn ChildProcess>,
-    /// When it started, in seconds since the Unix epoch.
-    started_at: u64,
-    /// Its registry entry, once written.
-    entry: Option<PathBuf>,
 }
 
-impl Child {
-    /// Drop its registry entry: it is seen to have exited.
-    fn forget(&self) {
-        if let Some(path) = &self.entry {
-            registry::remove(path);
-        }
-    }
-}
-
-/// Kill `child` and wait at most `within` for it to exit. Its entry goes once
-/// it has; one that would not stop stays written down for the next sweep.
+/// Kill `child` and wait at most `within` for it to exit.
 async fn retire(child: &Child, within: Duration) {
     child.process.kill();
-    match tokio::time::timeout(within, child.process.wait()).await {
-        Ok(_) => child.forget(),
-        Err(_) => tracing::warn!("lev serve did not stop in time; the next start stops it"),
+    if tokio::time::timeout(within, child.process.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!("lev serve did not stop in time");
     }
 }
 
@@ -140,7 +130,6 @@ enum Landed {
 /// The `lev serve` sidecar of one window.
 pub struct Sidecar {
     ctx: Ctx,
-    registry: Option<PathBuf>,
     launching: tokio::sync::Mutex<()>,
     phase: watch::Sender<Phase>,
     child: Mutex<Option<Child>>,
@@ -151,10 +140,8 @@ pub struct Sidecar {
 impl Sidecar {
     /// A sidecar for `ctx`. Nothing starts until [`Sidecar::ensure`].
     pub fn new(ctx: Ctx) -> Arc<Self> {
-        let registry = registry::dir(ctx.host.as_ref());
         Arc::new(Self {
             ctx,
-            registry,
             launching: tokio::sync::Mutex::new(()),
             phase: watch::channel(Phase::Idle).0,
             child: Mutex::new(None),
@@ -257,35 +244,12 @@ impl Sidecar {
         verdict(&probe).map(drop)
     }
 
-    /// Write `child` down, listening on `port` once it does.
-    fn note(&self, child: &mut Child, port: Option<u16>) {
-        let (Some(dir), Some(serve_pid)) = (&self.registry, child.process.id()) else {
-            return;
-        };
-        let entry = Entry {
-            owner_pid: self.ctx.host.pid(),
-            serve_pid,
-            port,
-            started_at: child.started_at,
-        };
-        match registry::save(dir, &entry) {
-            Ok(path) => child.entry = Some(path),
-            Err(error) => {
-                tracing::warn!(%error, "could not write down lev serve's pid; a crash may leave it running");
-            }
-        }
-    }
-
-    /// Sweep the registry, run preflight, start `lev serve`, wait for it to
-    /// listen and probe it.
+    /// Run preflight, start `lev serve`, wait for it to listen and probe it.
     async fn launch(&self) -> Result<(Arc<Live>, Child), BackendStatus> {
         let ctx = &self.ctx;
         let host = ctx.host.as_ref();
         let spawner = ctx.spawner.as_ref();
         let timings = &ctx.timings;
-        if let Some(dir) = &self.registry {
-            registry::sweep(dir, host, spawner, timings.command).await;
-        }
         let lev = resolve::lev_path(ctx.lev.as_deref(), host, spawner, timings.shell).await;
         let found = preflight::run(&lev, host, spawner, timings.command).await?;
         if !found.daemon_running {
@@ -300,12 +264,9 @@ impl Sidecar {
         }
         let spec = serve_spec(&lev, ctx, &token);
         let spawned = spawner.spawn(&spec).map_err(could_not_start)?;
-        let mut child = Child {
+        let child = Child {
             process: spawned.child,
-            started_at: registry::now(),
-            entry: None,
         };
-        self.note(&mut child, None);
         let stderr = tokio::spawn(drain_stderr(spawned.stderr, self.tail.clone()));
         let readying = Box::pin(tokio::time::timeout(timings.ready, ready(spawned.stdout)));
         let url = match select(readying, Box::pin(self.closing())).await {
@@ -313,10 +274,10 @@ impl Sidecar {
                 tokio::spawn(drain_stdout(rest));
                 url
             }
-            Either::Left((Ok(Err(())), _)) => {
+            Either::Left((Ok(Err(said)), _)) => {
                 retire(&child, timings.grace).await;
                 let _ = tokio::time::timeout(timings.grace, stderr).await;
-                return Err(self.exited_early());
+                return Err(self.exited_early(&said));
             }
             Either::Left((Err(_), _)) => {
                 retire(&child, timings.grace).await;
@@ -334,7 +295,6 @@ impl Sidecar {
                 return Err(shutting_down());
             }
         };
-        self.note(&mut child, registry::port_of(&url));
         let mut endpoint = Endpoint {
             url,
             token: Secret::new(token),
@@ -355,13 +315,16 @@ impl Sidecar {
         Ok((Arc::new(live), child))
     }
 
-    /// The status for a sidecar that exited before it was ready.
-    fn exited_early(&self) -> BackendStatus {
+    /// The status for a sidecar that exited before it was ready, having
+    /// `said` why (its `error` line), or with its last stderr when it said
+    /// nothing.
+    fn exited_early(&self, said: &str) -> BackendStatus {
+        let why = match said.is_empty() {
+            true => self.tail.text(),
+            false => said.to_string(),
+        };
         attention(
-            format!(
-                "Leviath's API server (lev serve) stopped before it was ready: {}",
-                self.tail.text()
-            ),
+            format!("Leviath's API server (lev serve) stopped before it was ready: {why}"),
             &self.log_remedy(),
         )
     }
@@ -393,7 +356,6 @@ impl Sidecar {
         let timings = self.ctx.timings.clone();
         let started = Instant::now();
         let exit = child.process.wait().await;
-        child.forget();
         if matches!(self.phase(), Phase::Shutdown) {
             return;
         }
@@ -463,7 +425,6 @@ impl Sidecar {
         let stopped = async {
             if let Some(child) = &child {
                 child.process.wait().await;
-                child.forget();
             }
             drop(self.launching.lock().await);
         };
@@ -537,48 +498,65 @@ pub fn serve_name(window: &str) -> String {
 /// loopback only, for this window alone, behind a bearer token that lives
 /// in this process and the sidecar's environment, and PolyWright sets
 /// `launch` from the user's own setting.
+///
+/// Its spawns keep Leviath's own deadline (`[serve] spawn_timeout_secs`,
+/// 330 s by default), which is past a model call's.
 pub fn serve_spec(lev: &Path, ctx: &Ctx, token: &str) -> ProcessSpec {
     let name = serve_name(&ctx.window);
-    let mut spec = lev_command(
-        lev,
-        ctx.host.as_ref(),
-        &[
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "0",
-            "--name",
-            &name,
-            "--request-timeout-secs",
-            REQUEST_TIMEOUT_SECS,
-            "--workdir-root",
-        ],
-    );
+    let mut args = vec![
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--name",
+        &name,
+    ];
+    args.extend(SERVE_ARGS);
+    args.push("--workdir-root");
+    let mut spec = lev_command(lev, ctx.host.as_ref(), &args);
     spec.args.push(ctx.workdir_root.clone().into_os_string());
     spec.env.push(("LEVIATH_API_TOKEN".into(), token.into()));
     spec
 }
 
-/// The URL in a ready line, if `line` is one.
-pub fn parse_ready(line: &str) -> Option<String> {
-    let (_, rest) = line.split_once(READY)?;
-    let url = rest.split_whitespace().next()?;
-    url.starts_with("http://").then(|| url.to_string())
+/// One JSON line `lev serve --json` prints, as far as PolyWright reads it.
+#[derive(Debug, Deserialize)]
+struct Announcement {
+    /// `ready`, `error`, or the daemon's start-up.
+    event: String,
+    /// The URL a `ready` server listens on.
+    #[serde(default)]
+    url: String,
+    /// Why an `error` server could not start.
+    #[serde(default)]
+    message: String,
 }
 
-/// Read stdout until the ready line. `Err` when it ends first.
-pub(crate) async fn ready(stdout: Pipe) -> Result<(String, Lines<BufReader<Pipe>>), ()> {
+/// What a line of `lev serve --json` says: `Ok` with the URL once it is
+/// ready, `Err` with the reason it could not start, `None` for anything
+/// else.
+pub fn parse_ready(line: &str) -> Option<Result<String, String>> {
+    let said: Announcement = serde_json::from_str(line).ok()?;
+    match said.event.as_str() {
+        "ready" if said.url.starts_with("http://") => Some(Ok(said.url)),
+        "error" => Some(Err(said.message)),
+        _ => None,
+    }
+}
+
+/// Read stdout until the ready line. `Err` with the server's reason when it
+/// could not start, or with nothing when stdout ended first.
+pub(crate) async fn ready(stdout: Pipe) -> Result<(String, Lines<BufReader<Pipe>>), String> {
     let mut lines = BufReader::new(stdout).lines();
     loop {
         match lines.next_line().await {
-            Ok(Some(line)) => {
-                if let Some(url) = parse_ready(&line) {
-                    return Ok((url, lines));
-                }
-                tracing::debug!(%line, "lev serve");
-            }
-            Ok(None) | Err(_) => return Err(()),
+            Ok(Some(line)) => match parse_ready(&line) {
+                Some(Ok(url)) => return Ok((url, lines)),
+                Some(Err(why)) => return Err(why),
+                None => tracing::debug!(%line, "lev serve"),
+            },
+            Ok(None) | Err(_) => return Err(String::new()),
         }
     }
 }
@@ -639,6 +617,17 @@ pub fn verdict(probe: &ProbeData) -> Result<bool, BackendStatus> {
             ),
             "Update Leviath with its installer from https://leviath.dev, then check again.",
         ));
+    }
+    let mut lacks: Vec<String> = REQUIRED_FIELDS
+        .iter()
+        .filter(|(ty, field)| !probe.has_field(ty, field))
+        .map(|(ty, field)| format!("{ty}.{field}"))
+        .collect();
+    if !server.capabilities.iter().any(|c| c == CAP_IDEMPOTENCY) {
+        lacks.push(CAP_IDEMPOTENCY.to_string());
+    }
+    if !lacks.is_empty() {
+        return Err(outdated(&format!("its API lacks {}", lacks.join(", "))));
     }
     if let Some(advice) = &probe.daemon.restart_advised {
         return Err(attention(

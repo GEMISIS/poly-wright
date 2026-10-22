@@ -18,7 +18,6 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("spawn", SPAWN),
         ("run", RUN),
         ("result", RESULT),
-        ("find", FIND),
         ("cancel", CANCEL),
         ("answer", ANSWER),
         ("events", EVENTS),
@@ -280,18 +279,13 @@ fn a_spec_says_the_work_item_a_worker_runs_and_a_frame_its_number() {
 }
 
 #[test]
-fn probe_find_answer_and_result_shapes_read() {
+fn probe_answer_and_result_shapes_read() {
     let probe: ProbeData = serde_json::from_value(json!({
         "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql"] } },
         "daemon": { "reachable": true, "version": "0.6.4", "build": "abc", "restartAdvised": null },
     }))
     .expect("probe");
     assert_eq!(probe.config.server.api_version, "0.6.4");
-    let found: FindData = serde_json::from_value(
-        json!({ "runs": { "results": [{ "id": "r", "status": "RUNNING" }] } }),
-    )
-    .expect("find");
-    assert_eq!(found.runs.results[0].status, RunStatus::Running);
     let answered: AnswerData = serde_json::from_value(
         json!({ "answerInteraction": { "interactionId": "i", "outcome": "ACCEPTED" } }),
     )

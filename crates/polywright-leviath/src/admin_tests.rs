@@ -7,7 +7,8 @@ use serde_json::json;
 
 use super::*;
 use crate::mock_tests::{
-    FakeHost, FakeSpawner, Rig, SpawnScript, args_of, data, failed, fast, ok, process,
+    FakeHost, FakeSpawner, Rig, STATUS, SpawnScript, args_of, daemon_status, data, failed, fast,
+    ok, process,
 };
 
 fn parts(rig: &Rig) -> LeviathParts {
@@ -41,7 +42,8 @@ async fn a_session_runs_lev_serve_with_admin_rights_and_closes_it() {
     let serve = calls.last().expect("serve").clone();
     assert_eq!(
         args_of(&serve),
-        "serve --host 127.0.0.1 --port 0 --name pw-admin-w-1 --allow-admin"
+        "serve --host 127.0.0.1 --port 0 --name pw-admin-w-1 --daemon attach --exit-on-stdin-eof \
+         --json --allow-admin"
     );
     assert!(
         serve
@@ -60,42 +62,12 @@ async fn a_session_runs_lev_serve_with_admin_rights_and_closes_it() {
 }
 
 #[tokio::test]
-async fn a_session_is_written_down_while_it_runs() {
-    let home = tempfile::tempdir().expect("home");
-    let rig = Rig::new(false).await;
-    let _handle = rig.serve();
-    let parts = LeviathParts {
-        host: Arc::new(FakeHost {
-            os: "macos",
-            home: Some(home.path().to_path_buf()),
-            pid: 77,
-            ..FakeHost::default()
-        }),
-        spawner: rig.spawner.clone(),
-        timings: fast(),
-    };
-    let session = AdminSession::open(lev(), &parts, "w").await.expect("open");
-    let dir = registry::dir(parts.host.as_ref()).expect("a registry");
-    let entries: Vec<_> = std::fs::read_dir(&dir).expect("dir").collect();
-    assert_eq!(entries.len(), 1);
-    let path = session.entry.clone().expect("written down");
-    let entry: Entry =
-        serde_json::from_str(&std::fs::read_to_string(&path).expect("entry")).expect("an entry");
-    assert_eq!(
-        (entry.owner_pid, entry.port),
-        (77, registry::port_of(&rig.mock.url))
-    );
-    session.close().await;
-    assert!(!path.exists(), "taken away once it exited");
-}
-
-#[tokio::test]
 async fn a_stopped_daemon_is_started_first() {
     let rig = Rig::new(false).await;
     let spawner = Arc::new(FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"))
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)))
         .on("daemon start", ok("started"));
     let rig = Rig {
         mock: rig.mock,
@@ -105,7 +77,7 @@ async fn a_stopped_daemon_is_started_first() {
     let session = AdminSession::open(lev(), &parts(&rig), "w")
         .await
         .expect("open");
-    assert_eq!(rig.spawner.args()[2], "daemon start");
+    assert_eq!(rig.spawner.args()[3], "daemon start");
     assert!(
         !rig.spawner
             .args()
@@ -117,8 +89,8 @@ async fn a_stopped_daemon_is_started_first() {
     // One that will not start stops the session before any serve.
     let spawner = Arc::new(FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"))
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)))
         .on("daemon start", failed("", "no"));
     let rig = Rig {
         mock: rig.mock,
@@ -189,7 +161,7 @@ async fn a_reading_server_has_no_admin_rights_and_needs_the_daemon_running() {
     let calls = rig.spawner.calls.lock().expect("calls").clone();
     assert_eq!(
         args_of(calls.last().expect("serve")),
-        "serve --host 127.0.0.1 --port 0 --name pw-read-w"
+        "serve --host 127.0.0.1 --port 0 --name pw-read-w --daemon attach --exit-on-stdin-eof --json"
     );
     session.close().await;
     assert!(handle.child.killed());
@@ -205,15 +177,15 @@ async fn a_reading_server_has_no_admin_rights_and_needs_the_daemon_running() {
 
     let spawner = Arc::new(FakeSpawner::default());
     spawner
-        .on("--version", ok("lev 0.6.4"))
-        .on("daemon status", ok("daemon not running"));
+        .capable()
+        .on(STATUS, ok(&daemon_status(false, None)));
     let stopped = Rig {
         mock: rig.mock,
         spawner,
     };
     let text = unavailable(AdminSession::open_reader(lev(), &parts(&stopped), "w").await);
     assert_eq!(text, DAEMON_STOPPED);
-    assert_eq!(stopped.spawner.args().len(), 2, "nothing was started");
+    assert_eq!(stopped.spawner.args().len(), 3, "nothing was started");
 }
 
 #[tokio::test]
@@ -233,12 +205,13 @@ async fn a_server_whose_probe_fails_is_closed() {
     };
     let handle = rig.serve();
     let text = unavailable(AdminSession::open(lev(), &parts(&rig), "w").await);
-    assert!(text.contains("cannot reach the Leviath daemon"), "{text}");
+    // It names none of the types PolyWright needs: too old, whatever else.
+    assert!(text.contains(preflight::OUTDATED), "{text}");
     assert!(handle.child.killed());
 }
 
 #[tokio::test]
-async fn a_server_that_will_not_stop_is_left_for_the_next_sweep() {
+async fn a_server_that_will_not_stop_is_given_up_on() {
     let _t = polywright_testkit::tracing_guard();
     let rig = Rig::new(false).await;
     let handle = rig.serve();

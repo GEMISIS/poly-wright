@@ -2,9 +2,10 @@
 //!
 //! Every child process goes through a [`Spawner`]. The real one,
 //! [`ProcessSpawner`], builds each command with
-//! `polywright_core::process::command` (no console window on Windows, stdin
-//! closed) and runs it on tokio; tests script a fake instead, so preflight and
-//! the sidecar's start-up are tested without a `lev` on the machine.
+//! `polywright_core::process::command` (no console window on Windows; stdin
+//! closed for a command run to its end, held open for one that keeps running)
+//! and runs it on tokio; tests script a fake instead, so preflight and the
+//! sidecar's start-up are tested without a `lev` on the machine.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -83,8 +84,6 @@ pub trait ChildProcess: Send + Sync {
     /// Stop it. Idempotent, and never waits. Dropping the last handle stops it
     /// too.
     fn kill(&self);
-    /// Its process id, while the operating system gave one.
-    fn id(&self) -> Option<u32>;
 }
 
 /// Starts child processes.
@@ -96,7 +95,9 @@ pub trait Spawner: Send + Sync {
         spec: &'a ProcessSpec,
         timeout: Duration,
     ) -> BoxFuture<'a, io::Result<ProcessOutput>>;
-    /// Start `spec` with stdin closed and stdout and stderr piped.
+    /// Start `spec` with stdout and stderr piped, and stdin piped and held
+    /// open until it exits: a `lev serve --exit-on-stdin-eof` then lives no
+    /// longer than this process, however this process ends.
     fn spawn(&self, spec: &ProcessSpec) -> io::Result<SpawnedChild>;
 }
 
@@ -171,18 +172,21 @@ impl Spawner for ProcessSpawner {
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> io::Result<SpawnedChild> {
-        let mut child = self.command(spec).spawn()?;
-        let pid = child.id();
+        let mut command = self.command(spec);
+        command.stdin(Stdio::piped());
+        let mut child = command.spawn()?;
+        // Taken out of `child`, whose `wait` would close it: it is held,
+        // never written, until the child has exited.
+        let stdin = child.stdin.take();
         let stdout = child.stdout.take().map_or(empty(), |s| Box::new(s) as Pipe);
         let stderr = child.stderr.take().map_or(empty(), |s| Box::new(s) as Pipe);
         let (kill_tx, kill_rx) = oneshot::channel();
         let (exit_tx, exit_rx) = watch::channel(None);
-        tokio::spawn(reap(child, kill_rx, exit_tx));
+        tokio::spawn(reap(child, stdin, kill_rx, exit_tx));
         Ok(SpawnedChild {
             child: Arc::new(RealChild {
                 kill: Mutex::new(Some(kill_tx)),
                 exit: exit_rx,
-                pid,
             }),
             stdout,
             stderr,
@@ -195,10 +199,11 @@ fn empty() -> Pipe {
     Box::new(tokio::io::empty())
 }
 
-/// Own `child` until it exits or is told to stop (or its handle is dropped),
-/// then publish how it exited.
+/// Own `child`, and hold its `stdin` open, until it exits or is told to stop
+/// (or its handle is dropped), then publish how it exited.
 async fn reap(
     mut child: tokio::process::Child,
+    stdin: Option<tokio::process::ChildStdin>,
     kill: oneshot::Receiver<()>,
     exit: watch::Sender<Option<String>>,
 ) {
@@ -213,6 +218,7 @@ async fn reap(
             child.wait().await
         }
     };
+    drop(stdin);
     let _ = exit.send(Some(describe(status)));
 }
 
@@ -228,7 +234,6 @@ fn describe(status: io::Result<ExitStatus>) -> String {
 struct RealChild {
     kill: Mutex<Option<oneshot::Sender<()>>>,
     exit: watch::Receiver<Option<String>>,
-    pid: Option<u32>,
 }
 
 impl ChildProcess for RealChild {
@@ -252,10 +257,6 @@ impl ChildProcess for RealChild {
         if let Some(sender) = sender {
             let _ = sender.send(());
         }
-    }
-
-    fn id(&self) -> Option<u32> {
-        self.pid
     }
 }
 
