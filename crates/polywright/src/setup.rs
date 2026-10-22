@@ -233,17 +233,18 @@ fn meta_line(report: &SetupReport) -> String {
     }
 }
 
-/// Whether the project is its own git repository, and what to do if not.
+/// What the git line adds for a folder that isn't a repository: tasks land
+/// without one, and History undoes each.
+const GIT_OPTIONAL: &str =
+    "optional: tasks land without it and History undoes each (the window can create one)";
+
+/// Whether the project is its own git repository; that it is optional if
+/// not.
 fn git_text(report: &SetupReport) -> String {
     match (report.git_repo, &report.git_note) {
         (true, _) => "a git repository".to_string(),
-        (false, Some(note)) => format!(
-            "not a git repository of its own ({note}); specialist tasks need one here (the \
-             window can create it)"
-        ),
-        (false, None) => {
-            "not a git repository; specialist tasks need one (the window can create it)".to_string()
-        }
+        (false, Some(note)) => format!("not a git repository of its own ({note}); {GIT_OPTIONAL}"),
+        (false, None) => format!("not a git repository; {GIT_OPTIONAL}"),
     }
 }
 

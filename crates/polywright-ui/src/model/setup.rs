@@ -107,26 +107,23 @@ pub(crate) fn missing(report: &SetupReport) -> Vec<Missing> {
         }),
         BackendStatus::Unknown | BackendStatus::Ready { .. } => {}
     }
-    if !report.git_repo {
-        missing.push(Missing {
-            what: "Make this folder a git repository so every change stays reversible.",
-            detail: git_detail(report),
-        });
-    }
+    // Git is never missing: tasks land without it, and History undoes each.
     missing
 }
 
-/// Why the folder needs git, in a sentence: the worker's note when it has
-/// one, such as the folder being inside another repository.
+/// What the version control row says of the folder, in a sentence: the
+/// worker's note when it has one, such as the folder being inside another
+/// repository.
 pub(crate) fn git_detail(report: &SetupReport) -> String {
     match &report.git_note {
         Some(note) => note.clone(),
-        None => GIT_NEEDED.to_string(),
+        None => GIT_OPTIONAL.to_string(),
     }
 }
 
-/// Why a folder that is not a repository needs one.
-pub(crate) const GIT_NEEDED: &str = "Specialists work on task branches, so the folder needs git.";
+/// What the version control row says of a folder that is not a repository.
+pub(crate) const GIT_OPTIONAL: &str = "Tasks land in the folder without git, and History undoes \
+    each one; a repository adds commits you can share.";
 
 /// What setup says while the task runner has not been checked yet.
 pub(crate) const CHECKING_BACKEND: &str = "Checking the task runner…";
