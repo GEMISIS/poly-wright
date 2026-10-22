@@ -1,9 +1,9 @@
 // The item being edited, fresh whenever the items change: itself, the
 // part its map is saved as (item_part's target), a new map when it has
-// none yet, and its tiles for the grid and the palette: the picture of the
-// item its tileset link names, cut into cells, or with no link every
-// picture of those items, one per tile, oldest first (so a tile's number
-// never changes as more are made); with the choices for the dropdown.
+// none yet, and the picture of the item its tileset link names, for the
+// grid and the palette to cut into cells (with no link the palette's
+// tiles are the map's own, see palette.js); with the choices for the
+// dropdown.
 export function run(inputs, config) {
   const key = inputs.key.json;
   const items = inputs.items.json.items || [];
@@ -27,9 +27,6 @@ export function run(inputs, config) {
   const art = sheet ? picture(sheet) : null;
   if (art) {
     out.tileset = { json: art };
-  } else {
-    const ordered = sheets.slice().sort(oldest);
-    out.tiles = { json: { files: ordered.map((candidate) => ({ path: picture(candidate).path })) } };
   }
   const part = item.parts.find((candidate) => candidate.slot === config.slot);
   if (!part || part.status === "missing") {
@@ -46,12 +43,6 @@ function picture(item) {
 function name(item) {
   const text = Object.values(item.fields).find((value) => typeof value === "string" && value);
   return text || item.id;
-}
-
-// Oldest first, then by key: the order tiles keep.
-function oldest(a, b) {
-  const made = (a.created || "").localeCompare(b.created || "");
-  return made || a.key.localeCompare(b.key);
 }
 
 // An empty map of the configured size (the grid fills its layers' tiles
