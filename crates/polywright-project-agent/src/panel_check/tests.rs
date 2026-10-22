@@ -298,15 +298,8 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
         storage: PanelStorage::Local,
         look_wait: Duration::ZERO,
     };
-    let server = site.server();
-    // Named for its workspace, so no other run's server shares its name.
-    assert!(server.starts_with("polywright-"), "{server}");
-    assert_eq!(server.len(), "polywright-".len() + 10);
-    let other = CheckSite {
-        work: "/elsewhere".into(),
-        ..site.clone()
-    };
-    assert_ne!(other.server(), server);
+    let server = SERVER;
+    assert_eq!(server, "polywright");
     with_check_tool(&mut graph, Path::new("/bin/polywright"), &site);
     assert_eq!(
         graph["mcp_servers"],
@@ -316,14 +309,14 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
             "args": ["panel-check-mcp", "--work", "/work", "--project", "/project", "--storage", "local"]
         }])
     );
-    let tool = tool_name(&server);
+    let tool = tool_name(server);
     assert_eq!(tool, format!("{server}__check_panel"));
-    let validator = validate_tool_name(&server);
+    let validator = validate_tool_name(server);
     assert_eq!(
-        check_tools(&server),
-        [tool.clone(), recipe_tool_name(&server), validator.clone()]
+        check_tools(server),
+        [tool.clone(), recipe_tool_name(server), validator.clone()]
     );
-    for name in check_tools(&server) {
+    for name in check_tools(server) {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
     assert_eq!(graph["stages"][1]["tools"][1], tool);
@@ -340,7 +333,7 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     );
     assert!(graph["stages"][2].get("output").is_none());
     // Their answers land in regions of their own, not the conversation.
-    let recipe = recipe_tool_name(&server);
+    let recipe = recipe_tool_name(server);
     assert_eq!(
         graph["stages"][1]["tool_routing"]["tool_regions"],
         json!({tool.clone(): "checks", recipe.clone(): "recipes_read", validator.clone(): "checks"})
