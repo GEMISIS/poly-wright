@@ -157,6 +157,7 @@ fn table_arithmetic() {
             vec!["a".into()],
             vec![],
         ],
+        ..Grid::default()
     };
     assert_eq!(sorted(&grid, None), [0, 1, 2, 3, 4]);
     assert_eq!(sorted(&grid, Some((0, false))), [4, 1, 0, 3, 2]);

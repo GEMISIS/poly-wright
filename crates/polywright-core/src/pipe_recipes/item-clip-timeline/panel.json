@@ -2,7 +2,7 @@
   "pipeui": 1,
   "id": "item-clip-timeline",
   "title": "Cuts",
-  "description": "Each entry's edit list, cut on lanes: choose an entry (or New for an empty one), add the project's clips, pictures and sounds from Media (the items whose files they are) as spans, move and trim them, and watch the preview follow the playhead; Save writes the lanes back as the entry's edit list (JSON, as Editor documents say) and records it. Export has the agent render the edit list into one file. A project with ffmpeg on its PATH (in the evidence) can export with a make command instead: a script of its own that reads the edit list, never assumed.",
+  "description": "Each entry's edit list, cut on lanes: choose an entry (or New for an empty one; each keeps its own edits), add the project's clips, pictures and sounds from Media (the items whose files they are) as spans, move and trim them, and watch the preview follow the playhead; Save writes the lanes back as the entry's edit list (JSON, as Editor documents say) and records it. Export has the agent render the edit list into one file. A project with ffmpeg on its PATH (in the evidence) can export with a make command instead: a script of its own that reads the edit list, never assumed.",
   "edits": ["entry"],
   "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
@@ -47,52 +47,27 @@
     "snapping": {"kind": "state", "initial": true}
   },
   "transforms": {
-    "choices": {
-      "kind": "js",
-      "src": "transforms/choices.js",
-      "in": {"items": "application/vnd.polywright.items+json"},
-      "out": {"options": "application/json"},
+    "open": {
+      "kind": "builtin",
+      "name": "selection",
+      "config": {"slot": "edit"},
       "tests": [
-        {"name": "one option per item, by name",
+        {"name": "one option per item, by name; the first opens",
          "inputs": {"items": {"json": {"kind": "entry", "items": [
            {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"}, "parts": [], "refs": []},
            {"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}
          ]}}},
-         "expect": {"options": {"json": [{"value": "entry/a", "label": "First"}, {"value": "entry/b", "label": "b"}]}}}
-      ]
-    },
-    "choose": {
-      "kind": "js",
-      "src": "transforms/choose.js",
-      "in": {
-        "choice": "application/json",
-        "held": {"mime": "application/json", "optional": true},
-        "dirty": {"mime": "application/json", "optional": true}
-      },
-      "out": {"key": "application/json", "back": "application/json", "note": "text/plain"},
-      "fire": ["choice"],
-      "tests": [
-        {"name": "the chosen item is the one edited",
-         "inputs": {"choice": {"json": "entry/a"}, "held": {"json": "entry/b"}, "dirty": {"json": false}},
-         "expect": {"key": {"json": "entry/a"}}},
-        {"name": "unsaved edits to another item put the dropdown back",
-         "inputs": {"choice": {"json": "entry/a"}, "held": {"json": "entry/b"}, "dirty": {"json": true}},
-         "expect": {"back": {"json": "entry/b"}, "note": {"text": "Save your edits to entry/b before opening entry/a."}}}
+         "expect": {
+           "options": {"json": [{"value": "entry/a", "label": "First"}, {"value": "entry/b", "label": "b"}]},
+           "key": {"json": "entry/a"},
+           "target": {"json": {"key": "entry/a", "slot": "edit"}}}}
       ]
     },
     "current": {
       "kind": "js",
       "src": "transforms/current.js",
-      "in": {
-        "key": "application/json",
-        "items": "application/vnd.polywright.items+json"
-      },
-      "out": {
-        "item": "application/vnd.polywright.item+json",
-        "chosen": "application/json",
-        "target": "application/json",
-        "fresh": "application/json"
-      },
+      "in": {"item": "application/json"},
+      "out": {"fresh": "application/json"},
       "config": {"slot": "edit", "lanes": [
         {"id": "v1", "name": "Video", "kind": "video"},
         {"id": "a1", "name": "Sound", "kind": "audio"},
@@ -100,17 +75,16 @@
       ]},
       "tests": [
         {"name": "an item with no edit list gets empty lanes",
-         "inputs": {
-           "key": {"json": "entry/a"},
-           "items": {"json": {"kind": "entry", "items": [{"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []}]}}},
+         "inputs": {"item": {"json": {"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []}}},
          "expect": {
-           "chosen": {"json": "entry/a"},
-           "target": {"json": {"key": "entry/a", "slot": "edit"}},
            "fresh": {"json": {"lanes": [
              {"id": "v1", "name": "Video", "kind": "video", "spans": []},
              {"id": "a1", "name": "Sound", "kind": "audio", "spans": []},
              {"id": "t1", "name": "Pictures", "kind": "image", "spans": []}
-           ]}}}}
+           ]}}}},
+        {"name": "nothing open, nothing to cut",
+         "inputs": {"item": {"json": null}},
+         "expect": {}}
       ]
     },
     "library": {
@@ -276,16 +250,6 @@
          "expect": {"create": {"json": {"fields": {"name": "Cut 2"}}}}}
       ]
     },
-    "made-key": {
-      "kind": "builtin",
-      "name": "pick",
-      "in": {"in": "application/json"},
-      "out": {"out": "application/json"},
-      "config": {"pointer": "/key"},
-      "tests": [
-        {"inputs": {"in": {"json": {"key": "entry/c"}}}, "expect": {"out": {"json": "entry/c"}}}
-      ]
-    },
     "saved-status": {
       "kind": "js",
       "src": "transforms/saved.js",
@@ -336,18 +300,15 @@
     "render": {"kind": "dispatch", "agent": "entry-maker", "title": "Export the cut", "prompt": "Render this edit list into one file: its spans in order on their lanes, each from its in point for its duration, the sound lanes mixed under them."}
   },
   "pipes": [
-    {"from": "entries.value", "to": "choices.items"},
-    {"from": "choices.options", "to": "which.options"},
-    {"from": "which.value", "to": "choose.choice"},
-    {"from": "held.value", "to": "choose.held"},
-    {"from": "cut.dirty", "to": "choose.dirty"},
-    {"from": "choose.key", "to": "hold.set"},
-    {"from": "choose.back", "to": "which.value"},
-    {"from": "choose.note", "to": "status.value"},
-    {"from": "held.value", "to": "current.key"},
-    {"from": "entries.value", "to": "current.items"},
-    {"from": "current.chosen", "to": "which.value"},
-    {"from": "current.target", "to": "part.target"},
+    {"from": "entries.value", "to": "open.items"},
+    {"from": "open.options", "to": "which.options"},
+    {"from": "which.value", "to": "open.key"},
+    {"from": "held.value", "to": "open.key"},
+    {"from": "open.key", "to": "hold.set"},
+    {"from": "open.key", "to": "which.value"},
+    {"from": "open.subject", "to": "cut.subject"},
+    {"from": "open.target", "to": "part.target"},
+    {"from": "open.item", "to": "current.item"},
     {"from": "part.content", "to": "cut.value"},
     {"from": "current.fresh", "to": "cut.value"},
     {"from": "media-items.value", "to": "library.items"},
@@ -389,15 +350,15 @@
     {"from": "entries.value", "to": "blank.items"},
     {"from": "blank.create", "to": "create.create"},
     {"from": "create.created", "to": "status.value", "via": ["made-note"]},
-    {"from": "create.created", "to": "choose.choice", "via": ["made-key"]},
+    {"from": "create.created", "to": "open.key"},
     {"from": "export.click", "to": "export-request.click"},
-    {"from": "current.item", "to": "export-request.item"},
+    {"from": "open.item", "to": "export-request.item"},
     {"from": "export-request.request", "to": "render.dispatch"},
     {"from": "describe.draft", "to": "export-request.typed"},
     {"from": "maker.value", "to": "finished.agent"},
     {"from": "finished.note", "to": "status.value"},
     {"from": "maker.disabled", "to": "export-ready.blocked"},
-    {"from": "current.item", "to": "export-ready.item"},
+    {"from": "open.item", "to": "export-ready.item"},
     {"from": "export-ready.disabled", "to": "export.disabled"},
     {"from": "render.started", "to": "status.value", "via": ["started-note"]},
     {"from": "render.error", "to": "status.value"},

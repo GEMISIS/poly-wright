@@ -290,6 +290,16 @@ What to write:
    says nothing native fits. An editor of an item's file loads and saves it
    through an `item_part` sink; another file goes to a file sink, as
    `guide` says. Recipes are starting points: adapt them to your brief.
+   Which item is open is the selection builtin's ({"kind": "builtin",
+   "name": "selection"}), never a script's: pipe the items source to its
+   items, its rows to the table's value and the table's select to its
+   select (or its options to a select's options and the select's value to
+   its key), and its subject to every editor's subject (a form, raster,
+   tile_grid or lanes), so each item keeps its own edits and undo. Pipe a
+   form's submit straight to item_update's update (it says which item),
+   the selection's target to item_part's target, and its subject to an
+   item_update's or item_delete's subject. Write no selected-*.js or other
+   script that picks an item by its row: the check refuses one.
    Making a new picture or clip, or making one again, is a dispatch to the
    agent `media` says makes that kind: never write media as text. For a
    preview of an interface with no web UI, read the source files your brief
@@ -324,7 +334,8 @@ What to write:
    primary button first, then the others, then a badge bound to the agent's
    live status); its status or progress on a line of its own; sections in
    cards; a list beside its detail in a split. Wire it as its brief's user
-   flow says: the selected row drives the detail (never a fixed /items/0),
+   flow says: the selection's open item drives the detail (never a fixed
+   /items/0, never a row's place),
    New works with no items, Make again sends the selected item ({"items":
    [key], "target": key}), each button does one thing, and the agent's
    buttons are busy while it works (an agent_status source's busy and
@@ -337,7 +348,8 @@ What to write:
    with the project's items and with none: it clicks every button, picks
    the first row and submits every form, and names what doesn't work (a
    control that reaches nothing, a value a sink can't take, a fixed pick,
-   a static badge, an agent the project lacks). Once it works, PolyWright
+   a static badge, an agent the project lacks, an editor of items with no
+   subject, a pick by a row's place). Once it works, PolyWright
    draws it and judges its screenshot, which takes up to a minute or two:
    if the look needs work, the check says what to change. Fix every error
    it names in the file (the pointer, or the line and column, says where),

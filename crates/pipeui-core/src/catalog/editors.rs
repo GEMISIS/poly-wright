@@ -5,7 +5,7 @@
 //! own undo, and emits `change`, `save`, `dirty`, `can_undo` and
 //! `can_redo`; buttons and pickers around it drive it through pipes.
 
-use super::baseline::{IMAGE_MIMES, port, prop, required};
+use super::baseline::{IMAGE_MIMES, SUBJECT_PORT, port, prop, required};
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{Event, Value};
 use crate::wellknown::{EVENT, FILE_REF, FILES};
@@ -82,6 +82,7 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "pencil | eraser | fill | line | rect | picker | select | none, or {\"tool\", \"color\", \"fill\": true (rect), \"tolerance\": 0-255 (fill)}.",
             ),
             port("color", JSON, Value, "\"#rrggbb[aa]\" in hand."),
+            SUBJECT_PORT,
             OPS,
             UNDO,
             REDO,
@@ -142,6 +143,7 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         summary: "Edits layers of cells drawn from an atlas picture (levels, boards, floor plans), with typed objects on top. Gestures apply the tool natively.",
         accepts: &[
             VALUE_DOC,
+            SUBJECT_PORT,
             port(
                 "tileset",
                 ATLAS,
@@ -205,6 +207,7 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         summary: "Edits spans in time on lanes (clips, shots, tasks): move, trim, split, snap, zoom, scrub and play a playhead. It previews nothing: pipe cue to video, audio or image elements.",
         accepts: &[
             VALUE_DOC,
+            SUBJECT_PORT,
             OPS,
             UNDO,
             REDO,

@@ -149,6 +149,18 @@ pub(crate) struct GridState {
     sent_layers: Option<Value>,
 }
 
+impl GridState {
+    /// Whether it has edits not saved.
+    pub(crate) fn dirty(&self) -> bool {
+        self.doc.dirty
+    }
+
+    /// Say its dirty and undo state again when next drawn.
+    pub(crate) fn resend(&mut self) {
+        self.doc.resend();
+    }
+}
+
 /// Draw a tile grid.
 pub(crate) fn tile_grid(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let mut state = cx.state(el.key).grid.take().unwrap_or_default();

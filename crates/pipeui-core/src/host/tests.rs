@@ -32,6 +32,7 @@ fn a_host_that_adds_no_nodes_refuses_them() {
         node: "n".to_owned(),
         kind: "records".to_owned(),
         config: Map::new(),
+        bound: Vec::new(),
     };
     let output: HostOutput = Arc::new(|_| {});
     let refused = NoHostNodes.subscribe(&call, output).err().unwrap();

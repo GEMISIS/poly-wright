@@ -1,8 +1,10 @@
-// The items as table rows: each one's id, its first text field as its
+// The items as table rows, each keyed by its item's key (so a pick names
+// the item, never the row's place): its id, its first text field as its
 // name, and the slots its files fill.
 export function run(inputs) {
   const items = inputs.items.json.items || [];
   const rows = items.map((item) => ({
+    $key: item.key,
     id: item.id,
     name: name(item),
     files: item.parts.map((part) => part.slot).join(", "),

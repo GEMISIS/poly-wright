@@ -1,13 +1,9 @@
-// The item being edited, fresh whenever the items change: itself (for
-// Regenerate), the part its editor saves (item_part's target), its
-// picture for the raster (an empty path when it has none yet, so the
-// raster starts blank) and a line saying what is open.
+// What is open, for the line above the raster: the open item (the
+// selection builtin's), and whether its picture is made yet.
 export function run(inputs, config) {
-  const key = inputs.key.json;
-  const items = inputs.items.json.items || [];
-  const item = items.find((candidate) => candidate.key === key);
+  const item = inputs.item && inputs.item.json;
   if (!item) {
-    return {};
+    return { title: { text: "Pick an entry on the left to edit its picture." } };
   }
   const part = item.parts.find((candidate) => candidate.slot === config.slot);
   const made = part && part.status !== "missing";
@@ -15,10 +11,5 @@ export function run(inputs, config) {
   const what = made
     ? `Editing ${title || item.id}`
     : `${title || item.id} has no picture yet: draw one and Save, or press Regenerate`;
-  return {
-    item: { json: item },
-    target: { json: { key: item.key, slot: config.slot } },
-    src: { json: made ? part : { path: "" } },
-    title: { text: what },
-  };
+  return { title: { text: what } };
 }

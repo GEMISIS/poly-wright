@@ -8,6 +8,7 @@ use egui::{Margin, Sense, Stroke, Ui, UiBuilder};
 use pipeui_core::doc::Element;
 use pipeui_core::engine::ElementEvent;
 use pipeui_core::payload::{Payload, Signal};
+use pipeui_core::wellknown::SUBJECT_PARAM;
 use serde_json::Value;
 
 use crate::controls::{ButtonSpec, ButtonStyle};
@@ -15,7 +16,8 @@ use crate::decode;
 use crate::host::{Extension, RenderHost};
 use crate::view::{ElemState, Store};
 use crate::{
-    chart, editor, form, graph, inputs, layout, live_view, log, markdown, media, table, text, tree,
+    chart, editor, form, graph, inputs, layout, live_view, log, markdown, media, subject, table,
+    text, tree,
 };
 
 /// What "Ask the agent to fix" says.
@@ -33,6 +35,8 @@ pub(crate) struct Cx<'a> {
     pub strips: &'a BTreeMap<String, Vec<String>>,
     /// For each node, its emit ports that are piped somewhere.
     pub piped: &'a BTreeMap<String, BTreeSet<String>>,
+    /// For each node, its accepted ports that something is piped to.
+    pub fed: &'a BTreeMap<String, BTreeSet<String>>,
     /// What the user did this frame.
     pub events: Vec<ElementEvent>,
 }
@@ -57,9 +61,19 @@ impl Cx<'_> {
     }
 
     /// Emit `payload` on `node`'s `port` (nothing for an element without an
-    /// id: nothing can be piped from it).
+    /// id: nothing can be piped from it). An editor's `save` names, in its
+    /// type, the record the editor has open ([`subject`]).
     pub fn emit(&mut self, node: Option<&str>, port: &str, payload: Payload) {
         if let Some(node) = node {
+            let open = self.store.elements.get(node);
+            let open = open.and_then(|state| state.subject.as_deref());
+            let payload = match (port, open) {
+                ("save", Some(key)) => {
+                    let mime = payload.mime.with_param(SUBJECT_PARAM, key);
+                    Payload::new(mime, payload.data)
+                }
+                _ => payload,
+            };
             self.events.push(ElementEvent {
                 node: node.to_owned(),
                 port: port.to_owned(),
@@ -80,6 +94,12 @@ impl Cx<'_> {
     /// reaches something.
     pub fn piped(&self, node: Option<&str>, port: &str) -> bool {
         node.and_then(|node| self.piped.get(node))
+            .is_some_and(|ports| ports.contains(port))
+    }
+
+    /// Whether something is piped to `node`'s accepted `port`.
+    pub fn fed(&self, node: Option<&str>, port: &str) -> bool {
+        node.and_then(|node| self.fed.get(node))
             .is_some_and(|ports| ports.contains(port))
     }
 
@@ -227,9 +247,18 @@ fn has_strips(el: &El<'_>, cx: &Cx<'_>) -> bool {
         .any(|from| cx.store.issues.contains_key(from))
 }
 
-/// Draw `el` with its issue strips above it.
+/// Draw `el` with its issue strips above it. An editor bound to a subject
+/// with no record open offers nothing to edit.
 fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     strips(ui, el, cx);
+    if closed(el, cx) {
+        if std::mem::take(&mut cx.state(el.key).hush) {
+            hush(el, cx);
+        }
+        let theme = cx.host.theme().clone();
+        ui.label(egui::RichText::new(subject::NOTHING_OPEN).color(theme.text_tertiary));
+        return;
+    }
     match renderer(&el.element.kind) {
         Some((draw, Click::Wrap)) if el.node.is_some() => {
             let builder = UiBuilder::new().id_salt(el.key).sense(Sense::click());
@@ -247,6 +276,25 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         Some((draw, _)) => draw(ui, el, cx),
         None => extension(ui, el, cx),
     }
+}
+
+/// Say, for an editor whose record just closed, that there is nothing to
+/// save, undo or redo.
+fn hush(el: &El<'_>, cx: &mut Cx<'_>) {
+    let ports: &[&str] = match el.element.kind.as_str() {
+        "form" => &["dirty"],
+        _ => &["dirty", "can_undo", "can_redo"],
+    };
+    for port in ports {
+        cx.emit(el.node, port, Payload::json(&Value::Bool(false)));
+    }
+}
+
+/// Whether `el` is an editor bound to a subject with no record open.
+fn closed(el: &El<'_>, cx: &mut Cx<'_>) -> bool {
+    subject::EDITORS.contains(&el.element.kind.as_str())
+        && cx.fed(el.node, "subject")
+        && cx.state(el.key).subject.is_none()
 }
 
 /// Draw `el`'s children, each at its pointer.

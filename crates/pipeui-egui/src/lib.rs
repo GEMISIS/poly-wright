@@ -40,6 +40,7 @@ pub mod mdparse;
 pub mod media;
 pub mod page;
 pub mod schema;
+pub mod subject;
 pub mod table;
 pub mod text;
 pub mod theme;

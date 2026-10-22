@@ -340,10 +340,13 @@ For each panel decide, in a few lines:
   - its empty state: what it shows with no items yet, and its first
     action, which works with zero items (New, which creates an item or
     dispatches the agent that makes them), named in the empty text;
-  - its main loop: select an item (the selected row drives the detail,
-    never a fixed first item), edit it (in the native editor or a form),
-    save it (item_update), and generate or regenerate it (a dispatch with
-    that item as items and target; New dispatches with none);
+  - its main loop: select an item (the selection builtin keeps which item
+    is open, by key, and the selected row drives the detail, never a fixed
+    first item or a row's place), edit it (in the native editor or a form,
+    bound to the open item as its subject, so each item keeps its own
+    edits), save it (item_update), and generate or regenerate it (a
+    dispatch with that item as items and target; New dispatches with
+    none);
   - the element at its core: a native editor for pictures, maps or clips,
     or a form, table, image or video when no editor fits, and why;
   - its states: busy (the agent's run going: buttons busy, the badge
@@ -391,7 +394,8 @@ that is no item's (sprite-editor, tile-map, clip-timeline). The editor is
 for the user's own edits; making a
 new picture or clip, or making one again, is still a dispatch to the agent
 that makes that kind. An editor of an item's file loads and saves it
-through an `item_part` sink. Only when nothing native can show what a
+through an `item_part` sink. Which item is open is the selection builtin's,
+never a script's: plan no script that picks an item. Only when nothing native can show what a
 panel needs plan a webview: a page in the panel's own folder, web/, with
 typed ports (the document in, each edit or save out) and native controls
 around it, and a note saying why nothing native fit: that note is a

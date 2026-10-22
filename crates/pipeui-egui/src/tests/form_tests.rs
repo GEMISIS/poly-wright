@@ -216,12 +216,12 @@ fn reported_errors_show_on_fields_and_drafts_save_without_secrets() {
     harness.get_by_label("password").type_text("p");
     harness.run_ok();
     let saved = harness.state().view.ui_state();
-    assert_eq!(saved.elements["f"].form, Some(json!({"db": {}})));
+    assert_eq!(saved.elements["f"].forms[""], json!({"db": {}}));
     let mut restored = PanelView::new(&form_compiled());
     restored.restore(saved);
     assert_eq!(
-        restored.ui_state().elements["f"].form,
-        Some(json!({"db": {}}))
+        restored.ui_state().elements["f"].forms.get(""),
+        Some(&json!({"db": {}}))
     );
 }
 

@@ -109,6 +109,18 @@ pub(crate) struct RasterState {
     encoding: Vec<Encoding>,
 }
 
+impl RasterState {
+    /// Whether it has edits not saved.
+    pub(crate) fn dirty(&self) -> bool {
+        self.doc.dirty
+    }
+
+    /// Say its dirty and undo state again when next drawn.
+    pub(crate) fn resend(&mut self) {
+        self.doc.resend();
+    }
+}
+
 /// Something asked for with a key this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Act {

@@ -30,11 +30,21 @@ fn shown(payload: &Payload) -> String {
 impl Engine {
     /// The call that names the host node `node`.
     fn host_call(&self, node: &str, host: &HostNode) -> HostCall {
+        let mut bound: Vec<String> = self
+            .compiled
+            .edges
+            .iter()
+            .filter(|edge| edge.to.node == node)
+            .map(|edge| edge.to.port.clone())
+            .collect();
+        bound.sort();
+        bound.dedup();
         HostCall {
             panel: self.panel(),
             node: node.to_owned(),
             kind: host.kind.clone(),
             config: host.config.clone(),
+            bound,
         }
     }
 
@@ -46,20 +56,26 @@ impl Engine {
     }
 
     /// Values reached the host sink `node`: hand each to the host, asking
-    /// first when its kind says to.
+    /// first when its kind says to and the port is an action (an event
+    /// port). A value port (what the sink is bound to, such as the item a
+    /// panel has open) is state, never an action: it is handed over at once.
     pub(super) fn host_sink_inputs(
         &mut self,
         node: &str,
         host: &HostNode,
         deliveries: Vec<(String, Signal)>,
     ) {
-        let category = host.category;
         let values = deliveries
             .into_iter()
             .filter_map(|(port, signal)| signal.payload().cloned().map(|value| (port, value)));
         for (port, payload) in values {
             let run = self.run_ids.next();
             let call = self.host_call(node, host);
+            let state = self.compiled.nodes[node]
+                .accepts
+                .iter()
+                .any(|accepted| accepted.name == port && accepted.mode == PortMode::Value);
+            let category = host.category.filter(|_| !state);
             let approval = category.map(|category| ResolvedCommand {
                 panel: call.panel.clone(),
                 node: node.to_owned(),

@@ -381,6 +381,24 @@ pub fn create(
     save(store, fits(record, catalog)?)
 }
 
+/// Whether a sink bound to the panel's open item (`subject`: `None` when
+/// the sink is bound to none, `Some(None)` while nothing is open) may
+/// change the item `key`: only that item. An editor's save names the item
+/// it was opened with, so another key means it would land on the wrong
+/// item.
+pub fn for_subject(subject: Option<Option<&str>>, key: &str) -> Result<(), String> {
+    match subject {
+        None => Ok(()),
+        Some(Some(open)) if open == key => Ok(()),
+        Some(Some(open)) => Err(format!(
+            "this is for {key}, but {open} is the item open in the panel, so nothing was saved"
+        )),
+        Some(None) => Err(format!(
+            "this is for {key}, but no item is open in the panel, so nothing was saved"
+        )),
+    }
+}
+
 /// The item `delete` names: `{"key": "kind/id"}`, or the key alone.
 pub fn delete_key(delete: &Value) -> Result<String, String> {
     match delete {

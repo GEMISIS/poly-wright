@@ -233,6 +233,7 @@ fn the_service_knows_its_agents_and_its_project_as_a_world() {
         node: "n".to_owned(),
         kind: "items".to_owned(),
         config: json!({"of": of}).as_object().cloned().unwrap(),
+        bound: Vec::new(),
     };
     let cards = world.subscribe(&call("card")).unwrap();
     assert_eq!(

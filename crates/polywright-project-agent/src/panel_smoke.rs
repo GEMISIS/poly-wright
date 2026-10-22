@@ -68,7 +68,7 @@ use pipeui_core::host::{
 };
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::{ContentHash, Payload};
-use pipeui_core::wellknown::{EVENT, Event as UiEvent};
+use pipeui_core::wellknown::{EVENT, Event as UiEvent, Subject};
 use pipeui_core::{builtins, pointer};
 use polywright_core::pipe_items::{self, ITEMS, ItemNew, ItemPatch};
 use polywright_core::pipe_status::{AgentState, AgentStatus};
@@ -646,7 +646,13 @@ impl<'a> Run<'a> {
             "table" => {
                 let rows = shown("value").map(rows_of).unwrap_or_default();
                 let row = pick.of(rows)?;
-                ("select", event("select", Some(json!({"row": row})), None))
+                // A keyed row (a selection's) is picked by its key.
+                let key = shown("value").and_then(|value| row_key(value, row));
+                let hit = match key {
+                    Some(key) => json!({"key": key, "seq": row + 1}),
+                    None => json!({"row": row}),
+                };
+                ("select", event("select", Some(hit), None))
             }
             "tree" => {
                 let ids = shown("value").map(ids_of).unwrap_or_default();
@@ -672,8 +678,15 @@ impl<'a> Run<'a> {
     /// The events using the button, form or editor `control` sends: a
     /// click, the form's value submitted, or the editor's document (what
     /// it was shown, else a small one of its kind) changed, then saved.
+    /// An editor bound to a subject with no item open offers nothing to
+    /// use, and a form bound to one submits its fields for that item.
     fn act_event(&self, control: &Control) -> Vec<ElementEvent> {
         let shown = self.shown.get(&(control.id.clone(), "value".to_owned()));
+        let bound = self.shown.get(&(control.id.clone(), "subject".to_owned()));
+        let subject = bound.and_then(Subject::of);
+        if bound.is_some() && subject.is_none() {
+            return Vec::new();
+        }
         let at = |port: &str, signal: Payload| ElementEvent {
             node: control.id.clone(),
             port: port.to_owned(),
@@ -682,7 +695,12 @@ impl<'a> Run<'a> {
         match control.kind.as_str() {
             "button" => vec![at("click", event("click", None, None))],
             "form" => {
-                let value = shown.cloned().unwrap_or_else(|| json!({}));
+                let fields = subject.as_ref().map(Subject::fields);
+                let value = shown.cloned().or(fields).unwrap_or_else(|| json!({}));
+                let value = match subject {
+                    Some(subject) => json!({"key": subject.key, "fields": value}),
+                    None => value,
+                };
                 vec![at("submit", Payload::json(&value))]
             }
             kind => {
@@ -1097,6 +1115,13 @@ fn event(kind: &str, hit: Option<Value>, value: Option<Value>) -> Payload {
 fn rows_of(value: &Value) -> usize {
     let rows = value.get("rows").unwrap_or(value);
     rows.as_array().map_or(0, Vec::len)
+}
+
+/// Row `row`'s key in a table's value, when its rows are keyed.
+fn row_key(value: &Value, row: usize) -> Option<String> {
+    let rows = value.get("rows").unwrap_or(value);
+    let key = rows.get(row)?.get("$key")?.as_str()?;
+    Some(key.to_owned())
 }
 
 /// Every `id` in a tree's value, depth first.

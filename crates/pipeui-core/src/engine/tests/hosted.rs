@@ -68,12 +68,20 @@ pub(crate) const REMOVE: HostKind = HostKind {
     kind: "remove",
     summary: "Removes a record.",
     fields: &[opt("title", Ty::Text, "What it asks to do.")],
-    accepts: &[PortSpec {
-        name: "remove",
-        mimes: &["*/*"],
-        mode: PortMode::Event,
-        doc: "Which record.",
-    }],
+    accepts: &[
+        PortSpec {
+            name: "remove",
+            mimes: &["*/*"],
+            mode: PortMode::Event,
+            doc: "Which record.",
+        },
+        PortSpec {
+            name: "open",
+            mimes: &["*/*"],
+            mode: PortMode::Value,
+            doc: "The record open in the panel.",
+        },
+    ],
     emits: &[],
     category: Some(CommandCategory::Destructive),
 };
@@ -175,6 +183,7 @@ fn a_host_source_subscribes_at_open_and_ends_like_a_watch() {
         node: "rows".to_owned(),
         kind: "records".to_owned(),
         config: json!({"of": "shot"}).as_object().cloned().unwrap(),
+        bound: Vec::new(),
     };
     assert_eq!(asks(&effects), vec![Effect::Subscribe(call)]);
     let effects = engine.input(Input::Close);
@@ -426,4 +435,30 @@ fn approval_strips_show_a_line_of_the_value() {
         Arc::from(&[0xff_u8, 0][..]),
     );
     assert_eq!(shown(&mut engine, bytes), "2 bytes of image/png");
+}
+
+#[test]
+fn a_value_port_of_a_sink_that_asks_first_is_handed_over_at_once() {
+    let doc = json!({
+        "pipeui": 1, "id": "panel", "title": "Panel",
+        "ui": {"kind": "column", "children": [
+            {"kind": "text_input", "id": "which", "label": "Which"},
+            {"kind": "button", "id": "drop-it", "label": "Remove"}
+        ]},
+        "sinks": {"drop": {"kind": "remove", "title": "Remove the record"}},
+        "pipes": [
+            {"from": "which.value", "to": "drop.open"},
+            {"from": "drop-it.click", "to": "drop.remove"}
+        ]
+    });
+    let compiled = crate::compile::compile(&doc, &host_catalog(), &NoAssets)
+        .unwrap_or_else(|report| panic!("{report}"));
+    let (mut engine, _) = open(compiled);
+    // What the sink is bound to is state: no approval.
+    let (_, _, input, approval) = sent(&engine.input(element("which", "value", json!("a"))));
+    assert_eq!((input.port.as_str(), approval), ("open", None));
+    // Its action still asks first.
+    let (_, _, input, approval) = sent(&engine.input(click("drop-it")));
+    assert_eq!(input.port, "remove");
+    assert!(approval.is_some());
 }

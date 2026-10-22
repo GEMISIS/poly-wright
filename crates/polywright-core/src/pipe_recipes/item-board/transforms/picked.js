@@ -1,13 +1,12 @@
-// The item on the row the user picked, with its first picture and clip
-// for the preview and its fields as Markdown.
+// The open item (the selection builtin's, from the row the user picked),
+// with its first picture and clip for the preview and its fields as
+// Markdown.
 export function run(inputs) {
-  const hit = inputs.select.json.hit || {};
-  const items = (inputs.items && inputs.items.json.items) || [];
-  const item = items[hit.row];
+  const item = inputs.item && inputs.item.json;
   if (!item) {
     return {};
   }
-  const out = { item: { json: item }, details: { text: details(item) } };
+  const out = { details: { text: details(item) } };
   const picture = first(item, "image/");
   if (picture) {
     out.picture = { json: picture };

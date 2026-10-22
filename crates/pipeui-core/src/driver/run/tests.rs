@@ -63,6 +63,7 @@ fn a_second_subscription_for_a_node_replaces_the_first() {
         node: "n".to_owned(),
         kind: "records".to_owned(),
         config: serde_json::Map::new(),
+        bound: Vec::new(),
     };
     worker.effect("p", Effect::Subscribe(call.clone()));
     worker.effect("p", Effect::Subscribe(call));

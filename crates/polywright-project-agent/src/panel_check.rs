@@ -38,7 +38,7 @@ use crate::generate::storage_word;
 use crate::look_desk::{self, LOOK_POLL, LookRequest, Looked, panel_hash};
 use crate::panel_assets::panel_folder;
 use crate::panel_smoke::{World, read_agents, reader, refusal, smoke_document};
-use crate::panels::{PanelAt, checked_with_report};
+use crate::panels::{PanelAt, bindings_fit, checked_with_report};
 use crate::pipeline::{LandingAssets, panel_file};
 
 /// The server's name, which Leviath puts before its tool's.
@@ -257,6 +257,7 @@ fn judge(
     };
     let checked = checked_with_report(validate, &content.to_string(), at, assets).and_then(
         |(panel, report)| {
+            let panel = bindings_fit(panel)?;
             let Some(runner) = runner else {
                 return Ok((panel, report));
             };

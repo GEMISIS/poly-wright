@@ -237,9 +237,9 @@ example: {"kind": "model3d", "src": "models/robot.glb", "height": 420}
 ## table
 Rows and columns.
 accepts:
-  value (table, json, text/csv): A table, a JSON array of objects, or CSV.
+  value (table, json, text/csv): A table, a JSON array of objects, or CSV. A row's $key keys it (never a column): a pick sends the key, never its place; $selected marks the open row.
 emits:
-  select (event event): A row was picked; hit is {"row": 3}.
+  select (event event): A row was picked; hit is {"key": "kind/id"} for a keyed row (one with $key, as a selection builtin's rows are), else {"row": 3}.
 props:
   columns (json): Columns as in vnd.pipeui.table+json, overriding the data's.
   sortable (bool): Let the user sort by a column.
@@ -404,12 +404,13 @@ example: {"kind": "select", "id": "region", "label": "Region", "options": ["us-e
 ## form
 Fields generated from a JSON Schema, validated before submit; bind it to a file source and sink to edit a real file.
 accepts:
-  value (json): The value to edit (replaces the fields unless dirty).
+  value (json): The value to edit (replaces the fields unless dirty); with a subject and no value piped, the subject's fields.
+  subject (subject, json): The record it edits, by key: a selection builtin's subject ({"key", "item"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Its save names the record in its type (a subject parameter), so a sink refuses one for another. Bind every editor of a project's items to one.
   errors (error): Problems to show on fields.
   conflict (any): The file changed on disk while edited: offer keep mine / take theirs.
 emits:
-  submit (event json): The edited value, valid against the schema.
-  draft (json): The value after every edit, valid or not.
+  submit (event json): The edited value, valid against the schema; with a subject, {"key", "fields"} for the record it was opened with, exactly what item_update takes.
+  draft (json): The value after every edit, valid or not; with a subject, {"key", "fields"}.
   dirty (json): Whether there are unsaved edits (true/false).
 props:
   schema* (schema name): The schema in schemas the value follows.
@@ -461,6 +462,7 @@ accepts:
   src (image/png, image/jpeg, image/gif, image/webp, file-ref): The picture or its file reference; another file is edited afresh, and {"path": ""} is one not made yet (blank).
   tool (json): pencil | eraser | fill | line | rect | picker | select | none, or {"tool", "color", "fill": true (rect), "tolerance": 0-255 (fill)}.
   color (json): "#rrggbb[aa]" in hand.
+  subject (subject, json)
   ops (event json): Ops (Editor documents); one batch, one undo step.
   undo (event any): Undo.
   redo (event any): Redo.
@@ -494,6 +496,7 @@ example: {"kind": "raster", "id": "sprite", "src": "art/hero.png", "frames": 4, 
 Edits layers of cells drawn from an atlas picture (levels, boards, floor plans), with typed objects on top. Gestures apply the tool natively.
 accepts:
   value (json): The document; with unsaved edits, Reload is offered.
+  subject (subject, json)
   tileset (image/png, image/jpeg, image/gif, image/webp, file-ref, files): Overrides the document's tileset: a picture, or a list of pictures (files), one per tile in order.
   tool (json): paint | erase | fill | rect | pick | object | none, or {"tool", "tile", "type" (object's)}.
   tile (json): The tile in hand.
@@ -527,6 +530,7 @@ example: {"kind": "tile_grid", "id": "level", "tileset": "art/tiles.png", "layer
 Edits spans in time on lanes (clips, shots, tasks): move, trim, split, snap, zoom, scrub and play a playhead. It previews nothing: pipe cue to video, audio or image elements.
 accepts:
   value (json)
+  subject (subject, json)
   ops (event json)
   undo (event any)
   redo (event any)
@@ -686,6 +690,7 @@ Ports are declared in "in" and "out". JS: export function run(inputs) where each
 - to-series [value]: Turns an array of objects into chart series: one series per numeric field (numbers, or text that reads as one, such as the csv builtin's cells). in: in (json); out: out (series). config: {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).
 - mermaid-to-graph [value]: Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data. in: in (text/vnd.mermaid); out: out (graph). config: none. Declare "in" as text/plain to read plain text as Mermaid.
 - to-open [value]: Turns JSON naming something to open into an open request for an open sink: {"path": ...} (with line and column) or {"href": ...} opens a file, a string is a project path, and a request with a target passes as is. in: in (json); out: out (open). config: none.
+- selection [value]: Which record of a list is open, kept by key: pipe an items source to items, and a table's select (its value from rows) or a select's value to key. It follows its record when the list refreshes or reorders, drops it when it goes, and gives editors their subject. Never pick records by row index in a script. in: items (json), select? (event), key? (json); out: subject (subject), item (json), key (json), fields (json), rows (table), options (json), part (file-ref), target (json). config: {"columns": [{"key": "name", "label": "Name"}, {"key": "sprite", "label": "Sprite", "slot": "sprite"}], "label": "name", "slot": "sprite", "first": true}: the rows' columns (a field, where name falls back to what names the record; id; or with slot whether that file is made; one Name column by default), the field a record is named by (its first text field by default), the slot part and target name, and whether the first record opens while none is picked (default true). Outputs: subject ({key, item}, for editors' subject), item, key, fields, rows (keyed rows for a table's value), options (for a select), part (the slot's file ref; {"path": ""} while not made) and target ({key, slot}, for item_part's target).
 
 # Commands
 
@@ -797,6 +802,7 @@ Each is application/vnd.pipeui.<name>+json; a field marked ? may be absent, a|b 
 - open: {column?: integer, id?: string, line?: integer, path?: string, target: string}
 - graph: {direction?: LR|TD|RL|BT, edges?: [{data?: any, deletable?: bool, from: string, id?: string, label?: string, style?: {arrows?: none|end|start|both, line?: solid|dashed|dotted|thick}, to: string}], groups?: [{id: string, label?: string, parent?: string}], nodes: [{actions?: [{id: string, label: string}], data?: any, deletable?: bool, group?: string, id: string, label: string, locked?: bool, open?: {column?: integer, id?: string, line?: integer, path?: string, target: string}, position?: {x: number, y: number}, shape?: rect|round|stadium|circle|diamond|hexagon|cylinder|subroutine, style?: {fill?: string, stroke?: string}, text?: string}]}
 - tree: {items: [item]}; item = {badge?: string, children?: [item], detail?: string, expanded?: bool, icon?: folder|file|file-code|file-text|file-data|file-config|file-image|file-media, id: string, label: string, open?: {column?: integer, id?: string, line?: integer, path?: string, target: string}}
+- subject: {item?: any, key: string|null, keys?: [string]}
 - surface: {error?: {code: string, message: string}, format: bgra8|rgba8, generation: integer, height: integer, panel: string, producer: string, profile: file|iosurface|dxgi|dmabuf, scale: number, status: waiting|live|stalled|ended, surface: string, title?: string, width: integer}
 - surface-input: {button?: left|right|middle|back|forward, buttons?: [left|right|middle|back|forward], kind: move|down|up|enter|leave|cancel, mods?: [shift|ctrl|alt|meta], t: pointer, x: number, y: number} | {dx: number, dy: number, mods?: [shift|ctrl|alt|meta], t: wheel, unit: lines|pixels, x: number, y: number} | {code: string, kind: down|up, mods?: [shift|ctrl|alt|meta], repeat?: bool, t: key} | {t: text, text: string} | {focused: bool, t: focus} | {t: visible, visible: bool}
 - surface-size: {height: integer, scale: number, width: integer}

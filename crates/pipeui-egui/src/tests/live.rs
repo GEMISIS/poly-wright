@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use egui::{Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;
+use pipeui_core::builtins;
 use pipeui_core::catalog::Catalog;
 use pipeui_core::compile::compile;
+use pipeui_core::doc::TransformEngine;
 use pipeui_core::engine::{Effect, Engine, Input};
-use pipeui_core::host::{Named, TransformCall};
+use pipeui_core::host::{AssetReader, CancelToken, Named, Transform, TransformCall};
 use pipeui_core::payload::{ContentHash, Payload};
 use pipeui_core::recipes;
 use pipeui_core::wellknown::FileRef;
@@ -38,6 +40,8 @@ pub(crate) struct Live {
     pub agent: Vec<Value>,
     /// The transforms, by node.
     stands: BTreeMap<String, Stand>,
+    /// The builtin transforms, run as the core runs them, by node.
+    builtins: BTreeMap<String, Box<dyn Transform>>,
     /// The engine's clock.
     now: u64,
     /// When the engine next wants a tick.
@@ -54,7 +58,20 @@ impl Live {
         size: egui::Vec2,
     ) -> Self {
         let recipe = recipes::get(name).unwrap();
-        let compiled = compile(&recipe.document(), &Catalog::baseline(), &recipe.reader()).unwrap();
+        Self::document(&recipe.document(), &recipe.reader(), files, stands, size)
+    }
+
+    /// The panel `doc`, its assets read through `assets`, with `files` in
+    /// the project and `stands` for its transforms (its builtins run as
+    /// the core runs them), opened in a view of `size`.
+    pub fn document(
+        doc: &Value,
+        assets: &dyn AssetReader,
+        files: &[(&str, &[u8])],
+        stands: &[(&str, Stand)],
+        size: egui::Vec2,
+    ) -> Self {
+        let compiled = compile(doc, &Catalog::baseline(), assets).unwrap();
         let harness = sized(PanelView::new(&compiled), StandaloneHost::default(), size);
         let mut live = Self {
             harness,
@@ -69,6 +86,7 @@ impl Live {
                 .iter()
                 .map(|(node, stand)| ((*node).to_owned(), *stand))
                 .collect(),
+            builtins: BTreeMap::new(),
             now: 0,
             timer: None,
         };
@@ -138,11 +156,21 @@ impl Live {
                 node,
                 result: Ok(None),
             }),
-            Effect::PrepareTransform(spec) => Some(Input::TransformReady {
-                node: spec.node,
-                error: None,
-            }),
+            Effect::PrepareTransform(spec) => {
+                if let TransformEngine::Builtin { name } = &spec.def.engine {
+                    let made = builtins::prepare(name, &spec).unwrap();
+                    self.builtins.insert(spec.node.clone(), made);
+                }
+                Some(Input::TransformReady {
+                    node: spec.node,
+                    error: None,
+                })
+            }
             Effect::RunTransform { run, node, call } => {
+                if let Some(builtin) = self.builtins.get_mut(&node) {
+                    let result = builtin.run(call, &CancelToken::new());
+                    return Some(Input::TransformDone { run, result });
+                }
                 let outputs = self.stands.get(&node).map_or(Vec::new(), |f| f(&call));
                 Some(Input::TransformDone {
                     run,

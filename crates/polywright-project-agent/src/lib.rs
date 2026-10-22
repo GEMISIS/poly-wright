@@ -70,6 +70,7 @@ mod migrate;
 mod model_routing;
 mod outputs;
 mod panel_assets;
+mod panel_bindings;
 pub mod panel_check;
 mod panel_look;
 mod panel_mend;

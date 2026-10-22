@@ -42,41 +42,47 @@
          ]}}},
          "expect": {"table": {"json": {
            "columns": [{"key": "id", "label": "Id"}, {"key": "name", "label": "Name"}, {"key": "files", "label": "Files"}],
-           "rows": [{"id": "a", "name": "First", "files": "picture"}]}}}}
+           "rows": [{"$key": "entry/a", "id": "a", "name": "First", "files": "picture"}]}}}}
+      ]
+    },
+    "open": {
+      "kind": "builtin",
+      "name": "selection",
+      "tests": [
+        {"name": "the picked row's item opens, by its key",
+         "inputs": {
+           "select": {"json": {"type": "select", "hit": {"key": "entry/b", "seq": 1}}},
+           "items": {"json": {"kind": "entry", "items": [
+             {"key": "entry/a", "kind": "entry", "id": "a", "fields": {}, "parts": [], "refs": []},
+             {"key": "entry/b", "kind": "entry", "id": "b", "fields": {}, "parts": [], "refs": []}
+           ]}}},
+         "expect": {"key": {"json": "entry/b"}}}
       ]
     },
     "picked": {
       "kind": "js",
       "src": "transforms/picked.js",
-      "in": {
-        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
-        "items": {"mime": "application/vnd.polywright.items+json", "optional": true}
-      },
+      "in": {"item": "application/json"},
       "out": {
-        "item": "application/vnd.polywright.item+json",
         "picture": "application/vnd.pipeui.file-ref+json",
         "clip": "application/vnd.pipeui.file-ref+json",
         "details": "text/markdown"
       },
-      "fire": ["select"],
       "tests": [
-        {"name": "the picked row's item, with its first picture and clip",
-         "inputs": {
-           "select": {"json": {"type": "select", "hit": {"row": 0}}},
-           "items": {"json": {"kind": "entry", "items": [
-             {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"},
-              "parts": [
-                {"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"},
-                {"path": "clips/a.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present"}
-              ],
-              "refs": [], "provenance": {"agent": "entry-maker"}}
-           ]}}},
+        {"name": "the open item, with its first picture and clip",
+         "inputs": {"item": {"json":
+           {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"},
+            "parts": [
+              {"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"},
+              {"path": "clips/a.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present"}
+            ],
+            "refs": [], "provenance": {"agent": "entry-maker"}}}},
          "expect": {
            "picture": {"json": {"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"}},
            "clip": {"json": {"path": "clips/a.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present"}},
            "details": {"text": "**entry/a**\n\n- name: First\n\nMade by entry-maker"}}},
-        {"name": "a row past the end picks nothing",
-         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 4}}}},
+        {"name": "nothing open, nothing shown",
+         "inputs": {"item": {"json": null}},
          "expect": {}}
       ]
     },
@@ -128,14 +134,15 @@
   "pipes": [
     {"from": "entries.value", "to": "rows.items"},
     {"from": "rows.table", "to": "board.value"},
-    {"from": "board.select", "to": "picked.select"},
-    {"from": "entries.value", "to": "picked.items"},
+    {"from": "entries.value", "to": "open.items"},
+    {"from": "board.select", "to": "open.select"},
+    {"from": "open.item", "to": "picked.item"},
     {"from": "picked.picture", "to": "picture.src"},
     {"from": "picked.clip", "to": "clip.src"},
     {"from": "picked.details", "to": "details.value"},
     {"from": "make.click", "to": "make-new.dispatch"},
     {"from": "remake.click", "to": "again.click"},
-    {"from": "picked.item", "to": "again.item"},
+    {"from": "open.item", "to": "again.item"},
     {"from": "again.request", "to": "make-again.dispatch"},
     {"from": "make-new.started", "to": "status.value", "via": ["started-note"]},
     {"from": "make-again.started", "to": "status.value", "via": ["started-note"]},
