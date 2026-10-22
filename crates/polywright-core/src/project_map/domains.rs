@@ -244,10 +244,14 @@ pub fn marks(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// The domains `scan` shows, the strongest first, each with its evidence.
+/// The domains `scan` shows, each with its evidence. A domain one of its
+/// marker files says is always listed, ahead of those its files' share
+/// alone suggests: a Godot game with hundreds of sprites is a game first,
+/// and art after. Each group is strongest first, and a share-only domain
+/// is listed only when it scores [`MIN_SCORE_PERCENT`] of the strongest.
 pub fn classify(scan: &Scan) -> Vec<DomainFinding> {
     let total = scan.extensions.values().sum::<usize>().max(1);
-    let mut scored: Vec<(usize, DomainFinding)> = DOMAINS
+    let mut scored: Vec<(bool, usize, DomainFinding)> = DOMAINS
         .iter()
         .filter_map(|domain| {
             let marked: Vec<&String> = scan
@@ -272,16 +276,17 @@ pub fn classify(scan: &Scan) -> Vec<DomainFinding> {
                     domain: domain.id.to_string(),
                     evidence,
                 };
-                (marked.len() * MARKER_WEIGHT + files, finding)
+                let score = marked.len() * MARKER_WEIGHT + files;
+                (!marked.is_empty(), score, finding)
             })
         })
         .collect();
-    scored.sort_by_key(|scored| std::cmp::Reverse(scored.0));
-    let top = scored.first().map_or(0, |(score, _)| *score);
+    scored.sort_by_key(|(marked, score, _)| std::cmp::Reverse((*marked, *score)));
+    let top = scored.iter().map(|(_, score, _)| *score).max().unwrap_or(0);
     scored
         .into_iter()
-        .filter(|(score, _)| score * 100 >= top * MIN_SCORE_PERCENT)
-        .map(|(_, finding)| finding)
+        .filter(|(marked, score, _)| *marked || score * 100 >= top * MIN_SCORE_PERCENT)
+        .map(|(_, _, finding)| finding)
         .collect()
 }
 

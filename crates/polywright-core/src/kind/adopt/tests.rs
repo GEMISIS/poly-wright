@@ -41,22 +41,37 @@ fn a_crate_layout_adopts_each_crate_folder_in_place() {
             ("source", "crates/gears-core/src/wheel.rs"),
         ]
     );
-    // A new crate's manifest goes in its own folder; its other slots
-    // follow the template.
-    assert_eq!(
+    // A new crate's files go in its own folder, where its globs find them:
+    // its manifest as named, its sources at a path `src/**/*.rs` matches.
+    let path = |slot: &str, n: usize, ext: &str| {
         layout
-            .path_for("gears-web", "manifest", 1, "toml")
+            .path_for("gears-web", slot, n, ext)
             .unwrap()
-            .as_str(),
-        "crates/gears-web/Cargo.toml"
-    );
+            .as_str()
+            .to_owned()
+    };
+    assert_eq!(path("manifest", 1, "toml"), "crates/gears-web/Cargo.toml");
+    assert_eq!(path("source", 1, "rs"), "crates/gears-web/src/gears-web.rs");
     assert_eq!(
-        layout
-            .path_for("gears-web", "source", 1, "rs")
+        path("source", 2, "rs"),
+        "crates/gears-web/src/gears-web-2.rs"
+    );
+    // A slot with no glob, or one no file can be told from, follows the
+    // template.
+    assert_eq!(path("docs", 1, "md"), "crates/gears-web/docs.md");
+    let odd = Layout {
+        parts: BTreeMap::from([("source".to_string(), "src/?.rs".to_string())]),
+        ..crates_layout()
+    };
+    assert_eq!(
+        odd.path_for("gears-web", "source", 1, "rs")
             .unwrap()
             .as_str(),
         "crates/gears-web/source.rs"
     );
+    assert_eq!(fill("{x}.*", "a", "png"), Some("{x}.png".to_string()));
+    assert_eq!(fill("**", "a", "png"), None);
+    assert_eq!(numbered("a", 0), "a");
 }
 
 #[test]
@@ -95,7 +110,7 @@ fn a_file_layout_adopts_each_file_named_after_it() {
 }
 
 #[test]
-fn ids_are_record_ids_and_a_second_item_under_one_id_is_left_out() {
+fn ids_are_record_ids_and_every_match_gets_its_own() {
     assert_eq!(item_id("My Level (v2)"), "My-Level--v2");
     assert_eq!(item_id("..."), "");
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +119,12 @@ fn ids_are_record_ids_and_a_second_item_under_one_id_is_left_out() {
         &[
             ("levels/a b.json", "{}"),
             ("levels/a-b.json", "{}"),
-            ("levels/....json", "{}"),
+            ("levels/a.json", "{}"),
+            ("levels/a.b.json", "{}"),
+            ("levels/日本.json", "{}"),
+            ("levels/森.json", "{}"),
+            ("apps/web/package.json", "{}"),
+            ("libs/web/package.json", "{}"),
         ],
     );
     let layout = Layout {
@@ -113,7 +133,24 @@ fn ids_are_record_ids_and_a_second_item_under_one_id_is_left_out() {
     };
     let items = layout.discover_items(dir.path());
     let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
-    assert_eq!(ids, ["a-b"]);
+    // Named by the file without its last extension; a name already taken,
+    // or one that leaves no id, is numbered rather than left out.
+    assert_eq!(ids, ["a-b", "a-b-2", "a-b-3", "a", "item", "item-2"]);
+    assert_eq!(
+        layout.discover_item(dir.path(), "a-b-3").unwrap().dir,
+        "levels"
+    );
+    assert_eq!(layout.discover_item(dir.path(), "zzz"), None);
+    let packages = Layout {
+        discover: Some("*/*/package.json".to_string()),
+        ..Layout::new("packages", "{id}.{ext}")
+    };
+    let found = packages.discover_items(dir.path());
+    let ids: Vec<(&str, &str)> = found
+        .iter()
+        .map(|item| (item.id.as_str(), item.dir.as_str()))
+        .collect();
+    assert_eq!(ids, [("web", "apps/web"), ("web-2", "libs/web")]);
 }
 
 #[test]
@@ -162,10 +199,12 @@ fn deep_globs_follow_folders_skip_hidden_ones_and_stop_at_the_depth_limit() {
         ]
     );
     assert_eq!(walk(dir.path(), "", "**/x.json", 10), Vec::<String>::new());
+    // `**/**` is `**`, and a trailing `**` takes every file below.
     assert_eq!(
-        walk(dir.path(), "", "packages/**", 10),
-        Vec::<String>::new()
+        walk(dir.path(), "", "packages/**/**/package.json", 10),
+        found
     );
+    assert_eq!(walk(dir.path(), "", "packages/**", 10).len(), 3);
     // A file where the glob wants a folder is passed over.
     assert_eq!(
         walk(dir.path(), "", "packages/web/package.json/x", 10),
@@ -173,6 +212,33 @@ fn deep_globs_follow_folders_skip_hidden_ones_and_stop_at_the_depth_limit() {
     );
     assert_eq!(walk(dir.path(), "", "packages/*/package.json", 1).len(), 1);
     assert_eq!(walk(dir.path(), "missing", "*", 10), Vec::<String>::new());
+}
+
+#[test]
+fn the_walk_sees_the_project_as_git_does_and_leaves_build_output_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    rust_workspace(dir.path());
+    write_files(
+        dir.path(),
+        &[
+            (".gitignore", "generated/\n"),
+            ("crates/gears-core/generated/out.rs", ""),
+            ("crates/gears-core/target/debug/x.rs", ""),
+            // A module named like build output, not beside a manifest.
+            ("crates/gears-core/src/build/mod.rs", ""),
+            ("crates/gears-core/src/node_modules/x.rs", ""),
+        ],
+    );
+    let found = walk(dir.path(), "crates/gears-core", "**/*.rs", 50);
+    assert_eq!(
+        found,
+        [
+            "crates/gears-core/src/build/mod.rs",
+            "crates/gears-core/src/lib.rs",
+            "crates/gears-core/src/wheel.rs",
+            "crates/gears-core/tests/turns.rs",
+        ]
+    );
 }
 
 #[test]

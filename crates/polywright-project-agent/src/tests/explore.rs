@@ -3,6 +3,7 @@
 //! version control comes up at all.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{
@@ -11,7 +12,7 @@ use polywright_backend::tools::{
 use polywright_backend::{
     BackendError, Interaction, InteractionAnswer, InteractionKind, TaskEvent,
 };
-use polywright_core::conversation::CreatorMode;
+use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::kind::KindId;
 use polywright_core::project_map::{self, PROJECT_MAP_FILE, ProjectMap};
 use polywright_core::setup::BackendStatus;
@@ -26,7 +27,8 @@ use super::support::*;
 use crate::evidence::NOT_CODE;
 use crate::explore::{
     BASE_ITERATIONS, EXPLORE_FAILED, EXPLORE_TITLE, EXPLORING, ITERATIONS_PER_AREA, MAX_ITERATIONS,
-    NOT_A_MAP, PROJECT_MAP, READ_ONLY, TOO_LONG, explore_task, report, scale,
+    NOT_A_MAP, NOT_NEEDED, PROJECT_MAP, READ_ONLY, SCAN_FRESH, TOO_LONG, explore_task, report,
+    scale,
 };
 
 /// A graph for the explorer, enough to see it scaled.
@@ -457,4 +459,80 @@ fn a_graph_that_takes_the_project_map_is_given_the_kept_one() {
         event,
         Event::Notice { text, .. } if text.starts_with("Couldn't keep the project's map")
     )));
+}
+
+/// A run of the explorer that reports once and never finishes.
+fn stalled() -> FakeTaskScript {
+    FakeTaskScript::Events(vec![TaskEvent::Status {
+        task: TaskId::generate(),
+        status: TaskStatus::Running { stage: None },
+    }])
+}
+
+/// What the explorer's activity failed with, among `events`.
+fn failure(events: &[Event]) -> String {
+    events
+        .iter()
+        .find_map(|event| match event {
+            Event::ActivityFinished {
+                outcome: ActivityOutcome::Failed { message },
+                ..
+            } => Some(message.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn an_explorer_has_one_deadline_and_is_stopped_at_it() {
+    let rig = folder(rust_workspace, vec![stalled()], Vec::new());
+    let unit = rig.unit();
+    let creator = unit
+        .service
+        .new_conversation(ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service.state().explore_wait = Some(Duration::from_millis(50));
+    unit.service.explore(creator, false);
+    let events = unit.events();
+    assert!(failure(&events).ends_with(TOO_LONG), "{events:?}");
+    assert!(
+        unit.rig
+            .backend
+            .calls()
+            .iter()
+            .any(|call| matches!(call, FakeBackendCall::Cancel(_)))
+    );
+    // The scan's map stands.
+    assert!(!unit.service.project_map().explored);
+}
+
+#[test]
+fn an_explorer_whose_interview_closed_is_stopped() {
+    let rig = folder(rust_workspace, vec![stalled()], Vec::new());
+    let unit = rig.unit();
+    let creator = unit
+        .service
+        .new_conversation(ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service.state().current = None;
+    unit.service.explore(creator, false);
+    let events = unit.events();
+    assert!(failure(&events).ends_with(NOT_NEEDED), "{events:?}");
+}
+
+#[test]
+fn a_folder_that_says_nothing_yet_lists_version_control_and_scans_are_reused() {
+    let rig = folder(|_| {}, Vec::new(), Vec::new());
+    let unit = rig.unit();
+    // The rig's two files say no kind of work.
+    assert!(unit.service.scanned_map().domains.is_empty());
+    assert!(unit.service.shows_version_control());
+    // A fresh scan is reused; a stale one is walked again.
+    film_folder(&unit.rig.project.root);
+    assert!(unit.service.scanned_map().domains.is_empty());
+    let stale = std::time::Instant::now()
+        .checked_sub(SCAN_FRESH * 2)
+        .unwrap();
+    let kept = unit.service.state().scanned.take().unwrap().1;
+    unit.service.state().scanned = Some((stale, kept));
+    assert_eq!(unit.service.scanned_map().domains[0].domain, "film");
+    assert!(!unit.service.shows_version_control());
 }

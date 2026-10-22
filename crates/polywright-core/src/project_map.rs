@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::MARKER_DIR;
 use crate::evidence::{PROJECT_FILES, VcsKind};
-use crate::kind::{KindId, Layout, adopt};
+use crate::kind::{KindCatalog, KindId, Layout, adopt};
 
 pub mod domains;
 pub mod scan;
@@ -296,6 +296,9 @@ impl ProjectMap {
             true => "Domains: none the files show yet.".to_string(),
             false => format!("Domains, strongest first: {}", self.domain_words()),
         });
+        // What a profile leaves out is source control and builds: never for a
+        // project that is code as well.
+        let code = self.is_code();
         for profile in self
             .domains
             .iter()
@@ -305,7 +308,7 @@ impl ProjectMap {
                 "For {} work, suggest panels for {}; and agents for {}.",
                 profile.name, profile.panels, profile.agents
             ));
-            if !profile.avoid.is_empty() {
+            if !code && !profile.avoid.is_empty() {
                 lines.push(format!(
                     "For {} work, leave out {}.",
                     profile.name, profile.avoid
@@ -629,7 +632,9 @@ fn candidates(scan: &Scan, registry: &MimeRegistry) -> Vec<CandidateKind> {
         .into_iter()
         .chain(file_items(scan, registry))
     {
-        if !kinds.iter().any(|known| known.id == kind.id) {
+        // A core kind (task, agent, panel) is PolyWright's own, never a project's.
+        let core = KindCatalog::is_core(&kind.id);
+        if !core && !kinds.iter().any(|known| known.id == kind.id) {
             kinds.push(kind);
         }
     }

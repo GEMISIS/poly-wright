@@ -93,10 +93,28 @@ impl Layout {
         }
     }
 
-    /// The items the layout adopts from the project at `root`, by the path
-    /// they were found at; none when it adopts nothing. Two found under
-    /// the same id keep the first.
+    /// The items the layout adopts from the project at `root`, with their
+    /// files, by the path they were found at; none when it adopts nothing.
     pub fn discover_items(&self, root: &Path) -> Vec<Adopted> {
+        self.found(root)
+            .into_iter()
+            .map(|found| self.with_parts(root, found))
+            .collect()
+    }
+
+    /// The item `id` the layout adopts from the project at `root`, with its
+    /// files; `None` when there is none. Only that item's files are read.
+    pub fn discover_item(&self, root: &Path, id: &str) -> Option<Adopted> {
+        let found = self.found(root).into_iter().find(|found| found.id == id)?;
+        Some(self.with_parts(root, found))
+    }
+
+    /// The items the layout's `discover` finds in the project at `root`,
+    /// without their files: each with its id, its folder and the name it
+    /// was found under. Two found under the same id are told apart by a
+    /// number (`web`, `web-2`), and one whose name leaves no id is an
+    /// `item`, so every match is adopted, up to [`MAX_ADOPTED_ITEMS`].
+    fn found(&self, root: &Path) -> Vec<Found> {
         let Some(discover) = &self.discover else {
             return Vec::new();
         };
@@ -106,27 +124,83 @@ impl Layout {
         for path in walk(root, "", discover, MAX_ADOPTED_ITEMS) {
             let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
             let raw = match files_are_items {
-                true => name.split('.').next().unwrap_or(name),
+                true => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
                 false => dir.rsplit('/').next().unwrap_or(dir),
             };
-            let id = item_id(raw);
-            if id.is_empty() || !seen.insert(id.clone()) {
-                continue;
-            }
-            let mut parts = Vec::new();
-            for (slot, glob) in &self.parts {
-                let glob = glob.replace("{id}", raw);
-                let files = walk(root, dir, &glob, MAX_ADOPTED_FILES);
-                let files = files.iter().filter_map(|file| ProjectPath::new(file).ok());
-                parts.extend(files.map(|file| (slot.clone(), file)));
-            }
-            items.push(Adopted {
+            let base = Some(item_id(raw))
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| "item".to_owned());
+            let id = (1usize..)
+                .map(|n| match n {
+                    1 => base.clone(),
+                    n => format!("{base}-{n}"),
+                })
+                .find(|id| !seen.contains(id))
+                .expect("counting never ends, so a free id is found");
+            seen.insert(id.clone());
+            items.push(Found {
                 id,
                 dir: dir.to_owned(),
-                parts,
+                raw: raw.to_owned(),
             });
         }
         items
+    }
+
+    /// `found`, with the files each of the layout's parts takes.
+    fn with_parts(&self, root: &Path, found: Found) -> Adopted {
+        let mut parts = Vec::new();
+        for (slot, glob) in &self.parts {
+            let glob = glob.replace("{id}", &found.raw);
+            let files = walk(root, &found.dir, &glob, MAX_ADOPTED_FILES);
+            let files = files.iter().filter_map(|file| ProjectPath::new(file).ok());
+            parts.extend(files.map(|file| (slot.clone(), file)));
+        }
+        Adopted {
+            id: found.id,
+            dir: found.dir,
+            parts,
+        }
+    }
+}
+
+/// An item `discover` found, before its files are looked for.
+struct Found {
+    /// Its id.
+    id: String,
+    /// Its folder.
+    dir: String,
+    /// The name it was found under, which `{id}` stands for in its parts.
+    raw: String,
+}
+
+/// A file `glob` matches, for a new file `name` with the extension `ext`:
+/// its `**` parts left out, a `.*` ending made `.<ext>`, and each other `*`
+/// made `name`. `None` when no such file can be told from it (a `?` or a
+/// `[...]` in it).
+pub fn fill(glob: &str, name: &str, ext: &str) -> Option<String> {
+    let parts: Vec<String> = glob
+        .split('/')
+        .filter(|part| *part != "**")
+        .map(|part| {
+            let part = match part.strip_suffix(".*") {
+                Some(stem) => format!("{stem}.{ext}"),
+                None => part.to_owned(),
+            };
+            part.replace('*', name)
+        })
+        .collect();
+    let file = parts.join("/");
+    let usable = !file.is_empty() && !is_glob(&file) && glob_matches(glob, &file);
+    usable.then_some(file)
+}
+
+/// The name of file `n` of a slot of the item `id`: `id` for the first,
+/// then `id-2`, `id-3`.
+pub fn numbered(id: &str, n: usize) -> String {
+    match n {
+        0 | 1 => id.to_owned(),
+        n => format!("{id}-{n}"),
     }
 }
 
@@ -171,58 +245,64 @@ fn relative(what: &str, glob: &str) -> Result<(), String> {
 }
 
 /// The files under `base` (relative to `root`, empty for the root itself)
-/// that `glob` matches, relative to `root`, sorted, at most `cap`.
+/// that `glob` matches, relative to `root`, sorted, at most `cap`. The
+/// walk sees the project as the explorer's scan does
+/// ([`crate::project_map::scan`]): what the ignore files leave in, with no
+/// hidden files and no build output. It goes only into folders the glob
+/// can match below, at most [`MAX_DEPTH`] deep, and stops at `cap`.
 pub(crate) fn walk(root: &Path, base: &str, glob: &str, cap: usize) -> Vec<String> {
-    let segments: Vec<&str> = glob.split('/').collect();
+    let full = match base {
+        "" => glob.to_owned(),
+        _ => format!("{base}/{glob}"),
+    };
+    let mut segments: Vec<String> = Vec::new();
+    for segment in full.split('/') {
+        // `**/**` matches no more than `**`.
+        if !(segment == "**" && segments.last().is_some_and(|last| last == "**")) {
+            segments.push(segment.to_owned());
+        }
+    }
+    let full = segments.join("/");
+    let depth = match segments.iter().any(|segment| segment == "**") {
+        true => MAX_DEPTH,
+        false => segments.len().min(MAX_DEPTH),
+    };
+    let into = Box::new(move |folder: &str| could_hold(&segments, folder));
     let mut found = Vec::new();
-    step(root, base, &segments, 0, &mut found);
+    let walker = crate::project_map::scan::project_walk(root, Some(depth), into);
+    for entry in walker.flatten() {
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let path = crate::project_map::scan::relative(root, entry.path());
+        if glob_matches(&full, &path) {
+            found.push(path);
+            if found.len() >= cap {
+                break;
+            }
+        }
+    }
     found.sort();
-    found.dedup();
-    found.truncate(cap);
     found
 }
 
-/// Follow `rest` of a glob from the folder `at`, adding the files it
-/// matches to `found`.
-fn step(root: &Path, at: &str, rest: &[&str], depth: usize, found: &mut Vec<String>) {
-    let Some((first, more)) = rest.split_first() else {
-        return;
-    };
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let entries = entries(root, at);
-    if *first == "**" {
-        step(root, at, more, depth, found);
-        for (name, _) in entries.iter().filter(|(_, dir)| *dir) {
-            step(root, &join(at, name), rest, depth + 1, found);
-        }
-        return;
-    }
-    for (name, dir) in entries.iter().filter(|(name, _)| glob_matches(first, name)) {
-        let path = join(at, name);
-        match (more.is_empty(), dir) {
-            (true, false) => found.push(path),
-            (false, true) => step(root, &path, more, depth + 1, found),
-            _ => {}
+/// Whether the folder `folder` (relative to the root) can hold a match of
+/// the glob whose parts are `segments`: each of its parts matches the
+/// glob's part in its place, until a `**`.
+fn could_hold(segments: &[String], folder: &str) -> bool {
+    for (at, part) in folder.split('/').enumerate() {
+        match segments.get(at).map(String::as_str) {
+            Some("**") => return true,
+            // Its last part names files, not folders.
+            Some(segment) if at + 1 < segments.len() => {
+                if !glob_matches(segment, part) {
+                    return false;
+                }
+            }
+            _ => return false,
         }
     }
-}
-
-/// `name` in the folder `at`.
-fn join(at: &str, name: &str) -> String {
-    match at {
-        "" => name.to_owned(),
-        _ => format!("{at}/{name}"),
-    }
-}
-
-/// What the folder `at` holds, by name, with whether each is a folder:
-/// not hidden, not links. Empty when it can't be read.
-fn entries(root: &Path, at: &str) -> Vec<(String, bool)> {
-    let mut entries = crate::project_map::scan::entries(root, at);
-    entries.retain(|(name, _)| !name.starts_with('.'));
-    entries
+    true
 }
 
 #[cfg(test)]

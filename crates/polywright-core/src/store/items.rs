@@ -9,17 +9,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use leviath_core::mime::{MimeRegistry, is_sha256_hex, sha256_hex};
+use leviath_core::mime::{is_sha256_hex, sha256_hex};
 use pipeui_core::path::ProjectPath;
 use serde::de::DeserializeOwned;
 
 use super::{
     BLOBS_DIR, FsStateStore, ITEMS_DIR, ItemStore, KINDS_DIR, MIME_TYPES_FILE, MemoryStateStore,
-    StoreError, file_stem, invalid, io, is_record_id, list_files, panels,
+    StoreError, adopted, file_stem, invalid, io, is_record_id, list_files, panels,
 };
 use crate::files;
-use crate::item::{ItemKey, ItemRecord, PartRef};
-use crate::kind::{KindDef, KindId, Layout, project_registry};
+use crate::item::{ItemKey, ItemRecord};
+use crate::kind::{KindDef, KindId, Layout};
 use crate::{ItemId, MARKER_DIR};
 
 /// A kind's or an item's file extension.
@@ -135,77 +135,6 @@ impl FsStateStore {
     fn kind_path(&self, id: &KindId) -> PathBuf {
         record_file(&self.file(KINDS_DIR), id.as_str())
     }
-
-    /// The items of `kind` its layout adopts from the project, read in
-    /// place (see [`crate::kind::adopt`]); none for a kind that adopts
-    /// nothing, or that is not one of the project's.
-    fn adopted(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
-        let def = self.load_kinds()?.into_iter().find(|def| def.id == *kind);
-        let Some((def, layout)) = def.and_then(|def| {
-            let layout = def.layout.clone().filter(Layout::adopts)?;
-            Some((def, layout))
-        }) else {
-            return Ok(Vec::new());
-        };
-        let rows = self.load_mime_rows()?;
-        let builtin = MimeRegistry::builtin();
-        let registry = project_registry(&builtin, &rows).unwrap_or(builtin);
-        Ok(adopted_records(&self.root, &def, &layout, &registry))
-    }
-}
-
-/// The most bytes a file adopted in place may have to be read as a part:
-/// a larger one (a long take, say) stays a project file the item does not
-/// list, so reading the items never reads gigabytes.
-pub const MAX_ADOPTED_BYTES: u64 = 16 * 1024 * 1024;
-
-/// The items `layout` finds for `kind` in the project at `root`, each with
-/// the files its slots take, of at most [`MAX_ADOPTED_BYTES`] each.
-fn adopted_records(
-    root: &Path,
-    kind: &KindDef,
-    layout: &Layout,
-    registry: &MimeRegistry,
-) -> Vec<ItemRecord> {
-    let accepts = |slot: &str| {
-        kind.parts
-            .iter()
-            .find(|own| own.name == slot)
-            .map(|own| own.accepts.clone())
-    };
-    let mut items = Vec::new();
-    for found in layout.discover_items(root) {
-        let mut item = ItemRecord::new(kind.id.clone(), ItemId(found.id));
-        for (slot, path) in found.parts {
-            let file = root.join(path.as_str());
-            let bytes = std::fs::metadata(&file)
-                .ok()
-                .filter(|meta| meta.len() <= MAX_ADOPTED_BYTES)
-                .and_then(|_| std::fs::read(&file).ok());
-            let Some(bytes) = bytes else {
-                continue;
-            };
-            let part = PartRef::detect(&slot, path, bytes, registry);
-            if accepts(&slot).is_none_or(|accepts| part.blob.mime_type.matches_any(&accepts)) {
-                item.parts.push(part);
-            }
-        }
-        items.push(item);
-    }
-    items
-}
-
-/// `record`, an item's saved record, with the files `found` in place as
-/// its parts: its fields, refs and history are the record's, its files
-/// what is on disk now. A record no longer found keeps its parts.
-fn in_place(record: ItemRecord, found: Option<ItemRecord>) -> ItemRecord {
-    match found {
-        Some(found) => ItemRecord {
-            parts: found.parts,
-            ..record
-        },
-        None => record,
-    }
 }
 
 impl ItemStore for FsStateStore {
@@ -237,10 +166,10 @@ impl ItemStore for FsStateStore {
             Some(text) => Some(toml::from_str(&text).map_err(|e| invalid(&path, &e))?),
             None => None,
         };
-        let adopted = self.adopted(&key.kind)?;
-        let found = adopted.into_iter().find(|item| item.id == key.id);
+        let adopting = self.adopting(&key.kind)?;
+        let found = adopting.and_then(|adopting| adopting.one(&key.id));
         Ok(match (record, found) {
-            (Some(record), found) => Some(in_place(record, found)),
+            (Some(record), found) => Some(adopted::in_place(&self.root, record, found)),
             (None, found) => found,
         })
     }
@@ -257,10 +186,11 @@ impl ItemStore for FsStateStore {
             })
             .map(|(_, item)| (item.id.clone(), item))
             .collect();
-        for found in self.adopted(kind)? {
+        let adopted = self.adopting(kind)?.map(|adopting| adopting.all());
+        for found in adopted.into_iter().flatten() {
             let record = items.remove(&found.id);
             let item = match record {
-                Some(record) => in_place(record, Some(found)),
+                Some(record) => adopted::in_place(&self.root, record, Some(found)),
                 None => found,
             };
             items.insert(item.id.clone(), item);
@@ -303,7 +233,14 @@ impl ItemStore for FsStateStore {
 
     fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
         self.require()?;
-        remove(&self.item_path(key)?)
+        let path = self.item_path(key)?;
+        // An item read from the project's own files would only be found
+        // again: its files are the user's to remove.
+        let adopting = self.adopting(&key.kind)?;
+        if let Some(dir) = adopting.and_then(|adopting| adopting.folder_of(&key.id)) {
+            return Err(adopted::not_removed(path, &key.kind, &key.id, &dir));
+        }
+        remove(&path)
     }
 
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {

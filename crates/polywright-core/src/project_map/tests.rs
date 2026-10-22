@@ -198,7 +198,7 @@ fn the_scan_leaves_out_what_git_ignores_and_build_output_without_hitting_its_cap
         .map(|area| area.path.as_str())
         .collect();
     assert_eq!(paths, [".", "crates"]);
-    assert!(scan::SKIPPED_FOLDERS.contains(&"target"));
+    assert!(scan::OUTPUT_FOLDERS.contains(&"target"));
     assert!(scan::SKIPPED_FOLDERS.contains(&"node_modules"));
 }
 
@@ -331,7 +331,7 @@ fn the_explorer_s_report_says_what_things_mean_and_the_disk_what_is_there() {
     for phrase in [
         "What it is: Gears turns things.",
         "software (a Rust workspace), writing",
-        "For writing work, leave out source control",
+        "For writing work, suggest panels",
         "- crates: 6 files, 5 folders [",
         "]: The crates.",
         "- test: `cargo test --workspace` (CONTRIBUTING.md:1)",
@@ -344,6 +344,60 @@ fn the_explorer_s_report_says_what_things_mean_and_the_disk_what_is_there() {
     ] {
         assert!(text.contains(phrase), "{phrase}\n{text}");
     }
+    // Code and writing together: nothing tells the agents to leave out
+    // source control or builds.
+    assert!(!text.contains("leave out"), "{text}");
+}
+
+#[test]
+fn build_output_is_left_out_only_where_a_build_puts_it_and_core_kinds_are_no_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("build/app.o", ""),
+            ("dist/app.js", ""),
+            ("web/package.json", "{}"),
+            ("web/dist/bundle.js", ""),
+            ("src/build/mod.rs", ""),
+            ("src/coverage.rs", ""),
+            ("tasks/one.md", "# One"),
+            ("tasks/two.md", "# Two"),
+            ("tasks/three.md", "# Three"),
+        ],
+    );
+    let found = scan(dir.path());
+    assert_eq!(
+        found.files,
+        [
+            "src/build/mod.rs",
+            "src/coverage.rs",
+            "tasks/one.md",
+            "tasks/three.md",
+            "tasks/two.md",
+            "web/package.json",
+        ]
+    );
+    let map = ProjectMap::scanned(&found, &MimeRegistry::builtin());
+    assert!(
+        map.kinds.iter().all(|kind| kind.id != "task"),
+        "{:?}",
+        map.kinds
+    );
+}
+
+#[test]
+fn a_marker_keeps_its_domain_however_many_media_files_there_are() {
+    let dir = tempfile::tempdir().unwrap();
+    game_folder(dir.path());
+    let sprites: Vec<String> = (0..400).map(|n| format!("art/sprites/s{n}.png")).collect();
+    let files: Vec<(&str, &str)> = sprites.iter().map(|p| (p.as_str(), "png")).collect();
+    write_files(dir.path(), &files);
+    let map = ProjectMap::scanned(&scan(dir.path()), &MimeRegistry::builtin());
+    // The art is the larger share, but the project file says it's a game.
+    assert_eq!(domain_ids(&map), ["game", "visual_art"]);
+    assert!(map.is_code());
+    assert!(!map.text().contains("leave out"));
 }
 
 #[test]

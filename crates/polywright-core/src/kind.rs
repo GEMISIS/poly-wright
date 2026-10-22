@@ -313,9 +313,11 @@ impl Layout {
 
     /// The project file for part `n` of `slot` of the item `id`, with the
     /// extension `ext`; the message says why the result is not a project
-    /// path. An adopting layout puts a slot whose part is one named file
-    /// (`manifest = "Cargo.toml"`) in the new item's own folder, when it
-    /// knows where that is ([`Layout::item_dir`]).
+    /// path. An adopting layout puts a new item's part in the item's own
+    /// folder, when it knows where that is ([`Layout::item_dir`]), at a
+    /// path its slot's glob matches, so the item store finds it there: one
+    /// named file as it is (`manifest = "Cargo.toml"`), and a glob filled
+    /// in (`src/**/*.rs` is `src/<id>.rs`, `{id}.*` is `<id>.<ext>`).
     pub fn path_for(
         &self,
         id: &str,
@@ -327,7 +329,7 @@ impl Layout {
             .parts
             .get(slot)
             .map(|glob| glob.replace("{id}", id))
-            .filter(|name| !adopt::is_glob(name))
+            .and_then(|glob| adopt::fill(&glob, &adopt::numbered(id, n), ext))
             .zip(self.item_dir(id));
         if let Some((name, dir)) = named {
             return ProjectPath::new(&format!("{dir}/{name}"));

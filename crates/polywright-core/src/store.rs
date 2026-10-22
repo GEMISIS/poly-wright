@@ -53,9 +53,11 @@ use crate::workspace::{WorkspaceFile, WorkspaceManifest};
 use crate::{ConversationId, MARKER_DIR, TaskId};
 use pipeui_core::path::ProjectPath;
 
+mod adopted;
 mod items;
 mod panels;
 
+pub use adopted::MAX_ADOPTED_BYTES;
 pub use items::blob_path;
 
 /// One line of a conversation transcript.

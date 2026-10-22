@@ -485,17 +485,30 @@ pub struct PartTarget {
     pub key: ItemKey,
     /// The slot; the kind's first that takes the file when absent.
     pub slot: Option<String>,
+    /// Which of the slot's files, by path, for a slot that holds many (an
+    /// adopted crate's sources); its first when absent.
+    pub path: Option<ProjectPath>,
 }
 
-/// The part `value` names: `{"key": "kind/id", "slot"}`, or an item (its
-/// key, and the slot it says).
+/// The part `value` names: `{"key": "kind/id", "slot", "path"}`, or an item
+/// (its key, and the slot and file it says).
 pub fn part_target(value: &Value) -> Result<PartTarget, String> {
     let key = value.get("key").and_then(Value::as_str).ok_or_else(|| {
         "say which item's file: {\"key\": \"kind/id\", \"slot\": \"slot\"}".to_owned()
     })?;
+    let path = value.get("path").and_then(Value::as_str);
     Ok(PartTarget {
         key: parse_key(key)?,
         slot: value.get("slot").and_then(Value::as_str).map(str::to_owned),
+        path: path.map(ProjectPath::new).transpose()?,
+    })
+}
+
+/// Where `record`'s part of `slot` that `target` names is: the file it
+/// names, or the slot's first.
+fn part_at(record: &ItemRecord, slot: &str, target: &PartTarget) -> Option<usize> {
+    record.parts.iter().position(|part| {
+        part.slot == slot && target.path.as_ref().is_none_or(|path| part.path == *path)
     })
 }
 
@@ -533,7 +546,7 @@ pub fn read_part(
 ) -> Result<Option<Vec<u8>>, String> {
     let record = load(store, &target.key)?;
     let slot = slot_of(target, catalog, None)?;
-    let part = record.parts.iter().find(|part| part.slot == slot);
+    let part = part_at(&record, &slot, target).map(|at| &record.parts[at]);
     Ok(part.and_then(|part| std::fs::read(root.join(part.path.as_str())).ok()))
 }
 
@@ -572,9 +585,15 @@ pub fn write_part(
     let mut record = load(store, &target.key)?;
     let slot = slot_of(target, catalog, Some(&mime))?;
     let registry = MimeRegistry::builtin();
-    let at = record.parts.iter().position(|part| part.slot == slot);
+    let at = part_at(&record, &slot, target);
     let info = registry.info(&mime);
     let ext = info.extensions.first().map_or("bin", String::as_str);
+    let layout = catalog
+        .get(target.key.kind.as_str())
+        .and_then(|def| def.layout.as_ref());
+    // An adopted item's files are the user's own, where they keep them: a
+    // write never renames or removes one.
+    let adopted = layout.is_some_and(crate::kind::Layout::adopts);
     let (path, was) = match at {
         Some(at) => {
             // A file of another type than the part's (a picture a model
@@ -583,14 +602,13 @@ pub fn write_part(
             let was = record.parts[at].path.clone();
             let named = registry.from_name(was.as_str());
             let same = named.is_some_and(|named| named.as_str() == mime.as_str());
-            match same || info.extensions.is_empty() {
+            match same || adopted || info.extensions.is_empty() {
                 true => (was, None),
                 false => (with_extension(&was, ext), Some(was)),
             }
         }
         None => {
             let kind = target.key.kind.as_str();
-            let layout = catalog.get(kind).and_then(|def| def.layout.as_ref());
             // A kind the catalog took always names a project path.
             let placed =
                 layout.and_then(|layout| layout.path_for(&target.key.id.0, &slot, 1, ext).ok());

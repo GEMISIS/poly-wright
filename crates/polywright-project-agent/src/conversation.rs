@@ -356,8 +356,8 @@ impl Service {
         }
         let id = self.new_conversation(ConversationKind::Creator(mode));
         match mode {
-            CreatorMode::ExistingProject => self.explore(Some(id)),
-            CreatorMode::NewProject if !self.scanned_map().is_empty() => self.explore(None),
+            CreatorMode::ExistingProject => self.explore(id, true),
+            CreatorMode::NewProject if !self.scanned_map().is_empty() => self.explore(id, false),
             CreatorMode::NewProject => {}
         }
     }

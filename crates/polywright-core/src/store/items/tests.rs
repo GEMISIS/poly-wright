@@ -2,8 +2,11 @@ use serde_json::json;
 
 use super::*;
 use crate::ItemId;
+use crate::item::PartRef;
 use crate::manifest::ProjectManifest;
+use crate::store::MAX_ADOPTED_BYTES;
 use crate::store::{GITIGNORE_FILE, StateStore};
+use leviath_core::mime::MimeRegistry;
 use polywright_testkit::{TempProject, tracing_guard};
 
 fn initialized() -> (TempProject, FsStateStore) {
@@ -481,4 +484,94 @@ fn adopted_items_are_read_with_the_project_s_own_mime_rows() {
     let broken: toml::Table = toml::from_str("\"not a type\" = 1\n").unwrap();
     store.save_mime_rows(&broken).unwrap();
     assert_eq!(store.load_items(&id("crate")).unwrap().len(), 2);
+}
+
+#[test]
+fn an_adopted_item_keeps_the_files_recorded_for_it_besides_its_globs() {
+    let (temp, store) = workspace_with_crates();
+    let mut core = store
+        .load_item(&key("crate", "gears-core"))
+        .unwrap()
+        .unwrap();
+    // A file attached by hand, outside its globs, and one since removed.
+    write(&temp.path().join("crates/gears-core/notes.txt"), "notes");
+    write(&temp.path().join("crates/gears-core/gone.txt"), "gone");
+    let registry = MimeRegistry::builtin();
+    for name in ["notes.txt", "gone.txt"] {
+        let path = ProjectPath::new(&format!("crates/gears-core/{name}")).unwrap();
+        let bytes = std::fs::read(temp.path().join(path.as_str())).unwrap();
+        core.parts
+            .push(PartRef::detect("source", path, bytes, &registry));
+    }
+    store.save_item(&core).unwrap();
+    std::fs::remove_file(temp.path().join("crates/gears-core/gone.txt")).unwrap();
+    let loaded = store
+        .load_item(&key("crate", "gears-core"))
+        .unwrap()
+        .unwrap();
+    let paths: Vec<&str> = loaded.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "crates/gears-core/Cargo.toml",
+            "crates/gears-core/src/lib.rs",
+            "crates/gears-core/src/wheel.rs",
+            "crates/gears-core/notes.txt",
+        ]
+    );
+    // Read again, nothing changed: the same parts, from what was hashed.
+    assert_eq!(
+        store
+            .load_item(&key("crate", "gears-core"))
+            .unwrap()
+            .unwrap(),
+        loaded
+    );
+    // A changed file is hashed again.
+    write(
+        &temp.path().join("crates/gears-core/src/lib.rs"),
+        "pub fn spin() {}\n",
+    );
+    let changed = store
+        .load_item(&key("crate", "gears-core"))
+        .unwrap()
+        .unwrap();
+    assert_ne!(changed.parts[1].blob.sha256, loaded.parts[1].blob.sha256);
+}
+
+#[test]
+fn an_adopted_item_is_not_removed_its_files_are_the_user_s() {
+    let (temp, store) = workspace_with_crates();
+    let problem = store.remove_item(&key("crate", "gears-cli")).unwrap_err();
+    assert_eq!(variant(&problem), "Invalid");
+    assert!(
+        problem
+            .to_string()
+            .contains("crates/gears-cli/, which stay yours")
+    );
+    assert_eq!(store.load_items(&id("crate")).unwrap().len(), 2);
+    // An item of the kind it no longer finds goes.
+    store.save_item(&item("crate", "gears-old")).unwrap();
+    store.remove_item(&key("crate", "gears-old")).unwrap();
+    assert_eq!(store.load_item(&key("crate", "gears-old")).unwrap(), None);
+    // So does an item of a kind that adopts nothing.
+    store.save_item(&item("character", "mira")).unwrap();
+    store.remove_item(&key("character", "mira")).unwrap();
+    // A kind whose items are files at the root says so.
+    let edits = kind(
+        r#"
+id = "edit"
+name = "Edit"
+[layout]
+folder = "edits"
+discover = "*.toml"
+"#,
+    );
+    store.save_kind(&edits).unwrap();
+    let problem = store.remove_item(&key("edit", "Cargo")).unwrap_err();
+    assert!(
+        problem.to_string().contains("the project's root"),
+        "{problem}"
+    );
+    drop(temp);
 }

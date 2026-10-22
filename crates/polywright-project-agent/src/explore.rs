@@ -22,7 +22,9 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::{InteractionAnswer, TaskEvent, TaskRequest, TaskSink};
@@ -65,6 +67,21 @@ pub(crate) const NOT_A_MAP: &str = "its answer wasn't a project map.";
 /// How long the explorer may read before it is stopped.
 pub(crate) const EXPLORE_WAIT: Duration = Duration::from_secs(20 * 60);
 
+/// How often a waiting explorer checks that its map is still wanted.
+pub(crate) const EXPLORE_POLL: Duration = Duration::from_secs(1);
+
+/// How long a scan of the project is reused before the project is walked
+/// again.
+pub(crate) const SCAN_FRESH: Duration = Duration::from_secs(30);
+
+/// What the explorer's failure says when the task runner stopped reporting
+/// on its run.
+pub(crate) const LOST: &str = "the task runner stopped reporting on it.";
+
+/// What the explorer's failure says when its map was no longer wanted:
+/// the interview it was for closed, or PolyWright did.
+pub(crate) const NOT_NEEDED: &str = "the interview it was for closed, so it was stopped.";
+
 /// The explore stage's iterations for a project of one area.
 pub(crate) const BASE_ITERATIONS: u64 = 24;
 
@@ -87,16 +104,29 @@ impl Service {
         project_map::load(&self.project.root).unwrap_or_else(|| self.scanned_map())
     }
 
-    /// What a scan of the project shows now.
+    /// What a scan of the project shows: the last one, when it is at most
+    /// [`SCAN_FRESH`] old, so a setup report or a turn doesn't walk the
+    /// whole project again.
     pub(crate) fn scanned_map(&self) -> ProjectMap {
+        let recent = self.state().scanned.clone();
+        if let Some((_, map)) = recent.filter(|(at, _)| at.elapsed() < SCAN_FRESH) {
+            return map;
+        }
         let scan = project_map::scan(&self.project.root);
-        ProjectMap::scanned(&scan, &MimeRegistry::builtin())
+        let map = ProjectMap::scanned(&scan, &MimeRegistry::builtin());
+        self.state().scanned = Some((Instant::now(), map.clone()));
+        map
     }
 
     /// Whether version control is worth showing for this project: it is in
-    /// a repository already, or its work is code.
+    /// a repository already, its work is code, or nothing says what its
+    /// work is yet (a new or empty folder).
     pub(crate) fn shows_version_control(&self) -> bool {
-        self.vcs.is_repo() || self.vcs.enclosing_repo().is_some() || self.project_map().is_code()
+        let map = self.project_map();
+        self.vcs.is_repo()
+            || self.vcs.enclosing_repo().is_some()
+            || map.domains.is_empty()
+            || map.is_code()
     }
 
     /// The `project_map` input of a graph that takes one.
@@ -113,20 +143,21 @@ impl Service {
         }
     }
 
-    /// Map the project on a job of its own, then, for the existing-project
-    /// creator's `interview`, start its first turn with the map in hand.
-    pub(crate) fn explore(self: &Arc<Self>, interview: Option<ConversationId>) {
+    /// Map the project on a job of its own for the creator's interview
+    /// `creator`, then, when `read_first` (the existing-project creator),
+    /// start its first turn with the map in hand.
+    pub(crate) fn explore(self: &Arc<Self>, creator: ConversationId, read_first: bool) {
         self.spawn(Box::new(move |service| {
-            let map = service.explored_map();
+            let map = service.explored_map(&creator);
             service.keep_project_map(map);
-            if let Some(id) = interview {
+            if read_first {
                 let next = {
                     let mut state = service.state();
-                    let creator = crate::turn::conversation(&mut state, &id);
-                    creator.queue.push_back(READ_FIRST.to_string().into());
-                    service.decide(&mut state, &id)
+                    let interview = crate::turn::conversation(&mut state, &creator);
+                    interview.queue.push_back(READ_FIRST.to_string().into());
+                    service.decide(&mut state, &creator)
                 };
-                service.resume(&id, next);
+                service.resume(&creator, next);
             }
         }));
     }
@@ -142,13 +173,13 @@ impl Service {
 
     /// The scan's map, with the explorer's merged in when it can run,
     /// shown in the status bar while it reads.
-    fn explored_map(&self) -> ProjectMap {
+    fn explored_map(&self, creator: &ConversationId) -> ProjectMap {
         let scanned = self.scanned_map();
         if self.catalog.project_explorer.graph.is_null() || scanned.is_empty() {
             return scanned;
         }
         let activity = self.announce(EXPLORING.to_string(), ActivityKind::Background, false);
-        let (map, outcome) = match self.run_explorer(&scanned) {
+        let (map, outcome) = match self.run_explorer(&scanned, creator) {
             Ok(report) => (
                 scanned.explored(report, &self.project.root),
                 ActivityOutcome::Succeeded,
@@ -167,7 +198,11 @@ impl Service {
 
     /// Run the explorer on the project, and wait for its map; the message
     /// says why there is none.
-    fn run_explorer(&self, scanned: &ProjectMap) -> Result<ProjectMap, String> {
+    fn run_explorer(
+        &self,
+        scanned: &ProjectMap,
+        creator: &ConversationId,
+    ) -> Result<ProjectMap, String> {
         if let Some(problem) = backend_problem(&self.probe_backend()) {
             return Err(problem);
         }
@@ -209,8 +244,12 @@ impl Service {
         self.runtime
             .block_on(self.backend.start(request, sink))
             .map_err(|error| error.to_string())?;
+        // One deadline for the whole run, however often it reports.
+        let wait = self.state().explore_wait.unwrap_or(EXPLORE_WAIT);
+        let deadline = Instant::now() + wait;
         loop {
-            match events.recv_timeout(EXPLORE_WAIT) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ended = match events.recv_timeout(left.min(EXPLORE_POLL)) {
                 Ok(TaskEvent::Finished { status, result, .. }) => return report(&status, result),
                 Ok(TaskEvent::NeedsInput { interaction, .. }) => {
                     let deny = InteractionAnswer::Deny {
@@ -218,14 +257,25 @@ impl Service {
                     };
                     let answered = self.backend.answer(task.clone(), interaction.id, deny);
                     let _ = self.runtime.block_on(answered);
+                    None
                 }
-                Ok(_) => {}
-                Err(_) => {
-                    let _ = self.runtime.block_on(self.backend.cancel(task));
-                    return Err(TOO_LONG.to_string());
-                }
+                Ok(_) => None,
+                Err(RecvTimeoutError::Disconnected) => return Err(LOST.to_string()),
+                Err(RecvTimeoutError::Timeout) if left.is_zero() => Some(TOO_LONG),
+                Err(RecvTimeoutError::Timeout) => None,
+            };
+            let why = ended.or_else(|| (!self.still_setting_up(creator)).then_some(NOT_NEEDED));
+            if let Some(why) = why {
+                let _ = self.runtime.block_on(self.backend.cancel(task));
+                return Err(why.to_string());
             }
         }
+    }
+
+    /// Whether the map is still wanted: PolyWright is not closing, and the
+    /// creator's interview `creator` is still the conversation open.
+    fn still_setting_up(&self, creator: &ConversationId) -> bool {
+        !self.closing.load(Ordering::SeqCst) && self.state().current.as_ref() == Some(creator)
     }
 }
 
