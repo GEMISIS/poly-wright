@@ -23,12 +23,12 @@ use leviath_core::mime::MimeRegistry;
 use pipeui_core::path::ProjectPath;
 use polywright_core::ItemId;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance, detect_mime};
-use polywright_core::kind::{KindCatalog, KindDef, KindRef};
+use polywright_core::kind::{KindCatalog, KindDef, KindRef, Layout};
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 
 use crate::creator::SCAFFOLDER;
-use crate::outputs::{MAX_TRIES, slug};
+use crate::outputs::slug;
 use crate::service::Service;
 
 /// What an item the starting setup made says it was asked for.
@@ -77,14 +77,13 @@ impl Service {
                 return result.notes.push(problem);
             }
         }
-        for kind in catalog
+        let laid_out = catalog
             .kinds()
             .into_iter()
-            .filter(|kind| kind.layout.is_some())
-        {
-            if !KindCatalog::is_core(kind.id.as_str()) {
-                gather(&workspace.dir, kind, &catalog, &registry, &mut made);
-            }
+            .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+            .filter_map(|kind| kind.layout.as_ref().map(|layout| (kind, layout)));
+        for (kind, layout) in laid_out {
+            gather(&workspace.dir, kind, layout, &catalog, &registry, &mut made);
         }
         let now = Utc::now();
         for (key, mut item) in made.items {
@@ -127,13 +126,11 @@ struct Made {
 fn gather(
     root: &Path,
     kind: &KindDef,
+    layout: &Layout,
     catalog: &KindCatalog,
     registry: &MimeRegistry,
     made: &mut Made,
 ) {
-    let Some(layout) = &kind.layout else {
-        return;
-    };
     let mut paths = Vec::new();
     list(root, &layout.folder, 0, &mut paths);
     paths.sort();
@@ -157,7 +154,7 @@ fn gather(
         }
         let part = PartRef::detect(&slot.name, project_path, bytes, registry);
         let id = item_id(&part, &slot.name);
-        let key = (1..=MAX_TRIES)
+        let key = (1usize..)
             .map(|n| match n {
                 1 => id.clone(),
                 n => format!("{id}-{n}"),
@@ -167,10 +164,7 @@ fn gather(
                 id: ItemId(id),
             })
             .find(|key| !made.taken.contains(key) || (slot.many && made.items.contains_key(key)))
-            .unwrap_or_else(|| ItemKey {
-                kind: kind.id.clone(),
-                id: ItemId::generate(),
-            });
+            .expect("counting never ends, so a free id is found");
         made.taken.insert(key.clone());
         made.items
             .entry(key.clone())
@@ -198,16 +192,15 @@ fn list(root: &Path, folder: &str, depth: usize, found: &mut Vec<String>) {
         .flatten();
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+        let kind = entry.file_type();
         let path = format!("{folder}/{name}");
-        if name.starts_with('.') || kind.is_symlink() || found.len() >= MAX_FILES {
+        let is = |test: fn(&std::fs::FileType) -> bool| kind.as_ref().is_ok_and(test);
+        if name.starts_with('.') || is(std::fs::FileType::is_symlink) || found.len() >= MAX_FILES {
             continue;
         }
-        if kind.is_dir() && depth < MAX_DEPTH {
+        if is(std::fs::FileType::is_dir) && depth < MAX_DEPTH {
             list(root, &path, depth + 1, found);
-        } else if kind.is_file() {
+        } else if is(std::fs::FileType::is_file) {
             found.push(path);
         }
     }
