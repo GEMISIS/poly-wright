@@ -249,7 +249,12 @@ pub fn for_specialists(preferences: &EffectivePreferences) -> String {
         }
         AutonomyLevel::Autonomous => {
             "Autonomy: Autonomous. Decide every two-way door yourself, record each assumption \
-             in your output, and keep it easy to revert."
+             in your output, and keep it easy to revert. Shell commands that only change \
+             this task's workspace (builds, tests, scripts) run without asking. These still \
+             ask the user: publishing, deploying or pushing (git push, npm or cargo publish, \
+             gh, scp, rsync or curl to another host); installing software outside the \
+             project (brew, apt, pip, npm -g, cargo install); anything that spends money; \
+             sudo; deleting or changing anything outside the workspace."
         }
     };
     with_rules(autonomy, preferences)

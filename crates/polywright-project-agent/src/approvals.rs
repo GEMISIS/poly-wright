@@ -18,8 +18,9 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{TaskAnswer, TaskId, TaskStatus};
 
 use crate::context;
-use crate::policy;
+use crate::policy::{self, Verdict};
 use crate::service::Service;
+use crate::shell_command::{self, shell_of};
 use crate::tasks::{NOT_RUNNING, answer_help};
 
 /// What a task's activity says about a call allowed without asking.
@@ -30,13 +31,33 @@ impl Service {
     /// without showing it, while the user lets agents run commands without
     /// asking; anything else is shown.
     pub(crate) fn needs_input(self: &Arc<Self>, task: &TaskId, interaction: Interaction) {
-        let unasked = interaction.kind == InteractionKind::ToolApproval
-            && self.user_settings().run_without_asking;
-        if unasked {
-            self.allow_without_asking(task, interaction);
+        let approval = interaction.kind == InteractionKind::ToolApproval;
+        if approval && self.user_settings().run_without_asking {
+            let answer = unasked_answer(&interaction);
+            self.allow_without_asking(task, interaction, answer);
+        } else if approval && self.stays_in_workspace(task, &interaction) {
+            let once = once_answer(&interaction);
+            self.allow_without_asking(task, interaction, once);
         } else {
             self.ask_user(task, &interaction);
         }
+    }
+
+    /// Whether `interaction` asks to run a shell command whose effects stay
+    /// in the task's workspace, which Autonomous runs without asking. Any
+    /// command a one-way door, and every command under another level, still
+    /// asks ([`policy::panel_command`]).
+    fn stays_in_workspace(&self, task: &TaskId, interaction: &Interaction) -> bool {
+        let command = interaction.tool.as_deref().and_then(shell_of);
+        let workdir = self
+            .state()
+            .tasks
+            .get(task)
+            .map(|live| live.record.workdir.clone());
+        command.zip(workdir).is_some_and(|(command, workdir)| {
+            let category = shell_command::classify(command, &workdir);
+            policy::panel_command(&self.preferences(), category, false) == Verdict::Proceed
+        })
     }
 
     /// Show the request to the user: always a one-way door.
@@ -66,12 +87,16 @@ impl Service {
     /// request offers that, and record it quietly: on the task's record and
     /// as its activity. If the backend does not take the answer, the user
     /// is asked after all, so the task never waits unseen.
-    fn allow_without_asking(self: &Arc<Self>, task: &TaskId, interaction: Interaction) {
+    fn allow_without_asking(
+        self: &Arc<Self>,
+        task: &TaskId,
+        interaction: Interaction,
+        answer: InteractionAnswer,
+    ) {
         let call = interaction
             .tool
             .clone()
             .unwrap_or_else(|| interaction.prompt.clone());
-        let answer = unasked_answer(&interaction);
         let task = task.clone();
         self.spawn(Box::new(move |service| {
             let answered = service.runtime.block_on(service.backend.answer(
@@ -116,7 +141,8 @@ impl Service {
             waiting
         };
         for (task, interaction) in waiting {
-            self.allow_without_asking(&task, interaction);
+            let answer = unasked_answer(&interaction);
+            self.allow_without_asking(&task, interaction, answer);
         }
     }
 
@@ -182,6 +208,19 @@ pub(crate) fn unasked_answer(interaction: &Interaction) -> InteractionAnswer {
     if interaction.offers(ALLOW_TASK) {
         InteractionAnswer::Option {
             id: ALLOW_TASK.to_string(),
+            feedback: None,
+        }
+    } else {
+        InteractionAnswer::Approve
+    }
+}
+
+/// How a command is allowed on its own merits: once, never for the rest of
+/// its task, since the next command is read again.
+fn once_answer(interaction: &Interaction) -> InteractionAnswer {
+    if interaction.offers(ALLOW_ONCE) {
+        InteractionAnswer::Option {
+            id: ALLOW_ONCE.to_string(),
             feedback: None,
         }
     } else {

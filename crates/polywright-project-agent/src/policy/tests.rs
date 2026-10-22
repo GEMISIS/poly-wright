@@ -364,6 +364,20 @@ fn a_specialist_is_told_the_preferences_in_its_own_words() {
     assert!(balanced.contains("Ask the user about high-impact two-way doors"));
     let autonomous = plain(AutonomyLevel::Autonomous);
     assert!(autonomous.contains("keep it easy to revert"));
+    // Only Autonomous runs commands unasked, and says which still ask.
+    assert!(autonomous.contains("run without asking"));
+    for door in [
+        "git push",
+        "publish",
+        "brew, apt",
+        "spends money",
+        "sudo",
+        "outside",
+    ] {
+        assert!(autonomous.contains(door), "{door}");
+    }
+    assert!(!guide.contains("run without asking"));
+    assert!(!balanced.contains("run without asking"));
     for text in [&guide, &balanced, &autonomous] {
         assert!(text.contains("One-way doors always go to the user"));
         // A specialist has no record_assumption and dispatches nothing.

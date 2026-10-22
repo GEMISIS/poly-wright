@@ -6,6 +6,7 @@
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST};
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
+use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::BackendStatus;
 use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus};
@@ -23,6 +24,14 @@ fn accepted() -> FakeTaskScript {
 /// A service whose Project Agent dispatches the coder, with the user's
 /// `run_without_asking`; and the coder's task.
 fn coding(run_without_asking: bool) -> (Harness, TaskId) {
+    coding_with(UserSettings {
+        run_without_asking,
+        ..UserSettings::default()
+    })
+}
+
+/// [`coding`], under these settings.
+fn coding_with(settings: UserSettings) -> (Harness, TaskId) {
     let rig = Rig::with(
         vec![
             calls(vec![call(
@@ -37,10 +46,7 @@ fn coding(run_without_asking: bool) -> (Harness, TaskId) {
             version: "lev 1.0".to_string(),
         },
     )
-    .settings(UserSettings {
-        run_without_asking,
-        ..UserSettings::default()
-    });
+    .settings(settings);
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Make the accent nicer");
@@ -333,5 +339,63 @@ fn the_project_agent_s_own_one_way_doors_are_never_allowed_without_asking() {
             .iter()
             .all(|call| !matches!(call, FakeBackendCall::Answer { .. }))
     );
+    h.stop();
+}
+
+#[test]
+fn autonomous_runs_commands_that_stay_in_the_workspace_and_asks_about_the_rest() {
+    let autonomous = UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    };
+    let (mut h, task) = coding_with(autonomous);
+    // A build in the workspace is allowed once, never for the rest of the
+    // task, so the next command is read again.
+    ask(
+        &h,
+        &task,
+        approval("i1", Some("shell: cmake --build build")),
+    );
+    reaches(&h, &answered(&task, "i1", option("allow")));
+    h.next(
+        "the record of the allowed build",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.auto_approved == ["shell: cmake --build build"]),
+    );
+    // A backend that lists no answers takes a plain approval.
+    let mut bare = approval("i2", Some("shell: ./export.sh"));
+    bare.answer_options.clear();
+    ask(&h, &task, bare);
+    reaches(&h, &answered(&task, "i2", InteractionAnswer::Approve));
+    // Doors that cannot be undone, and anything that is not the shell, ask.
+    for (id, tool) in [
+        ("i3", Some("shell: git push origin main")),
+        ("i4", Some("shell: rm -rf /Users/me/Documents")),
+        ("i5", Some("write_file: ../outside.txt")),
+        ("i6", None),
+    ] {
+        ask(&h, &task, approval(id, tool));
+        h.next(
+            "the request, shown",
+            &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == id),
+        );
+        assert_eq!(answers_to(&h, id), 0);
+    }
+    // The agent hears the rules.
+    h.stop();
+}
+
+#[test]
+fn balanced_still_asks_before_every_command() {
+    // Guide me asks before a task even starts; the policy tests cover it.
+    let (mut h, task) = coding_with(UserSettings {
+        autonomy: AutonomyLevel::Balanced,
+        ..UserSettings::default()
+    });
+    ask(&h, &task, approval("i1", Some("shell: npm test")));
+    h.next(
+        "the request, shown",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "i1"),
+    );
+    assert_eq!(answers_to(&h, "i1"), 0);
     h.stop();
 }
