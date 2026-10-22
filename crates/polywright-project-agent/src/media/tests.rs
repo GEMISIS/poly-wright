@@ -211,6 +211,15 @@ fn a_file_is_a_kind_s_media_by_its_folder_or_its_type() {
     // A hidden file that keeps the folder is no picture.
     assert_eq!(media_for("art/sprites/.keep", &kinds, &registry), None);
     assert_eq!(media_for("art/sprites/.gitkeep", &kinds, &registry), None);
+    // The folder's notes describe its media rather than pose as it.
+    assert_eq!(media_for("art/sprites/README.md", &kinds, &registry), None);
+    assert_eq!(media_for("art/sprites/style.md", &kinds, &registry), None);
+    assert_eq!(media_for("art/sprites/NOTES.txt", &kinds, &registry), None);
+    assert_eq!(media_for("art/sprites/LICENSE", &kinds, &registry), None);
+    assert_eq!(
+        media_for("art/sprites/changelog.rst", &kinds, &registry),
+        None
+    );
 }
 
 #[test]
