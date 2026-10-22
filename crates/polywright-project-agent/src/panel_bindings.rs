@@ -12,7 +12,8 @@
 //!   the editor's selection, or an `item_update` or `item_delete` fed
 //!   through a script, with no `subject` from that selection;
 //! - a table's pick sent to a script that also reads the items, so it
-//!   picks an item by its row's place.
+//!   picks an item by its row's place, when the table's rows carry no
+//!   `$key` and what the script picks is edited, saved or remade.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,6 +57,9 @@ struct Panel {
     transforms: BTreeMap<String, Option<String>>,
     /// The pipes.
     pipes: Vec<Pipe>,
+    /// The transforms whose rows are keyed: the selection builtin, and the
+    /// scripts whose own tests show a row's `$key`.
+    keyed: BTreeSet<String>,
 }
 
 /// `node.port` as a pipe end.
@@ -80,6 +84,18 @@ impl Panel {
             }
         }
         let nodes = document.get("transforms").and_then(Value::as_object);
+        let keyed = nodes
+            .into_iter()
+            .flatten()
+            .filter(|(_, node)| {
+                let selection = node.get("name").and_then(Value::as_str) == Some("selection");
+                let tested = node
+                    .get("tests")
+                    .is_some_and(|tests| tests.to_string().contains("\"$key\""));
+                selection || tested
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
         let transforms = nodes
             .into_iter()
             .flatten()
@@ -115,6 +131,7 @@ impl Panel {
             hosts,
             transforms,
             pipes,
+            keyed,
         }
     }
 
@@ -141,6 +158,31 @@ impl Panel {
         self.pipes
             .iter()
             .filter(move |pipe| pipe.to.0 == node && pipe.to.1 == port)
+    }
+
+    /// Whether the table `table`'s rows are keyed: its value comes from a
+    /// keyed transform.
+    fn keyed_rows(&self, table: &str) -> bool {
+        self.into(table, "value").any(|pipe| {
+            let last = pipe.via.last().unwrap_or(&pipe.from.0);
+            self.keyed.contains(last)
+        })
+    }
+
+    /// Whether what `node` sends is edited, saved or remade: it reaches an
+    /// editor, an item sink or a dispatch.
+    fn acts(&self, node: &str) -> bool {
+        self.downstream(node).iter().any(|hop| {
+            let editor = self
+                .elements
+                .get(hop)
+                .is_some_and(|(kind, _)| EDITORS.contains(&kind.as_str()));
+            let sink = self
+                .hosts
+                .get(hop)
+                .is_some_and(|kind| ITEM_WRITES.contains(&kind.as_str()) || kind == "dispatch");
+            editor || sink
+        })
     }
 
     /// Whether a transform reads the items: an items source is piped to it.
@@ -262,12 +304,14 @@ fn index_problems(panel: &Panel) -> Vec<Diagnostic> {
                 .elements
                 .get(&pipe.from.0)
                 .is_some_and(|(kind, _)| kind == "table");
-            table && ["select", "click"].contains(&pipe.from.1.as_str())
+            table
+                && ["select", "click"].contains(&pipe.from.1.as_str())
+                && !panel.keyed_rows(&pipe.from.0)
         })
         .filter_map(|pipe| {
             let first = pipe.via.first().unwrap_or(&pipe.to.0);
             let script = matches!(panel.transforms.get(first), Some(None));
-            (script && panel.reads_items(first)).then(|| {
+            (script && panel.reads_items(first) && panel.acts(first)).then(|| {
                 let message = format!(
                     "{}.{} goes to {first}, a script that also reads the items: a pick by its \
                      row's place opens the wrong item when the list changes. Pick items with \

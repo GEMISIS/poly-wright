@@ -380,8 +380,8 @@ fn a_host_adds_sources_and_sinks_and_the_generated_outputs_list_them() {
          text/plain)\n- of* (non-empty string): Which kind.\n"
     ));
     assert!(guide.contains(
-        "\n## remove\nRemoves a record.\nports: accepts remove (event any); a destructive \
-         action, so it asks first as a destructive command does\n"
+        "\n## remove\nRemoves a record.\nports: accepts remove (event any), open (any); a \
+         destructive action, so it asks first as a destructive command does\n"
     ));
     assert!(guide.contains("ports: accepts save (event json); emits saved"));
     let markdown = host_catalog().markdown();

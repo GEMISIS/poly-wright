@@ -9,7 +9,7 @@ use pipeui_core::compile::Edge;
 use pipeui_core::doc::PortRef;
 use pipeui_core::host::{AssetReader, PortError};
 use pipeui_core::payload::Payload;
-use pipeui_core::wellknown::SUBJECT;
+use pipeui_core::wellknown::{SUBJECT, SUBJECT_PARAM};
 use serde_json::json;
 
 use super::live::Live;
@@ -327,4 +327,102 @@ fn keyed_rows_are_picked_by_key_and_marked_by_their_data() {
         [Some("hero/a".to_owned()), Some("hero/b".to_owned())]
     );
     assert_eq!(grid.marked, Some(1));
+}
+
+/// The hero `key`'s subject, listing `keys`, its role `role`.
+fn listed(key: &str, role: &str, keys: &[&str]) -> Update {
+    let item = json!({"key": key, "fields": {"name": "Ann", "role": role}});
+    let subject = json!({"key": key, "item": item, "keys": keys});
+    value("f", "subject", typed(SUBJECT, &subject.to_string()))
+}
+
+#[test]
+fn a_save_is_saved_only_once_its_record_holds_it() {
+    let mut harness = bench(PanelView::new(&hero_form()), StandaloneHost::default());
+    apply(&mut harness, vec![listed("hero/a", "knight", &["hero/a"])]);
+    type_in(&mut harness, "Role", "ly");
+    take(&mut harness);
+    harness.get_by_label(SAVE).click();
+    harness.run_ok();
+    // Submitted, not yet saved: still dirty.
+    let a = json!({"name": "Ann", "role": "knightly"});
+    assert_eq!(
+        take(&mut harness),
+        [ev("f", "submit", json!({"key": "hero/a", "fields": a}))]
+    );
+    // The sink refused it: the record comes back as it was, and the edits
+    // stay.
+    let both = ["hero/a", "hero/b"];
+    apply(&mut harness, vec![listed("hero/a", "knight", &both)]);
+    assert_eq!(field(&harness, "Role"), "knightly");
+    assert!(take(&mut harness).is_empty());
+    // Saved: the record holds it, and the form is clean.
+    apply(&mut harness, vec![listed("hero/a", "knightly", &both)]);
+    assert_eq!(take(&mut harness), [ev("f", "dirty", json!(false))]);
+    let saved = harness.state().view.ui_state();
+    assert!(saved.elements.get("f").is_none_or(|f| f.forms.is_empty()));
+}
+
+#[test]
+fn a_record_closing_says_nothing_is_unsaved_and_gone_records_are_forgotten() {
+    let mut harness = bench(PanelView::new(&hero_form()), StandaloneHost::default());
+    let both = ["hero/a", "hero/b"];
+    apply(&mut harness, vec![listed("hero/a", "knight", &both)]);
+    type_in(&mut harness, "Role", "ly");
+    take(&mut harness);
+    // Nothing open: dirty goes back to false downstream, once.
+    let none = json!({"key": null, "item": null, "keys": both}).to_string();
+    apply(
+        &mut harness,
+        vec![value("f", "subject", typed(SUBJECT, &none))],
+    );
+    harness.run_ok();
+    assert_eq!(take(&mut harness), [ev("f", "dirty", json!(false))]);
+    // A's edits are kept while A is listed...
+    let kept = harness.state().view.ui_state().elements["f"].forms.clone();
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["hero/a"]);
+    // ... and forgotten once it is not.
+    apply(&mut harness, vec![listed("hero/b", "mage", &["hero/b"])]);
+    let saved = harness.state().view.ui_state();
+    assert!(saved.elements.get("f").is_none_or(|f| f.forms.is_empty()));
+}
+
+#[test]
+fn an_editor_s_save_names_the_record_it_was_made_on() {
+    let mut compiled = compiled(json!({"kind": "lanes", "id": "cut", "label": "Cut"}));
+    compiled.edges.push(Edge {
+        from: PortRef::new("sel", "subject"),
+        to: PortRef::new("cut", "subject"),
+        collect: false,
+        debounce_ms: None,
+        min_interval_ms: None,
+        pointer: "/pipes/0".to_owned(),
+        fast: false,
+    });
+    let mut harness = bench(PanelView::new(&compiled), StandaloneHost::default());
+    let open = json!({"key": "cut/a", "item": {"key": "cut/a"}}).to_string();
+    apply(
+        &mut harness,
+        vec![value("cut", "subject", typed(SUBJECT, &open))],
+    );
+    super::editing::raw(&mut harness);
+    super::editing::send(&mut harness, "cut", "save", json!(null));
+    harness.run_ok();
+    let events = super::editing::raw(&mut harness);
+    let save = events.iter().find(|event| event.port == "save").unwrap();
+    assert_eq!(save.signal.mime.param(SUBJECT_PARAM), Some("cut/a"));
+    // Closing it says there is nothing to save, undo or redo.
+    let none = json!({"key": null, "item": null}).to_string();
+    apply(
+        &mut harness,
+        vec![value("cut", "subject", typed(SUBJECT, &none))],
+    );
+    harness.run_ok();
+    let said: Vec<(String, Value)> = super::editing::raw(&mut harness)
+        .into_iter()
+        .map(|event| (event.port, event.signal.as_json().unwrap()))
+        .collect();
+    let off = json!(false);
+    let told = |port: &str| (port.to_owned(), off.clone());
+    assert_eq!(said, [told("dirty"), told("can_undo"), told("can_redo")]);
 }

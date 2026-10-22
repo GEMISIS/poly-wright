@@ -22,7 +22,7 @@ use pipeui_core::host::{
 };
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
-use pipeui_core::wellknown::{STATUS, Subject};
+use pipeui_core::wellknown::{STATUS, SUBJECT_PARAM, Subject};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemRecord, PartRef, PartStatus};
 use polywright_core::kind::KindCatalog;
@@ -167,11 +167,24 @@ impl PolyItems {
 
     /// Refuse a change to the item `key` from the sink `call` when it is
     /// bound to the panel's open item and that is another.
+    /// A sink whose `subject` is piped is closed until the first one
+    /// arrives.
     fn for_subject(&self, call: &HostCall, key: &str) -> Result<(), PortError> {
         let at = (call.panel.clone(), call.node.clone());
         let subjects = lock(&self.subjects);
-        let open = subjects.get(&at).map(Option::as_deref);
+        let wired = call.bound.iter().any(|port| port == "subject");
+        let open = match subjects.get(&at) {
+            Some(open) => Some(open.as_deref()),
+            None => wired.then_some(None),
+        };
         pipe_items::for_subject(open, key).map_err(invalid)
+    }
+
+    /// The panel `panel` (re)opened: its sinks forget the item it had open
+    /// and the part they saved, until it says again.
+    fn forget(&self, panel: &str) {
+        lock(&self.subjects).retain(|(at, _), _| at != panel);
+        lock(&self.targets).retain(|(at, _), _| at != panel);
     }
 
     /// Act on `value` for the item sink `call`.
@@ -369,6 +382,7 @@ impl HostNodes for PolyItems {
         if call.kind == "agent_status" {
             return self.agent_status(call, output);
         }
+        self.forget(&call.panel);
         let kind = needed(call, "of")?.to_owned();
         let query = match call.config.get("query") {
             None => None,
@@ -423,11 +437,13 @@ impl PolyItems {
         let kinds = self.kinds()?;
         let store = self.store.as_ref();
         if input.port == "target" {
+            // The item it had is forgotten first: a target that can't be
+            // read leaves nothing to save into, never the last item.
+            lock(&self.targets).remove(&at);
             let value = json_of(&input.payload)?;
             // Nothing picked (no items yet, or the pick cleared): the sink
-            // forgets its item and waits for one, with nothing to show.
+            // waits for an item, with nothing to show.
             if nothing_picked(&value) {
-                lock(&self.targets).remove(&at);
                 return Ok(Vec::new());
             }
             let mut target = pipe_items::part_target(&value).map_err(invalid)?;
@@ -437,16 +453,31 @@ impl PolyItems {
             let read =
                 pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
             lock(&self.targets).insert(at, target);
-            let content = read.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            let content = content.map(|value| Named {
-                port: "content".to_owned(),
-                payload: Payload::json(&value),
+            // A file that isn't JSON comes back as null, so the editor never
+            // keeps the last item's document under this one's name; no
+            // file sends nothing (the editor starts a new document).
+            let content = read.map(|bytes| {
+                let value = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+                Named {
+                    port: "content".to_owned(),
+                    payload: Payload::json(&value),
+                }
             });
             return Ok(content.into_iter().collect());
         }
         let target = lock(&self.targets).get(&at).cloned().ok_or_else(|| {
             invalid("pick the item first: nothing told this sink which item's file it saves")
         })?;
+        // An editor's save names the item it was made on: one for another
+        // item than the sink's is refused.
+        let made_on = input.payload.mime.param(SUBJECT_PARAM);
+        let saves = pipe_items::key_text(&target.key);
+        if let Some(made_on) = made_on.filter(|made_on| *made_on != saves) {
+            return Err(invalid(format!(
+                "this was edited on {made_on}, but this sink now saves {saves}'s file, so \
+                 nothing was saved"
+            )));
+        }
         let write = PartWrite {
             target: &target,
             mime: &input.payload.mime.essence(),

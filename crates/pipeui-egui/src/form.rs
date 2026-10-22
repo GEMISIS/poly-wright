@@ -7,7 +7,9 @@
 //! A form bound to a subject ([`crate::subject`]) edits that record: its
 //! fields when no value is piped, its edits kept under its key, and its
 //! `draft` and `submit` say which record they are for, `{"key",
-//! "fields"}`, as `item_update` takes them.
+//! "fields"}`, as `item_update` takes them. Its edits stay unsaved until
+//! the record comes back holding them, so a save a sink refused is never
+//! lost.
 
 use std::collections::BTreeSet;
 
@@ -56,8 +58,12 @@ pub struct FormState {
     /// The fields, for saving drafts without the secret ones.
     pub fields: Vec<Field>,
     /// Whether to say `dirty` again when next drawn: the form took this
-    /// state back from another record's.
+    /// state back from another record's, or its save landed.
     pub resend: bool,
+    /// The fields a subject-bound form submitted, until its record comes
+    /// back holding them: only then are the edits saved. A save the sink
+    /// refused keeps them, still unsaved.
+    pub submitted: Option<Value>,
 }
 
 impl FormState {
@@ -76,6 +82,28 @@ impl FormState {
             self.draft = None;
             self.touched.clear();
             self.show_all = false;
+        }
+    }
+
+    /// The record came back holding `fields`: a submit it holds has
+    /// landed, so the form is clean.
+    pub fn landed(&mut self, fields: &Value) {
+        let Some(sent) = self.submitted.as_ref() else {
+            return;
+        };
+        let holds = sent.as_object().is_some_and(|sent| {
+            sent.iter().all(|(name, value)| match value {
+                Value::Null => fields.get(name).is_none_or(Value::is_null),
+                value => fields.get(name) == Some(value),
+            })
+        });
+        if holds {
+            self.submitted = None;
+            self.dirty = false;
+            self.draft = None;
+            self.touched.clear();
+            self.show_all = false;
+            self.resend = true;
         }
     }
 
@@ -212,7 +240,11 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         state.show_all = true;
         if schema::validate(&fields, &value).is_empty() {
             cx.emit(el.node, "submit", keyed(&value, subject.as_ref()));
-            set_dirty(&mut state, false, el, cx);
+            // A record's form is clean once its save lands ([`FormState::landed`]).
+            match subject {
+                Some(_) => state.submitted = Some(value.clone()),
+                None => set_dirty(&mut state, false, el, cx),
+            }
         }
     }
     if std::mem::take(&mut state.resend) {

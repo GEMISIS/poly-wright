@@ -405,7 +405,7 @@ example: {"kind": "select", "id": "region", "label": "Region", "options": ["us-e
 Fields generated from a JSON Schema, validated before submit; bind it to a file source and sink to edit a real file.
 accepts:
   value (json): The value to edit (replaces the fields unless dirty); with a subject and no value piped, the subject's fields.
-  subject (subject, json): The record it edits, by key: a selection builtin's subject ({"key", "item"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Bind every editor of a project's items to one.
+  subject (subject, json): The record it edits, by key: a selection builtin's subject ({"key", "item"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Its save names the record in its type (a subject parameter), so a sink refuses one for another. Bind every editor of a project's items to one.
   errors (error): Problems to show on fields.
   conflict (any): The file changed on disk while edited: offer keep mine / take theirs.
 emits:
@@ -802,7 +802,7 @@ Each is application/vnd.pipeui.<name>+json; a field marked ? may be absent, a|b 
 - open: {column?: integer, id?: string, line?: integer, path?: string, target: string}
 - graph: {direction?: LR|TD|RL|BT, edges?: [{data?: any, deletable?: bool, from: string, id?: string, label?: string, style?: {arrows?: none|end|start|both, line?: solid|dashed|dotted|thick}, to: string}], groups?: [{id: string, label?: string, parent?: string}], nodes: [{actions?: [{id: string, label: string}], data?: any, deletable?: bool, group?: string, id: string, label: string, locked?: bool, open?: {column?: integer, id?: string, line?: integer, path?: string, target: string}, position?: {x: number, y: number}, shape?: rect|round|stadium|circle|diamond|hexagon|cylinder|subroutine, style?: {fill?: string, stroke?: string}, text?: string}]}
 - tree: {items: [item]}; item = {badge?: string, children?: [item], detail?: string, expanded?: bool, icon?: folder|file|file-code|file-text|file-data|file-config|file-image|file-media, id: string, label: string, open?: {column?: integer, id?: string, line?: integer, path?: string, target: string}}
-- subject: {item?: any, key: string|null}
+- subject: {item?: any, key: string|null, keys?: [string]}
 - surface: {error?: {code: string, message: string}, format: bgra8|rgba8, generation: integer, height: integer, panel: string, producer: string, profile: file|iosurface|dxgi|dmabuf, scale: number, status: waiting|live|stalled|ended, surface: string, title?: string, width: integer}
 - surface-input: {button?: left|right|middle|back|forward, buttons?: [left|right|middle|back|forward], kind: move|down|up|enter|leave|cancel, mods?: [shift|ctrl|alt|meta], t: pointer, x: number, y: number} | {dx: number, dy: number, mods?: [shift|ctrl|alt|meta], t: wheel, unit: lines|pixels, x: number, y: number} | {code: string, kind: down|up, mods?: [shift|ctrl|alt|meta], repeat?: bool, t: key} | {t: text, text: string} | {focused: bool, t: focus} | {t: visible, visible: bool}
 - surface-size: {height: integer, scale: number, width: integer}

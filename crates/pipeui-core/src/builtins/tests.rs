@@ -885,7 +885,10 @@ fn selection_takes_keys_and_never_an_index() {
     let mut selection = prepare("selection", &spec("selection", config)).unwrap();
     let list = || input("items", records(&["hero/a", "hero/b", "hero/c"]));
     let said = by_port(&run(&mut selection, vec![list()]).unwrap());
-    assert_eq!(said["subject"], json!({"key": null, "item": null}));
+    assert_eq!(
+        said["subject"],
+        json!({"key": null, "item": null, "keys": ["hero/a", "hero/b", "hero/c"]})
+    );
     assert_eq!(said["item"], Value::Null);
     assert_eq!(said["target"], Value::Null);
     assert_eq!(
@@ -989,4 +992,22 @@ fn selection_checks_its_config_and_records() {
     assert_eq!(said["fields"], json!({"n": 1}));
     let lines = run_lines(&mut selection, &["x"]).unwrap_err();
     assert_eq!(lines.kind, TransformErrorKind::Interface);
+}
+
+#[test]
+fn selection_takes_what_arrived_last() {
+    let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+    let list = || input("items", records(&["hero/a", "hero/b", "hero/c"]));
+    // A key that arrived after a row pick wins (a record just made)...
+    let keyed = vec![list(), pick_row("hero/b", 1), input("key", json!("hero/c"))];
+    assert_eq!(
+        by_port(&run(&mut selection, keyed).unwrap())["key"],
+        "hero/c"
+    );
+    // ... and a row picked after a key wins.
+    let picked = vec![list(), input("key", json!("hero/a")), pick_row("hero/b", 2)];
+    assert_eq!(
+        by_port(&run(&mut selection, picked).unwrap())["key"],
+        "hero/b"
+    );
 }

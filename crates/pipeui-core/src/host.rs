@@ -524,6 +524,10 @@ pub struct HostCall {
     pub kind: String,
     /// Its other fields, as written (checked against the kind's).
     pub config: Map<String, Value>,
+    /// Its accepted ports that something is piped to, by name: a sink can
+    /// tell a port it is bound through (such as `subject`) from one left
+    /// unwired.
+    pub bound: Vec<String>,
 }
 
 /// Where a host source delivers what it emits, or why it failed. It may be

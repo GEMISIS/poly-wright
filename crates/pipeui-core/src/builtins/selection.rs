@@ -9,9 +9,9 @@
 //! yet (a record just made) waits for the list's next change. With
 //! nothing picked, the first record is (unless `config.first` is false).
 //!
-//! It emits the open record as a `subject` (`{"key", "item"}`, for an
-//! editor's `subject`, `subject` first so an editor rebinds before any
-//! other value reaches it), and as `item`, `key`, `fields`, `part` (the
+//! It emits the open record as a `subject` (`{"key", "item", "keys"}`,
+//! with every record's key, for an editor's `subject`, `subject` first so
+//! an editor rebinds before any other value reaches it), and as `item`, `key`, `fields`, `part` (the
 //! file of `config.slot`, `{"path": ""}` while it has none) and `target`
 //! (`{"key", "slot"}`, for a part sink); the list as keyed table `rows`
 //! (each row's `$key`, and `$selected` on the open one) and as `options`
@@ -116,26 +116,30 @@ impl Selection {
     /// Take what the inputs ask for; the records.
     fn take(&mut self, inputs: &[Named]) -> Result<Vec<Value>, TransformError> {
         let mut records = None;
-        let mut picked = None;
-        let mut keyed = None;
+        // What the inputs ask for, the one that arrived last winning: the
+        // inputs come in the order they arrived, the latest last. A pick
+        // or key already taken is a replay, never asked again.
+        let mut wanted = None;
         for input in inputs {
             let hash = input.payload.hash();
             match input.port.as_str() {
                 "items" => records = Some((records_of(&input_json(input)?)?, hash)),
                 "select" if self.select_seen != Some(hash) => {
                     self.select_seen = Some(hash);
-                    picked = Some(picked_key(&input_json(input)?));
+                    // A row with no key names nothing.
+                    if let Some(key) = picked_key(&input_json(input)?) {
+                        wanted = Some(Some(key));
+                    }
                 }
                 "key" if self.key_seen != Some(hash) => {
                     self.key_seen = Some(hash);
-                    keyed = Some(named_key(&input_json(input)?));
+                    wanted = Some(named_key(&input_json(input)?));
                 }
                 _ => {}
             }
         }
         let (records, list) = records.unwrap_or((Vec::new(), ContentHash(0)));
-        // A row picked is the user's latest word; a key is the next.
-        match picked.flatten().map(Some).or(keyed) {
+        match wanted {
             Some(Some(key)) if find(&records, &key).is_none() => {
                 self.waiting = Some((key, list));
             }
@@ -170,7 +174,10 @@ impl Selection {
         let open = self.key.as_deref().and_then(|key| find(records, key));
         let slot = self.slot.as_deref();
         match port {
-            "subject" => json!({"key": self.key, "item": open}),
+            "subject" => {
+                let keys: Vec<&str> = records.iter().filter_map(key_of).collect();
+                json!({"key": self.key, "item": open, "keys": keys})
+            }
             "item" => open.cloned().unwrap_or(Value::Null),
             "key" => json!(self.key),
             "fields" => open

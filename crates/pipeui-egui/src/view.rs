@@ -87,6 +87,9 @@ pub(crate) struct ElemState {
     pub subject: Option<String>,
     /// Other records' editor states, by key, the latest last.
     pub parked: Vec<(String, Parked)>,
+    /// Whether an editor whose record just closed has yet to say it has
+    /// nothing to save or undo.
+    pub hush: bool,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,
@@ -270,8 +273,7 @@ impl PanelView {
         match (&signal, kind) {
             (Signal::Value(payload), _) => {
                 if port == "subject" {
-                    let key = subject::key_of(payload);
-                    self.store.element(&node).rebind(key);
+                    subject::arrived(self.store.element(&node), payload);
                 }
                 self.received(&node, &port);
                 self.store

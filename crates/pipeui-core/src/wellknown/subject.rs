@@ -11,6 +11,11 @@ use super::titled;
 /// builtin's `subject` port, for an editor's `subject`.
 pub const SUBJECT: &str = "application/vnd.pipeui.subject+json";
 
+/// The media type parameter on a subject-bound editor's save that names
+/// the record it was made on (`image/png; subject="hero/a"`): bytes carry
+/// no key of their own, so a sink can still refuse a save for another.
+pub const SUBJECT_PARAM: &str = "subject";
+
 /// The schema of [`SUBJECT`].
 pub(super) fn subject_schema() -> Value {
     titled(
@@ -20,7 +25,8 @@ pub(super) fn subject_schema() -> Value {
             "required": ["key"],
             "properties": {
                 "key": {"type": ["string", "null"]},
-                "item": {}
+                "item": {},
+                "keys": {"type": "array", "items": {"type": "string"}}
             }
         }),
     )
@@ -33,6 +39,9 @@ pub struct Subject {
     pub key: String,
     /// The record.
     pub item: Value,
+    /// Every record of the list it is one of, when the subject says: an
+    /// editor forgets the edits it keeps for records no longer listed.
+    pub keys: Option<Vec<String>>,
 }
 
 impl Subject {
@@ -56,6 +65,7 @@ impl Subject {
         (!key.is_empty()).then(|| Self {
             key: key.to_owned(),
             item,
+            keys: keys_of(value),
         })
     }
 
@@ -66,4 +76,15 @@ impl Subject {
             _ => Value::Object(Map::new()),
         }
     }
+}
+
+/// The `keys` a subject lists, when it lists them.
+pub fn keys_of(value: &Value) -> Option<Vec<String>> {
+    let keys = value.get("keys")?.as_array()?;
+    Some(
+        keys.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    )
 }

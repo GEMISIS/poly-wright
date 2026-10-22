@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 mod subject;
 mod surface;
 
-pub use subject::{SUBJECT, Subject};
+pub use subject::{SUBJECT, SUBJECT_PARAM, Subject, keys_of};
 pub use surface::{
     Cursor, KeyKind, KeyMod, PixelFormat, PointerButton, PointerKind, Profile, SURFACE,
     SURFACE_INPUT, SURFACE_SIZE, SURFACE_STATE, SurfaceDescriptor, SurfaceInput, SurfaceProblem,
@@ -793,6 +793,12 @@ mod tests {
         assert_eq!(given.fields(), json!({"name": "A"}));
         // A record with a key is its own item.
         assert_eq!(Subject::of(&item).unwrap().item, item);
+        assert_eq!(given.keys, None);
+        let listed = Subject::of(&json!({"key": "shot/a", "keys": ["shot/a", 3, "shot/b"]}));
+        assert_eq!(
+            listed.unwrap().keys,
+            Some(vec!["shot/a".to_owned(), "shot/b".to_owned()])
+        );
         let bare = Subject::of(&json!(" shot/b ")).unwrap();
         assert_eq!((bare.key.as_str(), bare.fields()), ("shot/b", json!({})));
         for none in [

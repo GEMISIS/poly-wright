@@ -190,3 +190,44 @@ fn every_item_recipe_binds_its_editors_to_their_items() {
         assert_eq!(problems(&document), [], "{}", recipe.name);
     }
 }
+
+#[test]
+fn a_pick_is_refused_only_unkeyed_and_when_what_it_picks_is_acted_on() {
+    let board = |keyed: bool, acts: bool| {
+        let expect = match keyed {
+            true => json!({"table": {"json": {"rows": [{"$key": "hero/a"}]}}}),
+            false => json!({"table": {"json": {"rows": [{"id": "a"}]}}}),
+        };
+        let mut pipes = vec![
+            json!({"from": "heroes.value", "to": "rows.items"}),
+            json!({"from": "rows.table", "to": "list.value"}),
+            json!({"from": "heroes.value", "to": "picked.items"}),
+            json!({"from": "list.select", "to": "picked.select"}),
+            json!({"from": "picked.details", "to": "details.value"}),
+        ];
+        if acts {
+            pipes.push(json!({"from": "picked.item", "to": "again.dispatch"}));
+        }
+        json!({
+            "edits": ["hero"],
+            "ui": {"kind": "column", "children": [
+                {"kind": "table", "id": "list"},
+                {"kind": "markdown", "id": "details"}
+            ]},
+            "sources": {"heroes": {"kind": "items", "of": "hero"}},
+            "transforms": {
+                "rows": {"kind": "js", "tests": [{"expect": expect}]},
+                "picked": {"kind": "js"}
+            },
+            "sinks": {"again": {"kind": "dispatch", "agent": "maker"}},
+            "pipes": pipes
+        })
+    };
+    // A preview that only shows what was picked is not refused, nor is a
+    // pick of keyed rows.
+    assert_eq!(problems(&board(false, false)), []);
+    assert_eq!(problems(&board(true, true)), []);
+    let found = problems(&board(false, true));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "/pipes/3");
+}

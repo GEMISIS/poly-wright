@@ -12,7 +12,7 @@
 //! per key with the panel's UI state.
 
 use pipeui_core::payload::Payload;
-use pipeui_core::wellknown::Subject;
+use pipeui_core::wellknown::{Subject, keys_of};
 
 use crate::editor::lanes::LanesState;
 use crate::editor::raster::RasterState;
@@ -59,10 +59,20 @@ impl Parked {
     }
 }
 
-/// The key the subject `payload` names; `None` for no record.
-pub(crate) fn key_of(payload: &Payload) -> Option<String> {
-    let value = payload.as_json().ok()?;
-    Subject::of(&value).map(|subject| subject.key)
+/// The subject `payload` reached an editor whose state is `state`: rebind
+/// it to the record it names; forget the states kept for records the
+/// subject no longer lists; and, for a form whose save of this record
+/// came back as saved, call it clean.
+pub(crate) fn arrived(state: &mut ElemState, payload: &Payload) {
+    let value = payload.as_json().unwrap_or_default();
+    let subject = Subject::of(&value);
+    state.rebind(subject.as_ref().map(|subject| subject.key.clone()));
+    if let Some(keys) = keys_of(&value) {
+        state.parked.retain(|(key, _)| keys.contains(key));
+    }
+    if let (Some(form), Some(subject)) = (&mut state.form, &subject) {
+        form.landed(&subject.fields());
+    }
 }
 
 impl ElemState {
@@ -82,6 +92,8 @@ impl ElemState {
             lanes: self.lanes.take(),
         };
         let had_form = outgoing.form.is_some();
+        // A record closing leaves nothing to save or undo: say so.
+        self.hush = key.is_none() && self.subject.is_some();
         if let Some(old) = self.subject.take().filter(|_| !outgoing.is_empty()) {
             self.park(old, outgoing);
         }

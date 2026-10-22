@@ -64,7 +64,7 @@ pub(super) const SUBJECT_PORT: PortSpec = port(
     "subject",
     &[SUBJECT, "application/json"],
     Value,
-    "The record it edits, by key: a selection builtin's subject ({\"key\", \"item\"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Bind every editor of a project's items to one.",
+    "The record it edits, by key: a selection builtin's subject ({\"key\", \"item\"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Its save names the record in its type (a subject parameter), so a sink refuses one for another. Bind every editor of a project's items to one.",
 );
 
 const GAP: PropSpec = prop(

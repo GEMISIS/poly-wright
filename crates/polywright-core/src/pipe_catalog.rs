@@ -292,7 +292,7 @@ pub const ITEM_PART: HostKind = HostKind {
             "content",
             JSON,
             PortMode::Value,
-            "The part's file, when it is JSON (a map, an edit list), for the editor's value; nothing while the part has no file.",
+            "The part's file, when it is JSON (a map, an edit list), for the editor's value; null when the file isn't JSON (so the last item's document never stays); nothing while the part has no file.",
         ),
         port("written", ONE_ITEM, PortMode::Event, "The item as saved."),
     ],

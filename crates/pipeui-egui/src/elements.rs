@@ -8,6 +8,7 @@ use egui::{Margin, Sense, Stroke, Ui, UiBuilder};
 use pipeui_core::doc::Element;
 use pipeui_core::engine::ElementEvent;
 use pipeui_core::payload::{Payload, Signal};
+use pipeui_core::wellknown::SUBJECT_PARAM;
 use serde_json::Value;
 
 use crate::controls::{ButtonSpec, ButtonStyle};
@@ -60,9 +61,19 @@ impl Cx<'_> {
     }
 
     /// Emit `payload` on `node`'s `port` (nothing for an element without an
-    /// id: nothing can be piped from it).
+    /// id: nothing can be piped from it). An editor's `save` names, in its
+    /// type, the record the editor has open ([`subject`]).
     pub fn emit(&mut self, node: Option<&str>, port: &str, payload: Payload) {
         if let Some(node) = node {
+            let open = self.store.elements.get(node);
+            let open = open.and_then(|state| state.subject.as_deref());
+            let payload = match (port, open) {
+                ("save", Some(key)) => {
+                    let mime = payload.mime.with_param(SUBJECT_PARAM, key);
+                    Payload::new(mime, payload.data)
+                }
+                _ => payload,
+            };
             self.events.push(ElementEvent {
                 node: node.to_owned(),
                 port: port.to_owned(),
@@ -241,6 +252,9 @@ fn has_strips(el: &El<'_>, cx: &Cx<'_>) -> bool {
 fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     strips(ui, el, cx);
     if closed(el, cx) {
+        if std::mem::take(&mut cx.state(el.key).hush) {
+            hush(el, cx);
+        }
         let theme = cx.host.theme().clone();
         ui.label(egui::RichText::new(subject::NOTHING_OPEN).color(theme.text_tertiary));
         return;
@@ -261,6 +275,18 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         }
         Some((draw, _)) => draw(ui, el, cx),
         None => extension(ui, el, cx),
+    }
+}
+
+/// Say, for an editor whose record just closed, that there is nothing to
+/// save, undo or redo.
+fn hush(el: &El<'_>, cx: &mut Cx<'_>) {
+    let ports: &[&str] = match el.element.kind.as_str() {
+        "form" => &["dirty"],
+        _ => &["dirty", "can_undo", "can_redo"],
+    };
+    for port in ports {
+        cx.emit(el.node, port, Payload::json(&Value::Bool(false)));
     }
 }
 

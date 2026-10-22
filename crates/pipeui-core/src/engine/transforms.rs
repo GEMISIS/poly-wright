@@ -1,7 +1,9 @@
 //! Transforms: preparing, firing (latest-wins in `value` mode, batched
-//! lines in `lines` mode), results, and cancelling.
+//! lines in `lines` mode), results, and cancelling. A `value` call's
+//! inputs come in the order they last arrived, the latest last, so a
+//! transform can tell which of two changes came after the other.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::{Effect, Engine, LINES_BATCH, LINES_QUEUE, NodeState, RunId};
 use crate::doc::{PortRef, Transform, TransformMode};
@@ -28,6 +30,10 @@ pub(super) struct TransformState {
     partial: Vec<u8>,
     /// Whole lines waiting for a call (`lines` mode).
     lines: VecDeque<String>,
+    /// When each input last arrived, by a count of arrivals.
+    arrived: BTreeMap<String, u64>,
+    /// How many inputs have arrived.
+    arrivals: u64,
 }
 
 impl From<Transform> for TransformState {
@@ -41,6 +47,8 @@ impl From<Transform> for TransformState {
             pending: false,
             partial: Vec::new(),
             lines: VecDeque::new(),
+            arrived: BTreeMap::new(),
+            arrivals: 0,
         }
     }
 }
@@ -98,6 +106,8 @@ impl Engine {
         let fired = lines || deliveries.iter().any(|(port, _)| state.fires(port));
         state.by_user |= by_user && fired;
         for (port, signal) in deliveries {
+            state.arrivals += 1;
+            state.arrived.insert(port.clone(), state.arrivals);
             match signal {
                 Signal::Chunk(chunk) => state.push(&chunk.data),
                 Signal::End(_) => state.flush(),
@@ -152,6 +162,7 @@ impl Engine {
                     }
                 }
                 state.pending = false;
+                inputs.sort_by_key(|input| state.arrived.get(&input.port).copied());
                 TransformCall::Value(inputs)
             }
         };

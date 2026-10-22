@@ -80,13 +80,14 @@ fn a_value_transform_runs_when_ready_and_fired_with_every_input() {
         result: Ok(vec![]),
     });
     assert_eq!(asks(&effects), vec![]);
-    // A sampled input alone doesn't run it.
+    // A sampled input alone doesn't run it. Inputs come in the order they
+    // last arrived, the latest last.
     assert_eq!(asks(&engine.input(element("in", "b", json!(2)))), vec![]);
     let effects = engine.input(element("in", "a", json!(3)));
     let (run, call) = called(&effects);
     assert_eq!(
         call,
-        TransformCall::Value(vec![named("a", json!(3)), named("b", json!(2))])
+        TransformCall::Value(vec![named("b", json!(2)), named("a", json!(3))])
     );
     // While it runs, newer fires wait; only the latest goes next.
     assert_eq!(asks(&engine.input(element("in", "a", json!(4)))), vec![]);
@@ -112,9 +113,9 @@ fn a_value_transform_runs_when_ready_and_fired_with_every_input() {
     assert_eq!(
         call,
         TransformCall::Value(vec![
-            named("a", json!(5)),
             named("b", json!(2)),
-            named("c", json!(9))
+            named("c", json!(9)),
+            named("a", json!(5))
         ])
     );
     // A result for a run that isn't in flight is ignored.
