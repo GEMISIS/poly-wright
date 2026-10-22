@@ -63,25 +63,62 @@ pub struct ModelInfo {
     pub pricing: Option<ModelPricing>,
 }
 
-/// What a model costs per million tokens, as Leviath's exact decimals.
+/// What a model costs, as Leviath's exact decimals: per million tokens, and
+/// per unit for a media model billed by the image, the second of video and
+/// so on.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelPricing {
-    /// Input tokens, per million, in US dollars.
+    /// Input tokens, per million, in US dollars. Zero for a model billed by
+    /// the unit alone.
     pub input_per_mtok: String,
-    /// Output tokens, per million, in US dollars.
+    /// Output tokens, per million, in US dollars. Zero for a model billed by
+    /// the unit alone.
     pub output_per_mtok: String,
+    /// What it charges per unit of media, for a model billed that way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<UnitPrice>,
+}
+
+/// A media model's price for one unit of what it makes or reads.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UnitPrice {
+    /// US dollars for one unit.
+    pub usd: String,
+    /// What is counted, in Leviath's words: `IMAGE`, `VIDEO_SECOND`,
+    /// `AUDIO_HOUR`, `MILLION_CHARS` or `CLIP`.
+    pub unit: String,
+    /// The short label a price shows after the amount: `img`, `s`, `hr`,
+    /// `M chr`, `clip`.
+    pub label: String,
 }
 
 impl ModelPricing {
-    /// A million input tokens and a million output tokens together, in
-    /// millionths of a dollar, to compare models by; `None` when a price
-    /// does not read as a number.
-    pub fn micros(&self) -> Option<u64> {
-        let dollars = |text: &str| text.trim().parse::<f64>().ok().filter(|v| *v >= 0.0);
-        let total = dollars(&self.input_per_mtok)? + dollars(&self.output_per_mtok)?;
-        // Saturates for an absurd price, which still sorts last.
-        Some((total * 1_000_000.0).round() as u64)
+    /// What to compare this price with others by: the basis it is charged on
+    /// (empty for tokens, else its unit, such as `IMAGE`) and the amount in
+    /// millionths of a dollar, for a million input and a million output
+    /// tokens together or for one unit. A price on one basis cannot be
+    /// converted into another. `None` when a price does not read as a
+    /// number.
+    pub fn rate(&self) -> Option<(&str, u64)> {
+        match &self.unit {
+            Some(unit) => Some((unit.unit.as_str(), micros(dollars(&unit.usd)?))),
+            None => {
+                let total = dollars(&self.input_per_mtok)? + dollars(&self.output_per_mtok)?;
+                Some(("", micros(total)))
+            }
+        }
     }
+}
+
+/// A price that reads as a number of dollars, not below zero.
+fn dollars(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| *v >= 0.0)
+}
+
+/// `dollars` in millionths of a dollar. Saturates for an absurd price, which
+/// still sorts last.
+fn micros(dollars: f64) -> u64 {
+    (dollars * 1_000_000.0).round() as u64
 }
 
 /// How a provider proves who the user is.

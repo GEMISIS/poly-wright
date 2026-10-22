@@ -6,7 +6,7 @@
 //! ```ignore
 //! Family::of("video/mp4")                // Family::Video
 //! source_text(&effective)                // "Project · you", "Editor · you", "Automatic"
-//! price_text(&pricing)                   // "$3 in · $15 out per 1M tokens"
+//! price_text(&pricing)                   // "$3 in · $15 out per 1M tokens", "$0.04/img"
 //! model_name(&candidates, &veo)          // "veo-3.1-fast", or "google/veo-3.1-fast"
 //! ```
 
@@ -266,13 +266,24 @@ pub(crate) fn used_by<'a>(agents: &'a [AgentSummary], key: &RouteKey) -> Vec<&'a
         .collect()
 }
 
-/// A price per million tokens: `$3 in · $15 out per 1M tokens`.
+/// A price: per million tokens (`$3 in · $15 out per 1M tokens`), per unit
+/// for a media model billed by the unit alone (`$0.04/img`), or both for
+/// one billed both ways.
 pub(crate) fn price_text(pricing: &ModelPricing) -> String {
-    format!(
+    let tokens = format!(
         "${} in · ${} out per 1M tokens",
         pricing.input_per_mtok.trim(),
         pricing.output_per_mtok.trim()
-    )
+    );
+    let Some(unit) = &pricing.unit else {
+        return tokens;
+    };
+    let per_unit = format!("${}/{}", unit.usd.trim(), unit.label.trim());
+    let free = |text: &str| text.trim().parse::<f64>().is_ok_and(|v| v == 0.0);
+    match free(&pricing.input_per_mtok) && free(&pricing.output_per_mtok) {
+        true => per_unit,
+        false => format!("{per_unit} · {tokens}"),
+    }
 }
 
 /// How a provider signs the user in.

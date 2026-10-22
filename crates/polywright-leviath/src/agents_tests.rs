@@ -4,7 +4,7 @@
 
 use polywright_backend::TaskEvent;
 use polywright_core::TaskId;
-use polywright_core::agents::{AgentNode, AgentState, AgentTree};
+use polywright_core::agents::{AgentNode, AgentState, AgentTree, SubtreeTotals};
 use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use serde_json::Value;
 
@@ -336,6 +336,7 @@ fn fetched(root: Value, below: Vec<Value>, whole: bool) -> Fetched {
             .map(|run| serde_json::from_value(run).expect("run"))
             .collect(),
         whole,
+        read_at: 190,
     }
 }
 
@@ -352,8 +353,14 @@ fn a_tree_read_fills_in_what_no_frame_carries() {
     ended["cost"] = json!({ "costUsd": null });
     let mut orphan = agent("r4", None, "ERROR");
     orphan["error"] = json!("it broke");
+    let mut root = agent("r1", None, "RUNNING");
+    root["treeStatus"] = json!({
+        "rollup": { "promptTokens": 9000, "completionTokens": 1000 },
+        "cost": { "costUsd": null, "costPricedUsd": "0.5", "unpricedCalls": 1 },
+        "workingSecs": 700, "workingNow": 2,
+    });
     let read = fetched(
-        agent("r1", None, "RUNNING"),
+        root,
         vec![agent("r2", Some("r1"), "RUNNING"), ended, orphan],
         false,
     );
@@ -362,6 +369,21 @@ fn a_tree_read_fills_in_what_no_frame_carries() {
     assert_eq!(runs(&tree.subtree("r1")), ["r1", "r2", "r3", "r4"]);
     let top = node(&tree, "r1");
     assert_eq!((top.parent.as_ref(), top.label.as_str()), (None, "bp-r1"));
+    // The task's run carries Leviath's sums over its whole subtree.
+    assert_eq!(
+        top.subtree,
+        Some(SubtreeTotals {
+            working_secs: 700,
+            working_now: 2,
+            read_at: 190,
+            tokens: 10_000,
+            cost_micros: None,
+            priced_micros: 500_000,
+            unpriced: true,
+        })
+    );
+    assert_eq!(tree.rollup("r1", 200).working_secs, 720);
+    assert_eq!(node(&tree, "r2").subtree, None);
     let worker = node(&tree, "r2");
     assert_eq!(
         (worker.started_at, worker.working_secs, worker.working_since),
@@ -432,6 +454,7 @@ async fn a_tree_is_read_page_by_page_oldest_first() {
     );
     let read = fetch(&client, "r1", T).await.expect("the tree");
     assert!(read.whole);
+    assert!(read.read_at > 1_700_000_000, "{}", read.read_at);
     assert_eq!(read.root.map(|run| run.id), Some("r1".into()));
     let below: Vec<&str> = read.below.iter().map(|run| run.id.as_str()).collect();
     assert_eq!(below, ["r2", "r3"]);
@@ -665,4 +688,19 @@ async fn a_polled_run_s_tree_is_read_and_sent_between_reads() {
     );
     assert_eq!(recorded(&events).last(), Some(&finished_ok()));
     sidecar.stop();
+}
+
+#[test]
+fn a_subtree_priced_whole_has_a_whole_cost() {
+    let status: TreeStatus = serde_json::from_value(json!({
+        "rollup": { "promptTokens": 1, "completionTokens": 2 },
+        "cost": { "costUsd": "0.25", "costPricedUsd": "0.25", "unpricedCalls": 0 },
+        "workingSecs": 5, "workingNow": 0,
+    }))
+    .expect("a tree status");
+    let totals = subtree(&status, 9);
+    assert_eq!(
+        (totals.cost_micros, totals.unpriced, totals.tokens),
+        (Some(250_000), false, 3)
+    );
 }

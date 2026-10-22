@@ -695,11 +695,8 @@ impl Backend for LeviathBackend {
         brave_key: Option<Secret>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
-            self.web_tools().await?;
-            match brave_key {
-                Some(_) => Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.to_string())),
-                None => Ok(()),
-            }
+            let installed = self.web_tools(brave_key.as_ref()).await;
+            installed.map_err(|error| catalog::mask(error, brave_key.as_ref()))
         })
     }
 

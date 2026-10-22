@@ -10,6 +10,7 @@ use polywright_backend::{Backend, RunFile};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::catalog::tests::{bundled, installed};
 use crate::mock_tests::{FakeSpawner, Rig, SpawnScript, data, eventually, failed, fast, gql_error};
 use crate::{LeviathConfig, Timings};
 
@@ -496,36 +497,14 @@ async fn closing_the_window_stops_waiting_for_a_sign_in() {
     eventually("the settings server to close", &mut || admin.child.killed()).await;
 }
 
-fn tools(installed: Value, researcher: Value) -> crate::mock_tests::Reply {
-    data(json!({
-        "installed": { "results": installed },
-        "researcher": researcher,
-        "deep_researcher": null, "wide_researcher": null, "data_analyst": null,
-    }))
-}
-
-fn both_tools() -> Value {
-    json!({ "scripts": { "results": [
-        { "name": "web_search", "content": "// search" },
-        { "name": "web_fetch", "content": "// fetch" },
-    ] } })
-}
-
-fn upserted() -> crate::mock_tests::Reply {
-    data(json!({ "upsertScript": { "script": {
-        "name": "web_search", "compiles": true, "compileError": null,
-    } } }))
-}
-
 #[tokio::test]
 async fn web_tools_already_there_need_no_settings_server() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
-    let ready = json!([
-        { "name": "web_search", "compiles": true },
-        { "name": "web_fetch", "compiles": true },
-    ]);
-    rig.mock.on("PolywrightWebTools", tools(ready, Value::Null));
+    rig.mock.on(
+        "PolywrightBundledTools",
+        bundled(&[("web_search", true, true), ("web_fetch", true, true)]),
+    );
     let backend = backend(&rig, fast());
     assert_eq!(backend.install_web_tools(None).await, Ok(()));
     assert_eq!(serve_args(&rig).len(), 1);
@@ -533,47 +512,68 @@ async fn web_tools_already_there_need_no_settings_server() {
 }
 
 #[tokio::test]
-async fn web_tools_are_installed_and_a_brave_key_is_refused_plainly() {
+async fn web_tools_are_installed_and_a_brave_key_stored_in_one_session() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
     let first = rig.serve();
     let second = rig.serve();
     rig.mock
-        .on("PolywrightWebTools", tools(json!([]), both_tools()))
-        .on("PolywrightUpsertScript", upserted());
+        .on(
+            "PolywrightBundledTools",
+            bundled(&[("web_search", false, false), ("web_fetch", true, false)]),
+        )
+        .on(
+            "PolywrightBundledTools",
+            bundled(&[("web_search", true, true), ("web_fetch", true, true)]),
+        )
+        .on("PolywrightInstallTool", installed(Some(true), None))
+        .on(
+            "PolywrightUpdateConfig",
+            data(json!({ "updateConfig": { "config": { "gateways": [] } } })),
+        );
     let backend = backend(&rig, fast());
     assert_eq!(backend.install_web_tools(None).await, Ok(()));
     assert!(first.child.killed());
-    assert_eq!(
-        backend
-            .install_web_tools(Some(Secret::new("brave-key".into())))
-            .await,
-        Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.into()))
-    );
+    assert_eq!(rig.mock.requests("PolywrightInstallTool").len(), 2);
+    // Already installed: only the key is stored.
+    let brave = Secret::new("brave-key".into());
+    assert_eq!(backend.install_web_tools(Some(brave)).await, Ok(()));
     assert!(second.child.killed());
-    assert_eq!(rig.mock.requests("PolywrightUpsertScript").len(), 4);
-    let sent: String = rig
-        .mock
-        .requests("PolywrightUpsertScript")
-        .iter()
-        .map(|r| r.variables.to_string())
-        .collect();
-    assert!(!sent.contains("brave-key"), "the key is never sent");
+    assert_eq!(rig.mock.requests("PolywrightInstallTool").len(), 2);
+    let stored = &rig.mock.requests("PolywrightUpdateConfig")[0].variables;
+    assert_eq!(
+        stored["request"]["toolCredentials"],
+        json!([{ "name": "BRAVE_API_KEY", "value": "brave-key" }])
+    );
     backend.shutdown().await;
 }
 
 #[tokio::test]
-async fn web_tools_with_nothing_to_copy_or_no_settings_server_are_refused() {
+async fn a_tool_that_will_not_install_keeps_the_key_and_masks_it() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
+    let _admin = rig.serve();
     rig.mock
-        .on("PolywrightWebTools", tools(json!([]), Value::Null))
-        .on("PolywrightWebTools", tools(json!([]), both_tools()));
+        .on(
+            "PolywrightBundledTools",
+            bundled(&[("web_search", false, false), ("web_fetch", true, true)]),
+        )
+        .on(
+            "PolywrightInstallTool",
+            installed(Some(false), Some("brave-key is wrong")),
+        );
     let backend = backend(&rig, fast());
+    let refused = backend
+        .install_web_tools(Some(Secret::new("brave-key".into())))
+        .await;
     assert_eq!(
-        backend.install_web_tools(None).await,
-        Err(BackendError::Rejected(catalog::NO_WEB_TOOLS.into()))
+        refused,
+        Err(BackendError::Rejected(
+            "Leviath's web_search tool does not compile: *** is wrong".into()
+        ))
     );
+    assert!(rig.mock.requests("PolywrightUpdateConfig").is_empty());
+    // No settings server: refused as unavailable.
     rig.spawner
         .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
     let refused = backend.install_web_tools(None).await;

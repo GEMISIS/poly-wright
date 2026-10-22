@@ -18,7 +18,7 @@ pub const MODELS: &str = "query PolywrightModels($after: Cursor) {
     cursor
     results {
       modelId providerName displayName supportsTools inputTypes outputTypes
-      pricing { inputPerMtok outputPerMtok }
+      pricing { inputPerMtok outputPerMtok unit { usd unit label } }
     }
   }
 }";
@@ -30,6 +30,7 @@ pub const CATALOG: &str = "query PolywrightCatalog($after: Cursor) {
     cursor
     results {
       modelId providerName displayName supportsTools inputTypes outputTypes isConfigured auth
+      pricing { inputPerMtok outputPerMtok unit { usd unit label } }
     }
   }
 }";
@@ -83,17 +84,16 @@ pub const VALIDATE: &str = "mutation PolywrightValidateSpawn($request: SpawnRunR
   }
 }";
 
-/// The web tools already installed for every agent, and the copies Leviath's
-/// bundled research agents ship, by `$tools`' names.
-pub const WEB_TOOLS: &str = "query PolywrightWebTools($global: ScriptInput!, $own: ScriptInput!) {
-  installed: scripts(filter: $global) { results { name compiles } }
-  researcher: blueprint(name: \"researcher\") { ...webTools }
-  deep_researcher: blueprint(name: \"deep-researcher\") { ...webTools }
-  wide_researcher: blueprint(name: \"wide-researcher\") { ...webTools }
-  data_analyst: blueprint(name: \"data-analyst\") { ...webTools }
-}
-fragment webTools on BlueprintOutput {
-  scripts(filter: $own) { results { name content } }
+/// The tools Leviath's bundled agents ship, and whether each is installed
+/// for every agent as this build has it.
+pub const BUNDLED_TOOLS: &str = "query PolywrightBundledTools {
+  bundledTools { name isInstalled isCurrent }
+}";
+
+/// Install one of those tools for every agent, from this build's own copy.
+pub const INSTALL_TOOL: &str =
+    "mutation PolywrightInstallTool($request: InstallBundledToolRequest!) {
+  installBundledTool(request: $request) { script { name compiles compileError } outcome }
 }";
 
 /// One page of the MCP servers in the config.
@@ -104,8 +104,6 @@ pub const MCP_SERVERS: &str = "query PolywrightMcpServers($after: Cursor) {
   }
 }";
 
-/// The script kind of a tool.
-pub const KIND_TOOL: &str = "TOOL";
 /// The script kind of a model provider.
 pub const KIND_PROVIDER: &str = "PROVIDER";
 
@@ -130,7 +128,8 @@ pub struct ModelRow {
     pub pricing: Option<PricingRow>,
 }
 
-/// A model's price per million tokens, as Leviath's exact decimals.
+/// A model's price, as Leviath's exact decimals: per million tokens, and
+/// per unit for a media model.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PricingRow {
@@ -138,6 +137,20 @@ pub struct PricingRow {
     pub input_per_mtok: String,
     /// Output tokens, per million.
     pub output_per_mtok: String,
+    /// Its price per unit of media, for a model billed that way.
+    #[serde(default)]
+    pub unit: Option<UnitPriceRow>,
+}
+
+/// A media model's price for one unit.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UnitPriceRow {
+    /// USD for one unit.
+    pub usd: String,
+    /// What is counted, such as `IMAGE`.
+    pub unit: String,
+    /// The short label a price shows after the amount, such as `img`.
+    pub label: String,
 }
 
 /// One model of the catalog, as [`CATALOG`] reads it.
@@ -160,6 +173,9 @@ pub struct CatalogRow {
     pub is_configured: bool,
     /// What connecting its provider takes.
     pub auth: AuthKind,
+    /// What it costs, where Leviath prices it.
+    #[serde(default)]
+    pub pricing: Option<PricingRow>,
 }
 
 /// One page of the catalog.
@@ -373,57 +389,37 @@ pub struct ValidateData {
     pub validate_spawn: ValidateOutcome,
 }
 
-/// A global tool already installed.
+/// A tool the bundled agents ship, as [`BUNDLED_TOOLS`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledTool {
+    /// Its name.
+    pub name: String,
+    /// Whether a global tool by that name is on the machine.
+    pub is_installed: bool,
+    /// Whether that copy is this build's, byte for byte.
+    pub is_current: bool,
+}
+
+/// `{ bundledTools }` from [`BUNDLED_TOOLS`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledToolsData {
+    /// The tools.
+    pub bundled_tools: Vec<BundledTool>,
+}
+
+/// What [`INSTALL_TOOL`] answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallToolData {
+    /// The answer.
+    pub install_bundled_tool: InstalledTool,
+}
+
+/// The global tool as an install left it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct InstalledTool {
-    /// Its name.
-    pub name: String,
-    /// Whether it compiles.
-    pub compiles: Option<bool>,
-}
-
-/// The installed global tools.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct InstalledTools {
-    /// The tools.
-    pub results: Vec<InstalledTool>,
-}
-
-/// A tool's source, from a bundled agent.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ToolSource {
-    /// Its name.
-    pub name: String,
-    /// Its source.
-    pub content: String,
-}
-
-/// A page of tool sources.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ToolSources {
-    /// The sources.
-    pub results: Vec<ToolSource>,
-}
-
-/// One bundled agent's own tools.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct AgentTools {
-    /// Its scripts.
-    pub scripts: ToolSources,
-}
-
-/// What [`WEB_TOOLS`] answered. Each agent is `None` when it is not
-/// installed.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct WebToolsData {
-    /// The web tools every agent already has.
-    pub installed: InstalledTools,
-    /// `researcher`.
-    pub researcher: Option<AgentTools>,
-    /// `deep-researcher`.
-    pub deep_researcher: Option<AgentTools>,
-    /// `wide-researcher`.
-    pub wide_researcher: Option<AgentTools>,
-    /// `data-analyst`.
-    pub data_analyst: Option<AgentTools>,
+    /// The script written.
+    pub script: WrittenScript,
 }

@@ -113,6 +113,49 @@ pub struct AgentNode {
     /// Whether some call went unpriced, so what it cost is not known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unpriced: bool,
+    /// What it and every agent below it added up to, as the backend summed
+    /// them over its whole subtree: read for one of a task's own runs, so
+    /// the task's totals do not stop at the agents the tree holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtree: Option<SubtreeTotals>,
+}
+
+/// What a run's whole subtree added up to, as the backend summed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtreeTotals {
+    /// The seconds its runs had worked between them when it was read.
+    pub working_secs: u64,
+    /// How many of them were working then: each adds a second a second.
+    pub working_now: u32,
+    /// When it was read, in unix seconds.
+    pub read_at: u64,
+    /// The tokens they used, in and out.
+    pub tokens: u64,
+    /// What they cost, in millionths of a US dollar; `None` once one made a
+    /// call nobody priced.
+    pub cost_micros: Option<u64>,
+    /// What the priced calls cost, in millionths of a US dollar.
+    pub priced_micros: u64,
+    /// Whether some call went unpriced.
+    pub unpriced: bool,
+}
+
+impl SubtreeTotals {
+    /// The seconds its runs have worked between them by `now`.
+    pub fn working(&self, now: u64) -> u64 {
+        let live = now.saturating_sub(self.read_at);
+        let live = live.saturating_mul(u64::from(self.working_now));
+        self.working_secs.saturating_add(live)
+    }
+
+    /// What they spent.
+    pub fn spend(&self) -> Spend {
+        Spend {
+            priced_micros: self.cost_micros.unwrap_or(self.priced_micros),
+            unpriced: self.unpriced,
+            read: true,
+        }
+    }
 }
 
 /// Whether `n` is zero, for leaving it out of what is written.
@@ -266,9 +309,10 @@ impl AgentTree {
     }
 
     /// What `run` and every agent below it add up to, by `now` (unix
-    /// seconds), over the agents the tree holds. Leviath#1019 adds the same
-    /// sums to a run's `treeStatus` (`cost`, `workingSecs`); a task's header
-    /// totals can read those then, free of the paged tree's cap.
+    /// seconds). The time, tokens and cost are the backend's own sums over
+    /// the whole subtree where it gave them (a task's own runs: its
+    /// header), free of the paged tree's cap; elsewhere, and for the count
+    /// of agents, they add up the agents the tree holds.
     pub fn rollup(&self, run: &str, now: u64) -> Rollup {
         let mut rollup = Rollup::default();
         for node in self.subtree(run) {
@@ -277,6 +321,11 @@ impl AgentTree {
             rollup.working_secs = rollup.working_secs.saturating_add(node.working(now));
             rollup.tokens = rollup.tokens.saturating_add(node.tokens);
             rollup.cost = rollup.cost.and(node.spend());
+        }
+        if let Some(totals) = self.get(run).and_then(|node| node.subtree) {
+            rollup.working_secs = totals.working(now);
+            rollup.tokens = totals.tokens;
+            rollup.cost = totals.spend();
         }
         rollup
     }
@@ -477,6 +526,48 @@ mod tests {
         assert_eq!((unread.agents, unread.cost.read), (1, false));
         assert_eq!(unread.cost.micros(), None, "nothing said is not free");
         assert_eq!(tree.rollup("missing", 200), Rollup::default());
+    }
+
+    #[test]
+    fn a_run_with_the_backend_s_sums_rolls_up_by_them() {
+        let mut tree = tree();
+        let totals = SubtreeTotals {
+            working_secs: 500,
+            working_now: 2,
+            read_at: 190,
+            tokens: 9_000,
+            cost_micros: None,
+            priced_micros: 70_000,
+            unpriced: true,
+        };
+        let builder = tree.nodes.iter_mut().find(|node| node.run == "b").unwrap();
+        builder.subtree = Some(totals);
+        // Ten seconds later, two runs working: twenty more seconds.
+        assert_eq!(
+            tree.rollup("b", 200),
+            Rollup {
+                agents: 5,
+                running: 4,
+                working_secs: 520,
+                tokens: 9_000,
+                cost: Spend {
+                    priced_micros: 70_000,
+                    unpriced: true,
+                    read: true,
+                },
+            }
+        );
+        // A subtree below it still adds up what the tree holds.
+        assert_eq!(tree.rollup("w1", 200).cost.micros(), Some(5_001));
+        let whole = SubtreeTotals {
+            cost_micros: Some(80_000),
+            unpriced: false,
+            ..totals
+        };
+        assert_eq!(whole.spend().micros(), Some(80_000));
+        assert_eq!(whole.working(100), 500, "read later than now: no more");
+        let json = serde_json::to_string(&tree).unwrap();
+        assert_eq!(serde_json::from_str::<AgentTree>(&json).unwrap(), tree);
     }
 
     #[test]

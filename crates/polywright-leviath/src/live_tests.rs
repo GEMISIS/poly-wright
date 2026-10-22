@@ -197,14 +197,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     println!("coder graph issues: {issues:?}");
     let plan = crate::catalog::plan_web_tools(&client, t).await;
     println!("web tools plan: {:?}", plan.as_ref().map(|p| p.len()));
-    assert!(
-        plan.is_ok()
-            || plan
-                == Err(polywright_backend::BackendError::Rejected(
-                    crate::catalog::NO_WEB_TOOLS.into()
-                )),
-        "{plan:?}"
-    );
+    assert!(plan.is_ok(), "{plan:?}");
 
     // The subscription opens with the task filter.
     let endpoint = Endpoint {
