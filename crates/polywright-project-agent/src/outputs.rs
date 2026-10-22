@@ -29,14 +29,18 @@
 //! picture whose slot keeps none of its format is redrawn as PNG or JPEG
 //! when the slot takes one of those ([`STILL_FORMATS`]).
 //!
-//! An item that would break its kind ([`ItemRecord::problems`]) is not
-//! recorded: its files still land, and the task's result says why its
-//! record did not.
+//! A part records what its file really is (the type its bytes show, their
+//! size and hash), not what the slot expected: nothing is dropped or held
+//! back for its type or bytes, and a picture that can't be redrawn or cut
+//! to fit stays as the agent made it. An item that is malformed
+//! ([`ItemRecord::problems`]: a part in no slot, fields its schema can't
+//! read) is not recorded: its files still land, and the task's result says
+//! why its record did not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
-use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+use leviath_core::mime::{MimeRegistry, MimeType};
 use polywright_backend::RunFile;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::{
@@ -216,14 +220,19 @@ impl Service {
             .catalog
             .slot(key.kind.as_str(), slot)
             .and_then(|slot| slot.image.as_ref());
-        match spec {
+        // A picture is redrawn or cut to fit when it can be; bytes that
+        // aren't a picture stay as they are, and the part says what they are.
+        let converted = match spec {
             Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
-                bytes = made_to_fit(&bytes, spec, &mime)?;
+                Some(made_to_fit(&bytes, spec, &mime))
             }
             _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
-                bytes = redraw(&bytes, &mime)?;
+                Some(redraw(&bytes, &mime))
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(Ok(drawn)) = converted {
+            bytes = drawn;
         }
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)
@@ -232,8 +241,7 @@ impl Service {
         if moved && let Err(error) = std::fs::remove_file(dir.join(&output.path)) {
             return Err(format!("PolyWright couldn't move {}: {error}", output.path));
         }
-        let blob = Blob::new(mime, bytes);
-        Ok(PartRef::describe(slot, path, &blob, &landing.registry))
+        Ok(PartRef::detect(slot, path, bytes, &landing.registry))
     }
 }
 

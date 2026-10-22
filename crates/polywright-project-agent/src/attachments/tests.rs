@@ -529,15 +529,6 @@ fn what_cant_be_kept_says_why_and_writes_nothing() {
         keep(keeping("drop", "shot", "x", Some("poster"))),
         "A shot has no part \"poster\"."
     );
-    attachment(&unit, "notes", Some("notes.txt"), "text/plain", b"hi");
-    assert_eq!(
-        keep(keeping("notes", "shot", "x", None)),
-        "No part of a shot takes text/plain."
-    );
-    assert_eq!(
-        keep(keeping("notes", "shot", "x", Some("frame"))),
-        "A shot's frame doesn't take text/plain."
-    );
     let mut odd = item("shot/odd");
     odd.fields.insert("title".into(), json!(5));
     unit.service.store.save_item(&odd).unwrap();
@@ -576,6 +567,36 @@ fn what_cant_be_kept_says_why_and_writes_nothing() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn a_slot_is_never_refused_a_file_for_its_type() {
+    let unit = story();
+    attachment(&unit, "notes", Some("notes.txt"), "text/plain", b"hi");
+    // A kind with no slot at all keeps nothing.
+    let bare: polywright_core::kind::KindDef =
+        toml::from_str("id = \"bare\"\nname = \"Bare\"\n[layout]\nfolder = \"bare\"\n").unwrap();
+    unit.rig.store.inner.save_kind(&bare).unwrap();
+    let nothing = unit
+        .service
+        .keep_attachment(&keeping("notes", "bare", "b", None))
+        .unwrap_err();
+    assert_eq!(
+        nothing,
+        "A bare keeps no files, so nothing can be kept as one."
+    );
+    let keep = |args: KeepAttachmentArgs| unit.service.keep_attachment(&args).unwrap();
+    assert!(keep(keeping("notes", "shot", "note-a", None)).contains("shot/note-a's frame"));
+    assert!(
+        keep(keeping("notes", "shot", "note-b", Some("frame"))).contains("shot/note-b's frame")
+    );
+    let said = unit
+        .service
+        .store
+        .load_item(&ItemKey::parse("shot/note-b").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(said.parts[0].blob.mime_type.as_str(), "text/plain");
 }
 
 #[test]
