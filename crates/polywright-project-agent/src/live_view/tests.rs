@@ -44,3 +44,32 @@ fn only_a_live_view_task_gets_the_protocol() {
     );
     assert_eq!(live.task, "Add the client.", "the task itself is unchanged");
 }
+
+#[test]
+fn a_coder_that_cannot_run_yet_is_a_warning_and_nothing_starts() {
+    use crate::tests::support::Rig;
+    use polywright_core::creation::CreationRecord;
+
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    let agent = polywright_core::ConversationId("c".to_string());
+    // Nothing asked for: nothing happens.
+    unit.service.start_live_view(&agent);
+    assert!(unit.events().is_empty());
+    let record = CreationRecord {
+        live_view: Some("the app".to_string()),
+        ..CreationRecord::default()
+    };
+    unit.service.begin_record(record);
+    unit.service.start_live_view(&agent);
+    let notices: Vec<String> = unit
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            polywright_core::Event::Notice { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].starts_with("The live view's client couldn't be started: "));
+    assert!(unit.rig.backend.started().is_empty());
+}

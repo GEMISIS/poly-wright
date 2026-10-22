@@ -80,7 +80,8 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     assert_eq!(
         question.prompt,
         "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
-         Why: It already has a headless test runner.\n\nThis saves PolyWright's configuration \
+         Why: It already has a headless test runner.\nHow much I check with you: Guide me, as your \
+         settings say. Choose \"Change something\" to pick another.\n\nThis saves PolyWright's configuration \
          with your project, so its panels and preferences travel with it, and has the panel \
          designer make its starting panels. Nothing else in your project's own files changes."
     );

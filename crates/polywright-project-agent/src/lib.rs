@@ -88,6 +88,7 @@ mod resolve;
 mod restart;
 mod resume;
 mod routing;
+mod scaffold_items;
 mod selector;
 mod service;
 mod setup;

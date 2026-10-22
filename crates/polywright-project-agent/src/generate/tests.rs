@@ -104,6 +104,7 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
         kinds: Vec::new(),
         workflow: Vec::new(),
         agents: Vec::new(),
+        live_view: String::new(),
     };
     assert_eq!(
         starting_request(&args),

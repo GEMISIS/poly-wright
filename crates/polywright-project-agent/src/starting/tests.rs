@@ -144,3 +144,86 @@ fn the_designer_hears_the_project_s_agents_and_what_they_make_from_what() {
     assert!(unit.service.workflow_input().starts_with("- writer name"));
     assert!(unit.rig.store.inner.load_creation().unwrap().is_some());
 }
+
+#[test]
+fn a_kind_laid_out_in_space_or_time_kept_as_free_text_is_flagged() {
+    let kinds = [
+        // By its name, id, description or a slot's description.
+        kind(
+            json!({"id": "stage", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown"}]}),
+        ),
+        kind(
+            json!({"id": "route", "name": "Route", "description": "A map of stops.",
+            "parts": [{"name": "plan", "accepts": "text/plain, text/markdown"}]}),
+        ),
+        kind(json!({"id": "show", "name": "Show",
+            "parts": [{"name": "plan", "accepts": "text/*", "description": "The timeline."}]})),
+        kind(
+            json!({"id": "boards", "name": "Boards", "parts": [{"name": "plan", "accepts": "text/*"}]}),
+        ),
+        // A structured or picture part, a part that also takes data, prose,
+        // and a kind with no parts are fine.
+        kind(
+            json!({"id": "tile-map", "name": "Map", "parts": [{"name": "data", "accepts": "application/json"}]}),
+        ),
+        kind(
+            json!({"id": "grid", "name": "Grid", "parts": [{"name": "data", "accepts": "text/csv, application/json"}]}),
+        ),
+        kind(
+            json!({"id": "floor", "name": "Floor", "parts": [{"name": "pic", "accepts": "image/*"}]}),
+        ),
+        kind(
+            json!({"id": "script", "name": "Script", "parts": [{"name": "text", "accepts": "text/markdown"}]}),
+        ),
+        kind(
+            json!({"id": "roadmap", "name": "Roadmap", "parts": [{"name": "text", "accepts": "text/markdown"}]}),
+        ),
+        kind(json!({"id": "map-note", "name": "Map note"})),
+        kind(json!({"id": "lane", "name": "Lane", "parts": [{"name": "empty", "accepts": ""}]})),
+    ];
+    let flagged = free_text_layouts(&kinds);
+    assert_eq!(
+        flagged,
+        [
+            "Level (stage): its part \"plan\" takes text/markdown",
+            "Route (route): its part \"plan\" takes text/plain, text/markdown",
+            "Show (show): its part \"plan\" takes text/*",
+            "Boards (boards): its part \"plan\" takes text/*",
+        ]
+    );
+}
+
+#[test]
+fn a_new_project_s_creator_is_sent_back_once_about_formats() {
+    let unit = Rig::new(Vec::new()).unit();
+    let id = polywright_core::ConversationId("c".to_string());
+    let text = proposal(json!({"kinds": [
+        {"id": "level", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown"}]}
+    ]}));
+    let advice = unit.service.format_advice(&id, &text);
+    assert!(advice.starts_with(REVISE_FORMATS), "{advice}");
+    assert!(advice.ends_with("- Level (level): its part \"plan\" takes text/markdown"));
+    // The second time it is the creator's last word.
+    assert_eq!(unit.service.format_advice(&id, &text), "");
+    // Another interview is advised on its own, and a proposal that has
+    // nothing to say never uses the round up.
+    let other = polywright_core::ConversationId("d".to_string());
+    assert_eq!(unit.service.format_advice(&other, &proposal(json!({}))), "");
+    assert!(!unit.service.format_advice(&other, &text).is_empty());
+}
+
+#[test]
+fn a_proposed_live_view_is_in_the_question_s_lines() {
+    let unit = Rig::new(Vec::new()).unit();
+    let none = unit.service.proposal_lines(&proposal(json!({})));
+    assert!(!none.contains("Live view"), "{none}");
+    let lines = unit.service.proposal_lines(&proposal(
+        json!({"live_view": " the game, run with ./game, in C++ "}),
+    ));
+    assert!(
+        lines.contains(
+            "Live view:\n- the game, run with ./game, in C++. Once the starting setup lands"
+        ),
+        "{lines}"
+    );
+}

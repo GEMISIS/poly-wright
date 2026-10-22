@@ -75,7 +75,8 @@ fn a_bakery_s_social_media_gets_a_starting_setup_with_no_stack_or_tests() {
         proposal.prompt,
         "Create \"Sweet Crumbs\"?\n\nWeekly posts for a neighbourhood bakery.\n\nKind: social \
          media for a bakery\nTools: Instagram, Canva, Google Sheets\nWhy: What the bakery \
-         already posts with, as they said.\n\nThis saves the project's configuration in its \
+         already posts with, as they said.\nHow much I check with you: Balanced, as your settings \
+         say. Choose \"Change something\" to pick another.\n\nThis saves the project's configuration in its \
          folder, and starts setting it up."
     );
     h.send(Command::AnswerQuestion {

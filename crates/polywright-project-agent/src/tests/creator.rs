@@ -249,7 +249,8 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         question.prompt,
         "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
-         Why: Plain files agents can read and test.\n\nThis saves the project's configuration \
+         Why: Plain files agents can read and test.\nHow much I check with you: Guide me, as \
+         your settings say. Choose \"Change something\" to pick another.\n\nThis saves the project's configuration \
          in its folder, and starts setting it up."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
@@ -844,5 +845,252 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
         saved_result(&h.rig, &creator, "p"),
         (crate::creator::SET_UP.to_string(), false)
     );
+    h.stop();
+}
+
+/// `proposal()` with a live view asked for.
+fn with_live_view() -> Value {
+    let mut live = proposal();
+    live["live_view"] = json!(" the game, run as [\"./game\"], in C++ ");
+    live
+}
+
+/// Finish the scaffolder `task` as `status`.
+fn finish_scaffold(h: &Harness, task: &polywright_core::TaskId, status: TaskStatus) {
+    h.rig.backend.emit(
+        task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status,
+            result: Some(TaskResult::default()),
+        },
+    );
+}
+
+#[test]
+fn an_accepted_live_view_has_the_coder_add_its_client_once_the_scaffold_landed() {
+    let mut h = creator_rig(vec![calls(vec![call(
+        "p",
+        PROPOSE_PROJECT,
+        with_live_view(),
+    )])])
+    .start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A game");
+    let question = h.question();
+    assert!(
+        question
+            .prompt
+            .contains("Live view:\n- the game, run as [\"./game\"], in C++."),
+        "{}",
+        question.prompt
+    );
+    h.send(Command::AnswerQuestion {
+        conversation: creator.clone(),
+        question: question.id,
+        answer: Answer::Option(0),
+    });
+    let task = h.task_started();
+    // Nothing starts the coder while the scaffold is being made.
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert_eq!(
+        record.live_view.as_deref(),
+        Some("the game, run as [\"./game\"], in C++")
+    );
+    assert_eq!(h.rig.backend.started().len(), 1);
+    finish_scaffold(&h, &task, TaskStatus::Succeeded);
+    let started = h.rig.backend.wait_started(2);
+    let coder = &started[1];
+    assert_eq!(
+        (coder.specialist.as_str(), coder.title.as_str()),
+        ("coder", "Add the live view client")
+    );
+    assert!(
+        coder
+            .instructions
+            .contains("the game, run as [\"./game\"], in C++"),
+        "{}",
+        coder.instructions
+    );
+    assert!(
+        coder
+            .context
+            .iter()
+            .any(|(name, _)| name == crate::live_view::LIVE_VIEW_PROTOCOL),
+        "the coder is given the protocol"
+    );
+    // It is asked once: the record no longer holds it.
+    finished(&mut h);
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert_eq!(record.live_view, None);
+    h.stop();
+}
+
+#[test]
+fn a_live_view_is_not_wired_when_the_scaffold_did_not_land() {
+    let mut h = creator_rig(vec![calls(vec![call(
+        "p",
+        PROPOSE_PROJECT,
+        with_live_view(),
+    )])])
+    .start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A game");
+    accept_proposal(&mut h, &creator);
+    let task = h.task_started();
+    finish_scaffold(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "no compiler".to_string(),
+        },
+    );
+    finished(&mut h);
+    assert_eq!(h.rig.backend.started().len(), 1, "only the scaffolder");
+    h.stop();
+}
+
+#[test]
+fn a_live_view_with_nothing_to_scaffold_is_not_recorded() {
+    let mut live = with_live_view();
+    live["starting_setup"] = json!("");
+    let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, live)])]).start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A game");
+    accept_proposal(&mut h, &creator);
+    finished(&mut h);
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert_eq!(record.live_view, None);
+    assert!(h.rig.backend.started().is_empty());
+    h.stop();
+}
+
+#[test]
+fn a_coder_that_cannot_start_is_a_warning_and_the_project_still_opens() {
+    let mut h = creator_rig(vec![calls(vec![call(
+        "p",
+        PROPOSE_PROJECT,
+        with_live_view(),
+    )])])
+    .start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A game");
+    accept_proposal(&mut h, &creator);
+    let task = h.task_started();
+    h.rig.lander.fail("open");
+    finish_scaffold(&h, &task, TaskStatus::Succeeded);
+    let warning = h.notice();
+    assert!(
+        warning.starts_with("The live view's client couldn't be started: ")
+            && warning.ends_with("Ask the Project Agent to add it when you're ready."),
+        "{warning}"
+    );
+    h.until("setting up to finish", &|seen| {
+        seen.iter()
+            .any(|e| matches!(e, Event::CreationFinished { .. }))
+    });
+    assert_eq!(h.rig.backend.started().len(), 1);
+    h.stop();
+}
+
+#[test]
+fn the_proposal_states_the_autonomy_it_uses_and_how_to_change_it() {
+    let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, proposal())])]).start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    let question = h.question();
+    assert!(
+        question.prompt.contains(
+            "\nHow much I check with you: Guide me, as your settings say. Choose \"Change \
+             something\" to pick another."
+        ),
+        "{}",
+        question.prompt
+    );
+    h.stop();
+    for (level, words) in [("balanced", "Balanced"), ("autonomous", "Autonomous")] {
+        let mut args = proposal();
+        args["autonomy"] = json!(level);
+        let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, args)])]).start();
+        let creator = start_creator(&mut h, CreatorMode::NewProject);
+        h.say(&creator, "A todo app");
+        let question = h.question();
+        assert!(
+            question
+                .prompt
+                .contains(&format!("How much I check with you: {words},")),
+            "{}",
+            question.prompt
+        );
+        h.stop();
+    }
+    // With none stated, the question doesn't mention it.
+    let mut args = proposal();
+    args.as_object_mut().unwrap().remove("autonomy");
+    let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, args)])]).start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    assert!(!h.question().prompt.contains("check with you"));
+    h.stop();
+}
+
+/// A proposal whose levels are kept as markdown.
+fn text_levels() -> Value {
+    let mut text = proposal();
+    text["kinds"] = json!([
+        {"id": "level", "name": "Level", "description": "One level's layout.",
+         "parts": [{"name": "layout", "accepts": "text/markdown"}], "folder": "levels"}
+    ]);
+    text
+}
+
+#[test]
+fn a_new_project_s_layout_kept_as_text_is_sent_back_once_then_accepted_as_it_is() {
+    let mut structured = text_levels();
+    structured["kinds"][0]["parts"][0]["accepts"] = json!("application/json");
+    let mut h = creator_rig(vec![
+        calls(vec![call("p1", PROPOSE_PROJECT, text_levels())]),
+        calls(vec![call("p2", PROPOSE_PROJECT, structured)]),
+        calls(vec![call("p3", PROPOSE_PROJECT, text_levels())]),
+        reply("Done."),
+    ])
+    .start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A game");
+    // The structured proposal is the one the user is asked about; the text
+    // one was answered with why it went back.
+    let question = h.question();
+    let (text, failed) = result_of(&h.requests(2)[1], "p1");
+    assert!(failed);
+    assert!(text.starts_with(crate::starting::REVISE_FORMATS), "{text}");
+    assert!(
+        text.contains("- Level (level): its part \"layout\" takes text/markdown"),
+        "{text}"
+    );
+    assert!(question.prompt.contains("Level: layout (application/json)"));
+    // The round is used: the same text proposal is now the creator's word.
+    h.send(Command::AnswerQuestion {
+        conversation: creator.clone(),
+        question: question.id,
+        answer: Answer::Option(1),
+    });
+    let again = h.question();
+    assert!(
+        again.prompt.contains("Level: layout (text/markdown)"),
+        "{}",
+        again.prompt
+    );
+    h.stop();
+}
+
+#[test]
+fn an_existing_project_s_kinds_are_never_sent_back_about_formats() {
+    let mut existing = text_levels();
+    existing["starting_setup"] = json!("");
+    let mut h = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, existing)])]).start();
+    let creator = start_creator(&mut h, CreatorMode::ExistingProject);
+    h.say(&creator, "Set it up");
+    let question = h.question();
+    assert!(question.prompt.contains("Level: layout (text/markdown)"));
     h.stop();
 }

@@ -81,7 +81,34 @@ pub(crate) const NOTHING_CAN: &str = "Tell the user which kind and step that aff
 /// own and no agents.
 pub(crate) const NO_WORKFLOW: &str = "No workflow was set out for this project.";
 
+/// Words that say a kind is laid out in space or time, which a native
+/// editor draws from a structured document: a grid or map, a board, a
+/// timeline.
+const LAID_OUT: [&str; 9] = [
+    "map", "level", "board", "grid", "tile", "tilemap", "timeline", "lane", "layout",
+];
+
+/// What the creator is told when a kind that is laid out in space or time
+/// is kept as free text.
+pub(crate) const REVISE_FORMATS: &str = "Before this is put to the user, reconsider the format of \
+    these kinds' parts. PolyWright's native editors edit structured documents: a grid or map as \
+    application/json (a tile grid), a timeline as application/json (lanes), a picture as \
+    image/*. A part kept as free text gets only a text editor. Call propose_project again with \
+    the structured format where one fits; if one of these really is prose, propose it again as \
+    it is.";
+
 impl Service {
+    /// The text to send a new project's creator back with, once, for
+    /// another look at its kinds' formats ([`REVISE_FORMATS`]); empty when
+    /// none needs it, or when `id`'s interview was sent back already.
+    pub(crate) fn format_advice(&self, id: &ConversationId, args: &ProposeProjectArgs) -> String {
+        let lines = free_text_layouts(&args.kinds);
+        if lines.is_empty() || !self.state().format_advised.insert(id.clone()) {
+            return String::new();
+        }
+        format!("{REVISE_FORMATS}\n- {}", lines.join("\n- "))
+    }
+
     /// What is wrong with `args`' kinds, workflow and agents, a sentence
     /// each; empty when they can be set up.
     pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
@@ -162,6 +189,14 @@ impl Service {
                 .map(|agent| format!("- {}: {}", agent.name, agent.purpose.trim()))
                 .collect();
             let _ = write!(text, "\n\nIts agents:\n{}", agents.join("\n"));
+        }
+        if !args.live_view.trim().is_empty() {
+            let _ = write!(
+                text,
+                "\n\nLive view:\n- {}. Once the starting setup lands, a coder adds the small \
+                 client that lets PolyWright show it in a panel.",
+                args.live_view.trim()
+            );
         }
         let unreached = self.unreached(args);
         if !unreached.is_empty() {
@@ -441,6 +476,37 @@ impl Service {
             false => steps.join("\n"),
         }
     }
+}
+
+/// A line for each of `kinds` that is laid out in space or time, by its
+/// name, id or descriptions, yet keeps a part as free text only.
+fn free_text_layouts(kinds: &[ProposedKind]) -> Vec<String> {
+    kinds
+        .iter()
+        .filter_map(|kind| {
+            let said = [&kind.id, &kind.name, &kind.description]
+                .into_iter()
+                .chain(kind.parts.iter().map(|slot| &slot.description));
+            let laid_out = said
+                .flat_map(|text| text.split(|c: char| !c.is_ascii_alphanumeric()))
+                .map(str::to_ascii_lowercase)
+                .any(|word| LAID_OUT.contains(&word.trim_end_matches('s')));
+            let text = kind.parts.iter().find(|slot| {
+                slot.accepts
+                    .split(',')
+                    .all(|accepts| accepts.trim().starts_with("text/"))
+            })?;
+            laid_out.then(|| {
+                format!(
+                    "{} ({}): its part {:?} takes {}",
+                    kind.name,
+                    kind.id,
+                    text.name,
+                    text.accepts.trim()
+                )
+            })
+        })
+        .collect()
 }
 
 /// The proposal's kinds as project kinds, and why any could not be read.
