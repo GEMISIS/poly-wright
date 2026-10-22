@@ -19,16 +19,19 @@ pub const PROBE: &str = "query PolywrightProbe {
   CatalogModelOutput: __type(name: \"CatalogModelOutput\") { fields { name } }
   RunTreeStatusOutput: __type(name: \"RunTreeStatusOutput\") { fields { name } }
   ConfigOutput: __type(name: \"ConfigOutput\") { fields { name } }
+  OutputShapeOutput: __type(name: \"OutputShapeOutput\") { fields { name } }
 }";
 
 /// The fields PolyWright reads that the oldest Leviath it works with
 /// introduced, by type: media unit prices, catalog prices, a run tree's
-/// spend, and the names of the stored tool secrets.
-pub const REQUIRED_FIELDS: [(&str, &str); 4] = [
+/// spend, the names of the stored tool secrets, and a stage's validator
+/// tool (the panel builder judges each panel with one).
+pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("ModelPricingOutput", "unit"),
     ("CatalogModelOutput", "pricing"),
     ("RunTreeStatusOutput", "cost"),
     ("ConfigOutput", "toolCredentials"),
+    ("OutputShapeOutput", "validatorTool"),
 ];
 
 /// Start a run.
