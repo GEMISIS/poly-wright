@@ -472,6 +472,9 @@ fn strict_tests() -> PanelValidator {
                     report.error(Diagnostic::new(Code::BadValue, "/ui", "broken"));
                 }
                 let tests = transform["tests"].as_array().cloned().unwrap_or_default();
+                if id == "hidden" && tests.is_empty() {
+                    report.error(Diagnostic::new(Code::BadValue, "/ui", "hidden fault"));
+                }
                 for (index, test) in tests.iter().enumerate() {
                     if test["name"] == "fails" {
                         report.error(Diagnostic::new(
@@ -517,6 +520,14 @@ fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
     let (id, why) = check(pipeui).unwrap_err();
     assert_eq!(id, "board");
     assert!(why.contains("it failed") && why.contains("broken"), "{why}");
+    // A fault the failing test hid stays refused, with its tests.
+    let mut hiding = view();
+    hiding["transforms"] = json!({"hidden": {"tests": [test("fails")]}});
+    let (_, why) = check(hiding).unwrap_err();
+    assert!(
+        why.contains("it failed") && !why.contains("hidden fault"),
+        "{why}"
+    );
     // A failing test whose pointer names no test is another fault too.
     let odd: Report = {
         let mut report = Report::new();
@@ -528,6 +539,13 @@ fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
         report
     };
     assert!(failing_tests(&odd).is_none());
+    let mut unnumbered = Report::new();
+    unnumbered.error(Diagnostic::new(
+        Code::TransformTest,
+        "/transforms/x/tests/first",
+        "no number",
+    ));
+    assert!(failing_tests(&unnumbered).is_none());
     assert!(failing_tests(&Report::new()).is_none());
     // Tests named past the end, or of no transform, are left alone.
     let mut doc = json!({"transforms": {"t": {"tests": [1]}}});

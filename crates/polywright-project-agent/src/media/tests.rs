@@ -272,4 +272,23 @@ fn a_refusal_names_the_agent_that_makes_the_kind() {
         "No agent makes sprite yet: have the Project Agent create one that produces it, and \
          PolyWright picks a model that makes image/*."
     );
+    // One being set up is named too, once: a saved one goes by its models.
+    let proposed = |id: &str| polywright_backend::tools::ProposedAgent {
+        id: id.to_string(),
+        name: id.to_string(),
+        purpose: String::new(),
+        consumes: Vec::new(),
+        produces: vec![polywright_core::kind::KindRef {
+            kind: polywright_core::kind::KindId::new("sprite").unwrap(),
+            slot: None,
+        }],
+        read_only: false,
+        why: String::new(),
+    };
+    let starting = [proposed("sprite-artist"), proposed("tile-artist")];
+    assert_eq!(
+        maker_words(&sprite, (&[artist], &starting), &registry),
+        "sprite files are made by sprite-artist (muse-image-1.0) or tile-artist (being set \
+         up); dispatch it instead."
+    );
 }

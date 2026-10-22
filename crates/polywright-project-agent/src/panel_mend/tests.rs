@@ -179,6 +179,11 @@ fn the_common_slips_are_mended_without_a_model() {
     // What one character can't fix is left for the model.
     assert_eq!(mend_locally(UNQUOTED), None);
     assert_eq!(mend_locally(r#"{"a" 1}"#), None);
+    // As many slips as it mends, and one more.
+    let four = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5}"#;
+    assert!(parses(&mend_locally(four).unwrap()));
+    let five = r#"{"a": 1 "b": 2 "c": 3 "d": 4 "e": 5 "f": 6}"#;
+    assert_eq!(mend_locally(five), None);
     // Cut short, even inside a string: what is open is closed.
     let cut = r#"{"a": [{"b": "x\"y"#;
     assert_eq!(
@@ -246,6 +251,7 @@ fn test_values_that_aren_t_literals_are_wrapped_as_json() {
                 "items": {"kind": "sprite", "items": []},
                 "count": 3,
                 "said": {"text": "hi"},
+                "lined": {"lines": ["a"]},
                 "both": {"json": 1, "text": "x"}
             },
             "expect": {"files": {"json": {"files": []}}, "bare": [1]}

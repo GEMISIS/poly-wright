@@ -176,14 +176,13 @@ pub(crate) fn mend(text: &str, ask: &dyn Fn(String) -> Option<String>) -> Option
     }
     let mut text = text.to_owned();
     for _ in 0..ROUNDS {
-        let error = serde_json::from_str::<serde_json::Value>(&text).err()?;
+        let Err(error) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Some(text);
+        };
         let edits = ask(asking(&text, &error)).and_then(|reply| edits_of(&reply))?;
         text = apply(&text, &edits)?;
-        if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
-            return Some(text);
-        }
     }
-    None
+    parses(&text).then_some(text)
 }
 
 /// Mend the slips in `doc`'s shape a model makes most, whose fix is plain:

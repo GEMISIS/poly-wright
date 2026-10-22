@@ -252,28 +252,8 @@ pub(crate) fn checked_with_report<R: AssetReader>(
             .document(&built.id)
             .map_err(|why| (built.id.clone(), why))?,
     };
-    let mut document = panel_document(document, &built.id, &built.title, &built.description);
-    let assets = assets(&built.id);
-    let mut report = validate(&document, &assets);
-    // A panel whose only fault is a test of its own that fails (a status
-    // line worded otherwise than the test says) lands without that test:
-    // the smoke test still uses it as built.
-    if let Some(dropped) = failing_tests(&report) {
-        let mut trimmed = document.clone();
-        drop_tests(&mut trimmed, &dropped);
-        let again = validate(&trimmed, &assets);
-        if again.is_ok() {
-            document = trimmed;
-            report = again;
-            for (transform, test) in dropped.iter().rev() {
-                report.warning(Diagnostic::new(
-                    Code::TransformTest,
-                    &format!("/transforms/{transform}/tests/{test}"),
-                    "this test failed and was left out; the transform landed as built",
-                ));
-            }
-        }
-    }
+    let document = panel_document(document, &built.id, &built.title, &built.description);
+    let (document, report) = validated(validate, document, &assets(&built.id));
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
     }
@@ -284,6 +264,35 @@ pub(crate) fn checked_with_report<R: AssetReader>(
         doc: document,
     };
     Ok((panel, report))
+}
+
+/// `document` checked with `validate` against `assets`, and its report. A
+/// panel whose only fault is a test of its own that fails (a status line
+/// worded otherwise than the test says) lands without that test, which the
+/// report warns of: the smoke test still uses it as built.
+fn validated(
+    validate: &PanelValidator,
+    document: Value,
+    assets: &dyn AssetReader,
+) -> (Value, Report) {
+    let report = validate(&document, assets);
+    let Some(dropped) = failing_tests(&report) else {
+        return (document, report);
+    };
+    let mut trimmed = document.clone();
+    drop_tests(&mut trimmed, &dropped);
+    let mut again = validate(&trimmed, assets);
+    if !again.is_ok() {
+        return (document, report);
+    }
+    for (transform, test) in dropped.iter().rev() {
+        again.warning(Diagnostic::new(
+            Code::TransformTest,
+            &format!("/transforms/{transform}/tests/{test}"),
+            "this test failed and was left out; the transform landed as built",
+        ));
+    }
+    (trimmed, again)
 }
 
 /// The tests `report` says failed, as (transform, index), when every error

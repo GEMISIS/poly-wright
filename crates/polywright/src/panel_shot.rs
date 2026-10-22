@@ -108,22 +108,20 @@ fn lay_out(
     };
     let mut textures = Vec::new();
     let mut shapes = Vec::new();
-    let mut host: Option<StandaloneHost> = None;
+    // One host for every frame, in the theme just installed, so the
+    // pictures decoded between frames stay.
+    let mut host = StandaloneHost::new(Theme::for_visuals(&ctx.global_style().visuals));
     for _ in 0..SETTLE_FRAMES {
         let output = ctx.run_ui(input.clone(), |ui| {
-            let host =
-                host.get_or_insert_with(|| StandaloneHost::new(Theme::for_visuals(ui.visuals())));
             egui::Frame::central_panel(ui.style()).show(ui, |ui| {
                 pipeui_egui::page::scroll(ui, "polywright-panel-shot", |ui| {
-                    view.show(ui, host);
+                    view.show(ui, &mut host);
                 });
             });
         });
         textures.push(output.textures_delta);
         shapes = ctx.tessellate(output.shapes, 1.0);
-        if let Some(host) = host.as_mut() {
-            supply(&ctx, &mut host.images, files);
-        }
+        supply(&ctx, &mut host.images, files);
     }
     (shapes, textures)
 }

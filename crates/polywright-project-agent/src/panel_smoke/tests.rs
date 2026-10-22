@@ -417,7 +417,8 @@ fn a_table_of_whole_records_is_raw() {
         "ui": {"kind": "column", "children": [
             {"kind": "table", "id": "raw"},
             {"kind": "table", "id": "nested"},
-            {"kind": "table", "id": "never"}
+            {"kind": "table", "id": "never"},
+            {"kind": "table", "id": "words"}
         ]},
         "sources": {"entries": {"kind": "items", "of": "entry"}},
         "transforms": {
@@ -425,17 +426,25 @@ fn a_table_of_whole_records_is_raw() {
                     "in": {"in": "application/json"}, "out": {"out": "application/json"},
                     "config": {"pointer": "/items", "default": []}},
             "rows": {"kind": "js", "src": "rows.js",
-                     "in": {"in": "application/json"}, "out": {"out": "application/json"}}
+                     "in": {"in": "application/json"}, "out": {"out": "application/json"}},
+            "listed": {"kind": "js", "src": "words.js",
+                      "in": {"in": "application/json"}, "out": {"out": "application/json"}}
         },
         "pipes": [
             {"from": "entries.value", "to": "raw.value", "via": ["all"]},
-            {"from": "entries.value", "to": "nested.value", "via": ["rows"]}
+            {"from": "entries.value", "to": "nested.value", "via": ["rows"]},
+            {"from": "entries.value", "to": "words.value", "via": ["listed"]}
         ]
     });
     let assets = pipeui_core::test_support::FakeAssets::new().with(
         "pieces",
         "rows.js",
         "export function run() { return { out: { json: { rows: [{ name: 'a', tags: [1] }] } } }; }",
+    )
+    .with(
+        "pieces",
+        "words.js",
+        "export function run() { return { out: { json: ['a', 'b'] } }; }",
     );
     let compiled = compile(&doc, &catalog(), &assets).unwrap();
     let smoke = smoke(&compiled, &assets, runner(), &world(&[entry()], &[]));
