@@ -51,6 +51,9 @@ pub struct CreationRecord {
     /// agents it sets up, in words: the panel designer plans from it while
     /// setting up runs.
     pub workflow: Option<String>,
+    /// The live view the accepted proposal asked for, until the coder that
+    /// adds the app's client has started.
+    pub live_view: Option<String>,
     /// The panels' briefs, as their planner wrote them.
     pub briefs: Vec<serde_json::Value>,
     /// The panels that have landed in the project, by id.

@@ -113,6 +113,11 @@ pub(crate) struct State {
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,
+    /// The creator interviews whose proposal was already sent back once
+    /// about a kind kept as free text where a structured format fits
+    /// ([`crate::starting::Service::format_advice`]): the second proposal
+    /// is the creator's last word.
+    pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
     /// Each panel designer task's plan and panels, by task.
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// Each panel designer task's plan as it is kept across a restart, by

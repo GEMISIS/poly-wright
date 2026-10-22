@@ -617,6 +617,10 @@ fn propose_project() -> ToolSpec {
                     "type": "array",
                     "items": proposed_agent(),
                     "description": "The agents the project starts with: one for each workflow step `by` agent. Each is designed for this project once the user accepts, and makes its kinds under the user's autonomy setting."
+                },
+                "live_view": {
+                    "type": "string",
+                    "description": "Only when the project is an app that draws its own picture (a game, a simulation, a visualiser) and the user wants to watch or drive it in a panel: what to show, the app's exact run command and its language. Accepting the proposal is their approval: a coder adds the app's small client once the starting setup has landed. Leave it out otherwise."
                 }
             },
             "required": ["name", "description", "kind", "rationale"],
