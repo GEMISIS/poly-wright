@@ -1,10 +1,9 @@
-//! The models and media section, and which files are a kind's media, on
-//! the game project's kinds.
+//! The models and media section, on the game project's kinds.
 
 use chrono::Utc;
 use polywright_core::capability::resolve::META;
 use polywright_core::capability::routing::MediaRouting;
-use polywright_core::capability::{ProviderAuth, ProviderInfo};
+use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::kind::KindId;
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 use serde_json::json;
@@ -175,130 +174,4 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
          an agent does. No agent makes it yet: create one with create_specialist."
     );
     assert!(text.ends_with(MEDIA_RULE), "{text}");
-}
-
-#[test]
-fn a_file_is_a_kind_s_media_by_its_folder_or_its_type() {
-    let registry = MimeRegistry::builtin();
-    let kinds = game_kinds();
-    let sprite = |mime: &str| {
-        Some(MediaFile {
-            mime: mime.to_string(),
-            kind: "sprite".to_string(),
-        })
-    };
-    // In the sprites' folder, whatever it is called or Leviath knows of it.
-    assert_eq!(
-        media_for("art/sprites/x.ppm", &kinds, &registry),
-        sprite("image/*")
-    );
-    assert_eq!(
-        media_for("art/sprites/hero.txt", &kinds, &registry),
-        sprite("image/*")
-    );
-    // A picture anywhere is a picture a kind keeps.
-    assert_eq!(
-        media_for("src/hero.png", &kinds, &registry),
-        Some(MediaFile {
-            mime: "image/png".to_string(),
-            kind: "spell".to_string(),
-        })
-    );
-    // Code, a level's JSON map and a file near the folder are not media.
-    assert_eq!(media_for("src/main.cpp", &kinds, &registry), None);
-    assert_eq!(media_for("levels/one-map.json", &kinds, &registry), None);
-    assert_eq!(media_for("art/spritesheet.txt", &kinds, &registry), None);
-    // A hidden file that keeps the folder is no picture.
-    assert_eq!(media_for("art/sprites/.keep", &kinds, &registry), None);
-    assert_eq!(media_for("art/sprites/.gitkeep", &kinds, &registry), None);
-    // The folder's notes describe its media rather than pose as it.
-    assert_eq!(media_for("art/sprites/README.md", &kinds, &registry), None);
-    assert_eq!(media_for("art/sprites/style.md", &kinds, &registry), None);
-    assert_eq!(media_for("art/sprites/NOTES.txt", &kinds, &registry), None);
-    assert_eq!(media_for("art/sprites/LICENSE", &kinds, &registry), None);
-    assert_eq!(
-        media_for("art/sprites/changelog.rst", &kinds, &registry),
-        None
-    );
-}
-
-#[test]
-fn bytes_must_be_the_media_they_claim() {
-    let registry = MimeRegistry::builtin();
-    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
-    assert!(real(&png, "image/png", &registry));
-    assert!(real(&png, "image/*", &registry));
-    assert!(!real(b"@@@@\n@..@\n", "image/png", &registry));
-    // Bytes Leviath recognizes as another family are not a picture.
-    let wav = *b"RIFF\0\0\0\0WAVEfmt ";
-    assert!(!real(&wav, "image/*", &registry));
-    // A type with no known leading bytes is taken on trust.
-    assert!(real(
-        b"P6 1 1 255 abc",
-        "image/x-portable-pixmap",
-        &registry
-    ));
-}
-
-#[test]
-fn only_a_model_the_stage_names_that_makes_the_type_counts() {
-    let (models, _, _) = snapshot();
-    let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert!(makes(&names(&["muse-image-1.0"]), "image/png", &models));
-    assert!(makes(&names(&["meta/muse-image-1.0"]), "image/*", &models));
-    assert!(!makes(&names(&["muse-spark-1.3"]), "image/png", &models));
-    assert!(!makes(
-        &names(&["other/muse-image-1.0"]),
-        "image/png",
-        &models
-    ));
-    assert!(!makes(&[], "image/png", &models));
-}
-
-#[test]
-fn a_refusal_names_the_agent_that_makes_the_kind() {
-    let registry = MimeRegistry::builtin();
-    let sprite = MediaFile {
-        mime: "image/*".to_string(),
-        kind: "sprite".to_string(),
-    };
-    let mut artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-    artist.graph["stages"][1]["output_routing"] = json!({"image/*": "frames"});
-    assert_eq!(
-        maker_words(&sprite, (&[artist.clone()], &[]), &registry),
-        "sprite files are made by sprite-artist (muse-image-1.0); dispatch it instead."
-    );
-    let mut quiet = artist.clone();
-    quiet.graph["stages"][1]
-        .as_object_mut()
-        .unwrap()
-        .remove("output_routing");
-    assert_eq!(
-        maker_words(&sprite, (&[quiet], &[]), &registry),
-        "sprite files are made by sprite-artist; dispatch it instead."
-    );
-    assert_eq!(
-        maker_words(&sprite, (&[], &[]), &registry),
-        "No agent makes sprite yet: have the Project Agent create one that produces it, and \
-         PolyWright picks a model that makes image/*."
-    );
-    // One being set up is named too, once: a saved one goes by its models.
-    let proposed = |id: &str| polywright_backend::tools::ProposedAgent {
-        id: id.to_string(),
-        name: id.to_string(),
-        purpose: String::new(),
-        consumes: Vec::new(),
-        produces: vec![polywright_core::kind::KindRef {
-            kind: polywright_core::kind::KindId::new("sprite").unwrap(),
-            slot: None,
-        }],
-        read_only: false,
-        why: String::new(),
-    };
-    let starting = [proposed("sprite-artist"), proposed("tile-artist")];
-    assert_eq!(
-        maker_words(&sprite, (&[artist], &starting), &registry),
-        "sprite files are made by sprite-artist (muse-image-1.0) or tile-artist (being set \
-         up); dispatch it instead."
-    );
 }

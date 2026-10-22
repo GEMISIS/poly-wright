@@ -541,11 +541,18 @@ fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
     );
     assert!(missing.is_err());
     let wrong = Payload::new(Mime::parse("audio/wav").unwrap(), Arc::from(&b"x"[..]));
+    // A sink held to another kind saves nothing.
+    let strict = call("item_part", json!({"of": "note"}));
+    let aimed = named("target", Payload::json(&json!({"key": "card/a"})));
+    setup.items.send(&strict, &aimed).unwrap();
+    let held = setup.items.send(&strict, &named("write", wrong.clone()));
+    assert!(held.unwrap_err().message.contains("changes only note"));
+    // A file its slot doesn't take is kept all the same, as what it is.
     assert!(
         setup
             .items
             .send(&sink, &named("write", wrong.clone()))
-            .is_err()
+            .is_ok()
     );
     // A target that isn't JSON or text is refused.
     let binary = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&[0xff_u8][..]));

@@ -1,7 +1,7 @@
 //! Models chosen in code, end to end, on the game project that went wrong:
 //! the agent creator's designs repaired and routed, sent back while they
-//! have problems, the routing tables, media held back at landing, and
-//! spending under each autonomy level.
+//! have problems, the routing tables, every file landing whatever its type,
+//! and spending under each autonomy level.
 
 use std::path::PathBuf;
 
@@ -426,7 +426,7 @@ fn coder_task(name: &str) -> TaskRecord {
 }
 
 #[test]
-fn a_coder_s_hand_written_sprite_is_held_back_and_the_note_names_the_artist() {
+fn every_file_a_task_writes_lands_whatever_its_folder_or_type() {
     let rig = Rig::new(Vec::new()).with_lander();
     for kind in game_kind_defs() {
         rig.store.inner.save_kind(&kind).unwrap();
@@ -445,121 +445,30 @@ fn a_coder_s_hand_written_sprite_is_held_back_and_the_note_names_the_artist() {
     };
     write("art/sprites/hero.ppm", b"P3\n2 2\n255\n0 0 0 255 255 255\n");
     write("art/sprites/hero.txt", b"..@@..\n.@@@@.\n");
+    write("art/sprites/fake-frames-1.png", b"@@@");
+    write("art/sprites/README.md", b"How the sprites are drawn.\n");
+    write("art/sprites/.keep", b"");
     write("src/main.cpp", b"int main() { return 0; }\n");
     let mut task = coder_task("t1");
     unit.service.settle(&mut task);
     let root = &unit.rig.project.root;
-    assert!(root.join("src/main.cpp").exists(), "code lands");
-    assert!(
-        !root.join("art/sprites/hero.ppm").exists(),
-        "the sprite is held back"
-    );
-    assert!(
-        !root.join("art/sprites/hero.txt").exists(),
-        "so is the ASCII art"
-    );
-    let notes = &task.result.as_ref().unwrap().notes;
-    assert_eq!(notes.len(), 2, "{notes:?}");
-    assert_eq!(
-        notes[0],
-        "art/sprites/hero.ppm wasn't kept: sprite files are image/* made by a model, and \
-         coder's models can't make that. sprite files are made by sprite-artist \
-         (muse-image-1.0); dispatch it instead."
-    );
-    let notice = unit.events().into_iter().find_map(|event| match event {
-        Event::Notice { text, .. } if text.contains("wasn't kept") => Some(text),
-        _ => None,
-    });
-    assert!(
-        notice
-            .unwrap()
-            .starts_with("“Build the level”: art/sprites/hero.ppm")
-    );
-}
-
-#[test]
-fn a_folder_keeper_lands_and_the_note_names_the_artist_being_set_up() {
-    let rig = Rig::new(Vec::new()).with_lander();
-    for kind in game_kind_defs() {
-        rig.store.inner.save_kind(&kind).unwrap();
+    for path in [
+        "art/sprites/hero.ppm",
+        "art/sprites/hero.txt",
+        "art/sprites/fake-frames-1.png",
+        "art/sprites/README.md",
+        "art/sprites/.keep",
+        "src/main.cpp",
+    ] {
+        assert!(root.join(path).exists(), "{path} lands");
     }
-    rig.backend.inner.on_models(Ok(snapshot().0));
-    let lander = rig.fs_lander.clone().unwrap();
-    let unit = rig.unit();
-    let starting = polywright_backend::tools::ProposedAgent {
-        id: "sprite-artist".to_string(),
-        name: "Sprite Artist".to_string(),
-        purpose: "Makes the sprites.".to_string(),
-        consumes: Vec::new(),
-        produces: vec![polywright_core::kind::KindRef {
-            kind: polywright_core::kind::KindId::new("sprite").unwrap(),
-            slot: None,
-        }],
-        read_only: false,
-        why: "Pictures.".to_string(),
-    };
-    unit.service
-        .state()
-        .starting_agents
-        .insert(starting.id.clone(), starting);
-    let workspace =
-        polywright_core::landing::Lander::open(lander.as_ref(), &TaskId("t3".into())).unwrap();
-    std::fs::create_dir_all(workspace.dir.join("art/sprites")).unwrap();
-    std::fs::write(workspace.dir.join("art/sprites/.keep"), b"").unwrap();
-    std::fs::write(
-        workspace.dir.join("art/sprites/hero.ppm"),
-        b"P3\n1 1\n255\n0 0 0\n",
-    )
-    .unwrap();
-    let mut task = coder_task("t3");
-    unit.service.settle(&mut task);
-    let root = &unit.rig.project.root;
-    assert!(
-        root.join("art/sprites/.keep").exists(),
-        "the folder is kept"
-    );
-    assert!(!root.join("art/sprites/hero.ppm").exists());
     let notes = &task.result.as_ref().unwrap().notes;
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(
-        notes[0].ends_with(
-            "sprite files are made by sprite-artist (being set up); dispatch it instead."
-        ),
-        "{notes:?}"
-    );
-}
-
-#[test]
-fn a_picture_from_a_model_that_makes_pictures_lands_unless_its_bytes_lie() {
-    let rig = Rig::new(Vec::new()).with_lander();
-    for kind in game_kind_defs() {
-        rig.store.inner.save_kind(&kind).unwrap();
-    }
-    let artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-    rig.store.inner.save_specialist(&artist).unwrap();
-    rig.backend.inner.on_models(Ok(snapshot().0));
-    let lander = rig.fs_lander.clone().unwrap();
-    let unit = rig.unit();
-    let workspace =
-        polywright_core::landing::Lander::open(lander.as_ref(), &TaskId("t2".into())).unwrap();
-    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
-    std::fs::create_dir_all(workspace.dir.join("art/sprites")).unwrap();
-    std::fs::write(workspace.dir.join("art/sprites/hero-frames-1.png"), png).unwrap();
-    std::fs::write(workspace.dir.join("art/sprites/fake-frames-1.png"), b"@@@").unwrap();
-    let mut task = coder_task("t2");
-    task.specialist = "sprite-artist".to_string();
-    unit.service.settle(&mut task);
-    let root = &unit.rig.project.root;
-    assert!(root.join("art/sprites/hero-frames-1.png").exists());
-    assert!(!root.join("art/sprites/fake-frames-1.png").exists());
-    let notes = &task.result.as_ref().unwrap().notes;
-    assert!(
-        notes[0].starts_with(
-            "art/sprites/fake-frames-1.png wasn't kept: it is named as image/png but its bytes \
-             aren't."
-        ),
-        "{notes:?}"
-    );
+    assert_eq!(notes, &Vec::<String>::new());
+    let warned = unit
+        .events()
+        .into_iter()
+        .any(|event| matches!(event, Event::Notice { text, .. } if text.contains("kept")));
+    assert!(!warned, "nothing is said to be held back");
 }
 
 fn video_rule(models: &[&str], scope: Scope) -> RouteRule {
@@ -1112,7 +1021,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
 }
 
 #[test]
-fn a_refusal_lands_the_rest_inside_the_fence_even_with_no_result() {
+fn a_write_fence_still_holds_with_no_result() {
     let rig = Rig::new(Vec::new()).with_lander();
     for kind in game_kind_defs() {
         rig.store.inner.save_kind(&kind).unwrap();
@@ -1140,7 +1049,7 @@ fn a_refusal_lands_the_rest_inside_the_fence_even_with_no_result() {
     let root = &unit.rig.project.root;
     assert!(root.join("src/a.cpp").exists());
     assert!(!root.join("src/b.cpp").exists(), "outside the fence");
-    assert!(!root.join("art/sprites/hero.txt").exists());
+    assert!(root.join("art/sprites/hero.txt").exists(), "inside it");
 }
 
 #[test]

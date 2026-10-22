@@ -188,15 +188,18 @@ fn an_item_that_breaks_its_kind_says_how() {
         "its part \"sheet\" holds 2 files but takes one"
     );
 
+    // A part's type is never a problem: it records what its file is.
+    let mut odd = shot();
+    odd.parts[0] = part("frame", "art/s1.mp4", b"clip", "video/mp4");
+    assert_eq!(odd.problems(&catalog), Vec::<String>::new());
+
     let mut wrong = shot();
-    wrong.parts[0] = part("frame", "art/s1.mp4", b"clip", "video/mp4");
     wrong.refs.push(link("place", "location", "market"));
     wrong.refs.push(link("cast", "location", "harbor"));
     wrong.refs.push(link("lens", "file", "x"));
     assert_eq!(
         wrong.problems(&catalog),
         [
-            "its part \"frame\" doesn't take video/mp4",
             "its ref \"cast\" must link to a character, not a location",
             "a shot has no ref \"lens\"",
             "its ref \"place\" links 2 items but takes one",
@@ -394,4 +397,23 @@ fn an_item_key_reads_and_writes_as_kind_slash_id() {
         let error = ItemKey::parse(bad).unwrap_err();
         assert!(error.contains("kind/id"), "{bad}: {error}");
     }
+}
+
+#[test]
+fn a_part_records_what_its_bytes_are() {
+    let registry = MimeRegistry::builtin();
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let kind_of = |bytes: &[u8], name: &str| detect_mime(bytes, name, &registry).to_string();
+    assert_eq!(kind_of(&png, "art/x.txt"), "image/png");
+    // A name with a signature to check doesn't vouch for bytes without it.
+    assert_eq!(kind_of(b"@@@@\n@..@\n", "art/x.png"), "text/plain");
+    assert_eq!(
+        kind_of(&[0xff, 0xfe, 0x00, 0x80], "art/x.png"),
+        "application/octet-stream"
+    );
+    // A name with no signature does: JSON and markdown are only text.
+    assert_eq!(kind_of(b"{}", "levels/one.json"), "application/json");
+    let part = PartRef::detect("frame", path("art/s1.png"), b"@@".to_vec(), &registry);
+    assert_eq!(part.blob.mime_type.as_str(), "text/plain");
+    assert_eq!(part.blob.size, 2);
 }
