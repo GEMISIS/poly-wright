@@ -8,18 +8,17 @@ use polywright_backend::tools::{
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
     DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FieldType, FollowUpTaskArgs,
     KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MESSAGE_TASK, MessageTaskArgs,
-    PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
-    PanelIdArgs, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
-    ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind, ProposedRef,
-    ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
-    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
-    TASK_STATUS, TaskStatusArgs, WorkflowStep,
+    PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs,
+    PanelsDesigned, PanelsPlanned, ProposeProjectArgs, ProposeVersionControlArgs, ProposedAgent,
+    ProposedField, ProposedKind, ProposedRef, ProposedSlot, READ_FILE, READ_PANEL,
+    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, ReadFileArgs, RecordAssumptionArgs,
+    ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport,
+    SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
+    WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
-use polywright_core::pipe_catalog;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -342,19 +341,6 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "text": {"slot": "script", "content": "# Pilot"}
         }),
     );
-    holds::<ProposePanelArgs>(
-        &tools,
-        PROPOSE_PANEL,
-        json!({
-            "storage": "local",
-            "id": "open-todos",
-            "title": "Open todos",
-            "description": "What is left to do",
-            "pipeui": small_panel(),
-            "assets": {"transforms/count.js": "export function run(inputs) { return {}; }"},
-            "base": "1a2b3c4d"
-        }),
-    );
     holds::<PanelIdArgs>(&tools, READ_PANEL, json!({"id": "open-todos"}));
     holds::<PanelIdArgs>(&tools, PANEL_VERSIONS, json!({"id": "open-todos"}));
     holds::<RestorePanelArgs>(
@@ -440,17 +426,20 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 }
 
 #[test]
-fn propose_panel_takes_the_panel_its_instructions_describe() {
-    let tools = catalog().project_agent.tools;
-    let parameters = &tool(&tools, PROPOSE_PANEL).parameters;
-    let pipeui = &parameters["properties"]["pipeui"];
-    assert_eq!(pipeui["type"], "object");
-    let says = pipeui["description"].as_str().unwrap_or_default();
-    assert!(says.contains("instructions"), "points at the format");
-    // The format is in the instructions, PolyWright's open targets included.
-    let instructions = &catalog().project_agent.instructions;
-    assert!(instructions.contains(&crate::guide::panel_guide()));
-    assert!(instructions.contains("## graph"), "names the graph");
+fn the_project_agent_has_no_way_to_write_a_panel() {
+    let catalog = catalog();
+    let tools = &catalog.project_agent.tools;
+    assert!(tools.iter().all(|tool| tool.name != "propose_panel"));
+    // The panel format is the designer's, not the Project Agent's.
+    let instructions = &catalog.project_agent.instructions;
+    assert!(!instructions.contains(&crate::guide::panel_guide()));
+    assert!(!instructions.contains("propose_panel"));
+}
+
+#[test]
+fn the_panel_format_names_the_graph_and_the_items_recipes() {
+    let guide = crate::guide::panel_guide();
+    assert!(guide.contains("## graph"), "names the graph");
     // A panel edits the project's items through PolyWright's own nodes,
     // and starts from the item recipes.
     for phrase in [
@@ -466,33 +455,11 @@ fn propose_panel_takes_the_panel_its_instructions_describe() {
         "Recipes are starting points to adapt",
         "an `item_part` sink",
     ] {
-        assert!(instructions.contains(phrase), "says {phrase:?}");
+        assert!(guide.contains(phrase), "says {phrase:?}");
     }
     for target in polywright_core::pipe_catalog::OPEN_TARGETS {
-        assert!(
-            instructions.contains(target.summary),
-            "opens {}",
-            target.name
-        );
+        assert!(guide.contains(target.summary), "opens {}", target.name);
     }
-    // The assets' caps and extensions are in their description.
-    let assets = parameters["properties"]["assets"]["description"]
-        .as_str()
-        .expect("a description");
-    for phrase in [
-        "64 KB",
-        "256 KB",
-        "js, mjs, html, css, json, md, svg, txt",
-        "wasm",
-    ] {
-        assert!(assets.contains(phrase), "assets say {phrase:?}");
-    }
-    assert_eq!(check(pipeui, &small_panel(), "pipeui"), Ok(()));
-    let assets = pipeui_core::recipes::get("json-table")
-        .expect("a recipe")
-        .reader();
-    let report = pipeui_core::check(&small_panel(), &pipe_catalog::catalog(), &assets, None);
-    assert!(report.is_ok(), "{report}");
 }
 
 #[test]
@@ -783,7 +750,6 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
             SAVE_ITEM,
-            PROPOSE_PANEL,
             READ_PANEL,
             PANEL_VERSIONS,
             RESTORE_PANEL,
@@ -900,13 +866,12 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "dispatch the `panel_designer`",
         "Make a panel that",
         "name the panel's id in the task",
-        "# Writing a panel for propose_panel",
-        "fix each problem it names",
-        "inline tests",
         "never a message through chat",
         "`agent` sink",
-        "read it with read_panel and pass the version",
-        "Never rewrite a panel from memory",
+        "read it with read_panel; to change it, dispatch the `panel_designer`",
+        "You never write a panel yourself, however small",
+        "tell the user plainly what went wrong",
+        "Never ask it to rebuild a panel from memory",
         "restore the matching one with restore_panel",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
@@ -914,7 +879,7 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
     for gone in ["propose_view", "[view", "view action", "A2UI"] {
         assert!(!text.contains(gone), "still says {gone:?}");
     }
-    assert!(text.ends_with(&guide::panel_guide()));
+    assert!(!text.contains(&guide::panel_guide()));
 }
 
 #[test]
@@ -1012,17 +977,13 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
     for phrase in [
         // The rule, and what counts as slow.
         "anything that will take you more than a few seconds goes to a task",
-        "more than a few reads, any change to code or files, and any panel beyond a tiny one",
+        "more than a few reads, any change to code or files, and any creating or changing of a panel",
         "the specialist in the list that fits it best",
         // A one-off job may get its own specialist, when none fits.
         "Prefer an existing specialist whenever it fits",
         "whether the job recurs or is a one-off",
         "Never do such work yourself in the conversation because no specialist fits",
-        // A tiny panel, and the caps PolyWright holds it to.
-        "a few elements, no web view, no transforms beyond the built-in ones, and at most one \
-         short asset",
         "your tool results tell you to hand the rest to a task",
-        "After two rejected propose_panel calls in one turn",
         // Where each message was asked from.
         "A message starting `[from panel <id>]`",
         "A change request in it that names no panel is about that one",
@@ -1031,8 +992,8 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
     }
     assert!(!text.contains("recurring in this project"));
     assert!(!text.contains("For a small panel you can write yourself"));
-    let propose = &tool(&catalog.project_agent.tools, PROPOSE_PANEL).description;
-    assert!(propose.contains("dispatch the panel_designer"), "{propose}");
+    let read = &tool(&catalog.project_agent.tools, READ_PANEL).description;
+    assert!(read.contains("dispatch the panel_designer"), "{read}");
 }
 
 #[test]
@@ -1066,7 +1027,6 @@ fn the_project_agent_never_assumes_a_project_is_software() {
         "the investigator answers questions about the project's files",
         "the user's partner for this project",
         "You don't do the work yourself",
-        "a button that runs a project command",
         "\"keep the intro under a minute\"",
         // A visual editor gets a web view canvas, never number inputs.
         "never tell it to avoid a web view or to make do with number inputs",

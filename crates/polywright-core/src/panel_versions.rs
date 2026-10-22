@@ -121,7 +121,7 @@ impl Fnv {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChangedBy {
-    /// The Project Agent, with propose_panel or restore_panel.
+    /// The Project Agent, with restore_panel.
     Agent,
     /// A task, as it landed.
     Task {

@@ -442,8 +442,8 @@ const PANEL_MARKER: &str = "[from panel ";
 
 /// What the `panels` block starts with.
 pub(crate) const PANELS_HEAD: &str = "The workspace's panels, by id · title · version. read_panel \
-    shows one whole (its file and assets); propose_panel with that version as `base` changes it; \
-    panel_versions lists the versions kept.";
+    shows one whole (its file and assets); to change it, dispatch the \
+    `panel_designer` and name its id; panel_versions lists the versions kept.";
 
 /// What the `panels` block says when there are none.
 pub(crate) const NO_PANELS: &str = "The workspace has no panels yet.";
@@ -492,7 +492,7 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
         let file = panel::panel_path(Path::new(""), view.storage, id);
         return format!(
             "The user is asking from the panel \"{id}\", whose file, {}, has an error: \
-             {error}\nTo fix it, call propose_panel with the id \"{id}\" and the whole panel.",
+             {error}\nTo fix it, dispatch the `panel_designer` and name the panel \"{id}\" in the task.",
             file.display()
         );
     }

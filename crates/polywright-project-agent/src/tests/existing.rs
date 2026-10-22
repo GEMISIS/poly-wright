@@ -1,24 +1,23 @@
-//! The Project Creator for a codebase that already exists, and the
-//! workspace generation that follows every creator interview.
+//! The Project Creator for a codebase that already exists, whose set-up
+//! has the panel designer make its starting panels like a new project's.
 
 use std::sync::atomic::Ordering;
 
-use polywright_backend::tools::{ASK_USER, LIST_DIR, PROPOSE_PANEL, PROPOSE_PROJECT, READ_FILE};
-use polywright_backend::{ReasonerError, TurnItem};
+use polywright_backend::TurnItem;
+use polywright_backend::tools::{ASK_USER, LIST_DIR, PROPOSE_PROJECT, READ_FILE};
+use polywright_core::Command;
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone, Role};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::store::StateStore;
 use polywright_core::worker::{CreationStep, StepState};
-use polywright_core::{Command, Event};
 use serde_json::{Value, json};
 
 use super::creator::{
-    accept_proposal, finished, progress, project_agent_opened, proposal, saved_result,
-    start_creator, step, view,
+    finished, progress, project_agent_opened, proposal, saved_result, start_creator, step,
 };
 use super::support::*;
 use crate::creator::{NO_SCAFFOLD, READ_FIRST, SET_UP};
-use crate::generate::{NEEDS_MODEL, NO_PANELS, PANELS_STOPPED};
+use crate::generate::{NO_DESIGNER, PANELS_FAILED};
 
 /// What the existing-project creator proposes: no scaffold.
 fn existing_proposal() -> Value {
@@ -63,14 +62,7 @@ fn answer_first(h: &mut Harness, creator: &polywright_core::ConversationId) {
 
 #[test]
 fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
-    let mut h = existing_rig(vec![
-        calls(vec![
-            call("v1", PROPOSE_PANEL, view("roadmap")),
-            call("v2", PROPOSE_PANEL, view("tests")),
-        ]),
-        reply("I added a roadmap and a test panel."),
-    ])
-    .start();
+    let mut h = existing_rig(Vec::new()).start();
     let creator = start_creator(&mut h, CreatorMode::ExistingProject);
 
     // It starts reading with no message from the user, and the request that
@@ -89,8 +81,8 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
         question.prompt,
         "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
          Why: It already has a headless test runner.\n\nThis saves PolyWright's configuration \
-         with your project, so its panels and preferences travel with it. Nothing else in \
-         your project changes."
+         with your project, so its panels and preferences travel with it, and has the panel \
+         designer make its starting panels. Nothing else in your project's own files changes."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Set it up", "Change something"]);
@@ -116,8 +108,13 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
             step(CreationStep::Scaffold, StepState::Skipped, None),
-            step(CreationStep::Panels, StepState::Running, None),
-            step(CreationStep::Panels, StepState::Done, Some("2 panels")),
+            // The panel designer makes its panels, and there is none here:
+            // the Project Agent never makes them itself.
+            step(
+                CreationStep::Panels,
+                StepState::Failed(PANELS_FAILED.to_string()),
+                Some(NO_DESIGNER)
+            ),
         ]
     );
     // Nothing was scaffolded, and git was left alone.
@@ -125,17 +122,7 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     assert!(h.rig.vcs.calls().is_empty());
     let manifest = h.rig.store.inner.load_manifest().unwrap().unwrap();
     assert_eq!(manifest.preferences.autonomy, Some(AutonomyLevel::GuideMe));
-    let views: Vec<bool> = h
-        .rig
-        .store
-        .inner
-        .load_workspace()
-        .unwrap()
-        .views
-        .iter()
-        .map(|v| v.accepted)
-        .collect();
-    assert_eq!(views, [true, true]);
+    assert!(h.rig.store.inner.load_workspace().unwrap().views.is_empty());
     assert_eq!(
         saved_result(&h.rig, &creator, "p"),
         (SET_UP.to_string(), false)
@@ -204,109 +191,5 @@ fn the_existing_creator_may_not_propose_a_scaffold() {
         (NO_SCAFFOLD.to_string(), true)
     );
     assert_eq!(h.count(&|e| super::support::question_of(e).is_some()), 0);
-    h.stop();
-}
-
-/// Run an existing-project set-up whose workspace generation plays `then`,
-/// and return the Panels step's last report.
-fn generation_ending(
-    then: Vec<Step>,
-    stop: bool,
-) -> (Harness, polywright_core::worker::CreationProgress) {
-    let calls = then.len() > 1;
-    let mut h = existing_rig(then).start();
-    let creator = start_creator(&mut h, CreatorMode::ExistingProject);
-    answer_first(&mut h, &creator);
-    accept_proposal(&mut h, &creator);
-    let (fresh, _) = project_agent_opened(&mut h);
-    if stop {
-        h.next(
-            "the generation's turn",
-            &|e| matches!(e, Event::TurnStarted { conversation, .. } if *conversation == fresh),
-        );
-        // A turn that makes something first is stopped only once it has:
-        // once Muse is asked again, with what its tool calls answered.
-        polywright_testkit::wait_until("the turn's tool calls are answered", &mut || {
-            !calls
-                || h.rig.reasoner.requests().last().is_some_and(|request| {
-                    matches!(
-                        request.history.last(),
-                        Some(polywright_backend::TurnItem::ToolResult { .. })
-                    )
-                })
-        });
-        h.send(Command::StopTurn(fresh.clone()));
-    }
-    assert_eq!(finished(&mut h), fresh);
-    let all = h.all();
-    let last = progress(&all).pop().unwrap();
-    (h, last)
-}
-
-#[test]
-fn a_generation_without_a_model_fails_its_step_and_still_finishes() {
-    let (h, last) = generation_ending(
-        vec![fails(ReasonerError::NoCredentials(
-            "no key in the keychain".to_string(),
-        ))],
-        false,
-    );
-    assert_eq!(
-        last,
-        step(
-            CreationStep::Panels,
-            StepState::Failed(NEEDS_MODEL.to_string()),
-            Some("no API key: no key in the keychain")
-        )
-    );
-    h.stop();
-}
-
-#[test]
-fn a_generation_that_adds_no_panels_says_so() {
-    let (h, last) = generation_ending(vec![reply("Nothing fits yet.")], false);
-    assert_eq!(
-        last,
-        step(
-            CreationStep::Panels,
-            StepState::Failed(NO_PANELS.to_string()),
-            None
-        )
-    );
-    h.stop();
-}
-
-#[test]
-fn a_stopped_generation_says_so_and_still_finishes() {
-    let stopped = Step {
-        gate: Gate::Cancel,
-        events: Vec::new(),
-        outcome: outcome(Vec::new(), polywright_backend::StopReason::Cancelled),
-    };
-    let (h, last) = generation_ending(vec![stopped], true);
-    assert_eq!(
-        last,
-        step(
-            CreationStep::Panels,
-            StepState::Failed(PANELS_STOPPED.to_string()),
-            None
-        )
-    );
-    h.stop();
-}
-
-#[test]
-fn a_stopped_generation_keeps_the_panels_it_made() {
-    let made = calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]);
-    let stopped = Step {
-        gate: Gate::Cancel,
-        events: Vec::new(),
-        outcome: outcome(Vec::new(), polywright_backend::StopReason::Cancelled),
-    };
-    let (h, last) = generation_ending(vec![made, stopped], true);
-    assert_eq!(
-        last,
-        step(CreationStep::Panels, StepState::Done, Some("1 panel"))
-    );
     h.stop();
 }

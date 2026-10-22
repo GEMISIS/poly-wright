@@ -30,7 +30,7 @@ use polywright_core::worker::{CreationStep, Event, StepState};
 
 use crate::conversation::Conversation;
 use crate::creator::SET_UP;
-use crate::generate::{Designer, Generation, Progress};
+use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress};
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 use crate::turn::conversation;
@@ -124,14 +124,11 @@ impl Service {
         let designer = match (record.task(PANELS_TASK), &record.panels_request) {
             (Some(_), _) => Designer::Working(Progress::default()),
             (None, Some(request)) => Designer::Waiting(request.clone()),
-            (None, None) => Designer::Off,
+            (None, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
         };
         let next = {
             let mut state = self.state();
-            conversation(&mut state, &agent).generation = Some(Generation {
-                designer,
-                ..Generation::default()
-            });
+            conversation(&mut state, &agent).generation = Some(Generation { designer });
             self.decide(&mut state, &agent)
         };
         self.resume(&agent, next);

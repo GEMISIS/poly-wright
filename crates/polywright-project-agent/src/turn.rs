@@ -34,7 +34,6 @@ use crate::budget::{self, Budget};
 use crate::calls::Call;
 use crate::context;
 use crate::conversation::{Asked, Purpose, Queued, Turn, new_message, tool_result};
-use crate::generate::generation_outcome;
 use crate::service::{Service, State, Target};
 
 /// The most tool rounds the Project Agent may take for one message from the
@@ -380,7 +379,6 @@ impl Service {
             ids,
             targets,
             conversations,
-            starting_agents,
             ..
         } = state;
         let conversation = conversations
@@ -421,12 +419,7 @@ impl Service {
         } else if conversation.resume {
             conversation.resume = false;
         } else {
-            // What the user sent comes first: the workspace generation's
-            // turn never keeps them waiting.
-            let queued = match conversation.queue.pop_front() {
-                Some(queued) => queued,
-                None => self.start_generation(conversation, starting_agents)?.into(),
-            };
+            let queued = conversation.queue.pop_front()?;
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
                 .iter()
@@ -581,7 +574,6 @@ impl Service {
     fn end_turn(self: &Arc<Self>, id: &ConversationId, turn: &Turn, end: End) -> Option<Turn> {
         let mut state = self.state();
         state.targets.remove(&turn.activity);
-        let generated = generation_outcome(conversation(&mut state, id), &end);
         let failed = matches!(end, End::Failed(_));
         let (notice, outcome) = match end {
             End::Done(stop) => (stop_notice(stop), ActivityOutcome::Succeeded),
@@ -614,11 +606,6 @@ impl Service {
             id: turn.activity,
             outcome,
         });
-        // Report the generation once its turn has fully ended, so the
-        // conversation the project opens on is complete.
-        if let Some((step, detail)) = generated {
-            self.finish_generation(id, step, detail);
-        }
         // After a model failure, check the setup again (a missing or rejected
         // key shows there), once the user has been told what happened.
         if failed {

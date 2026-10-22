@@ -145,11 +145,7 @@ fn dispatch_needs_a_ready_backend_and_project_state() {
         no_state,
         vec![
             call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
-            call(
-                "v",
-                PROPOSE_PANEL,
-                json!({"id": "v", "title": "V", "pipeui": {"pipeui": 1, "ui": {"kind": "text"}}}),
-            ),
+            call("v", READ_PANEL, json!({"id": "v"})),
         ],
     );
     assert_eq!(got, [error(NO_STATE), error(NO_STATE)]);
@@ -278,8 +274,8 @@ fn messages_for_a_conversation_that_is_not_open_are_refused() {
 fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
     let tools = "read_file, list_dir, search_files, check_environment, ask_user, record_assumption, \
                  dispatch_specialist, follow_up_task, task_status, stop_task, message_task, \
-                 create_specialist, check_capability, keep_attachment, save_item, propose_panel, \
-                 read_panel, panel_versions, restore_panel, report_bug, mystery_tool";
+                 create_specialist, check_capability, keep_attachment, save_item, read_panel, \
+                 panel_versions, restore_panel, report_bug, mystery_tool";
     let got = results(
         Rig::new(Vec::new()),
         vec![
@@ -326,7 +322,7 @@ fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
         TASK_STATUS,
         STOP_TASK,
         MESSAGE_TASK,
-        PROPOSE_PANEL,
+        READ_PANEL,
     ];
     let bad = json!({
         "path": 7, "query": 7, "question": 7, "summary": 7, "specialist": 7, "id": 7, "task": 7

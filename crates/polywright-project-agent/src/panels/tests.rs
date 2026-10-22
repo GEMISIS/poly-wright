@@ -109,16 +109,6 @@ fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
 }
 
 #[test]
-fn a_document_sent_as_a_string_that_is_not_json_says_where() {
-    let why = document_of(Value::String(r#"{"pipeui": 1}}"#.to_string())).unwrap_err();
-    assert!(
-        why.starts_with("`pipeui` was sent as a string, and it is not JSON: line 1, column 14"),
-        "{why}"
-    );
-    assert!(why.contains("an extra closing `}`"), "{why}");
-}
-
-#[test]
 fn a_panel_names_only_kinds_the_project_has() {
     let document = json!({
         "edits": ["file", "fil", 3],

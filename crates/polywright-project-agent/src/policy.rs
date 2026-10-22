@@ -185,11 +185,6 @@ pub fn ask_before_dispatch(preferences: &EffectivePreferences, spends: bool) -> 
     }
 }
 
-/// Whether a proposed view is accepted without asking: only under Autonomous.
-pub fn accept_view(preferences: &EffectivePreferences) -> bool {
-    preferences.autonomy == AutonomyLevel::Autonomous
-}
-
 /// Whether a project specialist the agent creator designed is saved without
 /// asking. Saving one is a two-way door: it can be removed again, and it
 /// works in a private copy of the project whose changes land with undo, so

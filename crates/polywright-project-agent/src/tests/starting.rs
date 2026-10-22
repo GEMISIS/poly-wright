@@ -4,7 +4,7 @@
 //! The fixtures may use any domain's words; what PolyWright ships may not.
 
 use polywright_backend::tools::{CHECK_CAPABILITY, PROPOSE_PROJECT, ProposedAgent};
-use polywright_backend::{BackendError, TaskRequest, TurnItem, TurnRequest};
+use polywright_backend::{BackendError, TaskRequest, TurnItem};
 use polywright_core::capability::{CapabilityStatus, ModelInfo, ProviderInfo};
 use polywright_core::conversation::{Answer, CreatorMode};
 use polywright_core::pipe_items::Dispatch;
@@ -19,7 +19,6 @@ use super::designer::with_designer;
 use super::kinds::{brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
-use crate::generate::GENERATE_KINDS;
 use crate::panels::PANEL_DESIGNER;
 use crate::pipeui::PanelDispatch;
 use crate::starting::{AGENTS_HEADING, FIX_PROPOSAL, NOTHING_CAN};
@@ -453,28 +452,11 @@ fn a_game_that_exists_keeps_its_kinds_where_its_files_are_and_its_panels_edit_th
             .contains("Kinds it consumes: level.\nKinds it produces: sprite.")
     );
 
-    // The Project Agent makes its panels as editors of its kinds.
-    let text = last_user(&h.requests(2)[1]);
-    assert!(text.contains(GENERATE_KINDS), "{text}");
-    assert!(
-        text.contains(
-            "- sprite-artist (Sprite artist): consumes level; produces sprite (being set up)"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("Workflow:\n- draw sprites: level -> sprite, by the agent sprite-artist"),
-        "{text}"
-    );
+    // The Project Agent never makes the panels: only the panel designer
+    // does, and this build has none.
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 1);
     h.stop();
-}
-
-/// The text of `request`'s last user item.
-fn last_user(request: &TurnRequest) -> String {
-    match last_item(request) {
-        TurnItem::User { text, .. } => text,
-        other => unreachable!("{other:?}"),
-    }
 }
 
 #[test]

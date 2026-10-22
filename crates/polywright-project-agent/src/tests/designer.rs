@@ -5,9 +5,7 @@
 use std::path::Path;
 
 use polywright_backend::fake::FakeBackendCall;
-use polywright_backend::tools::{
-    DISPATCH_SPECIALIST, PANEL_BUILDER_STAGE, PROPOSE_PANEL, PROPOSE_PROJECT,
-};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, PANEL_BUILDER_STAGE, PROPOSE_PROJECT};
 use polywright_backend::{SpecialistDefinition, TaskEvent, TaskRequest, TurnItem, WorkerOutput};
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
 use polywright_core::panel::{self, PanelStorage};
@@ -20,14 +18,14 @@ use serde_json::{Value, json};
 
 use super::creator::{
     accept_proposal, creator_rig, finished, progress, project_agent_opened, proposal,
-    start_creator, step, view,
+    start_creator, step,
 };
 use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
 use crate::fence::recipe_index;
 use crate::generate::{
-    ASK_ANY_TIME, CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING,
-    STARTING_REQUEST, added_card, countdown, planned_label,
+    ASK_ANY_TIME, CHECKING, DESIGN_TASK, DESIGN_TITLE, NO_PANELS_MADE, PANELS_FAILED,
+    PANELS_WAITING, PLANNING, STARTING_REQUEST, added_card, countdown, planned_label,
 };
 use crate::panels::{FIX_THEM, KEPT_OUT, OUTSIDE, PANEL_DESIGNER};
 use crate::pipeline::{BUILD_TASK, NO_BUILDER, PLANNED_STAGE};
@@ -630,16 +628,8 @@ fn ready() -> BackendStatus {
     }
 }
 
-/// The Project Agent making the panels itself: one view, then a reply.
-fn generating() -> Vec<Step> {
-    vec![
-        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
-        reply("Added a roadmap."),
-    ]
-}
-
 #[test]
-fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent() {
+fn a_designer_that_fails_or_makes_nothing_fails_the_panels_step_and_nothing_else_makes_them() {
     let failed = || TaskStatus::Failed {
         message: "the plan stage errored".to_string(),
     };
@@ -658,50 +648,56 @@ fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent
             TaskStatus::Succeeded => TaskDisposition::Landed,
             _ => TaskDisposition::Pending,
         };
-        let (mut h, fresh, task) = designing(generating());
+        let (mut h, fresh, task) = designing(Vec::new());
         if let Some(ids) = ids {
             planned(&h, &task, ids);
             h.rig.backend.inner.set_worker_outputs(Ok(Vec::new()));
         }
         finish(&h, &task, status, summary);
         assert_eq!(finished(&mut h), fresh);
-        let requests = h.requests(2);
-        assert_eq!(
-            requests[1].history,
-            vec![TurnItem::user(GENERATE.to_string())]
-        );
+        // The Project Agent makes no panels of its own: it is never asked.
+        h.sync();
+        assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
+        assert!(h.rig.store.inner.load_workspace().unwrap().views.is_empty());
         // A failed one keeps its workspace for "Land anyway"; one that made
         // nothing lands what it did.
         assert_eq!(record(&h, &task).disposition, kept);
         let steps = panels_steps(&h.all());
         assert_eq!(steps[0], running(PLANNING));
         assert_eq!(
-            steps[steps.len() - 2..],
-            [
-                (StepState::Running, None),
-                (StepState::Done, Some("1 panel".to_string()))
-            ]
+            steps.last(),
+            Some(&(
+                StepState::Failed(PANELS_FAILED.to_string()),
+                Some(NO_PANELS_MADE.to_string())
+            ))
+        );
+        let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
+        assert!(
+            shown.iter().any(|m| matches!(&m.content,
+                MessageContent::Notice { text, tone: NoticeTone::Warning }
+                    if text.starts_with("The starting panels weren't made: "))),
+            "{shown:#?}"
         );
         h.stop();
     }
 }
 
 #[test]
-fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
+fn a_designer_that_cannot_start_says_so_and_nothing_else_makes_the_panels() {
     // Leviath is not there.
     let missing = BackendStatus::NotInstalled {
         hint: "brew install leviath".to_string(),
     };
-    let mut h = unscaffolded(generating(), missing);
+    let mut h = unscaffolded(Vec::new(), missing);
     finished(&mut h);
     assert!(h.rig.backend.started().is_empty());
-    assert_eq!(
-        panels_steps(&h.all()),
-        [
-            (StepState::Running, None),
-            (StepState::Done, Some("1 panel".to_string()))
-        ]
-    );
+    let steps = panels_steps(&h.all());
+    assert_eq!(steps.len(), 1, "{steps:?}");
+    assert_eq!(steps[0].0, StepState::Failed(PANELS_FAILED.to_string()));
+    let why = steps[0].1.clone().unwrap();
+    assert!(why.contains("brew install leviath"), "{why}");
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
     h.stop();
 
     // Its workspace cannot be made.
@@ -713,9 +709,6 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
         empty,
     )])]));
     rig.lander.fail("open");
-    for step in generating() {
-        rig.reasoner.push(step);
-    }
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A todo app");
@@ -723,9 +716,11 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
     finished(&mut h);
     let steps = panels_steps(&h.all());
     assert_eq!(steps[0], running(PLANNING));
-    assert_eq!(
-        steps.last(),
-        Some(&(StepState::Done, Some("1 panel".to_string())))
+    let last = steps.last().unwrap();
+    assert_eq!(last.0, StepState::Failed(PANELS_FAILED.to_string()));
+    assert!(
+        last.1.as_deref().unwrap().contains("couldn't open"),
+        "{last:?}"
     );
     h.stop();
 }
@@ -813,12 +808,11 @@ fn a_message_sent_while_the_starting_panels_build_is_answered_at_once() {
 }
 
 #[test]
-fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
-    let mut then = vec![gated(reply("First answer.")), reply("Second answer.")];
-    then.extend(generating());
+fn a_failed_designer_never_keeps_a_message_waiting() {
+    let then = vec![gated(reply("First answer.")), reply("Second answer.")];
     let (mut h, fresh, task) = designing(then);
     // The user asks; the answer is still being written when the designer
-    // fails, so the Project Agent is to make the panels itself.
+    // fails.
     h.say(&fresh, "First question");
     h.requests(2);
     finish(
@@ -829,6 +823,10 @@ fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
         },
         "",
     );
+    h.until("setting up to finish", &|seen| {
+        seen.iter()
+            .any(|e| matches!(e, Event::CreationFinished { .. }))
+    });
     h.next(
         "the designer's end",
         &|e| matches!(e, Event::TaskUpdated(r) if r.id == task && r.status.is_terminal()),
@@ -839,24 +837,23 @@ fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
         &|c| matches!(c, MessageContent::Text { text } if text == "Second question"),
     );
     h.rig.reasoner.release();
-    // Both questions are answered before its panels' turn.
     h.message(
         "the second answer",
         &|c| matches!(c, MessageContent::Text { text } if text == "Second answer."),
     );
-    assert_eq!(finished(&mut h), fresh);
-    let requests = h.requests(5);
+    let requests = h.requests(3);
     assert_eq!(
         requests[2].history.last(),
         Some(&TurnItem::user("Second question".to_string()))
     );
-    assert_eq!(
-        requests[3].history.last(),
-        Some(&TurnItem::user(GENERATE.to_string()))
-    );
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 3, "no turn for the panels");
     assert_eq!(
         panels_steps(&h.all()).last(),
-        Some(&(StepState::Done, Some("1 panel".to_string())))
+        Some(&(
+            StepState::Failed(PANELS_FAILED.to_string()),
+            Some(NO_PANELS_MADE.to_string())
+        ))
     );
     h.stop();
 }
@@ -971,7 +968,7 @@ fn planning_early(steps: Vec<Step>) -> (Harness, TaskId, TaskId) {
 
 #[test]
 fn a_planned_designer_waiting_for_its_scaffold_can_be_stopped() {
-    let (mut h, scaffold, planner) = planning_early(generating());
+    let (mut h, scaffold, planner) = planning_early(Vec::new());
     running_in(&h, &planner, "run_plan", "plan");
     finish(&h, &planner, TaskStatus::Succeeded, &plan(&["roadmap"]));
     h.until("the plan", &|seen| {
@@ -988,20 +985,26 @@ fn a_planned_designer_waiting_for_its_scaffold_can_be_stopped() {
             .calls()
             .contains(&FakeBackendCall::Cancel(planner.clone()))
     );
-    // So the Project Agent makes the panels once the scaffold lands.
+    // Once the scaffold lands, the step says no panels were made: the
+    // Project Agent never makes them itself.
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
     finished(&mut h);
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
     assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::user(GENERATE.to_string())]
+        panels_steps(&h.all()).last(),
+        Some(&(
+            StepState::Failed(PANELS_FAILED.to_string()),
+            Some(NO_PANELS_MADE.to_string())
+        ))
     );
     assert_eq!(h.rig.backend.started().len(), 2, "no builder");
     h.stop();
 }
 
 #[test]
-fn a_planner_that_ends_before_the_scaffold_lands_leaves_the_panels_to_the_project_agent() {
-    let (mut h, scaffold, planner) = planning_early(generating());
+fn a_planner_that_ends_before_the_scaffold_lands_fails_the_panels_step() {
+    let (mut h, scaffold, planner) = planning_early(Vec::new());
     // A later scaffold stage starts nothing more.
     h.rig.backend.emit(
         &scaffold,
@@ -1026,18 +1029,22 @@ fn a_planner_that_ends_before_the_scaffold_lands_leaves_the_panels_to_the_projec
     );
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
     finished(&mut h);
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
     assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::user(GENERATE.to_string())]
+        panels_steps(&h.all()).last(),
+        Some(&(
+            StepState::Failed(PANELS_FAILED.to_string()),
+            Some(NO_PANELS_MADE.to_string())
+        ))
     );
     assert_eq!(h.rig.backend.started().len(), 2);
     h.stop();
 }
 
 #[test]
-fn a_planner_that_cannot_start_early_leaves_the_panels_to_the_project_agent() {
-    let mut steps = vec![calls(vec![call("p", PROPOSE_PROJECT, proposal())])];
-    steps.extend(generating());
+fn a_planner_that_cannot_start_early_is_started_again_when_setting_up_ends() {
+    let steps = vec![calls(vec![call("p", PROPOSE_PROJECT, proposal())])];
     let rig = with_designer(creator_rig(steps));
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
@@ -1059,13 +1066,17 @@ fn a_planner_that_cannot_start_early_leaves_the_panels_to_the_project_agent() {
         )
     });
     h.rig.lander.clear("open");
+    // The scaffold lands, and the designer's start is tried again, now that
+    // its workspace can be made; the Project Agent never makes the panels.
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
-    finished(&mut h);
+    project_agent_opened(&mut h);
+    h.task_started();
     assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::user(GENERATE.to_string())]
+        h.rig.backend.wait_started(2).len(),
+        2,
+        "the designer started"
     );
-    assert_eq!(h.rig.backend.started().len(), 1, "only the scaffolder");
+    assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
     h.stop();
 }
 

@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use polywright_backend::TaskEvent;
-use polywright_backend::tools::PROPOSE_PANEL;
 use polywright_core::conversation::{ConversationKind, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::landing::Lander;
@@ -14,9 +13,10 @@ use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus}
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{Command, ConversationId, Event, TaskId};
 
-use super::creator::{finished, progress, project_agent_opened, step, view};
+use super::creator::{finished, progress, project_agent_opened, step};
 use super::support::*;
 use crate::creator::SET_UP;
+use crate::generate::{NO_DESIGNER, NO_PANELS_MADE, PANELS_FAILED};
 use crate::panels::PANEL_DESIGNER;
 use crate::resume::SCAFFOLD_STOPPED;
 
@@ -31,9 +31,7 @@ fn agent() -> ConversationId {
 /// A record of setting up "Todo", as far as `steps` went.
 fn record(mode: CreatorMode, steps: &[(CreationStep, StepState)]) -> CreationRecord {
     let mut record = CreationRecord::started(mode, "Todo", &interview(), "p");
-    if mode == CreatorMode::NewProject {
-        record.panels_request = Some("The starting panels.".to_string());
-    }
+    record.panels_request = Some("The starting panels.".to_string());
     for (step, state) in steps {
         record.progressed(CreationProgress {
             step: *step,
@@ -95,14 +93,6 @@ fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) ->
     rig
 }
 
-/// The Project Agent's generation: one panel, then a reply.
-fn generating() -> Vec<Step> {
-    vec![
-        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
-        reply("Added a roadmap."),
-    ]
-}
-
 /// Open the project, and return the steps setting up resumed with.
 fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
     h.send(Command::OpenConversation);
@@ -137,7 +127,7 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on() {
         TaskStatus::Running { stage: None },
         Some("run-s"),
     );
-    let mut h = resumable(&record, &[running], generating()).start();
+    let mut h = resumable(&record, &[running], Vec::new()).start();
     let (mode, steps) = reopen(&mut h);
     assert_eq!(mode, CreatorMode::NewProject);
     assert_eq!(steps, record.steps);
@@ -181,7 +171,7 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on() {
     assert!(saved.finished);
     assert_eq!(saved.agent, Some(fresh));
     assert!(saved.settled(CreationStep::Scaffold));
-    assert_eq!(saved.panels, ["roadmap"]);
+    assert!(saved.panels.is_empty());
     // The interview's proposal got the scaffolder's result.
     let (text, is_error) = super::creator::saved_result(&h.rig, &interview(), "p");
     assert!(!is_error);
@@ -202,7 +192,7 @@ fn a_scaffolder_that_ended_while_away_is_finished_now() {
         .tasks
         .insert(SCAFFOLD_TASK.to_string(), TaskId("s".to_string()));
     let ended = task("s", "scaffolder", TaskStatus::Succeeded, Some("run-s"));
-    let mut h = resumable(&record, &[ended], generating()).start();
+    let mut h = resumable(&record, &[ended], Vec::new()).start();
     reopen(&mut h);
     let (fresh, _) = project_agent_opened(&mut h);
     assert_eq!(finished(&mut h), fresh);
@@ -221,7 +211,7 @@ fn a_scaffolder_that_never_started_says_so_and_the_project_opens() {
         CreatorMode::NewProject,
         &[(CreationStep::SaveConfig, StepState::Running)],
     );
-    let mut h = resumable(&record, &[], generating()).start();
+    let mut h = resumable(&record, &[], Vec::new()).start();
     reopen(&mut h);
     let (fresh, messages) = project_agent_opened(&mut h);
     assert_eq!(
@@ -255,7 +245,7 @@ fn a_scaffolder_that_never_started_says_so_and_the_project_opens() {
         CreatorMode::ExistingProject,
         &[(CreationStep::SaveConfig, StepState::Done)],
     );
-    let mut h = resumable(&record, &[], generating()).start();
+    let mut h = resumable(&record, &[], Vec::new()).start();
     reopen(&mut h);
     finished(&mut h);
     let all = h.all();
@@ -279,7 +269,7 @@ fn an_interview_that_had_not_ended_ends_now() {
             (CreationStep::Scaffold, StepState::Done),
         ],
     );
-    let mut h = resumable(&record, &[], generating()).start();
+    let mut h = resumable(&record, &[], Vec::new()).start();
     reopen(&mut h);
     let (_, messages) = project_agent_opened(&mut h);
     assert_eq!(
@@ -329,26 +319,24 @@ fn setting_up_whose_steps_are_all_over_only_says_so() {
 
 #[test]
 fn panels_that_had_not_started_start_now() {
-    // The panel designer was to make them: it isn't in this build, so the
-    // Project Agent does.
+    // The panel designer was to make them: it isn't in this build, and
+    // nothing else makes panels, so the step fails and the project opens.
     for request in [true, false] {
         let record = handed_over(Some(StepState::Pending), request);
-        let mut h = resumable(&record, &[], generating()).start();
+        let mut h = resumable(&record, &[], Vec::new()).start();
         reopen(&mut h);
-        match h.next("the Project Agent's conversation", &|e| {
-            matches!(e, Event::ConversationOpened { .. })
-        }) {
-            Event::ConversationOpened { conversation, .. } => assert_eq!(conversation, agent()),
-            other => unreachable!("{other:?}"),
-        }
         assert_eq!(finished(&mut h), agent());
         let all = h.all();
+        assert!(all.iter().any(
+            |e| matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
+        ));
         assert_eq!(
             progress(&all).last(),
             Some(&step(
                 CreationStep::Panels,
-                StepState::Done,
-                Some("1 panel")
+                StepState::Failed(PANELS_FAILED.to_string()),
+                // With no request kept to start from, there is nothing to ask.
+                Some(if request { NO_DESIGNER } else { NO_PANELS_MADE })
             ))
         );
         assert!(saved(&h).finished);
@@ -357,7 +345,7 @@ fn panels_that_had_not_started_start_now() {
 }
 
 #[test]
-fn a_panel_designer_that_failed_while_away_hands_the_panels_to_the_agent() {
+fn a_panel_designer_that_failed_while_away_fails_the_panels_step() {
     let mut record = handed_over(Some(StepState::Running), true);
     record
         .tasks
@@ -370,11 +358,20 @@ fn a_panel_designer_that_failed_while_away_hands_the_panels_to_the_agent() {
         },
         Some("run-d"),
     );
-    let mut h = resumable(&record, &[failed], generating()).start();
+    let mut h = resumable(&record, &[failed], Vec::new()).start();
     reopen(&mut h);
     assert_eq!(finished(&mut h), agent());
     assert!(h.rig.backend.followed().is_empty());
-    assert_eq!(saved(&h).panels, ["roadmap"]);
+    assert!(saved(&h).panels.is_empty());
+    let all = h.all();
+    assert_eq!(
+        progress(&all).last(),
+        Some(&step(
+            CreationStep::Panels,
+            StepState::Failed(PANELS_FAILED.to_string()),
+            Some(NO_PANELS_MADE)
+        ))
+    );
     h.stop();
 }
 
