@@ -267,15 +267,15 @@ fn attachment_key(text: &str) -> Result<ItemKey, String> {
     }
 }
 
-/// The slot of `kind` an attachment's `part` fills: the one `named`, which
-/// must take its type, or else the first that does.
+/// The slot of `kind` an attachment's `part` fills: the one `named`, or
+/// else the first that takes its type, or else the kind's first. A slot is
+/// never refused a file for its type: the record says what the file is.
 fn slot(
     catalog: &KindCatalog,
     kind: &KindId,
     named: Option<&str>,
     part: &PartRef,
 ) -> Result<PartSlot, String> {
-    let mime = &part.blob.mime_type;
     let chosen = match named {
         Some(name) => catalog
             .slot(kind.as_str(), name)
@@ -284,13 +284,11 @@ fn slot(
             kind: kind.clone(),
             slot: None,
         }
-        .slot_for(catalog, mime)
-        .ok_or_else(|| format!("No part of a {kind} takes {mime}."))?,
+        .slot_for(catalog, &part.blob.mime_type)
+        .or_else(|| catalog.get(kind.as_str()).and_then(|def| def.parts.first()))
+        .ok_or_else(|| format!("A {kind} keeps no files, so nothing can be kept as one."))?,
     };
-    match catalog.accepts(kind.as_str(), &chosen.name, mime) {
-        true => Ok(chosen.clone()),
-        false => Err(format!("A {kind}'s {} doesn't take {mime}.", chosen.name)),
-    }
+    Ok(chosen.clone())
 }
 
 /// The extension a kept file gets: the attachment's name's, or else its

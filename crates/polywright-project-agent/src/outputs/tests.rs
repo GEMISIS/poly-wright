@@ -10,7 +10,7 @@ use super::*;
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 
-const PNG: &[u8] = b"\x89PNG frame";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n frame";
 
 fn task() -> TaskId {
     TaskId("task_1".to_string())
@@ -377,7 +377,7 @@ fn a_picture_in_a_format_its_slot_does_not_keep_is_redrawn_in_one_it_does() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_read_is_not_kept_and_other_types_are_not_redrawn() {
+fn a_picture_that_cannot_be_read_is_kept_as_it_is_and_other_types_are_not_redrawn() {
     let (unit, dir) = still_rig("image/png");
     unit.rig
         .backend
@@ -389,16 +389,17 @@ fn a_picture_that_cannot_be_read_is_not_kept_and_other_types_are_not_redrawn() {
         &record,
         vec![output("frame", "f.webp", "image/webp")],
     );
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(
-        notes[0].starts_with("\"frame\" wasn't kept: PolyWright couldn't make it image/png: "),
-        "{notes:?}"
-    );
+    // Bytes that aren't a picture stay as they are: no note, and the part
+    // says what they are.
+    assert_eq!(notes, Vec::<String>::new());
+    let kept = saved(&dir, "still/frame").unwrap();
+    assert_eq!(kept.parts[0].blob.mime_type.as_str(), "text/plain");
+    assert_eq!(kept.parts[0].blob.size, 13);
     // A clip has no other format to be redrawn in.
     let clip = vec![output("frame", "c.webm", "video/webm")];
     assert_eq!(keep(&unit, &record, clip), Vec::<String>::new());
     let item = saved(&dir, "still/frame").unwrap();
-    assert!(item.parts.is_empty(), "{item:?}");
+    assert_eq!(item.parts.len(), 1, "the clip took no part: {item:?}");
 }
 
 /// A task titled `title` asked for `prompt`, whose `outputs` land as new
@@ -545,20 +546,19 @@ fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
 }
 
 #[test]
-fn a_picture_that_is_only_background_is_not_kept_and_a_slot_without_png_is_left_alone() {
+fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_left_alone() {
     let spec = "{ alpha = true }";
-    let (unit, _) = sprite_rig("image/png", spec);
+    let (unit, dir) = sprite_rig("image/png", spec);
     let junk = record(plan(&[("sprite", None)], None));
     unit.rig
         .backend
         .inner
         .on_run_file(Ok(b"not a picture".to_vec()));
     let notes = keep(&unit, &junk, vec![output("junk", "j.png", "image/png")]);
-    assert!(
-        notes[0].starts_with("\"junk\" wasn't kept: PolyWright couldn't make it image/png: "),
-        "{notes:?}"
-    );
-    let (unit, _) = sprite_rig("image/png", spec);
+    assert_eq!(notes, Vec::<String>::new());
+    let item = saved(&dir, "sprite/junk").unwrap();
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "text/plain");
+    let (unit, dir) = sprite_rig("image/png", spec);
     let blank = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         4,
         4,
@@ -570,15 +570,15 @@ fn a_picture_that_is_only_background_is_not_kept_and_a_slot_without_png_is_left_
     let first = record(plan(&[("sprite", None)], None));
     let made = vec![output("blank", "b.png", "image/png")];
     let notes = keep(&unit, &first, made);
-    assert!(
-        notes[0].starts_with("\"blank\" wasn't kept: PolyWright couldn't make it fit its slot"),
-        "{notes:?}"
-    );
+    assert_eq!(notes, Vec::<String>::new());
+    let item = saved(&dir, "sprite/blank").unwrap();
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
     let (unit, dir) = sprite_rig("image/jpeg", spec);
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     let again = record(plan(&[("sprite", None)], None));
     let made = vec![output("jpg", "j.jpg", "image/jpeg")];
     assert_eq!(keep(&unit, &again, made), Vec::<String>::new());
     let item = saved(&dir, "sprite/jpg").unwrap();
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/jpeg");
+    // Its bytes are a PNG's, and that is what the part says.
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
 }

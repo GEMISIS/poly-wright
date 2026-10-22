@@ -372,7 +372,8 @@ folder = "boards"
 "#,
     )
     .unwrap();
-    KindCatalog::with_project(vec![level, note, board]).0
+    let blank: KindDef = toml::from_str("id = \"blank\"\nname = \"Blank\"\n").unwrap();
+    KindCatalog::with_project(vec![level, note, board, blank]).0
 }
 
 #[test]
@@ -391,6 +392,19 @@ fn a_part_s_file_is_named_read_and_written_and_recorded() {
     assert!(part_target(&json!({"key": "nope"})).is_err());
     // Nothing to read yet.
     assert_eq!(read_part(&store, &catalog, root.path(), &target), Ok(None));
+    let item_less = part_target(&json!({"key": "level/one"})).unwrap();
+    // A file no slot takes still fills the kind's first, as what it is.
+    let sound = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item_less, "audio/wav", b"RIFF"),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(sound.parts[0].slot, "map");
+    assert_eq!(sound.parts[0].blob.mime_type.as_str(), "text/plain");
     // The first write goes where the kind keeps it, and is recorded.
     let map = br#"{"tiles": []}"#;
     fn write<'a>(target: &'a PartTarget, mime: &'a str, bytes: &'a [u8]) -> PartWrite<'a> {
@@ -467,7 +481,22 @@ fn a_part_s_file_is_named_read_and_written_and_recorded() {
     )
     .unwrap();
     assert_eq!(png.parts[1].path.as_str(), "levels/one-tileset.png");
-    assert_eq!(png.parts[1].blob.mime_type.as_str(), "image/png");
+    // The part records what the bytes are: these aren't a PNG.
+    assert_eq!(png.parts[1].blob.mime_type.as_str(), "text/plain");
+    let real = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(
+            &item,
+            "image/png",
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0],
+        ),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(real.parts[1].blob.mime_type.as_str(), "image/png");
     assert!(!root.path().join("levels/one-tileset.webp").exists());
     let odd = write_part(
         &store,
@@ -489,7 +518,7 @@ fn a_part_that_can_t_be_written_says_why() {
     let root = tempfile::tempdir().unwrap();
     let store = MemoryStateStore::default();
     let catalog = maps();
-    for (kind, id) in [("level", "one"), ("note", "n")] {
+    for (kind, id) in [("level", "one"), ("note", "n"), ("blank", "b")] {
         let record = ItemRecord::new(KindId::new(kind).unwrap(), ItemId(id.to_owned()));
         store.save_item(&record).unwrap();
     }
@@ -509,8 +538,7 @@ fn a_part_that_can_t_be_written_says_why() {
     assert!(attempt("level/one", "application/json", Some("note")).contains("only note"));
     assert!(attempt("level/one", "not a type", None).contains("is not a file type"));
     assert!(attempt("level/zzz", "application/json", None).contains("no item level/zzz"));
-    assert!(attempt("level/one", "audio/wav", None).contains("has no slot"));
-    assert!(attempt("level/one#map", "image/png", None).contains("doesn't take"));
+    assert!(attempt("blank/b", "audio/wav", None).contains("has no slot"));
     assert!(attempt("level/one#nope", "image/png", None).contains("has no slot"));
     assert!(attempt("note/n", "text/plain", None).contains("keeps no folder"));
     // A board with no title doesn't fit its kind.

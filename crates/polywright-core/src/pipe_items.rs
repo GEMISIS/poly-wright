@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+use leviath_core::mime::{MimeRegistry, MimeType};
 use pipeui_core::path::ProjectPath;
 
 use crate::ItemId;
@@ -482,7 +482,9 @@ pub fn part_target(value: &Value) -> Result<PartTarget, String> {
 }
 
 /// The slot `target` fills in `catalog`: the one it names, or its kind's
-/// first that takes `mime` (its first at all, with none).
+/// first that takes `mime`, else its first (and with no `mime`, its first).
+/// A slot is never refused a file for its type: the part records what the
+/// file is.
 fn slot_of(
     target: &PartTarget,
     catalog: &KindCatalog,
@@ -497,13 +499,10 @@ fn slot_of(
         |slot: &&crate::kind::PartSlot| mime.is_none_or(|mime| mime.matches_any(&slot.accepts));
     let found = match &target.slot {
         Some(named) => slots.iter().find(|slot| slot.name == *named),
-        None => slots.iter().find(fits),
+        None => slots.iter().find(fits).or(slots.first()),
     };
     let slot = found.ok_or_else(|| format!("{kind} has no slot for this file"))?;
-    match fits(&slot) {
-        true => Ok(slot.name.clone()),
-        false => Err(format!("{kind}'s {} doesn't take this file", slot.name)),
-    }
+    Ok(slot.name.clone())
 }
 
 /// The bytes of the file of the part `target` names, in the project at
@@ -591,7 +590,7 @@ pub fn write_part(
         // Gone already is as good as removed.
         let _ = std::fs::remove_file(root.join(was.as_str()));
     }
-    let part = PartRef::describe(&slot, path, &Blob::new(mime, bytes.to_vec()), &registry);
+    let part = PartRef::detect(&slot, path, bytes.to_vec(), &registry);
     match at {
         Some(at) => record.parts[at] = part,
         None => record.parts.push(part),

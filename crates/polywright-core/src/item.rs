@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use leviath_core::mime::{Blob, BlobRef, MimeRegistry, sha256_hex};
+use leviath_core::mime::{Blob, BlobRef, MimeRegistry, MimeType, sha256_hex};
 use pipeui_core::host::{ChangeKind, FileChange};
 use pipeui_core::path::ProjectPath;
 use serde::{Deserialize, Serialize};
@@ -176,10 +176,11 @@ impl ItemRecord {
 
     /// Every way the item breaks its kind in `catalog`, as sentences: an
     /// unknown kind, fields that do not fit its schema, a part in no slot
-    /// or of a type its slot does not take, a ref the kind does not have or
-    /// to the wrong kind, and more than one part or link where the kind
-    /// takes one. Empty when it fits. Whether linked items exist is not
-    /// checked here.
+    /// a ref the kind does not have or to the wrong kind, and more than one
+    /// part or link where the kind takes one. Empty when it fits. What a
+    /// part's file really is does not count: a part records what its file
+    /// is ([`PartRef::detect`]) and never fails for it. Whether linked
+    /// items exist is not checked here.
     pub fn problems(&self, catalog: &KindCatalog) -> Vec<String> {
         let kind = self.kind.as_str();
         if catalog.get(kind).is_none() {
@@ -193,11 +194,8 @@ impl ItemRecord {
             .collect();
         for part in &self.parts {
             let name = &part.slot;
-            let mime = &part.blob.mime_type;
             if catalog.slot(kind, name).is_none() {
                 out.push(format!("a {kind} has no part {name:?}"));
-            } else if !catalog.accepts(kind, name, mime) {
-                out.push(format!("its part {name:?} doesn't take {mime}"));
             }
         }
         let slots: Vec<&str> = self.parts.iter().map(|p| p.slot.as_str()).collect();
@@ -244,6 +242,15 @@ impl PartRef {
         }
     }
 
+    /// The part filling `slot` with the file at `path`, described as what
+    /// `bytes` really are ([`detect_mime`]), not as what the file was meant
+    /// to be: its type, size, hash and probes are the file's own.
+    pub fn detect(slot: &str, path: ProjectPath, bytes: Vec<u8>, registry: &MimeRegistry) -> Self {
+        let mime = detect_mime(&bytes, path.file_name(), registry);
+        let blob = Blob::new(mime, bytes).named(path.file_name());
+        Self::describe(slot, path, &blob, registry)
+    }
+
     /// How the part's file in the project at `root` compares with the
     /// record. Reads the whole file to hash it.
     pub fn status(&self, root: &Path) -> PartStatus {
@@ -266,6 +273,22 @@ impl PartRef {
     pub fn is_orphaned(&self, root: &Path) -> bool {
         root.join(self.path.as_str()).symlink_metadata().is_err()
     }
+}
+
+/// What `bytes` really are, whatever `name` says: the type their leading
+/// bytes identify; else the type of the name when it has no signature to
+/// check; else text when they are UTF-8; else opaque data. A `.png` that
+/// isn't a PNG is text or data, not `image/png`.
+pub fn detect_mime(bytes: &[u8], name: &str, registry: &MimeRegistry) -> MimeType {
+    if let Some(found) = registry.sniff(bytes) {
+        return found;
+    }
+    let named = registry.from_name(name).filter(|mime| {
+        registry
+            .row(mime.as_str())
+            .is_none_or(|row| row.magic.is_none())
+    });
+    named.unwrap_or_else(|| registry.resolve(None, None, bytes))
 }
 
 impl ItemRef {

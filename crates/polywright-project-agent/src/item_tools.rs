@@ -107,9 +107,9 @@ impl Service {
     }
 
     /// The part `text` makes for `record`, and its bytes: where the kind
-    /// keeps the slot's file, as the first text type the slot takes. Refused
-    /// when the kind keeps no files, the slot takes no text, or the file is
-    /// there already and isn't the item's own.
+    /// keeps the slot's file, as the first text type the slot names, else
+    /// markdown. Refused when the kind keeps no files or the file is there
+    /// already and isn't the item's own.
     fn text_part(
         &self,
         catalog: &KindCatalog,
@@ -125,18 +125,13 @@ impl Service {
             .accepts
             .iter()
             .filter(|pattern| pattern.starts_with("text/") && !pattern.ends_with('*'));
+        // The slot's own text type, else markdown: text is saved as text
+        // whatever the slot takes, and the part records that.
         let mime = own
             .map(String::as_str)
             .chain(TEXT_TYPES)
-            .filter_map(|candidate| MimeType::parse(candidate).ok())
-            .find(|mime| catalog.accepts(kind, &slot.name, mime))
-            .ok_or_else(|| {
-                format!(
-                    "A {kind}'s {} takes {}, not text.",
-                    slot.name,
-                    slot.accepts.join(", ")
-                )
-            })?;
+            .find_map(|candidate| MimeType::parse(candidate).ok())
+            .expect("a text type parses");
         let layout = catalog
             .get(kind)
             .and_then(|def| def.layout.clone())

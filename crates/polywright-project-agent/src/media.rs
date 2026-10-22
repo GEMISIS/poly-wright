@@ -1,4 +1,4 @@
-//! What every agent knows about media, and what PolyWright holds back.
+//! What every agent knows about media.
 //!
 //! **The models and media section** ([`Service::media_text`]): for each
 //! media type the project's kinds keep, which model makes it and which
@@ -9,23 +9,20 @@
 //! the Project Agent (its `media` region), the agent creator, the panel
 //! designer and every specialist run (their `media` input).
 //!
-//! **Landing** ([`Service::media_refusals`]): a task's file that is media
-//! for one of the project's kinds (in a kind's folder whose slots all take
-//! media, or of a media type a kind's slot takes) lands only when the task's
-//! own models can make that type, and only when its bytes really are that
-//! type. Otherwise it is held back, with a note naming the agent that makes
-//! it.
+//!
+//! Nothing here gates landing: every file a task creates or changes lands,
+//! whatever its path, folder or type. Fake media is prevented upstream, by
+//! this section, [`MEDIA_RULE`] in every agent's instructions, the Project
+//! Agent's routing rule and its dispatch to the agents that make media.
 
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
-use polywright_backend::tools::ProposedAgent;
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
+use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
 use polywright_core::capability::routing::{self, RuleSource};
-use polywright_core::capability::{ContentNeed, Direction, ModelInfo, guide, matches, overlaps};
+use polywright_core::capability::{ContentNeed, Direction, guide, overlaps};
 use polywright_core::kind::{KindCatalog, KindRef};
-use polywright_core::specialist::{ProjectSpecialist, needs_a_model, stage_models};
-use serde_json::Value;
+use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
 
 use crate::capabilities::Snapshot;
 use crate::service::Service;
@@ -197,103 +194,6 @@ pub(crate) fn section(
     text
 }
 
-/// A file held back from landing, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Refusal {
-    /// The file.
-    pub(crate) path: String,
-    /// Why, naming what makes it instead.
-    pub(crate) note: String,
-}
-
-/// A file that is one of the project's kinds' media.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MediaFile {
-    /// The media type it is, or the one its kind's folder expects.
-    pub(crate) mime: String,
-    /// The kind.
-    pub(crate) kind: String,
-}
-
-/// What a file at `path` is for `kinds`: media of a kind whose folder holds
-/// it and whose slots all take media (the first of their types), or of its
-/// own type when a kind's media slot takes it. `None` when it is no kind's
-/// media, such as a hidden file that keeps a folder (`.keep`, `.gitkeep`).
-pub(crate) fn media_for(
-    path: &str,
-    kinds: &KindCatalog,
-    registry: &MimeRegistry,
-) -> Option<MediaFile> {
-    let named = registry
-        .from_name(path)
-        .map(|mime| mime.as_str().to_string());
-    let name = path.rsplit('/').next().unwrap_or_default();
-    let hidden = name.starts_with('.');
-    // A folder's notes (a README, a markdown file) describe its media rather
-    // than pose as it, so only other files there count as the kind's media.
-    let notes = named.as_deref() == Some("text/markdown") || is_notes(name);
-    kinds.kinds().into_iter().find_map(|kind| {
-        let types: Vec<&String> = kind.parts.iter().flat_map(|slot| &slot.accepts).collect();
-        let media: Vec<&String> = types
-            .iter()
-            .copied()
-            .filter(|mime| is_media(mime, registry))
-            .collect();
-        let first = media.first()?;
-        let in_folder = kind.layout.as_ref().is_some_and(|layout| {
-            path.strip_prefix(layout.folder.trim_end_matches('/'))
-                .is_some_and(|rest| rest.starts_with('/'))
-        });
-        let typed = named
-            .clone()
-            .filter(|mime| media.iter().any(|pattern| matches(pattern, mime)));
-        let folder = (in_folder && !hidden && !notes && media.len() == types.len())
-            .then(|| (*first).clone());
-        typed.or(folder).map(|mime| MediaFile {
-            mime,
-            kind: kind.id.to_string(),
-        })
-    })
-}
-
-/// Whether the file `name` is a folder's notes by its name, such as
-/// `README`, `NOTES.txt` or `LICENSE`, whatever its extension.
-fn is_notes(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    matches!(stem.as_str(), "readme" | "notes" | "license" | "changelog")
-}
-
-/// Whether `bytes` really are `mime`: a type Leviath knows the leading
-/// bytes of must start with them, and bytes it recognizes must be of the
-/// same family.
-pub(crate) fn real(bytes: &[u8], mime: &str, registry: &MimeRegistry) -> bool {
-    let family = |mime: &str| mime.split('/').next().unwrap_or_default().to_string();
-    match registry.sniff(bytes) {
-        Some(found) => family(found.as_str()) == family(mime),
-        None => registry.row(mime).is_none_or(|row| row.magic.is_none()),
-    }
-}
-
-/// Whether one of `names` (a stage list's models) makes `mime`, as
-/// `models` describes them.
-fn makes(names: &[String], mime: &str, models: &[ModelInfo]) -> bool {
-    models.iter().any(|model| {
-        let named = names.iter().any(|name| match name.split_once('/') {
-            Some((provider, id)) if provider == model.provider => model.model == id,
-            _ => model.model == *name || bare_id(&model.model) == name,
-        });
-        named
-            && model
-                .output_types
-                .iter()
-                .any(|pattern| overlaps(pattern, mime))
-    })
-}
-
 impl Service {
     /// Give `launch` the section as its `media` input, when its graph takes
     /// one and the project's kinds keep media.
@@ -378,128 +278,6 @@ impl Service {
             );
         }
         text
-    }
-
-    /// The files of `changed` (paths in `workspace`) that `specialist`'s
-    /// task may not land: a kind's media its models can't make, or bytes
-    /// that aren't the media they claim to be.
-    pub(crate) fn media_refusals(
-        &self,
-        specialist: &str,
-        changed: &[String],
-        workspace: &std::path::Path,
-    ) -> Vec<Refusal> {
-        let Ok((kinds, registry)) = self.kinds() else {
-            return Vec::new();
-        };
-        let found: Vec<(&String, MediaFile)> = changed
-            .iter()
-            .filter(|path| !path.starts_with(polywright_core::MARKER_DIR))
-            .filter_map(|path| media_for(path, &kinds, &registry).map(|media| (path, media)))
-            .collect();
-        if found.is_empty() {
-            return Vec::new();
-        }
-        let agents = self.project_specialists();
-        let graph = match self.catalog.specialist(specialist) {
-            Some(definition) => definition.graph.clone(),
-            None => agents
-                .iter()
-                .find(|agent| agent.id == specialist)
-                .map_or(Value::Null, |agent| agent.graph.clone()),
-        };
-        let names: Vec<String> = stage_models(&graph)
-            .into_iter()
-            .flat_map(|stage| stage.models)
-            .collect();
-        let models = self.snapshot().map(|(models, _, _)| models).ok();
-        let starting: Vec<ProposedAgent> = self.state().starting_agents.values().cloned().collect();
-        let mut refused = Vec::new();
-        for (path, media) in found {
-            let bytes = std::fs::read(workspace.join(path)).unwrap_or_default();
-            let can = models
-                .as_ref()
-                .is_none_or(|models| makes(&names, &media.mime, models));
-            let note = match (can, real(&bytes, &media.mime, &registry)) {
-                (true, true) => continue,
-                (false, _) => format!(
-                    "{path} wasn't kept: {} files are {} made by a model, and {specialist}'s \
-                     models can't make that. {}",
-                    media.kind,
-                    media.mime,
-                    maker_words(&media, (&agents, &starting), &registry)
-                ),
-                (true, false) => format!(
-                    "{path} wasn't kept: it is named as {} but its bytes aren't. Media comes \
-                     from a model that makes it. {}",
-                    media.mime,
-                    maker_words(&media, (&agents, &starting), &registry)
-                ),
-            };
-            refused.push(Refusal {
-                path: path.clone(),
-                note,
-            });
-        }
-        refused
-    }
-}
-
-/// Which agent makes `media`'s kind and on what (of `agents`, the
-/// project's, then those of `starting` being set up), or that none does
-/// yet.
-fn maker_words(
-    media: &MediaFile,
-    (agents, starting): (&[ProjectSpecialist], &[ProposedAgent]),
-    registry: &MimeRegistry,
-) -> String {
-    let soon = starting
-        .iter()
-        .filter(|agent| {
-            agent
-                .produces
-                .iter()
-                .any(|kind| kind.kind.as_str() == media.kind)
-        })
-        .filter(|agent| agents.iter().all(|known| known.id != agent.id))
-        .map(|agent| format!("{} (being set up)", agent.id));
-    let makers: Vec<String> = agents
-        .iter()
-        .filter(|agent| {
-            agent
-                .produces
-                .iter()
-                .any(|kind| kind.kind.as_str() == media.kind)
-        })
-        .map(|agent| {
-            let needs = crate::repair::stage_needs(&agent.graph, registry);
-            let models: Vec<String> = stage_models(&agent.graph)
-                .into_iter()
-                .filter(|stage| {
-                    needs
-                        .iter()
-                        .any(|need| need.stage == stage.stage && !need.writes.is_empty())
-                })
-                .flat_map(|stage| stage.models)
-                .collect();
-            match models.is_empty() {
-                true => agent.id.clone(),
-                false => format!("{} ({})", agent.id, models.join(", ")),
-            }
-        })
-        .chain(soon)
-        .collect();
-    match makers.is_empty() {
-        true => format!(
-            "No agent makes {} yet: have the Project Agent create one that produces it, and \
-             PolyWright picks a model that makes {}.",
-            media.kind, media.mime
-        ),
-        false => format!(
-            "{} files are made by {}; dispatch it instead.",
-            media.kind,
-            makers.join(" or ")
-        ),
     }
 }
 
