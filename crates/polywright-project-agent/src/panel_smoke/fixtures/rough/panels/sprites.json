@@ -1,0 +1,1075 @@
+{
+  "description": "Make and touch up the consistent top-down pixel-art sprite set with Generate then native pixel editing.",
+  "edits": [
+    "sprite"
+  ],
+  "id": "sprites",
+  "pipes": [
+    {
+      "from": "sprites-items.value",
+      "to": "rows.items"
+    },
+    {
+      "from": "rows.table",
+      "to": "sprites.value"
+    },
+    {
+      "from": "sprites.select",
+      "to": "select-item.select"
+    },
+    {
+      "from": "sprites-items.value",
+      "to": "select-item.items"
+    },
+    {
+      "from": "select-item.selected",
+      "to": "target-for-remake.selected"
+    },
+    {
+      "from": "target-for-remake.target",
+      "to": "part.target"
+    },
+    {
+      "from": "target-for-remake.src",
+      "to": "preview.src"
+    },
+    {
+      "from": "target-for-remake.src",
+      "to": "sprite.src"
+    },
+    {
+      "from": "target-for-remake.fields",
+      "to": "fields.value"
+    },
+    {
+      "from": "remake.click",
+      "to": "remake-request.click"
+    },
+    {
+      "from": "select-item.selected",
+      "to": "remake-request.selected"
+    },
+    {
+      "from": "remake-request.remake",
+      "to": "make-again.dispatch"
+    },
+    {
+      "from": "select-item.selected",
+      "to": "remake-ready.selected"
+    },
+    {
+      "from": "maker.disabled",
+      "to": "remake-ready.blocked"
+    },
+    {
+      "from": "remake-ready.disabled",
+      "to": "remake.disabled"
+    },
+    {
+      "from": "select-item.selected",
+      "to": "update-request.selected"
+    },
+    {
+      "from": "fields.submit",
+      "to": "update-request.submit"
+    },
+    {
+      "from": "update-request.update",
+      "to": "update-fields.update"
+    },
+    {
+      "from": "new.click",
+      "to": "new-request.click"
+    },
+    {
+      "from": "new-request.create",
+      "to": "new-item.create"
+    },
+    {
+      "from": "generate.click",
+      "to": "make-new.dispatch"
+    },
+    {
+      "from": "tool.value",
+      "to": "sprite.tool"
+    },
+    {
+      "from": "colors.value",
+      "to": "sprite.color"
+    },
+    {
+      "from": "sprite.color",
+      "to": "colors.value"
+    },
+    {
+      "from": "undo.click",
+      "to": "sprite.undo"
+    },
+    {
+      "from": "redo.click",
+      "to": "sprite.redo"
+    },
+    {
+      "from": "save.click",
+      "to": "sprite.save"
+    },
+    {
+      "from": "sprite.can_undo",
+      "to": "undo.enabled"
+    },
+    {
+      "from": "sprite.can_redo",
+      "to": "redo.enabled"
+    },
+    {
+      "from": "sprite.dirty",
+      "to": "saved-status.dirty"
+    },
+    {
+      "from": "saved-status.status",
+      "to": "saved.value"
+    },
+    {
+      "from": "sprite.save",
+      "to": "part.write"
+    },
+    {
+      "from": "part.written",
+      "to": "status-note.value",
+      "via": [
+        "saved-note"
+      ]
+    },
+    {
+      "from": "new-item.created",
+      "to": "status-note.value",
+      "via": [
+        "created-note"
+      ]
+    },
+    {
+      "from": "update-fields.updated",
+      "to": "status-note.value",
+      "via": [
+        "updated-note"
+      ]
+    },
+    {
+      "from": "make-new.started",
+      "to": "status-note.value",
+      "via": [
+        "started-note"
+      ]
+    },
+    {
+      "from": "make-again.started",
+      "to": "status-note.value",
+      "via": [
+        "started-note"
+      ]
+    },
+    {
+      "from": "make-new.error",
+      "to": "status-note.value"
+    },
+    {
+      "from": "make-again.error",
+      "to": "status-note.value"
+    },
+    {
+      "from": "make-new.state",
+      "to": "run.value"
+    },
+    {
+      "from": "make-again.state",
+      "to": "run.value"
+    },
+    {
+      "from": "maker.status",
+      "to": "status.value"
+    },
+    {
+      "from": "maker.busy",
+      "to": "generate.busy"
+    },
+    {
+      "from": "maker.busy",
+      "to": "remake.busy"
+    },
+    {
+      "from": "maker.disabled",
+      "to": "generate.disabled"
+    }
+  ],
+  "pipeui": 1,
+  "schemas": {
+    "sprite-fields": {
+      "properties": {
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "sinks": {
+    "make-again": {
+      "agent": "sprite-artist",
+      "kind": "dispatch",
+      "prompt": "Make this sprite's picture again, keeping its style and what it is.",
+      "title": "Remake sprite"
+    },
+    "make-new": {
+      "agent": "sprite-artist",
+      "kind": "dispatch",
+      "prompt": "Make one new consistent top-down pixel-art sprite.",
+      "title": "Generate sprites"
+    },
+    "new-item": {
+      "kind": "item_create",
+      "of": "sprite"
+    },
+    "part": {
+      "kind": "item_part",
+      "of": "sprite"
+    },
+    "update-fields": {
+      "kind": "item_update",
+      "of": "sprite"
+    }
+  },
+  "sources": {
+    "maker": {
+      "agent": "sprite-artist",
+      "kind": "agent_status"
+    },
+    "sprites-items": {
+      "kind": "items",
+      "of": "sprite"
+    }
+  },
+  "title": "Sprites",
+  "transforms": {
+    "created-note": {
+      "config": {
+        "template": "Made {{id}} - press Generate to make its picture"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Made abc - press Generate to make its picture"
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "id": "abc",
+                "key": "sprite/abc"
+              }
+            }
+          },
+          "name": "says what was made"
+        }
+      ]
+    },
+    "new-request": {
+      "fire": [
+        "click"
+      ],
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "create": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/new-request.js",
+      "tests": [
+        {
+          "expect": {
+            "create": {
+              "json": {
+                "fields": {
+                  "title": "new sprite"
+                }
+              }
+            }
+          },
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "name": "new sprite fields"
+        }
+      ]
+    },
+    "remake-ready": {
+      "in": {
+        "blocked": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "selected": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "kind": "js",
+      "out": {
+        "disabled": "application/json"
+      },
+      "src": "transforms/remake-ready.js",
+      "tests": [
+        {
+          "expect": {
+            "disabled": {
+              "json": false
+            }
+          },
+          "inputs": {
+            "blocked": {
+              "json": false
+            },
+            "selected": {
+              "json": {
+                "id": "a",
+                "key": "sprite/a"
+              }
+            }
+          },
+          "name": "ready with a sprite open"
+        },
+        {
+          "expect": {
+            "disabled": {
+              "json": true
+            }
+          },
+          "inputs": {
+            "blocked": {
+              "json": false
+            }
+          },
+          "name": "disabled with nothing open"
+        },
+        {
+          "expect": {
+            "disabled": {
+              "json": true
+            }
+          },
+          "inputs": {
+            "blocked": {
+              "json": true
+            },
+            "selected": {
+              "json": {
+                "id": "a",
+                "key": "sprite/a"
+              }
+            }
+          },
+          "name": "disabled while agent not ready"
+        }
+      ]
+    },
+    "remake-request": {
+      "fire": [
+        "click"
+      ],
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        },
+        "selected": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "kind": "js",
+      "out": {
+        "remake": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/remake-request.js",
+      "tests": [
+        {
+          "expect": {
+            "remake": {
+              "json": {
+                "items": [
+                  "sprite/player"
+                ],
+                "target": "sprite/player"
+              }
+            }
+          },
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            },
+            "selected": {
+              "json": {
+                "id": "player",
+                "key": "sprite/player",
+                "parts": []
+              }
+            }
+          },
+          "name": "remake sends selected key as items and target"
+        },
+        {
+          "expect": {},
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "name": "nothing open nothing asked"
+        }
+      ]
+    },
+    "rows": {
+      "in": {
+        "items": "application/vnd.polywright.items+json"
+      },
+      "kind": "js",
+      "out": {
+        "table": "application/vnd.pipeui.table+json"
+      },
+      "src": "transforms/rows.js",
+      "tests": [
+        {
+          "expect": {
+            "table": {
+              "json": {
+                "columns": [
+                  {
+                    "key": "title",
+                    "label": "Title"
+                  },
+                  {
+                    "key": "file",
+                    "label": "Image"
+                  }
+                ],
+                "rows": [
+                  {
+                    "file": "made",
+                    "title": "player"
+                  },
+                  {
+                    "file": "not made yet",
+                    "title": "b"
+                  }
+                ]
+              }
+            }
+          },
+          "inputs": {
+            "items": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "title": "player"
+                    },
+                    "id": "player",
+                    "key": "sprite/player",
+                    "kind": "sprite",
+                    "parts": [
+                      {
+                        "mime": "image/png",
+                        "path": "assets/sprites/player-image.png",
+                        "sha256": "x",
+                        "size": 3,
+                        "slot": "image",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": []
+                  },
+                  {
+                    "fields": {},
+                    "id": "b",
+                    "key": "sprite/b",
+                    "kind": "sprite",
+                    "parts": [],
+                    "refs": []
+                  }
+                ],
+                "kind": "sprite"
+              }
+            }
+          },
+          "name": "one row per sprite with image state"
+        }
+      ]
+    },
+    "saved-note": {
+      "config": {
+        "template": "Saved {{key}}'s pixels"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Saved sprite/a's pixels"
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "key": "sprite/a"
+              }
+            }
+          },
+          "name": "says whose pixels were saved"
+        }
+      ]
+    },
+    "saved-status": {
+      "in": {
+        "dirty": "application/json"
+      },
+      "kind": "js",
+      "out": {
+        "status": "application/vnd.pipeui.status+json"
+      },
+      "src": "transforms/saved-status.js",
+      "tests": [
+        {
+          "expect": {
+            "status": {
+              "json": {
+                "level": "warn",
+                "text": "Unsaved edits"
+              }
+            }
+          },
+          "inputs": {
+            "dirty": {
+              "json": true
+            }
+          },
+          "name": "unsaved edits warn"
+        },
+        {
+          "expect": {
+            "status": {
+              "json": {
+                "level": "ok",
+                "text": "Saved"
+              }
+            }
+          },
+          "inputs": {
+            "dirty": {
+              "json": false
+            }
+          },
+          "name": "clean is saved"
+        }
+      ]
+    },
+    "select-item": {
+      "fire": [
+        "select"
+      ],
+      "in": {
+        "items": "application/vnd.polywright.items+json",
+        "select": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "selected": "application/json"
+      },
+      "src": "transforms/select-item.js",
+      "tests": [
+        {
+          "expect": {
+            "selected": {
+              "json": {
+                "fields": {
+                  "title": "player"
+                },
+                "id": "player",
+                "key": "sprite/player"
+              }
+            }
+          },
+          "inputs": {
+            "items": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "title": "player"
+                    },
+                    "id": "player",
+                    "key": "sprite/player"
+                  }
+                ],
+                "kind": "sprite"
+              }
+            },
+            "select": {
+              "json": {
+                "hit": {
+                  "row": 0
+                },
+                "type": "select"
+              }
+            }
+          },
+          "name": "picked row drives detail"
+        },
+        {
+          "expect": {},
+          "inputs": {
+            "items": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "title": "player"
+                    },
+                    "id": "player",
+                    "key": "sprite/player"
+                  }
+                ],
+                "kind": "sprite"
+              }
+            },
+            "select": {
+              "json": {
+                "hit": {
+                  "row": 4
+                },
+                "type": "select"
+              }
+            }
+          },
+          "name": "row past the end picks nothing"
+        }
+      ]
+    },
+    "started-note": {
+      "config": {
+        "template": "Started {{title}}: it shows here when it lands"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Started Generate sprites: it shows here when it lands"
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "task": "t1",
+                "title": "Generate sprites"
+              }
+            }
+          },
+          "name": "says what started"
+        }
+      ]
+    },
+    "target-for-remake": {
+      "in": {
+        "selected": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "kind": "js",
+      "out": {
+        "fields": "application/json",
+        "src": "application/vnd.pipeui.file-ref+json",
+        "target": "application/json"
+      },
+      "src": "transforms/target-for-remake.js",
+      "tests": [
+        {
+          "expect": {
+            "fields": {
+              "json": {
+                "title": "player"
+              }
+            },
+            "src": {
+              "json": {
+                "mime": "image/png",
+                "path": "assets/sprites/player-image.png",
+                "slot": "image",
+                "status": "present"
+              }
+            },
+            "target": {
+              "json": {
+                "key": "sprite/player",
+                "slot": "image"
+              }
+            }
+          },
+          "inputs": {
+            "selected": {
+              "json": {
+                "fields": {
+                  "title": "player"
+                },
+                "id": "player",
+                "key": "sprite/player",
+                "parts": [
+                  {
+                    "mime": "image/png",
+                    "path": "assets/sprites/player-image.png",
+                    "slot": "image",
+                    "status": "present"
+                  }
+                ]
+              }
+            }
+          },
+          "name": "open sprite gives target src and fields"
+        },
+        {
+          "expect": {},
+          "inputs": {
+            "selected": {
+              "json": null
+            }
+          },
+          "name": "nothing open nothing asked"
+        }
+      ]
+    },
+    "update-request": {
+      "fire": [
+        "submit"
+      ],
+      "in": {
+        "selected": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "submit": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "update": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/update-request.js",
+      "tests": [
+        {
+          "expect": {
+            "update": {
+              "json": {
+                "fields": {
+                  "title": "slime"
+                },
+                "key": "sprite/a"
+              }
+            }
+          },
+          "inputs": {
+            "selected": {
+              "json": {
+                "id": "a",
+                "key": "sprite/a"
+              }
+            },
+            "submit": {
+              "json": {
+                "title": "slime"
+              }
+            }
+          },
+          "name": "title save keeps key"
+        },
+        {
+          "expect": {},
+          "inputs": {
+            "submit": {
+              "json": {
+                "title": "slime"
+              }
+            }
+          },
+          "name": "nothing open nothing saved"
+        }
+      ]
+    },
+    "updated-note": {
+      "config": {
+        "template": "Saved {{key}}'s title"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Saved sprite/a's title"
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "key": "sprite/a"
+              }
+            }
+          },
+          "name": "says whose title was saved"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "children": [
+          {
+            "kind": "text",
+            "style": "heading",
+            "text": "Sprites"
+          },
+          {
+            "id": "new",
+            "kind": "button",
+            "label": "New sprite",
+            "style": "primary"
+          },
+          {
+            "id": "generate",
+            "kind": "button",
+            "label": "Generate"
+          },
+          {
+            "id": "remake",
+            "kind": "button",
+            "label": "Remake"
+          },
+          {
+            "id": "status",
+            "kind": "badge",
+            "level": "unknown",
+            "text": "Checking the agent"
+          }
+        ],
+        "gap": 8,
+        "kind": "row"
+      },
+      {
+        "id": "status-note",
+        "kind": "text",
+        "style": "caption",
+        "text": "Pick a sprite to edit its pixels, or press New sprite then Generate to make one."
+      },
+      {
+        "kind": "progress",
+        "label": "Working"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "empty": "No sprites yet - press New sprite, then Generate",
+                "id": "sprites",
+                "kind": "table",
+                "sortable": true
+              }
+            ],
+            "kind": "card",
+            "title": "Sprites"
+          },
+          {
+            "children": [
+              {
+                "alt": "Sprite preview",
+                "height": 240,
+                "id": "preview",
+                "kind": "image"
+              },
+              {
+                "children": [
+                  {
+                    "id": "tool",
+                    "kind": "segmented",
+                    "label": "Tool",
+                    "options": [
+                      {
+                        "key": "B",
+                        "label": "Pencil",
+                        "value": "pencil"
+                      },
+                      {
+                        "key": "E",
+                        "label": "Eraser",
+                        "value": "eraser"
+                      },
+                      {
+                        "key": "G",
+                        "label": "Fill",
+                        "value": "fill"
+                      },
+                      {
+                        "key": "L",
+                        "label": "Line",
+                        "value": "line"
+                      },
+                      {
+                        "label": "Picker",
+                        "value": "picker"
+                      },
+                      {
+                        "label": "Select",
+                        "value": "select"
+                      }
+                    ],
+                    "value": "pencil"
+                  },
+                  {
+                    "disabled": true,
+                    "id": "undo",
+                    "kind": "button",
+                    "label": "Undo"
+                  },
+                  {
+                    "disabled": true,
+                    "id": "redo",
+                    "kind": "button",
+                    "label": "Redo"
+                  },
+                  {
+                    "id": "save",
+                    "kind": "button",
+                    "label": "Save pixels"
+                  },
+                  {
+                    "id": "saved",
+                    "kind": "badge",
+                    "level": "ok",
+                    "text": "Saved"
+                  }
+                ],
+                "gap": 8,
+                "kind": "row"
+              },
+              {
+                "editable": true,
+                "id": "colors",
+                "items": [
+                  "#1b1b24",
+                  "#f4f1e8",
+                  "#d94a4a",
+                  "#f0c83c",
+                  "#5da14a",
+                  "#3f7fc8",
+                  "#8a5cc8",
+                  "#9a6b3f"
+                ],
+                "kind": "swatches",
+                "label": "Colors",
+                "value": "#1b1b24"
+              },
+              {
+                "color": "#1b1b24",
+                "grid": true,
+                "height": 360,
+                "id": "sprite",
+                "kind": "raster",
+                "label": "Sprite pixels",
+                "size": "32x32",
+                "tool": "pencil"
+              },
+              {
+                "children": [
+                  {
+                    "id": "fields",
+                    "kind": "form",
+                    "schema": "sprite-fields",
+                    "submit_label": "Save fields"
+                  }
+                ],
+                "kind": "card",
+                "title": "Title"
+              },
+              {
+                "id": "run",
+                "kind": "badge",
+                "level": "unknown",
+                "text": "Idle"
+              }
+            ],
+            "gap": 8,
+            "kind": "column"
+          }
+        ],
+        "kind": "split",
+        "ratio": 0.32
+      }
+    ],
+    "gap": 10,
+    "kind": "column"
+  }
+}

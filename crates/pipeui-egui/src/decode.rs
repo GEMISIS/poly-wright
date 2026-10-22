@@ -139,6 +139,9 @@ pub enum Shown {
     Done(Level, String),
     /// Nothing is in progress.
     Idle,
+    /// A run that has not started (or is over and cleared): nothing to
+    /// draw, not an empty bar.
+    Resting,
 }
 
 /// What a progress or run payload shows.
@@ -149,7 +152,7 @@ pub fn progress_of(payload: &Payload) -> Shown {
     if let Ok(run) = serde_json::from_value::<Run>(value.clone()) {
         let message = run.message.clone();
         return match run.state {
-            RunState::Idle => Shown::Idle,
+            RunState::Idle => Shown::Resting,
             state if state.is_busy() => Shown::Busy(message.or_else(|| Some(run_label(state)))),
             RunState::Succeeded => Shown::Done(Level::Ok, run_label(run.state)),
             state => Shown::Done(Level::Error, message.unwrap_or_else(|| run_label(state))),
