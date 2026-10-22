@@ -321,6 +321,43 @@ fn a_tracker_ignores_other_runs_and_transport_frames() {
 }
 
 #[test]
+fn a_read_of_a_path_that_isn_t_there_yet_is_no_failure() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let looked = Frame::ToolCallFinishedEvent {
+        run_id: "r1".into(),
+        tool: "list_dir".into(),
+        ok: false,
+        summary: "[error] Failed to read directory '.polywright/panels': No such file or \
+                  directory (os error 2)"
+            .into(),
+    };
+    assert_eq!(tracker.frame(&looked, &mut out), Next::Continue);
+    assert_eq!(
+        out,
+        vec![TaskEvent::Activity {
+            task: task(),
+            detail: "Reading the project: .polywright/panels isn't there yet".into()
+        }]
+    );
+    // Windows says it its own way, and a message may name no path.
+    assert_eq!(
+        missing(
+            "Read_File",
+            "The system cannot find the file specified. (os error 2)"
+        ),
+        Some("a path it looked for".to_string())
+    );
+    assert_eq!(
+        missing("read_files", "cannot read \"\": (os error 3)"),
+        Some("a path it looked for".to_string())
+    );
+    // Another failure, or a tool that doesn't only read, is a failure.
+    assert_eq!(missing("read_file", "permission denied"), None);
+    assert_eq!(missing("shell", "No such file or directory"), None);
+}
+
+#[test]
 fn a_tracker_reports_tools_and_questions() {
     let mut tracker = Tracker::new(task(), "r1".into());
     let mut out = Vec::new();
