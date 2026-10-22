@@ -243,6 +243,79 @@ fn every_item_recipe_passes_the_smoke_test() {
     }
 }
 
+/// A sprite item of the kind the map editor takes its tiles from.
+fn sprite(id: &str, created: &str) -> serde_json::Value {
+    json!({"key": format!("asset/{id}"), "kind": "asset", "id": id, "fields": {},
+           "created": created,
+           "parts": [{"path": format!("art/{id}.png"), "mime": "image/png", "size": 3,
+                      "slot": "picture", "sha256": id, "status": "present"}],
+           "refs": []})
+}
+
+#[test]
+fn reordering_the_sprite_items_does_not_change_a_saved_map() {
+    let recipe = polywright_core::pipe_recipes::get("item-map-editor").unwrap();
+    let assets = recipe.reader();
+    let palette = |map: serde_json::Value, items: Vec<serde_json::Value>| {
+        json!({"inputs": {"map": {"json": map}, "sheets": {"json": {"kind": "asset", "items": items}},
+                          "sheet": {"json": ""}}})
+    };
+    // The map was painted when red, green and blue were the oldest, in
+    // that order; then they were made again in the opposite order and a
+    // fourth sprite was added.
+    let saved = json!({"width": 1, "tile_items": ["asset/red", "asset/green", "asset/blue"]});
+    let reordered = vec![
+        sprite("blue", "2026-01-01T00:00:00Z"),
+        sprite("green", "2026-01-02T00:00:00Z"),
+        sprite("red", "2026-01-03T00:00:00Z"),
+        sprite("new", "2026-01-04T00:00:00Z"),
+    ];
+    let mut shuffled = reordered.clone();
+    shuffled.reverse();
+    let tiles = json!({"files": [{"path": "art/red.png"}, {"path": "art/green.png"},
+                                 {"path": "art/blue.png"}, {"path": "art/new.png"}]});
+    let kept = json!({"order": {"json": ["asset/red", "asset/green", "asset/blue", "asset/new"]},
+                      "tiles": {"json": tiles}});
+    let mut doc = recipe.document();
+    let cases = [
+        (saved.clone(), reordered.clone(), kept.clone()),
+        (saved.clone(), shuffled, kept.clone()),
+        // One deleted: its number stays, marked, and nothing shifts.
+        (
+            saved,
+            reordered
+                .iter()
+                .filter(|item| item["id"] != "red")
+                .cloned()
+                .collect(),
+            json!({"order": {"json": ["asset/red", "asset/green", "asset/blue", "asset/new"]},
+                   "tiles": {"json": {"files": [{"path": "missing/asset/red"},
+                       {"path": "art/green.png"}, {"path": "art/blue.png"}, {"path": "art/new.png"}]}}}),
+        ),
+    ];
+    let tests: Vec<_> = cases
+        .into_iter()
+        .map(|(map, items, expect)| {
+            let mut test = palette(map, items);
+            test["expect"] = expect;
+            test["name"] = json!("a saved map's tiles");
+            test
+        })
+        .collect();
+    doc["transforms"]["palette"]["tests"] = json!(tests);
+    let checked = pipeui_core::check(&doc, &catalog(), &assets, Some(runner()));
+    assert!(checked.is_ok(), "{checked}");
+    // The same reorder does move the tiles of a map that never said which
+    // they were: why a map is sealed with its list when it is saved.
+    doc["transforms"]["palette"]["tests"] = json!([{
+        "name": "an unsealed map follows the order",
+        "inputs": {"map": {"json": {}}, "sheets": {"json": {"kind": "asset", "items": reordered}}},
+        "expect": {"order": {"json": ["asset/blue", "asset/green", "asset/red", "asset/new"]}}
+    }]);
+    let checked = pipeui_core::check(&doc, &catalog(), &assets, Some(runner()));
+    assert!(checked.is_ok(), "{checked}");
+}
+
 #[test]
 fn a_panel_with_nothing_to_do_when_empty_says_so() {
     let doc = json!({
