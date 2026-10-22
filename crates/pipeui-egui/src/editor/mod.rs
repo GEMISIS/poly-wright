@@ -164,6 +164,13 @@ impl<T: PartialEq> Docket<T> {
         stepped
     }
 
+    /// Say `dirty`, `can_undo` and `can_redo` again at the next
+    /// [`Docket::emit`], as they are: the element took this state back
+    /// from another record's.
+    pub fn resend(&mut self) {
+        self.sent = None;
+    }
+
     /// A different document is edited from now on.
     pub fn reset(&mut self) {
         self.history.clear();

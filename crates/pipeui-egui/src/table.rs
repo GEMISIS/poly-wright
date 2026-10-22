@@ -3,7 +3,11 @@
 //! number columns on the right. Its columns fit its width; only when even
 //! cut short they cannot does the table scroll sideways, inside itself. Sortable by a header click; a row click
 //! emits `select` and `click` with `{"row": n}` (the row's index in the
-//! data, whatever the sort). Long tables draw only the rows in view.
+//! data, whatever the sort), or, for a keyed row (one with a `$key`, as a
+//! `selection` builtin's rows are), `{"key": k, "seq": n}` and never its
+//! place: `seq` counts the picks, so picking the same row again reads as a
+//! new pick. The open row is the one marked `$selected`, else the one last
+//! picked. Long tables draw only the rows in view.
 
 use std::cmp::Ordering;
 
@@ -14,6 +18,7 @@ use crate::decode::{self, Grid};
 use crate::elements::{Cx, El};
 use crate::fit;
 use crate::theme::Theme;
+use crate::view::ElemState;
 
 /// A row's height.
 pub const ROW: f32 = 30.0;
@@ -62,7 +67,7 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let max_height = el
         .f64("height")
         .map_or(MAX_ROWS_HEIGHT, |height| height as f32 - HEADER);
-    let picked = cx.state(el.key).row;
+    let picked = picked(&grid, cx.state(el.key));
     let id = el.id();
     let mut out = Out::default();
     egui::Frame::NONE
@@ -124,10 +129,36 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         cx.pointer(ui, el.node, "click", None);
     }
     if let Some(index) = out.row {
-        cx.state(el.key).row = Some(index);
-        let hit = json!({"row": index});
+        let state = cx.state(el.key);
+        let hit = match grid.keys.get(index).cloned().flatten() {
+            Some(key) => {
+                state.picks += 1;
+                state.row_key = Some(key.clone());
+                json!({"key": key, "seq": state.picks})
+            }
+            None => {
+                state.row = Some(index);
+                json!({"row": index})
+            }
+        };
         cx.pointer(ui, el.node, "select", Some(hit.clone()));
         cx.pointer(ui, el.node, "click", Some(hit));
+    }
+}
+
+/// The open row, by its index in the data: the one marked `$selected`;
+/// else, in keyed rows, the one keyed as last picked (wherever it is now);
+/// else the one last picked.
+fn picked(grid: &Grid, state: &ElemState) -> Option<usize> {
+    if grid.marked.is_some() {
+        return grid.marked;
+    }
+    match grid.keys.iter().any(Option::is_some) {
+        true => {
+            let key = state.row_key.as_deref()?;
+            grid.keys.iter().position(|row| row.as_deref() == Some(key))
+        }
+        false => state.row,
     }
 }
 

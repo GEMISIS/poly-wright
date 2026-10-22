@@ -277,6 +277,7 @@ impl Service {
             host: Arc::new(ServiceHost(weak.clone())),
             statuses: Arc::clone(&pipeui.statuses),
             targets: Mutex::default(),
+            subjects: Mutex::default(),
         };
         let ports = Ports {
             fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),

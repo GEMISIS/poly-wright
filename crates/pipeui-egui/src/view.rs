@@ -26,6 +26,7 @@ use crate::graph::GraphState;
 use crate::host::RenderHost;
 use crate::live_view::{self, AppState};
 use crate::log::LogBuffer;
+use crate::subject::{self, Parked};
 use crate::tree::TreeState;
 
 /// The most events and chunks kept for a web surface that is not on
@@ -53,6 +54,10 @@ pub(crate) struct ElemState {
     pub sort: Option<(usize, bool)>,
     /// A table's picked row, by its index in the data.
     pub row: Option<usize>,
+    /// A table's picked row, by its key, when its rows are keyed.
+    pub row_key: Option<String>,
+    /// How many keyed rows a table's user picked.
+    pub picks: u64,
     /// Whether a button's confirm popover is open.
     pub confirm_open: bool,
     /// A log's lines.
@@ -77,10 +82,16 @@ pub(crate) struct ElemState {
     pub segmented: Option<Box<SegmentedState>>,
     /// A layer list's layers, pick and rename.
     pub layers: Option<Box<LayerListState>>,
+    /// The record an editor's state is for: its subject's key, when one is
+    /// open ([`crate::subject`]).
+    pub subject: Option<String>,
+    /// Other records' editor states, by key, the latest last.
+    pub parked: Vec<(String, Parked)>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,
-/// folds, split positions, sorts, and drafts (never a secret field's).
+/// folds, split positions, sorts, and drafts (never a secret field's), a
+/// form's by the record they edit.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct UiState {
     /// By element key: its id, or its JSON Pointer in the tree.
@@ -109,9 +120,12 @@ pub struct SavedElement {
     /// A table's sort: `[column, descending]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<(usize, bool)>,
-    /// A form's draft, secret fields left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub form: Option<Value>,
+    /// A form's drafts, secret fields left out, by the record each edits:
+    /// its subject's key, or "" for a form with no subject. A draft saved
+    /// under no key at all (as `form`, by an older version) is dropped
+    /// when read: which record it was for can't be told.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub forms: BTreeMap<String, Value>,
     /// A tree's folders the user opened (`true`) or closed, by id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: BTreeMap<String, bool>,
@@ -162,6 +176,8 @@ pub struct PanelView {
     nodes: BTreeMap<String, NodeInfo>,
     /// For each node, its emit ports that are piped somewhere.
     piped: BTreeMap<String, BTreeSet<String>>,
+    /// For each node, its accepted ports that something is piped to.
+    fed: BTreeMap<String, BTreeSet<String>>,
     /// What changes.
     store: Store,
 }
@@ -175,6 +191,7 @@ impl PanelView {
             strips: BTreeMap::new(),
             nodes: BTreeMap::new(),
             piped: BTreeMap::new(),
+            fed: BTreeMap::new(),
             store: Store::default(),
         };
         view.layout(compiled);
@@ -214,11 +231,16 @@ impl PanelView {
         self.nodes = nodes;
         self.strips = strips(compiled, &self.nodes, &order);
         self.piped = BTreeMap::new();
+        self.fed = BTreeMap::new();
         for edge in &compiled.edges {
             self.piped
                 .entry(edge.from.node.clone())
                 .or_default()
                 .insert(edge.from.port.clone());
+            self.fed
+                .entry(edge.to.node.clone())
+                .or_default()
+                .insert(edge.to.port.clone());
         }
     }
 
@@ -246,7 +268,11 @@ impl PanelView {
     fn deliver(&mut self, node: String, port: String, signal: Signal) {
         let kind = self.nodes.get(&node).map(|info| info.kind.as_str());
         match (&signal, kind) {
-            (Signal::Value(_), _) => {
+            (Signal::Value(payload), _) => {
+                if port == "subject" {
+                    let key = subject::key_of(payload);
+                    self.store.element(&node).rebind(key);
+                }
                 self.received(&node, &port);
                 self.store
                     .values
@@ -277,7 +303,7 @@ impl PanelView {
     }
 
     /// A new value reached `node.port`: the port wins over the user's
-    /// earlier local edit.
+    /// earlier local edit. A form's subject is its value too.
     fn received(&mut self, node: &str, port: &str) {
         let Some(info) = self.nodes.get(node) else {
             return;
@@ -289,7 +315,7 @@ impl PanelView {
             ("number", "value") => state.number = None,
             ("toggle", "value") => state.toggle = None,
             ("select", "value") => state.choice = None,
-            ("form", "value") => {
+            ("form", "value" | "subject") => {
                 if let Some(form) = &mut state.form {
                     form.received_value();
                 }
@@ -309,6 +335,7 @@ impl PanelView {
             schemas: &self.schemas,
             strips: &self.strips,
             piped: &self.piped,
+            fed: &self.fed,
             events: Vec::new(),
         };
         elements::element(ui, &self.root, "/ui", &mut cx);
@@ -327,6 +354,7 @@ impl PanelView {
             schemas: &self.schemas,
             strips: &self.strips,
             piped: &self.piped,
+            fed: &self.fed,
             events: Vec::new(),
         };
         live_view::sweep(&mut cx, None);
@@ -348,7 +376,7 @@ impl PanelView {
                 draft: state.text.clone().filter(|_| !secret),
                 number: state.number,
                 sort: state.sort,
-                form: state.form.as_ref().and_then(FormState::saved),
+                forms: drafts(state),
                 folders: state
                     .tree
                     .as_ref()
@@ -372,8 +400,23 @@ impl PanelView {
             state.text = element.draft;
             state.number = element.number;
             state.sort = element.sort;
-            if let Some(draft) = element.form {
-                state.form = Some(FormState::restored(draft));
+            // Each draft goes to its record: the open one's (or, by "", a
+            // form with none) at once, the others' parked; one by "" for a
+            // form with a record open is for none.
+            for (subject, draft) in element.forms {
+                let form = Some(FormState::restored(draft));
+                let open = state.subject.clone().unwrap_or_default();
+                match (subject == open, subject.is_empty()) {
+                    (true, _) => state.form = form,
+                    (false, true) => {}
+                    (false, false) => state.park(
+                        subject,
+                        Parked {
+                            form,
+                            ..Parked::default()
+                        },
+                    ),
+                }
             }
             if !element.folders.is_empty() {
                 state.tree.get_or_insert_default().toggled = element.folders;
@@ -405,6 +448,18 @@ impl PanelView {
         });
         fills
     }
+}
+
+/// A form's drafts to save, by the record each edits ("" for none): the
+/// open record's, and those of the records parked.
+fn drafts(state: &ElemState) -> BTreeMap<String, Value> {
+    let open = state.form.as_ref().and_then(FormState::saved);
+    let open = open.map(|draft| (state.subject.clone().unwrap_or_default(), draft));
+    let parked = state.parked.iter().filter_map(|(key, parked)| {
+        let draft = parked.form.as_ref().and_then(FormState::saved)?;
+        Some((key.clone(), draft))
+    });
+    open.into_iter().chain(parked).collect()
 }
 
 /// For each element, the non-element nodes upstream of it whose issues show

@@ -3,13 +3,18 @@
 //! `draft` after every edit, `dirty` when that changes, and `submit` with a
 //! valid value. A `conflict` while dirty shows "Changed on disk" with
 //! Reload and Keep mine.
+//!
+//! A form bound to a subject ([`crate::subject`]) edits that record: its
+//! fields when no value is piped, its edits kept under its key, and its
+//! `draft` and `submit` say which record they are for, `{"key",
+//! "fields"}`, as `item_update` takes them.
 
 use std::collections::BTreeSet;
 
 use egui::{Margin, Stroke, Ui};
 use pipeui_core::payload::Payload;
-use pipeui_core::wellknown::ErrorInfo;
-use serde_json::{Map, Value};
+use pipeui_core::wellknown::{ErrorInfo, Subject};
+use serde_json::{Map, Value, json};
 
 use crate::controls::{ButtonSpec, ButtonStyle, FieldSpec, NumberSpec};
 use crate::decode;
@@ -50,6 +55,9 @@ pub struct FormState {
     pub touched: BTreeSet<String>,
     /// The fields, for saving drafts without the secret ones.
     pub fields: Vec<Field>,
+    /// Whether to say `dirty` again when next drawn: the form took this
+    /// state back from another record's.
+    pub resend: bool,
 }
 
 impl FormState {
@@ -92,6 +100,30 @@ fn schema_of<'a>(el: &'a El<'_>, cx: &'a Cx<'_>) -> Option<&'a Value> {
     }
 }
 
+/// The record the form edits, when it is bound to one.
+fn subject_of(el: &El<'_>, cx: &Cx<'_>) -> Option<Subject> {
+    let value = cx.value(el.node, "subject")?.as_json().ok()?;
+    Subject::of(&value)
+}
+
+/// The value to edit, before the user's edits: the `value` port's, else
+/// the subject's fields, else nothing.
+fn base(el: &El<'_>, cx: &Cx<'_>, subject: Option<&Subject>) -> Value {
+    cx.value(el.node, "value")
+        .and_then(|payload| payload.as_json().ok())
+        .or_else(|| subject.map(Subject::fields))
+        .unwrap_or_else(|| Value::Object(Map::new()))
+}
+
+/// `value` as the form emits it: for a form bound to a subject, with the
+/// key of the record it is for.
+fn keyed(value: &Value, subject: Option<&Subject>) -> Payload {
+    match subject {
+        Some(subject) => Payload::json(&json!({"key": subject.key, "fields": value})),
+        None => Payload::json(value),
+    }
+}
+
 /// Fields from a JSON Schema, validated before submit.
 pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();
@@ -100,10 +132,8 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         return;
     };
     let fields = schema::fields(&schema, el.element.prop("fields"));
-    let base = cx
-        .value(el.node, "value")
-        .and_then(|payload| payload.as_json().ok())
-        .unwrap_or_else(|| Value::Object(Map::new()));
+    let subject = subject_of(el, cx);
+    let base = base(el, cx, subject.as_ref());
     let reported = cx
         .value(el.node, "errors")
         .and_then(|payload| payload.from_json::<ErrorInfo>().ok())
@@ -165,10 +195,7 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             state.touched.clear();
             state.conflict_answered = true;
             set_dirty(&mut state, false, el, cx);
-            value = cx
-                .value(el.node, "value")
-                .and_then(|payload| payload.as_json().ok())
-                .unwrap_or_else(|| Value::Object(Map::new()));
+            value = self::base(el, cx, subject.as_ref());
         }
         Some(false) => state.conflict_answered = true,
         None => {}
@@ -178,15 +205,18 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             state.touched.insert(pointer);
         }
         state.draft = Some(value.clone());
-        cx.emit(el.node, "draft", Payload::json(&value));
+        cx.emit(el.node, "draft", keyed(&value, subject.as_ref()));
         set_dirty(&mut state, true, el, cx);
     }
     if submit {
         state.show_all = true;
         if schema::validate(&fields, &value).is_empty() {
-            cx.emit(el.node, "submit", Payload::json(&value));
+            cx.emit(el.node, "submit", keyed(&value, subject.as_ref()));
             set_dirty(&mut state, false, el, cx);
         }
+    }
+    if std::mem::take(&mut state.resend) {
+        cx.emit(el.node, "dirty", Payload::json(&Value::Bool(state.dirty)));
     }
     cx.state(el.key).form = Some(state);
 }

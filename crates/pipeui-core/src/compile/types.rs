@@ -269,7 +269,8 @@ fn mismatch_hint(produced: &[Mime], to: &ResolvedPort) -> String {
     }
     for builtin in builtins::BUILTINS
         .iter()
-        .filter(|builtin| !builtin.passthrough)
+        // A converter takes one input; selection and merge combine theirs.
+        .filter(|builtin| !builtin.passthrough && builtin.inputs.len() == 1)
     {
         let takes = builtin.input_decls().into_values().any(|decl| {
             produced

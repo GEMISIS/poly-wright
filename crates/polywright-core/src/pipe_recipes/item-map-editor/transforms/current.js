@@ -1,13 +1,10 @@
-// The item being edited, fresh whenever the items change: itself, the
-// part its map is saved as (item_part's target), a new map when it has
-// none yet, and the picture of the item its tileset link names, for the
-// grid and the palette to cut into cells (with no link the palette's
-// tiles are the map's own, see palette.js); with the choices for the
-// dropdown.
+// The open item (the selection builtin's): a new map when it has none
+// yet, and the picture of the item its tileset link names, for the grid
+// and the palette to cut into cells (with no link the palette's tiles are
+// the map's own, see palette.js); with the choices for the dropdown.
+// Nothing open, nothing shown.
 export function run(inputs, config) {
-  const key = inputs.key.json;
-  const items = inputs.items.json.items || [];
-  const item = items.find((candidate) => candidate.key === key);
+  const item = inputs.item && inputs.item.json;
   if (!item) {
     return {};
   }
@@ -18,8 +15,6 @@ export function run(inputs, config) {
     sheets.map((candidate) => ({ value: candidate.key, label: name(candidate) })),
   );
   const out = {
-    item: { json: item },
-    target: { json: { key: item.key, slot: config.slot } },
     choices: { json: choices },
     sheet: { json: sheet ? sheet.key : "" },
     title: { text: `Editing ${name(item)}` },

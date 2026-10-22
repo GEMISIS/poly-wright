@@ -455,6 +455,8 @@ fn the_panel_format_names_the_graph_and_the_items_recipes() {
         "- timeline (items, media): ",
         "Recipes are starting points to adapt",
         "an `item_part` sink",
+        "a `selection` builtin",
+        "pipe the selection's `subject` to the editor's `subject`",
     ] {
         assert!(guide.contains(phrase), "says {phrase:?}");
     }

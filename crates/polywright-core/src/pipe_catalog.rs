@@ -114,6 +114,14 @@ const OF: Field = opt(
     "Only items of this kind, by its id; any kind when absent.",
 );
 
+/// An item sink's `subject`: the item the panel has open.
+const SUBJECT: PortSpec = port(
+    "subject",
+    JSON,
+    PortMode::Value,
+    "The item the panel has open: the selection builtin's subject (the editor's own). A value for any other item is refused, never saved; so is one while nothing is open.",
+);
+
 /// What an approval strip calls a sink that asks first.
 const TITLE: Field = opt(
     "title",
@@ -146,14 +154,17 @@ pub const ITEMS_SOURCE: HostKind = HostKind {
 /// Changes an item's fields and refs.
 pub const ITEM_UPDATE: HostKind = HostKind {
     kind: "item_update",
-    summary: "Changes an item's fields and links, checked against its kind.",
+    summary: "Changes an item's fields and links, checked against its kind. Pipe a subject-bound form's submit straight to update: it already says which item.",
     fields: &[OF],
-    accepts: &[port(
-        "update",
-        JSON,
-        PortMode::Event,
-        "{\"key\": \"kind/id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: fields are merged (null removes one); refs, when given, replace its links.",
-    )],
+    accepts: &[
+        port(
+            "update",
+            JSON,
+            PortMode::Event,
+            "{\"key\": \"kind/id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: fields are merged (null removes one); refs, when given, replace its links.",
+        ),
+        SUBJECT,
+    ],
     emits: &[port(
         "updated",
         ONE_ITEM,
@@ -188,12 +199,15 @@ pub const ITEM_DELETE: HostKind = HostKind {
     kind: "item_delete",
     summary: "Deletes an item's record (its files stay): a one-way door, so it always asks first.",
     fields: &[OF, TITLE],
-    accepts: &[port(
-        "delete",
-        &["application/json", "text/plain"],
-        PortMode::Event,
-        "{\"key\": \"kind/id\"}, or the key as text.",
-    )],
+    accepts: &[
+        port(
+            "delete",
+            &["application/json", "text/plain"],
+            PortMode::Event,
+            "{\"key\": \"kind/id\"}, or the key as text.",
+        ),
+        SUBJECT,
+    ],
     emits: &[port(
         "deleted",
         ONE_ITEM,
@@ -250,8 +264,15 @@ pub const DISPATCH: HostKind = HostKind {
 /// Reads and writes the file of one of an item's parts.
 pub const ITEM_PART: HostKind = HostKind {
     kind: "item_part",
-    summary: "Reads and writes the file of one of an item's parts, for a native editor: send it the part to edit, and the editor's saves; each save is recorded on the item.",
-    fields: &[OF],
+    summary: "Reads and writes the file of one of an item's parts, for a native editor: send it the part to edit (the editor's selection's target or subject, never one a script picks), and the editor's saves; each save is recorded on the item.",
+    fields: &[
+        OF,
+        opt(
+            "slot",
+            Ty::Text,
+            "The slot it reads and writes when its target names none (a subject names the item alone).",
+        ),
+    ],
     accepts: &[
         port(
             "target",

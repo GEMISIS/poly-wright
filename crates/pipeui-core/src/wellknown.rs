@@ -10,8 +10,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod subject;
 mod surface;
 
+pub use subject::{SUBJECT, Subject};
 pub use surface::{
     Cursor, KeyKind, KeyMod, PixelFormat, PointerButton, PointerKind, Profile, SURFACE,
     SURFACE_INPUT, SURFACE_SIZE, SURFACE_STATE, SurfaceDescriptor, SurfaceInput, SurfaceProblem,
@@ -46,7 +48,7 @@ pub const GRAPH: &str = "application/vnd.pipeui.graph+json";
 pub const TREE: &str = "application/vnd.pipeui.tree+json";
 
 /// Every well-known type, in a stable order.
-pub const ALL: [&str; 17] = [
+pub const ALL: [&str; 18] = [
     TABLE,
     SERIES,
     STATUS,
@@ -60,6 +62,7 @@ pub const ALL: [&str; 17] = [
     OPEN,
     GRAPH,
     TREE,
+    SUBJECT,
     SURFACE,
     SURFACE_INPUT,
     SURFACE_SIZE,
@@ -95,6 +98,7 @@ pub fn schema(mime: &str) -> Option<Value> {
         OPEN => titled(OPEN, open_schema()),
         GRAPH => graph_schema(),
         TREE => tree_schema(),
+        SUBJECT => subject::subject_schema(),
         SURFACE => surface::surface_schema(),
         SURFACE_INPUT => surface::input_schema(),
         SURFACE_SIZE => surface::size_schema(),
@@ -779,5 +783,26 @@ mod tests {
         assert_eq!(tree.items[0].children.as_ref().map(Vec::len), Some(1));
         assert_eq!(Progress::default().value, None);
         assert_eq!(Exit::default().code, None);
+    }
+
+    #[test]
+    fn a_subject_is_a_key_and_its_record() {
+        let item = json!({"key": "shot/a", "fields": {"name": "A"}});
+        let given = Subject::of(&json!({"key": "shot/a", "item": item})).unwrap();
+        assert_eq!(given.key, "shot/a");
+        assert_eq!(given.fields(), json!({"name": "A"}));
+        // A record with a key is its own item.
+        assert_eq!(Subject::of(&item).unwrap().item, item);
+        let bare = Subject::of(&json!(" shot/b ")).unwrap();
+        assert_eq!((bare.key.as_str(), bare.fields()), ("shot/b", json!({})));
+        for none in [
+            json!(null),
+            json!({"key": null, "item": null}),
+            json!({"key": "  "}),
+            json!({}),
+            json!(3),
+        ] {
+            assert_eq!(Subject::of(&none), None, "{none}");
+        }
     }
 }

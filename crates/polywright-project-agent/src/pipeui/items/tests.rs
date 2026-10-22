@@ -90,6 +90,7 @@ accepts = ["image/*"]
         host: host.clone(),
         statuses: Arc::default(),
         targets: Mutex::default(),
+        subjects: Mutex::default(),
     };
     Setup {
         temp,
@@ -602,4 +603,69 @@ fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
     std::fs::remove_dir_all(&kinds).unwrap();
     std::fs::write(&kinds, "not a folder").unwrap();
     assert!(setup.items.send(&sink, &named("write", wrong)).is_err());
+}
+
+#[test]
+fn a_sink_bound_to_the_open_item_changes_that_item_alone() {
+    let setup = setup();
+    let items = &setup.items;
+    let named = |port: &str, value: Value| Named {
+        port: port.to_owned(),
+        payload: Payload::json(&value),
+    };
+    let update = call("item_update", json!({"of": "card"}));
+    let open_a = named(
+        "subject",
+        json!({"key": "card/a", "item": {"key": "card/a"}}),
+    );
+    assert!(items.send(&update, &open_a).unwrap().is_empty());
+    let other = items.send(
+        &update,
+        &input(json!({"key": "card/b", "fields": {"title": "Wrong"}})),
+    );
+    let why = other.unwrap_err().message;
+    assert!(
+        why.contains("card/a is the item open in the panel"),
+        "{why}"
+    );
+    let saved = items.send(
+        &update,
+        &input(json!({"key": "card/a", "fields": {"title": "Right"}})),
+    );
+    assert_eq!(saved.unwrap()[0].port, "updated");
+    // Nothing open: nothing is saved.
+    let closed = named("subject", json!({"key": null, "item": null}));
+    items.send(&update, &closed).unwrap();
+    let none = items.send(
+        &update,
+        &input(json!({"key": "card/a", "fields": {"title": "Late"}})),
+    );
+    assert!(none.unwrap_err().message.contains("no item is open"));
+    // A delete is held to the open item too.
+    let delete = call("item_delete", json!({}));
+    items
+        .send(&delete, &named("subject", json!("card/b")))
+        .unwrap();
+    let gone = items.send(&delete, &input(json!({"key": "card/a"})));
+    assert!(
+        gone.unwrap_err()
+            .message
+            .contains("card/b is the item open")
+    );
+    // A part sink's slot names the part a subject, naming the item alone,
+    // leaves open.
+    let part = call("item_part", json!({"of": "card", "slot": "picture"}));
+    let target = named(
+        "target",
+        json!({"key": "card/a", "item": {"key": "card/a"}}),
+    );
+    assert!(items.send(&part, &target).unwrap().is_empty());
+    let png = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&b"drawn"[..]));
+    let write = Named {
+        port: "write".to_owned(),
+        payload: png,
+    };
+    assert_eq!(items.send(&part, &write).unwrap()[0].port, "written");
+    let file = setup.temp.path().join("art/a.png");
+    assert_eq!(std::fs::read(file).unwrap(), b"drawn");
 }

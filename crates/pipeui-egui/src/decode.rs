@@ -253,7 +253,17 @@ pub struct Grid {
     pub columns: Vec<Column>,
     /// One text per column per row.
     pub rows: Vec<Vec<String>>,
+    /// Each row's key, its `$key`, when the rows are keyed.
+    pub keys: Vec<Option<String>>,
+    /// The row marked `$selected`, when one is.
+    pub marked: Option<usize>,
 }
+
+/// The row member that keys a row: picks name it, never the row's place.
+pub const ROW_KEY: &str = "$key";
+
+/// The row member that marks the open row.
+pub const ROW_SELECTED: &str = "$selected";
 
 /// A table payload: a `vnd.pipeui.table+json`, a JSON array of objects (or
 /// arrays), or CSV. `columns` (the prop) override the data's.
@@ -295,13 +305,32 @@ pub fn grid(table: Table, columns: Option<&Value>) -> Grid {
                 .collect()
         })
         .collect();
-    Grid { columns, rows }
+    let keys = table
+        .rows
+        .iter()
+        .map(|row| row.get(ROW_KEY).and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let marked = table
+        .rows
+        .iter()
+        .position(|row| row.get(ROW_SELECTED) == Some(&Value::Bool(true)));
+    Grid {
+        columns,
+        rows,
+        keys,
+        marked,
+    }
 }
 
 /// Columns read off the rows.
 fn inferred_columns(rows: &[Value]) -> Vec<Column> {
     let keys: Vec<String> = match rows.first() {
-        Some(Value::Object(first)) => first.keys().cloned().collect(),
+        // A `$` member (a row's key, its mark) is never a column.
+        Some(Value::Object(first)) => first
+            .keys()
+            .filter(|key| !key.starts_with('$'))
+            .cloned()
+            .collect(),
         _ => {
             let width = rows
                 .iter()

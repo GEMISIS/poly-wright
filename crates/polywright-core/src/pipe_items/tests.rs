@@ -586,3 +586,17 @@ fn a_path_takes_another_extension_in_place_of_its_own() {
     );
     assert_eq!(with_extension(&path("top.webp"), "png").as_str(), "top.png");
 }
+
+#[test]
+fn a_sink_bound_to_the_open_item_changes_only_that_item() {
+    assert_eq!(for_subject(None, "card/a"), Ok(()));
+    assert_eq!(for_subject(Some(Some("card/a")), "card/a"), Ok(()));
+    assert_eq!(
+        for_subject(Some(Some("card/b")), "card/a").unwrap_err(),
+        "this is for card/a, but card/b is the item open in the panel, so nothing was saved"
+    );
+    assert_eq!(
+        for_subject(Some(None), "card/a").unwrap_err(),
+        "this is for card/a, but no item is open in the panel, so nothing was saved"
+    );
+}

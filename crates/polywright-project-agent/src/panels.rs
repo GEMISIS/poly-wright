@@ -21,7 +21,8 @@
 //!
 //! A panel that edits the project's items is also held to the project's
 //! kinds ([`kind_problems`]): what its `edits` name, and the kind of each
-//! `items` source and item sink, must be kinds the project has.
+//! `items` source and item sink, must be kinds the project has. Its editors
+//! must be bound to the item they edit ([`crate::panel_bindings`]).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -37,6 +38,7 @@ use serde_json::Value;
 
 use crate::PanelValidator;
 use crate::json_error;
+use crate::panel_bindings::binding_problems;
 use crate::pipeline::{Phase, panel_file};
 use crate::service::Service;
 
@@ -457,18 +459,33 @@ impl Service {
         }
     }
 
-    /// `panel`, when every kind it names is the project's; its id and why
-    /// not otherwise.
+    /// `panel`, when every kind it names is the project's and its editors
+    /// are bound to the items they edit; its id and why not otherwise.
     pub(crate) fn kinds_fit(&self, panel: PanelFile) -> Result<PanelFile, (String, String)> {
         let mut report = Report::new();
         self.check_kinds(&panel.doc, &mut report);
-        match report.is_ok() {
-            true => Ok(panel),
-            false => Err((
-                panel.id,
-                format!("its panel doesn't check:\n{}", report.grouped()),
-            )),
-        }
+        fails(panel, report)
+    }
+}
+
+/// `panel`, when its editors are bound to the items they edit
+/// ([`binding_problems`]); its id and why not otherwise.
+pub(crate) fn bindings_fit(panel: PanelFile) -> Result<PanelFile, (String, String)> {
+    fails(panel, Report::new())
+}
+
+/// `panel`, when `report` and its bindings hold no error; its id and why
+/// not otherwise.
+fn fails(panel: PanelFile, mut report: Report) -> Result<PanelFile, (String, String)> {
+    for problem in binding_problems(&panel.doc) {
+        report.error(problem);
+    }
+    match report.is_ok() {
+        true => Ok(panel),
+        false => Err((
+            panel.id,
+            format!("its panel doesn't check:\n{}", report.grouped()),
+        )),
     }
 }
 

@@ -5,7 +5,7 @@
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{self, Event, Stream, Value};
 use crate::wellknown::{
-    ERROR, EVENT, FILE_REF, FILES, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, SURFACE,
+    ERROR, EVENT, FILE_REF, FILES, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, SUBJECT, SURFACE,
     SURFACE_INPUT, SURFACE_SIZE, SURFACE_STATE, TABLE, TREE,
 };
 
@@ -58,6 +58,14 @@ pub(super) const CLICK: PortSpec = port(
     "The user clicked it: an event with modifiers and, where meaningful, what was hit.",
 );
 const CLICK_ONLY: &[PortSpec] = &[CLICK];
+
+/// An editor's `subject`: the record it edits.
+pub(super) const SUBJECT_PORT: PortSpec = port(
+    "subject",
+    &[SUBJECT, "application/json"],
+    Value,
+    "The record it edits, by key: a selection builtin's subject ({\"key\", \"item\"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Bind every editor of a project's items to one.",
+);
 
 const GAP: PropSpec = prop(
     "gap",
@@ -522,14 +530,14 @@ pub(crate) const SPECS: &[ElementSpec] = &[
             "value",
             &[TABLE, "application/json", "text/csv"],
             Value,
-            "A table, a JSON array of objects, or CSV.",
+            "A table, a JSON array of objects, or CSV. A row's $key keys it (never a column): a pick sends the key, never its place; $selected marks the open row.",
         )],
         emits: &[
             port(
                 "select",
                 EVENTS,
                 Event,
-                "A row was picked; hit is {\"row\": 3}.",
+                "A row was picked; hit is {\"key\": \"kind/id\"} for a keyed row (one with $key, as a selection builtin's rows are), else {\"row\": 3}.",
             ),
             CLICK,
         ],
@@ -988,8 +996,9 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "value",
                 JSON,
                 Value,
-                "The value to edit (replaces the fields unless dirty).",
+                "The value to edit (replaces the fields unless dirty); with a subject and no value piped, the subject's fields.",
             ),
+            SUBJECT_PORT,
             port("errors", &[ERROR], Value, "Problems to show on fields."),
             port(
                 "conflict",
@@ -1003,13 +1012,13 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "submit",
                 JSON,
                 Event,
-                "The edited value, valid against the schema.",
+                "The edited value, valid against the schema; with a subject, {\"key\", \"fields\"} for the record it was opened with, exactly what item_update takes.",
             ),
             port(
                 "draft",
                 JSON,
                 Value,
-                "The value after every edit, valid or not.",
+                "The value after every edit, valid or not; with a subject, {\"key\", \"fields\"}.",
             ),
             port(
                 "dirty",

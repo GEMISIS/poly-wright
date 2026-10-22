@@ -5,6 +5,10 @@
 //! project's kinds. The driver has already asked about a sink that asks
 //! first (`item_delete` always, `dispatch` as the autonomy setting says)
 //! by the time a value reaches it here.
+//!
+//! An `item_update` or `item_delete` bound to the panel's open item (its
+//! `subject`, from the selection builtin) changes that item alone: a value
+//! for any other is refused ([`pipe_items::for_subject`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -18,7 +22,7 @@ use pipeui_core::host::{
 };
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
-use pipeui_core::wellknown::STATUS;
+use pipeui_core::wellknown::{STATUS, Subject};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemRecord, PartRef, PartStatus};
 use polywright_core::kind::KindCatalog;
@@ -74,6 +78,9 @@ pub(crate) struct PolyItems {
     pub(crate) statuses: Arc<StatusHub>,
     /// The part each `item_part` sink saves, by panel and node, once told.
     pub(crate) targets: Mutex<BTreeMap<(String, String), PartTarget>>,
+    /// The item open in the panel for each sink bound to one, by panel and
+    /// node: `None` while nothing is open.
+    pub(crate) subjects: Mutex<BTreeMap<(String, String), Option<String>>>,
 }
 
 /// How a part's file compares with its record, by its size alone, so no
@@ -158,6 +165,15 @@ impl PolyItems {
         Ok(subscription)
     }
 
+    /// Refuse a change to the item `key` from the sink `call` when it is
+    /// bound to the panel's open item and that is another.
+    fn for_subject(&self, call: &HostCall, key: &str) -> Result<(), PortError> {
+        let at = (call.panel.clone(), call.node.clone());
+        let subjects = lock(&self.subjects);
+        let open = subjects.get(&at).map(Option::as_deref);
+        pipe_items::for_subject(open, key).map_err(invalid)
+    }
+
     /// Act on `value` for the item sink `call`.
     fn act(&self, call: &HostCall, value: Value) -> Result<Vec<Named>, PortError> {
         let of = text(call, "of");
@@ -166,6 +182,7 @@ impl PolyItems {
             "item_update" => {
                 let patch: ItemPatch =
                     serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
+                self.for_subject(call, &patch.key)?;
                 let saved = pipe_items::update(store, &self.kinds()?, &patch, of, Utc::now())
                     .map_err(invalid)?;
                 Ok(vec![self.item("updated", &saved)])
@@ -180,6 +197,7 @@ impl PolyItems {
             }
             "item_delete" => {
                 let key = pipe_items::delete_key(&value).map_err(invalid)?;
+                self.for_subject(call, &key)?;
                 let gone = pipe_items::delete(store, &key, of).map_err(invalid)?;
                 Ok(vec![self.item("deleted", &gone)])
             }
@@ -387,6 +405,11 @@ impl HostNodes for PolyItems {
             return self.part(call, input);
         }
         let value = json_of(&input.payload)?;
+        if input.port == "subject" {
+            let open = Subject::of(&value).map(|subject| subject.key);
+            lock(&self.subjects).insert((call.panel.clone(), call.node.clone()), open);
+            return Ok(Vec::new());
+        }
         self.act(call, value)
     }
 }
@@ -407,7 +430,10 @@ impl PolyItems {
                 lock(&self.targets).remove(&at);
                 return Ok(Vec::new());
             }
-            let target = pipe_items::part_target(&value).map_err(invalid)?;
+            let mut target = pipe_items::part_target(&value).map_err(invalid)?;
+            if target.slot.is_none() {
+                target.slot = text(call, "slot").map(str::to_owned);
+            }
             let read =
                 pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
             lock(&self.targets).insert(at, target);

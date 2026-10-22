@@ -369,3 +369,113 @@ fn a_closed_service_starts_nothing() {
     );
     assert!(started.is_err());
 }
+
+/// The cast of cards: a keyed table of them from the selection builtin,
+/// the open one's fields in a form, saved straight to its item.
+fn cast() -> Value {
+    json!({
+        "pipeui": 1, "id": "cast", "title": "Cast", "edits": ["card"],
+        "schemas": {"card": {"type": "object", "properties": {"title": {"type": "string"}}}},
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "form", "id": "fields", "schema": "card"}
+        ]},
+        "sources": {"cards": {"kind": "items", "of": "card"}},
+        "transforms": {"open": {"kind": "builtin", "name": "selection"}},
+        "sinks": {"save": {"kind": "item_update", "of": "card"}},
+        "pipes": [
+            {"from": "cards.value", "to": "open.items"},
+            {"from": "list.select", "to": "open.select"},
+            {"from": "open.rows", "to": "list.value"},
+            {"from": "open.subject", "to": "fields.subject"},
+            {"from": "open.subject", "to": "save.subject"},
+            {"from": "fields.submit", "to": "save.update"}
+        ]
+    })
+}
+
+/// The issue on `node` of the panel `panel` in `seen` last, if any.
+fn last_issue(seen: &[Event], panel: &str, node: &str) -> Option<String> {
+    seen.iter()
+        .rev()
+        .filter_map(|event| match event {
+            Event::Pipe(DriverEvent::Updates { panel: at, updates }) if at == panel => {
+                updates.iter().rev().find_map(|update| match update {
+                    Update::Issue { node: n, issue } if n == node => {
+                        Some(issue.as_ref().map(|issue| issue.message.clone()))
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .next()
+        .flatten()
+}
+
+#[test]
+fn an_editor_saves_the_item_it_was_opened_with_and_never_another() {
+    let rig = rig(
+        Vec::new(),
+        AutonomyLevel::Balanced,
+        vec![view(cast(), true)],
+    );
+    cards(&rig.store.inner);
+    let mut b = ItemRecord::new(KindId::new("card").unwrap(), ItemId("b".to_owned()));
+    b.fields = json!({"title": "Second"}).as_object().cloned().unwrap();
+    rig.store.inner.save_item(&b).unwrap();
+    let mut harness = rig.start();
+    harness.open();
+    panels(&mut harness);
+    let open = |key: &'static str| {
+        move |seen: &[Event]| {
+            last_value(seen, "cast", "fields", "subject").is_some_and(|s| s["key"] == key)
+        }
+    };
+    // The first card opens; its rows are keyed, never numbered.
+    harness.until("the first card opens", &open("card/a"));
+    let rows = last_value(&harness.seen, "cast", "list", "value").unwrap();
+    assert_eq!(rows["rows"][1]["$key"], "card/b");
+    assert_eq!(
+        last_value(&harness.seen, "cast", "fields", "subject").unwrap()["item"]["fields"]["title"],
+        "First"
+    );
+    // The second, picked in the table, opens with its own fields.
+    let pick = json!({"type": "select", "hit": {"key": "card/b", "seq": 1}});
+    let select = ElementEvent {
+        node: "list".to_owned(),
+        port: "select".to_owned(),
+        signal: Payload::json_as(Mime::parse(EVENT).unwrap(), &pick),
+    };
+    element(&harness, "cast", select);
+    harness.until("the second card opens", &open("card/b"));
+    assert_eq!(
+        last_value(&harness.seen, "cast", "fields", "subject").unwrap()["item"]["fields"]["title"],
+        "Second"
+    );
+    let submit = |key: &str, title: &str| ElementEvent {
+        node: "fields".to_owned(),
+        port: "submit".to_owned(),
+        signal: Payload::json(&json!({"key": key, "fields": {"title": title}})),
+    };
+    let store = std::sync::Arc::clone(&harness.rig.store);
+    let title = |id: &str| {
+        let key = polywright_core::pipe_items::parse_key(&format!("card/{id}")).unwrap();
+        store.inner.load_item(&key).unwrap().unwrap().fields["title"].clone()
+    };
+    // Its save lands on it, and the first card is as it was.
+    element(&harness, "cast", submit("card/b", "Bee"));
+    wait_until("the second card is saved", &mut || {
+        title("b") == json!("Bee")
+    });
+    assert_eq!(title("a"), json!("First"));
+    // A save for another card than the one open is refused, never saved.
+    element(&harness, "cast", submit("card/a", "Wrong"));
+    harness.until("the save is refused", &|seen| {
+        last_issue(seen, "cast", "save").is_some_and(|why| {
+            why.contains("this is for card/a, but card/b is the item open in the panel")
+        })
+    });
+    assert_eq!(title("a"), json!("First"));
+    harness.stop();
+}

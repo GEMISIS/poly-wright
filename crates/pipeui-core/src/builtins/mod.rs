@@ -20,6 +20,7 @@
 //! | `to-series` | value | an array of objects as `series+json` for a chart |
 //! | `mermaid-to-graph` | value | a Mermaid flowchart as `graph+json`, to edit as data |
 //! | `to-open` | value | `{path}`, `{href}` or a path as an `open+json` request |
+//! | `selection` | value | the open record of a list, kept by key ([`selection`]) |
 //!
 //! `debounce` and `merge` pass payloads through untouched, so the compiler
 //! infers their output types from what feeds them.
@@ -27,6 +28,7 @@
 mod csv;
 mod graph;
 mod open;
+pub mod selection;
 mod template;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -39,7 +41,7 @@ use crate::host::{
 };
 use crate::mime::Mime;
 use crate::payload::{ContentHash, Payload, PortMode};
-use crate::wellknown::{OPEN, SERIES, TABLE};
+use crate::wellknown::{EVENT, FILE_REF, OPEN, SERIES, SUBJECT, TABLE};
 
 pub use template::Template;
 
@@ -190,6 +192,28 @@ pub const BUILTINS: &[Builtin] = &[
         outputs: &[("out", OPEN)],
         passthrough: false,
         config: "none.",
+    },
+    Builtin {
+        name: "selection",
+        summary: "Which record of a list is open, kept by key: pipe an items source to items, and a table's select (its value from rows) or a select's value to key. It follows its record when the list refreshes or reorders, drops it when it goes, and gives editors their subject. Never pick records by row index in a script.",
+        mode: TransformMode::Value,
+        inputs: &[
+            ("items", JSON, PortMode::Value, false),
+            ("select", EVENT, PortMode::Event, true),
+            ("key", JSON, PortMode::Value, true),
+        ],
+        outputs: &[
+            ("subject", SUBJECT),
+            ("item", JSON),
+            ("key", JSON),
+            ("fields", JSON),
+            ("rows", TABLE),
+            ("options", JSON),
+            ("part", FILE_REF),
+            ("target", JSON),
+        ],
+        passthrough: false,
+        config: "{\"columns\": [{\"key\": \"name\", \"label\": \"Name\"}, {\"key\": \"sprite\", \"label\": \"Sprite\", \"slot\": \"sprite\"}], \"label\": \"name\", \"slot\": \"sprite\", \"first\": true}: the rows' columns (a field, where name falls back to what names the record; id; or with slot whether that file is made; one Name column by default), the field a record is named by (its first text field by default), the slot part and target name, and whether the first record opens while none is picked (default true). Outputs: subject ({key, item}, for editors' subject), item, key, fields, rows (keyed rows for a table's value), options (for a select), part (the slot's file ref; {\"path\": \"\"} while not made) and target ({key, slot}, for item_part's target).",
     },
 ];
 
@@ -346,6 +370,17 @@ pub fn prepare(name: &str, spec: &TransformSpec) -> Result<Box<dyn Transform>, T
         "to-open" => {
             one_in()?;
             Box::new(open::ToOpen { out: one_out()? })
+        }
+        "selection" => {
+            if !ins.iter().any(|port| port.as_str() == "items") {
+                return Err(interface("selection needs its items input"));
+            }
+            let outs = outs
+                .iter()
+                .map(|(port, decl)| ((*port).clone(), decl.mime.clone()))
+                .collect();
+            let made = selection::Selection::new(&config, selection::ordered(outs));
+            Box::new(made.map_err(interface)?)
         }
         _ => {
             one_in()?;

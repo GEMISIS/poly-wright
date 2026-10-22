@@ -31,6 +31,7 @@ mod media_tests;
 mod picker_tests;
 mod raster_tests;
 mod recipe_tests;
+mod subject_tests;
 mod text_tests;
 mod tree_tests;
 

@@ -115,7 +115,8 @@ fn every_builtin_is_listed_with_its_ports() {
             "csv",
             "to-series",
             "mermaid-to-graph",
-            "to-open"
+            "to-open",
+            "selection"
         ]
     );
     for builtin in BUILTINS {
@@ -790,4 +791,202 @@ fn mermaid_to_graph_reads_mermaid_or_plain_text_as_a_graph() {
             "mermaid-to-graph needs Mermaid text, not an object {\"a\":1}"
         )
     );
+}
+
+/// Records keyed `keys`: `b` with its sprite made, `c` with its sprite's
+/// file gone.
+fn records(keys: &[&str]) -> Value {
+    let items: Vec<Value> = keys
+        .iter()
+        .map(|key| {
+            let id = key.split_once('/').map_or(*key, |(_, id)| id);
+            let parts = match id {
+                "b" => json!([{"path": "art/b.png", "slot": "sprite", "status": "present"}]),
+                "c" => json!([{"path": "art/c.png", "slot": "sprite", "status": "missing"}]),
+                _ => json!([]),
+            };
+            let fields = json!({"name": id.to_uppercase(), "role": id});
+            json!({"key": key, "id": id, "fields": fields, "parts": parts})
+        })
+        .collect();
+    json!({"kind": "hero", "items": items})
+}
+
+/// A table's pick of the row keyed `key`, its `seq`th pick.
+fn pick_row(key: &str, seq: u64) -> Named {
+    Named {
+        port: "select".to_owned(),
+        payload: Payload::json_as(
+            Mime::parse(EVENT).unwrap(),
+            &json!({"type": "select", "hit": {"key": key, "seq": seq}}),
+        ),
+    }
+}
+
+/// The outputs by port, as JSON.
+fn by_port(outputs: &[Named]) -> BTreeMap<String, Value> {
+    outputs
+        .iter()
+        .map(|o| (o.port.clone(), o.payload.as_json().unwrap()))
+        .collect()
+}
+
+#[test]
+fn selection_keeps_the_open_record_by_key() {
+    let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+    // Nothing picked: the first record opens, its subject out first.
+    let two = || input("items", records(&["hero/a", "hero/b"]));
+    let out = run(&mut selection, vec![two()]).unwrap();
+    assert_eq!(out[0].port, "subject");
+    assert_eq!(out[0].payload.mime.to_string(), SUBJECT);
+    let said = by_port(&out);
+    assert_eq!(said["subject"]["key"], "hero/a");
+    assert_eq!(said["subject"]["item"]["id"], "a");
+    assert_eq!(said["key"], "hero/a");
+    assert_eq!(said["fields"], json!({"name": "A", "role": "a"}));
+    assert_eq!(said["target"], json!({"key": "hero/a", "slot": null}));
+    assert_eq!(said["part"], json!({"path": ""}));
+    assert_eq!(
+        said["rows"],
+        json!({"columns": [{"key": "name", "label": "Name"}], "rows": [
+            {"$key": "hero/a", "$selected": true, "name": "A"},
+            {"$key": "hero/b", "name": "B"}
+        ]})
+    );
+    assert_eq!(said["options"][1], json!({"value": "hero/b", "label": "B"}));
+    // A row picked by key opens it.
+    let said = by_port(&run(&mut selection, vec![two(), pick_row("hero/b", 1)]).unwrap());
+    assert_eq!(said["key"], "hero/b");
+    assert_eq!(said["part"]["path"], "art/b.png");
+    // The list reorders: the pick follows its record, and the old pick is
+    // never taken again.
+    let items = input("items", records(&["hero/c", "hero/b", "hero/a"]));
+    let said = by_port(&run(&mut selection, vec![items, pick_row("hero/b", 1)]).unwrap());
+    assert_eq!(said["key"], "hero/b");
+    assert_eq!(said["rows"]["rows"][1]["$selected"], true);
+    // Its record goes: the pick is dropped, and the first opens.
+    let items = input("items", records(&["hero/c", "hero/a"]));
+    let said = by_port(&run(&mut selection, vec![items, pick_row("hero/b", 1)]).unwrap());
+    assert_eq!(said["key"], "hero/c");
+    assert_eq!(
+        said["part"],
+        json!({"path": ""}),
+        "a missing file is not made"
+    );
+}
+
+#[test]
+fn selection_takes_keys_and_never_an_index() {
+    let config = json!({"first": false, "slot": "sprite", "label": "role", "columns": [
+        {"key": "name", "label": "Name"},
+        {"key": "id"},
+        {"key": "sprite", "label": "Sprite", "slot": "sprite"}
+    ]});
+    let mut selection = prepare("selection", &spec("selection", config)).unwrap();
+    let list = || input("items", records(&["hero/a", "hero/b", "hero/c"]));
+    let said = by_port(&run(&mut selection, vec![list()]).unwrap());
+    assert_eq!(said["subject"], json!({"key": null, "item": null}));
+    assert_eq!(said["item"], Value::Null);
+    assert_eq!(said["target"], Value::Null);
+    assert_eq!(
+        said["rows"]["rows"][1],
+        json!({"$key": "hero/b", "name": "B", "id": "b", "sprite": "made"})
+    );
+    assert_eq!(said["rows"]["rows"][0]["sprite"], "not made yet");
+    assert_eq!(said["rows"]["rows"][2]["sprite"], "missing");
+    assert_eq!(said["options"][0]["label"], "a");
+    // An index names nothing.
+    let row = Named {
+        port: "select".to_owned(),
+        payload: Payload::json(&json!({"type": "select", "hit": {"row": 1}})),
+    };
+    let said = by_port(&run(&mut selection, vec![list(), row]).unwrap());
+    assert_eq!(said["key"], Value::Null);
+    // A key opens its record; a record, or null for none, works too.
+    let keyed = |key: Value| input("key", key);
+    let said = by_port(&run(&mut selection, vec![list(), keyed(json!("hero/c"))]).unwrap());
+    assert_eq!(said["target"], json!({"key": "hero/c", "slot": "sprite"}));
+    let said = by_port(
+        &run(
+            &mut selection,
+            vec![list(), keyed(json!({"key": "hero/a"}))],
+        )
+        .unwrap(),
+    );
+    assert_eq!(said["key"], "hero/a");
+    let said = by_port(&run(&mut selection, vec![list(), keyed(json!(null))]).unwrap());
+    assert_eq!(said["key"], Value::Null);
+    // The same row picked again after a key moved the pick is a new pick.
+    run(&mut selection, vec![list(), pick_row("hero/b", 1)]).unwrap();
+    let moved = vec![list(), pick_row("hero/b", 1), keyed(json!("hero/c"))];
+    assert_eq!(
+        by_port(&run(&mut selection, moved).unwrap())["key"],
+        "hero/c"
+    );
+    let again = vec![list(), pick_row("hero/b", 2), keyed(json!("hero/c"))];
+    assert_eq!(
+        by_port(&run(&mut selection, again).unwrap())["key"],
+        "hero/b"
+    );
+}
+
+#[test]
+fn selection_waits_for_a_record_just_made() {
+    let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+    let two = || input("items", records(&["hero/a", "hero/b"]));
+    let keyed = |key: &str| input("key", json!(key));
+    let said = by_port(&run(&mut selection, vec![two(), keyed("hero/new")]).unwrap());
+    assert_eq!(said["key"], "hero/a", "the first, while it waits");
+    let picked = vec![two(), keyed("hero/new"), pick_row("hero/b", 1)];
+    assert_eq!(
+        by_port(&run(&mut selection, picked).unwrap())["key"],
+        "hero/b"
+    );
+    run(&mut selection, vec![two(), keyed("hero/later")]).unwrap();
+    let three = input("items", records(&["hero/a", "hero/b", "hero/later"]));
+    let said = by_port(&run(&mut selection, vec![three, keyed("hero/later")]).unwrap());
+    assert_eq!(said["key"], "hero/later");
+    // A key the list's next change still lacks is given up.
+    run(&mut selection, vec![two(), keyed("hero/gone")]).unwrap();
+    let other = input("items", records(&["hero/b"]));
+    let said = by_port(&run(&mut selection, vec![other, keyed("hero/gone")]).unwrap());
+    assert_eq!(said["key"], "hero/b");
+    let said = by_port(&run(&mut selection, vec![two(), keyed("hero/gone")]).unwrap());
+    assert_eq!(said["key"], "hero/b");
+}
+
+#[test]
+fn selection_checks_its_config_and_records() {
+    for (config, why) in [
+        (json!({"first": "yes"}), "config.first"),
+        (json!({"slot": 3}), "config.slot"),
+        (json!({"label": ""}), "config.label"),
+        (json!({"columns": {}}), "config.columns"),
+        (json!({"columns": [{"label": "x"}]}), "config.columns"),
+        (json!({"columns": [{"key": "$key"}]}), "config.columns"),
+    ] {
+        let (kind, message) = refused(&spec("selection", config));
+        assert_eq!(kind, TransformErrorKind::Interface);
+        assert!(message.contains(why), "{message}");
+    }
+    let keyed = [("key", "application/json")];
+    let (_, message) = refused(&ported(spec("selection", Value::Null), &keyed, &keyed));
+    assert_eq!(message, "selection needs its items input");
+    let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+    let error = run(&mut selection, vec![input("items", json!({"items": 3}))]).unwrap_err();
+    assert!(
+        error.message.contains("{\"items\": [...]}"),
+        "{}",
+        error.message
+    );
+    let unkeyed = input("items", json!([{"key": "a"}, {"name": "b"}]));
+    let error = run(&mut selection, vec![unkeyed]).unwrap_err();
+    assert_eq!(error.message, "selection's record 1 has no key");
+    // A plain list keyed by id is fine; with no text a record is its id.
+    let plain = input("items", json!([{"id": "x", "fields": {"n": 1}}]));
+    let said = by_port(&run(&mut selection, vec![plain]).unwrap());
+    assert_eq!(said["options"], json!([{"value": "x", "label": "x"}]));
+    assert_eq!(said["fields"], json!({"n": 1}));
+    let lines = run_lines(&mut selection, &["x"]).unwrap_err();
+    assert_eq!(lines.kind, TransformErrorKind::Interface);
 }
