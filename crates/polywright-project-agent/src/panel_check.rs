@@ -226,7 +226,7 @@ pub fn check(
     let from_path = path
         .and_then(|path| Path::new(path).file_stem())
         .map(|stem| stem.to_string_lossy().into_owned());
-    let Some(id) = asked.id.or(from_path) else {
+    let Some(id) = asked.id.clone().or(from_path) else {
         return (ASK_BY_ID.to_string(), true);
     };
     let at = PanelAt {
@@ -234,10 +234,31 @@ pub fn check(
         storage: site.storage,
         path,
     };
+    let judged = judge(validate, runner, site, at, id.clone(), &asked);
+    if path.is_none() {
+        remember(&site.work, &id, &judged.0);
+    }
+    judged
+}
+
+/// The report on the panel `id` in its file `at` in `site`, as [`check`]
+/// gives it, with the title and description `asked` gives.
+fn judge(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    at: PanelAt<'_>,
+    id: String,
+    asked: &Asked,
+) -> (String, bool) {
     let own = at.document(&id).unwrap_or_default();
     let said = |key: &str| own.get(key).and_then(Value::as_str).map(str::to_string);
-    let title = asked.title.or_else(|| said("title")).unwrap_or(id.clone());
-    let description = asked.description.or_else(|| said("description"));
+    let title = asked
+        .title
+        .clone()
+        .or_else(|| said("title"))
+        .unwrap_or(id.clone());
+    let description = asked.description.clone().or_else(|| said("description"));
     let content = json!({"id": id, "title": title, "description": description.unwrap_or_default()});
     let assets = |id: &str| {
         let landing = landing(&site.work, site.storage, id);
@@ -269,7 +290,7 @@ pub fn check(
                 text = format!("{}: {stub}\n{CLEAN}", panel.id);
             }
             if !report.warnings.is_empty() {
-                text.push_str(&format!(" Worth fixing first:\n{report}"));
+                text.push_str(&format!(" Worth fixing first:\n{}", report.grouped()));
             }
             (text, false)
         }
@@ -347,6 +368,37 @@ pub fn validate_tool_spec() -> Value {
             "required": [SUBMISSION]
         }
     })
+}
+
+/// Where, in the task's workspace, the check leaves what it last said of
+/// each panel, as `<id>.md`: a builder that ends before its panel checks
+/// clean leaves its file and this, for whoever finishes it.
+pub const LAST_DIR: &str = ".polywright/local/panel-check/last";
+
+/// What the check last said of the panel `id`, by path in the workspace.
+pub fn last_file(id: &str) -> String {
+    format!("{LAST_DIR}/{id}.md")
+}
+
+/// What the check last said of the panel `id` in the workspace at `work`,
+/// when it checked it.
+pub(crate) fn last_check(work: &Path, id: &str) -> Option<String> {
+    std::fs::read_to_string(work.join(last_file(id))).ok()
+}
+
+/// Leave `text`, what the check just said of the panel `id`, in the
+/// workspace at `work` ([`LAST_DIR`]); one that can't be left is only
+/// logged.
+fn remember(work: &Path, id: &str, text: &str) {
+    if !valid_panel_id(id) {
+        return;
+    }
+    let dir = work.join(LAST_DIR);
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(format!("{id}.md")), text));
+    if let Err(error) = written {
+        tracing::warn!(%error, panel = %id, "what the check said was not kept");
+    }
 }
 
 /// What a check asked for no panel is told.

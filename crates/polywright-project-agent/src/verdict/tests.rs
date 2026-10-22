@@ -111,7 +111,7 @@ fn the_check_stage_is_told_what_was_refused_in_the_workspace() {
             "oops".to_string(),
         ),
     ];
-    write_refusals(work.path(), &refused).unwrap();
+    write_refusals(work.path(), &refused, &[]).unwrap();
     let dir = work.path().join(CHECK_DIR);
     let list = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
     assert!(list.starts_with(REFUSED_HEAD), "{list}");
@@ -129,16 +129,16 @@ fn the_check_stage_is_told_what_was_refused_in_the_workspace() {
         "only a panel's own id names a file"
     );
     // Nothing refused any more: the list goes, and going twice is fine.
-    write_refusals(work.path(), &[]).unwrap();
+    write_refusals(work.path(), &[], &[]).unwrap();
     assert!(!dir.join(REFUSED_FILE).exists());
-    write_refusals(work.path(), &[]).unwrap();
+    write_refusals(work.path(), &[], &[]).unwrap();
     // A workspace that can't hold it says so.
     let file = work.path().join("file");
     std::fs::write(&file, "").unwrap();
-    assert!(write_refusals(&file, &refused).is_err());
+    assert!(write_refusals(&file, &refused, &[]).is_err());
     let held = work.path().join("held");
     std::fs::create_dir_all(held.join(CHECK_DIR).join(REFUSED_FILE)).unwrap();
-    assert!(write_refusals(&held, &[]).is_err());
+    assert!(write_refusals(&held, &[], &[]).is_err());
     std::fs::create_dir_all(held.join(CHECK_DIR).join("board.json")).unwrap();
-    assert!(write_refusals(&held, &refused).is_err());
+    assert!(write_refusals(&held, &refused, &[]).is_err());
 }

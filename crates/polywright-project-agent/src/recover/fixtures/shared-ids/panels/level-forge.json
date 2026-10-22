@@ -1,0 +1,1795 @@
+{
+  "pipeui": 1,
+  "id": "level-forge",
+  "title": "Levels",
+  "description": "Pick a level and paint its tilemap plus spawn, enemies, runes and goal, link cast, tileset and audio, save, then rebuild it with engine-smith.",
+  "edits": [
+    "level"
+  ],
+  "schemas": {
+    "level-fields": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "puzzle": {
+          "type": "string"
+        }
+      }
+    },
+    "level-map": {
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "layers"
+      ],
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "tile_width": {
+          "type": "number"
+        },
+        "tile_height": {
+          "type": "number"
+        },
+        "tileset": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tiles": {
+                "type": "array"
+              }
+            }
+          }
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "properties": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "object": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "spawn",
+            "enemy",
+            "rune",
+            "goal"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "properties": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "ui": {
+    "kind": "column",
+    "gap": 12,
+    "children": [
+      {
+        "kind": "row",
+        "gap": 8,
+        "children": [
+          {
+            "kind": "text",
+            "text": "Levels",
+            "style": "heading"
+          },
+          {
+            "kind": "button",
+            "id": "new",
+            "label": "New Level",
+            "style": "primary"
+          },
+          {
+            "kind": "button",
+            "id": "build",
+            "label": "Build Level"
+          },
+          {
+            "kind": "button",
+            "id": "remake",
+            "label": "Remake Level",
+            "disabled": true
+          },
+          {
+            "kind": "badge",
+            "id": "agent",
+            "text": "Checking engine-smith",
+            "level": "unknown"
+          }
+        ]
+      },
+      {
+        "kind": "text",
+        "id": "status",
+        "style": "caption",
+        "text": "Pick a level to edit its map, or press New Level then Build Level."
+      },
+      {
+        "kind": "text",
+        "id": "errors",
+        "style": "caption",
+        "text": "Build errors show here."
+      },
+      {
+        "kind": "split",
+        "ratio": 0.28,
+        "children": [
+          {
+            "kind": "card",
+            "title": "Levels",
+            "children": [
+              {
+                "kind": "table",
+                "id": "board",
+                "empty": "No levels - New Level works with zero, then Build Level"
+              }
+            ]
+          },
+          {
+            "kind": "column",
+            "gap": 8,
+            "children": [
+              {
+                "kind": "row",
+                "gap": 8,
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "editing",
+                    "style": "body",
+                    "text": "Pick a level on the left to edit its map."
+                  },
+                  {
+                    "kind": "select",
+                    "id": "tiles-sel",
+                    "label": "Tileset"
+                  }
+                ]
+              },
+              {
+                "kind": "row",
+                "gap": 8,
+                "children": [
+                  {
+                    "kind": "segmented",
+                    "id": "tool",
+                    "label": "Tool",
+                    "options": [
+                      {
+                        "value": "paint",
+                        "label": "Paint",
+                        "key": "B"
+                      },
+                      {
+                        "value": "erase",
+                        "label": "Erase",
+                        "key": "E"
+                      },
+                      {
+                        "value": "fill",
+                        "label": "Fill",
+                        "key": "G"
+                      },
+                      {
+                        "value": "rect",
+                        "label": "Rectangle",
+                        "key": "R"
+                      },
+                      {
+                        "value": "pick",
+                        "label": "Pick tile",
+                        "key": "I"
+                      },
+                      {
+                        "value": {
+                          "tool": "object",
+                          "type": "spawn"
+                        },
+                        "label": "Spawn",
+                        "key": "1"
+                      },
+                      {
+                        "value": {
+                          "tool": "object",
+                          "type": "enemy"
+                        },
+                        "label": "Enemy",
+                        "key": "2"
+                      },
+                      {
+                        "value": {
+                          "tool": "object",
+                          "type": "rune"
+                        },
+                        "label": "Rune",
+                        "key": "3"
+                      },
+                      {
+                        "value": {
+                          "tool": "object",
+                          "type": "goal"
+                        },
+                        "label": "Goal",
+                        "key": "4"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "button",
+                    "id": "undo",
+                    "label": "Undo",
+                    "disabled": true
+                  },
+                  {
+                    "kind": "button",
+                    "id": "redo",
+                    "label": "Redo",
+                    "disabled": true
+                  },
+                  {
+                    "kind": "button",
+                    "id": "save",
+                    "label": "Save"
+                  },
+                  {
+                    "kind": "badge",
+                    "id": "saved",
+                    "text": "Saved",
+                    "level": "ok"
+                  }
+                ]
+              },
+              {
+                "kind": "swatches",
+                "id": "tiles",
+                "label": "Tiles",
+                "count": 64
+              },
+              {
+                "kind": "split",
+                "ratio": 0.68,
+                "children": [
+                  {
+                    "kind": "tile_grid",
+                    "id": "map",
+                    "tile_size": "16x16",
+                    "size": "16x12",
+                    "layers": [
+                      "ground",
+                      "decor"
+                    ],
+                    "height": 360,
+                    "label": "The level's map"
+                  },
+                  {
+                    "kind": "column",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "kind": "card",
+                        "title": "Layers",
+                        "children": [
+                          {
+                            "kind": "layer_list",
+                            "id": "layers",
+                            "label": "Layers"
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "card",
+                        "title": "Picked object",
+                        "children": [
+                          {
+                            "kind": "form",
+                            "id": "object",
+                            "schema": "object",
+                            "submit_label": "Apply"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "card",
+                "title": "Level fields",
+                "children": [
+                  {
+                    "kind": "form",
+                    "id": "levelfields",
+                    "schema": "level-fields",
+                    "submit_label": "Save fields"
+                  },
+                  {
+                    "kind": "row",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "kind": "select",
+                        "id": "cast-sel",
+                        "label": "Cast"
+                      },
+                      {
+                        "kind": "select",
+                        "id": "audio-sel",
+                        "label": "Audio"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "card",
+                "title": "Map JSON",
+                "children": [
+                  {
+                    "kind": "row",
+                    "gap": 8,
+                    "children": [
+                      {
+                        "kind": "button",
+                        "id": "openfile",
+                        "label": "Open map file"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "code",
+                    "id": "preview",
+                    "language": "json",
+                    "text": "Pick a level to preview its map JSON."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sources": {
+    "levels": {
+      "kind": "items",
+      "of": "level"
+    },
+    "sprites": {
+      "kind": "items",
+      "of": "sprite"
+    },
+    "tilesets": {
+      "kind": "items",
+      "of": "tileset"
+    },
+    "tracks": {
+      "kind": "items",
+      "of": "track"
+    },
+    "chapters": {
+      "kind": "items",
+      "of": "chapter"
+    },
+    "maker": {
+      "kind": "agent_status",
+      "agent": "engine-smith"
+    },
+    "held": {
+      "kind": "state",
+      "key": "editing",
+      "initial": ""
+    }
+  },
+  "transforms": {
+    "rows": {
+      "kind": "js",
+      "src": "transforms/rows.js",
+      "in": {
+        "items": "application/vnd.polywright.items+json"
+      },
+      "out": {
+        "table": "application/vnd.pipeui.table+json"
+      },
+      "config": {
+        "slot": "map",
+        "label": "Map"
+      },
+      "tests": [
+        {
+          "name": "one row per level, saying whether its map is made",
+          "inputs": {
+            "items": {
+              "json": {
+                "kind": "level",
+                "items": [
+                  {
+                    "key": "level/level01",
+                    "kind": "level",
+                    "id": "level01",
+                    "fields": {
+                      "title": "First",
+                      "puzzle": ""
+                    },
+                    "parts": [
+                      {
+                        "path": "levels/level01-map.json",
+                        "mime": "application/json",
+                        "size": 3,
+                        "slot": "map",
+                        "sha256": "x",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": []
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "table": {
+              "json": {
+                "columns": [
+                  {
+                    "key": "name",
+                    "label": "Name"
+                  },
+                  {
+                    "key": "file",
+                    "label": "Map"
+                  }
+                ],
+                "rows": [
+                  {
+                    "name": "First",
+                    "file": "made"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "select-level": {
+      "kind": "js",
+      "src": "transforms/select-level.js",
+      "in": {
+        "select": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        },
+        "items": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        },
+        "held": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "dirty": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "key": "application/json",
+        "note": "text/plain"
+      },
+      "fire": [
+        "select"
+      ],
+      "tests": [
+        {
+          "name": "the picked row's level is the one edited",
+          "inputs": {
+            "select": {
+              "json": {
+                "type": "select",
+                "hit": {
+                  "row": 0
+                }
+              }
+            },
+            "items": {
+              "json": {
+                "kind": "level",
+                "items": [
+                  {
+                    "key": "level/a",
+                    "kind": "level",
+                    "id": "a",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            },
+            "held": {
+              "json": "level/a"
+            },
+            "dirty": {
+              "json": false
+            }
+          },
+          "expect": {
+            "key": {
+              "json": "level/a"
+            }
+          }
+        },
+        {
+          "name": "unsaved edits to another level wait",
+          "inputs": {
+            "select": {
+              "json": {
+                "type": "select",
+                "hit": {
+                  "row": 1
+                }
+              }
+            },
+            "items": {
+              "json": {
+                "kind": "level",
+                "items": [
+                  {
+                    "key": "level/a",
+                    "kind": "level",
+                    "id": "a",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  },
+                  {
+                    "key": "level/b",
+                    "kind": "level",
+                    "id": "b",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            },
+            "held": {
+              "json": "level/a"
+            },
+            "dirty": {
+              "json": true
+            }
+          },
+          "expect": {
+            "note": {
+              "text": "Save your edits to level/a before opening level/b."
+            }
+          }
+        }
+      ]
+    },
+    "current": {
+      "kind": "js",
+      "src": "transforms/current.js",
+      "in": {
+        "key": "application/json",
+        "items": "application/vnd.polywright.items+json",
+        "tilesets": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        }
+      },
+      "out": {
+        "item": "application/json",
+        "target": "application/json",
+        "fresh": "application/json",
+        "tileset": "application/vnd.pipeui.file-ref+json",
+        "title": "text/plain",
+        "fields": "application/json",
+        "tiles": "application/json"
+      },
+      "config": {
+        "slot": "map",
+        "link": "tiles",
+        "every": "Every picture, one per tile",
+        "tile": 16,
+        "across": 8,
+        "width": 16,
+        "height": 12,
+        "layers": [
+          "ground",
+          "decor"
+        ]
+      },
+      "tests": [
+        {
+          "name": "a level to edit over its linked tileset",
+          "inputs": {
+            "key": {
+              "json": "level/a"
+            },
+            "items": {
+              "json": {
+                "kind": "level",
+                "items": [
+                  {
+                    "key": "level/a",
+                    "kind": "level",
+                    "id": "a",
+                    "fields": {
+                      "title": "First",
+                      "puzzle": "Push"
+                    },
+                    "parts": [
+                      {
+                        "path": "levels/a-map.json",
+                        "mime": "application/json",
+                        "size": 3,
+                        "slot": "map",
+                        "sha256": "x",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": [
+                      {
+                        "name": "tiles",
+                        "key": "tileset/rock"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "tilesets": {
+              "json": {
+                "kind": "tileset",
+                "items": [
+                  {
+                    "key": "tileset/rock",
+                    "kind": "tileset",
+                    "id": "rock",
+                    "fields": {},
+                    "parts": [
+                      {
+                        "path": "art/tiles/rock.png",
+                        "mime": "image/png",
+                        "size": 3,
+                        "slot": "sheet",
+                        "sha256": "r",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": []
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "target": {
+              "json": {
+                "key": "level/a",
+                "slot": "map"
+              }
+            },
+            "title": {
+              "text": "Editing First"
+            },
+            "tiles": {
+              "json": "tileset/rock"
+            },
+            "fields": {
+              "json": {
+                "title": "First",
+                "puzzle": "Push"
+              }
+            },
+            "tileset": {
+              "json": {
+                "path": "art/tiles/rock.png",
+                "mime": "image/png",
+                "size": 3,
+                "slot": "sheet",
+                "sha256": "r",
+                "status": "present"
+              }
+            }
+          }
+        },
+        {
+          "name": "with no map a new one is made",
+          "inputs": {
+            "key": {
+              "json": "level/b"
+            },
+            "items": {
+              "json": {
+                "kind": "level",
+                "items": [
+                  {
+                    "key": "level/b",
+                    "kind": "level",
+                    "id": "b",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "target": {
+              "json": {
+                "key": "level/b",
+                "slot": "map"
+              }
+            },
+            "tiles": {
+              "json": ""
+            },
+            "fresh": {
+              "json": {
+                "width": 16,
+                "height": 12,
+                "tile_width": 16,
+                "tile_height": 16,
+                "layers": [
+                  {
+                    "name": "ground"
+                  },
+                  {
+                    "name": "decor"
+                  }
+                ],
+                "objects": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    "refs-labels": {
+      "kind": "js",
+      "src": "transforms/refs-labels.js",
+      "in": {
+        "sprites": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        },
+        "tilesets": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        },
+        "tracks": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        },
+        "chapters": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        }
+      },
+      "out": {
+        "castoptions": "application/json",
+        "tilesoptions": "application/json",
+        "audiooptions": "application/json"
+      },
+      "tests": [
+        {
+          "name": "options from sprite, tileset and track items",
+          "inputs": {
+            "sprites": {
+              "json": {
+                "kind": "sprite",
+                "items": [
+                  {
+                    "key": "sprite/hero",
+                    "kind": "sprite",
+                    "id": "hero",
+                    "fields": {
+                      "name": "Hero"
+                    },
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            },
+            "tilesets": {
+              "json": {
+                "kind": "tileset",
+                "items": [
+                  {
+                    "key": "tileset/rock",
+                    "kind": "tileset",
+                    "id": "rock",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            },
+            "tracks": {
+              "json": {
+                "kind": "track",
+                "items": [
+                  {
+                    "key": "track/song",
+                    "kind": "track",
+                    "id": "song",
+                    "fields": {},
+                    "parts": [],
+                    "refs": []
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "castoptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No cast link"
+                },
+                {
+                  "value": "sprite/hero",
+                  "label": "Hero"
+                }
+              ]
+            },
+            "tilesoptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No tileset"
+                },
+                {
+                  "value": "tileset/rock",
+                  "label": "rock"
+                }
+              ]
+            },
+            "audiooptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No audio link"
+                },
+                {
+                  "value": "track/song",
+                  "label": "song"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "empty items give only the leading choices",
+          "inputs": {},
+          "expect": {
+            "castoptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No cast link"
+                }
+              ]
+            },
+            "tilesoptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No tileset"
+                }
+              ]
+            },
+            "audiooptions": {
+              "json": [
+                {
+                  "value": "",
+                  "label": "No audio link"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "fields-update": {
+      "kind": "js",
+      "src": "transforms/fields-update.js",
+      "in": {
+        "submit": {
+          "mime": "application/json",
+          "mode": "event"
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "update": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "fire": [
+        "submit"
+      ],
+      "tests": [
+        {
+          "name": "the form's fields update the open level",
+          "inputs": {
+            "submit": {
+              "json": {
+                "title": "Caves",
+                "puzzle": "Light the runes"
+              }
+            },
+            "item": {
+              "json": {
+                "key": "level/a",
+                "refs": []
+              }
+            }
+          },
+          "expect": {
+            "update": {
+              "json": {
+                "key": "level/a",
+                "fields": {
+                  "title": "Caves",
+                  "puzzle": "Light the runes"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "refs-update": {
+      "kind": "js",
+      "src": "transforms/refs-update.js",
+      "in": {
+        "cast": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "tiles": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "audio": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "update": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "fire": [
+        "cast",
+        "tiles",
+        "audio"
+      ],
+      "tests": [
+        {
+          "name": "a tiles pick replaces the tiles link",
+          "inputs": {
+            "tiles": {
+              "json": "tileset/rock"
+            },
+            "item": {
+              "json": {
+                "key": "level/a",
+                "refs": [
+                  {
+                    "name": "tiles",
+                    "key": "tileset/grass"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "update": {
+              "json": {
+                "key": "level/a",
+                "refs": [
+                  {
+                    "name": "tiles",
+                    "key": "tileset/rock"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "the linked one again changes nothing",
+          "inputs": {
+            "tiles": {
+              "json": "tileset/rock"
+            },
+            "item": {
+              "json": {
+                "key": "level/a",
+                "refs": [
+                  {
+                    "name": "tiles",
+                    "key": "tileset/rock"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {}
+        }
+      ]
+    },
+    "cells": {
+      "kind": "js",
+      "src": "transforms/cells.js",
+      "in": {
+        "map": "application/json"
+      },
+      "out": {
+        "cell": "application/json"
+      },
+      "tests": [
+        {
+          "name": "the palette cuts the tileset as the map does",
+          "inputs": {
+            "map": {
+              "json": {
+                "tile_width": 16,
+                "tile_height": 16
+              }
+            }
+          },
+          "expect": {
+            "cell": {
+              "json": "16x16"
+            }
+          }
+        }
+      ]
+    },
+    "again": {
+      "kind": "js",
+      "src": "transforms/again.js",
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "request": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "fire": [
+        "click"
+      ],
+      "tests": [
+        {
+          "name": "the open level again",
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            },
+            "item": {
+              "json": {
+                "key": "level/a"
+              }
+            }
+          },
+          "expect": {
+            "request": {
+              "json": {
+                "items": [
+                  "level/a"
+                ],
+                "target": "level/a"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "remake-ready": {
+      "kind": "js",
+      "src": "transforms/ready.js",
+      "in": {
+        "blocked": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "disabled": "application/json"
+      },
+      "tests": [
+        {
+          "name": "disabled while the agent is not ready",
+          "inputs": {
+            "blocked": {
+              "json": true
+            },
+            "item": {
+              "json": {
+                "key": "level/a"
+              }
+            }
+          },
+          "expect": {
+            "disabled": {
+              "json": true
+            }
+          }
+        },
+        {
+          "name": "enabled with a level open and the agent ready",
+          "inputs": {
+            "blocked": {
+              "json": false
+            },
+            "item": {
+              "json": {
+                "key": "level/a"
+              }
+            }
+          },
+          "expect": {
+            "disabled": {
+              "json": false
+            }
+          }
+        }
+      ]
+    },
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {
+        "dirty": "application/json"
+      },
+      "out": {
+        "status": "application/vnd.pipeui.status+json"
+      },
+      "tests": [
+        {
+          "name": "saved is fine",
+          "inputs": {
+            "dirty": {
+              "json": false
+            }
+          },
+          "expect": {
+            "status": {
+              "json": {
+                "level": "ok",
+                "text": "Saved"
+              }
+            }
+          }
+        },
+        {
+          "name": "dirty warns",
+          "inputs": {
+            "dirty": {
+              "json": true
+            }
+          },
+          "expect": {
+            "status": {
+              "json": {
+                "level": "warn",
+                "text": "Unsaved edits"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "new-level": {
+      "kind": "js",
+      "src": "transforms/new-level.js",
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "out": {
+        "create": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "fire": [
+        "click"
+      ],
+      "tests": [
+        {
+          "name": "a click asks for a fresh level",
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "expect": {
+            "create": {
+              "json": {
+                "fields": {
+                  "title": "New Level",
+                  "puzzle": ""
+                },
+                "refs": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    "open-map": {
+      "kind": "js",
+      "src": "transforms/open-map.js",
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "out": {
+        "open": {
+          "mime": "application/vnd.pipeui.open+json",
+          "mode": "event"
+        }
+      },
+      "fire": [
+        "click"
+      ],
+      "tests": [
+        {
+          "name": "opens the open level's map file",
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            },
+            "item": {
+              "json": {
+                "key": "level/level01",
+                "parts": [
+                  {
+                    "path": "levels/level01-map.json",
+                    "slot": "map"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "open": {
+              "json": {
+                "target": "file",
+                "path": "levels/level01-map.json"
+              }
+            }
+          }
+        },
+        {
+          "name": "falls back to levels level01",
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "expect": {
+            "open": {
+              "json": {
+                "target": "file",
+                "path": "levels/level01.json"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "started-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {
+        "in": "application/json"
+      },
+      "out": {
+        "out": "text/plain"
+      },
+      "config": {
+        "template": "Started {{title}}: it shows here when it lands"
+      },
+      "tests": [
+        {
+          "inputs": {
+            "in": {
+              "json": {
+                "title": "Build Level"
+              }
+            }
+          },
+          "expect": {
+            "out": {
+              "text": "Started Build Level: it shows here when it lands"
+            }
+          }
+        }
+      ]
+    },
+    "saved-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {
+        "in": "application/json"
+      },
+      "out": {
+        "out": "text/plain"
+      },
+      "config": {
+        "template": "Saved {{key}}'s map"
+      },
+      "tests": [
+        {
+          "inputs": {
+            "in": {
+              "json": {
+                "key": "level/a"
+              }
+            }
+          },
+          "expect": {
+            "out": {
+              "text": "Saved level/a's map"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "sinks": {
+    "hold": {
+      "kind": "state",
+      "key": "editing"
+    },
+    "update": {
+      "kind": "item_update",
+      "of": "level"
+    },
+    "create": {
+      "kind": "item_create",
+      "of": "level"
+    },
+    "part": {
+      "kind": "item_part",
+      "of": "level"
+    },
+    "build": {
+      "kind": "dispatch",
+      "agent": "engine-smith",
+      "title": "Build Level",
+      "prompt": "Build one new playable level from its chapter, sprites, tileset and tracks."
+    },
+    "remake": {
+      "kind": "dispatch",
+      "agent": "engine-smith",
+      "title": "Remake Level",
+      "prompt": "Rebuild this level's map again, keeping what it is and what it links to."
+    },
+    "open": {
+      "kind": "open"
+    }
+  },
+  "pipes": [
+    {
+      "from": "levels.value",
+      "to": "rows.items"
+    },
+    {
+      "from": "rows.table",
+      "to": "board.value"
+    },
+    {
+      "from": "board.select",
+      "to": "select-level.select"
+    },
+    {
+      "from": "levels.value",
+      "to": "select-level.items"
+    },
+    {
+      "from": "held.value",
+      "to": "select-level.held"
+    },
+    {
+      "from": "map.dirty",
+      "to": "select-level.dirty"
+    },
+    {
+      "from": "select-level.key",
+      "to": "hold.set"
+    },
+    {
+      "from": "select-level.note",
+      "to": "status.value"
+    },
+    {
+      "from": "held.value",
+      "to": "current.key"
+    },
+    {
+      "from": "levels.value",
+      "to": "current.items"
+    },
+    {
+      "from": "tilesets.value",
+      "to": "current.tilesets"
+    },
+    {
+      "from": "current.target",
+      "to": "part.target"
+    },
+    {
+      "from": "part.content",
+      "to": "map.value"
+    },
+    {
+      "from": "current.fresh",
+      "to": "map.value"
+    },
+    {
+      "from": "part.content",
+      "to": "cells.map"
+    },
+    {
+      "from": "current.fresh",
+      "to": "cells.map"
+    },
+    {
+      "from": "cells.cell",
+      "to": "tiles.cell"
+    },
+    {
+      "from": "current.tileset",
+      "to": "map.tileset"
+    },
+    {
+      "from": "current.tileset",
+      "to": "tiles.atlas"
+    },
+    {
+      "from": "current.title",
+      "to": "editing.value"
+    },
+    {
+      "from": "current.fields",
+      "to": "levelfields.value"
+    },
+    {
+      "from": "current.tiles",
+      "to": "tiles-sel.value"
+    },
+    {
+      "from": "current.item",
+      "to": "fields-update.item"
+    },
+    {
+      "from": "current.item",
+      "to": "refs-update.item"
+    },
+    {
+      "from": "current.item",
+      "to": "again.item"
+    },
+    {
+      "from": "current.item",
+      "to": "remake-ready.item"
+    },
+    {
+      "from": "current.item",
+      "to": "open-map.item"
+    },
+    {
+      "from": "sprites.value",
+      "to": "refs-labels.sprites"
+    },
+    {
+      "from": "tilesets.value",
+      "to": "refs-labels.tilesets"
+    },
+    {
+      "from": "tracks.value",
+      "to": "refs-labels.tracks"
+    },
+    {
+      "from": "chapters.value",
+      "to": "refs-labels.chapters"
+    },
+    {
+      "from": "refs-labels.castoptions",
+      "to": "cast-sel.options"
+    },
+    {
+      "from": "refs-labels.tilesoptions",
+      "to": "tiles-sel.options"
+    },
+    {
+      "from": "refs-labels.audiooptions",
+      "to": "audio-sel.options"
+    },
+    {
+      "from": "cast-sel.value",
+      "to": "refs-update.cast"
+    },
+    {
+      "from": "tiles-sel.value",
+      "to": "refs-update.tiles"
+    },
+    {
+      "from": "audio-sel.value",
+      "to": "refs-update.audio"
+    },
+    {
+      "from": "refs-update.update",
+      "to": "update.update"
+    },
+    {
+      "from": "levelfields.submit",
+      "to": "fields-update.submit"
+    },
+    {
+      "from": "fields-update.update",
+      "to": "update.update"
+    },
+    {
+      "from": "tool.value",
+      "to": "map.tool"
+    },
+    {
+      "from": "tiles.value",
+      "to": "map.tile"
+    },
+    {
+      "from": "map.tile",
+      "to": "tiles.value"
+    },
+    {
+      "from": "map.layers",
+      "to": "layers.value"
+    },
+    {
+      "from": "layers.select",
+      "to": "map.layer"
+    },
+    {
+      "from": "layers.change",
+      "to": "map.ops"
+    },
+    {
+      "from": "map.select",
+      "to": "object.value"
+    },
+    {
+      "from": "object.submit",
+      "to": "map.object"
+    },
+    {
+      "from": "undo.click",
+      "to": "map.undo"
+    },
+    {
+      "from": "redo.click",
+      "to": "map.redo"
+    },
+    {
+      "from": "save.click",
+      "to": "map.save"
+    },
+    {
+      "from": "map.can_undo",
+      "to": "undo.enabled"
+    },
+    {
+      "from": "map.can_redo",
+      "to": "redo.enabled"
+    },
+    {
+      "from": "map.save",
+      "to": "part.write"
+    },
+    {
+      "from": "part.content",
+      "to": "preview.value"
+    },
+    {
+      "from": "current.fresh",
+      "to": "preview.value"
+    },
+    {
+      "from": "part.written",
+      "to": "status.value",
+      "via": [
+        "saved-note"
+      ]
+    },
+    {
+      "from": "create.created",
+      "to": "status.value",
+      "via": [
+        "saved-note"
+      ]
+    },
+    {
+      "from": "map.dirty",
+      "to": "saved-status.dirty"
+    },
+    {
+      "from": "saved-status.status",
+      "to": "saved.value"
+    },
+    {
+      "from": "new.click",
+      "to": "new-level.click"
+    },
+    {
+      "from": "new-level.create",
+      "to": "create.create"
+    },
+    {
+      "from": "build.click",
+      "to": "build.dispatch"
+    },
+    {
+      "from": "remake.click",
+      "to": "again.click"
+    },
+    {
+      "from": "again.request",
+      "to": "remake.dispatch"
+    },
+    {
+      "from": "maker.disabled",
+      "to": "remake-ready.blocked"
+    },
+    {
+      "from": "remake-ready.disabled",
+      "to": "remake.disabled"
+    },
+    {
+      "from": "maker.disabled",
+      "to": "build.disabled"
+    },
+    {
+      "from": "maker.busy",
+      "to": "build.busy"
+    },
+    {
+      "from": "maker.busy",
+      "to": "remake.busy"
+    },
+    {
+      "from": "build.started",
+      "to": "status.value",
+      "via": [
+        "started-note"
+      ]
+    },
+    {
+      "from": "remake.started",
+      "to": "status.value",
+      "via": [
+        "started-note"
+      ]
+    },
+    {
+      "from": "build.error",
+      "to": "errors.value"
+    },
+    {
+      "from": "remake.error",
+      "to": "errors.value"
+    },
+    {
+      "from": "maker.status",
+      "to": "agent.value"
+    },
+    {
+      "from": "openfile.click",
+      "to": "open-map.click"
+    },
+    {
+      "from": "open-map.open",
+      "to": "open.open"
+    }
+  ]
+}

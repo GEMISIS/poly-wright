@@ -1,0 +1,362 @@
+//! Panels whose builder ended without an accepted submission, on the files
+//! real builders left when they ran out of turns.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use polywright_backend::tools::PanelBrief;
+use polywright_core::TaskId;
+use polywright_core::landing::Lander;
+use polywright_core::panel::PanelStorage;
+use polywright_core::task::{TaskResult, TaskStatus};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::PanelValidator;
+use crate::fence::Scope;
+use crate::panel_check::{CLEAN, CheckSite, LAST_DIR, NOT_CLEAN, check, last_file};
+use crate::panels::{RECOVERED, UNFINISHED};
+use crate::pipeline::Phase;
+use crate::pipeline::tests::{known, live, record, task, track};
+use crate::tests::designer::put;
+use crate::tests::support::Rig;
+use crate::verdict::{CHECK_DIR, REFUSED_FILE, UNFINISHED_HEAD};
+
+/// The fixtures: panel files real builders left, each in a folder named for
+/// what went wrong.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/recover/fixtures")
+}
+
+/// The JS sandbox, shared: making it compiles the engine once.
+fn runner() -> &'static pipeui_wasm::WasmRunner {
+    static RUNNER: OnceLock<pipeui_wasm::WasmRunner> = OnceLock::new();
+    RUNNER.get_or_init(|| pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default()))
+}
+
+/// PolyWright's own panel check, as it runs in the app.
+fn real_validator() -> PanelValidator {
+    let catalog = polywright_core::pipe_catalog::catalog();
+    Arc::new(move |document, assets| pipeui_core::check(document, &catalog, assets, Some(runner())))
+}
+
+/// Copy the folder `from` into `to`, whole.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// Put the panels of the fixture `name` in the workspace at `work`.
+fn left(work: &Path, name: &str) {
+    copy(
+        &fixtures().join(name).join("panels"),
+        &work.join(".polywright/panels"),
+    );
+}
+
+/// A site whose workspace holds the panels of the fixture `name`.
+fn site_of(root: &Path, name: &str) -> CheckSite {
+    let work = root.join("work");
+    left(&work, name);
+    CheckSite {
+        work,
+        project: root.join("project"),
+        storage: PanelStorage::Committed,
+        look_wait: Duration::ZERO,
+    }
+}
+
+/// What the check says of a panel that doesn't check, before its report.
+fn not_clean(id: &str) -> String {
+    format!("{id}: {NOT_CLEAN}\nits panel doesn't check:\n")
+}
+
+/// The id rule, as the check words it.
+const RULE: &str = "1-64 lowercase letters, digits, \"-\" and \"_\", starting with a letter";
+
+/// What the check said, for the panels real builders left: each root cause
+/// once, with every place it shows in and how to fix it.
+fn expected(name: &str) -> String {
+    match name {
+        // 8 errors, 1455 bytes, one per reference, each hint saying to add
+        // the schema the builder had just renamed.
+        "schema-renamed" => format!(
+            "{}error[unknown-schema] there is no schema \"checklist\" in schemas (8 places) \
+             hint: schemas defines only \"steps\": name that here, or rename that key to \
+             \"checklist\"\n  at /transforms/add-item/in/items, /transforms/add-item/out/items, \
+             /transforms/clear-done/in/items, /transforms/clear-done/out/items, \
+             /transforms/count/in/items, /transforms/tick-item/in/items, \
+             /transforms/tick-item/out/items, /sources/checklist-state/schema",
+            not_clean("playtest-build")
+        ),
+        // 22 errors, 3628 bytes, for six camelCase names.
+        "camel-ids" => format!(
+            "{}error[bad-id] 6 names are not ids ({RULE}): rename each everywhere it is used, in \
+             the code and tests of a transform whose port it names too\n  \
+             \"tilesSel\" -> \"tiles-sel\" (4 places): /pipes/21/to, /pipes/32/to, \
+             /pipes/35/from, /ui/children/3/children/1/children/0/children/1/id\n  \
+             \"castOptions\" -> \"cast-options\" (4 places): /pipes/31/from, \
+             /transforms/refs-labels/out/castOptions, \
+             /transforms/refs-labels/tests/0/expect/castOptions, \
+             /transforms/refs-labels/tests/1/expect/castOptions\n  \
+             \"castSel\" -> \"cast-sel\" (3 places): /pipes/31/to, /pipes/34/from, \
+             /ui/children/3/children/1/children/4/children/1/children/0/id\n  \
+             \"tilesOptions\" -> \"tiles-options\" (4 places): /pipes/32/from, \
+             /transforms/refs-labels/out/tilesOptions, \
+             /transforms/refs-labels/tests/0/expect/tilesOptions, \
+             /transforms/refs-labels/tests/1/expect/tilesOptions\n  \
+             \"audioOptions\" -> \"audio-options\" (4 places): /pipes/33/from, \
+             /transforms/refs-labels/out/audioOptions, \
+             /transforms/refs-labels/tests/0/expect/audioOptions, \
+             /transforms/refs-labels/tests/1/expect/audioOptions\n  \
+             \"audioSel\" -> \"audio-sel\" (3 places): /pipes/33/to, /pipes/36/from, \
+             /ui/children/3/children/1/children/4/children/1/children/1/id",
+            not_clean("level-forge")
+        ),
+        // 8 errors: two sinks given their buttons' ids, and six pipes meant
+        // for the sinks naming ports the buttons lack.
+        _ => {
+            let cause = |id: &str| {
+                format!(
+                    "hint: {id:?} is used twice (above): these pipes likely mean its other node"
+                )
+            };
+            format!(
+                "{}error[duplicate-id] 2 ids are used twice, and every node needs its own: \
+                 rename one of each, and point the pipes meant for it at the new id\n  \
+                 \"build\": /ui/children/0/children/2 and /sinks/build\n  \
+                 \"remake\": /ui/children/0/children/3 and /sinks/remake\n\
+                 error[unknown-port] build has none of the ports 3 pipes name {}\n  \
+                 it accepts busy, label, disabled, enabled, not \"dispatch\" (/pipes/62/to)\n  \
+                 it emits click, not \"started\" (/pipes/70/from), \"error\" (/pipes/72/from)\n\
+                 error[unknown-port] remake has none of the ports 3 pipes name {}\n  \
+                 it accepts busy, label, disabled, enabled, not \"dispatch\" (/pipes/64/to)\n  \
+                 it emits click, not \"started\" (/pipes/71/from), \"error\" (/pipes/73/from)\n\
+                 warning[unused] /transforms/again: nothing reads again's output\n\
+                 warning[unused] /ui/children/2: no pipe or param uses errors; an element needs \
+                 an id only when one does\n\
+                 warning[unused] /transforms/started-note: nothing reads started-note's output",
+                not_clean("level-forge"),
+                cause("build"),
+                cause("remake")
+            )
+        }
+    }
+}
+
+#[test]
+fn what_real_builders_left_is_reported_once_per_root_cause() {
+    // Each fixture: its panel, how many root causes it has, and how long the
+    // report was when it said every place on a line of its own.
+    for (name, id, causes, before) in [
+        ("schema-renamed", "playtest-build", 1, 1455),
+        ("camel-ids", "level-forge", 1, 3628),
+        ("shared-ids", "level-forge", 3, 1178),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let site = site_of(temp.path(), name);
+        let (text, error) = check(&real_validator(), None, &site, &json!({"id": id}));
+        assert!(error, "{name}");
+        assert_eq!(text, expected(name), "{name}");
+        // An error line a root cause, never one a place.
+        let errors = text.lines().filter(|line| line.starts_with("error["));
+        assert_eq!(errors.count(), causes, "{name}: {text}");
+        let report = text.split_once("doesn't check:\n").unwrap().1;
+        assert!(report.len() < before, "{name}: {} bytes", report.len());
+        // What it said is left for whoever finishes the panel.
+        let last = std::fs::read_to_string(site.work.join(last_file(id))).unwrap();
+        assert_eq!(last, text, "{name}");
+    }
+}
+
+#[test]
+fn the_check_remembers_what_it_last_said_of_each_panel_s_own_file() {
+    let _trace = polywright_testkit::tracing_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let site = site_of(temp.path(), "schema-renamed");
+    let validate = real_validator();
+    // Another file, checked by path, is not the panel's own.
+    let by_path = json!({"path": ".polywright/panels/playtest-build.json"});
+    let (_, error) = check(&validate, None, &site, &by_path);
+    assert!(error);
+    assert_eq!(last_check(&site.work, "playtest-build"), None);
+    // An id that names no file leaves nothing.
+    let (_, error) = check(&validate, None, &site, &json!({"id": "Bad Id"}));
+    assert!(error);
+    assert!(!site.work.join(LAST_DIR).exists());
+    // A workspace that can't hold it only logs.
+    put(&site.work, LAST_DIR, "");
+    let (text, _) = check(&validate, None, &site, &json!({"id": "playtest-build"}));
+    assert!(text.starts_with(&not_clean("playtest-build")), "{text}");
+    assert_eq!(last_check(&site.work, "playtest-build"), None);
+}
+
+/// A clean panel showing `docs/notes.md`.
+fn notes() -> Value {
+    json!({
+        "pipeui": 1,
+        "id": "notes",
+        "title": "Notes",
+        "description": "What is next",
+        "ui": {"kind": "markdown", "id": "doc"},
+        "sources": {"file": {"kind": "file", "path": "docs/notes.md"}},
+        "pipes": [{"from": "file.value", "to": "doc.value"}]
+    })
+}
+
+/// A planned panel.
+fn brief(id: &str, title: &str) -> PanelBrief {
+    PanelBrief {
+        id: id.to_string(),
+        title: title.to_string(),
+        brief: format!("The {id} panel."),
+        ..PanelBrief::default()
+    }
+}
+
+#[test]
+fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_named() {
+    let rig = Rig::new(Vec::new())
+        .with_lander()
+        .with_validator(real_validator());
+    let unit = rig.unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let workspace = lander.open(&task()).unwrap();
+    let dir = workspace.dir.clone();
+    // A builder ran out of turns with its level editor still wrong, another
+    // fixed its notes but had no turn left to submit, a third wrote nothing.
+    left(&dir, "shared-ids");
+    put(&dir, "docs/notes.md", "# Next\n");
+    put(
+        &dir,
+        ".polywright/panels/notes.json",
+        &serde_json::to_string_pretty(&notes()).unwrap(),
+    );
+    let site = CheckSite {
+        work: dir.clone(),
+        project: unit.rig.project.root.clone(),
+        storage: PanelStorage::Committed,
+        look_wait: Duration::ZERO,
+    };
+    let (said, _) = check(
+        &real_validator(),
+        None,
+        &site,
+        &json!({"id": "level-forge"}),
+    );
+    let briefs = [
+        brief("level-forge", "Levels"),
+        brief("notes", "Notes"),
+        brief("missing", "Missing"),
+        brief("board", "Board"),
+        brief("done", "Done"),
+    ];
+    let scope = Scope {
+        new: 5,
+        ..Scope::default()
+    };
+    let mut building = Building::new(5, PanelStorage::Committed, scope).planning(&briefs);
+    building.owned = briefs.iter().map(|brief| brief.id.clone()).collect();
+    building
+        .built
+        .push(("done".to_string(), "Done".to_string()));
+    building
+        .workers
+        .insert("run_done".to_string(), Answer::Built);
+    building.workers.insert(
+        "run_board".to_string(),
+        Answer::Refused {
+            content: "{}".to_string(),
+            panel: None,
+            id: "board".to_string(),
+            why: "not a panel".to_string(),
+            outside: false,
+            ended: true,
+        },
+    );
+    live(&unit, record(&dir, Some("run_build")));
+    track(&unit, Phase::Building(Box::new(building)), false);
+    unit.rig.backend.inner.set_worker_outputs(Ok(Vec::new()));
+
+    // While they work, the check stage is told what is unfinished, with
+    // what the check last said of each, beside what PolyWright refused.
+    unit.service.pop_in(&task());
+    let list = dir.join(CHECK_DIR).join(REFUSED_FILE);
+    let told = std::fs::read_to_string(&list).unwrap();
+    assert!(told.contains("\n## board\n\nnot a panel\n"), "{told}");
+    let unfinished = format!(
+        "\n{UNFINISHED_HEAD}\n## level-forge (unfinished)\n\n{said}\n\n\
+         ## notes (unfinished)\n\n{NEVER_CHECKED}\n\n## missing (unfinished)\n\n{NO_FILE_SAID}\n"
+    );
+    assert!(told.ends_with(&unfinished), "{told}");
+    // Told again as it was, the list is left alone.
+    let when = std::fs::metadata(&list).unwrap().modified().unwrap();
+    unit.service.pop_in(&task());
+    assert_eq!(std::fs::metadata(&list).unwrap().modified().unwrap(), when);
+
+    // When the run ends, the notes check clean and are brought in; the
+    // level editor still doesn't, and is named with why.
+    unit.service
+        .builder_finished(&task(), &TaskStatus::Succeeded);
+    let now = known(&unit);
+    assert_eq!(
+        now.built,
+        [
+            ("done".to_string(), "Done".to_string()),
+            ("notes".to_string(), "Notes".to_string())
+        ]
+    );
+    assert_eq!(now.recovered, ["notes".to_string()].into());
+    assert!(
+        unit.rig
+            .project
+            .root
+            .join(".polywright/panels/notes.json")
+            .exists()
+    );
+    let report = expected("shared-ids");
+    let report = report.split_once("doesn't check:\n").unwrap().1;
+    assert_eq!(
+        now.unfinished,
+        [
+            (
+                "level-forge".to_string(),
+                format!("{STILL_WRONG}its panel doesn't check:\n{report}")
+            ),
+            ("missing".to_string(), NO_FILE.to_string()),
+        ]
+    );
+    assert!(!now.workers.contains_key("recovered:level-forge"));
+    assert_eq!(now.workers["recovered:notes"], Answer::Built);
+
+    // The summary says which were finished from what was left, and which
+    // were not, with why.
+    let mut result = TaskResult::default();
+    now.gathered().report(&mut result);
+    assert!(
+        result
+            .summary
+            .contains(&format!("Added Done and Notes.\n\n{RECOVERED} Notes.")),
+        "{}",
+        result.summary
+    );
+    for line in [
+        "- board: refused: not a panel".to_string(),
+        format!("- level-forge: {UNFINISHED}: {STILL_WRONG}its panel doesn't check:\n"),
+        format!("- missing: {UNFINISHED}: {NO_FILE}"),
+    ] {
+        assert!(result.summary.contains(&line), "{line}: {}", result.summary);
+    }
+    // Nothing is told of a task that isn't building.
+    unit.service.recover(&TaskId("task_none".to_string()));
+    assert!(CLEAN.starts_with("Clean"));
+}

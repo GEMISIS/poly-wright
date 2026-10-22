@@ -81,6 +81,7 @@ mod pipeline;
 mod pipeui;
 pub mod policy;
 mod record;
+mod recover;
 mod regions;
 mod repair;
 mod resolve;

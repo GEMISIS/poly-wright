@@ -1038,6 +1038,8 @@ pub(crate) struct Rig {
     pub(crate) live_gpu: Option<crate::LiveGpu>,
     /// Draws built panels for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
+    /// How panels are checked: [`validator`] unless a test says otherwise.
+    pub(crate) validate: PanelValidator,
 }
 
 impl Rig {
@@ -1114,7 +1116,14 @@ impl Rig {
             transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
             live_gpu: None,
             camera: None,
+            validate: validator(),
         }
+    }
+
+    /// Checking panels with `validate`.
+    pub(crate) fn with_validator(mut self, validate: PanelValidator) -> Self {
+        self.validate = validate;
+        self
     }
 
     /// With a landing engine that copies files between real folders.
@@ -1161,7 +1170,7 @@ impl Rig {
             backend: self.backend.clone(),
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
-            validate_panel: validator(),
+            validate_panel: Arc::clone(&self.validate),
             surroundings: self.surroundings(),
             transforms: Arc::clone(&self.transforms),
             live_gpu: self.live_gpu.clone(),

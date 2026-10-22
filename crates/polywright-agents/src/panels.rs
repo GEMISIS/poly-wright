@@ -55,7 +55,7 @@ pub(crate) fn panels_planned() -> Value {
                         "title": text("The panel's title, in a word or two."),
                         "brief": text("Everything its builder needs, standing alone: the purpose; its user flow (primary job; empty state and first action; main loop of select, edit, save and generate; the element at its core; busy, error and empty states bound to live sources); the elements it shows; every file it reads and writes, with its exact path and the JSON Schema (or shape) of each JSON file; every command, with its exact argv and its category; every transform, with its input and output media types; the kinds of the project's items it edits (its edits), with the items sources and item sinks it reads and changes them through and the agents its dispatch sinks start (the agent that makes each kind); the native primitive at its core (raster, tile_grid, lanes) when it edits pictures, maps or clips; any webview and why nothing native fits; and where it is kept."),
                         "facts": text("The project facts its builder needs: what the project is, its workflow, its files and how they are kept, and its commands if it has any."),
-                        "recipe": text("The id of the recipe it starts from, or empty when none fits.")
+                        "recipe": text("The id of the recipe it starts from, or a few ids separated by commas (at most 3) when it combines them; empty when none fits.")
                     },
                     "required": ["id", "title", "brief"],
                     "additionalProperties": false

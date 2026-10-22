@@ -540,6 +540,23 @@ fn schemas_must_exist_and_fit() {
             "/ui/schema",
             Some("add it to the panel's \"schemas\""),
         ),
+        // A schema renamed in one place: the hint says what schemas has.
+        (
+            json!({"ui": {"kind": "form", "schema": "checklist"}, "schemas": {"steps": true}}),
+            "/ui/schema",
+            Some(
+                "schemas defines only \"steps\": name that here, or rename that key to \
+                 \"checklist\"",
+            ),
+        ),
+        (
+            json!({"sources": {"s": {"kind": "state", "schema": "checklist"}}, "schemas": {"rows": true, "steps": true}}),
+            "/sources/s/schema",
+            Some(
+                "schemas defines \"rows\", \"steps\": name one of those here, or add \
+                 \"checklist\" to schemas",
+            ),
+        ),
         (
             json!({"sources": {"s": {"kind": "state", "schema": "nope"}}}),
             "/sources/s/schema",

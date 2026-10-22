@@ -79,15 +79,34 @@ pub(super) fn schema_names(ctx: &mut Ctx<'_>) {
     for (here, name) in uses {
         if !ctx.doc.schemas.contains_key(&name) {
             let known: Vec<&str> = names.iter().map(String::as_str).collect();
-            let hint = did_you_mean(&name, &known)
-                .or_else(|| Some("add it to the panel's \"schemas\"".to_owned()));
             ctx.error(
                 Code::UnknownSchema,
                 &here,
                 format!("there is no schema {name:?} in schemas"),
-                hint,
+                Some(schema_hint(&name, &known)),
             );
         }
+    }
+}
+
+/// How to fix a reference to the schema `name` that `schemas` doesn't
+/// have, when it has `known`: the one it likely means, else what it has,
+/// since a schema renamed in one place leaves every reference to the old
+/// name unknown.
+pub(super) fn schema_hint(name: &str, known: &[&str]) -> String {
+    if let Some(hint) = did_you_mean(name, known) {
+        return hint;
+    }
+    let quoted: Vec<String> = known.iter().map(|known| format!("{known:?}")).collect();
+    match quoted.as_slice() {
+        [] => "add it to the panel's \"schemas\"".to_owned(),
+        [one] => {
+            format!("schemas defines only {one}: name that here, or rename that key to {name:?}")
+        }
+        many => format!(
+            "schemas defines {}: name one of those here, or add {name:?} to schemas",
+            many.join(", ")
+        ),
     }
 }
 

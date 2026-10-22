@@ -1785,10 +1785,8 @@ fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
         assert!(planner.contains(words), "planner: {words}");
     }
     let builder = prompts(&catalog.panel_builder.graph);
-    assert!(
-        builder.contains("Never write the\n   app's client"),
-        "builder"
-    );
+    let builder = builder.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(builder.contains("Never write the app's client"), "builder");
 }
 
 #[test]
@@ -2607,12 +2605,13 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     let summary = terminal(graph);
     let words = prompt_words(summary);
     for phrase in [
-        "never this run, so each brief must stand alone",
+        "never this run, and it has no turns to spare exploring the project: each brief must stand alone",
+        "and its recipes, whole (PolyWright adds them)",
         "where it is kept (`storage`)",
         "with its exact argv and its category",
         "any webview and why nothing native fits",
         "its user flow (primary job; empty state and its first action",
-        "recipe: the id of the recipe it starts from",
+        "recipe: the id of the recipe it starts from, or a few ids separated by commas (at most 3)",
     ] {
         assert!(words.contains(phrase), "summary says {phrase:?}");
     }
@@ -2720,12 +2719,12 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     );
 
     // The builder may be run as a worker, must answer, writes files, and
-    // ends its own run: no edge leaves it. One panel takes a dozen turns,
-    // and a fix or two after its check judges its submission.
+    // ends its own run: no edge leaves it. Builders that finished took up to
+    // 26 replies; 35 leaves a round or two of fixes to spare.
     let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
-    assert!(worker["max_iterations"].as_u64() <= Some(20));
+    assert_eq!(worker["max_iterations"].as_u64(), Some(35));
     // Its reads land in `reading`, which is rewritten and so sorts after what
     // is stable: a read never changes what a cached request starts with.
     assert!(worker.get("hide").is_none());
@@ -2766,6 +2765,16 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     for phrase in [
         "When `task` names the file that holds your brief, read that file first",
         "`recipes` names the recipe",
+        "and the recipes it starts from, whole",
+        "never list folders, never read another panel, the project's kinds or a recipe your brief carries",
+        "never call context_read to see it again",
+        "A reply counts once however many tools it calls, and they run in the order you call them, so batch",
+        "all in this one reply, and end it with polywright__check_panel",
+        "fix its cause (the schema key, the id, the port that is misnamed) everywhere at once, never one place a reply",
+        "Once the check says the panel is clean, submit in your next reply",
+        ".polywright/local/panel-check/last/<id>.md",
+        "a button and the sink it drives never share one",
+        "write select-cast, never selectCast",
         "Write nothing outside docs/, your panel's file and your panel's folder",
         "Write the panel document to the panel's file, .polywright/panels/<id>.json",
         "never the document, which PolyWright reads from the panel's file",
@@ -2784,7 +2793,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "PolyWright draws it and judges its screenshot",
         "never write the whole file again",
         "the refusal is the check's report",
-        "the submission it refused is in .polywright/local/panel-check/<id>.json",
+        "a submission PolyWright refused is in .polywright/local/panel-check/<id>.json",
         "never under .polywright/pipeui/ or .polywright/local/pipeui/",
         "Never route an action through chat",
     ] {
