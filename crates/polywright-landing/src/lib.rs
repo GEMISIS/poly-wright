@@ -44,7 +44,10 @@
 //! file's contents before and after, so it can be undone: a file nobody
 //! changed since goes back as it was, and one changed since is merged back.
 //! A file that holds the workspace's own path is left out, and stays there: it
-//! is tool state generated in that copy, which works nowhere else.
+//! is tool state generated in that copy, which works nowhere else. A
+//! configure step's cache among them (`CMakeCache.txt`, `build.ninja`,
+//! `config.status`) marks its folder as the tool's build tree, which stays
+//! there whole.
 
 pub mod merge;
 

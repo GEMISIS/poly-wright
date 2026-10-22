@@ -98,7 +98,7 @@ mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
-pub use panel_look::{PanelCamera, SHOT_SIZE};
+pub use panel_look::{PanelCamera, ProjectFiles, SHOT_SIZE};
 pub use panel_smoke::{PanelStates, panel_states};
 pub use pipeui::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;

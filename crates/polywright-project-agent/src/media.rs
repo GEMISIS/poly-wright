@@ -19,6 +19,7 @@
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
+use polywright_backend::tools::ProposedAgent;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::{self, RuleSource};
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, guide, matches, overlaps};
@@ -217,7 +218,7 @@ pub(crate) struct MediaFile {
 /// What a file at `path` is for `kinds`: media of a kind whose folder holds
 /// it and whose slots all take media (the first of their types), or of its
 /// own type when a kind's media slot takes it. `None` when it is no kind's
-/// media.
+/// media, such as a hidden file that keeps a folder (`.keep`, `.gitkeep`).
 pub(crate) fn media_for(
     path: &str,
     kinds: &KindCatalog,
@@ -226,6 +227,10 @@ pub(crate) fn media_for(
     let named = registry
         .from_name(path)
         .map(|mime| mime.as_str().to_string());
+    let hidden = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with('.'));
     kinds.kinds().into_iter().find_map(|kind| {
         let types: Vec<&String> = kind.parts.iter().flat_map(|slot| &slot.accepts).collect();
         let media: Vec<&String> = types
@@ -241,7 +246,7 @@ pub(crate) fn media_for(
         let typed = named
             .clone()
             .filter(|mime| media.iter().any(|pattern| matches(pattern, mime)));
-        let folder = (in_folder && media.len() == types.len()).then(|| (*first).clone());
+        let folder = (in_folder && !hidden && media.len() == types.len()).then(|| (*first).clone());
         typed.or(folder).map(|mime| MediaFile {
             mime,
             kind: kind.id.to_string(),
@@ -395,6 +400,7 @@ impl Service {
             .flat_map(|stage| stage.models)
             .collect();
         let models = self.snapshot().map(|(models, _, _)| models).ok();
+        let starting: Vec<ProposedAgent> = self.state().starting_agents.values().cloned().collect();
         let mut refused = Vec::new();
         for (path, media) in found {
             let bytes = std::fs::read(workspace.join(path)).unwrap_or_default();
@@ -408,13 +414,13 @@ impl Service {
                      models can't make that. {}",
                     media.kind,
                     media.mime,
-                    maker_words(&media, &agents, &registry)
+                    maker_words(&media, (&agents, &starting), &registry)
                 ),
                 (true, false) => format!(
                     "{path} wasn't kept: it is named as {} but its bytes aren't. Media comes \
                      from a model that makes it. {}",
                     media.mime,
-                    maker_words(&media, &agents, &registry)
+                    maker_words(&media, (&agents, &starting), &registry)
                 ),
             };
             refused.push(Refusal {
@@ -426,8 +432,24 @@ impl Service {
     }
 }
 
-/// Which agent makes `media`'s kind and on what, or that none does yet.
-fn maker_words(media: &MediaFile, agents: &[ProjectSpecialist], registry: &MimeRegistry) -> String {
+/// Which agent makes `media`'s kind and on what (of `agents`, the
+/// project's, then those of `starting` being set up), or that none does
+/// yet.
+fn maker_words(
+    media: &MediaFile,
+    (agents, starting): (&[ProjectSpecialist], &[ProposedAgent]),
+    registry: &MimeRegistry,
+) -> String {
+    let soon = starting
+        .iter()
+        .filter(|agent| {
+            agent
+                .produces
+                .iter()
+                .any(|kind| kind.kind.as_str() == media.kind)
+        })
+        .filter(|agent| agents.iter().all(|known| known.id != agent.id))
+        .map(|agent| format!("{} (being set up)", agent.id));
     let makers: Vec<String> = agents
         .iter()
         .filter(|agent| {
@@ -452,6 +474,7 @@ fn maker_words(media: &MediaFile, agents: &[ProjectSpecialist], registry: &MimeR
                 false => format!("{} ({})", agent.id, models.join(", ")),
             }
         })
+        .chain(soon)
         .collect();
     match makers.is_empty() {
         true => format!(

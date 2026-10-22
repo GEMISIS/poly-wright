@@ -441,11 +441,25 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
         )
         .unwrap();
     let said = going[1].payload.as_text().unwrap();
-    assert!(
-        said.starts_with("Make it is still going on these items"),
-        "{said}"
+    assert_eq!(
+        said,
+        "Make it is still going: wait for it to finish, or stop it, before starting busy again."
     );
     assert_eq!(going[0].payload.as_json().unwrap()["text"], said);
+    // On items, it says so.
+    let going = setup
+        .items
+        .send(
+            &call("dispatch", json!({"agent": "busy"})),
+            &input(json!({"items": ["shot/a"]})),
+        )
+        .unwrap();
+    let said = going[1].payload.as_text().unwrap();
+    assert!(
+        said.starts_with("Make it is still going on these items: ")
+            && said.ends_with("starting busy on them again."),
+        "{said}"
+    );
     let no_agent = setup
         .items
         .send(&call("dispatch", json!({})), &input(json!({})));

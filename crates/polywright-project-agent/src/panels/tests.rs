@@ -456,3 +456,81 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
     );
     assert!(service.state().panel_tasks.is_empty(), "forgotten");
 }
+
+/// A checker that fails every test whose name says so, and finds any
+/// `broken` node an error of another kind.
+fn strict_tests() -> PanelValidator {
+    std::sync::Arc::new(
+        |document: &Value, _assets: &dyn pipeui_core::host::AssetReader| {
+            let mut report = Report::new();
+            let transforms = document["transforms"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for (id, transform) in transforms {
+                if id == "broken" {
+                    report.error(Diagnostic::new(Code::BadValue, "/ui", "broken"));
+                }
+                let tests = transform["tests"].as_array().cloned().unwrap_or_default();
+                for (index, test) in tests.iter().enumerate() {
+                    if test["name"] == "fails" {
+                        report.error(Diagnostic::new(
+                            Code::TransformTest,
+                            &format!("/transforms/{id}/tests/{index}"),
+                            "it failed",
+                        ));
+                    }
+                }
+            }
+            report
+        },
+    )
+}
+
+#[test]
+fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |pipeui: Value| {
+        checked_with_report(
+            &strict_tests(),
+            &answer("board", "Board", pipeui),
+            PanelAt::own(dir.path(), PanelStorage::Committed),
+            |_| pipeui_core::test_support::FakeAssets::new(),
+        )
+    };
+    let test = |name: &str| json!({"name": name, "inputs": {}, "expect": {}});
+    let mut pipeui = view();
+    pipeui["transforms"] = json!({
+        "note": {"tests": [test("fails"), test("passes"), test("fails")]},
+        "rows": {"tests": [test("fails")]}
+    });
+    let (panel, report) = check(pipeui.clone()).unwrap();
+    assert_eq!(
+        panel.doc["transforms"]["note"]["tests"],
+        json!([test("passes")])
+    );
+    assert_eq!(panel.doc["transforms"]["rows"]["tests"], json!([]));
+    assert_eq!(report.warnings.len(), 3, "{report}");
+    assert!(report.warnings[0].message.contains("left out"));
+    // Another fault keeps it refused, with its tests as they were.
+    pipeui["transforms"]["broken"] = json!({"tests": [test("fails")]});
+    let (id, why) = check(pipeui).unwrap_err();
+    assert_eq!(id, "board");
+    assert!(why.contains("it failed") && why.contains("broken"), "{why}");
+    // A failing test whose pointer names no test is another fault too.
+    let odd: Report = {
+        let mut report = Report::new();
+        report.error(Diagnostic::new(
+            Code::TransformTest,
+            "/transforms/x",
+            "no test",
+        ));
+        report
+    };
+    assert!(failing_tests(&odd).is_none());
+    assert!(failing_tests(&Report::new()).is_none());
+    // Tests named past the end, or of no transform, are left alone.
+    let mut doc = json!({"transforms": {"t": {"tests": [1]}}});
+    drop_tests(&mut doc, &[("t".to_owned(), 5), ("gone".to_owned(), 0)]);
+    assert_eq!(doc["transforms"]["t"]["tests"], json!([1]));
+}

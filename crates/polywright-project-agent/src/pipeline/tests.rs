@@ -1187,9 +1187,10 @@ fn a_builder_s_panel_comes_from_its_file_and_is_read_again_once_fixed() {
     live(&unit, record(dir, Some("run_build")));
     track(&unit, building(1), false);
     let document = json!({"pipeui": 1, "ui": {"kind": "text", "text": "Cards"}}).to_string();
-    // One closing brace too many: refused, saying where.
+    // A quote left open, which only a model mends (and none answers here):
+    // refused, saying where.
     let file = ".polywright/panels/board.json";
-    let broken = format!("{document}}}");
+    let broken = r#"{"pipeui": 1, "ui": {"kind": "text", "text": "Cards, "x": 1}}"#.to_string();
     put(dir, file, &broken);
     let named = WorkerOutput {
         run_id: "run_board".to_string(),
@@ -1202,7 +1203,7 @@ fn a_builder_s_panel_comes_from_its_file_and_is_read_again_once_fixed() {
     unit.service.pop_in(&task());
     let refused = known(&unit).refusals();
     assert_eq!(refused.len(), 1);
-    assert!(refused[0].1.contains("an extra closing `}`"), "{refused:?}");
+    assert!(refused[0].1.contains("isn't JSON"), "{refused:?}");
     assert_eq!(refused[0].2, broken, "its file, as it was");
     let copy = dir.join(crate::verdict::CHECK_DIR).join("board.json");
     assert_eq!(std::fs::read_to_string(copy).unwrap(), broken);

@@ -25,6 +25,58 @@ impl AssetReader for NoAssets {
     }
 }
 
+/// `pixels`, rows of letters each a color (`.` clear), scaled up `scale`
+/// times, as PNG bytes.
+fn painted(pixels: &[&str], scale: u32, color: impl Fn(char) -> [u8; 4]) -> Vec<u8> {
+    let (width, height) = (pixels[0].len() as u32, pixels.len() as u32);
+    let picture = image::RgbaImage::from_fn(width * scale, height * scale, |x, y| {
+        let letter = pixels[(y / scale) as usize].as_bytes()[(x / scale) as usize] as char;
+        image::Rgba(color(letter))
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+/// The project's pictures, by path: the entries' sprites, a tileset of
+/// eight tiles, and a picture that doesn't decode.
+fn pictures(path: &str) -> Option<std::sync::Arc<[u8]>> {
+    let sprite = [
+        "....kkkk....",
+        "..kkrrrrkk..",
+        ".krrwwrrwwk.",
+        "krrrwwrrwwrk",
+        "krrrrrrrrrrk",
+        ".kkkkkkkkkk.",
+        "...kssssk...",
+        "...ksksk....",
+        "...kssssk...",
+        "....kkkk....",
+    ];
+    let tiles = ["ggddwwss", "ggddwwss", "ffaatttt", "ffaatttt"];
+    let color = |letter: char| match letter {
+        'k' => [0x2b, 0x1d, 0x2e, 255],
+        'r' => [0xd9, 0x4a, 0x4a, 255],
+        'w' => [0xf4, 0xf1, 0xe8, 255],
+        's' => [0xf2, 0xd7, 0xb6, 255],
+        'g' => [0x5d, 0xa1, 0x4a, 255],
+        'd' => [0x9a, 0x6b, 0x3f, 255],
+        'f' => [0xf0, 0xc8, 0x3c, 255],
+        'a' => [0xe3, 0xcf, 0x8a, 255],
+        't' => [0x8c, 0x8c, 0x94, 255],
+        _ => [0x3f, 0x7f, 0xc8, if letter == '.' { 0 } else { 255 }],
+    };
+    let bytes = match path {
+        "art/a.png" => painted(&sprite, 1, color),
+        "art/tiles.png" => painted(&tiles, 8, color),
+        "art/b.png" => b"not a picture".to_vec(),
+        _ => return None,
+    };
+    Some(bytes.into())
+}
+
 /// Where the pictures are left.
 fn shots() -> PathBuf {
     let dir = std::env::temp_dir().join("polywright-panel-shots");
@@ -56,7 +108,9 @@ fn draw(name: &str, doc: &Value, assets: &dyn AssetReader, items: BTreeMap<Strin
     let compiled = states.compiled.expect("the panel compiles");
     let camera = OffscreenCamera::new(None);
     for (suffix, updates) in [("-empty", &states.empty), ("", &states.populated)] {
-        let png = camera.shoot(&compiled, updates, SHOT_SIZE).unwrap();
+        let png = camera
+            .shoot(&compiled, updates, SHOT_SIZE, &pictures)
+            .unwrap();
         let picture = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
         let first = *picture.get_pixel(0, 0);
@@ -73,6 +127,38 @@ fn the_item_board_is_drawn_empty_and_with_items() {
     let recipe = polywright_core::pipe_recipes::get("item-board").unwrap();
     let items = BTreeMap::from([("entry".to_owned(), items("entry"))]);
     draw("item-board", &recipe.document(), &recipe.reader(), items);
+}
+
+/// Two items of the kind the item editors take tilesets and media from:
+/// one with a picture, one with a clip and a sound.
+fn assets() -> Value {
+    let part = |path: &str, mime: &str, slot: &str| {
+        json!({"path": path, "mime": mime, "size": 3, "slot": slot, "sha256": "0",
+               "status": "present", "width": 128, "height": 128})
+    };
+    json!({"kind": "asset", "items": [
+        {"key": "asset/tiles", "kind": "asset", "id": "tiles", "fields": {"name": "Tiles"},
+         "parts": [part("art/tiles.png", "image/png", "picture")], "refs": []},
+        {"key": "asset/intro", "kind": "asset", "id": "intro", "fields": {"name": "Intro"},
+         "parts": [part("media/intro.mp4", "video/mp4", "clip"),
+                   part("media/theme.wav", "audio/wav", "sound")], "refs": []}
+    ]})
+}
+
+#[test]
+fn the_item_editors_are_drawn_empty_and_with_items() {
+    for name in [
+        "item-sprite-editor",
+        "item-map-editor",
+        "item-clip-timeline",
+    ] {
+        let recipe = polywright_core::pipe_recipes::get(name).unwrap();
+        let items = BTreeMap::from([
+            ("entry".to_owned(), items("entry")),
+            ("asset".to_owned(), assets()),
+        ]);
+        draw(name, &recipe.document(), &recipe.reader(), items);
+    }
 }
 
 #[test]
@@ -93,7 +179,45 @@ fn a_camera_with_no_gpu_says_so_and_pixels_that_don_t_fit_are_refused() {
         json!({"pipeui": 1, "id": "p", "title": "P", "ui": {"kind": "column", "children": []}});
     let compiled =
         pipeui_core::compile(&doc, &polywright_core::pipe_catalog::catalog(), &NoAssets).unwrap();
-    let error = camera.shoot(&compiled, &[], SHOT_SIZE).unwrap_err();
+    let error = camera
+        .shoot(&compiled, &[], SHOT_SIZE, &pictures)
+        .unwrap_err();
     assert!(error.contains("no GPU"), "{error}");
     assert!(png([2, 2], vec![0; 3]).is_err());
+}
+
+#[test]
+fn pictures_are_read_from_the_project_or_their_port_and_decoded_between_frames() {
+    let ctx = egui::Context::default();
+    let mut images = ImageCache::new();
+    let bytes = pipeui_core::payload::Payload::new(
+        pipeui_core::Mime::parse("image/png").unwrap(),
+        pictures("art/a.png").unwrap(),
+    );
+    let ask = |images: &mut ImageCache, source| {
+        images.get(&pipeui_egui::ImageRequest {
+            node: None,
+            source,
+            pixels: false,
+        })
+    };
+    for path in ["art/tiles.png", "art/b.png", "art/gone.png"] {
+        ask(&mut images, pipeui_egui::ImageSource::Path(path));
+    }
+    ask(&mut images, pipeui_egui::ImageSource::Bytes(&bytes));
+    supply(&ctx, &mut images, &pictures);
+    let tiles = ask(&mut images, pipeui_egui::ImageSource::Path("art/tiles.png"));
+    assert_eq!(
+        tiles.ready().map(|(_, size)| size),
+        Some(egui::vec2(64.0, 32.0))
+    );
+    let port = ask(&mut images, pipeui_egui::ImageSource::Bytes(&bytes));
+    assert_eq!(
+        port.ready().map(|(_, size)| size),
+        Some(egui::vec2(12.0, 10.0))
+    );
+    let broken = ask(&mut images, pipeui_egui::ImageSource::Path("art/b.png"));
+    assert!(matches!(broken, Picture::Failed(_)), "{broken:?}");
+    let gone = ask(&mut images, pipeui_egui::ImageSource::Path("art/gone.png"));
+    assert_eq!(gone, Picture::Missing);
 }

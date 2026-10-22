@@ -16,9 +16,9 @@ use eframe::egui;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor, wgpu};
 use pipeui_core::compile::Compiled;
 use pipeui_core::engine::Update;
-use pipeui_egui::{PanelView, StandaloneHost, Theme};
+use pipeui_egui::{ImageCache, PanelView, Picture, StandaloneHost, Theme};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
-use polywright_project_agent::PanelCamera;
+use polywright_project_agent::{PanelCamera, ProjectFiles};
 use polywright_ui::theme::{self, Appearance};
 
 /// How many frames a picture is laid out over: egui sizes some things
@@ -72,9 +72,10 @@ impl PanelCamera for OffscreenCamera {
         compiled: &Compiled,
         updates: &[Update],
         size: [u32; 2],
+        files: &ProjectFiles,
     ) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
-        let (shapes, textures) = lay_out(compiled, updates, size);
+        let (shapes, textures) = lay_out(compiled, updates, size, files);
         render(&gpu, &shapes, textures, size).and_then(|rgba| png(size, rgba))
     }
 }
@@ -87,8 +88,14 @@ type Painted = (
 );
 
 /// Lay `compiled` out at `size` after `updates`, over [`SETTLE_FRAMES`]
-/// frames, in PolyWright's dark theme.
-fn lay_out(compiled: &Compiled, updates: &[Update], size: [u32; 2]) -> Painted {
+/// frames, in PolyWright's dark theme, the pictures it asks for read
+/// through `files` and decoded between frames, as the window's host does.
+fn lay_out(
+    compiled: &Compiled,
+    updates: &[Update],
+    size: [u32; 2],
+    files: &ProjectFiles,
+) -> Painted {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
     let mut view = PanelView::new(compiled);
@@ -101,19 +108,49 @@ fn lay_out(compiled: &Compiled, updates: &[Update], size: [u32; 2]) -> Painted {
     };
     let mut textures = Vec::new();
     let mut shapes = Vec::new();
+    let mut host: Option<StandaloneHost> = None;
     for _ in 0..SETTLE_FRAMES {
         let output = ctx.run_ui(input.clone(), |ui| {
-            let mut host = StandaloneHost::new(Theme::for_visuals(ui.visuals()));
+            let host =
+                host.get_or_insert_with(|| StandaloneHost::new(Theme::for_visuals(ui.visuals())));
             egui::Frame::central_panel(ui.style()).show(ui, |ui| {
                 pipeui_egui::page::scroll(ui, "polywright-panel-shot", |ui| {
-                    view.show(ui, &mut host);
+                    view.show(ui, host);
                 });
             });
         });
         textures.push(output.textures_delta);
         shapes = ctx.tessellate(output.shapes, 1.0);
+        if let Some(host) = host.as_mut() {
+            supply(&ctx, &mut host.images, files);
+        }
     }
     (shapes, textures)
+}
+
+/// Decode every picture `images` was asked for since the last frame: a
+/// file read through `files`, or the bytes that arrived on a port; one
+/// that isn't there is missing, one that doesn't decode failed.
+fn supply(ctx: &egui::Context, images: &mut ImageCache, files: &ProjectFiles) {
+    for wanted in images.take_wanted() {
+        let bytes = wanted
+            .bytes
+            .map(|payload| payload.data)
+            .or_else(|| wanted.key.path().and_then(files));
+        let Some(bytes) = bytes else {
+            images.fail(wanted.key, Picture::Missing);
+            continue;
+        };
+        match image::load_from_memory(&bytes) {
+            Ok(decoded) => {
+                let rgba = decoded.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let picture = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                images.insert(ctx, wanted.key, picture);
+            }
+            Err(error) => images.fail(wanted.key, Picture::Failed(error.to_string())),
+        }
+    }
 }
 
 /// Render `shapes`, after `textures`, into a texture of `size` on `gpu`,

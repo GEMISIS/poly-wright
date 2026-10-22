@@ -185,6 +185,39 @@ accepts = ["image/*"]
 [[parts]]
 name = "clip"
 accepts = ["video/*"]
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+[[parts]]
+name = "edit"
+accepts = ["application/json"]
+[[refs]]
+name = "tileset"
+kind = "asset"
+"#,
+    )
+    .unwrap()
+}
+
+/// The kind the item editors take their tilesets and media from.
+fn asset() -> KindDef {
+    toml::from_str(
+        r#"
+id = "asset"
+name = "Asset"
+[fields]
+type = "object"
+[fields.properties.name]
+type = "string"
+[[parts]]
+name = "picture"
+accepts = ["image/*"]
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+[[parts]]
+name = "sound"
+accepts = ["audio/*"]
 "#,
     )
     .unwrap()
@@ -199,7 +232,7 @@ fn recipe_panel(recipe: &Recipe) -> (Compiled, impl AssetReader) {
 
 #[test]
 fn every_item_recipe_passes_the_smoke_test() {
-    let world = world(&[entry()], &[("entry-maker", AgentState::Ready)]);
+    let world = world(&[entry(), asset()], &[("entry-maker", AgentState::Ready)]);
     for recipe in ITEM_RECIPES {
         let (compiled, assets) = recipe_panel(recipe);
         let smoke = smoke(&compiled, &assets, runner(), &world);
@@ -352,3 +385,106 @@ accepts = ["application/zip"]
 
 mod effects;
 mod service;
+
+#[test]
+fn a_progress_bar_nothing_feeds_is_static() {
+    let doc = json!({
+        "pipeui": 1, "id": "busy", "title": "Busy",
+        "ui": {"kind": "column", "children": [
+            {"kind": "progress", "label": "Working"},
+            {"kind": "progress", "id": "fed"},
+            {"kind": "button", "id": "go", "label": "Go"}
+        ]},
+        "commands": {"run": {"argv": ["make"], "category": "make"}},
+        "pipes": [
+            {"from": "go.click", "to": "run.run"},
+            {"from": "run.state", "to": "fed.value"}
+        ]
+    });
+    let assets = pipeui_core::test_support::FakeAssets::new();
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    let smoke = smoke(&compiled, &assets, runner(), &world(&[entry()], &[]));
+    let statics = broken(&smoke, Rule::StaticBadge);
+    assert_eq!(statics.len(), 1, "{}", smoke.report);
+    assert!(statics[0].starts_with("/ui/children/0 "), "{statics:?}");
+    assert!(statics[0].contains("sits at 0% forever"), "{statics:?}");
+}
+
+#[test]
+fn a_table_of_whole_records_is_raw() {
+    let doc = json!({
+        "pipeui": 1, "id": "pieces", "title": "Pieces", "edits": ["entry"],
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "raw"},
+            {"kind": "table", "id": "nested"},
+            {"kind": "table", "id": "never"}
+        ]},
+        "sources": {"entries": {"kind": "items", "of": "entry"}},
+        "transforms": {
+            "all": {"kind": "builtin", "name": "pick",
+                    "in": {"in": "application/json"}, "out": {"out": "application/json"},
+                    "config": {"pointer": "/items", "default": []}},
+            "rows": {"kind": "js", "src": "rows.js",
+                     "in": {"in": "application/json"}, "out": {"out": "application/json"}}
+        },
+        "pipes": [
+            {"from": "entries.value", "to": "raw.value", "via": ["all"]},
+            {"from": "entries.value", "to": "nested.value", "via": ["rows"]}
+        ]
+    });
+    let assets = pipeui_core::test_support::FakeAssets::new().with(
+        "pieces",
+        "rows.js",
+        "export function run() { return { out: { json: { rows: [{ name: 'a', tags: [1] }] } } }; }",
+    );
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    let smoke = smoke(&compiled, &assets, runner(), &world(&[entry()], &[]));
+    let raw = broken(&smoke, Rule::RawCells);
+    assert_eq!(raw.len(), 2, "{}", smoke.report);
+    assert!(
+        raw[0].contains("raw shows whole records: its fields column is JSON"),
+        "{raw:?}"
+    );
+    assert!(raw[1].contains("its tags column"), "{raw:?}");
+}
+
+#[test]
+fn editors_are_used_by_changing_and_saving_their_documents() {
+    let doc = json!({
+        "pipeui": 1, "id": "edit", "title": "Edit", "edits": ["entry"],
+        "ui": {"kind": "column", "children": [
+            {"kind": "raster", "id": "pic", "label": "Picture"},
+            {"kind": "tile_grid", "id": "map", "label": "Map"},
+            {"kind": "lanes", "id": "cut", "label": "Cut"}
+        ]},
+        "transforms": {
+            "links": {"kind": "js", "src": "links.js",
+                      "in": {"doc": "application/json"},
+                      "out": {"update": {"mime": "application/json", "mode": "event"}}}
+        },
+        "sinks": {
+            "part": {"kind": "item_part", "of": "entry"},
+            "relink": {"kind": "item_update", "of": "entry"},
+            "kept": {"kind": "file", "path": "edit/cut.json", "create": true}
+        },
+        "pipes": [
+            {"from": "pic.save", "to": "part.write"},
+            {"from": "map.change", "to": "links.doc"},
+            {"from": "links.update", "to": "relink.update"},
+            {"from": "cut.save", "to": "kept.write"}
+        ]
+    });
+    let assets = pipeui_core::test_support::FakeAssets::new().with(
+        "edit",
+        "links.js",
+        "export function run() { return { update: { json: { key: 'entry/sample-1', refs: { cast: null } } } }; }",
+    );
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    let smoke = smoke(&compiled, &assets, runner(), &world(&[entry()], &[]));
+    // Each editor's document reached what it feeds; the links it sent are
+    // not links.
+    assert!(broken(&smoke, Rule::Unfired).is_empty(), "{}", smoke.report);
+    let wrong = broken(&smoke, Rule::IllFormed);
+    assert_eq!(wrong.len(), 1, "{}", smoke.report);
+    assert!(wrong[0].starts_with("/sinks/relink "), "{wrong:?}");
+}

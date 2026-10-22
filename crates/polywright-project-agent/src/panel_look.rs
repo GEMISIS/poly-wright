@@ -39,14 +39,25 @@ use crate::verdict::CHECK_DIR;
 pub trait PanelCamera: Send + Sync {
     /// The panel `compiled`, after `updates` (what its engine presented),
     /// drawn at `size` (width and height in points) as PNG bytes, or why it
-    /// could not be.
+    /// could not be; the pictures it shows (an image's or a raster's file)
+    /// read through `files`, by project path.
     fn shoot(
         &self,
         compiled: &Compiled,
         updates: &[Update],
         size: [u32; 2],
+        files: &ProjectFiles,
     ) -> Result<Vec<u8>, String>;
 }
+
+/// Reads a project file by its project path, for the pictures a panel
+/// shows; `None` when there is none.
+pub type ProjectFiles = dyn Fn(&str) -> Option<Arc<[u8]>> + Send + Sync;
+
+/// The most tokens Muse may spend on a critique, its reasoning included:
+/// it reasons over two screenshots at length before it answers, and a
+/// budget it spends thinking leaves no answer.
+pub(crate) const LOOK_TOKENS: u32 = 8_000;
 
 /// The size a panel is drawn at: a laptop's workspace.
 pub const SHOT_SIZE: [u32; 2] = [1200, 800];
@@ -65,6 +76,13 @@ pub(crate) const VISUAL_LIST: &str = "visual.md";
 /// What starts the check stage's line for a panel sent back for its look:
 /// one not built again keeps its first build.
 pub(crate) const VISUAL_TAG: &str = "visual:";
+
+/// What starts [`VISUAL_LIST`]'s line for a panel whose screenshot is still
+/// being looked at: the check stage reads the list again before it ends.
+pub(crate) const PENDING_TAG: &str = "pending:";
+
+/// Held while [`VISUAL_LIST`] is changed: looks run side by side.
+static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// What Muse is told to look for.
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app, drawn \
@@ -171,6 +189,16 @@ impl Service {
             smoke,
             again,
         };
+        // Said at once, so a check stage that starts before the look ends
+        // knows to read the list again.
+        if !again {
+            let line = format!(
+                "- {}: {PENDING_TAG} its screenshot is still being looked at; read this list \
+                 again before you finish\n",
+                panel.id
+            );
+            edit_list(work, &|text| format!("{text}{line}"));
+        }
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
         let runtime = self.runtime.clone();
@@ -181,14 +209,57 @@ impl Service {
     }
 }
 
+/// Change [`VISUAL_LIST`] in the workspace at `work` with `change` (its
+/// text, empty when there is none): written back, or removed once empty.
+/// One that can't be written is only logged.
+fn edit_list(work: &Path, change: &dyn Fn(&str) -> String) {
+    let _held = LIST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let list = work.join(CHECK_DIR).join(VISUAL_LIST);
+    let text = std::fs::read_to_string(&list).unwrap_or_default();
+    let changed = change(&text);
+    let written = match changed.trim().is_empty() {
+        true => std::fs::remove_file(&list).or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(error),
+        }),
+        false => list
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&list, changed)),
+    };
+    if let Err(error) = written {
+        tracing::warn!(%error, "the list of panels to look at again could not be written");
+    }
+}
+
 impl Look {
-    /// Draw, keep, ask, and leave the critique.
+    /// Look, then take back the panel's pending line.
     fn run(self, runtime: &tokio::runtime::Handle) {
+        self.look(runtime);
+        if !self.again {
+            let pending = format!("- {}: {PENDING_TAG}", self.panel.id);
+            edit_list(&self.work, &|text| {
+                text.lines()
+                    .filter(|line| !line.starts_with(&pending))
+                    .map(|line| format!("{line}\n"))
+                    .collect()
+            });
+        }
+    }
+
+    /// Draw, keep, ask, and leave the critique.
+    fn look(&self, runtime: &tokio::runtime::Handle) {
         let id = self.panel.id.clone();
         let Some(compiled) = self.smoke.compiled.as_ref() else {
             return;
         };
-        let shoot = |updates: &[Update]| self.camera.shoot(compiled, updates, SHOT_SIZE);
+        let read = crate::panel_smoke::reader(Some(self.work.clone()), self.root.clone());
+        let shoot = |updates: &[Update]| {
+            self.camera
+                .shoot(compiled, updates, SHOT_SIZE, read.as_ref())
+        };
         let shots = shoot(&self.smoke.populated)
             .and_then(|populated| Ok((populated, shoot(&self.smoke.empty)?)));
         let (populated, empty) = match shots {
@@ -260,7 +331,7 @@ impl Look {
                     .map(|(_, bytes)| Arc::clone(bytes))
             }),
             effort: Some("low".to_string()),
-            max_output_tokens: Some(1_200),
+            max_output_tokens: Some(LOOK_TOKENS),
             cancel: CancelToken::new(),
         };
         let sink = Arc::new(|_| {});
@@ -281,25 +352,18 @@ impl Look {
     fn leave(&self, critique: &Critique) {
         let id = &self.panel.id;
         let dir = self.work.join(VISUAL_DIR);
-        let list = self.work.join(CHECK_DIR).join(VISUAL_LIST);
         let line = format!("- {id}: {VISUAL_TAG} {}\n", critique.summary.trim());
-        let left = std::fs::create_dir_all(&dir)
-            .and_then(|()| {
-                std::fs::write(
-                    dir.join(format!("{id}.md")),
-                    critique.text(id, &self.panel.title),
-                )
-            })
-            .and_then(|()| {
-                use std::io::Write as _;
-                let mut file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&list)?;
-                file.write_all(line.as_bytes())
-            });
+        let left = std::fs::create_dir_all(&dir).and_then(|()| {
+            std::fs::write(
+                dir.join(format!("{id}.md")),
+                critique.text(id, &self.panel.title),
+            )
+        });
         match left {
-            Ok(()) => tracing::info!(panel = %id, "a built panel's look needs a repair"),
+            Ok(()) => {
+                edit_list(&self.work, &|text| format!("{text}{line}"));
+                tracing::info!(panel = %id, "a built panel's look needs a repair");
+            }
             Err(error) => {
                 tracing::warn!(panel = %id, %error, "a panel's critique could not be left")
             }

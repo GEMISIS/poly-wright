@@ -202,6 +202,10 @@ impl PolyItems {
             request: pipe_items::dispatch(value).map_err(invalid)?,
         };
         let agent = dispatch.agent.clone();
+        let on = match dispatch.request.items.is_empty() {
+            true => ("", ""),
+            false => (" on these items", " on them"),
+        };
         let (state, error) = match self.host.dispatch(&call.panel, dispatch) {
             Ok(Dispatched::Started(task, title)) => {
                 let state = DispatchState {
@@ -218,8 +222,9 @@ impl PolyItems {
             }
             Ok(Dispatched::Going(task, title)) => {
                 let why = format!(
-                    "{title} is still going on these items: wait for it to finish, or stop it, \
-                     before starting {agent} on them again."
+                    "{title} is still going{}: wait for it to finish, or stop it, before \
+                     starting {agent}{} again.",
+                    on.0, on.1
                 );
                 let state = DispatchState {
                     started: false,

@@ -18,12 +18,22 @@ use crate::verdict::rejections;
 struct FakeCamera {
     picture: Result<Vec<u8>, String>,
     shots: Mutex<Vec<usize>>,
+    /// What each shot read of the panel's picture, `art/look.png`.
+    seen: Mutex<Vec<Option<Vec<u8>>>>,
 }
 
 impl PanelCamera for FakeCamera {
-    fn shoot(&self, _: &Compiled, updates: &[Update], size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(
+        &self,
+        _: &Compiled,
+        updates: &[Update],
+        size: [u32; 2],
+        files: &ProjectFiles,
+    ) -> Result<Vec<u8>, String> {
         assert_eq!(size, SHOT_SIZE);
         self.shots.lock().unwrap().push(updates.len());
+        let read = files("art/look.png").map(|bytes| bytes.to_vec());
+        self.seen.lock().unwrap().push(read);
         // A failing camera still draws a panel with something on it.
         match updates.is_empty() {
             true => self.picture.clone(),
@@ -38,6 +48,7 @@ fn rig(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Rig, Arc<FakeCame
     let camera = Arc::new(FakeCamera {
         picture,
         shots: Mutex::default(),
+        seen: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
     (rig, camera)
@@ -82,11 +93,16 @@ fn a_panel_that_needs_work_keeps_its_preview_and_leaves_its_critique() {
     let (rig, camera) = rig(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
     let unit = rig.unit();
     let work = workspace();
+    // The panel's picture, as the builder's workspace has it.
+    std::fs::create_dir_all(work.path().join("art")).unwrap();
+    std::fs::write(work.path().join("art/look.png"), b"pixels").unwrap();
     let (panel, smoke) = panel();
     unit.service
         .inspect_panel(work.path(), &panel, smoke, false);
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 2);
+    let seen = camera.seen.lock().unwrap().clone();
+    assert_eq!(seen, [Some(b"pixels".to_vec()), Some(b"pixels".to_vec())]);
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
     assert!(previews.join("board-empty.png").exists());
@@ -102,6 +118,8 @@ fn a_panel_that_needs_work_keeps_its_preview_and_leaves_its_critique() {
     // Muse saw both pictures, the rubric and the brief.
     let asked = unit.rig.reasoner.requests();
     assert_eq!(asked[0].instructions, RUBRIC);
+    // Room to reason over two pictures and still answer.
+    assert_eq!(asked[0].max_output_tokens, Some(LOOK_TOKENS));
     let TurnItem::User { text, parts } = &asked[0].history[0] else {
         panic!("a user turn");
     };
@@ -259,4 +277,30 @@ fn critiques_are_read_from_the_reply_s_json() {
         text.text("board", "Board")
             .starts_with("# How the Board panel (board) looks")
     );
+}
+
+#[test]
+fn the_list_of_looks_keeps_pending_lines_until_their_looks_end() {
+    let work = tempfile::tempdir().unwrap();
+    let list = work.path().join(CHECK_DIR).join(VISUAL_LIST);
+    edit_list(work.path(), &|text| {
+        format!("{text}- a: {PENDING_TAG} wait\n")
+    });
+    edit_list(work.path(), &|text| {
+        format!("{text}- b: {VISUAL_TAG} cramped\n")
+    });
+    assert_eq!(
+        std::fs::read_to_string(&list).unwrap(),
+        format!("- a: {PENDING_TAG} wait\n- b: {VISUAL_TAG} cramped\n")
+    );
+    // Emptied, it is gone; gone already, nothing changes.
+    edit_list(work.path(), &|_| String::new());
+    assert!(!list.exists());
+    edit_list(work.path(), &|_| String::new());
+    assert!(!list.exists());
+    // One that can't be written or removed is only logged.
+    std::fs::create_dir_all(&list).unwrap();
+    edit_list(work.path(), &|_| String::new());
+    edit_list(work.path(), &|_| "- c\n".to_string());
+    assert!(list.is_dir());
 }

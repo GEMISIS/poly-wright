@@ -207,6 +207,9 @@ fn a_file_is_a_kind_s_media_by_its_folder_or_its_type() {
     assert_eq!(media_for("src/main.cpp", &kinds, &registry), None);
     assert_eq!(media_for("levels/one-map.json", &kinds, &registry), None);
     assert_eq!(media_for("art/spritesheet.txt", &kinds, &registry), None);
+    // A hidden file that keeps the folder is no picture.
+    assert_eq!(media_for("art/sprites/.keep", &kinds, &registry), None);
+    assert_eq!(media_for("art/sprites/.gitkeep", &kinds, &registry), None);
 }
 
 #[test]
@@ -252,7 +255,7 @@ fn a_refusal_names_the_agent_that_makes_the_kind() {
     let mut artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
     artist.graph["stages"][1]["output_routing"] = json!({"image/*": "frames"});
     assert_eq!(
-        maker_words(&sprite, &[artist.clone()], &registry),
+        maker_words(&sprite, (&[artist.clone()], &[]), &registry),
         "sprite files are made by sprite-artist (muse-image-1.0); dispatch it instead."
     );
     let mut quiet = artist.clone();
@@ -261,11 +264,11 @@ fn a_refusal_names_the_agent_that_makes_the_kind() {
         .unwrap()
         .remove("output_routing");
     assert_eq!(
-        maker_words(&sprite, &[quiet], &registry),
+        maker_words(&sprite, (&[quiet], &[]), &registry),
         "sprite files are made by sprite-artist; dispatch it instead."
     );
     assert_eq!(
-        maker_words(&sprite, &[], &registry),
+        maker_words(&sprite, (&[], &[]), &registry),
         "No agent makes sprite yet: have the Project Agent create one that produces it, and \
          PolyWright picks a model that makes image/*."
     );
