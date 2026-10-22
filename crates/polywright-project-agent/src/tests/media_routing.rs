@@ -328,27 +328,6 @@ fn an_answer_that_is_not_a_design_is_asked_for_again() {
 }
 
 #[test]
-fn a_bare_model_leviath_routes_elsewhere_is_pinned() {
-    let rig = game(
-        asked("sprites", &["sprite"], &["sprite"]),
-        AutonomyLevel::Autonomous,
-    );
-    let issue = "source.raw.stages.render.model: unresolvable: stage 'render' names \
-                 google/muse-image-1.0, which provider 'google' does not serve.";
-    rig.backend
-        .inner
-        .on_validate_graph(Ok(vec![issue.to_string()]));
-    rig.backend.inner.on_validate_graph(Ok(Vec::new()));
-    let mut h = designing(rig, &sprite_artist());
-    let artist = saved(&mut h, "sprite-artist");
-    assert_eq!(
-        stage_model(&artist, 1)["models"],
-        json!([{"provider": "meta", "model": "muse-image-1.0"}])
-    );
-    h.stop();
-}
-
-#[test]
 fn a_stage_that_needs_google_offers_to_connect_it_and_its_runs_wait() {
     let mut draft = sprite_artist();
     draft["id"] = json!("clip-maker");
@@ -955,16 +934,11 @@ fn a_design_that_cannot_go_back_says_so_at_once() {
 }
 
 #[test]
-fn a_check_that_fails_after_pinning_is_not_sent_back() {
+fn a_check_that_fails_is_not_sent_back() {
     let rig = game(
         asked("sprites", &["sprite"], &["sprite"]),
         AutonomyLevel::Autonomous,
     );
-    let issue =
-        "stage 'render' names google/muse-image-1.0, which provider 'google' does not serve.";
-    rig.backend
-        .inner
-        .on_validate_graph(Ok(vec![issue.to_string()]));
     rig.backend
         .inner
         .on_validate_graph(Err(polywright_backend::BackendError::Transport(

@@ -18,12 +18,12 @@
 //! landing engine, a panel is checked against its assets as the project
 //! will hold them once it lands, so it never lands without one it reads.
 //!
-//! A worker whose panel is in ends its turn on its own, and is left to:
-//! Leviath counts a stopped worker as failed and drops its answer, so the
+//! A worker whose panel is in ends on its own once its submission is
+//! accepted (Leviath #990), and is left to: a cancelled worker counts as
+//! failed and its answer is dropped (by design, Leviath #1010), so the
 //! builder's later stages would say the panel was never built. Only one
 //! still going [`ACCEPTED_GRACE`] after its panel was accepted is stopped,
-//! for a model that never ends a turn without a tool call would keep
-//! resubmitting it until its iterations ran out (Leviath #990).
+//! a backstop for a worker that keeps going regardless.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -57,7 +57,8 @@ use crate::{context, kept};
 pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
 
 /// How long a builder whose panel was accepted may keep going before it is
-/// stopped.
+/// stopped: a backstop, since Leviath ends a worker whose output it accepted
+/// (#990), and stopping one drops its answer (#1010).
 pub(crate) const ACCEPTED_GRACE: Duration = Duration::from_secs(60);
 
 /// What the panel builder is asked to do.

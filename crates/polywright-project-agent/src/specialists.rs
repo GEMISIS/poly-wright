@@ -615,9 +615,10 @@ const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];
 /// Declare what each stage that makes files (one that routes what its model
 /// produces, with `output_routing`) hands back by family, `image/*` rather
 /// than `image/png`, and let the regions it routes them to take the family
-/// too: the provider picks the exact format (Meta's image model answers
-/// WebP), and Leviath keeps a made file only in a region that takes its
-/// type and matches it against the declared type, so a stage naming
+/// too: the provider picks the exact format (Meta's image model may answer
+/// WebP or PNG, and Leviath types the file by its bytes), and Leviath keeps
+/// a made file only in a region that takes its type and matches it against
+/// the declared type, so a stage naming
 /// another subtype never finishes. PolyWright fits the file to its kind's
 /// slot when it lands it ([`crate::outputs`]).
 pub(crate) fn family_artifacts(graph: &mut Value) {

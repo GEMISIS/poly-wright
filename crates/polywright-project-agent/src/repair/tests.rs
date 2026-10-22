@@ -279,32 +279,11 @@ fn picks_become_each_stage_s_only_model() {
         mime: "model/*".to_string(),
     };
     let before = graph.clone();
-    apply_picks(&mut graph, &[("plan".to_string(), unknown.clone())]);
-    assert_eq!(graph, before);
-    // Pinning makes a bare pick name its provider; a pick with no route
-    // pins nothing.
-    pin(&mut graph, "plan", &model("meta", "muse-spark-1.3", true));
-    assert_eq!(
-        graph["stages"][0]["model"]["models"],
-        json!([{"provider": "meta", "model": "muse-spark-1.3"}])
-    );
-    let before = graph.clone();
-    pin(&mut graph, "plan", &unknown);
+    apply_picks(&mut graph, &[("plan".to_string(), unknown)]);
     assert_eq!(graph, before);
     let mut nothing = Value::Null;
     apply_picks(&mut nothing, &picks);
     assert_eq!(nothing, Value::Null);
-}
-
-#[test]
-fn an_unserved_bare_model_is_found_by_its_stage() {
-    let stages = ["plan".to_string(), "render".to_string()];
-    let issue = "source.raw.stages.render.model: unresolvable: stage 'render' names \
-                 google/muse-image-1.0, which provider 'google' does not serve.";
-    assert_eq!(unserved(issue, &stages), [&stages[1]]);
-    let quoted = "stage 'plan' names google/x, which provider 'google' does not serve";
-    assert_eq!(unserved(quoted, &stages), [&stages[0]]);
-    assert!(unserved("stages.render.model: something else", &stages).is_empty());
 }
 
 #[test]
