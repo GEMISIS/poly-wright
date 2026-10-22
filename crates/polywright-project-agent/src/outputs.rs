@@ -14,6 +14,17 @@
 //! request. All of it lands with the task's other changes, through the same
 //! workspace, so History can undo it.
 //!
+//! A slot may say what its pictures must look like
+//! ([`ImageSpec`](polywright_core::kind::ImageSpec)): a sprite's slot says a
+//! size and a transparent background. A model draws large, on a background
+//! of its own, so such a picture is kept as PNG, cut out of its background,
+//! trimmed and scaled to the size ([`cutout`]).
+//!
+//! A new item is named after what its output is of: the name the run gave
+//! the file, else the subject of the request, else the kind, and never the
+//! dispatch's title, which names a button rather than a thing
+//! ([`item_name`]).
+//!
 //! A model picks its own format (Meta's image model answers WebP), so a
 //! picture whose slot keeps none of its format is redrawn as PNG or JPEG
 //! when the slot takes one of those ([`STILL_FORMATS`]).
@@ -28,13 +39,17 @@ use chrono::Utc;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use polywright_backend::RunFile;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
-use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, KindId, KindRef, Layout};
+use polywright_core::kind::{
+    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
+};
 use polywright_core::landing::{FileChange, Workspace};
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{ItemId, files};
 
 use crate::service::Service;
+
+mod cutout;
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -111,17 +126,27 @@ impl Service {
     /// Land each of `outputs` a produced kind takes, then record the items
     /// they made.
     fn land_outputs(&self, landing: &Landing<'_>, outputs: &[RunOutput], notes: &mut Vec<String>) {
-        let mut keys: BTreeMap<KindId, ItemKey> = BTreeMap::new();
+        let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
         for output in outputs {
             let Some((kind, slot, mime)) = place(landing, output) else {
                 continue;
             };
-            let key = keys
-                .entry(kind.kind.clone())
-                .or_insert_with(|| item_key(landing, &kind.kind))
-                .clone();
+            let taken = keys.entry(kind.kind.clone()).or_default();
+            let key = match taken.iter().find(|key| {
+                slot.many
+                    || !filled.contains(&((*key).clone(), slot.name.clone()))
+                    || landing.plan.target.as_ref() == Some(*key)
+            }) {
+                Some(key) => key.clone(),
+                None => {
+                    let key = item_key(landing, &kind.kind, output, taken);
+                    taken.push(key.clone());
+                    key
+                }
+            };
+            let slot = slot.name.clone();
             if !made.contains_key(&key) {
                 match landing.store.load_item(&key) {
                     Ok(found) => {
@@ -187,8 +212,18 @@ impl Service {
             .block_on(fetched)
             .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
         let made = MimeType::parse(&output.mime).ok();
-        if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) {
-            bytes = redraw(&bytes, &mime)?;
+        let spec = landing
+            .catalog
+            .slot(key.kind.as_str(), slot)
+            .and_then(|slot| slot.image.as_ref());
+        match spec {
+            Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
+                bytes = made_to_fit(&bytes, spec, &mime)?;
+            }
+            _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
+                bytes = redraw(&bytes, &mime)?;
+            }
+            _ => {}
         }
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)
@@ -213,12 +248,12 @@ pub(crate) const STILL_FORMATS: [&str; 2] = ["image/png", "image/jpeg"];
 fn place<'a>(
     landing: &'a Landing<'_>,
     output: &RunOutput,
-) -> Option<(&'a KindRef, String, MimeType)> {
+) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
     let fits = |mime: &MimeType| {
         landing.plan.produces.iter().find_map(|kind| {
             kind.slot_for(&landing.catalog, mime)
-                .map(|slot| (kind, slot.name.clone(), mime.clone()))
+                .map(|slot| (kind, slot, mime.clone()))
         })
     };
     let redrawn = || {
@@ -227,13 +262,33 @@ fn place<'a>(
             .filter_map(|still| MimeType::parse(still).ok())
             .find_map(|still| fits(&still))
     };
-    fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten())
+    let found = fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten());
+    // A picture its slot makes demands of is kept as PNG, which has alpha.
+    match found {
+        Some((_, slot, ref made)) if slot.image.is_some() && made.kind() == "image" => {
+            redrawn().or(found)
+        }
+        other => other,
+    }
 }
 
 /// `bytes`, a picture, redrawn as `to` (one of [`STILL_FORMATS`]).
 pub(crate) fn redraw(bytes: &[u8], to: &MimeType) -> Result<Vec<u8>, String> {
-    let failed = |error: image::ImageError| format!("PolyWright couldn't make it {to}: {error}");
-    let picture = image::load_from_memory(bytes).map_err(failed)?;
+    draw(load(bytes, to)?, to)
+}
+
+/// `bytes` as a picture; `to` is what it was to become.
+fn load(bytes: &[u8], to: &MimeType) -> Result<image::DynamicImage, String> {
+    image::load_from_memory(bytes).map_err(failed(to))
+}
+
+/// What a picture that can't be made `to` says.
+fn failed(to: &MimeType) -> impl Fn(image::ImageError) -> String + '_ {
+    move |error| format!("PolyWright couldn't make it {to}: {error}")
+}
+
+/// `picture` encoded as `to` (one of [`STILL_FORMATS`]).
+fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> {
     let (picture, format) = match to.as_str() {
         "image/jpeg" => (
             image::DynamicImage::ImageRgb8(picture.to_rgb8()),
@@ -242,14 +297,28 @@ pub(crate) fn redraw(bytes: &[u8], to: &MimeType) -> Result<Vec<u8>, String> {
         _ => (picture, image::ImageFormat::Png),
     };
     let mut out = std::io::Cursor::new(Vec::new());
-    let written = picture.write_to(&mut out, format);
-    written.map(|()| out.into_inner()).map_err(failed)
+    picture
+        .write_to(&mut out, format)
+        .map(|()| out.into_inner())
+        .map_err(failed(to))
 }
 
-/// The item `landing`'s outputs of `kind` fill: the plan's target when it
-/// is of that kind, otherwise a new one named after the task, numbered
-/// when the name is taken.
-fn item_key(landing: &Landing<'_>, kind: &KindId) -> ItemKey {
+/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG).
+fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
+    let fitted = cutout::fit(&load(bytes, to)?, spec)
+        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
+    draw(fitted, to)
+}
+
+/// The item `landing`'s `output` of `kind` fills: the plan's target when it
+/// is of that kind, otherwise a new one named after what the output is of
+/// ([`item_name`]), numbered when the name is taken or in `taken`.
+fn item_key(
+    landing: &Landing<'_>,
+    kind: &KindId,
+    output: &RunOutput,
+    taken: &[ItemKey],
+) -> ItemKey {
     if let Some(target) = landing
         .plan
         .target
@@ -258,8 +327,7 @@ fn item_key(landing: &Landing<'_>, kind: &KindId) -> ItemKey {
     {
         return target.clone();
     }
-    let base = slug(&landing.record.title);
-    let free = |key: &ItemKey| matches!(landing.store.load_item(key), Ok(None));
+    let base = item_name(landing, kind, output);
     let named = |n: usize| ItemKey {
         kind: kind.clone(),
         id: ItemId(match n {
@@ -267,6 +335,8 @@ fn item_key(landing: &Landing<'_>, kind: &KindId) -> ItemKey {
             n => format!("{base}-{n}"),
         }),
     };
+    let free =
+        |key: &ItemKey| !taken.contains(key) && matches!(landing.store.load_item(key), Ok(None));
     (1..=MAX_TRIES)
         .map(named)
         .find(free)
@@ -274,6 +344,69 @@ fn item_key(landing: &Landing<'_>, kind: &KindId) -> ItemKey {
             kind: kind.clone(),
             id: ItemId::generate(),
         })
+}
+
+/// Words that name nothing: what a model calls a file with no name of its
+/// own.
+const GENERIC: [&str; 7] = [
+    "image",
+    "output",
+    "result",
+    "file",
+    "generated",
+    "untitled",
+    "picture",
+];
+
+/// Words an instruction begins with, which say what to do rather than what
+/// of.
+const LEADING: [&str; 21] = [
+    "draw", "generate", "create", "make", "paint", "render", "produce", "design", "please", "a",
+    "an", "the", "new", "me", "some", "of", "for", "it", "this", "that", "them",
+];
+
+/// The most words of a request's subject an id is made of.
+const SUBJECT_WORDS: usize = 4;
+
+/// What a new item of `kind` made from `output` is called: the name the run
+/// gave the file, else the subject of the request, else the kind's own id.
+/// Never the task's title, which names the dispatch (a button's "generate
+/// sprites"), not the thing.
+fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String {
+    let title = words(&landing.record.title);
+    let usable = |id: &String| {
+        let bare = id.strip_suffix("-image").unwrap_or(id);
+        !bare.is_empty()
+            && bare != title
+            && !bare
+                .split('-')
+                .all(|word| GENERIC.contains(&word) || word.chars().all(|c| c.is_ascii_digit()))
+    };
+    let file = output
+        .name
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.split('.').next())
+        .map(words)
+        .map(|id| id.strip_suffix("-image").unwrap_or(&id).to_string())
+        .filter(|id| usable(id));
+    let subject = || {
+        let clause = landing
+            .plan
+            .prompt
+            .split(['.', ',', ';', ':', '\n'])
+            .next()
+            .unwrap_or_default();
+        let subject: Vec<&str> = clause
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .skip_while(|word| LEADING.contains(&word.to_ascii_lowercase().as_str()))
+            .take(SUBJECT_WORDS)
+            .collect();
+        words(&subject.join(" "))
+    };
+    file.or_else(|| Some(subject()).filter(|id| usable(id)))
+        .unwrap_or_else(|| slug(kind.as_str()))
 }
 
 /// Record `item` in `landing`'s workspace, with its provenance, unless it
@@ -315,6 +448,14 @@ fn added(changes: &[FileChange]) -> Vec<String> {
 /// `title` as an item id: lowercase ASCII letters and digits, with `-`
 /// between words, at most 48 characters; `item` when nothing is left.
 pub(crate) fn slug(title: &str) -> String {
+    match words(title).as_str() {
+        "" => "item".to_string(),
+        id => id.to_string(),
+    }
+}
+
+/// [`slug`]'s words, or nothing when none is left.
+fn words(title: &str) -> String {
     let words: Vec<String> = title
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -330,10 +471,7 @@ pub(crate) fn slug(title: &str) -> String {
         }
         id.push_str(&word);
     }
-    match id.is_empty() {
-        true => "item".to_string(),
-        false => id,
-    }
+    id
 }
 
 #[cfg(test)]

@@ -166,6 +166,77 @@ pub struct PartSlot {
     /// What goes in it.
     #[serde(default)]
     pub description: String,
+    /// What a picture in it must look like; `None` keeps pictures as they
+    /// come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageSpec>,
+}
+
+/// The largest side, in pixels, an [`ImageSpec`] asks for.
+pub const MAX_IMAGE_SIDE: u32 = 4096;
+
+/// What a picture kept in a slot must look like, such as a game sprite:
+/// `image = { size = "64x64", alpha = true, pixel_art = true }`. A model
+/// draws its own size on its own background, so what lands is cut out,
+/// trimmed and scaled to this.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageSpec {
+    /// The size it is kept at, `<width>x<height>` in pixels, such as
+    /// `64x64`. Left out keeps whatever size it is cut down to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    /// Whether its background is transparent, so the picture is cut out of
+    /// the plain background it was drawn on.
+    #[serde(default)]
+    pub alpha: bool,
+    /// Whether it is pixel art, so it is scaled with hard edges rather than
+    /// smoothed.
+    #[serde(default)]
+    pub pixel_art: bool,
+}
+
+impl ImageSpec {
+    /// The width and height `size` names; `None` when it names none.
+    #[must_use]
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.size.as_deref()?.split_once(['x', 'X'])?;
+        let side = |text: &str| {
+            text.trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|side| (1..=MAX_IMAGE_SIDE).contains(side))
+        };
+        Some((side(width)?, side(height)?))
+    }
+
+    /// `Err` saying what is wrong with `size`, when one is given and is
+    /// not `<width>x<height>`.
+    fn check(&self, slot: &str) -> Result<(), String> {
+        match (&self.size, self.dimensions()) {
+            (Some(size), None) => Err(format!(
+                "its part {slot:?} has the image size {size:?}: write it as <width>x<height> \
+                 in pixels, such as \"64x64\", each side 1 to {MAX_IMAGE_SIDE}"
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The spec in words, such as "64x64 pixels, pixel art, transparent
+    /// background".
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut words = Vec::new();
+        if let Some(size) = &self.size {
+            words.push(format!("{size} pixels"));
+        }
+        if self.pixel_art {
+            words.push("pixel art".to_string());
+        }
+        if self.alpha {
+            words.push("transparent background".to_string());
+        }
+        words.join(", ")
+    }
 }
 
 /// One named link from an item to other items.
@@ -479,6 +550,7 @@ fn slot(name: &str, accepts: &[&str], many: bool, description: &str) -> PartSlot
         accepts: accepts.iter().map(|p| (*p).to_owned()).collect(),
         many,
         description: description.to_owned(),
+        image: None,
     }
 }
 
@@ -535,7 +607,10 @@ impl PartSlot {
                  type/* or */*",
                 self.name
             )),
-            None => Ok(()),
+            None => self
+                .image
+                .as_ref()
+                .map_or(Ok(()), |image| image.check(&self.name)),
         }
     }
 
