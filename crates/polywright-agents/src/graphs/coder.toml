@@ -110,6 +110,18 @@ type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
 binds = [{ region = "autonomy" }]
 
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The project's items this task works on (their kind, id and what they hold), one per line. Their files are attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "panel"
+type = { kind = "text", multiline = true }
+description = "The title of the panel the user started this task from, when they did. Empty otherwise."
+binds = [{ region = "panel" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -123,6 +135,9 @@ regions = [
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "docs/architecture.md", "README.md"] } },
@@ -629,6 +644,7 @@ name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "shell", "context_append", "context_read"]
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", shell = "test_results" }, keep_results = true }
 max_iterations = 10
 max_revisits = 2
 tool_permissions = { shell = "ask" }

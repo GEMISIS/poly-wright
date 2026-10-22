@@ -55,15 +55,14 @@ fn lines(items: &[String]) -> String {
 ///
 /// `task` holds the title and the instructions. `constraints` and
 /// `acceptance` hold one item per line, and each context block (`project`,
-/// `request`) goes to the input of its own name. PolyWright's specialist
-/// graphs declare exactly these, and Leviath refuses an input a graph does
-/// not declare, so a part whose input the graph lacks is folded into the
-/// task text under its own heading instead, and nothing assembled is lost.
-/// Empty values are left out.
-pub fn spawn_inputs(request: &TaskRequest) -> Vec<Value> {
+/// `request`, `items`...) goes to the input of its own name. Every piece of
+/// context a specialist gets is a declared, named input: nothing is folded
+/// into the task text. Leviath refuses an input a graph does not declare,
+/// and so does this, before anything starts, naming the graph and the input.
+/// Empty values are left out, declared or not.
+pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
     let declared = declared_inputs(&request.graph);
-    let mut typed = Vec::new();
-    let mut task: Vec<String> = [&request.title, &request.instructions]
+    let task: Vec<String> = [&request.title, &request.instructions]
         .iter()
         .map(|part| part.trim().to_string())
         .filter(|part| !part.is_empty())
@@ -78,20 +77,24 @@ pub fn spawn_inputs(request: &TaskRequest) -> Vec<Value> {
             .iter()
             .map(|(name, text)| (name.clone(), text.trim().to_string())),
     );
-    for (name, text) in parts {
-        match (text.is_empty(), name != "task" && declared.contains(&name)) {
-            (true, _) => {}
-            (false, true) => typed.push(text_input(&name, &text)),
-            (false, false) => task.push(format!("## {name}\n\n{text}")),
-        }
-    }
     let mut inputs = vec![text_input("task", &task.join("\n\n"))];
-    inputs.extend(typed);
-    inputs
+    for (name, text) in parts.into_iter().filter(|(_, text)| !text.is_empty()) {
+        if name == "task" || !declared.contains(&name) {
+            let graph = request.graph["title"]
+                .as_str()
+                .unwrap_or(&request.specialist);
+            return Err(format!(
+                "The \"{graph}\" graph declares no input named \"{name}\", so it cannot be \
+                 given that context. Declare the input (with a region it binds to) in the graph."
+            ));
+        }
+        inputs.push(text_input(&name, &text));
+    }
+    Ok(inputs)
 }
 
 /// The `request` variable of `spawnRun`, sent under the idempotency `key`.
-pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Value {
+pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Result<Value, String> {
     let mut metadata = request.metadata.clone();
     metadata.insert(TASK_KEY.to_string(), request.task.0.clone());
     metadata.insert(WINDOW_KEY.to_string(), window.to_string());
@@ -101,7 +104,7 @@ pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Value {
         .collect();
     let mut spawn = Map::new();
     spawn.insert("source".into(), json!({ "graph": request.graph }));
-    spawn.insert("inputs".into(), Value::Array(spawn_inputs(request)));
+    spawn.insert("inputs".into(), Value::Array(spawn_inputs(request)?));
     spawn.insert(
         "workdir".into(),
         Value::String(request.workdir.to_string_lossy().into_owned()),
@@ -121,7 +124,7 @@ pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Value {
         "delivery".into(),
         json!({ "metadata": metadata, "idempotencyKey": key }),
     );
-    Value::Object(spawn)
+    Ok(Value::Object(spawn))
 }
 
 /// The fields every attachment write shares: its type, the region it goes

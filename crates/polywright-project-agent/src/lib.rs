@@ -51,6 +51,7 @@ mod capabilities;
 mod context;
 mod conversation;
 mod creator;
+mod declared;
 mod designing;
 mod editor;
 mod evidence;

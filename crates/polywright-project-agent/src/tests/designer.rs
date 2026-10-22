@@ -272,10 +272,13 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         "Kind: static web app",
         "Tools: html, javascript",
         "Starting setup: Create index.html",
-        "The scaffolder's plan:\n1. index.html\n2. app.js",
     ] {
         assert!(asked.contains(part), "{asked}");
     }
+    assert_eq!(
+        context(&request, "scaffold_plan"),
+        "1. index.html\n2. app.js"
+    );
     assert_eq!(context(&request, "storage"), "committed");
     // Boxed in: new panels only, from the recipes.
     assert!(
@@ -347,6 +350,10 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     let lander = h.rig.fs_lander.clone().unwrap();
     let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
     assert_eq!(builder.workdir, workspace.dir);
+    // Its declared inputs are all supplied: how much to consult the user, and
+    // the recipe index it reads recipes from.
+    assert!(!context(&builder, "autonomy").is_empty());
+    assert!(!context(&builder, "recipes").is_empty());
     let briefs: Value = serde_json::from_str(&context(&builder, "briefs")).unwrap();
     let ids: Vec<&str> = briefs
         .as_array()
@@ -956,7 +963,12 @@ fn planning_early(steps: Vec<Step>) -> (Harness, TaskId, TaskId) {
     let planner = h.task_started();
     // With no run to read, the proposal is the planner's source.
     let request = h.rig.backend.wait_started(2)[1].clone();
-    assert!(!context(&request, "request").contains("The scaffolder's plan"));
+    assert!(
+        !request
+            .context
+            .iter()
+            .any(|(key, _)| key == "scaffold_plan")
+    );
     let read = h.rig.backend.calls();
     assert!(
         !read

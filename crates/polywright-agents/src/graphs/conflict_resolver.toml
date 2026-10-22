@@ -248,7 +248,7 @@ when = "error"
 name = "resolve_file"
 description = "Settle one conflicted file, then say how"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
-tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "submit_output"]
+tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_read", "submit_output"]
 max_iterations = 12
 allow_as_worker = true
 require_output = true

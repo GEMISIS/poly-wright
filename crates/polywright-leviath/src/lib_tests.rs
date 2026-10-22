@@ -1019,3 +1019,23 @@ async fn a_shutdown_during_spawns_leaves_nothing_following() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(rig.mock.requests("PolywrightRun").is_empty());
 }
+
+#[tokio::test]
+async fn context_the_graph_does_not_declare_is_refused_before_anything_is_sent() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    let mut undeclared = request("t1");
+    undeclared.context = vec![("items".into(), "character/mira".into())];
+    let (sink, events) = recorder();
+    let error = backend.start(undeclared, sink).await;
+    let Err(BackendError::Rejected(message)) = error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        message.contains("declares no input named \"items\""),
+        "{message}"
+    );
+    assert!(recorded(&events).is_empty());
+    assert!(rig.mock.requests("PolywrightSpawn").is_empty());
+}
