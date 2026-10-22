@@ -402,8 +402,8 @@ by PolyWright's own check before it was accepted: the panel's format, its
 files, its use as a user would use it, and its screenshot. So a panel
 `panel_reports` holds was added as it is; don't read it again to check it.
 The panels PolyWright refused after all are listed, each with why, in
-.polywright/local/panel-check/refused.md (read it first; it is missing when
-none was refused and every builder finished), with what each builder
+.polywright/local/panel-check/refused.md (read it first; it says "None"
+when none was refused and every builder finished), with what each builder
 submitted beside it as <id>.json. A refused panel was never added, whatever
 `panel_reports` says. Its "Panels not finished" lists each planned panel no
 builder finished (it ran out of turns, or failed), with what the check last

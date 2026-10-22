@@ -1077,7 +1077,11 @@ fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
     let now = known(&unit);
     assert!(now.repaired.contains("board"));
     assert!(now.refusals().is_empty());
-    assert!(!list.exists(), "nothing is refused any more");
+    let none = std::fs::read_to_string(&list).unwrap();
+    assert!(
+        none.contains("None:"),
+        "nothing is refused any more: {none}"
+    );
     // A workspace that can't be told is passed over.
     let mut refusing = Building::new(1, PanelStorage::Committed, Scope::default());
     refusing.workers.insert(

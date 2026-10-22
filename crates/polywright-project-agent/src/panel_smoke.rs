@@ -34,7 +34,16 @@
 //! - one source feeds one picture: an `image` and a `raster` (or two of
 //!   either) fed the same `src` draw it twice;
 //! - a `scroll` with a fixed `max_height` holds no card, form or text
-//!   input: they would sit half hidden behind a bar nobody sees.
+//!   input: they would sit half hidden behind a bar nobody sees;
+//! - one event never both starts a command and stops it (a Stop that
+//!   restarts it);
+//! - a command whose program is a project file that isn't there yet (a
+//!   build's output) is never started by a source on its own, such as the
+//!   panel opening: it would fail every time until something builds it;
+//! - one event starts one command: the next starts from the exit of the one
+//!   before, never side by side with it;
+//! - a command's exit or state record is never piped straight into a text,
+//!   code or markdown element, which would show it as raw JSON.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
@@ -42,6 +51,7 @@
 
 mod host;
 mod layout;
+mod runs;
 mod uses;
 mod world;
 
@@ -65,6 +75,7 @@ use serde_json::{Value, json};
 
 pub(crate) use host::reader;
 use layout::layout_rules;
+use runs::run_rules;
 use uses::{edited, raw_cells};
 pub(crate) use world::World;
 
@@ -115,6 +126,14 @@ pub(crate) enum Rule {
     TwicePictured,
     /// A scroll of a fixed height hides a card or an input.
     CutOff,
+    /// One event both starts a command and stops it.
+    StartAndStop,
+    /// A command is started on its own before its program is there.
+    StartedUnbuilt,
+    /// One event starts several commands side by side.
+    AtOnce,
+    /// A command's JSON record is shown as raw JSON.
+    RawText,
 }
 
 impl Rule {
@@ -133,6 +152,10 @@ impl Rule {
             Self::RawCells => "smoke test: raw records",
             Self::TwicePictured => "smoke test: the same picture twice",
             Self::CutOff => "smoke test: cut off by a scroll",
+            Self::StartAndStop => "smoke test: starts and stops at once",
+            Self::StartedUnbuilt => "smoke test: starts what isn't built",
+            Self::AtOnce => "smoke test: starts commands at once",
+            Self::RawText => "smoke test: raw JSON shown",
         }
     }
 }
@@ -319,6 +342,7 @@ fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
         }
     }
     layout_rules(compiled, &elements, report);
+    run_rules(compiled, world, report);
     let fed: BTreeSet<&str> = compiled
         .edges
         .iter()

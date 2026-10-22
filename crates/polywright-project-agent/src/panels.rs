@@ -125,6 +125,9 @@ pub(crate) struct Gathered {
     /// not be put back; `None` with [`Gathered::unfenced`] set when even
     /// they could not be told, and then nothing lands.
     pub(crate) allowed: Option<Vec<String>>,
+    /// What the planner said the user should know about its plan, such as a
+    /// step a panel needs before it shows anything.
+    pub(crate) plan_notes: String,
 }
 
 impl Service {
@@ -140,12 +143,17 @@ impl Service {
         if record.specialist != PANEL_DESIGNER {
             return None;
         }
-        let known = self.state().panel_tasks.remove(&record.id);
+        let (known, plan_notes) = {
+            let mut state = self.state();
+            let notes = state.plans.get(&record.id).map(|plan| plan.notes.clone());
+            (state.panel_tasks.remove(&record.id), notes)
+        };
         self.end_plan(&record.id);
         let mut gathered = match known.map(|known| known.phase) {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),
         };
+        gathered.plan_notes = plan_notes.unwrap_or_default();
         // A recovered panel was finished after the check stage judged it
         // unfinished: what it said of it no longer holds.
         let judged: Vec<(String, String)> = gathered
@@ -631,7 +639,18 @@ impl Gathered {
         let notes = designed
             .map(|designed| designed.notes)
             .or(planned.map(|planned| planned.notes));
-        parts.extend(notes.filter(|notes| !contradicted && !notes.trim().is_empty()));
+        let notes = notes.filter(|notes| !contradicted && !notes.trim().is_empty());
+        // The planner's notes are about the plan, made before any panel was
+        // built, so a builder's wrong picture never takes them out; said
+        // once.
+        let plan_notes = self.plan_notes.trim();
+        let said = notes
+            .as_deref()
+            .is_some_and(|notes| notes.trim() == plan_notes);
+        if !plan_notes.is_empty() && !said {
+            parts.push(plan_notes.to_string());
+        }
+        parts.extend(notes);
         result.summary = parts.join("\n\n");
     }
 }

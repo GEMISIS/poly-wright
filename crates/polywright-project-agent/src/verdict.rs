@@ -56,6 +56,11 @@ pub(crate) const NO_REASON: &str = "the builder's check found it wrong";
 const REFUSED_HEAD: &str = "# Panels PolyWright refused\n\nEach was submitted, but doesn't check, \
     so it was not added. What its builder submitted is in `<id>.json` beside this file.\n";
 
+/// What [`REFUSED_FILE`] says when PolyWright refused no panel and no
+/// builder ended unfinished.
+pub(crate) const NONE_REFUSED: &str = "# Panels PolyWright refused\n\nNone: PolyWright refused no \
+    panel, and no builder ended before its panel checked clean.\n";
+
 /// What [`REFUSED_FILE`] says before the panels no builder finished.
 pub(crate) const UNFINISHED_HEAD: &str = "# Panels not finished\n\nNo submission of these was \
     accepted: each one's builder ended (out of turns, or failed) before its panel checked clean. \
@@ -138,8 +143,9 @@ pub(crate) fn designed_failed(result: Option<&TaskResult>) -> String {
 /// Tell the check stage, in the workspace at `workdir`, what PolyWright
 /// refused: `refused`, each panel's id, why and what its builder submitted;
 /// and the panels no builder finished, `unfinished`, each one's id and what
-/// the check last said of it. With neither, the list goes; a list as it
-/// was is left alone.
+/// the check last said of it. With neither, the list says so ([`NONE_REFUSED`]):
+/// it is always there, so the check stage's read of it never fails. A list
+/// as it was is left alone.
 pub(crate) fn write_refusals(
     workdir: &Path,
     refused: &[(String, String, String)],
@@ -147,14 +153,11 @@ pub(crate) fn write_refusals(
 ) -> io::Result<()> {
     let dir = workdir.join(CHECK_DIR);
     let list = dir.join(REFUSED_FILE);
-    if refused.is_empty() && unfinished.is_empty() {
-        return match std::fs::remove_file(&list) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    }
     std::fs::create_dir_all(&dir)?;
     let mut text = String::new();
+    if refused.is_empty() && unfinished.is_empty() {
+        text.push_str(NONE_REFUSED);
+    }
     if !refused.is_empty() {
         text.push_str(REFUSED_HEAD);
     }
