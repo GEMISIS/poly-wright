@@ -132,3 +132,28 @@ fn services_models_and_links_read_by_name() {
     assert_eq!(source_label("https://meshwise.dev/"), "meshwise.dev");
     assert_eq!(source_label("https://meshwise.dev"), "meshwise.dev");
 }
+
+#[test]
+fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
+    let graph = json!({"stages": [
+        {"name": "plan", "model": {"models": [
+            {"provider": "meta", "model": "muse-spark-1.3"},
+            {"model": "muse-spark-1.3"}
+        ]}},
+        {"name": "render", "model": {"models": [{"provider": "openai", "model": "gpt-image-2"}]}},
+        {"name": "odd", "model": {"models": [
+            {"provider": "meta", "model": "muse-spark-1.3"},
+            {"model": "claude-opus-5"}
+        ]}},
+        {"name": "bare"}
+    ]});
+    assert_eq!(
+        stage_lines(&graph),
+        vec![
+            "plan: muse-spark-1.3 (Meta, then your provider order)".to_string(),
+            "render: openai/gpt-image-2".to_string(),
+            "odd: meta/muse-spark-1.3, claude-opus-5".to_string(),
+            "bare: no model named".to_string(),
+        ]
+    );
+}

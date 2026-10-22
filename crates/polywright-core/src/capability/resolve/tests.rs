@@ -177,16 +177,13 @@ fn every_stage_gets_the_model_the_rules_say() {
         },
     };
     let table = [
-        // Text stays on Muse Spark, on the route the user's order gives it:
-        // OpenRouter, so the bare name.
-        (
-            need("plan", &[], &[], true),
-            pick("openrouter", "meta/muse-spark-1.3", true),
-        ),
-        // OpenRouter's Muse reads pictures too.
+        // Text stays on Muse Spark, on Meta's own API before OpenRouter's
+        // relay, which the order puts first: Meta is pinned.
+        (need("plan", &[], &[], true), pick(META, MUSE_SPARK, false)),
+        // Meta's Muse reads pictures too.
         (
             need("look", &["image/*"], &[], true),
-            pick("openrouter", "meta/muse-spark-1.3", true),
+            pick(META, MUSE_SPARK, false),
         ),
         // Only Meta's own route reads video, so it is pinned: the bare name
         // would land on OpenRouter.
@@ -244,8 +241,8 @@ fn a_connect_offer_lists_its_models_cheapest_first() {
         Some("google/veo-3.1-lite-generate-preview")
     );
     assert_eq!(
-        picked.entry(),
-        Some(json!({"provider": "google", "model": "veo-3.1-lite-generate-preview"}))
+        picked.entries(),
+        vec![json!({"provider": "google", "model": "veo-3.1-lite-generate-preview"})]
     );
     assert_eq!(picked.route(), None);
 }
@@ -345,8 +342,15 @@ fn a_provider_the_order_leaves_out_is_pinned() {
     assert_eq!(picked, pick(META, MUSE_SPARK, false));
     assert_eq!(picked.name().as_deref(), Some("meta/muse-spark-1.3"));
     assert_eq!(
-        picked.entry(),
-        Some(json!({"provider": "meta", "model": "muse-spark-1.3"}))
+        picked.entries(),
+        vec![
+            json!({"provider": "meta", "model": "muse-spark-1.3"}),
+            json!({"model": "muse-spark-1.3"})
+        ]
+    );
+    assert_eq!(
+        picked.names(),
+        names(&["meta/muse-spark-1.3", "muse-spark-1.3"])
     );
 }
 
@@ -496,16 +500,23 @@ fn picks_name_themselves_and_say_why() {
     let plan = need("plan", &[], &[], true);
     let spark = pick("openrouter", "meta/muse-spark-1.3", true);
     assert_eq!(spark.name().as_deref(), Some("muse-spark-1.3"));
-    assert_eq!(spark.entry(), Some(json!({"model": "muse-spark-1.3"})));
+    assert_eq!(spark.entries(), vec![json!({"model": "muse-spark-1.3"})]);
+    assert_eq!(spark.names(), names(&["muse-spark-1.3"]));
     assert_eq!(
         reason(&plan, &spark),
-        "plan runs on Meta's Muse Spark: it works in text."
+        "plan runs on Meta's Muse Spark, on your provider order: it works in text."
+    );
+    let meta_spark = pick(META, MUSE_SPARK, false);
+    assert_eq!(
+        reason(&plan, &meta_spark),
+        "plan runs on Meta's Muse Spark, through Meta's own API first and then your provider \
+         order if Meta is unavailable: it works in text."
     );
     let image = pick(META, "muse-image-1.0", true);
     assert_eq!(
         reason(&film, &image),
-        "film runs on muse-image-1.0: it reads image/* and makes video/*, and that is the best \
-         model set up that can."
+        "film runs on Meta's muse-image-1.0, through Meta's own API first and then your \
+         provider order if Meta is unavailable: it reads image/* and makes video/*."
     );
     let offer = ProviderOffer {
         provider: provider("google", ProviderAuth::ApiKey, false),
@@ -516,7 +527,8 @@ fn picks_name_themselves_and_say_why() {
     };
     let connect = StagePick::Connect { offer };
     assert_eq!(connect.name(), None);
-    assert_eq!(connect.entry(), None);
+    assert_eq!(connect.entries(), Vec::<Value>::new());
+    assert_eq!(connect.names(), Vec::<String>::new());
     assert_eq!(
         reason(&film, &connect),
         "film needs google name connected: it reads image/* and makes video/*, and no model set \
@@ -525,7 +537,7 @@ fn picks_name_themselves_and_say_why() {
     let offload = StagePick::Offload {
         mime: "video/*".to_string(),
     };
-    assert_eq!((offload.name(), offload.entry()), (None, None));
+    assert_eq!((offload.name(), offload.entries()), (None, Vec::new()));
     assert_eq!(
         reason(&film, &offload),
         "film goes to an agent: Meta's Muse models can't handle video/*."
@@ -533,7 +545,7 @@ fn picks_name_themselves_and_say_why() {
     let unknown = StagePick::Unknown {
         mime: "model/*".to_string(),
     };
-    assert_eq!((unknown.name(), unknown.entry()), (None, None));
+    assert_eq!((unknown.name(), unknown.entries()), (None, Vec::new()));
     assert_eq!(
         reason(&film, &unknown),
         "film can't run yet: nothing PolyWright knows of handles model/*."
@@ -541,7 +553,8 @@ fn picks_name_themselves_and_say_why() {
     let reads = need("look", &["image/*"], &[], true);
     assert_eq!(
         reason(&reads, &pick(META, MUSE_SPARK, false)),
-        "look runs on Meta's Muse Spark: it reads image/*."
+        "look runs on Meta's Muse Spark, through Meta's own API first and then your provider \
+         order if Meta is unavailable: it reads image/*."
     );
 }
 
@@ -586,4 +599,146 @@ fn a_pick_reads_back_from_json() {
     assert!(text.contains("\"pick\":\"model\""), "{text}");
     assert_eq!(serde_json::from_str::<StagePick>(&text).unwrap(), picked);
     assert_eq!(serde_json::to_value(Scope::InApp).unwrap(), json!("in_app"));
+}
+
+/// Muse Spark and Muse Image as a user without Meta set up has them: only
+/// through OpenRouter, which the order puts first.
+fn without_meta() -> Vec<ModelInfo> {
+    vec![
+        model(
+            "openrouter",
+            "meta/muse-spark-1.3",
+            &["text/*"],
+            &["text/*"],
+        ),
+        toolless(model(
+            "openrouter",
+            "meta/muse-image-1.0",
+            &["text/*"],
+            &["image/*"],
+        )),
+        off(model(META, MUSE_SPARK, &["text/*"], &["text/*"])),
+        model("openai", "gpt-image-2", &["text/*"], &["image/*"]),
+    ]
+}
+
+#[test]
+fn meta_comes_first_for_a_muse_model_and_the_bare_name_follows() {
+    let models = models();
+    let order = order();
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let spark = resolve(&need("plan", &[], &[], true), &catalog, Scope::Agent);
+    assert_eq!(
+        spark.names(),
+        names(&["meta/muse-spark-1.3", "muse-spark-1.3"])
+    );
+    assert_eq!(
+        spark.entries(),
+        vec![
+            json!({"provider": "meta", "model": "muse-spark-1.3"}),
+            json!({"model": "muse-spark-1.3"})
+        ]
+    );
+    let image = resolve(
+        &need("render", &["image/*"], &["image/*"], false),
+        &catalog,
+        Scope::Agent,
+    );
+    assert_eq!(
+        image.names(),
+        names(&["meta/muse-image-1.0", "muse-image-1.0"])
+    );
+}
+
+#[test]
+fn without_meta_a_muse_model_keeps_the_bare_name() {
+    let models = without_meta();
+    let order = order();
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let spark = resolve(&need("plan", &[], &[], true), &catalog, Scope::Agent);
+    assert_eq!(spark.names(), names(&["muse-spark-1.3"]));
+    assert_eq!(spark.entries(), vec![json!({"model": "muse-spark-1.3"})]);
+    let image = resolve(
+        &need("render", &[], &["image/*"], false),
+        &catalog,
+        Scope::Agent,
+    );
+    assert_eq!(image.names(), names(&["muse-image-1.0"]));
+}
+
+#[test]
+fn a_model_that_is_not_muse_is_named_as_before() {
+    let claude = pick("anthropic", "claude-opus-5", true);
+    assert_eq!(claude.names(), names(&["claude-opus-5"]));
+    let pinned = pick("openai", "gpt-image-2", false);
+    assert_eq!(
+        pinned.entries(),
+        vec![json!({"provider": "openai", "model": "gpt-image-2"})]
+    );
+    assert_eq!(pinned.names(), names(&["openai/gpt-image-2"]));
+}
+
+#[test]
+fn pin_meta_puts_meta_in_front_of_a_bare_muse_entry() {
+    let models = models();
+    let order = order();
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let mut graph = json!({"stages": [
+        {"name": "a", "model": {"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false}},
+        {"name": "b", "model": {"models": [{"model": "muse-image-1.0"}, {"model": "claude-opus-5"}]}},
+        {"name": "c", "model": {"models": [{"provider": "meta", "model": "muse-spark-1.3"}, {"model": "muse-spark-1.3"}]}},
+        {"name": "d", "model": {"models": [{"provider": "openrouter", "model": "meta/muse-spark-1.3"}]}},
+        {"name": "e", "model": {"models": [{"model": "muse-unserved-9"}]}},
+        {"name": "f"}
+    ]});
+    assert!(pin_meta(&mut graph, &catalog));
+    let listed = |stage: usize| graph["stages"][stage]["model"]["models"].clone();
+    assert_eq!(
+        listed(0),
+        json!([
+            {"provider": "meta", "model": "muse-spark-1.3"},
+            {"model": "muse-spark-1.3"}
+        ])
+    );
+    assert_eq!(
+        listed(1),
+        json!([
+            {"provider": "meta", "model": "muse-image-1.0"},
+            {"model": "muse-image-1.0"},
+            {"model": "claude-opus-5"}
+        ])
+    );
+    assert_eq!(listed(2).as_array().map(Vec::len), Some(2));
+    assert_eq!(listed(3).as_array().map(Vec::len), Some(1));
+    assert_eq!(listed(4), json!([{"model": "muse-unserved-9"}]));
+    // Once pinned, it is left alone.
+    assert!(!pin_meta(&mut graph, &catalog));
+    // Without Meta, nothing changes.
+    let without = without_meta();
+    let bare = Catalog {
+        models: &without,
+        providers: &[],
+        order: &order,
+    };
+    let mut plain =
+        json!({"stages": [{"name": "a", "model": {"models": [{"model": "muse-spark-1.3"}]}}]});
+    assert!(!pin_meta(&mut plain, &bare));
+    assert_eq!(
+        plain["stages"][0]["model"]["models"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
 }

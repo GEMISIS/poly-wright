@@ -7,10 +7,13 @@
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
 //!
-//! Stages name models and never a provider, so Leviath starts each one on the
+//! Stages name models and no provider, so Leviath starts each one on the
 //! user's own provider preference (`default_provider`, `provider_order`,
-//! `override_model`), as it does its bundled agents. Every stage runs on
-//! Meta's `muse-spark-1.3` alone, with `allow_user_default = false`, so
+//! `override_model`), as it does its bundled agents. The one exception is
+//! Muse: at launch PolyWright puts Meta's own API ahead of the bare name
+//! (`pin_meta`) when the user has Meta set up, so a gateway's relay never
+//! comes first, and the bare name stays behind it as the fallback. Every
+//! stage runs on Meta's `muse-spark-1.3` alone, with `allow_user_default = false`, so
 //! Leviath never puts the user's own fallback model behind it: when Meta
 //! cannot be reached, the stage fails plainly rather than running on another
 //! vendor's model. No graph has a compaction model: Leviath runs one only on

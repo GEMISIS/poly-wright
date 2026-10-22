@@ -258,15 +258,41 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
 }
 
 /// Each stage of `graph` with the models it names, such as
-/// `render: muse-image-1.0`; a stage that names none says so.
+/// `render: muse-image-1.0`; a stage that names none says so. A Muse model
+/// on Meta with the bare name behind it reads as one model: `Meta, then
+/// your provider order`.
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
     stage_models(graph)
         .into_iter()
         .map(|stage| match stage.models.is_empty() {
             true => format!("{}: no model named", stage.stage),
-            false => format!("{}: {}", stage.stage, stage.models.join(", ")),
+            false => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
         })
         .collect()
+}
+
+/// `models` as shown: `meta/muse-…` followed by the bare `muse-…` is the
+/// one model, on Meta first and then the user's provider order.
+fn shown(models: &[String]) -> Vec<String> {
+    let mut shown = Vec::new();
+    let mut at = 0;
+    while at < models.len() {
+        let model = &models[at];
+        let fallback = model
+            .strip_prefix("meta/")
+            .filter(|id| id.starts_with("muse-") && models.get(at + 1).is_some_and(|n| n == id));
+        match fallback {
+            Some(id) => {
+                shown.push(format!("{id} (Meta, then your provider order)"));
+                at += 2;
+            }
+            None => {
+                shown.push(model.clone());
+                at += 1;
+            }
+        }
+    }
+    shown
 }
 
 /// A model's name to show: its display name, else its id.

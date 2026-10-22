@@ -266,7 +266,10 @@ fn a_project_agent_dispatches_through_its_model_route() {
     }
     rig.backend
         .inner
+        // The first and third launches read the models too, to put Meta first.
         .on_models(Ok(Vec::new()))
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(vec![mesh_model(true)]))
         .on_models(Ok(vec![mesh_model(true)]))
         .on_models(Err(polywright_backend::BackendError::Transport(
             "reset".to_owned(),

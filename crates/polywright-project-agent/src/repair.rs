@@ -334,12 +334,13 @@ pub(crate) fn apply_picks(graph: &mut Value, picks: &[(String, StagePick)]) {
         .flatten();
     for stage in stages {
         let name = stage["name"].as_str().unwrap_or_default().to_string();
-        let entry = picks
+        let entries = picks
             .iter()
             .find(|(stage, _)| *stage == name)
-            .and_then(|(_, pick)| pick.entry());
-        if let Some(entry) = entry {
-            stage["model"]["models"] = json!([entry]);
+            .map(|(_, pick)| pick.entries())
+            .filter(|entries| !entries.is_empty());
+        if let Some(entries) = entries {
+            stage["model"]["models"] = Value::Array(entries);
             stage["model"]["allow_user_default"] = json!(false);
         }
     }

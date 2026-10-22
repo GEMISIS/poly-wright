@@ -20,7 +20,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id, is_muse, reason_in, resolve};
+use super::resolve::{
+    Catalog, META, Scope, StageNeed, StagePick, bare_id, is_muse, reason_in, resolve,
+};
 use super::{Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches};
 
 /// Who wrote a rule.
@@ -295,14 +297,13 @@ pub fn resolve_routed(
     }
     let pick = resolve(need, catalog, scope);
     let reason = reason_in(need, &pick, catalog);
-    let record = pick
-        .name()
-        .filter(|_| pick.route().is_some())
-        .map(|name| RouteRule {
+    let record = Some(pick.names())
+        .filter(|names| !names.is_empty() && pick.route().is_some())
+        .map(|models| RouteRule {
             mime,
             direction,
             scope,
-            models: vec![name],
+            models,
             source: RuleSource::Auto,
             reason: reason.clone(),
             decided_at: Utc::now(),
@@ -379,6 +380,14 @@ fn still_fits(rule: &RouteRule, need: &StageNeed, catalog: &Catalog<'_>) -> Opti
     let model = named(name, catalog)
         .into_iter()
         .find(|model| model.configured && handles(model, &content))?;
+    // A choice that left Meta's own API for a gateway is made again once
+    // Meta is set up and serves the model.
+    let meta_serves = catalog.models.iter().any(|known| {
+        known.configured && known.provider == META && bare_id(&known.model) == bare_id(&model.model)
+    });
+    if is_muse(model) && model.provider != META && meta_serves {
+        return None;
+    }
     Some(StagePick::Model {
         route: ModelRoute {
             provider: model.provider.clone(),

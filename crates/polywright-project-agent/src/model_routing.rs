@@ -10,7 +10,7 @@
 use chrono::Utc;
 use polywright_core::MARKER_DIR;
 use polywright_core::Secret;
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed};
+use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, pin_meta};
 use polywright_core::capability::routing::{
     self, MediaRouting, RouteRule, Routed, RoutingLevel, RoutingView, RuleSource,
 };
@@ -178,6 +178,21 @@ impl Service {
         );
         self.record_decision(&mut self.state(), record);
         self.emit(Event::ProviderConnected(outcome));
+    }
+
+    /// Put Meta's own API first for every Muse model `graph` names bare,
+    /// when the user has Meta set up and it serves the model; the bare name
+    /// stays behind it as the fallback. A graph is left as it is when what
+    /// the task runner offers cannot be read.
+    pub(crate) fn meta_first(&self, graph: &mut serde_json::Value) {
+        if let Ok((models, providers, order)) = self.snapshot() {
+            let catalog = Catalog {
+                models: &models,
+                providers: &providers,
+                order: &order,
+            };
+            pin_meta(graph, &catalog);
+        }
     }
 
     /// The model each of `needs` runs on in `scope`, under the routing

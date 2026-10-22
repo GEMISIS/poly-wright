@@ -594,7 +594,8 @@ fn ask_in(owner: &mut serde_json::Map<String, Value>) {
 }
 
 /// The model every specialist runs on unless it says why not: Meta's Muse
-/// Spark, named bare so the user's provider preference picks its route.
+/// Spark, named bare; Meta's own API goes in front of it at launch when the
+/// user has Meta set up, and their provider preference picks the fallback.
 pub(crate) const MUSE: &str = "muse-spark-1.3";
 
 /// Turn off the user's own default model behind every stage's list, so a

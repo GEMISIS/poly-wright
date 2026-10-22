@@ -231,7 +231,13 @@ fn an_automatic_choice_sticks_while_it_still_routes() {
             assert_eq!(routed.pick, route(META, "muse-image-1.0", true));
             assert_eq!(routed.from, None);
             let record = routed.record.expect("a fresh choice is recorded");
-            assert_eq!(record.models, vec!["muse-image-1.0".to_string()]);
+            assert_eq!(
+                record.models,
+                vec![
+                    "meta/muse-image-1.0".to_string(),
+                    "muse-image-1.0".to_string()
+                ]
+            );
             assert_eq!(record.source, RuleSource::Auto);
             assert_eq!(
                 (record.mime.as_str(), record.direction),
@@ -604,5 +610,71 @@ fn the_project_table_is_kept_in_its_folder() {
         save(&folder, &project)
             .unwrap_err()
             .contains("Couldn't write")
+    );
+}
+
+#[test]
+fn an_automatic_choice_on_a_gateway_moves_to_meta_once_meta_serves_it() {
+    let gateway = |on: bool| {
+        vec![
+            model(
+                "openrouter",
+                "meta/muse-image-1.0",
+                &["text/*", "image/*"],
+                &["image/*"],
+                true,
+            ),
+            model(
+                META,
+                "muse-image-1.0",
+                &["text/*", "image/*"],
+                &["image/*"],
+                on,
+            ),
+        ]
+    };
+    let order = vec!["openrouter".to_string(), META.to_string()];
+    let old = rule(
+        "image/*",
+        Direction::Write,
+        Scope::Agent,
+        &["muse-image-1.0"],
+        RuleSource::Auto,
+    );
+    let project = table(vec![old]);
+    // Meta not set up: the recorded bare choice stands, on the gateway.
+    let models = gateway(false);
+    let kept = resolve_routed(
+        &render(),
+        &Catalog {
+            models: &models,
+            providers: &[],
+            order: &order,
+        },
+        Scope::Agent,
+        (&project, &MediaRouting::default()),
+    );
+    assert_eq!(kept.pick, route("openrouter", "meta/muse-image-1.0", true));
+    assert_eq!(kept.record, None);
+    // Meta set up: it is chosen again, Meta first with the bare fallback.
+    let models = gateway(true);
+    let moved = resolve_routed(
+        &render(),
+        &Catalog {
+            models: &models,
+            providers: &[],
+            order: &order,
+        },
+        Scope::Agent,
+        (&project, &MediaRouting::default()),
+    );
+    assert_eq!(moved.pick, route(META, "muse-image-1.0", false));
+    let record = moved.record.expect("the new choice is recorded");
+    assert_eq!(
+        record.models,
+        vec![
+            "meta/muse-image-1.0".to_string(),
+            "muse-image-1.0".to_string()
+        ]
     );
 }

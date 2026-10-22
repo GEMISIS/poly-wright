@@ -604,8 +604,15 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     rig.store.inner.save_specialist(&needy).unwrap();
     let h = started(rig);
     let request = h.rig.backend.wait_started(1)[0].clone();
-    // Each stage keeps its own model; the graph only gains the media input.
-    assert_eq!(request.graph["stages"], artist_graph()["stages"]);
+    // Each stage keeps its own model, but Meta's own API goes ahead of the
+    // bare Muse Spark, which Meta serves here; the graph also gains the
+    // media input.
+    let mut stages = artist_graph()["stages"].clone();
+    stages[0]["model"]["models"] = json!([
+        {"provider": "meta", "model": "muse-spark-1.3"},
+        {"model": "muse-spark-1.3"}
+    ]);
+    assert_eq!(request.graph["stages"], stages);
     let inputs: Vec<&str> = request.graph["inputs"]
         .as_array()
         .unwrap()
