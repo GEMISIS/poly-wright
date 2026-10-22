@@ -86,6 +86,7 @@ mod resume;
 mod selector;
 mod service;
 mod setup;
+mod shell_command;
 mod specialists;
 mod starting;
 mod task_messages;
