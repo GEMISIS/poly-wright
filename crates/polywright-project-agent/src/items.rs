@@ -200,6 +200,9 @@ impl Service {
             format!(
                 "{text}Draw each picture as one subject, centered and filling most of a square \
                  frame, on a plain flat single-color background that the subject does not use. \
+                 Never a sheet, grid or set of several in one picture, even when asked for \
+                 several things: draw the one that matters most, and say which others are left \
+                 to draw. \
                  No checkerboard or transparency pattern, gradient, shadow, ground, border or \
                  text. PolyWright removes the background and scales the picture to its size, so \
                  don't draw it small or ask for the size."

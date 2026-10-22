@@ -178,6 +178,39 @@ fn without_a_target_a_new_item_is_named_after_its_file() {
 }
 
 #[test]
+fn the_summary_says_what_the_project_keeps_after_what_the_run_made() {
+    let (unit, _dir) = rig();
+    let mut png = Vec::new();
+    image::RgbaImage::new(3, 2)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(png));
+    let record = record(plan(&[("location", None)], None));
+    let mut said = TaskResult {
+        summary: " Produced plate (image/webp, 59 KB). ".to_string(),
+        ..result(vec![output("plate", "out/plate.png", "image/png")])
+    };
+    unit.service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut said);
+    assert_eq!(
+        said.summary,
+        "Produced plate (image/webp, 59 KB).\n\nKept as location/plate: \
+         location/plate-plate.png (image/png, 3x2)."
+    );
+    // With nothing said, what is kept is the summary; a file whose size
+    // can't be read says none.
+    let (unit, _dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut quiet = result(vec![output("dock", "dock.png", "image/png")]);
+    unit.service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut quiet);
+    assert_eq!(
+        quiet.summary,
+        "Kept as location/dock: location/dock-plate.png (image/png)."
+    );
+}
+
+#[test]
 fn an_item_that_breaks_its_kind_lands_its_files_but_no_record() {
     let (unit, dir) = rig();
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
@@ -484,6 +517,34 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
         named("Generate sprites", "...", "location", &["output-2.png"]),
         ["location"]
     );
+}
+
+#[test]
+fn a_request_s_subject_leaves_out_counts_sizes_form_and_purpose() {
+    // A panel's "make one new" asks for a sprite, not a "one-new-32x32".
+    assert_eq!(
+        subject_of(
+            "Make one new 32x32 transparent pixel-art sprite for Mage Tale (mage, enemy, spell \
+             or tile)."
+        ),
+        "sprite"
+    );
+    assert_eq!(
+        subject_of("Draw a sprite of a fire imp, glowing"),
+        "fire-imp"
+    );
+    assert_eq!(
+        subject_of("Draw top-down pixel-art sprite(s) for this level brief"),
+        "top-down-sprite"
+    );
+    assert_eq!(
+        subject_of("Make me a player sprite: a wizard"),
+        "player-sprite"
+    );
+    assert_eq!(subject_of("A tiny 16px bat with big wings"), "tiny-bat");
+    // A purpose word before any subject is only skipped.
+    assert_eq!(subject_of("For the cave: a bat"), "cave");
+    assert_eq!(subject_of(""), "");
 }
 
 #[test]

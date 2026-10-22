@@ -491,6 +491,38 @@ fn an_agent_status_source_sends_its_agent_s_status_on_every_port() {
 }
 
 #[test]
+fn an_item_part_sink_with_nothing_picked_waits_for_an_item() {
+    let setup = setup();
+    let sink = call("item_part", json!({"of": "card"}));
+    let named = |port: &str, value: Value| Named {
+        port: port.to_owned(),
+        payload: Payload::json(&value),
+    };
+    let png = Payload::new(Mime::parse("image/png").unwrap(), Arc::from(&b"edited"[..]));
+    let write = Named {
+        port: "write".to_owned(),
+        payload: png,
+    };
+    setup
+        .items
+        .send(&sink, &named("target", json!({"key": "card/a"})))
+        .unwrap();
+    // A selection with nothing picked: no error, nothing to show, and the
+    // item it had is forgotten, so a save says to pick one.
+    for nothing in [
+        Value::Null,
+        json!({}),
+        json!({"key": null}),
+        json!({"key": " ", "slot": "picture"}),
+    ] {
+        let told = setup.items.send(&sink, &named("target", nothing.clone()));
+        assert!(told.unwrap().is_empty(), "{nothing}");
+        let saved = setup.items.send(&sink, &write);
+        assert!(saved.unwrap_err().message.contains("pick the item first"));
+    }
+}
+
+#[test]
 fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
     let setup = setup();
     let sink = call("item_part", json!({"of": "card"}));
@@ -531,10 +563,15 @@ fn an_item_part_sink_reads_the_part_it_is_told_and_saves_an_editor_s_file() {
     assert_eq!(content[0].port, "content");
     assert_eq!(content[0].payload.as_json().unwrap(), json!({"tiles": []}));
     // A part that isn't named, or can't be, is refused.
-    let unnamed = setup
-        .items
-        .send(&sink, &named("target", Payload::json(&json!({}))));
+    let unnamed = setup.items.send(
+        &sink,
+        &named("target", Payload::json(&json!({"slot": "picture"}))),
+    );
     assert!(unnamed.is_err());
+    let unkeyed = setup
+        .items
+        .send(&sink, &named("target", Payload::json(&json!({"key": 7}))));
+    assert!(unkeyed.is_err());
     let missing = setup.items.send(
         &sink,
         &named("target", Payload::json(&json!({"key": "card/zz"}))),

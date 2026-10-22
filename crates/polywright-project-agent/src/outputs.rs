@@ -124,12 +124,27 @@ impl Service {
             registry,
         };
         let outputs = result.outputs.clone();
-        self.land_outputs(&landing, &outputs, &mut result.notes);
+        let kept = self.land_outputs(&landing, &outputs, &mut result.notes);
+        // What the run said of its files is what the model made; what the
+        // project keeps (redrawn, cut to size) is said after it.
+        if !kept.is_empty() {
+            let said = result.summary.trim();
+            let kept = kept.join("\n");
+            result.summary = match said.is_empty() {
+                true => kept,
+                false => format!("{said}\n\n{kept}"),
+            };
+        }
     }
 
     /// Land each of `outputs` a produced kind takes, then record the items
-    /// they made.
-    fn land_outputs(&self, landing: &Landing<'_>, outputs: &[RunOutput], notes: &mut Vec<String>) {
+    /// they made; a line for each item recorded, saying its files.
+    fn land_outputs(
+        &self,
+        landing: &Landing<'_>,
+        outputs: &[RunOutput],
+        notes: &mut Vec<String>,
+    ) -> Vec<String> {
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
@@ -181,9 +196,14 @@ impl Service {
                 Err(problem) => notes.push(format!("\"{}\" wasn't kept: {problem}", output.name)),
             }
         }
+        let mut kept = Vec::new();
         for (key, item) in made {
-            record(landing, key, item, notes);
+            let files = kept_files(&item);
+            if record(landing, key.clone(), item, notes) {
+                kept.push(format!("Kept as {key}: {files}."));
+            }
         }
+        kept
     }
 
     /// Fetch `output`'s bytes and write them where `key`'s kind keeps the
@@ -373,8 +393,66 @@ const LEADING: [&str; 21] = [
     "an", "the", "new", "me", "some", "of", "for", "it", "this", "that", "them",
 ];
 
+/// Words that say how many, or what form a picture takes, rather than what
+/// it is of: never part of a subject, wherever they are.
+const FORM: [&str; 17] = [
+    "one",
+    "two",
+    "three",
+    "single",
+    "another",
+    "few",
+    "several",
+    "transparent",
+    "pixel",
+    "art",
+    "pixelart",
+    "png",
+    "jpg",
+    "webp",
+    "background",
+    "style",
+    "styled",
+];
+
+/// Words after which a request says what a thing is for or how to make it,
+/// not what it is: a subject ends there.
+const AFTER_SUBJECT: [&str; 9] = [
+    "for", "in", "with", "to", "from", "on", "at", "using", "that",
+];
+
 /// The most words of a request's subject an id is made of.
 const SUBJECT_WORDS: usize = 4;
+
+/// The subject of `prompt`'s first clause, as an id: its words after the
+/// instruction ("make", "a"), without counts, sizes ("32x32") or form
+/// ("transparent pixel-art"), up to where it says what the thing is for;
+/// after "of", what it is of ("a sprite of a fire imp" is "fire-imp").
+fn subject_of(prompt: &str) -> String {
+    let clause = prompt
+        .split(['.', ',', ';', ':', '(', '\n'])
+        .next()
+        .unwrap_or_default();
+    let mut subject: Vec<&str> = Vec::new();
+    for word in clause
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let lower = word.to_ascii_lowercase();
+        // A size ("32x32") or a stray letter (the s of "sprite(s)") names
+        // nothing.
+        let sized = lower.chars().any(|c| c.is_ascii_digit()) || lower.len() < 2;
+        if lower == "of" {
+            subject.clear();
+        } else if AFTER_SUBJECT.contains(&lower.as_str()) && !subject.is_empty() {
+            break;
+        } else if !sized && !LEADING.contains(&lower.as_str()) && !FORM.contains(&lower.as_str()) {
+            subject.push(word);
+        }
+    }
+    subject.truncate(SUBJECT_WORDS);
+    words(&subject.join(" "))
+}
 
 /// What a new item of `kind` made from `output` is called: the name the run
 /// gave the file, else the subject of the request, else the kind's own id.
@@ -398,28 +476,37 @@ fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String
         .map(words)
         .map(|id| id.strip_suffix("-image").unwrap_or(&id).to_string())
         .filter(|id| usable(id));
-    let subject = || {
-        let clause = landing
-            .plan
-            .prompt
-            .split(['.', ',', ';', ':', '\n'])
-            .next()
-            .unwrap_or_default();
-        let subject: Vec<&str> = clause
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .skip_while(|word| LEADING.contains(&word.to_ascii_lowercase().as_str()))
-            .take(SUBJECT_WORDS)
-            .collect();
-        words(&subject.join(" "))
-    };
-    file.or_else(|| Some(subject()).filter(|id| usable(id)))
+    file.or_else(|| Some(subject_of(&landing.plan.prompt)).filter(|id| usable(id)))
         .unwrap_or_else(|| slug(kind.as_str()))
 }
 
+/// `item`'s files, each with its type and size: "art/a.png (image/png,
+/// 32x32)".
+fn kept_files(item: &ItemRecord) -> String {
+    let files: Vec<String> = item
+        .parts
+        .iter()
+        .map(|part| {
+            let blob = &part.blob;
+            match blob.dims() {
+                Some((width, height)) => {
+                    format!("{} ({}, {width}x{height})", part.path, blob.mime_type)
+                }
+                None => format!("{} ({})", part.path, blob.mime_type),
+            }
+        })
+        .collect();
+    files.join(", ")
+}
+
 /// Record `item` in `landing`'s workspace, with its provenance, unless it
-/// breaks its kind; what went wrong is a note.
-fn record(landing: &Landing<'_>, key: ItemKey, mut item: ItemRecord, notes: &mut Vec<String>) {
+/// breaks its kind; what went wrong is a note. Whether it was recorded.
+fn record(
+    landing: &Landing<'_>,
+    key: ItemKey,
+    mut item: ItemRecord,
+    notes: &mut Vec<String>,
+) -> bool {
     let plan = landing.plan;
     item.provenance = Some(Provenance {
         agent: Some(plan.agent.clone()),
@@ -433,12 +520,17 @@ fn record(landing: &Landing<'_>, key: ItemKey, mut item: ItemRecord, notes: &mut
     let problems = item.problems(&landing.catalog);
     if !problems.is_empty() {
         let problems = problems.join("; ");
-        return notes.push(format!(
+        notes.push(format!(
             "{key} wasn't recorded as an item, though its files landed: {problems}."
         ));
+        return false;
     }
-    if let Err(error) = landing.store.save_item(&item) {
-        notes.push(format!("PolyWright couldn't record {key}: {error}"));
+    match landing.store.save_item(&item) {
+        Ok(()) => true,
+        Err(error) => {
+            notes.push(format!("PolyWright couldn't record {key}: {error}"));
+            false
+        }
     }
 }
 
