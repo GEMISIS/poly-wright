@@ -131,6 +131,13 @@ pub struct SetupReport {
     /// Whether the project folder is the root of a git repository: optional,
     /// since tasks land without one, but committing landed tasks needs it.
     pub git_repo: bool,
+    /// Whether version control is worth showing for this project: the
+    /// folder is already in a repository, or the work is code (its
+    /// [domains](crate::project_map::domains) say so). A film edit or a
+    /// manuscript with no repository never sees it. Reports from before
+    /// this was known show it.
+    #[serde(default = "shown")]
+    pub show_version_control: bool,
     /// Why git is not usable as it is, such as "inside the repository at
     /// /code/app": a folder nested in another repository is not its own
     /// repository, and tasks would run on the parent.
@@ -165,6 +172,11 @@ pub struct SetupReport {
     pub commit_landed: bool,
 }
 
+/// What a report from before a field was known says: show it.
+fn shown() -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +194,7 @@ mod tests {
             model: "muse-spark-1.3".to_string(),
             project_state: true,
             git_repo: false,
+            show_version_control: true,
             git_note: Some("inside the repository at /code/app".to_string()),
             autonomy: AutonomyLevel::GuideMe,
             autonomy_from_project: true,
@@ -228,6 +241,7 @@ mod tests {
             "meta_preference",
             "panel_storage",
             "commit_landed",
+            "show_version_control",
         ] {
             fields.remove(field);
         }

@@ -605,6 +605,7 @@ fn committing_landed_tasks_is_offered_with_its_repository_and_off_by_default() {
 
     let plain_folder = SetupReport {
         git_repo: false,
+        show_version_control: true,
         ..ready_report()
     };
     let rig = settings_with(plain_folder, SettingsSection::Workspace);

@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 
 mod caps;
+mod explorer;
 mod resolver;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
@@ -500,7 +501,8 @@ fn every_project_creator_tool_matches_its_argument_type() {
     let field = json!({"name": "title", "type": "string", "description": "Its title."});
     holds_item::<ProposedField>(&kind["fields"]["items"], field);
     let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d",
-                      "image_size": "64x64", "image_alpha": true, "image_pixel_art": true});
+                      "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
+                      "glob": "{id}.png"});
     holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
     let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
     holds_item::<ProposedRef>(&kind["refs"]["items"], link);
@@ -580,9 +582,11 @@ fn proposed_kind() -> Value {
         "extends": "file",
         "fields": [{"name": "frames", "type": "integer", "description": "How many."}],
         "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d",
-                   "image_size": "64x64", "image_alpha": true, "image_pixel_art": true}],
+                   "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
+                   "glob": "{id}.png"}],
         "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
-        "folder": "art/sprites"
+        "folder": "art/sprites",
+        "discover": "art/sprites/*.png"
     })
 }
 
@@ -1286,7 +1290,7 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
         "What they want agents to do or help with",
         "Never ask about a stack or a test runner for a project that isn't software",
         "When the project is software, push back",
-        "Before you say anything, read the project",
+        "Before you say anything, start from `project_map`",
         "Summarize what you found",
         "plain language",
         "Ask only what you cannot infer",
@@ -1499,7 +1503,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 expected.push(LIVE_VIEW_PROTOCOL_INPUT);
             }
             if id == PANEL_DESIGNER_ID {
-                expected.push(SCAFFOLD_PLAN_INPUT);
+                expected.extend([SCAFFOLD_PLAN_INPUT, PROJECT_MAP_INPUT]);
             }
         }
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -1885,6 +1889,7 @@ fn every_choice_between_stages_falls_back_forward() {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.project_explorer,
         &catalog.conflict_resolver,
     ];
     for specialist in catalog.specialists.iter().chain(internal) {
@@ -1945,6 +1950,7 @@ fn every_name_shown_to_people_is_ascii() {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.project_explorer,
         &catalog.conflict_resolver,
     ]) {
         texts.push(s.name.as_str());
@@ -2183,6 +2189,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     let mut expected = SPECIALIST_INPUTS.to_vec();
     expected.extend([
         KINDS_INPUT,
+        PROJECT_MAP_INPUT,
         MODELS_INPUT,
         RESOLVED_MODELS_INPUT,
         AUTONOMY_INPUT,
@@ -2363,6 +2370,7 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.project_explorer,
     ]);
     all
 }
@@ -3045,6 +3053,7 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.project_explorer,
         &catalog.conflict_resolver,
         &catalog.panel_builder,
     ] {

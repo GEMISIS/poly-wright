@@ -12,13 +12,14 @@
 use std::sync::Arc;
 
 use polywright_backend::tools::ProposeVersionControlArgs;
-use polywright_core::conversation::{Question, QuestionOption};
+use polywright_core::conversation::{ConversationKind, CreatorMode, Question, QuestionOption};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::evidence::{self, Surroundings};
 use polywright_core::{ConversationId, QuestionId};
 
 use crate::conversation::Purpose;
 use crate::service::Service;
+use crate::turn::conversation;
 
 /// The version control question's title, its first line.
 pub(crate) const VCS_TITLE: &str = "Make this folder a git repository?";
@@ -30,6 +31,12 @@ pub(crate) const VCS_EFFECT: &str = "This records everything in the folder now a
 /// The tool's result once the folder is a repository.
 pub(crate) const GIT_SET_UP: &str =
     "The folder is a git repository now, with what was in it as the first commit.";
+
+/// Why propose_version_control is refused for a project whose files show
+/// work that isn't code, such as a film edit or a manuscript.
+pub(crate) const NOT_CODE: &str = "This project's files show work that isn't code (see the \
+    `project_map` domains), so version control isn't something to set up for it: don't ask the \
+    user about it.";
 
 /// Why propose_version_control is refused for a folder git already tracks.
 pub(crate) const ALREADY_GIT: &str = "This folder is already a git repository: there is nothing \
@@ -63,6 +70,16 @@ impl Service {
     ) -> Result<Option<String>, String> {
         if self.vcs.is_repo() {
             return Err(ALREADY_GIT.to_string());
+        }
+        // A project that already exists says what its work is: version
+        // control is for code.
+        let existing = ConversationKind::Creator(CreatorMode::ExistingProject);
+        let map = self.project_map();
+        if conversation(&mut self.state(), id).kind == existing
+            && !map.domains.is_empty()
+            && !map.is_code()
+        {
+            return Err(NOT_CODE.to_string());
         }
         let surroundings = self.surroundings_now();
         let found = evidence::gather(&self.project.root, &surroundings);

@@ -17,6 +17,7 @@ mod editor;
 mod errors;
 mod evidence;
 mod existing;
+mod explore;
 mod flow;
 mod kind_agents;
 pub(crate) mod kinds;

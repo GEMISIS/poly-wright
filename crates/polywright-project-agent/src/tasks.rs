@@ -357,6 +357,7 @@ impl Service {
         self.designer_inputs(&mut launch);
         self.creator_inputs(&mut launch);
         self.media_input(&mut launch);
+        self.project_map_input(&mut launch);
         // Every specialist hears how much the user wants to be consulted, so
         // it asks about what they would want a say in, and decides the rest.
         let autonomy = policy::for_specialists(&self.preferences());

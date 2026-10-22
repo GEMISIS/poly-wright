@@ -107,6 +107,7 @@ fn the_json_report_has_the_documented_fields() {
             "model": "muse-spark-1.3",
             "project_state": false,
             "git_repo": false,
+            "show_version_control": true,
             "autonomy": "balanced",
             "autonomy_from_project": false,
             "default_autonomy": "balanced",

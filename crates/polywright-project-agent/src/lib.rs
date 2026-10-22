@@ -56,6 +56,7 @@ mod declared;
 mod designing;
 mod editor;
 mod evidence;
+mod explore;
 mod fence;
 mod generate;
 mod item_tools;

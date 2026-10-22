@@ -18,6 +18,7 @@
 //!   "model": "muse-spark-1.3",
 //!   "project_state": false,
 //!   "git_repo": false,
+//!   "show_version_control": true,
 //!   "git_note": "inside the repository at /home/me",
 //!   "autonomy": "balanced",
 //!   "autonomy_from_project": false,

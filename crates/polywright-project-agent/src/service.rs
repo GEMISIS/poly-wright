@@ -126,6 +126,9 @@ pub(crate) struct State {
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
+    /// The project's map, once the explorer made it this session
+    /// ([`crate::explore`]).
+    pub(crate) project_map: Option<polywright_core::project_map::ProjectMap>,
 }
 
 /// Counts work in flight; dropping it marks the work done.

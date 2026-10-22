@@ -6,9 +6,10 @@
 //! addressed: a blob is written once, under the hash of its bytes, and a
 //! write whose bytes do not hash to the name it gives is refused.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use leviath_core::mime::{is_sha256_hex, sha256_hex};
+use leviath_core::mime::{MimeRegistry, is_sha256_hex, sha256_hex};
 use pipeui_core::path::ProjectPath;
 use serde::de::DeserializeOwned;
 
@@ -16,10 +17,10 @@ use super::{
     BLOBS_DIR, FsStateStore, ITEMS_DIR, ItemStore, KINDS_DIR, MIME_TYPES_FILE, MemoryStateStore,
     StoreError, file_stem, invalid, io, is_record_id, list_files, panels,
 };
-use crate::MARKER_DIR;
 use crate::files;
-use crate::item::{ItemKey, ItemRecord};
-use crate::kind::{KindDef, KindId};
+use crate::item::{ItemKey, ItemRecord, PartRef};
+use crate::kind::{KindDef, KindId, Layout, project_registry};
+use crate::{ItemId, MARKER_DIR};
 
 /// A kind's or an item's file extension.
 const RECORD_EXTENSION: &str = "toml";
@@ -134,6 +135,77 @@ impl FsStateStore {
     fn kind_path(&self, id: &KindId) -> PathBuf {
         record_file(&self.file(KINDS_DIR), id.as_str())
     }
+
+    /// The items of `kind` its layout adopts from the project, read in
+    /// place (see [`crate::kind::adopt`]); none for a kind that adopts
+    /// nothing, or that is not one of the project's.
+    fn adopted(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        let def = self.load_kinds()?.into_iter().find(|def| def.id == *kind);
+        let Some((def, layout)) = def.and_then(|def| {
+            let layout = def.layout.clone().filter(Layout::adopts)?;
+            Some((def, layout))
+        }) else {
+            return Ok(Vec::new());
+        };
+        let rows = self.load_mime_rows()?;
+        let builtin = MimeRegistry::builtin();
+        let registry = project_registry(&builtin, &rows).unwrap_or(builtin);
+        Ok(adopted_records(&self.root, &def, &layout, &registry))
+    }
+}
+
+/// The most bytes a file adopted in place may have to be read as a part:
+/// a larger one (a long take, say) stays a project file the item does not
+/// list, so reading the items never reads gigabytes.
+pub const MAX_ADOPTED_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The items `layout` finds for `kind` in the project at `root`, each with
+/// the files its slots take, of at most [`MAX_ADOPTED_BYTES`] each.
+fn adopted_records(
+    root: &Path,
+    kind: &KindDef,
+    layout: &Layout,
+    registry: &MimeRegistry,
+) -> Vec<ItemRecord> {
+    let accepts = |slot: &str| {
+        kind.parts
+            .iter()
+            .find(|own| own.name == slot)
+            .map(|own| own.accepts.clone())
+    };
+    let mut items = Vec::new();
+    for found in layout.discover_items(root) {
+        let mut item = ItemRecord::new(kind.id.clone(), ItemId(found.id));
+        for (slot, path) in found.parts {
+            let file = root.join(path.as_str());
+            let bytes = std::fs::metadata(&file)
+                .ok()
+                .filter(|meta| meta.len() <= MAX_ADOPTED_BYTES)
+                .and_then(|_| std::fs::read(&file).ok());
+            let Some(bytes) = bytes else {
+                continue;
+            };
+            let part = PartRef::detect(&slot, path, bytes, registry);
+            if accepts(&slot).is_none_or(|accepts| part.blob.mime_type.matches_any(&accepts)) {
+                item.parts.push(part);
+            }
+        }
+        items.push(item);
+    }
+    items
+}
+
+/// `record`, an item's saved record, with the files `found` in place as
+/// its parts: its fields, refs and history are the record's, its files
+/// what is on disk now. A record no longer found keeps its parts.
+fn in_place(record: ItemRecord, found: Option<ItemRecord>) -> ItemRecord {
+    match found {
+        Some(found) => ItemRecord {
+            parts: found.parts,
+            ..record
+        },
+        None => record,
+    }
 }
 
 impl ItemStore for FsStateStore {
@@ -161,41 +233,60 @@ impl ItemStore for FsStateStore {
 
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         let path = self.item_path(key)?;
-        match files::read_if_exists(&path).map_err(io(&path))? {
-            Some(text) => toml::from_str(&text)
-                .map(Some)
-                .map_err(|e| invalid(&path, &e)),
-            None => Ok(None),
-        }
+        let record = match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => Some(toml::from_str(&text).map_err(|e| invalid(&path, &e))?),
+            None => None,
+        };
+        let adopted = self.adopted(&key.kind)?;
+        let found = adopted.into_iter().find(|item| item.id == key.id);
+        Ok(match (record, found) {
+            (Some(record), found) => Some(in_place(record, found)),
+            (None, found) => found,
+        })
     }
 
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
         let dir = self.items_dir(kind);
         let records = read_records::<ItemRecord>(&dir, "item")?;
-        Ok(records
+        let mut items: BTreeMap<ItemId, ItemRecord> = records
             .into_iter()
             .filter(|(name, item)| {
                 let file = record_file(&dir, name);
                 let holds = format!("{}/{}", item.kind, item.id.0);
                 named_after(&file, &format!("{kind}/{name}"), &holds)
             })
-            .map(|(_, item)| item)
-            .collect())
+            .map(|(_, item)| (item.id.clone(), item))
+            .collect();
+        for found in self.adopted(kind)? {
+            let record = items.remove(&found.id);
+            let item = match record {
+                Some(record) => in_place(record, Some(found)),
+                None => found,
+            };
+            items.insert(item.id.clone(), item);
+        }
+        Ok(items.into_values().collect())
     }
 
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         let dir = self.file(ITEMS_DIR);
         let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Ok(entries) => entries.flatten().collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(io(&dir)(error)),
         };
+        let adopting = self
+            .load_kinds()?
+            .into_iter()
+            .filter(|kind| kind.layout.as_ref().is_some_and(Layout::adopts));
         let mut kinds: Vec<KindId> = entries
-            .flatten()
+            .iter()
             .filter(|entry| entry.path().is_dir())
             .filter_map(|entry| KindId::new(&entry.file_name().to_string_lossy()).ok())
+            .chain(adopting.map(|kind| kind.id))
             .collect();
         kinds.sort();
+        kinds.dedup();
         let mut items = Vec::new();
         for kind in &kinds {
             items.extend(self.load_items(kind)?);

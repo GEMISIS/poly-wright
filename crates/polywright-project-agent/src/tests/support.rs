@@ -979,6 +979,12 @@ pub(crate) fn catalog() -> AgentCatalog {
             ..specialist("conflict_resolver", false)
         },
         panel_builder: specialist("panel_builder", false),
+        // No graph: setting up maps a project from PolyWright's scan alone,
+        // unless a test gives the explorer one.
+        project_explorer: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist("project-explorer", true)
+        },
     }
 }
 

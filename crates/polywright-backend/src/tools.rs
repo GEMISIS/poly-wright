@@ -333,6 +333,12 @@ pub struct ProposedKind {
     /// The project folder its items' files go in, such as `art/characters`.
     #[serde(default)]
     pub folder: Option<String>,
+    /// For a kind whose items are already on disk, the glob that finds
+    /// each one where it is, such as `crates/*/Cargo.toml` (each crate's
+    /// folder is an item) or `levels/*.json` (each file is). Its slots then
+    /// say which of an item's files they take with their `glob`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discover: Option<String>,
 }
 
 /// One typed value of a [`ProposedKind`].
@@ -388,6 +394,11 @@ pub struct ProposedSlot {
     /// Whether its pictures are pixel art.
     #[serde(default)]
     pub image_pixel_art: bool,
+    /// For a kind adopted where it is (its `discover`), the item's files
+    /// this slot takes, as a glob relative to the item's folder, such as
+    /// `src/**/*.rs` or `Cargo.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glob: Option<String>,
 }
 
 /// One link of a [`ProposedKind`] to items of another kind.

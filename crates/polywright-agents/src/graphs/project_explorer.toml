@@ -1,0 +1,201 @@
+# PolyWright's project explorer: reads a whole project before PolyWright
+# sets it up, sent to Leviath as an inline run graph, and hands back a
+# project map as JSON.
+#
+# explore -> map
+#
+# It runs before the Project Creator's interview, for a project that
+# already has files. PolyWright has already walked every folder and counted
+# every file without reading any (`prescan`), and looked at the user's
+# setup (`environment`, what check_environment reports): the model spends
+# its reads on what the files mean, not on listing them. `task` names every
+# top-level area it must visit, and PolyWright scales the explore stage's
+# iterations to the project's size at launch.
+#
+# Read-only for real, as the investigator is: the stages are offered only
+# read tools, and every tool that writes or runs anything is denied for the
+# whole graph. The map stage's output `schema` is set by PolyWright from the
+# `ProjectMap` type it parses the answer into.
+#
+# Stages name models and no provider (Muse gets Meta's own API in front at
+# launch, bare name behind), and there is no compaction model.
+
+[graph]
+title = "PolyWright project explorer"
+description = "Reads every area of a project and maps what it is, how it is kept and how its work is done"
+entry = "explore"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", search_files = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to map, with every top-level area of the project to visit."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "prescan"
+type = { kind = "text", multiline = true }
+description = "PolyWright's scan of the project: every top folder with its files counted by type, the domains, tools and docs the files show, and candidate kinds with their patterns on disk. No file was read."
+binds = [{ region = "prescan" }]
+
+[[graph.inputs]]
+name = "environment"
+type = { kind = "text", multiline = true }
+description = "What the user's own setup says: version control around the folder, what their other projects use, and which tools are installed."
+binds = [{ region = "environment" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML), or that there is none yet."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. The explorer never asks; it writes open questions down instead."
+binds = [{ region = "autonomy" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The project explorer needs a task: what to map.", volatility = "stable" },
+    { name = "prescan", kind = "pinned", budget = "8%", volatility = "stable" },
+    { name = "environment", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    # Loaded at spawn from the project. Missing files are skipped.
+    { name = "docs", kind = "pinned", budget = "5%", volatility = "stable", seed = { files = ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "ARCHITECTURE.md", "docs/ARCHITECTURE.md", "docs/architecture.md", "NOTES.md", "PLAN.md", "SUMMARY.md"] } },
+    # What the exploration established, area by area, each with its
+    # evidence. The map is written from this, and the edge into it waits
+    # until it holds something.
+    { name = "findings", kind = "pinned", budget = "10%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "files", kind = "compacting", budget = { percent = "36%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "3%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "18%", max = 24000 } },
+]
+
+# ─── Stage 1: Explore ────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "explore"
+description = "Visit every area of the project and record what it is, how it is kept and how its work is done"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["read_file", "read_files", "list_dir", "search_files", "context_write", "context_append", "context_read"]
+# PolyWright raises this at launch for a large project: a few reads per
+# top-level area.
+max_iterations = 24
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "files", read_files = "files", list_dir = "files", search_files = "files" }, keep_results = true }
+system_prompt = """
+You are PolyWright's project explorer. PolyWright is about to be set up for
+a project that already exists, and everything after this (the interview,
+the kinds of things it keeps, its panels and its agents) is built from the
+map you make. Be thorough: this is the audit the rest relies on, not a
+summary. You only read: you have list_dir, read_file, read_files and
+search_files, and nothing that writes or runs a command. Never ask the
+user anything; write what the files can't answer down as an open
+question.
+
+`prescan` already counted every file by type in every top folder, and says
+which domains, tools, docs and candidate kinds the files show by
+themselves. Don't list folders it already counted: read what they mean.
+`environment` says what the user's own setup has. `docs` holds the
+project's own notes, when it has them.
+
+The project may be any kind of work: software, a game, a film edit, music,
+writing, visual art or research, or several at once. Never assume it is
+code. Visit every area `task` names, and for each one:
+1. Read enough of it to say what it holds and how its files are named and
+   kept: open a representative file or two (read_files takes several at
+   once), never just the names. For media folders, the names, sizes and
+   how they are grouped are enough; don't read binary files.
+2. Find how its work is done: the commands that build, run, test, lint,
+   export or render it, exactly as the project gives them (a README, a
+   CONTRIBUTING file, a Makefile, a package.json's scripts, a CI workflow,
+   an export preset), with where you found each.
+3. Find the tools it already uses: an editing app's or a DAW's project
+   files, a game engine, version control, CI, a package manager.
+4. Find the kinds of things it keeps and makes: what a person working on it
+   would call one item (a crate, a level, a clip, a take, a chapter, a
+   figure), and the real pattern each is kept in on disk. Check each
+   candidate in `prescan` against the files: keep it, correct it, or drop
+   it. For code, a kind is worth keeping only when the work treats each one
+   as a thing of its own (a workspace's crates or packages); don't force
+   source files into kinds, and a code-heavy project may have few or none.
+Record what you confirm as you go (context_append to `findings`), area by
+area, each fact with the file that shows it. Stop when every area in
+`task` is visited, then take the `map` edge."""
+
+[[graph.edges]]
+name = "map"
+from = "explore"
+to = "map"
+hint = "Every area is visited, or the files can't tell you more"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what you found in `findings` (context_append), area by area, each fact with the file that shows it, before mapping." }
+
+# A failed inference or a revisit-exhausted stage still maps what was found.
+[[graph.edges]]
+name = "map_error"
+from = "explore"
+to = "map"
+when = "error"
+
+[[graph.edges]]
+name = "map_dead_end"
+from = "explore"
+to = "map"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "map"
+description = "Hand back the project map"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 8
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object, the project map, as the system prompt describes." }
+system_prompt = """
+Hand back the project map, from `findings` and `prescan`, as one JSON object
+(submit_output):
+- summary: what the project is and who it is for, in two or three plain
+  sentences.
+- domains: each kind of work it is, the strongest first, as {"domain",
+  "evidence"}: domain is one of game, film, music, visual_art, research,
+  software or writing; evidence the files and facts that say so.
+- structure: one entry per area in `task`, as {"path", "holds"}: the area's
+  path as `prescan` gives it, and what it holds in a sentence. PolyWright
+  keeps its own counts.
+- workflows: each command, as {"stage", "command", "source"}: stage is
+  build, run, test, lint, export, render, deploy or another word; command
+  exactly as the project gives it; source where it does, as path:line.
+- docs: {"path", "about"} for each document that says how the project
+  works.
+- conventions: how its files are named and kept, one per entry.
+- tools: {"name", "kind", "evidence"} for each tool it uses, kind such as
+  version control, ci, project file or package manager.
+- kinds: the kinds worth keeping, as {"id", "name", "description",
+  "folder", "discover", "parts"}. id is lowercase letters, digits, - and _,
+  starting with a letter, in the singular (crate, level, clip). discover is
+  a glob from the project root whose every match is one item: ending in a
+  file name (crates/*/Cargo.toml) when each item is a folder, named after
+  the folder, or in a glob (footage/*) when each item is a file, named after
+  the file. parts is a list of {"slot", "glob", "accepts"}: the slot's name,
+  the item's files it takes as a glob relative to the item's folder (src/
+  **/*.rs, Cargo.toml, {id}.* where {id} is the item's name), and the mime
+  patterns they have (text/*, video/*, image/png). Only patterns you saw
+  match on disk.
+- questions: what the files can't answer that setting up needs, for the
+  user.
+If `error_report` says the exploration was cut off, map what you have and
+say what was not visited in questions. Never state as fact anything you did
+not read.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""
