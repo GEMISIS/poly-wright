@@ -211,6 +211,13 @@ pub(crate) struct Service {
     pub(crate) versioning: Mutex<()>,
     /// When each step of setting the project up started, for the logs.
     pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
+    /// Held while setting up slice first decides and starts its next
+    /// piece ([`crate::slice`]), so two pieces ending at once never start
+    /// the same one twice.
+    pub(crate) advancing: Mutex<()>,
+    /// The question offering to update the panels for kinds and agents
+    /// added since they were planned, while it waits ([`crate::gaps`]).
+    pub(crate) panel_offer: Mutex<crate::gaps::Offer>,
     /// How long a Project Agent turn may work inline before it is told to
     /// hand the rest to a task, in milliseconds.
     pub(crate) inline_ms: AtomicU64,
@@ -276,6 +283,8 @@ impl Service {
             popping: Mutex::new(()),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
+            advancing: Mutex::new(()),
+            panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),
             model_inputs: Mutex::new(BTreeMap::new()),
             known_models: Mutex::new(None),

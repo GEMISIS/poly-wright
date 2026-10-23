@@ -87,6 +87,7 @@ impl Service {
         if starting {
             self.change_record(&mut |record| record.briefs.clone_from(&values));
         }
+        self.note_covers(&values);
     }
 
     /// The builder of `task` has brought in what `building` says: keep its

@@ -121,7 +121,10 @@ impl Caller {
     /// proposal's call that sets a new project's agents up was answered
     /// when setting up began.
     pub(crate) fn waits(&self) -> bool {
-        !matches!(self.after, After::Report | After::Starting(_))
+        !matches!(
+            self.after,
+            After::Report | After::Starting(_) | After::Setup(_)
+        )
     }
 }
 
@@ -141,6 +144,10 @@ pub(crate) enum After {
     /// ([`crate::starting`]): checked, routed and proposed like
     /// [`After::Design`], under the proposal's id, with no call waiting.
     Starting(Box<ProposedAgent>),
+    /// A piece of setting a project up slice first, playing this part in
+    /// it ([`crate::slice`]): its end carries setting up on, with no call
+    /// waiting.
+    Setup(String),
 }
 
 impl After {
@@ -150,7 +157,7 @@ impl After {
         match self {
             Self::Design(args) => Some(((**args).clone(), None)),
             Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) => None,
+            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
         }
     }
 }
@@ -815,6 +822,8 @@ impl Service {
                 self.filed(&record, &result);
             }
             self.designer_finished(&record);
+            self.setup_task_ended(&record);
+            self.offer_panel_update();
             return;
         };
         let id = &caller.conversation;
@@ -865,6 +874,12 @@ impl Service {
         if wire_live_view {
             self.start_live_view(&open);
         }
+        match &caller.after {
+            After::Setup(part) => self.setup_part_ended(part, &record),
+            After::Scaffold(_) => self.advance_setup(),
+            _ => self.refresh_finished(&record),
+        }
+        self.offer_panel_update();
     }
 
     /// Gather the task's result, with the files its workspace changed as

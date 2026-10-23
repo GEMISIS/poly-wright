@@ -28,6 +28,7 @@ use super::*;
 mod caps;
 mod explorer;
 mod resolver;
+mod setup;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
@@ -1521,7 +1522,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 expected.push(LIVE_VIEW_PROTOCOL_INPUT);
             }
             if id == PANEL_DESIGNER_ID {
-                expected.extend([SCAFFOLD_PLAN_INPUT, PROJECT_MAP_INPUT]);
+                expected.extend([SCAFFOLD_PLAN_INPUT, PROJECT_MAP_INPUT, JOBS_INPUT]);
             }
         }
         // The working agents take a focus in words, and the project map as
@@ -2435,6 +2436,8 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.provider_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
+        &catalog.slice_planner,
+        &catalog.job_deriver,
     ]);
     all
 }
@@ -3240,6 +3243,8 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.project_explorer,
         &catalog.conflict_resolver,
         &catalog.panel_builder,
+        &catalog.slice_planner,
+        &catalog.job_deriver,
     ] {
         graphs.push((helper.id.as_str(), &helper.graph));
     }
@@ -3386,6 +3391,8 @@ fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
         (PANEL_BUILDER_ID, "plan_panel"),
         (PROVIDER_SCOUT_ID, "research"),
         (CODER_ID, "reassess"),
+        (SLICE_PLANNER_ID, "survey"),
+        (JOB_DERIVER_ID, "study"),
     ]
     .into();
     let by_task: BTreeSet<(&str, &str)> = [

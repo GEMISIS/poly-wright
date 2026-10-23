@@ -10,8 +10,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use serde::{Deserialize, Serialize};
-
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
@@ -438,49 +436,7 @@ pub enum Command {
     Browse(BrowseCommand),
 }
 
-/// One step of setting a project up after the user accepts the Project
-/// Creator's proposal, in the order they run.
-///
-/// Version control is not one of them: the Project Creator asks about it
-/// during the interview, and only when the evidence says it is needed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CreationStep {
-    /// Saving the project's configuration with its code.
-    SaveConfig,
-    /// The scaffolder creating a new project's first files.
-    Scaffold,
-    /// The Project Agent choosing the workspace's first panels.
-    Panels,
-}
-
-/// Where a [`CreationStep`] stands.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepState {
-    /// Not started yet.
-    Pending,
-    /// Working now.
-    Running,
-    /// Finished.
-    Done,
-    /// It failed, for this reason in plain words.
-    Failed(String),
-    /// Not needed for this project.
-    Skipped,
-}
-
-/// News about one step of setting a project up.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CreationProgress {
-    /// The step.
-    pub step: CreationStep,
-    /// Where it stands.
-    pub state: StepState,
-    /// More about it: what a running step is doing now, what a finished one
-    /// came to (such as "3 panels"), or the technical detail behind a failure.
-    pub detail: Option<String>,
-}
+pub use crate::creation::{CreationProgress, CreationStep, StepState};
 
 /// How prominent a notice is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -185,6 +185,7 @@ impl Service {
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
+        record.slice_first = self.slice_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());
         self.begin_record(record);
@@ -220,7 +221,13 @@ impl Service {
         if let Some(map) = mapped {
             self.keep_project_map(map);
         }
-        self.state().starting_panels = Some(starting_request(&args));
+        // Set up slice first, the panels wait for the jobs; otherwise their
+        // planner may start while the scaffolder builds.
+        if self.slice_first() {
+            self.announce_slice_steps(proposal.mode);
+        } else {
+            self.state().starting_panels = Some(starting_request(&args));
+        }
         self.refresh_setup();
         let tools = args.tools.join(", ");
         let choice = format!("{}: {} ({tools})", args.name, args.kind);
@@ -296,6 +303,7 @@ impl Service {
         };
         self.resume(&fresh, next);
         self.start_designer(&fresh);
+        self.advance_setup();
     }
 
     /// The scaffolder finished with `status`, and its changes landed or not
@@ -384,8 +392,13 @@ impl Service {
             );
         }
         fresh.queue = carried;
+        let slice_first = self
+            .creation_record()
+            .is_some_and(|record| record.slice_first);
         let designer = match self.rehome_designer(state, &id, &mut fresh) {
             true => Designer::Working(Progress::default()),
+            // Set up slice first, the designer waits for the jobs.
+            false if slice_first => Designer::Held,
             // Its request was taken by a planner that started early and has
             // ended since.
             false => state.starting_panels.take().map_or_else(

@@ -1,0 +1,499 @@
+//! The gap review, and updating the panels as the project grows.
+//!
+//! **The review** ([`CreationStep::GapReview`]) checks the panels against
+//! the project itself, from the panels' own documents ([`gaps`]):
+//!
+//! - every kind of the project's own is edited somewhere: a panel declares
+//!   it in `edits`, or changes its items through an item sink;
+//! - every agent that makes items, and every agent a job that needs a panel
+//!   starts, can be started from a panel: a `dispatch` sink names it;
+//! - every file the slice made is editable somewhere: a text file in
+//!   PolyWright's editor, any other in a panel that names it;
+//! - every job that needs a panel is covered by one that landed, as its
+//!   planner said ([`Jobs::covers`]), for a panel that is there.
+//!
+//! The check is exact, so it needs no model: the judgement is the
+//! planner's, which the gaps go back to once, with the panels it made. What
+//! is still uncovered after that is reported, in the step and the
+//! conversation.
+//!
+//! **Updating the panels.** Once the project is set up, a kind or an agent
+//! added since its jobs were worked out ([`Jobs::seen`]) is noticed after
+//! an agent is saved or a task lands ([`Service::offer_panel_update`]), and
+//! the user is offered, once, to update the panels for it: a question in
+//! the conversation, never a rebuild on its own. Yes works the jobs out
+//! again, has the panel designer plan for what is new from them, and
+//! reviews its panels the same way.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, PoisonError};
+
+use leviath_core::mime::MimeRegistry;
+use polywright_backend::tools::SlicePlanned;
+use polywright_core::conversation::{
+    Answer, ConversationKind, MessageContent, NoticeTone, Question, QuestionOption, Role,
+};
+use polywright_core::creation::CreationRecord;
+use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::jobs::{Jobs, JobsDerived, Need, Seen};
+use polywright_core::panel;
+use polywright_core::task::TaskRecord;
+use polywright_core::worker::{CreationStep, StepState};
+use polywright_core::{ConversationId, QuestionId, TaskId};
+use serde_json::Value;
+
+use crate::generate::{Designer, Generation};
+use crate::panels::PANEL_DESIGNER;
+use crate::service::Service;
+use crate::slice::{JOBS_TASK_TEXT, answer, panels_request, setup_args};
+use crate::turn::conversation;
+
+/// The part the job deriver plays when the panels are updated.
+pub(crate) const REFRESH_JOBS: &str = "refresh_jobs";
+
+/// The application types PolyWright's editor edits as text.
+const TEXT_TYPES: [&str; 6] = [
+    "application/json",
+    "application/toml",
+    "application/xml",
+    "application/yaml",
+    "application/x-yaml",
+    "application/javascript",
+];
+
+/// The sinks that change an item of the kind they name.
+const ITEM_SINKS: [&str; 3] = ["item_update", "item_part", "item_create"];
+
+/// What the gap review sends back to the planner starts so.
+pub(crate) const GAPS_BACK: &str = "A review of the panels you made found these gaps. Plan the \
+    panels that close them, adding to the panels there are:";
+
+/// What the GapReview step says when nothing is uncovered.
+pub(crate) const NO_GAPS: &str = "Everything has a place";
+
+/// The offer to update the panels.
+#[derive(Debug, Default)]
+pub(crate) struct Offer {
+    /// The question asking, and what the project had when it asked.
+    pub(crate) asked: Option<(QuestionId, Seen)>,
+    /// The panel designer task updating the panels, while it runs.
+    pub(crate) designer: Option<TaskId>,
+}
+
+/// What the review checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Subjects {
+    /// The project's own kinds, by id.
+    pub(crate) kinds: Vec<String>,
+    /// The agents that make items, by id.
+    pub(crate) agents: Vec<String>,
+    /// The files the slice made, by path.
+    pub(crate) files: Vec<String>,
+    /// The jobs that need a panel, with the agents each starts.
+    pub(crate) jobs: Vec<(String, Vec<String>)>,
+}
+
+/// What the panels in `docs` leave uncovered of `subjects`, a line each,
+/// with `covers` the jobs each panel covers, by panel id.
+pub(crate) fn gaps(
+    subjects: &Subjects,
+    docs: &[Value],
+    covers: &BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut edited: BTreeSet<&str> = BTreeSet::new();
+    let mut dispatched: BTreeSet<&str> = BTreeSet::new();
+    let mut ids: BTreeSet<&str> = BTreeSet::new();
+    for doc in docs {
+        ids.extend(doc["id"].as_str());
+        let declared = doc["edits"].as_array().into_iter().flatten();
+        edited.extend(declared.filter_map(Value::as_str));
+        let sinks = doc["sinks"]
+            .as_object()
+            .into_iter()
+            .flat_map(|sinks| sinks.values());
+        for sink in sinks {
+            let kind = sink["kind"].as_str().unwrap_or_default();
+            if ITEM_SINKS.contains(&kind) {
+                edited.extend(sink["of"].as_str());
+            }
+            if kind == "dispatch" {
+                dispatched.extend(sink["agent"].as_str());
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    for kind in &subjects.kinds {
+        if !edited.contains(kind.as_str()) {
+            lines.push(format!("The kind {kind} is edited in no panel."));
+        }
+    }
+    let mut agents: Vec<&str> = subjects.agents.iter().map(String::as_str).collect();
+    for (_, starts) in &subjects.jobs {
+        agents.extend(starts.iter().map(String::as_str));
+    }
+    let mut named = BTreeSet::new();
+    for agent in agents {
+        if named.insert(agent) && !dispatched.contains(agent) {
+            lines.push(format!("The agent {agent} can be started from no panel."));
+        }
+    }
+    let registry = MimeRegistry::builtin();
+    let texts: Vec<String> = docs.iter().map(Value::to_string).collect();
+    for file in &subjects.files {
+        let shown = texts.iter().any(|text| text.contains(file.as_str()));
+        if !shown && !is_text(file, &registry) {
+            lines.push(format!("The file {file} is editable in no panel."));
+        }
+    }
+    for (job, _) in &subjects.jobs {
+        let covered = covers
+            .iter()
+            .any(|(panel, jobs)| ids.contains(panel.as_str()) && jobs.contains(job));
+        if !covered {
+            lines.push(format!("The job {job} needs a panel and has none."));
+        }
+    }
+    lines
+}
+
+/// Whether PolyWright's editor edits the file at `path` as text.
+pub(crate) fn is_text(path: &str, registry: &MimeRegistry) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    registry.from_name(name).is_some_and(|mime| {
+        let mime = mime.as_str();
+        mime.starts_with("text/") || TEXT_TYPES.contains(&mime)
+    })
+}
+
+/// The jobs each brief in `briefs` says its panel covers, added to
+/// `covers`.
+pub(crate) fn covered(covers: &mut BTreeMap<String, Vec<String>>, briefs: &[Value]) {
+    for brief in briefs {
+        let jobs: Vec<String> = brief["jobs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if let (Some(id), false) = (brief["id"].as_str(), jobs.is_empty()) {
+            covers.insert(id.to_string(), jobs);
+        }
+    }
+}
+
+/// The question offering to update the panels for `added`.
+pub(crate) fn offer_question(added: &[String]) -> Question {
+    Question {
+        id: QuestionId::generate(),
+        prompt: format!(
+            "Since the panels were planned, the project gained {}. Update the panels for them? \
+             The jobs are worked out again, the panel designer plans for what is new, and what \
+             is still uncovered is reported.",
+            crate::panels::join(&added.iter().map(String::as_str).collect::<Vec<_>>())
+        ),
+        options: vec![
+            QuestionOption {
+                label: "Update the panels".to_string(),
+                description: "Plan panels for what is new, from the project's jobs.".to_string(),
+            },
+            QuestionOption {
+                label: "Not now".to_string(),
+                description: "Keep the panels as they are. Ask for a panel any time.".to_string(),
+            },
+        ],
+        recommended: None,
+        allow_free_text: false,
+        long_answer: false,
+        door: Door::TwoWay,
+        category: DecisionCategory::Design,
+        impact: Impact::Low,
+    }
+}
+
+impl Service {
+    /// What the review checks in this project, with the slice `record`
+    /// built.
+    pub(crate) fn subjects(&self, record: Option<&CreationRecord>) -> Subjects {
+        let jobs = self.store.load_jobs().ok().flatten().unwrap_or_default();
+        let files = record
+            .and_then(|record| record.slice.clone())
+            .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok())
+            .map(|plan| plan.code.into_iter().flat_map(|code| code.files).collect())
+            .unwrap_or_default();
+        Subjects {
+            kinds: self.seen().kinds,
+            agents: self
+                .project_specialists()
+                .into_iter()
+                .filter(|agent| !agent.produces.is_empty())
+                .map(|agent| agent.id)
+                .collect(),
+            files,
+            jobs: jobs
+                .jobs
+                .iter()
+                .filter(|job| job.need == Need::Panel)
+                .map(|job| (job.id.clone(), job.agents.clone()))
+                .collect(),
+        }
+    }
+
+    /// What the project's panels leave uncovered, with `covers` the jobs
+    /// each covers.
+    pub(crate) fn panel_gaps(&self, record: Option<&CreationRecord>) -> Vec<String> {
+        let covers = self
+            .store
+            .load_jobs()
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .covers;
+        let docs: Vec<Value> = panel::read_panels(&self.project.root)
+            .into_iter()
+            .filter_map(|(_, read)| read.ok().map(|panel| panel.doc))
+            .collect();
+        gaps(&self.subjects(record), &docs, &covers)
+    }
+
+    /// Keep which jobs each of `briefs`' panels covers with the project's
+    /// jobs, once they were worked out.
+    pub(crate) fn note_covers(&self, briefs: &[Value]) {
+        let Some(mut jobs) = self.store.load_jobs().ok().flatten() else {
+            return;
+        };
+        covered(&mut jobs.covers, briefs);
+        if let Err(error) = self.store.save_jobs(&jobs) {
+            self.store_failed(&error);
+        }
+    }
+
+    /// Review what the panels leave uncovered: send it back to their
+    /// planner once, then report what is left.
+    pub(crate) fn review_gaps(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
+        let panels_failed = matches!(
+            record.step(CreationStep::Panels).map(|known| &known.state),
+            Some(StepState::Failed(_))
+        );
+        if panels_failed && record.gap_rounds == 0 {
+            self.progress(CreationStep::GapReview, StepState::Skipped, None);
+            return self.spawn(Box::new(|service| service.advance_setup()));
+        }
+        let found = self.panel_gaps(Some(record));
+        if found.is_empty() {
+            let detail = Some(NO_GAPS.to_string());
+            self.progress(CreationStep::GapReview, StepState::Done, detail);
+            return self.spawn(Box::new(|service| service.advance_setup()));
+        }
+        if record.gap_rounds == 0 {
+            self.change_record(&mut |record| record.gap_rounds = 1);
+            let detail = format!(
+                "Sending {} back to the panel planner",
+                plural_gaps(found.len())
+            );
+            self.progress(CreationStep::GapReview, StepState::Running, Some(detail));
+            let request = format!(
+                "{}\n\n{GAPS_BACK}\n- {}",
+                panels_request(record),
+                found.join("\n- ")
+            );
+            {
+                let mut state = self.state();
+                conversation(&mut state, home).generation = Some(Generation {
+                    designer: Designer::Waiting(request),
+                });
+            }
+            return self.advance_designer(home.clone());
+        }
+        let detail = format!("{} left", plural_gaps(found.len()));
+        self.progress(CreationStep::GapReview, StepState::Done, Some(detail));
+        self.gap_notice(home, &found);
+        self.spawn(Box::new(|service| service.advance_setup()));
+    }
+
+    /// Say in `home` what the panels still leave uncovered.
+    fn gap_notice(&self, home: &ConversationId, found: &[String]) {
+        let text = format!(
+            "The panels still leave these uncovered: ask the Project Agent for a panel for any \
+             of them.\n- {}",
+            found.join("\n- ")
+        );
+        let mut state = self.state();
+        let conversation = conversation(&mut state, home);
+        let tone = NoticeTone::Warning;
+        self.post(
+            home,
+            conversation,
+            Role::System,
+            MessageContent::Notice { text, tone },
+        );
+    }
+
+    /// Offer to update the panels when the project has gained kinds or
+    /// agents since its jobs were worked out and it was last offered:
+    /// once, in the Project Agent conversation open, never while it is
+    /// being set up.
+    pub(crate) fn offer_panel_update(&self) {
+        let setting_up = self
+            .creation_record()
+            .is_some_and(|record| !record.finished);
+        let Some(jobs) = self.store.load_jobs().ok().flatten() else {
+            return;
+        };
+        let now = self.seen();
+        let added = jobs.offered.added_in(&now);
+        let mut offer = self
+            .panel_offer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if setting_up || added.is_empty() || offer.asked.is_some() || offer.designer.is_some() {
+            return;
+        }
+        let mut state = self.state();
+        let Some(home) = state.current.clone() else {
+            return;
+        };
+        let conversation = conversation(&mut state, &home);
+        if conversation.kind != ConversationKind::ProjectAgent {
+            return;
+        }
+        let question = offer_question(&added);
+        offer.asked = Some((question.id.clone(), now));
+        self.post(
+            &home,
+            conversation,
+            Role::Agent,
+            MessageContent::Question(question),
+        );
+    }
+
+    /// Whether `question` is the offer to update the panels.
+    pub(crate) fn offers_panels(&self, question: &QuestionId) -> bool {
+        let offer = self
+            .panel_offer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        offer
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, _)| asked == question)
+    }
+
+    /// The user answered the offer to update the panels: either way it is
+    /// not made again for what it named; yes works the jobs out again.
+    pub(crate) fn panel_offer_answered(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        question: &Question,
+        answer: &Answer,
+        choice: &str,
+    ) {
+        let asked = self
+            .panel_offer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+            .take();
+        let seen = asked.map(|(_, seen)| seen).unwrap_or_default();
+        let mut jobs = self.store.load_jobs().ok().flatten().unwrap_or_default();
+        jobs.offered = jobs.offered.with(&seen);
+        if let Err(error) = self.store.save_jobs(&jobs) {
+            self.store_failed(&error);
+        }
+        let yes = *answer == Answer::Option(0);
+        let status = match yes {
+            true => DecisionStatus::Accepted,
+            false => DecisionStatus::Rejected,
+        };
+        self.decided(id, question, choice, status);
+        if !yes {
+            return;
+        }
+        let args = setup_args(
+            &self.catalog.job_deriver.id,
+            "Work out the project's jobs again",
+            JOBS_TASK_TEXT.to_string(),
+        );
+        let context = vec![
+            ("slice".to_string(), String::new()),
+            ("kinds".to_string(), self.kinds_input()),
+            ("workflow".to_string(), self.workflow_input()),
+        ];
+        let definition = self.catalog.job_deriver.clone();
+        if let Err(problem) = self.launch_in(id, REFRESH_JOBS, args, definition, context) {
+            self.warn(format!("The panels couldn't be updated: {problem}"));
+        }
+    }
+
+    /// The job deriver updating the panels ended: keep the jobs, and have
+    /// the panel designer plan for what is new.
+    pub(crate) fn jobs_refreshed(self: &Arc<Self>, task: &TaskRecord) {
+        let derived = answer::<JobsDerived>(task).filter(|derived| !derived.jobs.is_empty());
+        let (Some(derived), Some(home)) = (derived, task.conversation.clone()) else {
+            return self.warn(
+                "The panels weren't updated: the job deriver didn't hand back the project's \
+                 jobs."
+                    .to_string(),
+            );
+        };
+        let old = self.store.load_jobs().ok().flatten().unwrap_or_default();
+        let added = old.seen.added_in(&self.seen());
+        let jobs = Jobs {
+            offered: old.offered,
+            covers: old.covers,
+            ..Jobs::derived(derived, self.seen())
+        };
+        if let Err(error) = self.store.save_jobs(&jobs) {
+            self.store_failed(&error);
+        }
+        let added = crate::panels::join(&added.iter().map(String::as_str).collect::<Vec<_>>());
+        let args = setup_args(
+            PANEL_DESIGNER,
+            "Update the panels",
+            format!(
+                "Update the workspace's panels for what the project gained since they were \
+                 planned: {added}. Plan from `jobs`: a panel for each job that needs one and no \
+                 panel covers yet, adding to the panels there are."
+            ),
+        );
+        match self.begin_task(&home, "setup-refresh-panels", args, None) {
+            Ok(task) => {
+                let mut offer = self
+                    .panel_offer
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                offer.designer = task;
+            }
+            Err(problem) => self.warn(format!("The panels couldn't be updated: {problem}")),
+        }
+    }
+
+    /// A task ended: when it was the panel designer updating the panels,
+    /// review what they still leave uncovered and say so.
+    pub(crate) fn refresh_finished(&self, record: &TaskRecord) {
+        let mut offer = self
+            .panel_offer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if offer.designer.as_ref() != Some(&record.id) {
+            return;
+        }
+        offer.designer = None;
+        drop(offer);
+        let found = self.panel_gaps(None);
+        if let (false, Some(home)) = (found.is_empty(), record.conversation.as_ref()) {
+            self.gap_notice(home, &found);
+        }
+    }
+}
+
+/// "1 gap", "3 gaps".
+pub(crate) fn plural_gaps(count: usize) -> String {
+    match count {
+        1 => "1 gap".to_string(),
+        count => format!("{count} gaps"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -101,6 +101,9 @@ pub(crate) enum Designer {
     /// Its task ended, with no panels, before the conversation opened, or
     /// has no request to start from: this is why.
     Ended(String),
+    /// It waits for the project's jobs, which it plans from, while the
+    /// project is set up slice first ([`crate::slice`]).
+    Held,
 }
 
 /// What starting a generation's panel designer comes to.
@@ -138,12 +141,19 @@ impl Service {
     /// Report how the generation in `id` ended, then that setting the project
     /// up is over.
     pub(crate) fn finish_generation(
-        &self,
+        self: &Arc<Self>,
         id: &ConversationId,
         state: StepState,
         detail: Option<String>,
     ) {
         self.progress(CreationStep::Panels, state, detail);
+        // Set up slice first, the panels' gap review comes next.
+        if self
+            .creation_record()
+            .is_some_and(|record| record.slice_first && !record.finished)
+        {
+            return self.advance_setup();
+        }
         self.change_record(&mut |record| record.finished = true);
         self.emit(Event::CreationFinished {
             conversation: id.clone(),
@@ -153,7 +163,7 @@ impl Service {
     /// The panel designer could not make the starting panels, for `problem`:
     /// say so in the conversation and on the Panels step, and finish setting
     /// up. The Project Agent never makes panels itself.
-    pub(crate) fn designer_failed(&self, id: &ConversationId, problem: &str) {
+    pub(crate) fn designer_failed(self: &Arc<Self>, id: &ConversationId, problem: &str) {
         {
             let mut state = self.state();
             let conversation = conversation(&mut state, id);
@@ -189,6 +199,7 @@ impl Service {
                 }
                 Designer::Working(_) => starting.map_or(Next::Nothing, Next::Release),
                 Designer::Ended(why) => Next::Failed(why.clone()),
+                Designer::Held => Next::Nothing,
             }
         };
         match next {

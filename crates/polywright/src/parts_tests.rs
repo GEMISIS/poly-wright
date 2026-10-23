@@ -83,6 +83,8 @@ fn catalog() -> AgentCatalog {
         conflict_resolver: specialist("conflict_resolver"),
         panel_builder: specialist("panel_builder"),
         project_explorer: specialist("project-explorer"),
+        slice_planner: specialist("slice-planner"),
+        job_deriver: specialist("job-deriver"),
     }
 }
 

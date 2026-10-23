@@ -146,6 +146,12 @@ type = { kind = "text", multiline = true }
 description = "What PolyWright's explorer found reading the project: its domains, every top folder by type and count, workflows and commands, docs, tools and kinds on disk, and which panels suit its kind of work and what to leave out."
 binds = [{ region = "project_map" }]
 
+[[graph.inputs]]
+name = "jobs"
+type = { kind = "text", multiline = true }
+description = "The jobs that recur in the project, each with how often, whether it needs a panel, and the kinds, files, agents and commands it touches; then the project's real items. Empty before they were worked out."
+binds = [{ region = "jobs" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -159,6 +165,7 @@ regions = [
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "jobs", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -203,6 +210,9 @@ made: every other panel is read-only context. `kinds` lists the kinds of
 items the project keeps (its own and the core ones: fields, parts with the
 types they take, refs) and its agents, with what each consumes and produces;
 `workflow` says how its work flows, step by step, and who does each step;
+`jobs`, when it is there, lists the jobs that recur in the project, worked
+out from a real slice of it, and the project's real items: plan from it
+before anything else;
 `media` says which models make its media and which agents make each kind's media. `autonomy` says how much the
 user wants to be consulted: the plan stage asks them what only they can
 say; this stage reads. You only read: builders make the panels from your
@@ -295,6 +305,15 @@ evidence in the question; otherwise recommend none. The run waits for the
 answer. If no answer comes, or you have no ask tool, decide as above; on a
 one-way door, take the choice that changes nothing outside this task, and
 say so.
+
+When `jobs` lists the project's jobs, the panels are for those jobs, not
+for the description: every job that needs a panel is covered by one (a
+panel may cover several jobs of the same stage), a job that is only a
+request to an agent needs no panel of its own, and each panel's editors
+bind to the real items `jobs` lists, by their kinds and ids, never to
+sample rows. Write in each panel's plan entry which jobs it covers, by id.
+When `request` names gaps a review found (a kind no panel edits, an agent
+no panel starts, a job no panel covers), plan the panels that close them.
 
 Prefer a few excellent panels to many thin
 ones: for a new project, one per workflow stage the user works in, up to
@@ -486,7 +505,7 @@ require_output = true
 # It hands back the plan it was given, in words: it writes no panel, so it
 # carries no panel format.
 hide = ["guide"]
-output = { format = "json", instructions = "One JSON object: panels (each planned panel, in the order it should appear, as id, title, brief, facts and recipe) and notes (a sentence or two, or empty)." }
+output = { format = "json", instructions = "One JSON object: panels (each planned panel, in the order it should appear, as id, title, brief, facts, recipe and jobs) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Hand back the panels in `plan`, for PolyWright, which gives each brief to
 one builder. A builder sees only its own brief, its facts, the project's
@@ -515,7 +534,9 @@ stand alone, naming every file, kind and agent its panel touches:
   what that agent consumes and produces;
 - recipe: the id of the recipe it starts from, or a few ids separated by
   commas (at most 3) when it combines them, such as a log beside a
-  checklist; "" when none fits.
+  checklist; "" when none fits;
+- jobs: the ids of the jobs in `jobs` it covers, as planned; [] when
+  `jobs` is empty.
 notes: a sentence or two the user should know, such as a panel you left out
 and why, or a live view whose app still needs its client; empty when there
 is nothing. If `error_report` says a stage

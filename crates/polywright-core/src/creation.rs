@@ -3,6 +3,12 @@
 //! project opens: it follows the runs still going, lands their work, starts
 //! what comes next, and never repeats a finished step.
 //!
+//! A new project is set up slice first: its design (the proposal), then a
+//! small working slice of it with cheap real media, then the jobs that
+//! recur in it, then panels for those jobs and a review of what they leave
+//! uncovered. A project that already exists is its own slice: it starts at
+//! its jobs.
+//!
 //! The record lives in `.polywright/local/creation.json`, which is git
 //! ignored (it belongs to this machine). Every field is optional on disk, so
 //! a later version can add its own (the panels planner's briefs, say)
@@ -13,8 +19,62 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::CreatorMode;
-use crate::worker::{CreationProgress, CreationStep, StepState};
-use crate::{ConversationId, TaskId};
+use crate::{ConversationId, QuestionId, TaskId};
+
+/// One step of setting a project up after the user accepts the Project
+/// Creator's proposal, in the order they run (slice first, as the module
+/// says).
+///
+/// Version control is not one of them: the Project Creator asks about it
+/// during the interview, and only when the evidence says it is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreationStep {
+    /// Saving the project's configuration with its code.
+    SaveConfig,
+    /// The scaffolder creating a new project's first files.
+    Scaffold,
+    /// Planning a new project's smallest working slice, and its cost.
+    SlicePlan,
+    /// The user approving the slice's spending, as their autonomy says.
+    ApproveSlice,
+    /// Building the slice: items, code, cheap media, wiring, a smoke run.
+    SliceBuild,
+    /// Working out the jobs that recur in the project.
+    Jobs,
+    /// The Project Agent choosing the workspace's first panels.
+    Panels,
+    /// Checking every kind, file, agent and job has a place in the panels.
+    GapReview,
+}
+
+/// Where a [`CreationStep`] stands.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    /// Not started yet.
+    Pending,
+    /// Working now.
+    Running,
+    /// Finished.
+    Done,
+    /// It failed, for this reason in plain words.
+    Failed(String),
+    /// Not needed for this project.
+    Skipped,
+}
+
+/// News about one step of setting a project up.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CreationProgress {
+    /// The step.
+    pub step: CreationStep,
+    /// Where it stands.
+    pub state: StepState,
+    /// More about it: what a running step is doing now, what a finished one
+    /// came to (such as "3 panels"), or the technical detail behind a failure.
+    pub detail: Option<String>,
+}
 
 /// The record's file, relative to `.polywright/`.
 pub const CREATION_FILE: &str = "local/creation.json";
@@ -24,6 +84,20 @@ pub const SCAFFOLD_TASK: &str = "scaffold";
 
 /// The panel designer's part, in [`CreationRecord::tasks`].
 pub const PANELS_TASK: &str = "panels";
+
+/// The slice planner's part, in [`CreationRecord::tasks`].
+pub const SLICE_PLAN_TASK: &str = "slice_plan";
+
+/// The job deriver's part, in [`CreationRecord::tasks`].
+pub const JOBS_TASK: &str = "jobs";
+
+/// How the parts of building the slice start, in [`CreationRecord::tasks`]:
+/// `slice_code_0`, `slice_media_1`, `slice_wire`, `slice_smoke`.
+pub const SLICE_PART: &str = "slice_";
+
+/// The second panel designer's part, which the gap review sends back with
+/// what the first left uncovered.
+pub const GAP_PANELS_TASK: &str = "gap_panels";
 
 /// Setting a project up, as far as it has come.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +134,29 @@ pub struct CreationRecord {
     pub panels: Vec<String>,
     /// Whether setting up is over.
     pub finished: bool,
+    /// Whether it is set up slice first: a slice, its jobs, then panels
+    /// for those jobs and a gap review. Kept so a restart goes on the same
+    /// way.
+    pub slice_first: bool,
+    /// The slice its planner planned, as it answered.
+    pub slice: Option<serde_json::Value>,
+    /// What building the slice would cost, in words, as PolyWright worked
+    /// it out from the models' prices.
+    pub slice_cost: Option<String>,
+    /// What the user asked to change about the slice's plan, for its
+    /// planner's next run.
+    pub slice_notes: Option<String>,
+    /// The question asking the user to approve building the slice, while it
+    /// waits for an answer.
+    pub approval: Option<QuestionId>,
+    /// Whether the user (or their autonomy) approved building the slice.
+    pub approved: bool,
+    /// Each piece of building the slice that is over, by its part, with
+    /// how it went in a few words.
+    pub slice_done: BTreeMap<String, String>,
+    /// How many times the panels went back to their planner with what the
+    /// gap review found.
+    pub gap_rounds: u32,
 }
 
 impl CreationRecord {
@@ -183,5 +280,20 @@ mod tests {
             serde_json::from_str(r#"{"name": "x", "builder": {"left": 2}}"#).unwrap();
         assert_eq!(later.name, "x");
         assert!(later.steps.is_empty());
+        assert!(!later.slice_first, "a record from before slices");
+        let mut sliced = CreationRecord {
+            slice_first: true,
+            slice: Some(serde_json::json!({"summary": "one level"})),
+            approval: Some(QuestionId("q_1".to_string())),
+            ..CreationRecord::default()
+        };
+        sliced
+            .slice_done
+            .insert(format!("{SLICE_PART}wire"), "done".to_string());
+        let json = serde_json::to_string(&sliced).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CreationRecord>(&json).unwrap(),
+            sliced
+        );
     }
 }

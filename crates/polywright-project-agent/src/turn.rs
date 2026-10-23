@@ -168,6 +168,9 @@ impl Service {
         answer: &Answer,
     ) {
         let subject = Subject::Question(question.clone());
+        // Setting up waits on these, with no tool call behind them.
+        let approval = self.asks_approval(question);
+        let offer = self.offers_panels(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
@@ -191,6 +194,13 @@ impl Service {
                 answer: answer.clone(),
             },
         );
+        if approval || offer {
+            drop(state);
+            return match approval {
+                true => self.approval_answered(id, &asked, answer, &choice),
+                false => self.panel_offer_answered(id, &asked, answer, &choice),
+            };
+        }
         match conversation.take_question(question) {
             Some((call, asked)) => {
                 conversation.rounds = 0;

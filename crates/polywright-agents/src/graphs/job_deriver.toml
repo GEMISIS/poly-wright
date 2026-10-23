@@ -1,0 +1,173 @@
+# PolyWright's job deriver: lists the jobs that recur in a project, sent to
+# Leviath as an inline run graph, and hands them back as JSON.
+#
+# study -> jobs
+#
+# Panels are planned from jobs, not guessed from a description. For a new
+# project it reads the slice PolyWright just built (`slice`: its items, the
+# files its tasks made, the commands that ran); for a project that already
+# exists, the project itself, which is its own slice. Each job says how
+# often it comes round and whether it needs eyes or hands (a panel) or only
+# a request to an agent. PolyWright keeps the list in
+# `.polywright/local/jobs.json` and hands it to the panel planner.
+#
+# Read-only: every tool that writes or runs anything is denied for the whole
+# graph. The jobs stage's output `schema` is set by PolyWright from the
+# `JobsDerived` type it parses the answer into. Its study is open work, so
+# PolyWright runs it on the deeper model at launch.
+#
+# Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
+
+[graph]
+title = "PolyWright job deriver"
+description = "Lists the jobs that recur in a project, how often, and whether each needs a panel"
+entry = "study"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to work out: the jobs that recur in this project."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "slice"
+type = { kind = "text", multiline = true }
+description = "What the slice built: its items, the files its tasks made or changed, and how its smoke run went. Empty for a project that already exists: the project is its own slice."
+binds = [{ region = "slice" }]
+
+[[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds of items, each with its fields, parts and refs; then its agents, with the kinds each consumes and produces."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "workflow"
+type = { kind = "text", multiline = true }
+description = "How the project's work flows, one step a line, and who does each step."
+binds = [{ region = "workflow" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "What the project holds and how its work is done: its domains, areas, commands, docs and conventions."
+binds = [{ region = "project_map" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The job deriver never asks."
+binds = [{ region = "autonomy" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The job deriver needs a task: what to work out.", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "slice", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "tree", kind = "pinned", budget = "2%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
+    # The jobs found so far, each with its evidence. The answer is written
+    # from this, and the edge into it waits until it holds something.
+    { name = "jobs_found", kind = "pinned", budget = "6%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "files", kind = "compacting", budget = { percent = "30%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "3%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Study ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "study"
+description = "Work backwards from the real files, items and commands to the jobs that recur"
+clarity = "open"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
+max_iterations = 16
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "files", read_files = "files", list_dir = "files" }, keep_results = true }
+system_prompt = """
+You are PolyWright's job deriver. PolyWright plans a project's panels from
+the jobs its user does again and again, so the panels fit the real work,
+not a description of it. You only read: you have list_dir, read_file and
+read_files, and nothing that writes or runs a command. Never ask the user
+anything.
+
+Work backwards from what is real: `slice` (the items, files and commands a
+small working version of the project just made; empty when the project
+already existed, then the project itself is the slice), `kinds`,
+`workflow`, `project_map` and the files. Read a few of the real files
+(read_files takes several at once): an item's record, a scene, a chapter,
+a config the work tunes.
+
+For each job the user will do again and again, settle:
+- what they do, in a sentence (tune an enemy's stats, redraw a sprite's
+  walk, cut the next scene, run the tests after a change);
+- how often: constant, daily, weekly, per_item or occasional;
+- what it needs: "panel" when the user looks at or edits something (eyes
+  or hands: an editor, a board, a preview, a results list), "agent" when a
+  request to an agent is all it takes;
+- the kinds, files, agents and commands it touches, by the ids and paths
+  the inputs give.
+Cover every kind and every agent the project has: each is part of some
+job. Don't list one-off setup work. Record each job as you settle it
+(context_append to `jobs_found`), then take the `jobs` edge."""
+
+[[graph.edges]]
+name = "jobs"
+from = "study"
+to = "jobs"
+hint = "Every recurring job is recorded in `jobs_found`"
+gate = { require_regions = ["jobs_found"], max_attempts = 2, message = "Record the jobs you found in `jobs_found` (context_append) before handing them back." }
+
+[[graph.edges]]
+name = "jobs_error"
+from = "study"
+to = "jobs"
+when = "error"
+
+[[graph.edges]]
+name = "jobs_dead_end"
+from = "study"
+to = "jobs"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "jobs"
+description = "Hand back the jobs"
+clarity = "defined"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object, the jobs, as the system prompt describes." }
+system_prompt = """
+Hand back the jobs from `jobs_found`, as one JSON object (submit_output):
+- jobs: each job, the most frequent first, as {"id", "title", "what",
+  "frequency", "need", "kinds", "files", "agents", "commands"}: id in
+  lowercase letters, digits and dashes; title in a few words; what in a
+  sentence; frequency one of constant, daily, weekly, per_item or
+  occasional; need "panel" or "agent"; the rest lists of ids, paths and
+  commands exactly as the inputs give them.
+- notes: what the user should know, in a sentence or two; "" otherwise.
+If `error_report` says the study was cut off, hand back what was found and
+say so in notes.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

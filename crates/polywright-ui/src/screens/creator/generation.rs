@@ -16,7 +16,7 @@ use super::{FlowKind, FlowOutcome, row_state};
 use polywright_core::task::TaskRecord;
 
 use crate::doing::step_words;
-use crate::model::creation::{Creation, STEPS, step_label};
+use crate::model::creation::{Creation, step_label};
 use crate::model::tasks::Tasks;
 use crate::screens::project::Ctx;
 use crate::screens::project::permission::PermissionUi;
@@ -49,8 +49,9 @@ pub(crate) const EARLY_NOTE: &str =
     "The panels keep arriving as they're built; the toolbar counts them down.";
 
 /// Whether the project can be opened before setting it up is over: its
-/// scaffold has landed (or it had none), and only its panels are still
-/// coming.
+/// scaffold has landed (or it had none), and a later step is running: its
+/// panels, or, set up slice first, its slice and jobs, whose questions are
+/// answered in the project's conversation.
 pub(crate) fn open_early(creation: &Creation) -> bool {
     let state = |step: CreationStep| {
         let known = creation.steps.iter().find(|known| known.step == step);
@@ -60,18 +61,23 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
         state(CreationStep::Scaffold),
         Some(StepState::Done | StepState::Skipped)
     );
-    !creation.finished && scaffolded && state(CreationStep::Panels) == Some(StepState::Running)
+    let later = creation
+        .steps
+        .iter()
+        .any(|known| known.step > CreationStep::Scaffold && known.state == StepState::Running);
+    !creation.finished && scaffolded && later
 }
 
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
-/// The steps a flow shows, in order: a new project's three; an existing
-/// folder has nothing to scaffold. Version control is never one of them:
+/// The steps a flow shows, in order: every setup's three, and the steps a
+/// slice-first setup reports; an existing folder has nothing to scaffold. Version control is never one of them:
 /// the Project Creator asks about it in the interview, and only when the
 /// project needs it.
 fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
-    STEPS
+    creation
+        .shown()
         .into_iter()
         .map(|step| {
             creation
@@ -94,7 +100,12 @@ pub(crate) fn doing(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Writing the configuration",
         CreationStep::Scaffold => "Starting the setup",
+        CreationStep::SlicePlan => "Planning the smallest working version",
+        CreationStep::ApproveSlice => "Waiting for your OK to spend",
+        CreationStep::SliceBuild => "Building the slice",
+        CreationStep::Jobs => "Working out the jobs that recur",
         CreationStep::Panels => "Choosing the panels",
+        CreationStep::GapReview => "Checking every kind, agent and job has a place",
     }
 }
 
@@ -113,7 +124,7 @@ fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     match step {
         CreationStep::SaveConfig => Some(Retry::Interview),
         CreationStep::Scaffold | CreationStep::Panels if finished => Some(Retry::Ask(step)),
-        CreationStep::Scaffold | CreationStep::Panels => None,
+        _ => None,
     }
 }
 

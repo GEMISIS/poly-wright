@@ -66,6 +66,12 @@
 //! [`polywright_backend::tools::RESOLVE_FILE_STAGE`], one worker per file,
 //! when there are more than two. Its inputs are `task`, `conflicts`,
 //! `original` and `project`, and it may write only the conflicted files.
+//!
+//! Two more set a project up slice first, and only read: the slice planner,
+//! which plans the smallest working version of a new project
+//! ([`polywright_backend::tools::SlicePlanned`]), and the job deriver, which
+//! lists the jobs that recur in it ([`polywright_core::jobs::JobsDerived`]),
+//! which the panel planner then plans from (its [`JOBS_INPUT`]).
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
@@ -74,6 +80,7 @@ mod guide;
 mod guide_topics;
 mod instructions;
 mod panels;
+mod setup;
 mod specialists;
 #[cfg(test)]
 mod tests;
@@ -109,6 +116,15 @@ pub const CONFLICT_RESOLVER_ID: &str = "conflict_resolver";
 /// The project explorer's id: maps a project that already has files before
 /// it is set up.
 pub const PROJECT_EXPLORER_ID: &str = "project-explorer";
+/// The slice planner's id: plans the smallest working version of a new
+/// project before its panels are planned.
+pub const SLICE_PLANNER_ID: &str = "slice-planner";
+/// The job deriver's id: lists the jobs that recur in a project, which its
+/// panels are planned from.
+pub const JOB_DERIVER_ID: &str = "job-deriver";
+/// One more input of the panel planner: the jobs that recur in the project
+/// and its real items ([`polywright_core::jobs`]), in words.
+pub const JOBS_INPUT: &str = "jobs";
 
 /// One more input of the panel planner and the agent creator: the project
 /// map the explorer made ([`polywright_core::project_map`]), in words.
@@ -223,5 +239,7 @@ pub fn catalog() -> AgentCatalog {
         conflict_resolver: specialists::conflict_resolver(),
         panel_builder: specialists::panel_builder(),
         project_explorer: explorer::project_explorer(),
+        slice_planner: setup::slice_planner(),
+        job_deriver: setup::job_deriver(),
     }
 }

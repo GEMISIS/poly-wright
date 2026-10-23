@@ -18,6 +18,7 @@ pub mod evidence;
 pub mod files;
 pub mod ids;
 pub mod item;
+pub mod jobs;
 pub mod kind;
 pub mod landing;
 pub mod launcher;

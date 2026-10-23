@@ -35,6 +35,7 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
         brief: format!("Show the {id}."),
         facts: "A todo app.".to_string(),
         recipe: recipe.to_string(),
+        jobs: Vec::new(),
     }
 }
 

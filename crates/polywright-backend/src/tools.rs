@@ -599,7 +599,7 @@ pub struct KeepAttachmentArgs {
 pub const SAVE_ITEM: &str = "save_item";
 
 /// Arguments of [`SAVE_ITEM`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveItemArgs {
     /// The project kind, such as `episode`.
     pub kind: String,
@@ -775,6 +775,76 @@ pub struct PanelBrief {
     /// The recipe it starts from, by id; empty when none fits.
     #[serde(default)]
     pub recipe: String,
+    /// The project's jobs it covers, by id, when its plan was made from
+    /// them: the gap review checks every job that needs a panel has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
+}
+
+/// What the slice planner hands back: the smallest working version of a
+/// new project, end to end, which PolyWright builds in small pieces once
+/// the user approves its cost.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlicePlanned {
+    /// What the slice is, in a sentence or two.
+    pub summary: String,
+    /// The items it makes, in order (an item links only to items before
+    /// it): each saved as `save_item` saves one.
+    #[serde(default)]
+    pub items: Vec<SaveItemArgs>,
+    /// The media it makes, cheaply, each by the agent that makes that kind.
+    #[serde(default)]
+    pub media: Vec<SliceMedia>,
+    /// The code and files that make it run, each a small task of its own.
+    #[serde(default)]
+    pub code: Vec<SliceCode>,
+    /// How the pieces are joined up once they are made, in a sentence or
+    /// two; empty when nothing needs joining.
+    #[serde(default)]
+    pub wire: String,
+    /// The commands that show it runs, beyond the build, run and test
+    /// commands the project map knows, exactly as the project gives them.
+    #[serde(default)]
+    pub checks: Vec<String>,
+    /// What the user should know about it, in a sentence or two.
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// One piece of media a slice makes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SliceMedia {
+    /// The item it fills, as `kind/id`: one of the slice's items.
+    pub item: String,
+    /// The item's part it fills.
+    #[serde(default)]
+    pub slot: String,
+    /// The agent that makes it, by id.
+    pub agent: String,
+    /// What to make, in a sentence.
+    pub what: String,
+    /// How many units it takes at the agent's model: pictures, frames,
+    /// seconds of audio or video.
+    #[serde(default = "one")]
+    pub units: u32,
+}
+
+/// One unit, a [`SliceMedia`]'s default.
+fn one() -> u32 {
+    1
+}
+
+/// One piece of code or files a slice makes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SliceCode {
+    /// What it makes, as a task a coder can take on alone.
+    pub what: String,
+    /// The files it makes or changes, by path.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// What the panel builder hands back once its builders are done: what it
@@ -1304,6 +1374,30 @@ mod tests {
         assert!(serde_json::from_value::<PanelsPlanned>(report).is_err());
         let named = json!({"panels": [{"id": "roadmap", "title": "Roadmap"}]});
         assert!(serde_json::from_value::<PanelsPlanned>(named).is_err());
+    }
+
+    #[test]
+    fn a_slice_plan_reads_with_one_unit_of_media_unless_it_says() {
+        let planned: SlicePlanned = serde_json::from_value(json!({
+            "summary": "One level.",
+            "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
+            "media": [
+                {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
+                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.", "units": 4}
+            ],
+            "code": [{"what": "The level scene.", "files": ["level.tscn"]}],
+        }))
+        .unwrap();
+        assert_eq!(planned.items[0].kind, "enemy");
+        let units: Vec<u32> = planned.media.iter().map(|media| media.units).collect();
+        assert_eq!(units, [1, 4]);
+        assert_eq!(planned.code[0].files, ["level.tscn"]);
+        assert_eq!(planned.wire, "");
+        assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());
+        let brief: PanelBrief =
+            serde_json::from_value(json!({"id": "a", "title": "A", "brief": "b", "jobs": ["j"]}))
+                .unwrap();
+        assert_eq!(brief.jobs, ["j"]);
     }
 
     #[test]

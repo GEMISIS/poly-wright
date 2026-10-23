@@ -451,6 +451,12 @@ impl StateStore for Failing {
     fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
         self.inner.save_creation(record)
     }
+    fn load_jobs(&self) -> Result<Option<crate::jobs::Jobs>, StoreError> {
+        self.inner.load_jobs()
+    }
+    fn save_jobs(&self, jobs: &crate::jobs::Jobs) -> Result<(), StoreError> {
+        self.inner.save_jobs(jobs)
+    }
     fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
         self.inner.load_panel_plans()
     }

@@ -17,6 +17,7 @@
 //!   local/blobs/<sha256>  bytes not yet kept as a project file, such as
 //!                         what was dropped into a conversation
 //!   local/creation.json   setting the project up, while it runs
+//!   local/jobs.json       the jobs that recur in the project (crate::jobs)
 //!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
 //! ```
 //!
@@ -44,6 +45,7 @@ use crate::creation::{CREATION_FILE, CreationRecord};
 use crate::decision::DecisionRecord;
 use crate::files;
 use crate::item::{ItemKey, ItemRecord};
+use crate::jobs::{JOBS_FILE, Jobs};
 use crate::kind::{KindDef, KindId};
 use crate::manifest::ProjectManifest;
 use crate::pipeline::{PIPELINES_DIR, PanelPlan};
@@ -195,6 +197,11 @@ pub trait StateStore: ItemStore + Send + Sync {
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError>;
     /// Write or replace the record of setting the project up.
     fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError>;
+    /// The jobs that recur in the project, or `None` before they were
+    /// worked out.
+    fn load_jobs(&self) -> Result<Option<Jobs>, StoreError>;
+    /// Write or replace the project's jobs.
+    fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError>;
     /// Every panel designer task's plan still kept, by task id.
     fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError>;
     /// Write or replace a panel designer task's plan, keyed by its task.
@@ -537,6 +544,25 @@ impl StateStore for FsStateStore {
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
 
+    fn load_jobs(&self) -> Result<Option<Jobs>, StoreError> {
+        let path = self.file(JOBS_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| invalid(&path, &e)),
+            None => Ok(None),
+        }
+    }
+
+    fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.file(JOBS_FILE);
+        // Strings and lists: nothing in it can fail.
+        let mut text = serde_json::to_string_pretty(jobs).expect("jobs always serialize");
+        text.push('\n');
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+    }
+
     /// Every plan, by task id. A file that does not parse is skipped with a
     /// warning.
     fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
@@ -660,6 +686,7 @@ struct Memory {
     workspace: WorkspaceManifest,
     specialists: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
+    jobs: Option<Jobs>,
     plans: BTreeMap<TaskId, PanelPlan>,
     kinds: BTreeMap<KindId, KindDef>,
     items: BTreeMap<ItemKey, ItemRecord>,
@@ -768,6 +795,13 @@ impl StateStore for MemoryStateStore {
     }
     fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
         self.with(|m| m.creation = Some(record.clone()));
+        Ok(())
+    }
+    fn load_jobs(&self) -> Result<Option<Jobs>, StoreError> {
+        Ok(self.with(|m| m.jobs.clone()))
+    }
+    fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError> {
+        self.with(|m| m.jobs = Some(jobs.clone()));
         Ok(())
     }
     fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {

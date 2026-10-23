@@ -195,6 +195,7 @@ impl Service {
                 ),
             );
             self.emit(Event::Agents(self.agent_summaries()));
+            self.offer_panel_update();
             let output = saved(
                 &specialist,
                 &routing,
@@ -237,6 +238,7 @@ impl Service {
         let id = &self.design_home(&self.state(), &proposed.caller);
         self.answered_proposal(id, &specialist, DecisionStatus::Accepted);
         self.emit(Event::Agents(self.agent_summaries()));
+        self.offer_panel_update();
         let output = saved(&specialist, &proposed.routing, "The user accepted it");
         self.answer_design(&proposed.caller, output, false);
     }

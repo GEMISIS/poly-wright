@@ -342,6 +342,12 @@ impl Service {
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ]);
+        // Once the project's jobs are worked out, its panels are planned
+        // from them.
+        launch.context.extend(
+            self.jobs_input()
+                .map(|jobs| (polywright_agents::JOBS_INPUT.to_string(), jobs)),
+        );
     }
 }
 
