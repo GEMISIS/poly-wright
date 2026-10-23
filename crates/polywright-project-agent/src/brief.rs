@@ -2,10 +2,10 @@
 //!
 //! A project agent that makes media often plans in one stage, writes a
 //! brief region, and moves to the stage that makes the media only once the
-//! brief is updated (an edge gated on `require_region_updated`). When the
-//! planning stage never writes it (cut off at its iteration limit, or ended
-//! by Leviath's loop guard), the gate fails and the whole run fails with
-//! nothing made.
+//! brief is written (an edge gated on `require_region_updated`, or on
+//! `require_regions`, the gate PolyWright's repairs add). When the planning
+//! stage never writes it (cut off at its iteration limit, or ended by
+//! Leviath's loop guard), the run fails with nothing made.
 //!
 //! So PolyWright drafts the brief itself from the task and the items it
 //! hands, and sends it as the brief region's input: the planning stage
@@ -38,8 +38,8 @@ pub(crate) struct Gated {
     pub(crate) to: String,
 }
 
-/// Every edge of `graph` whose gate requires a region to be updated and
-/// whose stage it enters is an output stage.
+/// Every edge of `graph` from one stage into another that is an output
+/// stage, once for each region its gate requires (updated, or present).
 pub(crate) fn gated(graph: &Value) -> Vec<Gated> {
     let output = |name: &str| {
         graph["stages"]
@@ -52,14 +52,20 @@ pub(crate) fn gated(graph: &Value) -> Vec<Gated> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|edge| {
-            let region = edge["gate"]["require_region_updated"].as_str()?;
-            let from = edge["from"].as_str()?;
-            let to = edge["to"].as_str()?;
-            output(to).then(|| Gated {
-                region: region.to_string(),
-                from: from.to_string(),
-                to: to.to_string(),
+        .flat_map(|edge| {
+            let gate = &edge["gate"];
+            let updated = gate["require_region_updated"].as_str().into_iter();
+            let present = gate["require_regions"].as_array().into_iter().flatten();
+            let regions = updated.chain(present.filter_map(Value::as_str));
+            let ends = edge["from"].as_str().zip(edge["to"].as_str());
+            let ends = ends.filter(|(from, to)| from != to && output(to));
+            regions.filter_map(move |region| {
+                let (from, to) = ends?;
+                Some(Gated {
+                    region: region.to_string(),
+                    from: from.to_string(),
+                    to: to.to_string(),
+                })
             })
         })
         .collect()
@@ -67,8 +73,9 @@ pub(crate) fn gated(graph: &Value) -> Vec<Gated> {
 
 /// Give each of `gated`'s stages that has no edge taken at its iteration
 /// limit one into its media stage, so it ends on the seeded brief instead
-/// of failing the run.
-pub(crate) fn fall_back(graph: &mut Value, gated: &[Gated]) {
+/// of failing the run. Whether it added any.
+pub(crate) fn fall_back(graph: &mut Value, gated: &[Gated]) -> bool {
+    let mut added_any = false;
     for edge in gated {
         let limited = graph["edges"]
             .as_array()
@@ -89,7 +96,9 @@ pub(crate) fn fall_back(graph: &mut Value, gated: &[Gated]) {
             Some(edges) => edges.push(added),
             None => graph["edges"] = json!([added]),
         }
+        added_any = true;
     }
+    added_any
 }
 
 /// One line about `item`: its kind and its name or title (or its id), then

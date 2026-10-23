@@ -42,11 +42,21 @@ fn an_edge_gated_on_a_region_into_an_output_stage_is_found() {
 }
 
 #[test]
+fn an_edge_requiring_regions_is_gated_on_each() {
+    let mut graph = gated_graph();
+    graph["edges"][0]["gate"] = json!({"require_regions": ["brief", "notes"]});
+    let found = gated(&graph);
+    let regions: Vec<&str> = found.iter().map(|edge| edge.region.as_str()).collect();
+    assert_eq!(regions, ["brief", "notes"]);
+}
+
+#[test]
 fn edges_without_a_region_gate_or_into_other_stages_are_not() {
     let mut graph = gated_graph();
     graph["edges"] = json!([
         {"from": "plan", "to": "draw"},
-        {"from": "plan", "to": "draw", "gate": {"require_regions": ["brief"]}},
+        {"from": "plan", "to": "draw", "gate": {"require_regions": [7]}},
+        {"from": "draw", "to": "draw", "gate": {"require_region_updated": "brief"}},
         {"from": "plan", "to": "check", "gate": {"require_region_updated": "brief"}},
         {"to": "draw", "gate": {"require_region_updated": "brief"}},
         {"from": "plan", "gate": {"require_region_updated": "brief"}}
@@ -59,7 +69,7 @@ fn edges_without_a_region_gate_or_into_other_stages_are_not() {
 fn a_gated_stage_falls_back_to_its_media_stage_at_its_limit() {
     let mut graph = gated_graph();
     let found = gated(&graph);
-    fall_back(&mut graph, &found);
+    assert!(fall_back(&mut graph, &found));
     let edges = graph["edges"].as_array().unwrap();
     assert_eq!(edges.len(), 2);
     assert_eq!(
@@ -80,7 +90,7 @@ fn a_stage_with_its_own_limit_edge_gets_no_second_one() {
     let edges = graph["edges"].as_array_mut().unwrap();
     edges.push(json!({"from": "plan", "to": "check", "when": "max_iterations"}));
     let before = graph.clone();
-    fall_back(&mut graph, &[plan_to_draw()]);
+    assert!(!fall_back(&mut graph, &[plan_to_draw()]));
     assert_eq!(graph, before);
 }
 

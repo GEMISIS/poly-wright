@@ -874,14 +874,14 @@ fn a_graph_with_no_gated_media_stage_gets_no_brief() {
 #[test]
 fn a_stage_that_already_ends_at_its_limit_gets_no_second_edge() {
     let mut graph = briefing_graph();
-    // Its own way out goes elsewhere: an edge at the limit into the media
-    // stage is dropped when the design is readied.
-    let stages = graph["stages"].as_array_mut().unwrap();
-    stages.push(json!({"name": "wrap", "tools": ["context_write"]}));
     let edges = graph["edges"].as_array_mut().unwrap();
-    edges.push(json!({"name": "give_up", "from": "plan", "to": "wrap", "when": "max_iterations"}));
+    edges.push(json!({"name": "give_up", "from": "plan", "to": "draw", "when": "max_iterations"}));
     let request = briefed(graph);
     assert_eq!(edges_named(&request, "draw_on_seed"), 0);
     assert_eq!(edges_named(&request, "give_up"), 1);
+    // The planner's own edge at its limit survives readying, ungated.
+    let edges = request.graph["edges"].as_array().unwrap();
+    let give_up = edges.iter().find(|edge| edge["name"] == "give_up").unwrap();
+    assert_eq!(give_up.get("gate"), None);
     assert!(request.context.iter().any(|(name, _)| name == "brief"));
 }

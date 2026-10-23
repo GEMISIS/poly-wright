@@ -459,9 +459,14 @@ fn visible_regions(graph: &Value, stage: &Value) -> Vec<String> {
 ///   (`items`, `media`, `drawing`) turns each picture into the same generic
 ///   one.
 /// - Each input PolyWright declares that it sees is added to its `hide`.
-/// - Every edge into it that skips the gate (an `error` or `dead_end` edge
-///   from a planning stage that never wrote the brief) is dropped, and the
-///   plain edge into it, when it has no gate, is gated on the brief.
+/// - Every edge into it that follows a planning stage's failure (`error`
+///   or `dead_end`) is dropped, and the plain edge into it, when it has no
+///   gate, is gated on the brief.
+/// - An edge into it at the planning stage's limit (`max_iterations` or
+///   `stuck`) is kept, ungated: PolyWright seeds the brief at launch, so a
+///   planner cut off before writing it still hands the media stage a brief.
+///   A planner gated into it with no such edge gets one
+///   ([`crate::brief::fall_back`]).
 pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
     let makers: Vec<usize> = stage_needs(graph, registry)
         .iter()
@@ -498,16 +503,24 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
         }
         names.push(name);
     }
-    changed | gate_edges(graph, &names, &briefed)
+    changed |= gate_edges(graph, &names, &briefed);
+    let gated = crate::brief::gated(graph);
+    changed | crate::brief::fall_back(graph, &gated)
 }
 
 /// The outcomes an edge into a media stage may not follow: a planning stage
-/// that errored, got stuck or ran out never wrote the brief.
-const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
+/// that errored or reached a dead end has nothing to hand on.
+const FAILURES: [&str; 2] = ["error", "dead_end"];
+
+/// The outcomes of a planning stage that stopped at its limit: the media
+/// stage still renders, from the brief PolyWright seeded, so their edges
+/// are kept and never gated.
+const LIMITS: [&str; 2] = ["max_iterations", "stuck"];
 
 /// Gate the edges into the media stages `names` on the brief, where the
 /// stage in `briefed` has one; the edges that follow a failure of the stage
-/// before it are dropped. Whether anything changed.
+/// before it are dropped, and those taken at its limit kept as they are.
+/// Whether anything changed.
 ///
 /// An edge is dropped only while its source keeps another way out and its
 /// target another way in; otherwise it stays, gated like the rest.
@@ -523,6 +536,11 @@ fn gate_edges(graph: &mut Value, names: &[String], briefed: &[String]) -> bool {
         edge["when"]
             .as_str()
             .is_some_and(|when| FAILURES.contains(&when))
+    };
+    let limit = |edge: &Value| {
+        edge["when"]
+            .as_str()
+            .is_some_and(|when| LIMITS.contains(&when))
     };
     let mut changed = false;
     for at in (0..edges.len()).rev() {
@@ -543,7 +561,7 @@ fn gate_edges(graph: &mut Value, names: &[String], briefed: &[String]) -> bool {
     }
     for edge in edges
         .iter_mut()
-        .filter(|edge| into(edge, briefed) && edge.get("gate").is_none())
+        .filter(|edge| into(edge, briefed) && !limit(edge) && edge.get("gate").is_none())
     {
         edge["gate"] = json!({
             "require_regions": [BRIEF],
