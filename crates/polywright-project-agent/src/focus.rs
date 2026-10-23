@@ -216,6 +216,50 @@ fn plain_parts(path: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Whether a name looks like a Windows 8.3 short name: a `~` then a digit,
+/// as in `POLYWR~1`.
+pub(crate) fn short_name(part: &str) -> bool {
+    part.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+}
+
+/// `path` under `dir` with its existing part in long form, as the file
+/// system names it (on Windows, a short name becomes its long name); what
+/// doesn't exist yet stays as written. `None` when it can't be resolved.
+pub(crate) fn long_form(dir: &Path, path: &str) -> Option<String> {
+    let root = dir.canonicalize().ok()?;
+    let parts: Vec<&str> = path.split('/').collect();
+    // The longest start of the path that exists, resolved; `0` is `dir`.
+    let (kept, real) = (0..=parts.len())
+        .rev()
+        .find_map(|n| {
+            let real = dir.join(parts[..n].join("/")).canonicalize().ok()?;
+            Some((n, real))
+        })
+        .unwrap_or((0, root.clone()));
+    let inside = real.strip_prefix(&root).ok()?;
+    let mut long: Vec<String> = inside
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    long.extend(parts[kept..].iter().map(|part| (*part).to_owned()));
+    Some(long.join("/"))
+}
+
+/// [`below_floor`], where a short name is first resolved to its long name
+/// (`windows` only; elsewhere a `~1` is just a name). A short name that
+/// can't be resolved is under the floor: it fails closed.
+pub(crate) fn below_floor_in(dir: &Path, path: &str, windows: bool) -> bool {
+    if below_floor(path) {
+        return true;
+    }
+    if !windows || !path.split('/').any(short_name) {
+        return false;
+    }
+    long_form(dir, path).is_none_or(|long| below_floor(&long))
+}
+
 /// Whether `path`, relative to the project root, is under the floor: in
 /// `.polywright/` or in a `.git` folder, in any letter case.
 pub(crate) fn below_floor(path: &str) -> bool {
@@ -426,7 +470,7 @@ impl Service {
         let kept = |path: &String| panel_asset(path) && shown.contains_key(path);
         let back = paths
             .into_iter()
-            .filter(|path| below_floor(path) && !kept(path));
+            .filter(|path| below_floor_in(&workspace.dir, path, cfg!(windows)) && !kept(path));
         let (mut put_back, mut stuck) = (Vec::new(), Vec::new());
         for path in back {
             match self.lander.revert(&workspace, std::slice::from_ref(&path)) {
