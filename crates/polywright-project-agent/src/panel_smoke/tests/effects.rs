@@ -170,9 +170,9 @@ fn a_panel_with_one_of_everything_is_used_through_and_through() {
     assert!(!messages.iter().any(|m| m.starts_with(Rule::FanOut.word())));
     // Dud reaches a sink it never fires, first row picked or last.
     assert!(
-        messages
-            .iter()
-            .any(|m| m.starts_with(Rule::Unfired.word()) && m.contains("Dud")),
+        messages.iter().any(|m| m.starts_with(Rule::Unfired.word())
+            && m.contains("Dud (dud) is piped to quiet")
+            && m.contains("the transform `nothing` ran but its output stayed empty")),
         "{messages:?}"
     );
     // Same and Same again ask for the same thing: said once, for the two.
@@ -413,4 +413,83 @@ fn panel_states_draw_a_panel_with_every_agent_ready() {
     assert!(!states.empty.is_empty());
     let none = panel_states(&json!({}), &FakeAssets::new(), runner(), BTreeMap::new());
     assert!(none.compiled.is_none());
+}
+
+#[test]
+fn a_value_that_stopped_is_blamed_on_the_first_transform_that_gave_nothing() {
+    // `waits` needs an input nothing sends, so it never runs; `after` would
+    // run, but nothing reaches it either.
+    let doc = json!({"pipeui": 1, "id": "p", "title": "P",
+    "ui": {"kind": "column", "children": [
+        {"kind": "button", "id": "go", "label": "Go"},
+        {"kind": "button", "id": "direct", "label": "Direct"}
+    ]},
+    "transforms": {
+        "waits": {"kind": "js", "src": "transforms/waits.js", "fire": ["click"],
+                  "in": {"click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+                         "other": "application/json"},
+                  "out": {"said": {"mime": "text/plain", "mode": "event"}}}
+    },
+    "sinks": {"quiet": {"kind": "notify"}, "loud": {"kind": "notify"}},
+    "pipes": [
+        {"from": "go.click", "to": "waits.click"},
+        {"from": "waits.said", "to": "quiet.send"},
+        {"from": "direct.click", "to": "loud.send"}
+    ]});
+    let assets = FakeAssets::new().with(
+        "p",
+        "transforms/waits.js",
+        "export function run() { return { said: { text: 'x' } }; }",
+    );
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    let world = World::new(BTreeMap::new(), None, Arc::new(|_| None));
+    let smoke = smoke(&compiled, &assets, runner(), &world);
+    let messages: Vec<&str> = smoke
+        .report
+        .errors
+        .iter()
+        .map(|error| error.message.as_str())
+        .filter(|message| message.starts_with(Rule::Unfired.word()))
+        .collect();
+    assert_eq!(messages.len(), 1, "{}", smoke.report);
+    assert!(
+        messages[0].contains(
+            "Go (go) is piped to quiet, but using it with the first or the last item picked \
+             never reached quiet: the transform `waits` never ran: nothing reached it from `go`"
+        ),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn where_a_value_stopped_is_told_from_the_chain_of_nodes() {
+    use super::super::blame::{chain, stopped_at};
+    let next: BTreeMap<String, std::collections::BTreeSet<String>> = [
+        ("go", vec!["a", "go"]),
+        ("a", vec!["b", "sink"]),
+        ("b", vec!["sink"]),
+    ]
+    .into_iter()
+    .map(|(from, to)| (from.to_owned(), to.into_iter().map(str::to_owned).collect()))
+    .collect();
+    let path = chain(&next, "go", "sink");
+    assert_eq!(path, ["go", "a", "sink"]);
+    assert_eq!(chain(&next, "go", "nowhere"), Vec::<String>::new());
+    assert_eq!(chain(&next, "go", "go"), Vec::<String>::new());
+    let transforms = ["a".to_owned(), "b".to_owned()].into();
+    let ran = |a: Option<bool>| -> BTreeMap<String, bool> {
+        a.map(|produced| ("a".to_owned(), produced))
+            .into_iter()
+            .collect()
+    };
+    let at = |ran: BTreeMap<String, bool>| stopped_at(&path, &transforms, &ran, "go", "sink");
+    assert!(at(ran(None)).starts_with("the transform `a` never ran: nothing reached it from `go`"));
+    assert!(at(ran(Some(false))).starts_with("the transform `a` ran but its output stayed empty"));
+    // Every transform on the way produced: the pipe into the sink is next.
+    assert!(
+        at(ran(Some(true))).contains("check that `a`'s output is piped to the port `sink` accepts")
+    );
+    // No chain at all names the control.
+    let none = stopped_at(&[], &transforms, &BTreeMap::new(), "go", "sink");
+    assert!(none.contains("check that `go`'s output"), "{none}");
 }

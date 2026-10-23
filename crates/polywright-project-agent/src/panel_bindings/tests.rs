@@ -108,14 +108,24 @@ fn editors_without_a_subject_and_picks_by_place_are_refused() {
     assert_eq!(at, ["/ui/children/1", "/ui/children/2", "/pipes/1"]);
     assert_eq!(
         found[0].1,
-        "fields edits the items update saves, but nothing says which item it has open: pipe a \
-         selection's subject to fields.subject"
+        "fields edits the items update saves, but nothing says which item it has open: pipe \
+         `selection.subject` to `fields.subject` (selection is the selection builtin, \
+         {\"kind\": \"builtin\", \"name\": \"selection\"} in transforms)"
     );
     assert!(found[1].1.starts_with("sprite edits the items part saves"));
     assert!(
         found[2]
             .1
             .starts_with("list.select goes to picked, a script that also reads the items"),
+        "{}",
+        found[2].1
+    );
+    // It says which pipes make the selection builtin's.
+    assert!(
+        found[2].1.contains(
+            "pipe `heroes.value` to `selection.items`, `list.select` to `selection.select` and \
+             `selection.rows` to `list.value`, and remove picked from the pipes"
+        ),
         "{}",
         found[2].1
     );
@@ -140,12 +150,12 @@ fn item_sinks_must_name_the_editor_s_own_item() {
     assert!(
         found[0]
             .1
-            .contains("pipe fields.submit straight to update.update")
+            .contains("pipe `fields.submit` straight to `update.update`")
     );
     assert!(
         found[0]
             .1
-            .contains("or pipe picked.subject to update.subject")
+            .contains("or pipe `picked.subject` to `update.subject`")
     );
     // A subject from the same selection settles it.
     let pipes = document["pipes"].as_array_mut().unwrap();
@@ -161,7 +171,7 @@ fn item_sinks_must_name_the_editor_s_own_item() {
     let found = problems(&document);
     let at: Vec<&str> = found.iter().map(|(at, _)| at.as_str()).collect();
     assert_eq!(at, ["/sinks/remove", "/sinks/part"]);
-    assert!(found[1].1.contains("pipe open's target to part.target"));
+    assert!(found[1].1.contains("pipe `open.target` to `part.target`"));
     assert!(found[0].1.contains("remove.delete"));
 }
 
@@ -233,4 +243,18 @@ fn a_pick_is_refused_only_unkeyed_and_when_what_it_picks_is_acted_on() {
     let found = problems(&board(false, true));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "/pipes/3");
+}
+
+#[test]
+fn an_editor_is_told_to_take_the_subject_of_the_selection_the_panel_has() {
+    let mut document = by_selection();
+    let pipes = document["pipes"].as_array_mut().unwrap();
+    pipes.retain(|pipe| pipe["to"] != "fields.subject");
+    let found = problems(&document);
+    let named = found.iter().find(|(at, _)| at == "/ui/children/1");
+    let (_, message) = named.expect("the form is refused");
+    assert!(
+        message.contains("pipe `open.subject` to `fields.subject`"),
+        "{message}"
+    );
 }

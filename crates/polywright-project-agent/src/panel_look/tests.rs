@@ -406,3 +406,19 @@ fn critiques_are_read_from_the_reply_s_json() {
     // Within the budget the check waits.
     assert!(Duration::from_millis(look_desk::LOOK_BUDGET_MS) < look_desk::LOOK_WAIT);
 }
+
+#[test]
+fn the_look_is_told_which_elements_the_panel_has() {
+    let ui = serde_json::json!({"kind": "column", "children": [
+        {"kind": "row", "children": [{"kind": "button", "id": "save"}]},
+        {"kind": "text"},
+        {"kind": "card", "id": "side", "children": [{"kind": "badge", "id": "state"}]}
+    ]});
+    assert_eq!(outline(&ui), "save (button), side (card), state (badge)");
+    assert_eq!(outline(&serde_json::json!(null)), "");
+    let many = serde_json::json!({"kind": "column", "children":
+        (0..100).map(|n| serde_json::json!({"kind": "text", "id": format!("t{n}")})).collect::<Vec<_>>()});
+    assert_eq!(outline(&many).split(", ").count(), OUTLINE_CAP);
+    // And is asked to name them.
+    assert!(RUBRIC.contains("names the element it is about by its id"));
+}

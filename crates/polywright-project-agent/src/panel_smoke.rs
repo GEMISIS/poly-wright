@@ -49,6 +49,7 @@
 //! what a renderer needs to draw the panel in each state, for its visual
 //! check.
 
+mod blame;
 mod host;
 mod layout;
 mod rules;
@@ -330,6 +331,8 @@ struct Graph {
     acts: BTreeMap<String, String>,
     /// The controls: each element that can be used, its kind and label.
     controls: Vec<Control>,
+    /// The transform nodes.
+    transforms: BTreeSet<String>,
 }
 
 /// An element the user can use.
@@ -406,11 +409,18 @@ impl Graph {
                 });
             }
         });
+        let transforms = compiled
+            .nodes
+            .iter()
+            .filter(|(_, node)| matches!(node.kind, NodeKind::Transform(_)))
+            .map(|(id, _)| id.clone())
+            .collect();
         Self {
             next,
             edited,
             acts,
             controls,
+            transforms,
         }
     }
 
@@ -473,6 +483,8 @@ struct Fired {
     acts: Vec<(String, Option<Value>)>,
     /// The engine's errors, as node and message.
     errors: Vec<(String, String)>,
+    /// Each transform that ran, and whether it produced anything.
+    ran: BTreeMap<String, bool>,
 }
 
 /// One smoke run: the engine, its prepared transforms, and what it showed.
@@ -548,7 +560,7 @@ impl<'a> Run<'a> {
         let mut asked: Vec<(String, String, Value)> = Vec::new();
         let (picks, uses): (Vec<&Control>, Vec<&Control>) =
             graph.controls.iter().partition(|control| control.picks());
-        let mut unfired: Vec<(&Control, BTreeSet<String>)> = Vec::new();
+        let mut unfired: Vec<(&Control, BTreeSet<String>, BTreeMap<String, bool>)> = Vec::new();
         // What it shows with the first rows picked, before any button is
         // used, is what its picture is drawn from.
         let mut shown = None;
@@ -566,7 +578,7 @@ impl<'a> Run<'a> {
             asked.extend(dispatches(self.compiled, control, &fired));
             let left = missing(control, &fired, graph, &elements);
             if !left.is_empty() {
-                unfired.push((control, left));
+                unfired.push((control, left, fired.ran));
             }
         }
         if !unfired.is_empty() {
@@ -575,23 +587,28 @@ impl<'a> Run<'a> {
                     self.use_control(events);
                 }
             }
-            for (control, left) in &mut unfired {
+            for (control, left, ran) in &mut unfired {
                 let fired = self.use_control(self.act_event(control));
                 left.retain(|sink| !fired.acts.iter().any(|(node, _)| node == sink));
+                for (node, produced) in fired.ran {
+                    *ran.entry(node).or_default() |= produced;
+                }
             }
         }
-        for (control, left) in unfired {
+        for (control, left, ran) in unfired {
             for sink in left {
+                let path = blame::chain(&graph.next, &control.id, &sink);
+                let stopped = blame::stopped_at(&path, &graph.transforms, &ran, &control.id, &sink);
                 report.error(problem(
                     Rule::Unfired,
                     &control.at,
                     format!(
-                        "{} is piped to {sink}, but using it with the first or the last item \
-                         picked never reached {sink}",
-                        control.label
+                        "{} ({}) is piped to {sink}, but using it with the first or the last \
+                         item picked never reached {sink}: {stopped}",
+                        control.label, control.id
                     ),
-                    "Follow the pipes from the control: a transform that returns nothing, or \
-                     waits for an input nothing sends, stops the value on the way.",
+                    "Fix the transform named, then check again; the rest of the chain is \
+                     only worth reading when it names none.",
                 ));
             }
         }
@@ -838,6 +855,8 @@ impl<'a> Run<'a> {
                         "the transform isn't prepared",
                     )),
                 };
+                let produced = result.as_ref().is_ok_and(|outputs| !outputs.is_empty());
+                *self.fired.ran.entry(node).or_default() |= produced;
                 vec![Input::TransformDone { run, result }]
             }
             Effect::SetTimer { at_ms } => {

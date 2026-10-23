@@ -96,7 +96,36 @@ placeholder.
 editor, not a table or a form of numbers.
 Answer with one JSON object and nothing else: {\"verdict\": \"good\" or \"repair\", \
 \"problems\": [each problem in a sentence, with what to change], \"summary\": one sentence}. \
+Each problem names the element it is about by its id, in backticks, from the list of elements \
+you are given (or says \"the whole panel\"), and says which prop to change and to what: \
+\"`status` is as tall as the panel: put it in the toolbar row, not as a split pane\". \
 Say repair only for problems a user would notice; say good otherwise.";
+
+/// The most elements the look is told of.
+const OUTLINE_CAP: usize = 80;
+
+/// The elements under `ui` that have an id, as `id (kind)`, in order and
+/// comma-separated, for a critique to name the element it is about.
+pub(crate) fn outline(ui: &serde_json::Value) -> String {
+    fn walk(element: &serde_json::Value, found: &mut Vec<String>) {
+        let id = element.get("id").and_then(serde_json::Value::as_str);
+        let kind = element.get("kind").and_then(serde_json::Value::as_str);
+        if let (Some(id), Some(kind)) = (id, kind) {
+            found.push(format!("{id} ({kind})"));
+        }
+        let children = element
+            .get("children")
+            .and_then(serde_json::Value::as_array);
+        children
+            .into_iter()
+            .flatten()
+            .for_each(|child| walk(child, found));
+    }
+    let mut found = Vec::new();
+    walk(ui, &mut found);
+    found.truncate(OUTLINE_CAP);
+    found.join(", ")
+}
 
 /// Muse's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -353,11 +382,13 @@ impl Look {
         let brief =
             std::fs::read_to_string(self.work.join(format!("{BRIEFS_DIR}/{}.md", self.panel.id)));
         let text = format!(
-            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nThe screenshots: with items, then empty.",
+            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts elements, by id: {}\n\nThe \
+             screenshots: with items, then empty.",
             self.panel.title,
             self.panel.id,
             self.panel.description,
-            brief.unwrap_or_default().trim()
+            brief.unwrap_or_default().trim(),
+            outline(&self.panel.doc["ui"])
         );
         let request = TurnRequest {
             instructions: RUBRIC.to_string(),

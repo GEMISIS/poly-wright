@@ -2763,8 +2763,9 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
             "task", "project", "storage", "scope", "recipes", "briefs", "media", "autonomy"
         ]
     );
+    // A builder carries the core of the format; the rest it reads on demand.
     let guide = &region(graph, "guide")["seed"]["literal"];
-    assert_eq!(guide, &guide::panel_guide());
+    assert_eq!(guide, &guide::panel_guide_core());
 
     let fan_out = &designer_stage(graph, "build")["mode"]["fan_out"];
     // Every key is one of FanOutDef's, in Leviath's spawn-request schema.
@@ -2849,39 +2850,38 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
     let words = prompt_words(worker);
     for phrase in [
-        "When `task` names the file that holds your brief, read that file first",
+        "`task` names the file that holds your brief",
         "`recipes` names the recipe",
         "and the recipes it starts from, whole",
-        "never list folders, never read another panel, the project's kinds or a recipe your brief carries",
-        "never call context_read to see it again",
-        "A reply counts once however many tools it calls, and they run in the order you call them, so batch",
-        "all in this one reply, and end it with polywright__check_panel",
-        "fix its cause (the schema key, the id, the port that is misnamed) everywhere at once, never one place a reply",
-        "Once the check says the panel is clean, submit in your next reply",
+        "never list folders, read another panel, the project's kinds or a recipe your brief carries",
+        "never call context_read to see them again",
+        "a reply counts once however many tools it calls",
+        "Write, in one reply: the data files and assets (below), then the panel's file, each with write_file, each once and whole, and end the reply with polywright__check_panel",
+        "An error that says how many places it covers has one cause: fix the cause everywhere at once",
+        "polywright__read_guide",
+        "When the check says the panel is clean, submit it in your next reply",
         ".polywright/local/panel-check/last/<id>.md",
         "a button and the sink it drives never share one",
-        "write select-cast, never selectCast",
+        "Every id (element, node, port) is lowercase letters, digits, \"-\" and \"_\", and used once",
         "Write nothing outside docs/, your panel's file and your panel's folder",
-        "Write the panel document to the panel's file, .polywright/panels/<id>.json",
         "never the document, which PolyWright reads from the panel's file",
-        "saying the line and column where it goes wrong",
-        "If it says the panel looks like a placeholder, build what the brief asks for",
-        "PolyWright puts your panel in the project as soon as it is accepted, and stops you only if you keep going",
+        "Every error names its nodes and ports by id and says the patch",
+        "PolyWright repairs slips with one fix itself",
+        "then using the panel as a user would, then its look",
+        "The look is judged only once the first two are clean, and names elements by id",
         "The project may be any kind of work, not only code",
         "only when the project is software",
         "JS transforms in transforms/",
         "web pages in web/",
-        "JSON Schema files in schemas/",
-        "running each transform's inline tests",
-        "Check the panel with polywright__check_panel, passing its id",
-        "until it says the panel is clean",
+        "JSON Schemas in schemas/",
         "so submit only a panel the check called clean",
-        "PolyWright draws it and judges its screenshot",
-        "never write the whole file again",
+        "Never write the panel's whole file again",
         "the refusal is the check's report",
         "a submission PolyWright refused is in .polywright/local/panel-check/<id>.json",
         "never under .polywright/pipeui/ or .polywright/local/pipeui/",
         "Never route an action through chat",
+        "Write no selected-*.js or other script that picks an item",
+        "Once it is accepted you are done: end your turn with a short reply and no tool call",
     ] {
         assert!(words.contains(phrase), "the builder says {phrase:?}");
     }
@@ -3292,4 +3292,73 @@ fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
             }
         }
     }
+}
+
+#[test]
+fn a_builder_carries_a_small_core_and_reads_the_rest_on_demand() {
+    let whole = guide::panel_guide();
+    let core = guide::panel_guide_core();
+    // The core is a fifth of the whole or less: the builder's per-turn cost.
+    assert!(
+        core.len() * 5 < whole.len(),
+        "{} of {}",
+        core.len(),
+        whole.len()
+    );
+    for phrase in [
+        "# Panel format",
+        "# Pipes and types",
+        "## A panel's user flow",
+        "## Layout",
+        "- button: ",
+        "polywright__read_guide",
+        "- sinks: ",
+    ] {
+        assert!(core.contains(phrase), "the core says {phrase:?}");
+    }
+    assert!(!core.contains("An example (the json-table recipe)"));
+    // Every heading of the whole guide is in the core or in a topic, so
+    // nothing is lost by the split.
+    let mut have = core.clone();
+    for topic in [
+        "example",
+        "elements",
+        "editors",
+        "sources",
+        "transforms",
+        "commands",
+        "sinks",
+        "open-targets",
+        "well-known-types",
+        "items",
+        "approvals",
+        "opening",
+        "live-views",
+        "webviews",
+        "recipes",
+    ] {
+        have.push_str(&guide::read_guide(topic).expect("a topic"));
+    }
+    for line in whole
+        .lines()
+        .filter(|l| l.starts_with("# ") || l.starts_with("## "))
+    {
+        assert!(have.contains(line), "lost {line:?}");
+    }
+    assert!(
+        guide::read_guide("example")
+            .expect("the example")
+            .contains("\"pipeui\": 1")
+    );
+    // An element is read by its name, however it is spelled.
+    let button = guide::read_guide("Button").expect("an element");
+    assert!(button.starts_with("## button"));
+    assert!(
+        guide::read_guide("live_view")
+            .expect("an element")
+            .starts_with("## live_view")
+    );
+    let error = guide::read_guide("nonsense").expect_err("no such topic");
+    assert!(error.contains("The topics are: example, elements"));
+    assert!(error.contains("button"));
 }

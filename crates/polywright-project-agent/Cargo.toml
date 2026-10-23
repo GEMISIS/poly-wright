@@ -12,6 +12,8 @@ description = "The Project Agent: PolyWright's judgment loop, decision policy, a
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
+# The panel guide, whose topics the read_guide tool serves a builder.
+polywright-agents = { workspace = true }
 # Three-way merges, conflicts and diffs, for settling conflicts and
 # bringing in round 4's tasks; the lander itself comes in as a trait.
 polywright-landing = { workspace = true }

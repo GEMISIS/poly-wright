@@ -131,7 +131,11 @@ pub(crate) fn panel_builder() -> SpecialistDefinition {
         false,
         PANEL_BUILDER,
     );
-    seed(&mut definition.graph, "guide", crate::guide::panel_guide());
+    seed(
+        &mut definition.graph,
+        "guide",
+        crate::guide::panel_guide_core(),
+    );
     stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] =
         crate::panels::panel_built();
     set_schema(&mut definition.graph, crate::panels::panels_designed());

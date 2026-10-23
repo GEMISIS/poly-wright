@@ -185,6 +185,31 @@ impl Panel {
         })
     }
 
+    /// The selection builtin's id: the panel's only one, else a name for the
+    /// one to add.
+    fn selection(&self) -> String {
+        let found: Vec<&String> = self
+            .transforms
+            .iter()
+            .filter(|(_, name)| name.as_deref() == Some("selection"))
+            .map(|(id, _)| id)
+            .collect();
+        match found[..] {
+            [only] => only.clone(),
+            _ => "selection".to_owned(),
+        }
+    }
+
+    /// The items source piped to the transform `script`, if one is.
+    fn items_into(&self, script: &str) -> Option<&str> {
+        let into = |pipe: &&Pipe| pipe.via.first().unwrap_or(&pipe.to.0) == script;
+        self.pipes
+            .iter()
+            .filter(into)
+            .map(|pipe| pipe.from.0.as_str())
+            .find(|from| self.hosts.get(*from).is_some_and(|kind| kind == "items"))
+    }
+
     /// Whether a transform reads the items: an items source is piped to it.
     fn reads_items(&self, transform: &str) -> bool {
         self.pipes.iter().any(|pipe| {
@@ -249,9 +274,11 @@ fn editor_problems(panel: &Panel, id: &str, at: &str) -> Vec<Diagnostic> {
     }
     let Some(subject) = panel.into(id, "subject").next() else {
         let sinks: Vec<&str> = writes.iter().map(|(sink, _)| sink.as_str()).collect();
+        let selection = panel.selection();
         let message = format!(
-            "{id} edits the items {} saves, but nothing says which item it has open: pipe a \
-             selection's subject to {id}.subject",
+            "{id} edits the items {} saves, but nothing says which item it has open: pipe \
+             `{selection}.subject` to `{id}.subject` ({selection} is the selection builtin, \
+             {{\"kind\": \"builtin\", \"name\": \"selection\"}} in transforms)",
             sinks.join(" and ")
         );
         return vec![problem(at, message)];
@@ -266,7 +293,7 @@ fn editor_problems(panel: &Panel, id: &str, at: &str) -> Vec<Diagnostic> {
             if !from_origin(sink, "target") {
                 let message = format!(
                     "{sink} saves what {id} edits, so the item it saves must be the one {id} \
-                     has open: pipe {origin}'s target to {sink}.target"
+                     has open: pipe `{origin}.target` to `{sink}.target`"
                 );
                 problems.push(problem(&sink_at, message));
             }
@@ -284,8 +311,8 @@ fn editor_problems(panel: &Panel, id: &str, at: &str) -> Vec<Diagnostic> {
         if !straight && !from_origin(sink, "subject") {
             let message = format!(
                 "{sink} changes the item a script names from what {id} sends, not the item \
-                 {id} has open: pipe {id}.submit straight to {sink}.{port} (it says which \
-                 item), or pipe {origin}.subject to {sink}.subject"
+                 {id} has open: pipe `{id}.submit` straight to `{sink}.{port}` (it says which \
+                 item), or pipe `{origin}.subject` to `{sink}.subject`"
             );
             problems.push(problem(&sink_at, message));
         }
@@ -312,11 +339,15 @@ fn index_problems(panel: &Panel) -> Vec<Diagnostic> {
             let first = pipe.via.first().unwrap_or(&pipe.to.0);
             let script = matches!(panel.transforms.get(first), Some(None));
             (script && panel.reads_items(first) && panel.acts(first)).then(|| {
+                let selection = panel.selection();
+                let items = panel.items_into(first).unwrap_or("<the items source>");
                 let message = format!(
                     "{}.{} goes to {first}, a script that also reads the items: a pick by its \
                      row's place opens the wrong item when the list changes. Pick items with \
-                     the selection builtin instead",
-                    pipe.from.0, pipe.from.1
+                     the selection builtin instead: pipe `{items}.value` to `{selection}.items`, \
+                     `{}.{}` to `{selection}.select` and `{selection}.rows` to `{}.value`, and \
+                     remove {first} from the pipes",
+                    pipe.from.0, pipe.from.1, pipe.from.0, pipe.from.1, pipe.from.0
                 );
                 problem(&pipe.at, message)
             })
