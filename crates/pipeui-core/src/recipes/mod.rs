@@ -17,6 +17,11 @@ use serde_json::Value;
 
 use crate::host::{AssetReader, PortError};
 
+mod declared;
+pub mod params;
+
+pub use params::Param;
+
 /// The kinds of project recipes are sorted into, each with what it
 /// covers.
 pub const CATEGORIES: &[(&str, &str)] = &[
@@ -55,6 +60,9 @@ pub struct Recipe {
     pub panel: &'static str,
     /// Its assets: (path in the panel folder, content).
     pub assets: &'static [(&'static str, &'static str)],
+    /// What an agent fills in to make it its own panel, beside the title
+    /// and description every recipe takes ([`params::instantiate`]).
+    pub params: &'static [Param],
 }
 
 impl Recipe {
@@ -95,6 +103,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for running the project's own check (tests, a linter, a link or schema check) from a button or on save: a status badge, a problems table, a trend from persisted history, the log.",
         panel: include_str!("check-runner/panel.json"),
+        params: declared::CHECK_RUNNER,
         assets: &[
             (
                 "transforms/summarize.js",
@@ -111,6 +120,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for running the project's tests and keeping the latest results: a status, the counts, the failing tests with their messages (a JSON summary or the lines of a Rust test run), kept between sessions, and the log.",
         panel: include_str!("test-results/panel.json"),
+        params: declared::TEST_RESULTS,
         assets: &[
             (
                 "transforms/parse.js",
@@ -127,6 +137,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for editing a JSON settings file in a schema-checked form: outside edits re-render it, a save never overwrites a newer file, the file is created on first save.",
         panel: include_str!("config-editor/panel.json"),
+        params: declared::CONFIG_EDITOR,
         assets: &[],
     },
     Recipe {
@@ -134,6 +145,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["writing", "media", "web"],
         summary: "A starting point for publishing off the machine (a site, a release, a newsletter): a config form, a local preview, a publish command that always asks, its state, steps and log.",
         panel: include_str!("publish-runner/panel.json"),
+        params: declared::PUBLISH_RUNNER,
         assets: &[(
             "transforms/steps.js",
             include_str!("publish-runner/transforms/steps.js"),
@@ -144,6 +156,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["writing", "media"],
         summary: "A starting point for items moving through stages (articles, episodes, artwork) in a JSON file: a count per stage, a table in stage order, a form that edits the picked item or adds one.",
         panel: include_str!("content-pipeline/panel.json"),
+        params: declared::CONTENT_PIPELINE,
         assets: &[(
             "transforms/pipeline.js",
             include_str!("content-pipeline/transforms/pipeline.js"),
@@ -154,6 +167,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["any"],
         summary: "A starting point for a checklist kept in shared state: add, tick a row, clear the done ones, a done count.",
         panel: include_str!("checklist/panel.json"),
+        params: &[],
         assets: &[(
             "transforms/checklist.js",
             include_str!("checklist/transforms/checklist.js"),
@@ -164,6 +178,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["writing", "research"],
         summary: "A starting point for sources from a JSON file: a Markdown list whose links open notes, and a sortable table whose picked row opens its file (to-open builtin).",
         panel: include_str!("reading-list/panel.json"),
+        params: declared::READING_LIST,
         assets: &[(
             "transforms/picked-row.js",
             include_str!("reading-list/transforms/picked-row.js"),
@@ -174,6 +189,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["data"],
         summary: "A starting point for charting a CSV file's columns over its rows (csv and to-series builtins, no script), redrawn when the file changes.",
         panel: include_str!("metrics/panel.json"),
+        params: declared::METRICS,
         assets: &[],
     },
     Recipe {
@@ -181,6 +197,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["media", "art"],
         summary: "A starting point for browsing the project's pictures and clips: a table of files, the picked one as an image or a video, and Open.",
         panel: include_str!("media-gallery/panel.json"),
+        params: &[],
         assets: &[(
             "transforms/show.js",
             include_str!("media-gallery/transforms/show.js"),
@@ -191,6 +208,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["web"],
         summary: "A starting point for previewing the project's site folder in a webview that reloads as files change (serve mode).",
         panel: include_str!("live-site-preview/panel.json"),
+        params: &[],
         assets: &[],
     },
     Recipe {
@@ -198,6 +216,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for following a log file as it grows, filtered as you type, with an error count badge.",
         panel: include_str!("log-tail/panel.json"),
+        params: declared::LOG_TAIL,
         assets: &[(
             "transforms/tail.js",
             include_str!("log-tail/transforms/tail.js"),
@@ -208,6 +227,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["writing", "any"],
         summary: "A starting point for reading the project's Markdown docs in tabs, with a table of doc files; a link or a row opens the file.",
         panel: include_str!("docs-viewer/panel.json"),
+        params: &[],
         assets: &[(
             "transforms/open-row.js",
             include_str!("docs-viewer/transforms/open-row.js"),
@@ -218,6 +238,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["data"],
         summary: "A starting point for an array in a JSON file as a sortable table (pick builtin, no script), with the picked row in full.",
         panel: include_str!("json-table/panel.json"),
+        params: declared::JSON_TABLE,
         assets: &[],
     },
     Recipe {
@@ -225,6 +246,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["any"],
         summary: "A starting point for milestones from a JSON file: a done badge, work per quarter by status, the full table.",
         panel: include_str!("roadmap/panel.json"),
+        params: declared::ROADMAP,
         assets: &[(
             "transforms/roadmap.js",
             include_str!("roadmap/transforms/roadmap.js"),
@@ -235,6 +257,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for a Mermaid flowchart file drawn as a graph, kept current; nodes linked to files open them.",
         panel: include_str!("architecture-graph/panel.json"),
+        params: declared::ARCHITECTURE_GRAPH,
         assets: &[],
     },
     Recipe {
@@ -242,6 +265,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["any"],
         summary: "A starting point for project files in a tree, folders first, kept current; Enter or a double-click opens one.",
         panel: include_str!("file-explorer/panel.json"),
+        params: &[],
         assets: &[],
     },
     Recipe {
@@ -249,6 +273,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["software"],
         summary: "A starting point for a faithful mock of a visual interface with no web UI (worked example: a Qt calculator) drawn from its source in a webview, with an edits form and Apply to project (an agent sink with mode change).",
         panel: include_str!("app-mock/panel.json"),
+        params: declared::APP_MOCK,
         assets: &[
             ("web/mock.html", include_str!("app-mock/web/mock.html")),
             ("web/mock.js", include_str!("app-mock/web/mock.js")),
@@ -263,6 +288,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["game", "software"],
         summary: "A starting point for running something the project draws (a game, a simulation, a renderer) and watching or driving it live, with Run, Stop and its log; it needs a live view client, so ask first.",
         panel: include_str!("live-preview/panel.json"),
+        params: declared::LIVE_PREVIEW,
         assets: &[],
     },
     Recipe {
@@ -270,6 +296,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["game"],
         summary: "A starting point for editing levels in the project's own running program (a live view) beside a tree of level files and an entity form, saved through its patch port and a file sink.",
         panel: include_str!("level-editor/panel.json"),
+        params: declared::LEVEL_EDITOR,
         assets: &[],
     },
     Recipe {
@@ -277,6 +304,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["art", "game"],
         summary: "A starting point for a pixel editor composed from primitives: raster with a tool row (segmented), colors (swatches), frames, undo, redo and Save to PNG, and asking the agent to redraw the selection.",
         panel: include_str!("sprite-editor/panel.json"),
+        params: declared::SPRITE_EDITOR,
         assets: &[
             (
                 "transforms/saved.js",
@@ -297,6 +325,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["game"],
         summary: "A starting point for a grid map editor (a level, a board, a floor plan) composed from primitives: tile_grid with tools, a tile palette, a layer_list, an object form, saved as JSON.",
         panel: include_str!("tile-map/panel.json"),
+        params: declared::TILE_MAP,
         assets: &[(
             "transforms/saved.js",
             include_str!("sprite-editor/transforms/saved.js"),
@@ -307,6 +336,7 @@ pub const RECIPES: &[Recipe] = &[
         categories: &["media"],
         summary: "A starting point for assembling clips in time composed from primitives: lanes with transport buttons, a media tree that adds clips, and video, audio and picture previews driven by its cue.",
         panel: include_str!("clip-timeline/panel.json"),
+        params: declared::CLIP_TIMELINE,
         assets: &[
             (
                 "transforms/saved.js",
@@ -368,3 +398,7 @@ pub fn recipe_brief() -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "params_tests.rs"]
+mod params_tests;

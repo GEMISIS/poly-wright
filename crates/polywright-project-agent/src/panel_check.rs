@@ -686,9 +686,22 @@ fn answer(
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({
-            "tools": [tool_spec(), recipe_tool_spec(), guide_tool_spec(), validate_tool_spec()]
-        })),
+        "tools/list" => {
+            let mut tools = vec![
+                tool_spec(),
+                recipe_tool_spec(),
+                guide_tool_spec(),
+                validate_tool_spec(),
+            ];
+            tools.extend(crate::panel_tools::specs());
+            Ok(json!({"tools": tools}))
+        }
+        "tools/call" if crate::panel_tools::serves(params["name"].as_str().unwrap_or_default()) => {
+            let name = params["name"].as_str().unwrap_or_default();
+            let called = crate::panel_tools::call(checker, site, name, &params["arguments"]);
+            let (text, error) = called.unwrap_or_default();
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
+        }
         "tools/call" if params["name"] == VALIDATE_TOOL => {
             let verdict = validate(checker, runner, site, &params["arguments"]);
             let text = verdict.to_string();
@@ -775,17 +788,20 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
             });
         }
     }
+    crate::panel_tools::with_panel_tools(graph, server);
 }
 
 /// Every tool the check's server serves, as a stage lists it: allowed
 /// without asking, since they only read.
 pub fn check_tools(server: &str) -> Vec<String> {
-    vec![
+    let mut tools = vec![
         tool_name(server),
         recipe_tool_name(server),
         guide_tool_name(server),
         validate_tool_name(server),
-    ]
+    ];
+    tools.extend(crate::panel_tools::tool_names(server));
+    tools
 }
 
 /// The region the check's and the validator's answers go to.
@@ -796,7 +812,7 @@ const RECIPES_REGION: &str = "recipes_read";
 
 /// The region a guide topic read whole goes to: its own, so reading recipes
 /// never evicts it and it is never evicted with them.
-const GUIDES_REGION: &str = "guides_read";
+pub(crate) const GUIDES_REGION: &str = "guides_read";
 
 /// The panel builder's stages that are given the check.
 const CHECKING_STAGES: [Option<&str>; 2] = [
