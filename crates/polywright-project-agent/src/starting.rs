@@ -42,15 +42,16 @@ use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
-    StepBy, WorkflowStep,
+    ProposedSlot, StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
 use polywright_core::capability::routing::MediaRouting;
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
+use polywright_core::kind::animation::DEFAULT_FPS;
 use polywright_core::kind::{
-    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
-    RefDef, adopt,
+    AnimationSpec, AnimationState, AnimationStorage, DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog,
+    KindDef, KindId, KindRef, Layout, PartSlot, RefDef, adopt, lint,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::StoreError;
@@ -98,22 +99,43 @@ pub(crate) const REVISE_FORMATS: &str = "Before this is put to the user, reconsi
     the structured format where one fits; if one of these really is prose, propose it again as \
     it is.";
 
+/// What the creator is told when its kinds' fields would make a poor form.
+pub(crate) const KIND_DESIGN: &str = "Before this is put to the user, look again at these kinds' \
+    fields, which their forms are made from. Call propose_project again with each settled; if \
+    one is right as it is, propose it again as it is.";
+
 impl Service {
     /// The text to send a new project's creator back with, once, for
-    /// another look at its kinds' formats ([`REVISE_FORMATS`]); empty when
-    /// none needs it, or when `id`'s interview was sent back already.
+    /// another look at its kinds: the formats of parts kept as free text
+    /// ([`REVISE_FORMATS`]) and what the kind lint wants decided
+    /// ([`KIND_DESIGN`]); empty when none needs it, or when `id`'s
+    /// interview was sent back already.
     pub(crate) fn format_advice(&self, id: &ConversationId, args: &ProposeProjectArgs) -> String {
         let lines = free_text_layouts(&args.kinds);
-        if lines.is_empty() || !self.state().format_advised.insert(id.clone()) {
+        let design = kind_advice(&args.kinds);
+        let nothing = lines.is_empty() && design.is_empty();
+        if nothing || !self.state().format_advised.insert(id.clone()) {
             return String::new();
         }
-        format!("{REVISE_FORMATS}\n- {}", lines.join("\n- "))
+        let mut text = String::new();
+        if !lines.is_empty() {
+            text = format!("{REVISE_FORMATS}\n- {}", lines.join("\n- "));
+        }
+        if !design.is_empty() {
+            let _ = write!(text, "\n{KIND_DESIGN}\n- {}", design.join("\n- "));
+        }
+        text.trim_start().to_string()
     }
 
     /// What is wrong with `args`' kinds, workflow and agents, a sentence
     /// each; empty when they can be set up.
     pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
         let (defs, mut problems) = kind_defs(&args.kinds);
+        for def in &defs {
+            if let Err(why) = lint::reserved(def) {
+                problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
+            }
+        }
         let (catalog, invalid) = KindCatalog::with_project(defs);
         problems.extend(invalid.iter().map(ToString::to_string));
         let mut agents: BTreeSet<&str> = BTreeSet::new();
@@ -518,7 +540,7 @@ pub(crate) fn kind_defs(kinds: &[ProposedKind]) -> (Vec<KindDef>, Vec<String>) {
     let mut problems = Vec::new();
     for kind in kinds {
         match kind_def(kind) {
-            Ok(def) => defs.push(def),
+            Ok(def) => defs.push(lint::lint(&def).def),
             Err(message) => problems.push(format!("The kind {:?}: {message}", kind.id)),
         }
     }
@@ -544,10 +566,11 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let parts =
-        kind.parts
-            .iter()
-            .map(|slot| PartSlot {
+    let parts = kind
+        .parts
+        .iter()
+        .map(|slot| {
+            Ok(PartSlot {
                 name: slot.name.clone(),
                 accepts: slot
                     .accepts
@@ -559,6 +582,7 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                 many: slot.many,
                 description: slot.description.clone(),
                 purpose: None,
+                animation: animation_spec(slot)?,
                 image: (slot.image_size.is_some() || slot.image_alpha || slot.image_pixel_art)
                     .then(|| ImageSpec {
                         size: slot.image_size.as_ref().map(|size| size.trim().to_string()),
@@ -566,7 +590,8 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                         pixel_art: slot.image_pixel_art,
                     }),
             })
-            .collect();
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let folder = kind
         .folder
         .as_deref()
@@ -623,35 +648,215 @@ fn layout(kind: &ProposedKind, folder: Option<&str>) -> Option<Layout> {
 /// not name: in a folder of its own, one file per slot.
 pub(crate) const ADOPTED_LAYOUT_FILE: &str = "{id}/{slot}.{ext}";
 
-/// `fields` as a kind's fields schema; `None` for none.
+/// `fields` as a kind's fields schema, ordered as a form lists them; `None`
+/// for none.
 fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {
     if fields.is_empty() {
         return Ok(None);
     }
     let mut properties = Map::new();
+    let mut given = Vec::new();
     for field in fields {
         let name = field.name.trim();
         if name.is_empty() {
             return Err("one of its fields has no name".to_string());
         }
-        let mut schema = match field.value {
-            FieldType::String => json!({"type": "string"}),
-            FieldType::Number => json!({"type": "number"}),
-            FieldType::Integer => json!({"type": "integer"}),
-            FieldType::Boolean => json!({"type": "boolean"}),
-            FieldType::List => json!({"type": "array", "items": {"type": "string"}}),
-        };
-        if field.multiline && field.value == FieldType::String {
-            schema["format"] = json!("textarea");
-        }
-        if !field.description.trim().is_empty() {
-            schema["description"] = json!(field.description.trim());
-        }
+        let schema = field_schema(name, field)?;
         if properties.insert(name.to_string(), schema).is_some() {
             return Err(format!("it has two fields named {name:?}"));
         }
+        given.push(name.to_string());
     }
-    Ok(Some(json!({"type": "object", "properties": properties})))
+    let order = lint::natural_order(&properties, &given);
+    Ok(Some(json!({
+        "type": "object",
+        "properties": properties,
+        lint::ORDER_KEY: order,
+    })))
+}
+
+/// One field's schema: its type, and the choices, bounds, default and
+/// title it was given.
+fn field_schema(name: &str, field: &ProposedField) -> Result<Value, String> {
+    let mut options: Vec<&str> = Vec::new();
+    let listed = field.options.as_deref().unwrap_or_default().split(',');
+    for option in listed.map(str::trim).filter(|option| !option.is_empty()) {
+        if !options.contains(&option) {
+            options.push(option);
+        }
+    }
+    if !options.is_empty() && !matches!(field.value, FieldType::String | FieldType::List) {
+        return Err(format!(
+            "its field {name:?} has options but is not a string or a list: options are the \
+             choices of a string (a dropdown) or a list (a multi-select), comma-separated, so \
+             no option can contain a comma"
+        ));
+    }
+    let mut schema = match field.value {
+        FieldType::String if !options.is_empty() => json!({"type": "string", "enum": options}),
+        FieldType::String => json!({"type": "string"}),
+        FieldType::Number => json!({"type": "number"}),
+        FieldType::Integer => json!({"type": "integer"}),
+        FieldType::Boolean => json!({"type": "boolean"}),
+        FieldType::List if !options.is_empty() => json!({
+            "type": "array",
+            "items": {"type": "string", "enum": options},
+            "uniqueItems": true,
+        }),
+        FieldType::List => json!({"type": "array", "items": {"type": "string"}}),
+    };
+    if field.multiline && field.value == FieldType::String {
+        schema["format"] = json!("textarea");
+    }
+    let given = |text: &Option<String>| {
+        text.as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(title) = given(&field.title) {
+        schema["title"] = json!(title);
+    }
+    if !field.description.trim().is_empty() {
+        schema["description"] = json!(field.description.trim());
+    }
+    if matches!(field.value, FieldType::Number | FieldType::Integer) {
+        for (key, bound) in [("minimum", field.minimum), ("maximum", field.maximum)] {
+            if let Some(bound) = bound {
+                schema[key] = bound_json(bound, field.value == FieldType::Integer);
+            }
+        }
+        // A small range is a slider; a wide one stays a field.
+        if let (Some(low), Some(high)) = (field.minimum, field.maximum)
+            && high > low
+            && high - low <= SLIDER_RANGE
+        {
+            schema["x-widget"] = json!("slider");
+        }
+        if let Some(unit) = given(&field.unit) {
+            schema["format"] = json!(format!("unit:{unit}"));
+        }
+    }
+    if let Some(text) = given(&field.default) {
+        let value = default_value(name, field, &text)?;
+        if let Some(problem) = pipeui_core::schema::validate(&schema, &value).first() {
+            return Err(format!(
+                "its field {name:?} has a default that breaks its own schema: {}",
+                problem.message
+            ));
+        }
+        schema["default"] = value;
+    }
+    Ok(schema)
+}
+
+/// The widest range from `minimum` to `maximum` a proposed number gets a
+/// slider for.
+const SLIDER_RANGE: f64 = 100.0;
+
+/// A bound as JSON: a whole number for an integer field or a whole bound.
+fn bound_json(bound: f64, integer: bool) -> Value {
+    if (integer || bound.fract() == 0.0) && bound.abs() < 9.0e15 {
+        return json!(bound.round() as i64);
+    }
+    json!(bound)
+}
+
+/// `text`, a field's default, as a value of the field's type.
+fn default_value(name: &str, field: &ProposedField, text: &str) -> Result<Value, String> {
+    let wrong =
+        |what: &str| format!("its field {name:?} has the default {text:?}, which is not {what}");
+    match field.value {
+        FieldType::String => Ok(json!(text)),
+        FieldType::Number => text
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .map(|number| bound_json(number, false))
+            .ok_or_else(|| wrong("a number")),
+        FieldType::Integer => text
+            .parse::<i64>()
+            .map(|number| json!(number))
+            .map_err(|_| wrong("a whole number")),
+        FieldType::Boolean => text
+            .parse::<bool>()
+            .map(|on| json!(on))
+            .map_err(|_| wrong("true or false")),
+        FieldType::List => Ok(json!(
+            text.split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        )),
+    }
+}
+
+/// The animation a proposed slot declares, if it declares one.
+fn animation_spec(slot: &ProposedSlot) -> Result<Option<AnimationSpec>, String> {
+    let size = slot.animation_size.as_deref().map(str::trim).unwrap_or("");
+    let states = slot.animation_states.as_deref().unwrap_or_default();
+    if size.is_empty() && states.trim().is_empty() {
+        return Ok(None);
+    }
+    let storage = match slot.animation_storage.as_deref().map(str::trim) {
+        None | Some("" | "sheet") => AnimationStorage::Sheet,
+        Some("frames") => AnimationStorage::Frames,
+        Some(other) => {
+            return Err(format!(
+                "an animation's storage is \"sheet\" or \"frames\", not {other:?}"
+            ));
+        }
+    };
+    let states = states
+        .split(',')
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| animation_state(&slot.name, text))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Some(AnimationSpec {
+        frame_size: size.to_string(),
+        fps: slot.animation_fps.unwrap_or(DEFAULT_FPS),
+        storage,
+        states,
+    }))
+}
+
+/// One animation state written `name:frames` or `name:frames:once`.
+fn animation_state(slot: &str, text: &str) -> Result<AnimationState, String> {
+    let wrong = || {
+        format!(
+            "the animation state {text:?} of the part {slot:?} is not name:frames, such as \
+             \"idle:4\", or name:frames:once, such as \"attack:3:once\""
+        )
+    };
+    let parts: Vec<&str> = text.split(':').map(str::trim).collect();
+    let (name, frames, looping) = match parts.as_slice() {
+        [name, frames] => (name, frames, true),
+        [name, frames, "once"] => (name, frames, false),
+        _ => return Err(wrong()),
+    };
+    Ok(AnimationState {
+        name: (*name).to_string(),
+        frames: frames.parse().map_err(|_| wrong())?,
+        looping,
+        fps: None,
+    })
+}
+
+/// The lint's advice on `kinds`: what each wants changed that code can't
+/// settle itself, a sentence each.
+pub(crate) fn kind_advice(kinds: &[ProposedKind]) -> Vec<String> {
+    kinds
+        .iter()
+        .filter_map(|kind| kind_def(kind).ok())
+        .flat_map(|def| {
+            let id = def.id.to_string();
+            lint::lint(&def)
+                .findings
+                .iter()
+                .filter_map(|finding| finding.advice(&id))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The agent creator's task for `agent`: its brief, and the id and name

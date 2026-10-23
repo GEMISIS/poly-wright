@@ -418,6 +418,9 @@
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
           "type": "string"
         },
+        "items": {
+          "description": "The items a field with format \"ref:<kind>\" picks from, by kind: {\"spell\": [\"fireball\", \"frost\"]}."
+        },
         "kind": {
           "const": "form"
         },

@@ -501,12 +501,15 @@ fn every_project_creator_tool_matches_its_argument_type() {
     holds_item::<WorkflowStep>(&propose["workflow"]["items"], workflow_step());
     holds_item::<ProposedAgent>(&propose["agents"]["items"], proposed_agent());
     let kind = &propose["kinds"]["items"]["properties"];
-    let field =
-        json!({"name": "title", "type": "string", "description": "Its title.", "multiline": true});
+    let field = json!({"name": "title", "type": "string", "description": "Its title.", "multiline": true,
+               "title": "Title", "options": "a, b", "default": "a", "minimum": 0.5,
+               "maximum": 9.0, "unit": "px"});
     holds_item::<ProposedField>(&kind["fields"]["items"], field);
     let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d",
                       "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
-                      "glob": "{id}.png"});
+                      "glob": "{id}.png",
+                      "animation_size": "64x64", "animation_fps": 8, "animation_storage": "sheet",
+                      "animation_states": "idle:4, attack:3:once"});
     holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
     let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
     holds_item::<ProposedRef>(&kind["refs"]["items"], link);
@@ -587,7 +590,9 @@ fn proposed_kind() -> Value {
         "fields": [{"name": "frames", "type": "integer", "description": "How many."}],
         "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d",
                    "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
-                   "glob": "{id}.png"}],
+                   "glob": "{id}.png",
+                   "animation_size": "64x64", "animation_fps": 8, "animation_storage": "sheet",
+                   "animation_states": "idle:4, attack:3:once"}],
         "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
         "folder": "art/sprites",
         "discover": "art/sprites/*.png"
@@ -1266,6 +1271,14 @@ fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
     ] {
         assert!(text.contains("# Kinds, workflow and agents"));
         assert!(text.contains("check_capability"));
+        for phrase in [
+            "takes `options`",
+            "never a text field of ids",
+            "Every number has a `default`",
+            "declares `animation`",
+        ] {
+            assert!(text.contains(phrase), "says {phrase:?}");
+        }
     }
     let existing = &catalog.existing_project_creator.instructions;
     for phrase in [

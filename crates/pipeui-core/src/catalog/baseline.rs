@@ -1043,6 +1043,11 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 PropType::Json,
                 "Per-field hints by property: {\"token\": {\"label\": \"...\", \"help\": \"...\", \"secret\": true}}.",
             ),
+            prop(
+                "items",
+                PropType::Json,
+                "The items a field with format \"ref:<kind>\" picks from, by kind: {\"spell\": [\"fireball\", \"frost\"]}.",
+            ),
         ],
         surface: Surface::Native,
         children: Children::None,

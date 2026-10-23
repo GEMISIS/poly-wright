@@ -117,6 +117,7 @@ crossbeam-channel = "0.5"
 # `jsonschema`, whose resolver, format and HTTP machinery a panel never uses.
 regex = "1"
 toml = "1"
+toml_edit = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it
 # on anyway, and it makes each tracing macro expand a second branch that hands

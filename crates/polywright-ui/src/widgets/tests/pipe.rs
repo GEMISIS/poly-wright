@@ -29,6 +29,8 @@ struct Board {
     envs: usize,
     tab: usize,
     tabs: usize,
+    picked: Vec<bool>,
+    picks: usize,
     links: usize,
     confirming: bool,
     answers: Vec<bool>,
@@ -142,6 +144,22 @@ fn board_ui(ui: &mut Ui, board: &mut Board) {
     {
         board.tabs += 1;
     }
+    let kinds = ["fast".to_owned(), "tough".to_owned()];
+    board.picked.resize(kinds.len(), false);
+    if c.chips(
+        ui,
+        Id::unique("traits"),
+        "Traits",
+        &kinds,
+        &mut board.picked,
+    )
+    .changed()
+    {
+        board.picks += 1;
+    }
+    // With no label, the chips stand alone.
+    let mut loose = [false];
+    c.chips(ui, Id::unique("loose"), "", &kinds[..1], &mut loose);
     if c.link(ui, "Docs").clicked() {
         board.links += 1;
     }
@@ -230,6 +248,23 @@ fn buttons_toggles_tabs_and_links_answer_like_the_shell_s() {
     harness.get_by_label("Docs").click();
     harness.run();
     assert_eq!(harness.state().links, 1);
+}
+
+#[test]
+fn chips_light_and_clear_a_choice_each() {
+    let mut harness = board();
+    harness.get_all_by_label("tough").next().unwrap().click();
+    harness.run();
+    assert_eq!(harness.state().picked, [false, true]);
+    harness.get_all_by_label("fast").next().unwrap().click();
+    harness.run();
+    assert_eq!(harness.state().picked, [true, true]);
+    harness.get_all_by_label("tough").next().unwrap().click();
+    harness.run();
+    assert_eq!(
+        (harness.state().picked.clone(), harness.state().picks),
+        (vec![true, false], 3)
+    );
 }
 
 #[test]

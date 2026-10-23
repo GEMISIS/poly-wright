@@ -475,7 +475,9 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
                 "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
                  accepts = [\"image/*\"]\n\
                  image = { size = \"64x64\", alpha = true, pixel_art = true }\n\
-                 [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n",
+                 [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n\
+                 [parts.animation]\nframe_size = \"8x8\"\n\
+                 states = [{ name = \"idle\", frames = 2 }]\n",
             )
             .unwrap(),
         )
@@ -514,7 +516,8 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     assert!(
         kinds.contains(
             "slot frame takes image/* (kept as 64x64 pixels, pixel art, transparent \
-             background); slot sheet takes image/*\n"
+             background); slot sheet takes image/* (animated: idle 2 frames, 8x8, 8 fps, \
+             one sprite sheet with a JSON index)\n"
         ),
         "{kinds}"
     );

@@ -46,7 +46,7 @@ fn a_proposed_kind_reads_as_a_project_kind() {
             "tags": {"type": "array", "items": {"type": "string"}},
             "serves": {"type": "integer"},
             "vegan": {"type": "boolean"}
-        }}))
+        }, "x-order": ["serves", "vegan", "tags"]}))
     );
     assert_eq!(recipe.parts[0].accepts, ["image/png", "image/jpeg"]);
     let image = recipe.parts[0].image.as_ref().unwrap();
@@ -64,6 +64,200 @@ fn a_proposed_kind_reads_as_a_project_kind() {
         (layout.folder.as_str(), layout.file.as_str()),
         ("recipes", DEFAULT_LAYOUT_FILE)
     );
+}
+
+fn fields_of(fields: serde_json::Value) -> Result<serde_json::Value, String> {
+    let proposed = kind(json!({"id": "character", "name": "Character", "fields": fields}));
+    kind_def(&proposed).map(|def| def.fields.unwrap())
+}
+
+#[test]
+fn a_field_carries_its_choices_bounds_default_title_and_unit() {
+    let fields = fields_of(json!([
+        {"name": "role", "type": "string", "options": "player, enemy ,, player", "title": "Role", "default": "player"},
+        {"name": "traits", "type": "list", "options": "fast, tough", "default": "fast, tough"},
+        {"name": "tags", "type": "list", "default": "a, b"},
+        {"name": "health", "type": "integer", "minimum": 1.0, "maximum": 100.0, "default": "10", "unit": "hp", "title": " "},
+        {"name": "gold", "type": "integer", "minimum": 0.0, "maximum": 5000.0, "default": "0"},
+        {"name": "flat", "type": "integer", "minimum": 5.0, "maximum": 5.0, "default": "5"},
+        {"name": "speed", "type": "number", "minimum": 0.5, "default": "1.5"},
+        {"name": "alive", "type": "boolean", "default": "true"},
+        {"name": "story", "type": "string", "multiline": true},
+        {"name": "name", "type": "string", "default": " "}
+    ]))
+    .unwrap();
+    let props = &fields["properties"];
+    assert_eq!(
+        props["role"],
+        json!({"type": "string", "enum": ["player", "enemy"], "title": "Role", "default": "player"})
+    );
+    assert_eq!(
+        props["traits"],
+        json!({"type": "array", "items": {"type": "string", "enum": ["fast", "tough"]},
+               "uniqueItems": true, "default": ["fast", "tough"]})
+    );
+    assert_eq!(props["tags"]["default"], json!(["a", "b"]));
+    assert_eq!(
+        props["health"],
+        json!({"type": "integer", "minimum": 1, "maximum": 100, "x-widget": "slider",
+               "format": "unit:hp", "default": 10})
+    );
+    // Only a small range is a slider.
+    assert!(props["gold"].get("x-widget").is_none());
+    assert!(props["flat"].get("x-widget").is_none());
+    assert_eq!(props["speed"]["minimum"], json!(0.5));
+    assert_eq!(props["speed"]["default"], json!(1.5));
+    assert_eq!(props["alive"]["default"], json!(true));
+    assert_eq!(props["story"]["format"], "textarea");
+    assert_eq!(props["name"], json!({"type": "string"}));
+    // Identity first, then short values, prose, numbers, switches, lists.
+    assert_eq!(
+        fields["x-order"],
+        json!([
+            "name", "role", "story", "health", "gold", "flat", "speed", "alive", "traits", "tags"
+        ])
+    );
+}
+
+#[test]
+fn options_on_a_field_that_is_not_a_string_or_a_list_are_refused() {
+    for kind_of in ["number", "integer", "boolean"] {
+        let field = json!([{"name": "x", "type": kind_of, "options": "a, b"}]);
+        let error = fields_of(field).unwrap_err();
+        assert!(error.contains("no option can contain a comma"), "{error}");
+    }
+}
+
+#[test]
+fn a_default_that_does_not_fit_is_refused() {
+    for (field, why) in [
+        (
+            json!({"type": "integer", "default": "x"}),
+            "not a whole number",
+        ),
+        (json!({"type": "number", "default": "x"}), "not a number"),
+        (json!({"type": "number", "default": "inf"}), "not a number"),
+        (
+            json!({"type": "boolean", "default": "yes"}),
+            "not true or false",
+        ),
+        (
+            json!({"type": "integer", "maximum": 5.0, "default": "9"}),
+            "breaks its own schema",
+        ),
+        (
+            json!({"type": "string", "options": "a, b", "default": "c"}),
+            "breaks its own schema",
+        ),
+    ] {
+        let mut field = field;
+        field["name"] = json!("x");
+        let error = fields_of(json!([field])).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
+fn a_fractional_bound_stays_fractional_and_a_whole_one_is_whole() {
+    assert_eq!(bound_json(2.0, false), json!(2));
+    assert_eq!(bound_json(2.5, false), json!(2.5));
+    assert_eq!(bound_json(2.5, true), json!(3));
+}
+
+#[test]
+fn a_moving_part_declares_its_states() {
+    let proposed = kind(json!({"id": "character", "name": "Character", "parts": [
+        {"name": "sprite", "accepts": "image/*", "animation_size": " 64x64 ", "animation_fps": 12,
+         "animation_storage": "frames", "animation_states": " idle : 4 , attack:3:once,"},
+        {"name": "sheet", "accepts": "image/*", "animation_size": "8x8",
+         "animation_storage": " sheet ", "animation_states": "a:1"},
+        {"name": "plain", "accepts": "image/*", "animation_size": "8x8", "animation_storage": ""},
+        {"name": "still", "accepts": "image/*", "animation_size": " "}
+    ]}));
+    let def = kind_def(&proposed).unwrap();
+    let sprite = def.parts[0].animation.as_ref().unwrap();
+    assert_eq!(sprite.frame_size, "64x64");
+    assert_eq!((sprite.fps, sprite.storage), (12, AnimationStorage::Frames));
+    assert_eq!(sprite.states[0].name, "idle");
+    assert_eq!(sprite.states[0].frames, 4);
+    assert!(sprite.states[0].looping && !sprite.states[1].looping);
+    let sheet = def.parts[1].animation.as_ref().unwrap();
+    assert_eq!(
+        (sheet.fps, sheet.storage),
+        (DEFAULT_FPS, AnimationStorage::Sheet)
+    );
+    let plain = def.parts[2].animation.as_ref().unwrap();
+    assert_eq!(plain.storage, AnimationStorage::Sheet);
+    assert!(plain.states.is_empty());
+    assert_eq!(def.parts[3].animation, None);
+    let part = |extra: serde_json::Value| {
+        let mut slot = json!({"name": "s", "accepts": "image/*", "animation_size": "8x8"});
+        for (key, value) in extra.as_object().unwrap() {
+            slot[key] = value.clone();
+        }
+        kind(json!({"id": "c", "name": "C", "parts": [slot]}))
+    };
+    let storage = kind_def(&part(json!({"animation_storage": "zip"}))).unwrap_err();
+    assert!(storage.contains("\"sheet\" or \"frames\""), "{storage}");
+    for state in ["idle", "idle:x", "idle:2:twice", "a:1:once:more"] {
+        let error = kind_def(&part(json!({"animation_states": state}))).unwrap_err();
+        assert!(error.contains("name:frames"), "{state}: {error}");
+    }
+}
+
+#[test]
+fn a_proposal_s_kinds_are_linted_applied_and_advised() {
+    let kinds = [kind(
+        json!({"id": "character", "name": "Character", "fields": [
+            {"name": "role", "type": "string", "description": "player, enemy, boss or npc"},
+            {"name": "kind_of", "type": "string", "description": "music or sfx"},
+            {"name": "health", "type": "integer", "default": "5"},
+            {"name": "speed", "type": "number"}
+        ]}),
+    )];
+    let (defs, problems) = kind_defs(&kinds);
+    assert!(problems.is_empty());
+    let role = &defs[0].fields.as_ref().unwrap()["properties"]["role"];
+    assert_eq!(role["enum"], json!(["player", "enemy", "boss", "npc"]));
+    let advice = kind_advice(&kinds);
+    assert_eq!(advice.len(), 2, "{advice:?}");
+    assert!(advice[0].contains("kind_of") && advice[0].contains("music, sfx"));
+    assert!(advice[1].contains("speed") && advice[1].contains("no default"));
+    // A kind that can't be read is not advised about.
+    let broken = kind(json!({"id": "Bad Id", "name": "B"}));
+    assert!(kind_advice(&[broken]).is_empty());
+}
+
+#[test]
+fn a_reserved_field_name_is_a_problem_with_the_proposal() {
+    let rig = Rig::new(Vec::new()).unit();
+    let args = proposal(json!({"kinds": [
+        {"id": "character", "name": "Character", "fields": [{"name": "id", "type": "string"}]}]}));
+    let problems = rig.service.proposal_problems(&args);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("keeps for itself"), "{problems:?}");
+}
+
+#[test]
+fn the_lint_s_advice_goes_back_to_the_creator_once_with_the_format_advice() {
+    let unit = Rig::new(Vec::new()).unit();
+    let id = polywright_core::ConversationId("lint".to_string());
+    let args = proposal(json!({"kinds": [
+        {"id": "level", "name": "Level", "fields": [{"name": "length", "type": "number"}],
+         "parts": [{"name": "plan", "accepts": "text/markdown"}]}]}));
+    let advice = unit.service.format_advice(&id, &args);
+    assert!(advice.starts_with(REVISE_FORMATS), "{advice}");
+    assert!(
+        advice.contains(KIND_DESIGN)
+            && advice.ends_with("and its \"minimum\" and \"maximum\" when it has them."),
+        "{advice}"
+    );
+    assert_eq!(unit.service.format_advice(&id, &args), "");
+    let only = proposal(json!({"kinds": [
+        {"id": "level", "name": "Level", "fields": [{"name": "length", "type": "number"}]}]}));
+    let other = polywright_core::ConversationId("lint2".to_string());
+    let advice = unit.service.format_advice(&other, &only);
+    assert!(advice.starts_with(KIND_DESIGN), "{advice}");
 }
 
 #[test]

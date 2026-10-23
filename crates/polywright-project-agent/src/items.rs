@@ -427,6 +427,9 @@ fn kind_line(text: &mut String, kind: &KindDef) {
         if let Some(image) = &slot.image {
             let _ = write!(text, " (kept as {})", image.describe());
         }
+        if let Some(animation) = &slot.animation {
+            let _ = write!(text, " (animated: {})", animation.describe());
+        }
     }
     for link in &kind.refs {
         let target = link.kind.as_ref().map_or("any kind", |kind| kind.as_str());
