@@ -61,7 +61,6 @@ fn models_of(graph: &Value, stage: usize) -> Value {
 
 fn wonder_first() -> Value {
     json!([
-        {"provider": META, "model": MUSE_WONDER},
         {"model": MUSE_WONDER},
         {"model": MUSE_SPARK},
     ])
@@ -86,7 +85,6 @@ fn every_spelling_of_a_muse_model_gets_its_one_name() {
         json!([
             {"model": MUSE_WONDER},
             {"provider": "openrouter", "model": "meta/muse-spark-1.3"},
-            {"model": MUSE_SPARK},
             {"model": MUSE_SPARK},
             {"model": "claude-x"},
         ])
@@ -140,7 +138,7 @@ fn open_stages_go_to_wonder_first_and_by_task_ones_only_for_an_ambiguous_task() 
     let marks = clarity::take(&mut plain);
     let said = deepen(&mut plain, &marks, false, &catalog);
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].starts_with("investigate runs on Meta's Muse Wonder"));
+    assert!(said[0].starts_with("investigate runs on Muse Wonder"));
     assert_eq!(models_of(&plain, 0), wonder_first());
     assert_eq!(models_of(&plain, 1), json!([{"model": MUSE_SPARK}]));
     assert_eq!(models_of(&plain, 2), json!([{"model": MUSE_SPARK}]));
@@ -195,8 +193,8 @@ fn rig(snapshot: Snapshot) -> Rig {
 
 #[test]
 fn a_launch_takes_the_markings_out_and_moves_open_stages_when_wonder_is_available() {
-    // No Muse Wonder set up: everything stays on Muse Spark, Meta's own API
-    // first; Leviath never sees a marking.
+    // No Muse Wonder set up: everything stays on Muse Spark, named bare;
+    // Leviath never sees a marking.
     let unit = rig(muses(false)).unit();
     let mut off = graph();
     assert_eq!(
@@ -204,10 +202,7 @@ fn a_launch_takes_the_markings_out_and_moves_open_stages_when_wonder_is_availabl
         Vec::<String>::new()
     );
     assert!(off["stages"][0].get("clarity").is_none());
-    assert_eq!(
-        models_of(&off, 0),
-        json!([{"provider": META, "model": MUSE_SPARK}, {"model": MUSE_SPARK}])
-    );
+    assert_eq!(models_of(&off, 0), json!([{"model": MUSE_SPARK}]));
     drop(unit);
     // With Muse Wonder set up: the open stages lead with it.
     let unit = rig(muses(true)).unit();
@@ -217,9 +212,7 @@ fn a_launch_takes_the_markings_out_and_moves_open_stages_when_wonder_is_availabl
     assert_eq!(
         models_of(&on, 1),
         json!([
-            {"provider": META, "model": MUSE_WONDER},
             {"model": MUSE_WONDER},
-            {"provider": META, "model": MUSE_SPARK},
             {"model": MUSE_SPARK},
         ])
     );
@@ -307,7 +300,7 @@ fn a_browsing_stage_pinned_to_a_model_known_not_to_browse_is_rerouted() {
         {"name": "write", "model": {"models": [{"model": "tiny-1"}]}},
     ]});
     unit.service.reroute_browsing(&mut graph, &needs);
-    let rerouted = json!([{"provider": META, "model": MUSE_SPARK}, {"model": MUSE_SPARK}]);
+    let rerouted = json!([{"model": MUSE_SPARK}]);
     assert_eq!(models_of(&graph, 0), rerouted);
     assert_eq!(models_of(&graph, 1), rerouted);
     assert_eq!(models_of(&graph, 2), json!([{"model": "roomy-1"}]));
@@ -459,7 +452,7 @@ fn an_ambiguous_dispatch_runs_its_plan_on_wonder_and_says_why() {
     assert!(request.graph["stages"][1].get("clarity").is_none());
     h.until("the reason", &|events| {
         events.iter().any(|event| {
-            matches!(event, Event::Notice { text, .. } if text.contains("plan runs on Meta's Muse Wonder"))
+            matches!(event, Event::Notice { text, .. } if text.contains("plan runs on Muse Wonder"))
         })
     });
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Models));
@@ -488,10 +481,7 @@ fn a_saved_agent_is_marked_from_its_words_and_its_muse_names_mended_at_dispatch(
     let mut graph = run.graph.clone();
     unit.service.launch_graph(&mut graph, false);
     assert_eq!(models_of(&graph, 0)[0]["model"], MUSE_WONDER);
-    assert_eq!(
-        models_of(&graph, 1),
-        json!([{"provider": META, "model": MUSE_SPARK}, {"model": MUSE_SPARK}])
-    );
+    assert_eq!(models_of(&graph, 1), json!([{"model": MUSE_SPARK}]));
 }
 
 #[test]
@@ -512,7 +502,6 @@ fn wonder_on_a_gateway_alone_leads_bare_and_meta_is_pinned_when_it_serves_it() {
         models_of(&gateway, 1),
         json!([
             {"model": MUSE_WONDER},
-            {"provider": META, "model": MUSE_SPARK},
             {"model": MUSE_SPARK},
         ])
     );
@@ -529,11 +518,23 @@ fn wonder_on_a_gateway_alone_leads_bare_and_meta_is_pinned_when_it_serves_it() {
     assert_eq!(
         models_of(&both, 1),
         json!([
-            {"provider": META, "model": MUSE_WONDER},
             {"model": MUSE_WONDER},
-            {"provider": META, "model": MUSE_SPARK},
             {"model": MUSE_SPARK},
         ])
+    );
+}
+
+#[test]
+fn a_saved_agent_loses_the_meta_pins_an_earlier_version_wrote() {
+    let mut graph = json!({"stages": [{"name": "a", "model": {"models": [
+        {"provider": META, "model": MUSE_SPARK},
+        {"model": MUSE_SPARK},
+        {"provider": META, "model": "gpt-x"},
+    ]}}]});
+    assert!(muse_names(&mut graph));
+    assert_eq!(
+        models_of(&graph, 0),
+        json!([{"model": MUSE_SPARK}, {"provider": META, "model": "gpt-x"}])
     );
 }
 

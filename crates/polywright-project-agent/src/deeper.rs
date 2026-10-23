@@ -10,7 +10,8 @@
 //!   agent wrote itself ([`no_wonder`]): the code alone decides.
 //! - **Muse spellings** ([`muse_names`]): `muse-wonder`, `meta/muse-spark`
 //!   and the like, wherever an agent wrote them, become the one name
-//!   PolyWright uses ([`bare_id`]).
+//!   PolyWright uses ([`bare_id`]), and a Meta-pinned Muse entry written by
+//!   an earlier version becomes bare: the provider route is Leviath's.
 //! - **The cached catalog** ([`Service::cached_snapshot`]): what Leviath
 //!   reported the last time it was read, which a dispatch checks a saved
 //!   agent's browsing stages against ([`Service::reroute_browsing`])
@@ -23,8 +24,7 @@ use polywright_backend::TurnRequest;
 use polywright_core::ConversationId;
 use polywright_core::capability::clarity::{self, Clarity};
 use polywright_core::capability::resolve::{
-    Catalog, META, MUSE_SPARK, MUSE_WONDER, Scope, StageNeed, StagePick, bare_id, pin_meta, reason,
-    resolve,
+    Catalog, MUSE_SPARK, MUSE_WONDER, Scope, StageNeed, StagePick, bare_id, reason, resolve,
 };
 use polywright_core::capability::{ModelInfo, can_browse};
 use polywright_core::settings::UserSettings;
@@ -68,6 +68,33 @@ pub(crate) fn muse_names(graph: &mut Value) -> bool {
             changed = true;
         }
     }
+    for list in model_lists(graph) {
+        changed |= unpin_meta(list);
+    }
+    changed
+}
+
+/// Make every Muse entry of `list` that pins Meta (`{"provider": "meta"}`,
+/// written by earlier versions) bare, for Leviath's provider order to route,
+/// and drop a repeat. Whether anything changed.
+fn unpin_meta(list: &mut Vec<Value>) -> bool {
+    let had = list.len();
+    let mut kept: Vec<Value> = Vec::with_capacity(had);
+    let mut changed = false;
+    for mut entry in list.drain(..) {
+        let id = bare_id(entry["model"].as_str().unwrap_or_default()).to_string();
+        let pinned = entry.get("provider").and_then(Value::as_str) == Some("meta");
+        if pinned && id.starts_with("muse-") {
+            entry = json!({"model": id});
+            changed = true;
+        }
+        if kept.contains(&entry) {
+            changed = true;
+        } else {
+            kept.push(entry);
+        }
+    }
+    *list = kept;
     changed
 }
 
@@ -164,13 +191,7 @@ fn put_first(graph: &mut Value, stage: &str, pick: &StagePick) -> bool {
         .first()
         .is_some_and(|first| bare_id(first["model"].as_str().unwrap_or_default()) == MUSE_SPARK);
     if spark {
-        // Meta serves it: Meta's own API first, then the bare name. Another
-        // provider does: the bare name alone, for Leviath to route.
-        let on_meta = pick.route().is_some_and(|route| route.provider == META);
-        let mut entries = match on_meta {
-            true => pick.entries(),
-            false => vec![json!({"model": MUSE_WONDER})],
-        };
+        let mut entries = pick.entries();
         entries.append(models);
         *models = entries;
     }
@@ -240,7 +261,7 @@ impl Service {
     /// Ready `graph` for Leviath as a task launches: its clarity markings
     /// taken out, Muse Wonder in front of Muse Spark on its open stages
     /// when it is available ([`deepen`], `ambiguous` for the task's
-    /// flag), and Meta's own API first for each Muse model ([`pin_meta`]).
+    /// flag), with every Muse model named bare, for Leviath to route.
     /// Returns why any stage runs on Muse Wonder. What the task runner
     /// offers is read once here; when it can't be read, nothing moves.
     pub(crate) fn launch_graph(&self, graph: &mut Value, ambiguous: bool) -> Vec<String> {
@@ -254,9 +275,7 @@ impl Service {
             providers: &providers,
             order: &order,
         };
-        let said = deepen(graph, &marks, ambiguous, &catalog);
-        pin_meta(graph, &catalog);
-        said
+        deepen(graph, &marks, ambiguous, &catalog)
     }
 
     /// Run the setup interview `id`'s turn `request` on the model chosen

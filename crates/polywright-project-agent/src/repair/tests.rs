@@ -308,7 +308,6 @@ fn picks_become_each_stage_s_only_model() {
         graph["stages"][0]["model"],
         json!({
             "models": [
-                {"provider": "meta", "model": "muse-spark-1.3"},
                 {"model": "muse-spark-1.3"}
             ],
             "allow_user_default": false

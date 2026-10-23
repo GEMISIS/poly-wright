@@ -127,19 +127,16 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}})
     );
     // Text and reading pictures stay on Muse Spark; drawing goes to Meta's
-    // own image model. Meta's own API comes first for both, the bare name
-    // behind it as the fallback.
+    // own image model. Both are named bare: the provider route is Leviath's.
     assert_eq!(
         stage_model(&artist, 0),
         json!({"allow_user_default": false, "models": [
-            {"provider": "meta", "model": "muse-spark-1.3"},
             {"model": "muse-spark-1.3"}
         ]})
     );
     assert_eq!(
         stage_model(&artist, 1)["models"],
         json!([
-            {"provider": "meta", "model": "muse-image-1.0"},
             {"model": "muse-image-1.0"}
         ])
     );
@@ -159,7 +156,7 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
     assert!(
         artist
             .model_reason
-            .contains("render runs on Meta's muse-image-1.0, through Meta's own API first"),
+            .contains("render runs on muse-image-1.0"),
         "{}",
         artist.model_reason
     );
@@ -181,13 +178,7 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         .unwrap();
     assert_eq!(
         (made.models.clone(), made.source),
-        (
-            vec![
-                "meta/muse-image-1.0".to_string(),
-                "muse-image-1.0".to_string()
-            ],
-            RuleSource::Auto
-        )
+        (vec!["muse-image-1.0".to_string()], RuleSource::Auto)
     );
     // The creator heard the picks it had to use.
     let request = &h.rig.backend.started()[0];
@@ -242,7 +233,6 @@ fn the_gameplay_builder_gets_picture_regions_and_a_decline_is_said() {
         assert_eq!(
             stage_model(&specialist, stage)["models"],
             json!([
-                {"provider": "meta", "model": "muse-spark-1.3"},
                 {"model": "muse-spark-1.3"}
             ])
         );
@@ -357,7 +347,6 @@ fn an_answer_that_is_not_a_design_is_asked_for_again() {
     assert_eq!(
         stage_model(&artist, 1)["models"],
         json!([
-            {"provider": "meta", "model": "muse-image-1.0"},
             {"model": "muse-image-1.0"}
         ])
     );
@@ -1129,17 +1118,16 @@ fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
 }
 
 #[test]
-fn a_launch_puts_meta_first_for_muse_when_meta_serves_it() {
+fn a_launch_names_muse_bare_whichever_provider_serves_it() {
     let graph = || {
         json!({"stages": [{"name": "plan", "model": {
             "models": [{"model": "muse-spark-1.3"}], "allow_user_default": false
         }}]})
     };
     let pinned = json!([
-        {"provider": "meta", "model": "muse-spark-1.3"},
         {"model": "muse-spark-1.3"}
     ]);
-    // Meta is set up and serves Muse Spark: Meta first, the bare name behind.
+    // Meta is set up and serves Muse Spark: the bare name, no provider.
     let rig = Rig::new(Vec::new());
     let (models, providers, order) = crate::media::tests::snapshot();
     rig.backend.inner.on_models(Ok(models));

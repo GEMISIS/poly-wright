@@ -17,7 +17,7 @@
 # user, through PolyWright, so the stages batch the few they must run and
 # never work around a denial.
 #
-# Stages name models and no provider (Muse gets Meta's own API in front at launch, bare name behind), so Leviath starts each one on the
+# Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference, so
 # `compact` edges carry their regions as written.

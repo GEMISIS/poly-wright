@@ -287,7 +287,6 @@ impl Service {
         // A stage that only handles text runs on Muse Spark, named bare (no
         // provider known, so none pinned), even when the catalog lists none:
         // it never waits for a provider, nor runs on another vendor's model.
-        // Meta's own API goes first when it is set up (`pin_meta` at launch).
         for (need, routed) in needs.iter().zip(routed.iter_mut()) {
             let spark = routed
                 .pick

@@ -9,7 +9,7 @@
 # is no shell at all, not even a read-only one, because Leviath's safe-listed
 # shell reads are not confined to the working directory.
 #
-# Stages name models and no provider (Muse gets Meta's own API in front at launch, bare name behind), so Leviath starts each one on the
+# Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference.
 
