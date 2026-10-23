@@ -450,11 +450,10 @@ fn an_ambiguous_dispatch_runs_its_plan_on_wonder_and_says_why() {
     assert_eq!(models_of(&request.graph, 1)[0]["model"], MUSE_WONDER);
     assert_eq!(models_of(&request.graph, 2)[0]["model"], MUSE_SPARK);
     assert!(request.graph["stages"][1].get("clarity").is_none());
-    h.until("the reason", &|events| {
-        events.iter().any(|event| {
-            matches!(event, Event::Notice { text, .. } if text.contains("plan runs on Muse Wonder"))
-        })
-    });
+    assert!(request.metadata["polywright.models"].contains("plan runs on Muse Wonder"));
+    assert!(!h.all().iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.contains("Muse Wonder"))
+    }));
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Models));
     h.stop();
 }

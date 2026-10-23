@@ -55,6 +55,13 @@ const REGION_FIELDS: [&str; 13] = [
 /// The window settings a sliding window keeps under `eviction`.
 const EVICTION_FIELDS: [&str; 1] = ["bulk"];
 
+/// The kind a region written without one gets: it holds what is put in it.
+const DEFAULT_REGION_KIND: &str = "pinned";
+
+/// The fields every region needs that have no safe default.
+const REQUIRED_REGION_FIELDS: [(&str, &str); 1] =
+    [("name", "\"name\": \"<a short snake_case name>\"")];
+
 /// The budget a kind region added here gets.
 pub(crate) const KIND_REGION_BUDGET: &str = "5%";
 
@@ -68,6 +75,36 @@ pub(crate) fn region_shapes(graph: &mut Value) {
     for stage in stages.into_iter().flatten() {
         shape_layout(stage.get_mut("layout"));
     }
+}
+
+/// What is missing from regions that cannot be defaulted, each told by its
+/// JSON pointer and the region's name, so the creator's retry can fix it.
+pub(crate) fn region_problems(graph: &Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut check = |at: String, layout: Option<&Value>| {
+        let regions = layout
+            .and_then(|layout| layout.get("regions"))
+            .and_then(Value::as_array);
+        for (index, region) in regions.into_iter().flatten().enumerate() {
+            let name = region
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("unnamed");
+            for (field, fix) in REQUIRED_REGION_FIELDS {
+                if region.get(field).is_none() {
+                    problems.push(format!(
+                        "{at}.regions[{index}] ({name}) has no `{field}`: add {fix}"
+                    ));
+                }
+            }
+        }
+    };
+    check("layout".to_string(), graph.get("layout"));
+    let stages = graph.get("stages").and_then(Value::as_array);
+    for (index, stage) in stages.into_iter().flatten().enumerate() {
+        check(format!("stages[{index}].layout"), stage.get("layout"));
+    }
+    problems
 }
 
 /// [`region_shapes`] for one layout.
@@ -88,6 +125,9 @@ fn shape_layout(layout: Option<&mut Value>) {
 /// written straight in it (`{"kind": "sliding_window", "bulk": 5}`) has it
 /// moved under `eviction` too.
 fn shape(region: &mut Map<String, Value>) {
+    region
+        .entry("kind")
+        .or_insert_with(|| json!(DEFAULT_REGION_KIND));
     if let Some(table) = region.get_mut("kind").and_then(Value::as_object_mut) {
         evictions_in(table);
     }
