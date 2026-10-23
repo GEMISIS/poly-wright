@@ -2,7 +2,7 @@
 //! ([`pipeui_core::wellknown::Subject`]).
 //!
 //! An editor's state (a form's draft, dirty and touched fields; a
-//! document element's picture, map or cut, and its undo) belongs to the
+//! document element's picture, map, cut or animation, and its undo) belongs to the
 //! record it was made for. When the `subject` port names another record,
 //! the state for the one it had is parked under that record's key and the
 //! state parked for the new one comes back, or a fresh one: each record
@@ -14,6 +14,7 @@
 use pipeui_core::payload::Payload;
 use pipeui_core::wellknown::{Subject, keys_of};
 
+use crate::editor::animation::AnimationState;
 use crate::editor::lanes::LanesState;
 use crate::editor::raster::RasterState;
 use crate::editor::tile_grid::GridState;
@@ -26,7 +27,7 @@ pub const PARKED: usize = 32;
 
 /// The kinds that edit a subject: with a `subject` piped to them and no
 /// record open, they offer nothing to edit.
-pub const EDITORS: [&str; 4] = ["form", "raster", "tile_grid", "lanes"];
+pub const EDITORS: [&str; 5] = ["form", "raster", "tile_grid", "lanes", "animation"];
 
 /// What such an editor says while no record is open.
 pub const NOTHING_OPEN: &str = "Nothing is open to edit yet: pick one first.";
@@ -42,12 +43,18 @@ pub(crate) struct Parked {
     pub grid: Option<Box<GridState>>,
     /// A lanes element's cut and history.
     pub lanes: Option<Box<LanesState>>,
+    /// An animation's document and history.
+    pub animation: Option<Box<AnimationState>>,
 }
 
 impl Parked {
     /// Whether it holds nothing.
     fn is_empty(&self) -> bool {
-        self.form.is_none() && self.raster.is_none() && self.grid.is_none() && self.lanes.is_none()
+        self.form.is_none()
+            && self.raster.is_none()
+            && self.grid.is_none()
+            && self.lanes.is_none()
+            && self.animation.is_none()
     }
 
     /// Whether it has edits not saved.
@@ -56,6 +63,7 @@ impl Parked {
             || self.raster.as_ref().is_some_and(|raster| raster.dirty())
             || self.grid.as_ref().is_some_and(|grid| grid.dirty())
             || self.lanes.as_ref().is_some_and(|lanes| lanes.dirty())
+            || self.animation.as_ref().is_some_and(|anim| anim.dirty())
     }
 }
 
@@ -90,6 +98,7 @@ impl ElemState {
             raster: self.raster.take(),
             grid: self.grid.take(),
             lanes: self.lanes.take(),
+            animation: self.animation.take(),
         };
         let had_form = outgoing.form.is_some();
         // A record closing leaves nothing to save or undo: say so.
@@ -105,6 +114,7 @@ impl ElemState {
         self.raster = incoming.raster;
         self.grid = incoming.grid;
         self.lanes = incoming.lanes;
+        self.animation = incoming.animation;
         if had_form || self.form.is_some() {
             self.form.get_or_insert_default().resend = true;
         }
@@ -116,6 +126,9 @@ impl ElemState {
         }
         if let Some(lanes) = &mut self.lanes {
             lanes.resend();
+        }
+        if let Some(animation) = &mut self.animation {
+            animation.resend();
         }
         self.subject = key;
     }

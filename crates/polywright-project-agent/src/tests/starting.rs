@@ -594,6 +594,7 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
             items: Vec::new(),
             prompt: None,
             target: None,
+            animation: None,
         },
     };
     let waiting = unit

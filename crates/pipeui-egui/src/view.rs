@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::decode::prop_bool;
+use crate::editor::animation::AnimationState;
 use crate::editor::lanes::LanesState;
 use crate::editor::layer_list::LayerListState;
 use crate::editor::raster::RasterState;
@@ -78,6 +79,8 @@ pub(crate) struct ElemState {
     pub grid: Option<Box<GridState>>,
     /// A lanes element's document, playhead and history.
     pub lanes: Option<Box<LanesState>>,
+    /// An animation's document, canvas and history.
+    pub animation: Option<Box<AnimationState>>,
     /// A palette's colors and pick.
     pub swatches: Option<Box<SwatchState>>,
     /// A segmented control's choice.

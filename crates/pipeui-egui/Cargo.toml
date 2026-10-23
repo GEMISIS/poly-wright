@@ -17,6 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # An app view's snapshot, encoded as PNG off the UI thread.
 image = { workspace = true }
+# An animation's sheet PNG, sent in its bundle as base64.
+base64 = { workspace = true }
 
 [dev-dependencies]
 # egui_kittest's eframe feature needs eframe with a renderer, which the

@@ -1,0 +1,249 @@
+//! An animated part's frames, landed ([`crate::animate`]).
+//!
+//! The run hands its pictures back in the staging folder of its copy
+//! ([`STAGING`]), read straight from the folder (whatever the project's
+//! ignore rules say): the key pose and each frame, named by state and
+//! number. Only the frames the job planned are taken, and the key pose
+//! only when it drew one (a kept key pose stays as it was, never cut
+//! again). Each is cut out of its background and scaled to the frame size
+//! as the part's picture rules say ([`super::cutout`]), and put in its
+//! place: a state drawn whole takes the frame count drawn, keeping its old
+//! frame wherever a new one is missing; a frame drawn alone replaces that
+//! one; a state none of whose frames came back keeps all it had. Each
+//! missing frame is a note. The animation is then written as the part
+//! keeps it, with its index ([`files::write`]), on the item the dispatch
+//! named (or the single handed one of the kind), else a new one. The
+//! staging folder is removed, so only the part's files land; a task that
+//! didn't succeed has it removed too ([`clear`]).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use image::RgbaImage;
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::animation::files::{self, Animation};
+use polywright_core::kind::animation::job::{AnimationJob, KeyPose, PREVIOUS, STAGING};
+use polywright_core::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, ImageSpec, Layout};
+use polywright_core::store::ItemStore;
+use polywright_core::task::RunOutput;
+
+use super::{Landing, cutout, item_key, record};
+
+/// The picture rules a frame is made to fit: the frame size, and the
+/// part's own background and pixel-art rules (a transparent background
+/// when it says none).
+fn frame_rules(spec: &AnimationSpec, own: Option<&ImageSpec>) -> ImageSpec {
+    ImageSpec {
+        size: Some(spec.frame_size.clone()),
+        alpha: own.is_none_or(|own| own.alpha),
+        pixel_art: own.is_some_and(|own| own.pixel_art),
+    }
+}
+
+/// Remove the staging folder of the copy at `dir` (gone already is as
+/// good as removed).
+pub(super) fn clear(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.join(STAGING));
+}
+
+/// Each file in the staging folder of the copy at `dir`, by name in
+/// order, with its bytes.
+fn staged(dir: &Path) -> Vec<(String, std::io::Result<Vec<u8>>)> {
+    let folder = dir.join(STAGING);
+    let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let bytes = std::fs::read(folder.join(&name));
+            (name, bytes)
+        })
+        .collect()
+}
+
+/// What a run drew for a job: its key pose, when it drew one, and each
+/// planned frame, by state and number.
+#[derive(Default)]
+struct Drawn {
+    key: Option<RgbaImage>,
+    frames: BTreeMap<(String, u32), RgbaImage>,
+}
+
+/// The pictures staged in the copy at `dir` that `job` planned, fitted to
+/// `rules`; what else is there, or failed, is said on `notes`.
+fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<String>) -> Drawn {
+    let mut found = Drawn::default();
+    for (name, read) in staged(dir) {
+        let path = format!("{STAGING}/{name}");
+        let planned = match AnimationJob::unstage(&path) {
+            // The key pose it kept, and the frame before one redrawn
+            // alone, are what PolyWright put there.
+            Some(None) if job.key == KeyPose::Keep => continue,
+            None if name == PREVIOUS => continue,
+            Some(None) => true,
+            Some(Some((state, n))) => job
+                .states
+                .iter()
+                .any(|plan| plan.name == state && (1..=plan.count).contains(&n)),
+            None => false,
+        };
+        if !planned {
+            notes.push(format!(
+                "{path} was left out: this task drew no such frame."
+            ));
+            continue;
+        }
+        let fitted = read
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| image::load_from_memory(&bytes).map_err(|e| e.to_string()))
+            .and_then(|picture| cutout::fit(&picture, rules));
+        let picture = match fitted {
+            Ok(picture) => picture.to_rgba8(),
+            Err(problem) => {
+                notes.push(format!("{path} wasn't kept: {problem}"));
+                continue;
+            }
+        };
+        match AnimationJob::unstage(&path).flatten() {
+            Some(frame) => {
+                found.frames.insert(frame, picture);
+            }
+            None => found.key = Some(picture),
+        }
+    }
+    found
+}
+
+/// Put what was `drawn` in `animation` as `job` planned it; a note on
+/// `notes` for each frame that wasn't. How many frames were drawn.
+fn place(
+    animation: &mut Animation,
+    (job, spec): (&AnimationJob, &AnimationSpec),
+    mut drawn: Drawn,
+    notes: &mut Vec<String>,
+) -> usize {
+    if drawn.key.is_some() {
+        animation.key = drawn.key.take();
+    } else if job.key == KeyPose::Draw {
+        notes.push("The key pose wasn't drawn, so the part keeps the one it had.".to_owned());
+    }
+    let (width, height) = spec.frame_dimensions().unwrap_or((1, 1));
+    let mut placed = 0;
+    for plan in &job.states {
+        let new: Vec<u32> = plan
+            .frames
+            .iter()
+            .copied()
+            .filter(|n| drawn.frames.contains_key(&(plan.name.clone(), *n)))
+            .collect();
+        if new.is_empty() {
+            notes.push(format!(
+                "No {} frame was drawn, so the state keeps the frames it had.",
+                plan.name
+            ));
+            continue;
+        }
+        let strip = animation.strip(&plan.name, spec);
+        let had = strip.frames.len();
+        // A state drawn whole has the frames it was drawn with; one drawn
+        // a frame at a time keeps the rest.
+        let length = match plan.whole() {
+            true => plan.count as usize,
+            false => had.max(plan.count as usize),
+        };
+        strip.frames.truncate(length);
+        strip.frames.resize(length, RgbaImage::new(width, height));
+        for n in &plan.frames {
+            match drawn.frames.remove(&(plan.name.clone(), *n)) {
+                Some(picture) => {
+                    strip.frames[*n as usize - 1] = picture;
+                    placed += 1;
+                }
+                None => {
+                    let left = match (*n as usize) <= had {
+                        true => "it keeps the frame it had",
+                        false => "it is blank",
+                    };
+                    notes.push(format!("{} frame {n} wasn't drawn, so {left}.", plan.name));
+                }
+            }
+        }
+    }
+    placed
+}
+
+impl crate::service::Service {
+    /// Land the frames `landing`'s run staged for `job` on the item they
+    /// are for; a line saying what was kept, or `None` (with a note on
+    /// `notes`) when nothing was.
+    pub(super) fn land_animation(
+        &self,
+        landing: &Landing<'_>,
+        job: &AnimationJob,
+        notes: &mut Vec<String>,
+    ) -> Option<String> {
+        let dir = &landing.workspace.dir;
+        let slot = landing.catalog.slot(job.kind.as_str(), &job.slot);
+        let Some((slot, spec)) = slot.and_then(|slot| slot.animation.as_ref().map(|a| (slot, a)))
+        else {
+            clear(dir);
+            notes.push(format!(
+                "{}'s part {} is no longer animated, so its frames weren't kept.",
+                job.kind, job.slot
+            ));
+            return None;
+        };
+        let rules = frame_rules(spec, slot.image.as_ref());
+        let drawn = drawn(dir, job, &rules, notes);
+        clear(dir);
+        if drawn.key.is_none() && drawn.frames.is_empty() {
+            notes.push(format!(
+                "The run handed back no frames for {}'s {} (none in {STAGING}).",
+                job.kind, job.slot
+            ));
+            return None;
+        }
+        let output = RunOutput {
+            name: String::new(),
+            path: String::new(),
+            mime: String::new(),
+            sha256: None,
+            size: None,
+        };
+        let key: ItemKey = item_key(landing, &job.kind, &output, &[]);
+        let mut item = match landing.store.load_item(&key) {
+            Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
+            Err(error) => {
+                notes.push(format!("PolyWright couldn't read {key}: {error}"));
+                return None;
+            }
+        };
+        let mut animation = files::read(dir, &item, &slot.name, spec);
+        let placed = place(&mut animation, (job, spec), drawn, notes);
+        let kind = key.kind.as_str();
+        let layout = landing.catalog.get(kind).and_then(|def| def.layout.clone());
+        let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
+        let at = (slot.name.as_str(), spec);
+        let written = files::write(dir, &mut item, at, &layout, &animation, &landing.registry);
+        if let Err(problem) = written {
+            notes.push(format!("{key}'s frames weren't kept: {problem}"));
+            return None;
+        }
+        let planned: usize = job.states.iter().map(|plan| plan.frames.len()).sum();
+        let new_key = match job.key_missing {
+            true => " It had no key pose, so a new one was drawn first.",
+            false => "",
+        };
+        record(landing, key.clone(), item, notes).then(|| {
+            format!(
+                "Kept as {key}: {placed} of the {planned} frames planned, with the index.{new_key}"
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

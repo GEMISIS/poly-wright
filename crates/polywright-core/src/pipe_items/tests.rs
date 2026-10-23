@@ -322,7 +322,8 @@ fn dispatches_name_items_by_key_or_by_item() {
         Dispatch {
             items: Vec::new(),
             prompt: None,
-            target: None
+            target: None,
+            animation: None,
         }
     );
     let again = dispatch(&json!({"items": ["card/a"], "target": "card/a"})).unwrap();

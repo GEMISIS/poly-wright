@@ -56,6 +56,10 @@ const PIXEL: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
+/// [`PIXEL`] in base64, as an animation's bundle carries its sheet.
+const PIXEL_BASE64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+
 /// What the editor of `kind` saves in a smoke run: a picture for a
 /// raster; for a map or lanes, the document it was `shown`, else a small
 /// one with a cell painted or a span placed.
@@ -67,6 +71,12 @@ pub(super) fn edited(kind: &str, shown: Option<&Value>) -> Payload {
         }
         "tile_grid" => json!({"width": 2, "height": 1, "tile_width": 16, "tile_height": 16,
             "layers": [{"name": "ground", "tiles": [0, -1]}], "objects": []}),
+        // An animation saves a bundle, never the document it was shown.
+        "animation" => {
+            return Payload::json(&json!({"frame_size": "1x1", "fps": 8,
+                "states": [{"name": "idle", "loop": true, "frames": 1}],
+                "sheet": PIXEL_BASE64}));
+        }
         _ => json!({"lanes": [{"id": "v1", "name": "Video", "kind": "any", "spans": [
             {"id": "s1", "src": "media/sample.png", "start": 0, "duration": 1}]}]}),
     };

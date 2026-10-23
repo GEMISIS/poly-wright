@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod animation_tests;
 mod bounds_tests;
 mod controls_tests;
 mod data_tests;
@@ -185,7 +186,7 @@ fn every_baseline_example_draws() {
             (spec.kind == "live_view" && port == "size")
                 || (["dirty", "can_undo", "can_redo"].contains(&port.as_str())
                     && *value == json!(false))
-                || ["layers", "value"].contains(&port.as_str())
+                || ["layers", "value", "state"].contains(&port.as_str())
         };
         assert!(events.iter().all(offered), "{}", spec.kind);
     }

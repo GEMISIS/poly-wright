@@ -211,6 +211,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("webview", media::surface, Click::Own),
     ("live_view", live_view::live_view, Click::Own),
     ("raster", editor::raster::raster, Click::Own),
+    ("animation", editor::animation::animation, Click::Own),
     ("tile_grid", editor::tile_grid::tile_grid, Click::Own),
     ("lanes", editor::lanes::lanes, Click::Own),
     ("swatches", editor::swatches::swatches, Click::Own),
@@ -229,8 +230,9 @@ pub(crate) fn renderer(kind: &str) -> Option<(Draw, Click)> {
 /// The kinds drawn as a stack of parts (a canvas with its controls and
 /// status below it, a list with its buttons): in a row they keep a column
 /// of their own, so their parts never spread sideways past the panel.
-const STACKED: [&str; 6] = [
+const STACKED: [&str; 7] = [
     "raster",
+    "animation",
     "tile_grid",
     "lanes",
     "layer_list",

@@ -98,6 +98,7 @@ impl Service {
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
+            animation: None,
         };
         let started = match self.dispatch_problem(CODER) {
             Some(problem) => Err(problem),

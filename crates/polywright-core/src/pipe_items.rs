@@ -19,7 +19,9 @@ use pipeui_core::path::ProjectPath;
 
 use crate::ItemId;
 use crate::item::{ItemKey, ItemRecord, ItemRef, PartRef, PartStatus, Provenance};
-use crate::kind::{KindCatalog, KindId};
+use crate::kind::animation::files;
+use crate::kind::animation::job::AnimationAsk;
+use crate::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, KindCatalog, KindId, Layout};
 use crate::store::ItemStore;
 
 /// What an `items` source emits: one kind's items ([`Items`]).
@@ -436,10 +438,13 @@ pub struct Dispatch {
     /// The item the agent's output fills (replacing its files of the same
     /// slot), for an agent that makes that kind; a new item when absent.
     pub target: Option<ItemKey>,
+    /// For an agent that makes an animated part: which of its states or
+    /// frames to draw, and how much to spend; all of it when absent.
+    pub animation: Option<AnimationAsk>,
 }
 
 /// The dispatch `value` asks for: `{"items": [...], "prompt": "...",
-/// "target": "kind/id"}`, where each item is a key or an item with one (so
+/// "target": "kind/id", "animation": {"state", "frame", "budget"}}`, where each item is a key or an item with one (so
 /// an items value fits); one item alone; or anything else (a click) for
 /// none, so the agent makes new items from the prompt.
 pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
@@ -470,10 +475,20 @@ pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
         None => None,
         Some(target) => Some(parse_key(target.as_str().unwrap_or_default())?),
     };
+    let animation = match value.get("animation") {
+        None | Some(Value::Null) => None,
+        Some(asked) => Some(serde_json::from_value(asked.clone()).map_err(|error| {
+            format!(
+                "animation is {{\"state\": \"walk\", \"frame\": 2, \"budget\": \"cheap\" or \
+                 \"full\"}}, each optional: {error}"
+            )
+        })?),
+    };
     Ok(Dispatch {
         items,
         prompt,
         target,
+        animation,
     })
 }
 
@@ -536,8 +551,17 @@ fn slot_of(
     Ok(slot.name.clone())
 }
 
+/// The animation `catalog` says the part `slot` of `key`'s kind holds.
+fn animated<'a>(catalog: &'a KindCatalog, key: &ItemKey, slot: &str) -> Option<&'a AnimationSpec> {
+    catalog
+        .slot(key.kind.as_str(), slot)
+        .and_then(|slot| slot.animation.as_ref())
+}
+
 /// The bytes of the file of the part `target` names, in the project at
-/// `root`; `None` while the item has no such part, or its file is gone.
+/// `root`; `None` while the item has no such part, or its file is gone. An
+/// animated part reads as the document its editor takes
+/// ([`files::editor_doc`]), even before it has files.
 pub fn read_part(
     store: &dyn ItemStore,
     catalog: &KindCatalog,
@@ -546,6 +570,10 @@ pub fn read_part(
 ) -> Result<Option<Vec<u8>>, String> {
     let record = load(store, &target.key)?;
     let slot = slot_of(target, catalog, None)?;
+    if let Some(spec) = animated(catalog, &target.key, &slot) {
+        let doc = files::editor_doc(root, &record, &slot, spec);
+        return Ok(Some(doc.to_string().into_bytes()));
+    }
     let part = part_at(&record, &slot, target).map(|at| &record.parts[at]);
     Ok(part.and_then(|part| std::fs::read(root.join(part.path.as_str())).ok()))
 }
@@ -585,6 +613,27 @@ pub fn write_part(
     let mut record = load(store, &target.key)?;
     let slot = slot_of(target, catalog, Some(&mime))?;
     let registry = MimeRegistry::builtin();
+    if let Some(spec) = animated(catalog, &target.key, &slot) {
+        // An animated part is saved whole, from its editor's bundle; the
+        // key pose it was drawn from stays.
+        let bundle: Value = serde_json::from_slice(bytes)
+            .map_err(|error| format!("an animation is saved as its editor's JSON: {error}"))?;
+        let mut animation = files::from_bundle(&bundle, spec)?;
+        animation.key = files::read(root, &record, &slot, spec).key;
+        let kind = target.key.kind.as_str();
+        let layout = catalog.get(kind).and_then(|def| def.layout.clone());
+        let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
+        files::write(
+            root,
+            &mut record,
+            (&slot, spec),
+            &layout,
+            &animation,
+            &registry,
+        )?;
+        record.updated = Some(now);
+        return save(store, fits(record, catalog)?);
+    }
     let at = part_at(&record, &slot, target);
     let info = registry.info(&mime);
     let ext = info.extensions.first().map_or("bin", String::as_str);
@@ -661,3 +710,6 @@ fn load(store: &dyn ItemStore, key: &ItemKey) -> Result<ItemRecord, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod animation_tests;

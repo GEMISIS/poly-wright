@@ -464,6 +464,12 @@ same. Build it as Leviath runs media:
   connected, or that nothing makes it, design the stage anyway: PolyWright
   offers the user the provider and holds the agent's runs until it is
   connected.
+- A produced kind whose slot is animated (its states in `kinds`): design
+  the same planning stage and picture stage. For each task PolyWright runs
+  it on a graph it builds from your design: a key pose, then each state's
+  frames, a state at a time, each drawn from the key pose and the frame
+  before on your picture stage's model; it lays out the sheet or frames and
+  the index itself. So the picture stage still makes one picture.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
 

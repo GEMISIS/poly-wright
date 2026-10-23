@@ -117,6 +117,7 @@ impl Service {
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
+            animation: None,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)

@@ -261,6 +261,7 @@ impl Service {
                     new_panels: Vec::new(),
                     focus: None,
                     ambiguous: false,
+                    animation: None,
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
                     Ok(_) => return Ok(()),

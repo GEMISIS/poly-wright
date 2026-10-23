@@ -199,7 +199,12 @@ impl ItemRecord {
             }
         }
         let slots: Vec<&str> = self.parts.iter().map(|p| p.slot.as_str()).collect();
-        let one_file = |name: &str| catalog.slot(kind, name).is_some_and(|s| !s.many);
+        // An animated part keeps its index, its frames and its key pose.
+        let one_file = |name: &str| {
+            catalog
+                .slot(kind, name)
+                .is_some_and(|s| !s.many && s.animation.is_none())
+        };
         for (name, held) in crowded(&slots, &one_file) {
             out.push(format!(
                 "its part {name:?} holds {held} files but takes one"

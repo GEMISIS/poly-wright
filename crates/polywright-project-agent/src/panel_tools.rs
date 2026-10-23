@@ -197,7 +197,7 @@ pub fn specs() -> Vec<Value> {
         ),
         spec(
             ITEM_EDITOR,
-            "Build an editor of one kind of the project's items in one call: the items source, the selection that keeps which item is open, the list that picks one, and each editor (form, raster, tile_grid, lanes) bound to the open item and saved through it; with the agent that makes the kind, Generate new and Regenerate on the open item. A form's pickers of linked items (ref fields) list the project's items of that kind.",
+            "Build an editor of one kind of the project's items in one call: the items source, the selection that keeps which item is open, the list that picks one, and each editor (form, raster, tile_grid, lanes, animation for an animated part) bound to the open item and saved through it; with the agent that makes the kind, Generate new and Regenerate on the open item. A form's pickers of linked items (ref fields) list the project's items of that kind.",
             json!({
                 "kind": port("The kind, by id."),
                 "section": port("The section it is (and the name of everything it adds); in a panel with sections, your section."),

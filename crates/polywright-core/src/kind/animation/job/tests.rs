@@ -1,0 +1,265 @@
+use image::{Rgba, RgbaImage};
+
+use super::*;
+use crate::kind::animation::files::{Frame, IndexState, Strip};
+use crate::kind::{AnimationState, AnimationStorage};
+
+fn state(name: &str, frames: u32) -> AnimationState {
+    AnimationState {
+        name: name.to_owned(),
+        frames,
+        looping: true,
+        fps: None,
+    }
+}
+
+fn spec() -> AnimationSpec {
+    AnimationSpec {
+        frame_size: "32x32".to_owned(),
+        fps: 8,
+        storage: AnimationStorage::Sheet,
+        states: vec![state("idle", 6), state("walk", 3), state("wave", 1)],
+    }
+}
+
+fn kind() -> KindId {
+    KindId::new("hero").unwrap()
+}
+
+fn plan(ask: &AnimationAsk, existing: Option<&Index>) -> Result<AnimationJob, String> {
+    AnimationJob::plan((&kind(), "sprite"), &spec(), ask, existing)
+}
+
+/// An index whose `walk` has `frames` frames, with a key pose or not.
+fn index(frames: usize, key: bool) -> Index {
+    Index {
+        frame_size: "32x32".to_owned(),
+        fps: 8,
+        storage: AnimationStorage::Sheet,
+        sheet: Some("s.png".to_owned()),
+        key: key.then(|| "k.png".to_owned()),
+        states: vec![IndexState {
+            name: "walk".to_owned(),
+            fps: None,
+            looping: true,
+            frames: vec![Frame::Cell { x: 0, y: 0 }; frames],
+        }],
+    }
+}
+
+#[test]
+fn a_budget_says_how_many_frames_a_state_gets() {
+    assert_eq!(Budget::Full.frames(6), 6);
+    assert_eq!(Budget::Cheap.frames(6), 4);
+    assert_eq!(Budget::Cheap.frames(3), 3);
+    assert_eq!(Budget::Cheap.frames(1), 1);
+    assert_eq!(Budget::default(), Budget::Full);
+}
+
+#[test]
+fn common_states_have_their_poses() {
+    let walk = |n, count| pose("walk", n, count).unwrap();
+    assert!(walk(1, 2).starts_with("contact"));
+    assert!(walk(2, 2).starts_with("passing"));
+    // More frames than poses: the motion again.
+    assert!(walk(5, 6).starts_with("contact"));
+    assert_eq!(pose("wave", 1, 1), None);
+}
+
+#[test]
+fn a_whole_animation_draws_every_state_from_a_new_key_pose() {
+    let ask = AnimationAsk {
+        budget: Budget::Cheap,
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, Some(&index(2, true))).unwrap();
+    assert_eq!(job.key, KeyPose::Draw);
+    let counts: Vec<(u32, usize)> = job
+        .states
+        .iter()
+        .map(|s| (s.count, s.frames.len()))
+        .collect();
+    assert_eq!(counts, [(4, 4), (3, 3), (1, 1)]);
+    assert!(job.states.iter().all(StatePlan::whole));
+    // wave is no common motion: its poses are the plan's.
+    assert!(job.states[2].poses.is_empty());
+    assert!(job.ambiguous);
+    assert_eq!(job.pictures(), 9);
+    let brief = job.brief();
+    assert!(brief.contains("every frame is 32x32 pixels.\n"));
+    assert!(brief.contains("Key pose: draw it first"));
+    assert!(brief.contains("State idle: frames 1-4 of 4."));
+    assert!(brief.contains(
+        "- frame 1: your pose for this point of the motion; save it as .pw-animation/wave-1.png"
+    ));
+    assert!(!brief.contains("Redraw it alone"));
+}
+
+#[test]
+fn one_state_keeps_the_key_pose_it_has() {
+    let ask = AnimationAsk {
+        state: Some("walk".to_owned()),
+        ..AnimationAsk::default()
+    };
+    let mut job = plan(&ask, Some(&index(2, true))).unwrap();
+    assert_eq!(job.key, KeyPose::Keep);
+    assert_eq!(job.states.len(), 1);
+    assert_eq!(job.states[0].frames, [1, 2, 3]);
+    assert!(!job.ambiguous);
+    job.rules = "pixel art".to_owned();
+    let brief = job.brief();
+    assert!(brief.contains("32x32 pixels, kept as pixel art."));
+    assert!(brief.contains("Key pose: keep the one at .pw-animation/key.png"));
+    // With no key pose yet, it is drawn.
+    assert_eq!(
+        plan(&ask, Some(&index(2, false))).unwrap().key,
+        KeyPose::Draw
+    );
+    assert_eq!(plan(&ask, None).unwrap().key, KeyPose::Draw);
+    // A state only the index has keeps its own count.
+    let old = AnimationAsk {
+        state: Some("walk".to_owned()),
+        ..AnimationAsk::default()
+    };
+    let mut odd = index(2, true);
+    odd.states[0].name = "limp".to_owned();
+    let limp = AnimationAsk {
+        state: Some("limp".to_owned()),
+        ..old
+    };
+    assert_eq!(plan(&limp, Some(&odd)).unwrap().states[0].frames, [1, 2]);
+    odd.states[0].frames.clear();
+    assert_eq!(plan(&limp, Some(&odd)).unwrap().states[0].frames, [1]);
+}
+
+#[test]
+fn one_frame_is_redrawn_between_its_neighbours() {
+    let ask = AnimationAsk {
+        state: Some("walk".to_owned()),
+        frame: Some(2),
+        budget: Budget::Cheap,
+    };
+    // The state has 5 frames now, more than it declares.
+    let job = plan(&ask, Some(&index(5, true))).unwrap();
+    assert_eq!(job.states[0].frames, [2]);
+    assert_eq!(job.states[0].count, 5);
+    assert!(!job.states[0].whole());
+    assert_eq!(job.pictures(), 1);
+    let brief = job.brief();
+    assert!(brief.contains("State walk: frames 2 of 5."));
+    assert!(brief.contains("Redraw it alone"));
+    // Before the state has frames, its declared ones count.
+    assert_eq!(plan(&ask, None).unwrap().states[0].count, 3);
+}
+
+#[test]
+fn an_ask_that_names_nothing_there_is_refused() {
+    let named = |state: &str, frame| AnimationAsk {
+        state: Some(state.to_owned()),
+        frame,
+        budget: Budget::Full,
+    };
+    assert_eq!(
+        plan(&named("fly", None), None).unwrap_err(),
+        "the animation has no state \"fly\": its states are idle, walk, wave"
+    );
+    assert_eq!(
+        plan(&named("walk", Some(9)), None).unwrap_err(),
+        "walk has frames 1 to 3, so it has no frame 9"
+    );
+    let frame_alone = AnimationAsk {
+        frame: Some(1),
+        ..AnimationAsk::default()
+    };
+    assert!(
+        plan(&frame_alone, None)
+            .unwrap_err()
+            .starts_with("say which state")
+    );
+}
+
+#[test]
+fn staging_files_are_named_and_read_back() {
+    assert_eq!(
+        AnimationJob::staged("walk-left", 2),
+        ".pw-animation/walk-left-2.png"
+    );
+    assert_eq!(AnimationJob::unstage(".pw-animation/key.png"), Some(None));
+    assert_eq!(
+        AnimationJob::unstage(".pw-animation/walk-left-2.png"),
+        Some(Some(("walk-left".to_owned(), 2)))
+    );
+    for other in [
+        "art/key.png",
+        ".pw-animationx/key.png",
+        ".pw-animation/walk-0.png",
+        ".pw-animation/walk-x.png",
+        ".pw-animation/walk.png",
+        ".pw-animation/walk-1.gif",
+    ] {
+        assert_eq!(AnimationJob::unstage(other), None, "{other}");
+    }
+}
+
+fn frame(value: u8) -> RgbaImage {
+    RgbaImage::from_pixel(1, 1, Rgba([value, 0, 0, 255]))
+}
+
+#[test]
+fn seeds_are_the_kept_key_pose_and_the_frame_before() {
+    let animation = Animation {
+        key: Some(frame(9)),
+        states: vec![Strip {
+            name: "walk".to_owned(),
+            fps: None,
+            looping: true,
+            frames: vec![frame(1), frame(2), frame(3)],
+        }],
+    };
+    let ask = |frame| AnimationAsk {
+        state: Some("walk".to_owned()),
+        frame,
+        budget: Budget::Full,
+    };
+    let seeded = |frame| {
+        let job = plan(&ask(frame), Some(&index(3, true))).unwrap();
+        job.seeds(&animation)
+    };
+    let names = |seeds: Vec<(String, Vec<u8>)>| -> Vec<String> {
+        seeds.into_iter().map(|(name, _)| name).collect()
+    };
+    assert_eq!(names(seeded(None)), [".pw-animation/key.png"]);
+    let second = seeded(Some(2));
+    assert_eq!(second[1].0, ".pw-animation/previous.png");
+    assert_eq!(second[1].1, super::super::files::encode(&frame(1)));
+    // Before the first frame, the state's last.
+    assert_eq!(seeded(Some(1))[1].1, super::super::files::encode(&frame(3)));
+    // A new key pose, and a state of one frame, seed nothing.
+    let whole = plan(&AnimationAsk::default(), None).unwrap();
+    assert!(whole.seeds(&animation).is_empty());
+    let mut lone = animation.clone();
+    lone.states[0].frames.truncate(1);
+    let job = plan(&ask(Some(1)), Some(&index(1, true))).unwrap();
+    assert_eq!(names(job.seeds(&lone)), [".pw-animation/key.png"]);
+    let job = plan(&ask(Some(1)), Some(&index(3, false))).unwrap();
+    assert!(job.seeds(&Animation::default()).is_empty());
+}
+
+#[test]
+fn a_redraw_without_a_key_pose_draws_one_and_says_so() {
+    let ask = AnimationAsk {
+        state: Some("walk".to_owned()),
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, Some(&index(2, false))).unwrap();
+    assert_eq!((job.key, job.key_missing), (KeyPose::Draw, true));
+    assert!(
+        job.brief()
+            .contains("Key pose: the part has none, so draw it first")
+    );
+    let mut kept = plan(&ask, Some(&index(2, true))).unwrap();
+    assert!(!kept.key_missing);
+    kept.lost_key();
+    assert_eq!((kept.key, kept.key_missing), (KeyPose::Draw, true));
+    assert!(!plan(&AnimationAsk::default(), None).unwrap().key_missing);
+}

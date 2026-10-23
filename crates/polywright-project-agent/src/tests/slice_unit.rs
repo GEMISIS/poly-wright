@@ -19,6 +19,26 @@ use super::routing::{acme, mine};
 use super::support::*;
 use crate::slice::NO_HOME;
 
+#[test]
+fn setup_graphs_pass_the_pinned_leviath_validator() {
+    use leviath_runtime::spec::graph::RunGraph;
+    use leviath_runtime::spec::issues::SpecPath;
+
+    let catalog = polywright_agents::catalog();
+    let panel_planner = catalog
+        .specialist(polywright_agents::PANEL_DESIGNER_ID)
+        .expect("the panel designer is registered")
+        .clone();
+    for definition in [catalog.slice_planner, catalog.job_deriver, panel_planner] {
+        let mut prepared = definition.graph;
+        polywright_core::capability::clarity::take(&mut prepared);
+        let graph: RunGraph =
+            serde_json::from_value(prepared).expect("Leviath reads the prepared setup graph");
+        let checked = graph.validate(&SpecPath::root().field("graph"));
+        assert!(checked.is_ok(), "{}: {checked:?}", definition.id);
+    }
+}
+
 fn home() -> ConversationId {
     ConversationId("conv_home".to_string())
 }

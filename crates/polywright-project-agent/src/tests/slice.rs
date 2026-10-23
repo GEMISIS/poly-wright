@@ -129,8 +129,15 @@ fn design(h: &mut Harness, plan: &str, id: &str, edits: &[&str]) {
 /// with the panel `id` editing `edits`, which lands.
 fn build(h: &mut Harness, task: &TaskId, id: &str, edits: &[&str]) {
     let task = task.clone();
-    let builders = h.rig.backend.started().len() + 1;
-    h.rig.backend.wait_started(builders);
+    wait_until("the designer's builder run to start", &mut || {
+        h.rig
+            .backend
+            .started()
+            .iter()
+            .filter(|request| request.task == task)
+            .count()
+            >= 2
+    });
     h.rig
         .backend
         .inner
@@ -285,8 +292,8 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
     assert_eq!(kept.seen.kinds, ["enemy"]);
 
     // The panels are planned from the jobs and the real items.
-    let designer = h.rig.backend.started().len() + 1;
-    let planned = h.rig.backend.wait_started(designer)[designer - 1].clone();
+    let designer = h.task_started();
+    let planned = started(&h, &designer);
     assert!(context(&planned, "request").ends_with(FROM_JOBS));
     let given = context(&planned, "jobs");
     assert!(
@@ -294,12 +301,13 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         "{given}"
     );
     assert!(given.contains("Real items:\n- enemy/slime"), "{given}");
-    design(
-        &mut h,
+    finish(
+        &h,
+        &designer,
+        TaskStatus::Succeeded,
         &plan_of("enemies", &["tune-enemy"]),
-        "enemies",
-        &["enemy"],
     );
+    build(&mut h, &designer, "enemies", &["enemy"]);
 
     // Everything has a place: setting up is over.
     let review = reached(&mut h, CreationStep::GapReview, StepState::Done);

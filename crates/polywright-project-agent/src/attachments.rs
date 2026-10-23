@@ -170,6 +170,16 @@ impl Service {
             ));
         };
         let slot = slot(&catalog, &key.kind, args.slot.as_deref(), &part)?;
+        // An animated part is its index, frames and key pose together: one
+        // file kept as it would replace them all.
+        if slot.animation.is_some() {
+            return Err(format!(
+                "{key}'s {} is an animation: its frames are drawn by the agent that makes {} \
+                 items, or edited in an animation editor, never kept from one file. Dispatch \
+                 that agent with {from} among its items, as a reference.",
+                slot.name, key.kind
+            ));
+        }
         let existing = self.store.load_item(&key).ok().flatten();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());

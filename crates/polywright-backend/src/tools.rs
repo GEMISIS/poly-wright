@@ -202,6 +202,11 @@ pub struct DispatchArgs {
     /// then run as open work, on Muse Wonder when the user allows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
+    /// For a specialist that makes an animated part: which state, or
+    /// which frame of one, to draw again, and how much to spend (`cheap`
+    /// draws a few frames a state); all of it, in full, when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<polywright_core::kind::animation::job::AnimationAsk>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1205,6 +1210,7 @@ mod tests {
                 new_panels: Vec::new(),
                 focus: None,
                 ambiguous: false,
+                animation: None,
             }
         );
     }
@@ -1460,6 +1466,11 @@ mod tests {
             new_panels: vec!["level-editor".to_string()],
             focus: None,
             ambiguous: true,
+            animation: Some(polywright_core::kind::animation::job::AnimationAsk {
+                state: Some("walk".to_string()),
+                frame: Some(2),
+                budget: polywright_core::kind::animation::job::Budget::Cheap,
+            }),
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

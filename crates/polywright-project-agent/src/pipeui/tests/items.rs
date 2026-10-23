@@ -209,6 +209,7 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
                 .collect(),
             prompt: None,
             target: None,
+            animation: None,
         },
     };
     let none_open = service.dispatch_items("board", dispatch("coder", &[]));
@@ -287,6 +288,7 @@ fn a_project_agent_dispatches_through_its_model_route() {
             items: Vec::new(),
             prompt: None,
             target: None,
+            animation: None,
         },
     };
     assert!(service.dispatch_items("board", dispatch("tidy")).is_ok());
@@ -326,6 +328,7 @@ fn an_agent_over_kinds_its_models_can_t_serve_is_refused() {
             items: Vec::new(),
             prompt: None,
             target: None,
+            animation: None,
         },
     };
     let refused = unit.service.dispatch_items("board", dispatch).unwrap_err();
@@ -346,6 +349,7 @@ fn a_project_with_no_state_dispatches_nothing() {
             items: Vec::new(),
             prompt: None,
             target: None,
+            animation: None,
         },
     };
     assert!(unit.service.dispatch_items("board", dispatch).is_err());
@@ -364,6 +368,7 @@ fn a_closed_service_starts_nothing() {
                 items: Vec::new(),
                 prompt: None,
                 target: None,
+                animation: None,
             },
         },
     );
