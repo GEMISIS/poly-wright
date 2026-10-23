@@ -19,7 +19,8 @@
 
 use polywright_core::kind::{KindCatalog, KindDef, PartSlot};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// The editors it builds.
 pub(crate) const EDITORS: [&str; 4] = ["form", "raster", "tile_grid", "lanes"];
@@ -107,8 +108,13 @@ impl Built {
     }
 }
 
-/// The editor `asked` for, of a kind `kinds` has, or why not.
-pub(crate) fn build(kinds: &KindCatalog, asked: &Asked) -> Result<Built, String> {
+/// The ids of a kind's items, by the kind's id: what a form's pickers of
+/// linked items list.
+pub(crate) type Ids<'a> = dyn Fn(&str) -> Vec<String> + 'a;
+
+/// The editor `asked` for, of a kind `kinds` has (its linked items' ids
+/// from `ids`), or why not.
+pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result<Built, String> {
     let Some(kind) = kinds.get(&asked.kind) else {
         let known: Vec<&str> = kinds.kinds().iter().map(|k| k.id.as_str()).collect();
         return Err(format!(
@@ -178,7 +184,7 @@ pub(crate) fn build(kinds: &KindCatalog, asked: &Asked) -> Result<Built, String>
     };
     for editor in &asked.editors {
         let block = match editor.as_str() {
-            "form" => form(&mut built, s, kind),
+            "form" => form(&mut built, s, kind, ids),
             "raster" => raster(&mut built, s, kind, picture),
             "tile_grid" => document(&mut built, s, kind, "tile_grid")?,
             _ => document(&mut built, s, kind, "lanes")?,
@@ -245,7 +251,7 @@ fn slot<'a>(
 }
 
 /// A form of `kind`'s fields, saved through `item_update`.
-fn form(built: &mut Built, s: &str, kind: &KindDef) -> Value {
+fn form(built: &mut Built, s: &str, kind: &KindDef, ids: &Ids<'_>) -> Value {
     let fields = kind.fields.clone().unwrap_or(json!({"type": "object"}));
     built.node("schema", format!("{s}-fields"), fields);
     built.node(
@@ -256,9 +262,38 @@ fn form(built: &mut Built, s: &str, kind: &KindDef) -> Value {
     built.pipe(format!("{s}-open.subject"), format!("{s}-form.subject"));
     built.pipe(format!("{s}-form.submit"), format!("{s}-update.update"));
     built.pipe(format!("{s}-open.subject"), format!("{s}-update.subject"));
-    json!({"kind": "card", "title": "Details", "children": [
-        {"kind": "form", "id": format!("{s}-form"), "schema": format!("{s}-fields"), "submit_label": "Save"}
-    ]})
+    let mut form = json!({"kind": "form", "id": format!("{s}-form"), "schema": format!("{s}-fields"), "submit_label": "Save"});
+    let mut kinds = BTreeSet::new();
+    ref_kinds(&kind.fields.clone().unwrap_or_default(), &mut kinds);
+    if !kinds.is_empty() {
+        let items: Map<String, Value> = kinds
+            .into_iter()
+            .map(|linked| {
+                let ids = ids(&linked);
+                (linked, json!(ids))
+            })
+            .collect();
+        form["items"] = Value::Object(items);
+    }
+    json!({"kind": "card", "title": "Details", "children": [form]})
+}
+
+/// Every kind a field of `schema` links to (a `format` of `ref:<kind>`,
+/// on a field or a list's items), into `kinds`.
+fn ref_kinds(schema: &Value, kinds: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(fields) => {
+            let linked = fields.get("format").and_then(Value::as_str);
+            kinds.extend(
+                linked
+                    .and_then(|f| f.strip_prefix("ref:"))
+                    .map(str::to_string),
+            );
+            fields.values().for_each(|value| ref_kinds(value, kinds));
+        }
+        Value::Array(values) => values.iter().for_each(|value| ref_kinds(value, kinds)),
+        _ => {}
+    }
 }
 
 /// The history buttons and saved badge of the editor `editor`, piped.

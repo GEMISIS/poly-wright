@@ -55,6 +55,9 @@ impl Rig {
                 store.save_kind(kind).unwrap();
             }
         }
+        // A note a character's spells may link to.
+        let note = serde_json::from_value(json!({"id": "frost", "kind": "note"})).unwrap();
+        store.save_item(&note).unwrap();
         let agents = BTreeMap::from([("artist".to_string(), AgentState::Ready)]);
         crate::panel_smoke::write_agents(&site.work, &agents);
         Self {
@@ -133,6 +136,11 @@ fn an_item_editor_is_built_whole_in_one_call_and_works() {
     let doc = rig.doc("cast");
     assert_eq!(doc["edits"], json!(["character"]));
     assert_eq!(doc["sinks"]["roster-make-again"]["agent"], "artist");
+    // Its form's picker of linked spells lists the project's notes.
+    assert!(
+        doc.to_string().contains("\"items\":{\"note\":[\"frost\"]}"),
+        "{doc}"
+    );
     // It checks as PolyWright checks a panel that lands, and works when used.
     let (report, error) = rig.checked("cast", "Cast");
     assert!(!error, "{report}");

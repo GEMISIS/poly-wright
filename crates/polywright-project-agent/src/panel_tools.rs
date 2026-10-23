@@ -197,7 +197,7 @@ pub fn specs() -> Vec<Value> {
         ),
         spec(
             ITEM_EDITOR,
-            "Build an editor of one kind of the project's items in one call: the items source, the selection that keeps which item is open, the list that picks one, and each editor (form, raster, tile_grid, lanes) bound to the open item and saved through it; with the agent that makes the kind, Generate new and Regenerate on the open item.",
+            "Build an editor of one kind of the project's items in one call: the items source, the selection that keeps which item is open, the list that picks one, and each editor (form, raster, tile_grid, lanes) bound to the open item and saved through it; with the agent that makes the kind, Generate new and Regenerate on the open item. A form's pickers of linked items (ref fields) list the project's items of that kind.",
             json!({
                 "kind": port("The kind, by id."),
                 "section": port("The section it is (and the name of everything it adds); in a panel with sections, your section."),
@@ -488,7 +488,15 @@ fn item_editor(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, Str
         serde_json::from_value(args.clone()).map_err(|error| format!("{ITEM_EDITOR}: {error}"))?;
     let store = FsStateStore::new(&site.check.project);
     let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
-    let built = panel_item_editor::build(&kinds, &asked)?;
+    // A ref field's picker lists the linked kind's items as the project
+    // holds them now: a form's `items` is a prop, not a port.
+    let ids = |kind: &str| -> Vec<String> {
+        let kind = polywright_core::kind::KindId::new(kind).ok();
+        let items = kind.and_then(|kind| store.load_items(&kind).ok());
+        let items = items.into_iter().flatten();
+        items.map(|item| item.id.0).collect()
+    };
+    let built = panel_item_editor::build(&kinds, &ids, &asked)?;
     let part = built.part(&asked.kind);
     let s = asked.section.as_str();
     let parent = args["parent"].as_str();

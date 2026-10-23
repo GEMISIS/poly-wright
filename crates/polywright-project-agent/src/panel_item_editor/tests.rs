@@ -17,6 +17,9 @@ name = "Character"
 type = "object"
 [fields.properties.name]
 type = "string"
+[fields.properties.spells]
+type = "array"
+items = { type = "string", format = "ref:note" }
 [[parts]]
 name = "sprite"
 accepts = ["image/png"]
@@ -33,6 +36,25 @@ accepts = ["application/json"]
     )
     .unwrap();
     KindCatalog::with_project(vec![character, note, level]).0
+}
+
+/// No kind has items.
+fn no_ids(_: &str) -> Vec<String> {
+    Vec::new()
+}
+
+#[test]
+fn a_form_s_pickers_of_linked_items_list_their_ids() {
+    let ids = |kind: &str| vec![format!("{kind}-one"), format!("{kind}-two")];
+    let built = build(&kinds(), &ids, &asked("character", &["form"])).unwrap();
+    let elements = json!(built.elements).to_string();
+    assert!(
+        elements.contains("\"items\":{\"note\":[\"note-one\",\"note-two\"]}"),
+        "{elements}"
+    );
+    // A kind that links to nothing has no pickers to fill.
+    let built = build(&kinds(), &ids, &asked("note", &["form"])).unwrap();
+    assert!(!json!(built.elements).to_string().contains("\"items\""));
 }
 
 /// An ask for `editors` of `kind`.
@@ -52,7 +74,7 @@ fn an_editor_is_its_list_its_editors_and_their_pipes() {
     let mut ask = asked("character", &["form", "raster"]);
     ask.agent = Some("artist".into());
     ask.columns = Some(json!([{"key": "name", "label": "Name"}]));
-    let built = build(&kinds(), &ask).unwrap();
+    let built = build(&kinds(), &no_ids, &ask).unwrap();
     let ids: Vec<&str> = built.nodes.iter().map(|(_, id, _)| id.as_str()).collect();
     for id in [
         "cast-items",
@@ -101,7 +123,7 @@ fn a_document_editor_reads_and_saves_its_own_part() {
     ask.list = Some("select".into());
     // Its agent's Regenerate takes no area: there is no picture to select in.
     ask.agent = Some("artist".into());
-    let with_agent = build(&kinds(), &ask).unwrap();
+    let with_agent = build(&kinds(), &no_ids, &ask).unwrap();
     assert!(
         !with_agent
             .pipes
@@ -109,7 +131,7 @@ fn a_document_editor_reads_and_saves_its_own_part() {
             .any(|(_, to, _)| to == "cast-again.selection")
     );
     ask.agent = None;
-    let built = build(&kinds(), &ask).unwrap();
+    let built = build(&kinds(), &no_ids, &ask).unwrap();
     let pipe = |from: &str, to: &str| built.pipes.iter().any(|(f, t, _)| f == from && t == to);
     assert!(pipe("cast-tile_grid-part.content", "cast-tile_grid.value"));
     assert!(pipe("cast-tile_grid.save", "cast-tile_grid-part.write"));
@@ -127,41 +149,41 @@ fn a_document_editor_reads_and_saves_its_own_part() {
 fn an_editor_the_kind_can_t_take_is_refused_saying_why() {
     let kinds = kinds();
     assert!(
-        build(&kinds, &asked("monster", &["form"]))
+        build(&kinds, &no_ids, &asked("monster", &["form"]))
             .unwrap_err()
             .contains("its kinds are: ")
     );
     assert!(
-        build(&kinds, &asked("character", &[]))
+        build(&kinds, &no_ids, &asked("character", &[]))
             .unwrap_err()
             .contains("at least one editor")
     );
     assert!(
-        build(&kinds, &asked("character", &["canvas"]))
+        build(&kinds, &no_ids, &asked("character", &["canvas"]))
             .unwrap_err()
             .contains("no editor \"canvas\"")
     );
     let mut odd = asked("character", &["form"]);
     odd.list = Some("grid".into());
     assert!(
-        build(&kinds, &odd)
+        build(&kinds, &no_ids, &odd)
             .unwrap_err()
             .contains("\"table\" or \"select\"")
     );
-    let wrong = build(&kinds, &asked("note", &["raster"])).unwrap_err();
+    let wrong = build(&kinds, &no_ids, &asked("note", &["raster"])).unwrap_err();
     assert!(
         wrong.contains("the kind note has no part a raster edits"),
         "{wrong}"
     );
-    assert!(build(&kinds, &asked("note", &["lanes"])).is_err());
-    assert!(build(&kinds, &asked("note", &["tile_grid"])).is_err());
-    let wrong = build(&kinds, &asked("level", &["raster"])).unwrap_err();
+    assert!(build(&kinds, &no_ids, &asked("note", &["lanes"])).is_err());
+    assert!(build(&kinds, &no_ids, &asked("note", &["tile_grid"])).is_err());
+    let wrong = build(&kinds, &no_ids, &asked("level", &["raster"])).unwrap_err();
     assert!(
         wrong.ends_with("its parts are: map (application/json)"),
         "{wrong}"
     );
     // A form of a kind with no fields edits an open object.
-    let built = build(&kinds, &asked("note", &["form"])).unwrap();
+    let built = build(&kinds, &no_ids, &asked("note", &["form"])).unwrap();
     let schema = built.nodes.iter().find(|(role, _, _)| *role == "schema");
     assert_eq!(
         schema.map(|(_, _, s)| s.clone()),
