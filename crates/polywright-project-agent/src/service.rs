@@ -440,9 +440,6 @@ impl Service {
             Command::SetCommitLanded(on) => {
                 self.change_settings(&mut |settings| settings.commit_landed = on);
             }
-            Command::SetDeeperModel(on) => {
-                self.change_settings(&mut |settings| settings.deeper_model = on);
-            }
             Command::LoadDecisions => {
                 let ledger = self.ledger();
                 self.emit(Event::Decisions(ledger));

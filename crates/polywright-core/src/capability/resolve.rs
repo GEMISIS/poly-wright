@@ -352,8 +352,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .collect();
     // Text, and reads Muse Spark covers, stay on Muse Spark, on the route
     // the user's order gives it; open work goes to Muse Wonder first, when
-    // Meta serves it and it fits (its price is Meta's, which the setting
-    // states).
+    // a provider serves it (Meta first) and it fits.
     let texts: &[&str] = match need.clarity {
         Clarity::Open => &[MUSE_WONDER, MUSE_SPARK],
         Clarity::Defined | Clarity::ByTask => &[MUSE_SPARK],
@@ -363,7 +362,6 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .iter()
             .copied()
             .filter(|model| bare_id(&model.model) == *text && need.runs_on(model, &needs))
-            .filter(|model| *text != MUSE_WONDER || model.provider == META)
             .collect();
         muse.sort_by_key(|model| {
             (
@@ -585,8 +583,8 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
     match pick {
         StagePick::Model { route, .. } if bare_id(&route.model) == MUSE_WONDER => format!(
             "{stage} runs on Meta's Muse Wonder, with Muse Spark behind it: its work is open, \
-             needing investigation and clarity before it can be done, and you allow the deeper \
-             model for ambiguous work."
+             needing investigation and clarity before it can be done, so it uses the deeper \
+             model."
         ),
         StagePick::Model { route, .. } if on_meta(route) => format!(
             "{stage} runs on Meta's {}, through Meta's own API first and then your provider \

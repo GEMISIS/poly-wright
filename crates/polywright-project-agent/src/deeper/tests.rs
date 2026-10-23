@@ -184,24 +184,20 @@ fn a_stage_with_no_model_list_or_name_is_not_moved() {
     assert!(!put_first(&mut empty, "a", &pick));
 }
 
-/// A rig whose task runner reports `snapshot`, with the deeper model `on`
-/// or not.
-fn rig(snapshot: Snapshot, on: bool) -> Rig {
+/// A rig whose task runner reports `snapshot`.
+fn rig(snapshot: Snapshot) -> Rig {
     let (models, providers, order) = snapshot;
-    let rig = Rig::new(Vec::new()).settings(UserSettings {
-        deeper_model: on,
-        ..UserSettings::default()
-    });
+    let rig = Rig::new(Vec::new());
     rig.backend.inner.on_models(Ok(models));
     rig.backend.inner.on_providers(Ok((providers, order)));
     rig
 }
 
 #[test]
-fn a_launch_takes_the_markings_out_and_moves_open_stages_only_when_allowed() {
-    // Off: everything stays on Muse Spark, Meta's own API first; Leviath
-    // never sees a marking.
-    let unit = rig(muses(true), false).unit();
+fn a_launch_takes_the_markings_out_and_moves_open_stages_when_wonder_is_available() {
+    // No Muse Wonder set up: everything stays on Muse Spark, Meta's own API
+    // first; Leviath never sees a marking.
+    let unit = rig(muses(false)).unit();
     let mut off = graph();
     assert_eq!(
         unit.service.launch_graph(&mut off, true),
@@ -213,8 +209,8 @@ fn a_launch_takes_the_markings_out_and_moves_open_stages_only_when_allowed() {
         json!([{"provider": META, "model": MUSE_SPARK}, {"model": MUSE_SPARK}])
     );
     drop(unit);
-    // On, with Muse Wonder set up: the open stages lead with it.
-    let unit = rig(muses(true), true).unit();
+    // With Muse Wonder set up: the open stages lead with it.
+    let unit = rig(muses(true)).unit();
     let mut on = graph();
     let said = unit.service.launch_graph(&mut on, true);
     assert_eq!(said.len(), 2, "{said:?}");
@@ -247,7 +243,7 @@ fn a_launch_takes_the_markings_out_and_moves_open_stages_only_when_allowed() {
 
 #[test]
 fn the_catalog_is_kept_once_read_and_never_read_for_a_reroute() {
-    let unit = rig(muses(true), false).unit();
+    let unit = rig(muses(true)).unit();
     assert!(unit.service.cached_snapshot().is_none());
     // No catalog yet: a browsing stage on a model nobody knows is left
     // alone, and nothing is asked of the task runner.
@@ -285,7 +281,7 @@ fn a_browsing_stage_pinned_to_a_model_known_not_to_browse_is_rerouted() {
         ..text("small", "mute-1")
     };
     models.extend([small, toolless, text("small", "roomy-1")]);
-    let unit = rig((models, providers, order), false).unit();
+    let unit = rig((models, providers, order)).unit();
     unit.service.snapshot().unwrap();
     let browse = |stage: &str| StageNeed {
         stage: stage.to_string(),
@@ -325,7 +321,7 @@ fn a_known_bad_model_with_nothing_better_is_left_alone() {
         context_window: Some(8_000),
         ..text("small", "tiny-1")
     };
-    let unit = rig((vec![small], Vec::new(), Vec::new()), false).unit();
+    let unit = rig((vec![small], Vec::new(), Vec::new())).unit();
     unit.service.snapshot().unwrap();
     let needs = vec![StageNeed {
         stage: "a".to_string(),
@@ -344,20 +340,16 @@ fn talk(id: &str) -> ConversationId {
 }
 
 #[test]
-fn the_setup_interview_runs_on_wonder_only_when_allowed_and_able_and_keeps_it() {
-    let on = UserSettings {
-        deeper_model: true,
-        ..UserSettings::default()
-    };
+fn the_setup_interview_runs_on_wonder_when_able_and_keeps_it() {
+    let on = UserSettings::default();
     // Nothing read yet: the catalog is read once, then kept.
-    let unit = rig(muses(true), true).unit();
+    let unit = rig(muses(true)).unit();
     assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_WONDER);
     assert!(unit.service.cached_snapshot().is_some());
-    // Chosen once per interview: turning the setting off mid-way changes
-    // nothing for it, while a new interview follows the setting.
-    let off = UserSettings::default();
-    assert_eq!(unit.service.interview_model(&talk("a"), &off), MUSE_WONDER);
-    assert_eq!(unit.service.interview_model(&talk("b"), &off), MUSE_SPARK);
+    // Chosen once per interview: it is kept for the interview even if the
+    // catalog changes.
+    assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_WONDER);
+    assert_eq!(unit.service.interview_model(&talk("b"), &on), MUSE_WONDER);
     let chosen = UserSettings {
         model: "muse-spark-1.3-contributor".to_string(),
         ..on.clone()
@@ -367,10 +359,9 @@ fn the_setup_interview_runs_on_wonder_only_when_allowed_and_able_and_keeps_it() 
         chosen.model
     );
     drop(unit);
-    // Muse Wonder on a gateway alone, not set up, without tools, or with
-    // too small a window: Muse Spark.
+    // Muse Wonder not set up, without tools, or with too small a window:
+    // Muse Spark.
     let (mut models, providers, order) = muses(false);
-    models.push(text("openrouter", MUSE_WONDER));
     models.push(ModelInfo {
         configured: false,
         ..text(META, MUSE_WONDER)
@@ -383,7 +374,7 @@ fn the_setup_interview_runs_on_wonder_only_when_allowed_and_able_and_keeps_it() 
         context_window: Some(8_000),
         ..text(META, MUSE_WONDER)
     });
-    let unit = rig((models, providers, order), true).unit();
+    let unit = rig((models, providers, order)).unit();
     assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_SPARK);
     drop(unit);
     // What the task runner offers can't be read: Muse Spark.
@@ -399,7 +390,7 @@ fn the_setup_interview_runs_on_wonder_only_when_allowed_and_able_and_keeps_it() 
 
 #[test]
 fn an_interview_turn_runs_on_the_chosen_model_and_asks_it_what_it_reads() {
-    let unit = rig(muses(true), true).unit();
+    let unit = rig(muses(true)).unit();
     let creator = unit
         .service
         .agent(polywright_core::conversation::ConversationKind::Creator(
@@ -425,8 +416,8 @@ fn an_interview_turn_runs_on_the_chosen_model_and_asks_it_what_it_reads() {
     assert_eq!(with_media.model, MUSE_WONDER);
     assert_eq!(with_media.input_types, vec!["text/*".to_string()]);
     drop(unit);
-    // Off: the turn is left as it was built.
-    let unit = rig(muses(true), false).unit();
+    // No Muse Wonder to be had: the turn is left as it was built.
+    let unit = rig(muses(false)).unit();
     let mut plain = crate::context::request(
         &unit.service,
         creator_of(&unit),
@@ -453,7 +444,7 @@ fn an_ambiguous_dispatch_runs_its_plan_on_wonder_and_says_why() {
         "task": "Something crashes on save; find out why and fix it",
         "ambiguous": true,
     });
-    let mut rig = rig(muses(true), true);
+    let mut rig = rig(muses(true));
     rig.reasoner
         .push(calls(vec![call("d", DISPATCH_SPECIALIST, args)]));
     rig.reasoner.push(reply("Started."));
@@ -484,7 +475,7 @@ fn a_saved_agent_is_marked_from_its_words_and_its_muse_names_mended_at_dispatch(
         {"name": "report", "mode": "output", "tools": ["submit_output"],
          "model": {"models": [{"model": "muse-wonder"}]}},
     ]});
-    let unit = rig(muses(true), true).unit();
+    let unit = rig(muses(true)).unit();
     let crate::designing::Ready::Run(run) = unit.service.ready(&saved).unwrap() else {
         unreachable!("text alone runs")
     };
@@ -504,23 +495,46 @@ fn a_saved_agent_is_marked_from_its_words_and_its_muse_names_mended_at_dispatch(
 }
 
 #[test]
-fn the_deeper_model_setting_is_saved_and_reported() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(polywright_core::Command::SetDeeperModel(true));
-    h.until("the setup to report it", &|events| {
-        events
-            .iter()
-            .any(|event| matches!(event, Event::Setup(report) if report.deeper_model))
-    });
-    let saved = polywright_core::settings::SettingsStore::load(&h.rig.settings.inner).unwrap();
-    assert!(saved.deeper_model);
-    h.send(polywright_core::Command::SetDeeperModel(false));
-    let settings = Arc::clone(&h.rig.settings);
-    polywright_testkit::wait_until("the setting to be turned off", &mut || {
-        polywright_core::settings::SettingsStore::load(&settings.inner)
-            .is_ok_and(|saved| !saved.deeper_model)
-    });
-    h.stop();
+fn an_old_settings_file_with_the_retired_switch_still_loads() {
+    let settings: UserSettings = toml::from_str("deeper_model = true").unwrap();
+    assert_eq!(settings, UserSettings::default());
+}
+
+#[test]
+fn wonder_on_a_gateway_alone_leads_bare_and_meta_is_pinned_when_it_serves_it() {
+    let (mut models, providers, order) = muses(false);
+    models.push(text("openrouter", "meta/muse-wonder-1.0"));
+    let unit = rig((models.clone(), providers.clone(), order.clone())).unit();
+    let mut gateway = graph();
+    let said = unit.service.launch_graph(&mut gateway, true);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(
+        models_of(&gateway, 1),
+        json!([
+            {"model": MUSE_WONDER},
+            {"provider": META, "model": MUSE_SPARK},
+            {"model": MUSE_SPARK},
+        ])
+    );
+    assert_eq!(
+        unit.service
+            .interview_model(&talk("a"), &UserSettings::default()),
+        MUSE_WONDER
+    );
+    drop(unit);
+    models.push(text(META, MUSE_WONDER));
+    let unit = rig((models, providers, order)).unit();
+    let mut both = graph();
+    unit.service.launch_graph(&mut both, true);
+    assert_eq!(
+        models_of(&both, 1),
+        json!([
+            {"provider": META, "model": MUSE_WONDER},
+            {"model": MUSE_WONDER},
+            {"provider": META, "model": MUSE_SPARK},
+            {"model": MUSE_SPARK},
+        ])
+    );
 }
 
 #[test]
@@ -535,7 +549,7 @@ fn a_reroute_changes_the_run_and_never_the_saved_agent() {
         {"name": "explore_code", "description": "Look through the code",
          "tools": ["read_file"], "model": {"models": [{"model": "tiny-1"}]}},
     ]});
-    let unit = rig((models, providers, order), false).unit();
+    let unit = rig((models, providers, order)).unit();
     unit.rig.store.inner.save_specialist(&saved).unwrap();
     unit.service.snapshot().unwrap();
     let crate::designing::Ready::Run(run) = unit.service.ready(&saved).unwrap() else {

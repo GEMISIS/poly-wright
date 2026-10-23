@@ -284,16 +284,11 @@ pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
 
 /// What a stage of `clarity` says about Muse Wonder: an open stage runs on
 /// it first, and one open by its task does when the task is ambiguous,
-/// both only while the deeper model for ambiguous work is on.
+/// both when Muse Wonder is available.
 pub(crate) fn deeper_note(clarity: Option<Clarity>) -> &'static str {
     match clarity {
-        Some(Clarity::Open) => {
-            " (open work: Muse Wonder first while the deeper model for ambiguous work is on)"
-        }
-        Some(Clarity::ByTask) => {
-            " (Muse Wonder first for an ambiguous task while the deeper model for ambiguous \
-             work is on)"
-        }
+        Some(Clarity::Open) => " (open work: Muse Wonder first when available)",
+        Some(Clarity::ByTask) => " (Muse Wonder first for an ambiguous task, when available)",
         Some(Clarity::Defined) | None => "",
     }
 }

@@ -1060,12 +1060,7 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
         toolless(windowed(META, MUSE_WONDER, None)),
     ];
     let absent = vec![windowed(META, MUSE_SPARK, None)];
-    // On a gateway alone it isn't Meta's, at Meta's price: not used.
-    let gateway = vec![
-        windowed(META, MUSE_SPARK, None),
-        windowed("openrouter", "meta/muse-wonder-1.0", None),
-    ];
-    for models in [&unset, &small, &toolless_wonder, &absent, &gateway] {
+    for models in [&unset, &small, &toolless_wonder, &absent] {
         let catalog = Catalog {
             models,
             providers: &[],
@@ -1076,6 +1071,34 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
             pick(META, MUSE_SPARK, true)
         );
     }
+    // A gateway alone serves it: used, as the route Leviath finds.
+    let gateway = vec![
+        windowed(META, MUSE_SPARK, None),
+        windowed("openrouter", "meta/muse-wonder-1.0", None),
+    ];
+    let catalog = Catalog {
+        models: &gateway,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&open, &catalog, Scope::Agent),
+        pick("openrouter", "meta/muse-wonder-1.0", false)
+    );
+    // Meta and a gateway both serve it: Meta first.
+    let both = vec![
+        windowed("openrouter", "meta/muse-wonder-1.0", None),
+        windowed(META, MUSE_WONDER, None),
+    ];
+    let catalog = Catalog {
+        models: &both,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&open, &catalog, Scope::Agent),
+        pick(META, MUSE_WONDER, true)
+    );
     // Leviath's fallback figure of 128K for a model it has no row for still
     // browses: only a known small window blocks it.
     let fallback = both_muses(Some(128_000));

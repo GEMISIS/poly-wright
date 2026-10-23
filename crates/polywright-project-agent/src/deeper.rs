@@ -1,8 +1,7 @@
 //! Which Muse model a graph's text stages run on, settled in code as each
 //! task launches, and the catalog kept from the last time Leviath was read.
 //!
-//! - **Open work on Muse Wonder** ([`deepen`]): with the user's "Deeper
-//!   model for ambiguous work" on, a stage marked open, or marked `by_task`
+//! - **Open work on Muse Wonder** ([`deepen`]): always on, a stage marked open, or marked `by_task`
 //!   in a task flagged ambiguous ([`Clarity`]), runs on Muse Wonder with
 //!   Muse Spark behind it, when Muse Wonder is set up and can do the stage's
 //!   work (tools, and room to browse). Otherwise it stays on Muse Spark,
@@ -165,7 +164,13 @@ fn put_first(graph: &mut Value, stage: &str, pick: &StagePick) -> bool {
         .first()
         .is_some_and(|first| bare_id(first["model"].as_str().unwrap_or_default()) == MUSE_SPARK);
     if spark {
-        let mut entries = pick.entries();
+        // Meta serves it: Meta's own API first, then the bare name. Another
+        // provider does: the bare name alone, for Leviath to route.
+        let on_meta = pick.route().is_some_and(|route| route.provider == META);
+        let mut entries = match on_meta {
+            true => pick.entries(),
+            false => vec![json!({"model": MUSE_WONDER})],
+        };
         entries.append(models);
         *models = entries;
     }
@@ -234,7 +239,7 @@ impl Service {
 
     /// Ready `graph` for Leviath as a task launches: its clarity markings
     /// taken out, Muse Wonder in front of Muse Spark on its open stages
-    /// when the user allows it ([`deepen`], `ambiguous` for the task's
+    /// when it is available ([`deepen`], `ambiguous` for the task's
     /// flag), and Meta's own API first for each Muse model ([`pin_meta`]).
     /// Returns why any stage runs on Muse Wonder. What the task runner
     /// offers is read once here; when it can't be read, nothing moves.
@@ -249,10 +254,7 @@ impl Service {
             providers: &providers,
             order: &order,
         };
-        let said = match self.user_settings().deeper_model {
-            true => deepen(graph, &marks, ambiguous, &catalog),
-            false => Vec::new(),
-        };
+        let said = deepen(graph, &marks, ambiguous, &catalog);
         pin_meta(graph, &catalog);
         said
     }
@@ -274,22 +276,18 @@ impl Service {
 
     /// The model the setup interview `id` runs on, chosen at its first turn
     /// and kept, so an interview never changes model part way through:
-    /// Muse Wonder on Meta when the user allows the deeper model, keeps
-    /// Muse Spark, and Leviath (as last read, or read now when it hasn't
+    /// Muse Wonder on Meta when the user keeps Muse Spark and Leviath (as last read, or read now when it hasn't
     /// been) has Muse Wonder set up on Meta, taking tools with room to
     /// browse. Otherwise the user's model, quietly.
     pub(crate) fn interview_model(&self, id: &ConversationId, settings: &UserSettings) -> String {
         if let Some(chosen) = self.state().interview_models.get(id) {
             return chosen.clone();
         }
-        let deeper = settings.deeper_model && bare_id(&settings.model) == MUSE_SPARK;
+        let deeper = bare_id(&settings.model) == MUSE_SPARK;
         let wonder = deeper
             && self.models_known().is_some_and(|snapshot| {
                 snapshot.0.iter().any(|model| {
-                    model.configured
-                        && model.provider == META
-                        && bare_id(&model.model) == MUSE_WONDER
-                        && can_browse(model)
+                    model.configured && bare_id(&model.model) == MUSE_WONDER && can_browse(model)
                 })
             });
         let chosen = match wonder {
