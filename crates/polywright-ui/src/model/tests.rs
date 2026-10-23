@@ -535,6 +535,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 name: "Mesh".to_string(),
                 description: String::new(),
                 read_only: true,
+                focus: None,
                 needs: vec![],
                 regions: Vec::new(),
                 model_reason: String::new(),

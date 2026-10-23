@@ -197,7 +197,9 @@ fn a_configured_lyria_model_makes_the_music_and_the_old_graph_is_repaired() {
             "media",
             "panel",
             "maintained",
-            "live_view_protocol"
+            "live_view_protocol",
+            "focus",
+            "project_map"
         ])
     );
     // A plan that failed fails the run; it does not render from nothing.

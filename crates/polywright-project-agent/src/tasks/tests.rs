@@ -301,6 +301,7 @@ fn guide_me_asks_before_running_a_specialist() {
         items: Vec::new(),
         target: None,
         new_panels: Vec::new(),
+        focus: None,
     };
     let question = dispatch_question(&args);
     assert_eq!(

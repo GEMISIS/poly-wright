@@ -191,6 +191,11 @@ pub struct DispatchArgs {
     /// for, which it may create; one new panel when there are none.
     #[serde(default)]
     pub new_panels: Vec<String>,
+    /// What this task centres on, in words about the work ("the save
+    /// dialog's layout"), beside the agent's own focus. Never folders, and
+    /// never a fence: the agent still changes what the task needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -475,6 +480,9 @@ pub struct ProposedAgent {
     /// Whether it only reads, never changing files or running commands.
     #[serde(default)]
     pub read_only: bool,
+    /// What its work centres on, in words about the work, never folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     /// Why it needs an agent of its own rather than the Project Agent, such
     /// as a type of file Meta's models can't make.
     pub why: String,
@@ -493,6 +501,7 @@ impl ProposedAgent {
             read_only: self.read_only,
             consumes: self.consumes.clone(),
             produces: self.produces.clone(),
+            focus: self.focus.clone(),
         }
     }
 }
@@ -513,6 +522,10 @@ pub struct CreateSpecialistArgs {
     /// The project's kinds it hands back, such as a `shot`'s `frame`.
     #[serde(default)]
     pub produces: Vec<KindRef>,
+    /// What its work centres on, in words about the work ("the UI, not
+    /// other parts of the system"), never folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
 }
 
 /// Keep something the user attached as part of the project: as a file
@@ -598,6 +611,9 @@ pub struct SpecialistDraft {
     pub description: String,
     /// Whether it only reads.
     pub read_only: bool,
+    /// What its work centres on, in words about the work, never folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     /// The content types its model has to read or write.
     #[serde(default)]
     pub needs: Vec<ContentNeed>,
@@ -905,6 +921,7 @@ mod tests {
                 read_only: true,
                 consumes: vec![],
                 produces: vec![],
+                focus: None,
             }
         );
         let args: CheckCapabilityArgs = serde_json::from_value(json!({
@@ -1071,6 +1088,7 @@ mod tests {
                 items: vec![],
                 target: None,
                 new_panels: Vec::new(),
+                focus: None,
             }
         );
     }
@@ -1300,6 +1318,7 @@ mod tests {
             items: vec!["shot/opening".to_string()],
             target: Some("shot/opening".to_string()),
             new_panels: vec!["level-editor".to_string()],
+            focus: None,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

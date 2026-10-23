@@ -187,6 +187,8 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             cost_micros: None,
             notes: Vec::new(),
             outputs: Vec::new(),
+            areas: Vec::new(),
+            beyond_focus: None,
         }),
         ..task(id, title, TaskStatus::Succeeded)
     }
@@ -344,6 +346,7 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
         name: "Mesh checker".to_string(),
         description: "Checks 3D models for holes and flipped faces.".to_string(),
         read_only: false,
+        focus: None,
         needs: vec![obj_need()],
         regions: Vec::new(),
         model_reason: String::new(),

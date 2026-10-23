@@ -134,10 +134,47 @@ fn at_most_so_many_files_go_and_missing_ones_stay_behind() {
         .unwrap();
     assert_eq!(handed.attachments.len(), MAX_ATTACHED);
     let text = handed.context.unwrap().1;
+    // What doesn't fit in the project is there to browse; what is kept on
+    // this machine alone can't be, and is counted.
     assert!(
-        text.ends_with("1 more of their files were not attached: at most 16 go with one task."),
+        text.ends_with(
+            "Not attached, to read with your tools when the task needs them (at most 16 files \
+             and 8 MB go with one task): art/b16.png\n1 more of their files, kept on this \
+             machine alone, did not fit and were not attached."
+        ),
         "{text}"
     );
+}
+
+#[test]
+fn files_past_the_byte_budget_are_listed_to_browse() {
+    let rig = rig();
+    let root = rig.project.root.clone();
+    let mut big = item("shot/big");
+    // A kept-local file that fits but can't be read is left out.
+    std::fs::create_dir_all(root.join(".polywright/local/blobs/dir")).unwrap();
+    big.parts.push(part(
+        "boards",
+        ".polywright/local/blobs/dir",
+        "image/png",
+        b"x",
+    ));
+    let half = vec![b'x'; (MAX_ATTACHED_BYTES / 2) as usize];
+    for name in ["art/a.png", "art/b.png", "art/c.png"] {
+        std::fs::write(root.join(name), &half).unwrap();
+        big.parts.push(part("boards", name, "image/png", &half));
+    }
+    rig.store.inner.save_item(&big).unwrap();
+    let unit = rig.unit();
+    let handed = unit
+        .service
+        .hand_items(&handing("coder", &["shot/big"], None), &json!({}))
+        .unwrap();
+    // Two halves fill the budget; the third is the agent's to read.
+    assert_eq!(handed.attachments.len(), 2);
+    let text = handed.context.unwrap().1;
+    assert!(text.ends_with("go with one task): art/c.png"), "{text}");
+    assert!(!text.contains("kept on this machine"), "{text}");
 }
 
 #[test]

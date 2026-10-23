@@ -184,6 +184,8 @@ pub fn task_result(result: &RunResult) -> TaskResult {
             })
             .collect(),
         cost_micros: result.cost.cost_usd.as_deref().and_then(cost_micros),
+        areas: Vec::new(),
+        beyond_focus: None,
     }
 }
 

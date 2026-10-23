@@ -261,6 +261,15 @@ fn body(
                 }
             }
         }
+        if let Some(line) = areas_line(&result.areas) {
+            ui.add_space(space::S8);
+            let line = Text::Callout.color(line, p.text_secondary);
+            ui.add(egui::Label::new(line).wrap());
+        }
+        if let Some(beyond) = &result.beyond_focus {
+            section(ui, BEYOND_FOCUS);
+            markdown(ui, beyond);
+        }
         if !result.notes.is_empty() {
             ui.add_space(space::S8);
             disclosure(ui, "Details", |ui| {
@@ -290,6 +299,23 @@ fn body(
         });
     }
     ui.add_space(space::S12);
+}
+
+/// The heading over what a task's agent changed outside its focus, and why.
+pub(crate) const BEYOND_FOCUS: &str = "Beyond the focus";
+
+/// What a task's details say about the areas its changes touch, when they
+/// touch any.
+pub(crate) fn areas_line(areas: &[String]) -> Option<String> {
+    match areas {
+        [] => None,
+        [one] => Some(format!("Touches {one}.")),
+        many => Some(format!(
+            "Touches {} areas: {}.",
+            many.len(),
+            many.join(", ")
+        )),
+    }
 }
 
 /// What a task's details say about its sub-agents, while it has any.

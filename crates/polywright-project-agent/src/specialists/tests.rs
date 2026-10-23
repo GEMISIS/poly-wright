@@ -30,21 +30,29 @@ fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
         read_only: true,
         consumes: Vec::new(),
         produces: Vec::new(),
+        focus: None,
     };
     assert_eq!(
         creator_task(&args),
         "Design a specialist for this purpose:\nCheck meshes for holes\n\nIt only reads: yes: it \
          never changes a file or runs a command.\nContent its model must handle: read model/obj \
-         (it reads the meshes).\nKinds it consumes: none named.\nKinds it produces: none named."
+         (it reads the meshes).\nKinds it consumes: none named.\nKinds it produces: none named.\n\
+         Its focus: none given; write one in words from the purpose and the project's domain \
+         when its work centres on one part of the project."
     );
     let writes = CreateSpecialistArgs {
         needs: Vec::new(),
         read_only: false,
+        focus: Some(" the UI, not other parts of the system. ".to_string()),
         ..args
     };
     let text = creator_task(&writes);
     assert!(
         text.contains("It only reads: no: it may change files"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("\nIts focus, in words: the UI, not other parts of the system."),
         "{text}"
     );
     assert!(
@@ -245,6 +253,7 @@ fn specialist_for(graph: Value) -> ProjectSpecialist {
         name: "Mesh checker".to_string(),
         description: "Checks meshes".to_string(),
         read_only: true,
+        focus: None,
         needs: Vec::new(),
         regions: Vec::new(),
         model_reason: String::new(),

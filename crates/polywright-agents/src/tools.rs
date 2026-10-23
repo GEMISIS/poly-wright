@@ -53,6 +53,13 @@ const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the us
     render live into a panel's live_view: the specialist is then given the live view protocol to \
     write the client from, and checks it with `polywright surface-test`. False otherwise.";
 
+/// What a specialist's `focus` is, wherever one is written.
+const FOCUS_HELP: &str = "What its work centres on, in plain words about the work from the \
+    user's request and the project's domain, such as \"the UI, not other parts of the \
+    system\" or \"the docs and examples\". Never folders, paths or globs, and never a limit: \
+    it changes whatever its tasks need elsewhere, properly, and says why. Leave it out for an \
+    agent whose work goes wherever each task leads.";
+
 /// What `new_panels` on a dispatch means.
 const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
     one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
@@ -376,6 +383,10 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
                     "maxItems": 6,
                     "description": NEW_PANELS_HELP
+                },
+                "focus": {
+                    "type": "string",
+                    "description": "Optional: what this task centres on, in plain words about the work, such as \"the save dialog's layout\". Never folders or paths, and never a limit: the specialist still changes what the task needs elsewhere, and says why."
                 }
             },
             "required": ["specialist", "title", "task"],
@@ -735,6 +746,7 @@ fn proposed_agent() -> Value {
             "consumes": kind_refs("The kinds it works from, by id, such as the items that keep its pictures consistent."),
             "produces": kind_refs("The kinds it makes: what its run hands back becomes items of these."),
             "read_only": {"type": "boolean", "description": "true when it only reads and reports."},
+            "focus": text(FOCUS_HELP),
             "why": text("Why it needs an agent of its own, such as a type Meta's models can't make (check_capability says which).")
         },
         "required": ["id", "name", "purpose", "why"],
@@ -863,7 +875,11 @@ fn create_specialist() -> ToolSpec {
                     "description": "true when it only reads and reports. false when it must change files; then each shell command it runs asks the user."
                 },
                 "consumes": kind_refs("The project's kinds it works from, such as the pictures that keep a look consistent. Leave it out when the work is not about the project's items."),
-                "produces": kind_refs("The project's kinds it makes: what its run hands back becomes items of these kinds. Leave it out when it only changes files.")
+                "produces": kind_refs("The project's kinds it makes: what its run hands back becomes items of these kinds. Leave it out when it only changes files."),
+                "focus": {
+                    "type": "string",
+                    "description": FOCUS_HELP
+                }
             },
             "required": ["purpose", "read_only"],
             "additionalProperties": false
@@ -1082,6 +1098,10 @@ pub(crate) fn specialist_draft() -> Value {
             "read_only": {
                 "type": "boolean",
                 "description": "true when no stage can change files or run commands."
+            },
+            "focus": {
+                "type": "string",
+                "description": FOCUS_HELP
             },
             "needs": content_needs("The content its model must read or write that its kinds do not already say. Usually empty when it consumes or produces kinds."),
             "model_reason": {

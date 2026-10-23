@@ -88,6 +88,7 @@ pub(crate) fn agent(
         name: id.to_string(),
         description: String::new(),
         read_only: false,
+        focus: None,
         needs: Vec::new(),
         consumes: consumes.iter().map(|k| kind(k)).collect(),
         produces: produces.iter().map(|k| kind(k)).collect(),

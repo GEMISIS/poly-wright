@@ -44,6 +44,21 @@ pub(crate) const DRAWING: &str = "drawing";
 /// to, so one dispatch can't flood its model with pictures.
 pub(crate) const MAX_ATTACHED: usize = 16;
 
+/// The most bytes a dispatch attaches in all. Small named items go whole;
+/// what doesn't fit is listed by path for the agent to browse with its
+/// tools, as it browses the rest of the project.
+pub(crate) const MAX_ATTACHED_BYTES: u64 = 8 * 1024 * 1024;
+
+/// What a dispatch's files came to: those attached, those in the project
+/// left for the agent to browse, and how many kept on this machine alone
+/// didn't fit.
+#[derive(Debug, Default)]
+struct Attached {
+    files: Vec<TaskAttachment>,
+    browse: Vec<String>,
+    left: usize,
+}
+
 /// What a dispatch's items give its task.
 #[derive(Debug, Default)]
 pub(crate) struct Handed {
@@ -160,12 +175,25 @@ impl Service {
                 }
             }
         }
-        let (attachments, left) = self.attach(&files, graph);
+        let Attached {
+            files: attachments,
+            browse,
+            left,
+        } = self.attach(&files, graph);
+        if !browse.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, to read with your tools when the task needs them (at most \
+                 {MAX_ATTACHED} files and {} MB go with one task): {}",
+                MAX_ATTACHED_BYTES / (1024 * 1024),
+                browse.join(", ")
+            );
+        }
         if left > 0 {
             let _ = writeln!(
                 text,
-                "{left} more of their files were not attached: at most {MAX_ATTACHED} go with \
-                 one task."
+                "{left} more of their files, kept on this machine alone, did not fit and were \
+                 not attached."
             );
         }
         Ok(Handed {
@@ -237,25 +265,43 @@ impl Service {
         }
     }
 
-    /// The attachments for `files`, at most [`MAX_ATTACHED`] of them, and
-    /// how many were left out. A file missing from the project is left out
-    /// too; one kept in `.polywright/local/`, which no workspace copies,
-    /// goes as its bytes.
-    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value) -> (Vec<TaskAttachment>, usize) {
+    /// The attachments for `files`, in order while at most [`MAX_ATTACHED`]
+    /// of them and [`MAX_ATTACHED_BYTES`] in all fit; the project files
+    /// that don't, by path, to browse; and how many kept on this machine
+    /// alone didn't fit. A file missing from the project is left out; one
+    /// kept in `.polywright/local/`, which no workspace copies, goes as its
+    /// bytes, so it can't be browsed.
+    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value) -> Attached {
         let local = format!("{MARKER_DIR}/local/");
         let root = &self.project.root;
-        let mut attached = Vec::new();
+        let mut out = Attached::default();
+        let mut bytes = 0;
         for (key, part) in files.iter().filter(|(_, part)| !part.is_orphaned(root)) {
             let path = part.path.as_str();
-            let content = match path.starts_with(&local) {
+            let kept_here = path.starts_with(&local);
+            let fits =
+                out.files.len() < MAX_ATTACHED && bytes + part.blob.size <= MAX_ATTACHED_BYTES;
+            match (fits, kept_here) {
+                (true, _) => {}
+                (false, true) => {
+                    out.left += 1;
+                    continue;
+                }
+                (false, false) => {
+                    out.browse.push(path.to_string());
+                    continue;
+                }
+            }
+            let content = match kept_here {
                 true => match std::fs::read(root.join(path)) {
-                    Ok(bytes) => AttachmentContent::Bytes(bytes),
+                    Ok(read) => AttachmentContent::Bytes(read),
                     Err(_) => continue,
                 },
                 false => AttachmentContent::Path(path.to_string()),
             };
+            bytes += part.blob.size;
             let mime = part.blob.mime_type.as_str();
-            attached.push(TaskAttachment {
+            out.files.push(TaskAttachment {
                 name: file_name(path),
                 content,
                 mime: mime.to_string(),
@@ -264,9 +310,7 @@ impl Service {
                 caption: Some(format!("{key}: its {}", part.slot)),
             });
         }
-        let left = attached.len().saturating_sub(MAX_ATTACHED);
-        attached.truncate(MAX_ATTACHED);
-        (attached, left)
+        out
     }
 
     /// The project's kinds in words, for the agent creator: each one's

@@ -201,6 +201,16 @@ pub struct TaskResult {
     /// commit of the task's changes. A task with notes cannot be applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The parts of the project its changed files fall in, by the project
+    /// map's top-level structure (`src`, `docs`, `.` for the root's own
+    /// files), worked out by PolyWright, not taken on the agent's word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<String>,
+    /// What its report says it changed outside its focus, and why: the
+    /// "Beyond the focus" section every working agent writes. `None` when
+    /// the report has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beyond_focus: Option<String>,
 }
 
 /// A file a task's run handed back beside its answer.
@@ -498,6 +508,8 @@ mod tests {
                 outputs: Vec::new(),
                 cost_micros: Some(1200),
                 notes: vec!["the commit failed: hook rejected it".to_string()],
+                areas: Vec::new(),
+                beyond_focus: None,
             }),
             disposition: TaskDisposition::Applied,
             sub_agents: 2,

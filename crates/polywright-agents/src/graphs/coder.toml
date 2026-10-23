@@ -122,6 +122,21 @@ type = { kind = "text", multiline = true }
 description = "The title of the panel the user started this task from, when they did. Empty otherwise."
 binds = [{ region = "panel" }]
 
+# What the work centres on, in words, with how to treat it: PolyWright's
+# focus contract. Never a fence: the coder changes what the task needs
+# elsewhere, properly, and says why under "Beyond the focus".
+[[graph.inputs]]
+name = "focus"
+type = { kind = "text", multiline = true }
+description = "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change."
+binds = [{ region = "focus" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change."
+binds = [{ region = "project_map" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -137,6 +152,8 @@ regions = [
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
@@ -530,7 +547,10 @@ to see which files changed, and `decisions` to see why. Read those files and
 check:
 - Correctness: does it do what `task` asks, meet every line of `acceptance`,
   and respect every line of `constraints`?
-- Scope: nothing beyond the task, nothing under `.polywright/`, no commits.
+- Scope: nothing beyond what the task needs, nothing under `.polywright/`,
+  no commits. A change outside `focus` is right when the task needs it and
+  it is made properly (the fix where the problem is, not a workaround);
+  check that `changelog` or `decisions` says why.
 - Tests: do they prove the acceptance criteria, or only exercise the code?
 - Edge cases, error handling, conventions, and obvious security problems.
 
@@ -691,7 +711,7 @@ tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (one line each); Tests (commands and results); Caveats. When `blockers` holds anything, lead with 'Blocked:' and the decision the user must make, with the options and your recommendation." }
+output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (one line each); Tests (commands and results); Beyond the focus (what you changed outside `focus` and why, or 'Nothing.'); Caveats. When `blockers` holds anything, lead with 'Blocked:' and the decision the user must make, with the options and your recommendation." }
 system_prompt = """
 Report what you did, for the Project Agent and the user who asked for it.
 They will see the diff; what they cannot see is what you ran and decided.
@@ -703,7 +723,9 @@ They will see the diff; what they cannot see is what you ran and decided.
 3. Tests: the commands you ran and their results, the tests you added or
    changed, and whether anything regressed against `baseline`. Say plainly if
    tests were not run, or failed, and name any command the user denied.
-4. Caveats: details you decided (`decisions`), anything you could not verify,
+4. Beyond the focus: what you changed outside `focus`, and why the task
+   needed it, one line each; "Nothing." when you stayed within it.
+5. Caveats: details you decided (`decisions`), anything you could not verify,
    and loose ends.
 
 If `blockers` holds anything, lead with "Blocked:" and that decision instead,

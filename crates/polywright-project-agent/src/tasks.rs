@@ -357,6 +357,7 @@ impl Service {
         self.designer_inputs(&mut launch);
         self.creator_inputs(&mut launch);
         self.media_input(&mut launch);
+        self.focus_input(&mut launch);
         self.project_map_input(&mut launch);
         // Every specialist hears how much the user wants to be consulted, so
         // it asks about what they would want a say in, and decides the rest.
@@ -859,6 +860,11 @@ impl Service {
         // is fenced.
         let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
+        // The floor comes first: PolyWright's own item records, written
+        // next, are not the agent's. What the agent reported beyond its
+        // focus is read before PolyWright adds to its summary.
+        self.hold_floor(&mut record, &mut result);
+        crate::focus::read_beyond(&record, &mut result);
         // What its run handed back joins the workspace's changes as items,
         // and so do the files the starting setup made in a kind's folder.
         self.keep_outputs(&record, &status, &mut result);
@@ -882,6 +888,7 @@ impl Service {
                 "PolyWright couldn't list the files the task changed: {error}"
             )),
         }
+        self.mark_areas(&record, &mut result);
         record.status = status;
         // Whatever ran below it is over with it.
         record.sub_agents = 0;

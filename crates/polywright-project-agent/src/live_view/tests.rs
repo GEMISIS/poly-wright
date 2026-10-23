@@ -13,6 +13,7 @@ fn args(live_view: bool) -> DispatchArgs {
         items: Vec::new(),
         target: None,
         new_panels: Vec::new(),
+        focus: None,
     }
 }
 

@@ -58,6 +58,7 @@ mod editor;
 mod evidence;
 mod explore;
 mod fence;
+mod focus;
 mod generate;
 mod item_tools;
 mod items;

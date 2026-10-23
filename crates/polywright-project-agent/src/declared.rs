@@ -18,11 +18,11 @@ use serde_json::{Value, json};
 
 /// What each input PolyWright sends is, and the share of the window its
 /// region gets; any other gets [`OTHER`].
-const KNOWN: [(&str, &str, &str); 7] = [
+const KNOWN: [(&str, &str, &str); 9] = [
     (
         "items",
         "3%",
-        "The project's items this task works on, one per line. Their files are attached.",
+        "The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.",
     ),
     (
         "panel",
@@ -53,6 +53,18 @@ const KNOWN: [(&str, &str, &str); 7] = [
         "drawing",
         "2%",
         "How to draw the pictures the project's kinds set rules for.",
+    ),
+    (
+        "focus",
+        "1%",
+        "What this work centres on, in words (the agent's focus and this task's), and how to \
+         treat it: where the work centres, never a limit on what to change.",
+    ),
+    (
+        "project_map",
+        "4%",
+        "Where things live in the project, as orientation: what each top-level area holds, its \
+         workflows and conventions. Not a limit on what to change.",
     ),
 ];
 

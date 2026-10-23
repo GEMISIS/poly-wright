@@ -267,6 +267,7 @@ impl Service {
                 items: Vec::new(),
                 target: None,
                 new_panels: Vec::new(),
+                focus: None,
             },
             definition,
             conversation: id.clone(),

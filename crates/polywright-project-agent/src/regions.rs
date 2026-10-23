@@ -5,10 +5,11 @@
 //! (see [`choices`]), the way model choices are.
 //!
 //! - **Declared inputs** ([`declare_inputs`]): everything PolyWright sends a
-//!   project agent (`items`, `media`, `panel`, `drawing` for an agent that
-//!   makes pictures to a size, `live_view_protocol` for one that changes
-//!   files) is a declared text input bound to a region, because Leviath
-//!   refuses context a graph doesn't declare.
+//!   project agent (`items`, `media`, `panel`, `focus`, `project_map`,
+//!   `drawing` for an agent that makes pictures to a size,
+//!   `live_view_protocol` for one that changes files) is a declared text
+//!   input bound to a region, because Leviath refuses context a graph
+//!   doesn't declare.
 //! - **Media regions are pinned**: a picture a stage must see whole (a
 //!   character sheet, a style reference) is never summarized or evicted.
 //! - **The task and the brief are never compacted**: they are what the run
@@ -23,6 +24,8 @@ use polywright_core::specialist::RegionChoice;
 use serde_json::{Value, json};
 
 use crate::declared::known;
+use crate::explore::PROJECT_MAP;
+use crate::focus::FOCUS;
 use crate::items::{DRAWING, ITEMS};
 use crate::live_view::LIVE_VIEW_PROTOCOL;
 use crate::media::MEDIA;
@@ -62,13 +65,15 @@ const NEVER_COMPACTED: [&str; 2] = ["task", "brief"];
 
 /// The inputs PolyWright declares on every project agent: what a stage that
 /// makes media must not see, beside the brief.
-pub(crate) const DECLARED_INPUTS: [&str; 6] = [
+pub(crate) const DECLARED_INPUTS: [&str; 8] = [
     ITEMS,
     MEDIA,
     PANEL,
     "maintained",
     DRAWING,
     LIVE_VIEW_PROTOCOL,
+    FOCUS,
+    PROJECT_MAP,
 ];
 
 /// What a repair says, by the region it concerns.
@@ -301,7 +306,15 @@ fn ensure(layout: &mut Value, name: &str, reasons: &mut Reasons) {
 /// Declare an input and region for each thing PolyWright sends a project
 /// agent that `graph` doesn't take yet.
 pub(crate) fn declare_inputs(graph: &mut Value, facts: &Facts) -> Reasons {
-    let mut wanted = vec![ITEMS, MEDIA, PANEL, "autonomy", "maintained"];
+    let mut wanted = vec![
+        ITEMS,
+        MEDIA,
+        PANEL,
+        "autonomy",
+        "maintained",
+        FOCUS,
+        PROJECT_MAP,
+    ];
     if facts.drawing {
         wanted.push(DRAWING);
     }

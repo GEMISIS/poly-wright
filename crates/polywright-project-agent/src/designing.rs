@@ -168,6 +168,7 @@ impl Service {
             items: Vec::new(),
             target: None,
             new_panels: Vec::new(),
+            focus: None,
         };
         let started = match self.run_problem() {
             Some(_) => false,
@@ -318,6 +319,7 @@ impl Service {
             name: draft.name,
             description: draft.description,
             read_only,
+            focus: chosen_focus(draft.focus.as_deref(), args.focus.as_deref()),
             regions: region_choices,
             needs: merged(&declared, &repair::all_content(&needs)),
             route: None,
@@ -475,6 +477,17 @@ fn is_named(model: &ModelInfo, name: &str) -> bool {
         Some((provider, id)) if provider == model.provider => model.model == id,
         _ => model.model == name || bare_id(&model.model) == name,
     }
+}
+
+/// The focus a design keeps: the creator's words when it wrote any,
+/// otherwise the ones it was asked with; `None` when neither says one.
+pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option<String> {
+    [drafted, asked]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|focus| !focus.is_empty())
+        .map(str::to_string)
 }
 
 /// Which model each stage runs on, in words.

@@ -96,6 +96,7 @@ impl Service {
             items: Vec::new(),
             target: None,
             new_panels: Vec::new(),
+            focus: None,
         };
         let started = match self.dispatch_problem(CODER) {
             Some(problem) => Err(problem),

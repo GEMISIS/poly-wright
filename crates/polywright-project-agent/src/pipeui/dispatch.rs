@@ -72,6 +72,7 @@ impl Service {
             items: dispatch.request.items.iter().map(key_text).collect(),
             target: dispatch.request.target.as_ref().map(key_text),
             new_panels: Vec::new(),
+            focus: None,
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

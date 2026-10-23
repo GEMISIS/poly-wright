@@ -455,6 +455,17 @@ impl Service {
         if !takes {
             return None;
         }
+        let lines: Vec<String> = self
+            .maintained_files()
+            .into_iter()
+            .map(|(path, what)| format!("{path} — {}", what.join("; ")))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// The files the project's working panels bind, each with the panels
+    /// that show it, in words.
+    pub(crate) fn maintained_files(&self) -> BTreeMap<String, Vec<String>> {
         let workspace = self.store.load_workspace().unwrap_or_default();
         let mut shown: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for view in workspace.views.iter().filter(|view| view.error.is_none()) {
@@ -466,11 +477,7 @@ impl Service {
                 shown.entry(path).or_default().push(what.clone());
             }
         }
-        let lines: Vec<String> = shown
-            .into_iter()
-            .map(|(path, what)| format!("{path} — {}", what.join("; ")))
-            .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
+        shown
     }
 }
 

@@ -223,6 +223,8 @@ fn results_carry_summary_artifacts_and_cost() {
                 sha256: Some("ab".repeat(32)),
                 size: Some(12)
             }],
+            areas: Vec::new(),
+            beyond_focus: None,
         }
     );
     assert_eq!(

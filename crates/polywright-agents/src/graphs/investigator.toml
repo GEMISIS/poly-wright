@@ -82,6 +82,21 @@ type = { kind = "text", multiline = true }
 description = "How to check and build a live app view's client, when the task concerns one: the protocol text."
 binds = [{ region = "live_view_protocol" }]
 
+# What the work centres on, in words, with how to treat it: PolyWright's
+# focus contract. It only reads, so the focus says where its answer
+# centres, and the map where things live.
+[[graph.inputs]]
+name = "focus"
+type = { kind = "text", multiline = true }
+description = "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change."
+binds = [{ region = "focus" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change."
+binds = [{ region = "project_map" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -95,6 +110,8 @@ regions = [
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "architecture", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "README.md"] } },
@@ -106,7 +123,7 @@ regions = [
     # something.
     { name = "findings", kind = "pinned", budget = "6%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "files", kind = "compacting", budget = { percent = "40%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files", kind = "compacting", budget = { percent = "35%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "3%", max = 24000 }, volatility = "grows" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
 ]

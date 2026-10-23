@@ -633,5 +633,47 @@ pub(crate) fn stage_needs_for(
     stages
 }
 
+/// A focus in words for `specialist` when it has none and consumes kinds:
+/// an agent saved before focus existed works on its kinds' items, so its
+/// focus is what it was made for (the first sentence of its description)
+/// and those kinds, by name and description from `catalog`. Plain text,
+/// never paths, and the same every time. `None` when it has a focus of its
+/// own, or consumes no kind.
+pub(crate) fn derived_focus(
+    specialist: &ProjectSpecialist,
+    catalog: &KindCatalog,
+) -> Option<String> {
+    if specialist.focus.is_some() || specialist.consumes.is_empty() {
+        return None;
+    }
+    let kinds: Vec<String> = specialist
+        .consumes
+        .iter()
+        .map(|named| {
+            let def = catalog.get(named.kind.as_str());
+            let name = def.map_or(named.kind.as_str(), |def| def.name.as_str());
+            let name = match &named.slot {
+                Some(slot) => format!("{name}'s {slot}"),
+                None => name.to_string(),
+            };
+            let about = def.map(|def| def.description.trim().trim_end_matches('.'));
+            match about.filter(|about| !about.is_empty()) {
+                Some(about) => format!("{name} ({about})"),
+                None => name,
+            }
+        })
+        .collect();
+    let made_for = specialist.description.trim();
+    let made_for = made_for
+        .split_once(". ")
+        .map_or(made_for, |(first, _)| first)
+        .trim_end_matches('.');
+    let centre = format!("the project's {}", kinds.join(", "));
+    Some(match made_for.is_empty() {
+        true => format!("Its work centres on {centre}."),
+        false => format!("{made_for}. Its work centres on {centre}."),
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
