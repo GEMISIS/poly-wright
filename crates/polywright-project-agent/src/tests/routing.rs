@@ -103,6 +103,7 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         name: format!("{id} name"),
         description: format!("does {id} work"),
         read_only,
+        focus: None,
         needs,
         regions: Vec::new(),
         model_reason: String::new(),

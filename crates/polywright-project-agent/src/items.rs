@@ -16,6 +16,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use leviath_core::mime::{MimeRegistry, MimeType};
 use polywright_backend::tools::DispatchArgs;
@@ -43,6 +44,36 @@ pub(crate) const DRAWING: &str = "drawing";
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
 pub(crate) const MAX_ATTACHED: usize = 16;
+
+/// The most bytes a dispatch attaches in all. Small named items go whole;
+/// what doesn't fit is listed by path for the agent to browse with its
+/// tools, as it browses the rest of the project.
+pub(crate) const MAX_ATTACHED_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The most paths a dispatch's items context lists in one line; the rest
+/// are counted.
+pub(crate) const MAX_LISTED: usize = 50;
+
+/// What a dispatch's files came to: those attached, those in the task's
+/// copy left for the agent to browse, and those that didn't fit and aren't
+/// in its copy (kept on this machine alone, or left out by the project's
+/// ignore files), which it can't read.
+#[derive(Debug, Default)]
+struct Attached {
+    files: Vec<TaskAttachment>,
+    browse: Vec<String>,
+    unreadable: Vec<String>,
+}
+
+/// `paths`, comma-separated, at most [`MAX_LISTED`] of them, then how many
+/// more.
+fn listed(paths: &[String]) -> String {
+    let shown = paths.iter().take(MAX_LISTED).cloned().collect::<Vec<_>>();
+    match paths.len().saturating_sub(MAX_LISTED) {
+        0 => shown.join(", "),
+        more => format!("{}, and {more} more", shown.join(", ")),
+    }
+}
 
 /// What a dispatch's items give its task.
 #[derive(Debug, Default)]
@@ -121,9 +152,15 @@ impl Service {
             .map_err(|error| format!("PolyWright couldn't read the item {key}: {error}"))
     }
 
-    /// What the items `args` names give its task, whose graph is `graph`;
-    /// for an agent that produces kinds, how its run's files become items.
-    pub(crate) fn hand_items(&self, args: &DispatchArgs, graph: &Value) -> Result<Handed, String> {
+    /// What the items `args` names give its task, whose graph is `graph` and
+    /// whose copy of the project is the folder `copy`; for an agent that
+    /// produces kinds, how its run's files become items.
+    pub(crate) fn hand_items(
+        &self,
+        args: &DispatchArgs,
+        graph: &Value,
+        copy: &Path,
+    ) -> Result<Handed, String> {
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
@@ -147,25 +184,42 @@ impl Service {
             .collect::<Result<Vec<_>, _>>()?;
         let mut seen: BTreeSet<ItemKey> = keys.iter().cloned().collect();
         let mut text = String::new();
-        let mut files: Vec<(ItemKey, PartRef)> = Vec::new();
+        // The items it names go first, then the ones they link to: what was
+        // asked for is attached before its references.
+        let (mut files, mut linked) = (Vec::new(), Vec::new());
         for key in &keys {
             let Some(item) = self.gather(key, "- ", &mut text, &mut files) else {
                 continue;
             };
             for link in &item.refs {
-                let linked = link.key();
-                if seen.insert(linked.clone()) {
+                let to = link.key();
+                if seen.insert(to.clone()) {
                     let lead = format!("  - through {}: ", link.name);
-                    self.gather(&linked, &lead, &mut text, &mut files);
+                    self.gather(&to, &lead, &mut text, &mut linked);
                 }
             }
         }
-        let (attachments, left) = self.attach(&files, graph);
-        if left > 0 {
+        files.extend(linked);
+        let Attached {
+            files: attachments,
+            browse,
+            unreadable,
+        } = self.attach(&files, graph, copy);
+        if !browse.is_empty() {
             let _ = writeln!(
                 text,
-                "{left} more of their files were not attached: at most {MAX_ATTACHED} go with \
-                 one task."
+                "Not attached, to read with your tools when the task needs them (at most \
+                 {MAX_ATTACHED} files and {} MB go with one task): {}",
+                MAX_ATTACHED_BYTES / (1024 * 1024),
+                listed(&browse)
+            );
+        }
+        if !unreadable.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, and not in this task's copy of the project (kept on this machine \
+                 alone, or left out by the project's ignore files), so they can't be read: {}",
+                listed(&unreadable)
             );
         }
         Ok(Handed {
@@ -237,25 +291,40 @@ impl Service {
         }
     }
 
-    /// The attachments for `files`, at most [`MAX_ATTACHED`] of them, and
-    /// how many were left out. A file missing from the project is left out
-    /// too; one kept in `.polywright/local/`, which no workspace copies,
-    /// goes as its bytes.
-    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value) -> (Vec<TaskAttachment>, usize) {
+    /// The attachments for `files`, in order while at most [`MAX_ATTACHED`]
+    /// of them and [`MAX_ATTACHED_BYTES`] in all fit; the files in the
+    /// task's copy `copy` that don't, by path, to browse; and those not in
+    /// it that don't, which can't be read. A file missing from the project
+    /// is left out; one kept in `.polywright/local/`, which no workspace
+    /// copies, goes as its bytes.
+    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value, copy: &Path) -> Attached {
         let local = format!("{MARKER_DIR}/local/");
         let root = &self.project.root;
-        let mut attached = Vec::new();
+        let mut out = Attached::default();
+        let mut bytes = 0;
         for (key, part) in files.iter().filter(|(_, part)| !part.is_orphaned(root)) {
             let path = part.path.as_str();
-            let content = match path.starts_with(&local) {
+            let kept_here = path.starts_with(&local);
+            let fits =
+                out.files.len() < MAX_ATTACHED && bytes + part.blob.size <= MAX_ATTACHED_BYTES;
+            if !fits {
+                let reachable = !kept_here && copy.join(path).is_file();
+                match reachable {
+                    true => out.browse.push(path.to_string()),
+                    false => out.unreadable.push(path.to_string()),
+                }
+                continue;
+            }
+            let content = match kept_here {
                 true => match std::fs::read(root.join(path)) {
-                    Ok(bytes) => AttachmentContent::Bytes(bytes),
+                    Ok(read) => AttachmentContent::Bytes(read),
                     Err(_) => continue,
                 },
                 false => AttachmentContent::Path(path.to_string()),
             };
+            bytes += part.blob.size;
             let mime = part.blob.mime_type.as_str();
-            attached.push(TaskAttachment {
+            out.files.push(TaskAttachment {
                 name: file_name(path),
                 content,
                 mime: mime.to_string(),
@@ -264,9 +333,7 @@ impl Service {
                 caption: Some(format!("{key}: its {}", part.slot)),
             });
         }
-        let left = attached.len().saturating_sub(MAX_ATTACHED);
-        attached.truncate(MAX_ATTACHED);
-        (attached, left)
+        out
     }
 
     /// The project's kinds in words, for the agent creator: each one's

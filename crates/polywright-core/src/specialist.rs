@@ -75,6 +75,13 @@ pub struct ProjectSpecialist {
     /// Whether it only reads rather than changing files.
     #[serde(default)]
     pub read_only: bool,
+    /// What its work centres on, in words about the work, never folders:
+    /// "the UI, not other parts of the system". It is never a fence: the
+    /// agent changes whatever its task needs, and says why in its report.
+    /// `None` for an agent saved before focus existed, or one that works
+    /// where each task leads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     /// The content types it needs a model to handle; a dispatch checks them
     /// again first.
     #[serde(default)]
@@ -241,6 +248,7 @@ mod tests {
             name: "Mesh checker".to_string(),
             description: "Checks 3D models for holes".to_string(),
             read_only: true,
+            focus: None,
             needs: vec![ContentNeed {
                 purpose: None,
                 mime: "model/obj".to_string(),

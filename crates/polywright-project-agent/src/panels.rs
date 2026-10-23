@@ -480,6 +480,19 @@ fn fails(panel: PanelFile, mut report: Report) -> Result<PanelFile, (String, Str
     for problem in binding_problems(&panel.doc) {
         report.error(problem);
     }
+    // A panel keeps its own files in its folder; PolyWright's configuration
+    // (its agents, kinds, items, panels and project file) and git's are
+    // never a panel's to read or write.
+    for path in bound_files(&panel.doc) {
+        if crate::focus::below_floor(&path) && !crate::focus::panel_asset(&path) {
+            let message = format!(
+                "{path} is PolyWright's or git's own state, which a panel never binds: keep the \
+                 panel's files in its own folder, .polywright/panels/{}/",
+                panel.id
+            );
+            report.error(Diagnostic::new(Code::BadValue, "sources", message));
+        }
+    }
     match report.is_ok() {
         true => Ok(panel),
         false => Err((

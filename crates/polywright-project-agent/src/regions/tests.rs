@@ -238,8 +238,19 @@ fn what_polywright_sends_is_declared_once() {
         .filter_map(|input| input["name"].as_str())
         .collect();
     // `panel` is a region already, so it is the creator's own.
-    assert_eq!(names, ["task", "items", "media", "autonomy", "maintained"]);
-    assert_eq!(reasons.len(), 4);
+    assert_eq!(
+        names,
+        [
+            "task",
+            "items",
+            "media",
+            "autonomy",
+            "maintained",
+            "focus",
+            "project_map"
+        ]
+    );
+    assert_eq!(reasons.len(), 6);
     assert!(reasons[0].1.contains("refuses context"));
     assert!(declare_inputs(&mut graph, &facts()).is_empty());
 
@@ -260,11 +271,15 @@ fn what_polywright_sends_is_declared_once() {
             "panel",
             "autonomy",
             "maintained",
+            "focus",
+            "project_map",
             "drawing",
             "live_view_protocol"
         ]
     );
     assert_eq!(region(&maker, "live_view_protocol")["budget"], "4%");
+    assert_eq!(region(&maker, "focus")["budget"], "1%");
+    assert_eq!(region(&maker, "project_map")["budget"], "4%");
     // No layout, nothing to bind to.
     assert!(declare_inputs(&mut json!({}), &facts()).is_empty());
 }
@@ -283,14 +298,14 @@ fn budgets_are_raised_to_the_minimum_and_cut_to_fit() {
         {"name": "e", "kind": "pinned", "budget": "lots"},
     ]}});
     let reasons = enforce(&mut graph, &facts());
-    // 1 + 70 + 50 + the 7% of declared inputs = 128, scaled by 100/128 and floored.
+    // 1 + 70 + 50 + the 12% of declared inputs = 133, scaled by 100/133 and floored.
     assert_eq!(budget(&graph, "a"), "1%");
-    assert_eq!(budget(&graph, "b"), json!({"percent": "54%", "max": 9000}));
-    assert_eq!(budget(&graph, "c"), "38%");
+    assert_eq!(budget(&graph, "b"), json!({"percent": "52%", "max": 9000}));
+    assert_eq!(budget(&graph, "c"), "37%");
     assert_eq!(budget(&graph, "d"), 4000);
     assert_eq!(budget(&graph, "e"), "lots");
     assert!(why(&reasons, "a")[0].contains("minimum"));
-    assert!(why(&reasons, "b")[0].contains("cut its budget from 70% to 54%"));
+    assert!(why(&reasons, "b")[0].contains("cut its budget from 70% to 52%"));
 }
 
 #[test]

@@ -329,6 +329,7 @@ impl Service {
                 items: Vec::new(),
                 target: None,
                 new_panels: Vec::new(),
+                focus: None,
             };
             self.state()
                 .starting_agents
@@ -672,6 +673,7 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
         name: agent.name.clone(),
         description: agent.purpose.clone(),
         read_only: agent.read_only,
+        focus: agent.focus.clone(),
         needs: Vec::new(),
         route: None,
         regions: Vec::new(),

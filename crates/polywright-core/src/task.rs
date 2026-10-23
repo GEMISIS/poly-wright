@@ -106,6 +106,12 @@ pub struct TaskLanding {
     /// not: then nothing it changed lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfenced: Option<String>,
+    /// Why the floor holds it back, when it does: it changed files no agent
+    /// writes (PolyWright's state, git's, or outside the project) and they
+    /// couldn't all be put back. Nothing it changed lands until a later
+    /// check of the floor finds it clean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
     /// The items its run's files become, set when it starts; `None` for a
     /// task whose agent produces no kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,6 +207,16 @@ pub struct TaskResult {
     /// commit of the task's changes. A task with notes cannot be applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The parts of the project its changed files fall in, by the project
+    /// map's top-level structure (`src`, `docs`, `.` for the root's own
+    /// files), worked out by PolyWright, not taken on the agent's word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<String>,
+    /// What its report says it changed outside its focus, and why: the
+    /// "Beyond the focus" section every working agent writes. `None` when
+    /// the report has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beyond_focus: Option<String>,
 }
 
 /// A file a task's run handed back beside its answer.
@@ -498,6 +514,8 @@ mod tests {
                 outputs: Vec::new(),
                 cost_micros: Some(1200),
                 notes: vec!["the commit failed: hook rejected it".to_string()],
+                areas: Vec::new(),
+                beyond_focus: None,
             }),
             disposition: TaskDisposition::Applied,
             sub_agents: 2,
@@ -531,6 +549,7 @@ mod tests {
             unfenced: Some("the workspace could not be read".to_string()),
             items: None,
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
+            floor: None,
         });
         record.resolves = Some(TaskId("task_0".to_string()));
         assert_eq!(record.landed_files(), 2);

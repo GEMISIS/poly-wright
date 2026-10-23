@@ -702,6 +702,27 @@ fn a_task_s_details_show_its_request_progress_and_result() {
 }
 
 #[test]
+fn a_task_s_details_say_the_areas_it_touched_and_what_went_beyond_its_focus() {
+    let _trace = tracing_guard();
+    let mut record = landed_task("t1", "Add a footer", &["src/footer.html"]);
+    if let Some(result) = record.result.as_mut() {
+        result.areas = vec!["crates/ui".to_string(), "crates/core".to_string()];
+        result.beyond_focus = Some("The core's save path was wrong.".to_string());
+    }
+    let rig = detail(record);
+    assert!(rig.has_label("Touches 2 areas: crates/ui, crates/core."));
+    assert!(rig.has_label("BEYOND THE FOCUS"));
+    assert!(rig.has_label("The core's save path was wrong."));
+    let mut one = landed_task("t1", "Add a footer", &["src/footer.html"]);
+    one.result.as_mut().unwrap().areas = vec!["src".to_string()];
+    let rig = detail(one);
+    assert!(rig.has_label("Touches src."));
+    assert!(!rig.has_label("BEYOND THE FOCUS"));
+    let plain = detail(landed_task("t1", "Add a footer", &["src/footer.html"]));
+    assert!(!plain.has_label("Touches src."));
+}
+
+#[test]
 fn a_task_s_details_take_its_request_and_say_how_many_help() {
     let _trace = tracing_guard();
     let mut record = task(

@@ -35,6 +35,7 @@ use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, TaskId};
 use serde_json::Value;
 
 use crate::creator::READ_FIRST;
+use crate::focus;
 use crate::service::Service;
 use crate::tasks::{AUTONOMY, backend_problem};
 
@@ -129,18 +130,20 @@ impl Service {
             || map.is_code()
     }
 
-    /// The `project_map` input of a graph that takes one.
+    /// The `project_map` input of a graph that takes one. For an agent that
+    /// works by focus, the map leads with what it is for: orientation,
+    /// never limits ([`focus::ORIENTATION`]).
     pub(crate) fn project_map_input(&self, launch: &mut crate::tasks::Launch) {
-        let takes = launch.definition.graph["inputs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|input| input["name"] == PROJECT_MAP);
-        if takes {
-            launch
-                .context
-                .push((PROJECT_MAP.to_string(), self.project_map().text()));
+        let graph = &launch.definition.graph;
+        if !focus::takes(graph, PROJECT_MAP) {
+            return;
         }
+        let map = self.project_map().text();
+        let text = match focus::takes(graph, focus::FOCUS) {
+            true => format!("{}\n\n{map}", focus::ORIENTATION),
+            false => map,
+        };
+        launch.context.push((PROJECT_MAP.to_string(), text));
     }
 
     /// Map the project on a job of its own for the creator's interview

@@ -165,6 +165,7 @@ pub(crate) fn artist() -> ProjectSpecialist {
         name: "Storyboard artist".to_string(),
         description: "Draws a shot's frame".to_string(),
         read_only: false,
+        focus: None,
         needs: Vec::new(),
         consumes: vec![KindRef {
             kind: kind("character"),
@@ -224,5 +225,6 @@ pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) ->
         items: items.iter().map(|text| (*text).to_string()).collect(),
         target: target.map(str::to_string),
         new_panels: Vec::new(),
+        focus: None,
     }
 }

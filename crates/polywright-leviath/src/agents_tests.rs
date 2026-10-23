@@ -559,6 +559,8 @@ fn finished_ok() -> TaskEvent {
                 sha256: None,
                 size: None,
             }],
+            areas: Vec::new(),
+            beyond_focus: None,
         }),
     }
 }

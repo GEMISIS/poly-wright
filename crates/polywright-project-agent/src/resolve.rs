@@ -170,6 +170,7 @@ impl Service {
                 items: Vec::new(),
                 target: None,
                 new_panels: Vec::new(),
+                focus: None,
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: record

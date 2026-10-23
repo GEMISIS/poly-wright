@@ -33,6 +33,7 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
         name: id.to_string(),
         description: format!("does {id} work"),
         read_only,
+        focus: None,
         needs,
         regions: Vec::new(),
         model_reason: String::new(),

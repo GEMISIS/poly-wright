@@ -633,5 +633,45 @@ pub(crate) fn stage_needs_for(
     stages
 }
 
+/// A focus in words for `specialist` when it has none and consumes kinds:
+/// an agent saved before focus existed works on its kinds' items, so its
+/// focus is those kinds, by name and description from `catalog`, then what
+/// it was originally made for (the first sentence of its description).
+/// Plain text, never paths, on one line and capped
+/// ([`crate::focus::one_line`]), and the same every time. `None` when it
+/// has a focus of its own, or consumes no kind.
+pub(crate) fn derived_focus(
+    specialist: &ProjectSpecialist,
+    catalog: &KindCatalog,
+) -> Option<String> {
+    if specialist.focus.is_some() || specialist.consumes.is_empty() {
+        return None;
+    }
+    let kinds: Vec<String> = specialist
+        .consumes
+        .iter()
+        .map(|named| {
+            let def = catalog.get(named.kind.as_str());
+            let name = def.map_or(named.kind.as_str(), |def| def.name.as_str());
+            let name = match &named.slot {
+                Some(slot) => format!("{name}'s {slot}"),
+                None => name.to_string(),
+            };
+            let about = def.map(|def| def.description.trim().trim_end_matches('.'));
+            match about.filter(|about| !about.is_empty()) {
+                Some(about) => format!("{name} ({about})"),
+                None => name,
+            }
+        })
+        .collect();
+    let centre = format!("Its work centres on the project's {}.", kinds.join(", "));
+    let made_for = crate::focus::first_sentence(&specialist.description);
+    let text = match made_for.is_empty() {
+        true => centre,
+        false => format!("{centre} Originally made for: {made_for}."),
+    };
+    crate::focus::one_line(&text)
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

@@ -134,6 +134,7 @@ impl Service {
             items,
             target,
             new_panels: args.new_panels,
+            focus: None,
         };
         self.dispatch(id, call, dispatch)
     }

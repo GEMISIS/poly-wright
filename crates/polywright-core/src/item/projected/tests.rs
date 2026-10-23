@@ -42,6 +42,7 @@ fn specialist() -> ProjectSpecialist {
         name: "Mesh checker".to_string(),
         description: "Checks 3D models for holes".to_string(),
         read_only: true,
+        focus: None,
         needs: vec![ContentNeed {
             purpose: None,
             mime: "model/obj".to_string(),

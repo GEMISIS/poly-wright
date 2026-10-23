@@ -1259,7 +1259,8 @@ fn a_round_four_task_that_cannot_be_read_is_left_and_said() {
 
 // ── The owner's live example ────────────────────────────────────────────
 
-/// Two tasks both add `.polywright/panels/app-preview/preview.html`: the
+/// Two tasks both add the app preview page (once a panel asset, now a
+/// project file: the floor puts back any agent write in `.polywright/`): the
 /// earlier panel task, and "Fix app preview panel path", a follow-up. In
 /// round 4 git refused the merge (add/add) and Changes showed git's raw
 /// output in a red banner. Now the second landing is a conflict with no
@@ -1272,7 +1273,7 @@ fn two_tasks_that_add_the_same_panel_page_resolve_and_land() {
     use polywright_core::conversation::MessageContent;
     use serde_json::json;
 
-    const PAGE: &str = ".polywright/panels/app-preview/preview.html";
+    const PAGE: &str = "web/app-preview/preview.html";
     let dispatch = |id: &str, title: &str| {
         call(
             id,

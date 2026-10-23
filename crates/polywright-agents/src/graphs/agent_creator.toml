@@ -234,7 +234,7 @@ tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+output = { format = "json", instructions = "One JSON object: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
@@ -255,6 +255,14 @@ format written out in full.
   If it has a shell, say that each command it runs waits for the user.
 - read_only: true when it only reads. It must match the graph: a read-only
   specialist has no write_file, edit_file or shell in any stage.
+- focus: what its work centres on, in plain words about the work, written
+  from the user's request in `task` and the project's domain: "the UI, not
+  other parts of the system", "the docs and the examples", "the game's
+  levels and their balance". Never folders, paths or globs, and never a
+  limit: PolyWright tells it that the focus is where its work centres, that
+  it changes whatever else the task needs, properly, and that it says why in
+  its report. Use `task`'s focus when it gives one. Leave it out only for an
+  agent whose work goes wherever each task leads.
 - needs: the content its model must handle that its kinds do not already
   say, each {"mime": "model/obj", "direction": "read" or "write", "why": "a
   few words"}. Leave it empty when consumes and produces say it. A need that
@@ -272,6 +280,10 @@ format written out in full.
 - consumes: the kinds in `kinds` whose items it works from, each
   {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
   slot matters. Empty when the work is not about the project's items.
+  Kinds and items are for real records and assets the project keeps (a
+  character and its sheet, a shot and its frame), never for code: an agent
+  that works on code works by its focus, browsing the project with its
+  tools, and consumes no kind.
 - produces: the kinds in `kinds` it makes, the same way. Each file its run
   hands back becomes an item of one of these, by its type, kept where the
   kind keeps its files. Empty when it only changes files.
@@ -331,9 +343,10 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"format": "markdown", "instructions": "<its sections, in
-  order, and at most about 300 words>"}. It has no other tools. A
-  specialist that makes files ends instead in the output stage that makes
-  them, as below.
+  order, and at most about 300 words>"}. It has no other tools. When the
+  specialist changes files, its sections include "Beyond the focus": what
+  it changed outside its focus, and why, or "Nothing." A specialist that
+  makes files ends instead in the output stage that makes them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
 

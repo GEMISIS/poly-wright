@@ -157,6 +157,83 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
     h.stop();
 }
 
+/// An agent that writes in `.polywright/` has that put back before it
+/// lands, while the item PolyWright records from its run lands as ever; and
+/// it was told its focus, in words from its kinds, and where things live.
+#[test]
+fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
+    let rig = drawing().with_lander();
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    let mut h = started(rig);
+    let task = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let sent = |name: &str| {
+        let found = request.context.iter().find(|(input, _)| input == name);
+        found.map(|(_, text)| text.clone()).unwrap()
+    };
+    assert!(sent(crate::focus::FOCUS).starts_with(
+        "Your focus: Its work centres on the project's Character (Someone in the story). \
+         Originally made for: Draws a shot's frame."
+    ));
+    assert!(sent(crate::explore::PROJECT_MAP).starts_with(crate::focus::ORIENTATION));
+    // Besides its frame, the run wrote an agent of its own and a script.
+    let agents = request.workdir.join(".polywright/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("helper.toml"), "id = \"helper\"").unwrap();
+    std::fs::write(request.workdir.join("notes.md"), "frame notes").unwrap();
+    h.rig
+        .backend
+        .inner
+        .on_run_file(Ok(b"\x89PNG\r\n\x1a\n".to_vec()));
+    running_in(&h, &task, "run_1", "draw");
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: "Drew it.\n## Beyond the focus\nA note on the frame.".to_string(),
+                outputs: vec![RunOutput {
+                    name: "frame".to_string(),
+                    path: "image-1.png".to_string(),
+                    mime: "image/png".to_string(),
+                    sha256: None,
+                    size: None,
+                }],
+                ..TaskResult::default()
+            }),
+        },
+    );
+    h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
+    let root = h.rig.project.root.clone();
+    assert!(root.join(".polywright/items/shot/opening.toml").exists());
+    assert!(root.join("art/shots/opening-frame.png").exists());
+    assert!(root.join("notes.md").exists());
+    assert!(!root.join(".polywright/agents/helper.toml").exists());
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    let result = saved
+        .into_iter()
+        .find(|record| record.id == task)
+        .and_then(|record| record.result)
+        .unwrap();
+    assert!(
+        result.notes.contains(&format!(
+            "{} .polywright/agents/helper.toml.",
+            crate::focus::FLOOR_NOTE
+        )),
+        "{:?}",
+        result.notes
+    );
+    assert_eq!(result.beyond_focus.as_deref(), Some("A note on the frame."));
+    assert!(
+        result.areas.contains(&"art/shots".to_string()),
+        "{:?}",
+        result.areas
+    );
+    h.stop();
+}
+
 #[test]
 fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
     let rig = drawing();
@@ -621,7 +698,9 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
         "media",
         "panel",
         "maintained",
-        "live_view_protocol"
+        "live_view_protocol",
+        "focus",
+        "project_map"
     ]);
     assert_eq!(request.graph["stages"], stages);
     let inputs: Vec<&str> = request.graph["inputs"]
@@ -640,6 +719,8 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
             "panel",
             "autonomy",
             "maintained",
+            "focus",
+            "project_map",
             "live_view_protocol",
             "project",
             "request"

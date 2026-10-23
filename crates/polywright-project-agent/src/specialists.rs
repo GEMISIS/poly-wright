@@ -115,6 +115,7 @@ impl Service {
             items: Vec::new(),
             target: None,
             new_panels: Vec::new(),
+            focus: None,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
@@ -478,9 +479,17 @@ pub(crate) fn creator_task(args: &CreateSpecialistArgs) -> String {
         "no: it may change files in its task's own copy of the project, and each shell \
          command it runs asks the user"
     };
+    let focus = match args.focus.as_deref().map(str::trim) {
+        Some(focus) if !focus.is_empty() => {
+            format!("Its focus, in words: {}.", focus.trim_end_matches('.'))
+        }
+        _ => "Its focus: none given; write one in words from the purpose and the project's \
+              domain when its work centres on one part of the project."
+            .to_string(),
+    };
     format!(
         "Design a specialist for this purpose:\n{}\n\nIt only reads: {reads}.\nContent its model \
-         must handle: {}.\nKinds it consumes: {}.\nKinds it produces: {}.",
+         must handle: {}.\nKinds it consumes: {}.\nKinds it produces: {}.\n{focus}",
         args.purpose.trim(),
         describe_needs(&args.needs),
         describe_kinds(&args.consumes),

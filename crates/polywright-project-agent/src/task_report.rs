@@ -5,8 +5,9 @@ use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
 
 use crate::context;
 
-/// The dispatch call's result: the status, the summary, the changed files
-/// and any notes.
+/// The dispatch call's result: the status, the summary, the changed files,
+/// the areas they touch, what the agent changed beyond its focus, and any
+/// notes.
 pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     let status = context::status_label(&record.status);
     let summary = if result.summary.trim().is_empty() {
@@ -26,6 +27,12 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
             let change = format!("{:?}", file.change).to_lowercase();
             report.push_str(&format!("- {change} {}\n", file.path));
         }
+    }
+    if !result.areas.is_empty() {
+        report.push_str(&format!("Areas touched: {}\n", result.areas.join(", ")));
+    }
+    if let Some(beyond) = &result.beyond_focus {
+        report.push_str(&format!("Beyond the focus: {beyond}\n"));
     }
     for note in &result.notes {
         report.push_str(&format!("Note: {note}\n"));

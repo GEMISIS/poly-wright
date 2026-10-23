@@ -260,7 +260,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "live_view": false,
             "items": ["shot/opening", "character/mira"],
             "target": "shot/opening",
-            "new_panels": []
+            "new_panels": [],
+            "focus": "the todo list's UI"
         }),
     );
     // The panel designer's dispatch names its new panels and no items.
@@ -319,7 +320,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "needs": [{"mime": "model/obj", "direction": "read", "why": "it reads the meshes", "purpose": "scan"}],
             "read_only": true,
             "consumes": [{"kind": "level", "slot": "content"}],
-            "produces": [{"kind": "report"}]
+            "produces": [{"kind": "report"}],
+            "focus": "the game's levels and their meshes"
         }),
     );
     holds::<CheckCapabilityArgs>(
@@ -611,6 +613,7 @@ fn proposed_agent() -> Value {
         "consumes": [{"kind": "palette"}],
         "produces": [{"kind": "sprite", "slot": "sheet"}],
         "read_only": false,
+        "focus": "the game's sprites and their palette",
         "why": "Meta's models can't make pictures."
     })
 }
@@ -1507,6 +1510,11 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 expected.extend([SCAFFOLD_PLAN_INPUT, PROJECT_MAP_INPUT]);
             }
         }
+        // The working agents take a focus in words, and the project map as
+        // orientation.
+        if [CODER_ID, INVESTIGATOR_ID].contains(&id.as_str()) {
+            expected.extend(["focus", PROJECT_MAP_INPUT]);
+        }
         assert_eq!(input_names, expected, "{id}: inputs");
         // Each takes files in an `attachments` region that says what it
         // accepts, so an item's file is never left to a default region.
@@ -2001,6 +2009,7 @@ fn the_answers_schemas_match_their_types() {
             "name": "Mesh checker",
             "description": "Checks meshes for holes.",
             "read_only": true,
+            "focus": "the game's levels and their meshes",
             "needs": [need],
             "model_reason": "",
             "consumes": [{"kind": "level"}],
@@ -2240,8 +2249,48 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "PolyWright adds any you leave out",
         "{\"require_region_updated\": \"brief\"}",
         "consumes: the kinds in `kinds`",
+        // Focus is in words, and code works by it, never by forced kinds.
+        "focus: what its work centres on, in plain words about the work",
+        "Never folders, paths or globs, and never a limit",
+        "never for code: an agent that works on code works by its focus",
+        "its sections include \"Beyond the focus\"",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
+fn the_working_agents_report_what_they_changed_beyond_their_focus() {
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let summary = terminal(coder);
+    let prompt = summary["system_prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("Beyond the focus: what you changed outside `focus`"));
+    let sections = summary["output"]["instructions"]
+        .as_str()
+        .expect("sections");
+    assert!(sections.contains("Beyond the focus (what you changed outside `focus`"));
+    // Review checks a change outside the focus is needed and done properly.
+    let review = stages(coder)
+        .iter()
+        .find(|stage| stage["name"] == "review")
+        .expect("a review stage");
+    let review = review["system_prompt"].as_str().expect("a prompt");
+    assert!(review.contains("A change outside `focus` is right when the task needs it"));
+    // The Project Agent and the creators write a focus in words, and never
+    // a kind for code.
+    let agent = crate::instructions::project_agent();
+    assert!(agent.contains("- focus: what its work centres on, in plain words about the work"));
+    for creator in [
+        crate::instructions::project_creator(),
+        crate::instructions::existing_project_creator(),
+    ] {
+        for phrase in [
+            "Never a kind for code (a crate, a package, a module or a source file)",
+            "An agent that works on code works by its focus and consumes no kind.",
+        ] {
+            assert!(creator.contains(phrase), "says {phrase:?}");
+        }
     }
 }
 

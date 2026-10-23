@@ -882,6 +882,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
         name: format!("The {id}"),
         description: "Checks meshes".to_string(),
         read_only: true,
+        focus: None,
         needs: vec![ContentNeed {
             purpose: None,
             mime: "model/obj".to_string(),
