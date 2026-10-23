@@ -199,7 +199,7 @@ impl Site<'_> {
             write_atomic(&work.join(path), text.as_bytes())
                 .map_err(|error| format!("{path} can't be written: {error}"))?;
         }
-        let text = serde_json::to_string_pretty(changed).unwrap_or_default() + "\n";
+        let text = format!("{changed:#}\n");
         write_atomic(&self.file(panel), text.as_bytes())
             .map_err(|error| format!("the panel's file can't be written: {error}"))?;
         if let Some(plan) = &change.plan {
