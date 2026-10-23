@@ -37,8 +37,8 @@ pub(crate) const BUILDER_BRIEFS_DIR: &str = ".polywright/local/panel-build";
 
 /// What a brief file ends with: that nothing more needs finding out.
 pub(crate) const ALL_HERE: &str = "Everything you need to start is above: don't list folders, \
-    and don't read other panels, the project's kinds or another recipe. Write your panel's \
-    files now, all in one reply, then check it.";
+    and don't read other panels, the project's kinds or another recipe. Make your panel now \
+    with the polywright__panel_* tools, never by writing its file.";
 
 /// What a builder's `task` says, after the panel's title and id, when its
 /// whole brief is in the file `path`.
@@ -71,6 +71,8 @@ pub(crate) fn briefs_input(
     let items: Vec<Value> = briefs
         .iter()
         .map(|brief| {
+            // A new build of a panel starts with no sections' plan.
+            crate::panel_sections::forget(work, &brief.id);
             let heading = format!("{} ({})", brief.title, brief.id);
             let mut task = format!("{heading}\n\n{}", brief.brief);
             if let Some(state) = current.get(&brief.id) {
@@ -131,7 +133,7 @@ impl Whole<'_> {
             text.push_str(&format!(
                 "\n# The recipe {id}\n\nA starting point, not a template: change, drop and add \
                  what your brief needs.\n\n{}\n",
-                recipe_guide(id)
+                recipe_brief(id)
             ));
         }
         text.push_str(&format!("\n{ALL_HERE}\n"));
@@ -180,17 +182,32 @@ pub(crate) fn recipe_pointer(recipe: &str) -> String {
     if ids.is_empty() {
         return String::new();
     }
-    let reads: Vec<String> = ids
-        .iter()
-        .map(|id| format!("polywright__read_recipe {{\"id\": \"{id}\"}}"))
-        .collect();
     let named: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
     format!(
-        "Your panel starts from {}: read each whole with {}, then adapt it to your brief. A \
-         recipe is a starting point, not a template: change, drop and add what your brief \
-         needs.",
+        "Your panel starts from {}: make it with polywright__panel_from_recipe (its params are \
+         in the tool's answer when they don't fit), then change what your brief needs with the \
+         polywright__panel_* tools. A recipe is a starting point, not a template.",
         crate::panels::join(&named.iter().map(String::as_str).collect::<Vec<_>>()),
-        reads.join(", then ")
+    )
+}
+
+/// The recipe `id` as a builder's brief carries it: what it is for, how
+/// to make it with polywright__panel_from_recipe, the params it takes
+/// (as JSON Schema) and its outline; never its whole document, which
+/// PolyWright writes. Empty when there is no such recipe.
+pub(crate) fn recipe_brief(id: &str) -> String {
+    let Some(recipe) = polywright_core::pipe_recipes::get(id) else {
+        return String::new();
+    };
+    let params = crate::panel_recipe::takes(id).unwrap_or_default();
+    let outline = crate::panel_doc::outline(&recipe.document(), &|_| true);
+    format!(
+        "{}: {}\n\nMake it with polywright__panel_from_recipe {{\"panel\": <your panel's id>, \
+         \"recipe\": \"{id}\", \"params\": {{...}}}}, or as one section of your panel with \
+         \"section\". PolyWright writes it, wired and checked, with its assets; then change \
+         what your brief needs with the polywright__panel_* tools.\n\nIts params (JSON \
+         Schema): {params}\n\nWhat it makes:\n{outline}",
+        recipe.name, recipe.summary
     )
 }
 

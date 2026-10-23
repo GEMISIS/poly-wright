@@ -1,0 +1,947 @@
+//! Tests for [`super`]: the structured tools on a real workspace, checked
+//! by PolyWright's real panel check (the catalog, and transforms' inline
+//! tests in the wasm sandbox), and used by its smoke test.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use polywright_core::panel::PanelStorage;
+use polywright_core::pipe_status::AgentState;
+use polywright_core::store::{FsStateStore, ItemStore};
+use serde_json::{Value, json};
+
+use super::*;
+
+/// The wasm runner the tests share.
+fn runner() -> &'static pipeui_wasm::WasmRunner {
+    static RUNNER: OnceLock<pipeui_wasm::WasmRunner> = OnceLock::new();
+    RUNNER.get_or_init(|| pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default()))
+}
+
+/// PolyWright's own panel check.
+fn real() -> PanelValidator {
+    Arc::new(|doc: &Value, assets: &dyn pipeui_core::host::AssetReader| {
+        pipeui_core::check(
+            doc,
+            &polywright_core::pipe_catalog::catalog(),
+            assets,
+            Some(runner()),
+        )
+    })
+}
+
+/// A workspace and project in a temporary folder, the project with the
+/// kinds of [`crate::panel_item_editor`]'s tests and its agent ready.
+struct Rig {
+    _temp: tempfile::TempDir,
+    site: CheckSite,
+    validate: PanelValidator,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let site = CheckSite {
+            work: temp.path().join("work"),
+            project: temp.path().join("project"),
+            storage: PanelStorage::Committed,
+            look_wait: Duration::ZERO,
+        };
+        let store = FsStateStore::new(&site.project);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        for kind in crate::panel_item_editor::tests::kinds().kinds() {
+            if !polywright_core::kind::KindCatalog::is_core(kind.id.as_str()) {
+                store.save_kind(kind).unwrap();
+            }
+        }
+        let agents = BTreeMap::from([("artist".to_string(), AgentState::Ready)]);
+        crate::panel_smoke::write_agents(&site.work, &agents);
+        Self {
+            _temp: temp,
+            site,
+            validate: real(),
+        }
+    }
+
+    /// The answer to the tool `name` with `args`.
+    fn call(&self, name: &str, args: Value) -> (String, bool) {
+        call(&self.validate, &self.site, name, &args).unwrap()
+    }
+
+    /// The answer, which must not be an error.
+    fn ok(&self, name: &str, args: Value) -> String {
+        let (text, error) = self.call(name, args);
+        assert!(!error, "{name}: {text}");
+        text
+    }
+
+    /// The answer, which must be an error.
+    fn refused(&self, name: &str, args: Value) -> String {
+        let (text, error) = self.call(name, args);
+        assert!(error, "{name}: {text}");
+        text
+    }
+
+    /// The panel `panel`'s document.
+    fn doc(&self, panel: &str) -> Value {
+        let site = Site {
+            check: &self.site,
+            validate: &self.validate,
+        };
+        site.read(panel).unwrap().unwrap()
+    }
+
+    /// The panel check's errors on `panel` (its transforms' tests run).
+    fn errors(&self, panel: &str) -> Vec<String> {
+        let site = Site {
+            check: &self.site,
+            validate: &self.validate,
+        };
+        let doc = self.doc(panel);
+        let report = site.report(panel, &doc);
+        report
+            .errors
+            .iter()
+            .map(|d| crate::panel_edit::said(&doc, d))
+            .collect()
+    }
+
+    /// PolyWright's whole check of `panel`, smoke test included.
+    fn checked(&self, panel: &str, title: &str) -> (String, bool) {
+        let asked = json!({"id": panel, "title": title, "description": "A panel."});
+        crate::panel_check::check(&self.validate, Some(runner()), &self.site, &asked)
+    }
+}
+
+#[test]
+fn an_item_editor_is_built_whole_in_one_call_and_works() {
+    let rig = Rig::new();
+    let text = rig.ok(
+        ITEM_EDITOR,
+        json!({
+            "panel": "cast", "kind": "character", "section": "roster",
+            "editors": ["form", "raster", "tile_grid", "lanes"], "agent": "artist",
+            "columns": [{"key": "name", "label": "Name"}]
+        }),
+    );
+    assert!(
+        text.starts_with("Done: built the character editor roster.\npanel cast"),
+        "{text}"
+    );
+    assert!(text.contains("No errors."), "{text}");
+    let doc = rig.doc("cast");
+    assert_eq!(doc["edits"], json!(["character"]));
+    assert_eq!(doc["sinks"]["roster-make-again"]["agent"], "artist");
+    // It checks as PolyWright checks a panel that lands, and works when used.
+    let (report, error) = rig.checked("cast", "Cast");
+    assert!(!error, "{report}");
+    // A second editor of the same kind beside it, a table of the kind with
+    // its own assets already there.
+    rig.ok(ITEM_EDITOR, json!({"panel": "cast", "kind": "character", "section": "pick", "editors": ["form"], "list": "select"}));
+    assert_eq!(rig.doc("cast")["edits"], json!(["character"]));
+    let (report, error) = rig.checked("cast", "Cast");
+    assert!(!error, "{report}");
+    // Its section's names are taken now.
+    let again = rig.refused(
+        ITEM_EDITOR,
+        json!({"panel": "cast", "kind": "character", "section": "roster", "editors": ["form"]}),
+    );
+    assert!(again.contains("already"), "{again}");
+    assert!(
+        rig.refused(ITEM_EDITOR, json!({"panel": "cast"}))
+            .starts_with("panel_item_editor: ")
+    );
+    assert!(
+        rig.refused(
+            ITEM_EDITOR,
+            json!({"panel": "cast", "kind": "monster", "section": "m", "editors": ["form"]})
+        )
+        .contains("no kind")
+    );
+}
+
+#[test]
+fn an_asset_of_the_same_name_but_other_content_is_never_overwritten() {
+    let rig = Rig::new();
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/cast/transforms/saved.js",
+        "// mine",
+    );
+    let refused = rig.refused(
+        ITEM_EDITOR,
+        json!({"panel": "cast", "kind": "character", "section": "r", "editors": ["raster"]}),
+    );
+    assert!(
+        refused.contains("transforms/saved.js is in the panel's folder already"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_recipe_is_made_into_the_panel_or_one_of_its_sections() {
+    let rig = Rig::new();
+    let text = rig.ok(FROM_RECIPE, json!({"panel": "logs", "recipe": "log-tail", "params": {"title": "Server log", "path": "logs/server.log"}}));
+    assert!(
+        text.starts_with("Done: made logs from the recipe log-tail."),
+        "{text}"
+    );
+    let doc = rig.doc("logs");
+    assert_eq!(
+        (doc["id"].as_str(), doc["title"].as_str()),
+        (Some("logs"), Some("Server log"))
+    );
+    assert_eq!(doc["sources"]["app-log"]["path"], "logs/server.log");
+    assert!(
+        rig.site
+            .work
+            .join(".polywright/panels/logs/transforms/tail.js")
+            .exists()
+    );
+    // Whole again: it has its parts already.
+    let refused = rig.refused(FROM_RECIPE, json!({"panel": "logs", "recipe": "checklist"}));
+    assert!(refused.contains("has its parts already"), "{refused}");
+    // As a section: namespaced, under the root.
+    let text = rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "logs", "recipe": "checklist", "section": "todo"}),
+    );
+    assert!(
+        text.starts_with("Done: made the recipe the section todo."),
+        "{text}"
+    );
+    assert!(
+        rig.refused(OUTLINE, json!({"panel": "logs", "section": "todo"}))
+            .contains("no sections")
+    );
+    let doc = rig.doc("logs");
+    assert!(doc["transforms"]["todo-add-item"].is_object(), "{doc}");
+    let errors = rig.errors("logs");
+    assert!(errors.is_empty(), "{errors:?}");
+    // A recipe there isn't, or values it doesn't take.
+    assert!(
+        rig.refused(FROM_RECIPE, json!({"panel": "x", "recipe": "nope"}))
+            .contains("the recipes are: ")
+    );
+    assert!(
+        rig.refused(
+            FROM_RECIPE,
+            json!({"panel": "x", "recipe": "log-tail", "params": {"colour": 1}})
+        )
+        .contains("takes no")
+    );
+}
+
+#[test]
+fn a_recipe_s_asset_that_clashes_is_kept_under_its_section_s_name() {
+    let rig = Rig::new();
+    rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "art", "recipe": "sprite-editor"}),
+    );
+    // tile-map keeps its own saved.js, the sprite editor's: no clash.
+    rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "art", "recipe": "tile-map", "section": "map"}),
+    );
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/art/transforms/checklist.js",
+        "// another",
+    );
+    rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "art", "recipe": "checklist", "section": "todo"}),
+    );
+    let doc = rig.doc("art");
+    assert_eq!(
+        doc["transforms"]["todo-add-item"]["src"],
+        "transforms/todo-checklist.js"
+    );
+    assert!(
+        rig.site
+            .work
+            .join(".polywright/panels/art/transforms/todo-checklist.js")
+            .exists()
+    );
+    let errors = rig.errors("art");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_file_that_isn_t_a_panel_is_started_again_only_from_a_recipe() {
+    let rig = Rig::new();
+    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.json", "{");
+    let refused = rig.refused(OUTLINE, json!({"panel": "broken"}));
+    assert!(refused.contains("isn't a panel document"), "{refused}");
+    rig.refused(ADD, json!({"panel": "broken", "role": "element", "id": "t", "node": {"kind": "text", "text": "x"}}));
+    rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "broken", "recipe": "file-explorer"}),
+    );
+    // A whole answer in the file is read as its document.
+    let whole = json!({"id": "w", "title": "W", "pipeui": {"pipeui": 1, "id": "w", "title": "W", "ui": {"kind": "text", "text": "Hi"}}});
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/w.json",
+        &whole.to_string(),
+    );
+    assert!(
+        rig.ok(OUTLINE, json!({"panel": "w"}))
+            .starts_with("panel w \"W\"\nui:\n  text \"Hi\"")
+    );
+}
+
+#[test]
+fn edits_by_id_are_checked_before_they_are_written() {
+    let rig = Rig::new();
+    let add =
+        |id: &str, node: Value| json!({"panel": "p", "role": "element", "id": id, "node": node});
+    let text = rig.ok(ADD, add("hello", json!({"kind": "text", "text": "Hello"})));
+    assert!(text.contains("text hello \"Hello\""), "{text}");
+    rig.ok(ADD, add("go", json!({"kind": "button", "label": "Go"})));
+    rig.ok(ADD, json!({"panel": "p", "role": "transform", "id": "say", "node": {
+        "kind": "builtin", "name": "template", "in": {"in": "application/json"}, "out": {"out": "text/plain"},
+        "config": {"template": "Clicked"}}}));
+    rig.ok(
+        CONNECT,
+        json!({"panel": "p", "from": "go.click", "to": "hello.value", "via": ["say"]}),
+    );
+    // A pipe whose types don't meet is refused, and the file is as it was.
+    let before = rig.doc("p");
+    let refused = rig.refused(
+        CONNECT,
+        json!({"panel": "p", "from": "hello.value", "to": "go.click"}),
+    );
+    assert!(
+        refused.starts_with("Refused: the panel is as it was."),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("the pipe hello.value -> go.click"),
+        "{refused}"
+    );
+    assert_eq!(rig.doc("p"), before);
+    assert!(
+        rig.ok(NODE, json!({"panel": "p", "id": "go"}))
+            .contains("\"label\": \"Go\"")
+    );
+    assert!(
+        rig.ok(NODE, json!({"panel": "p", "id": "say"}))
+            .contains("\"template\"")
+    );
+    assert!(
+        rig.refused(NODE, json!({"panel": "p", "id": "nope"}))
+            .contains("no element, node or schema nope")
+    );
+    assert!(
+        rig.refused(NODE, json!({"panel": "q", "id": "x"}))
+            .contains("has no file yet")
+    );
+    assert!(
+        rig.refused(OUTLINE, json!({"panel": "q"}))
+            .contains("has no file yet")
+    );
+    rig.ok(
+        PATCH,
+        json!({"panel": "p", "id": "go", "set": {"label": "Go now"}}),
+    );
+    rig.ok(
+        DISCONNECT,
+        json!({"panel": "p", "from": "go.click", "to": "hello.value"}),
+    );
+    let text = rig.ok(REMOVE, json!({"panel": "p", "id": "say"}));
+    assert!(text.starts_with("Done: removed say."), "{text}");
+    assert!(text.contains("Warnings:\n- unused on "), "{text}");
+    assert!(
+        rig.refused(
+            ADD,
+            json!({"panel": "Bad Id", "role": "element", "id": "x", "node": {}})
+        )
+        .contains("not a panel id")
+    );
+}
+
+#[test]
+fn an_answer_lists_a_dozen_problems_at_most() {
+    let doc = json!({"pipeui": 1, "id": "p", "title": "P", "ui": {"kind": "column"}});
+    let mut report = pipeui_core::Report::new();
+    for n in 0..14 {
+        report.error(
+            pipeui_core::Diagnostic::new(
+                pipeui_core::Code::BadValue,
+                "/ui",
+                format!("problem {n}"),
+            )
+            .with_hint("fix it"),
+        );
+    }
+    let text = answer(&doc, &report, None);
+    assert!(
+        text.contains("- bad-value on the root element: problem 0 (fix it)"),
+        "{text}"
+    );
+    assert!(text.ends_with("- and 2 more"), "{text}");
+    // Within a section, only its own.
+    assert!(answer(&doc, &report, Some("list")).ends_with("No errors."));
+}
+
+#[test]
+fn a_panel_is_built_in_sections_each_held_to_its_own_then_joined() {
+    let rig = Rig::new();
+    rig.ok(ADD, json!({"panel": "studio", "role": "element", "id": "title", "node": {"kind": "text", "text": "Studio", "style": "title"}}));
+    let sections = json!([
+        {"id": "cast", "purpose": "Pick a character and edit it.", "exports": ["cast-open.item"]},
+        {"id": "note", "purpose": "Say what is open.", "uses": ["cast-open.item"], "container": "card"}
+    ]);
+    let text = rig.ok(SECTIONS, json!({"panel": "studio", "sections": sections}));
+    assert!(
+        text.contains("split the panel into the sections cast, note"),
+        "{text}"
+    );
+    assert!(text.contains("\"id\": \"studio-note\""), "{text}");
+    let brief = std::fs::read_to_string(
+        rig.site
+            .work
+            .join(panel_sections::brief_file("studio", "note")),
+    )
+    .unwrap();
+    assert!(
+        brief.contains("- uses (pipe these to or from your own nodes): cast-open.item"),
+        "{brief}"
+    );
+    // While they are built, the whole panel is not changed.
+    let busy = rig.refused(
+        ADD,
+        json!({"panel": "studio", "role": "element", "id": "x", "node": {"kind": "text"}}),
+    );
+    assert_eq!(busy, crate::panel_edit::BUILDING);
+    // Declaring them again is fine while none is done.
+    rig.ok(SECTIONS, json!({"panel": "studio", "sections": sections}));
+    // Each section builds its own.
+    rig.ok(
+        ITEM_EDITOR,
+        json!({"panel": "studio", "kind": "character", "section": "cast", "editors": ["form"]}),
+    );
+    let note = |args: Value| {
+        let mut args = args;
+        args["panel"] = json!("studio");
+        args["section"] = json!("note");
+        args
+    };
+    let outside = rig.refused(
+        ADD,
+        note(
+            json!({"role": "element", "id": "cast-x", "parent": "note", "node": {"kind": "text"}}),
+        ),
+    );
+    assert!(outside.contains("outside your section note"), "{outside}");
+    rig.refused(
+        ADD,
+        note(json!({"role": "source", "id": "x", "node": {"kind": "state", "key": "k"}})),
+    );
+    rig.ok(ADD, note(json!({"role": "element", "id": "note-open", "parent": "note", "node": {"kind": "text", "text": "Nothing open"}})));
+    rig.ok(ADD, note(json!({"role": "transform", "id": "note-say", "node": {
+        "kind": "builtin", "name": "template", "in": {"in": "application/json"}, "out": {"out": "text/plain"},
+        "config": {"template": "Open: {{key}}"}}})));
+    let crossing = rig.refused(
+        CONNECT,
+        note(json!({"from": "cast-open.rows", "to": "note-open.value"})),
+    );
+    assert!(crossing.contains("leaves your section note"), "{crossing}");
+    rig.ok(
+        CONNECT,
+        note(json!({"from": "cast-open.item", "to": "note-open.value", "via": ["note-say"]})),
+    );
+    rig.refused(
+        DISCONNECT,
+        note(json!({"from": "cast-open.rows", "to": "cast-list.value"})),
+    );
+    rig.refused(
+        PATCH,
+        note(json!({"id": "cast-list", "set": {"empty": "x"}})),
+    );
+    rig.ok(PATCH, note(json!({"id": "note", "set": {"title": "Open"}})));
+    assert!(
+        rig.refused(REMOVE, note(json!({"id": "note"})))
+            .contains("your section's own element")
+    );
+    rig.refused(REMOVE, note(json!({"id": "cast-list"})));
+    let mine = rig.ok(OUTLINE, note(json!({})));
+    assert!(
+        mine.contains("text note-open") && !mine.contains("cast-list"),
+        "{mine}"
+    );
+    assert!(
+        rig.refused(OUTLINE, json!({"panel": "studio", "section": "elsewhere"}))
+            .contains("no section")
+    );
+    // Each one's submission is judged, then it is done.
+    let judged = |section: &str| {
+        let submission = json!({"panel": "studio", "section": section, "notes": ""}).to_string();
+        rig.call(VALIDATE_SECTION, json!({"submission": submission}))
+    };
+    assert_eq!(judged("note"), (json!({"ok": true}).to_string(), false));
+    assert_eq!(judged("cast"), (json!({"ok": true}).to_string(), false));
+    // Once one is done, the sections stay.
+    let fixed = rig.refused(SECTIONS, json!({"panel": "studio", "sections": sections}));
+    assert!(fixed.contains("built already"), "{fixed}");
+    let text = rig.ok(ASSEMBLE, json!({"panel": "studio"}));
+    assert!(
+        text.starts_with("Every section is joined.\npanel studio"),
+        "{text}"
+    );
+    rig.ok(
+        PATCH,
+        json!({"panel": "studio", "id": "title", "set": {"text": "The studio"}}),
+    );
+    let (report, error) = rig.checked("studio", "Studio");
+    assert!(!error, "{report}");
+}
+
+#[test]
+fn a_section_that_isn_t_done_is_sent_back_and_joining_says_what_is_left() {
+    let rig = Rig::new();
+    let sections = json!([
+        {"id": "a", "purpose": "A.", "exports": ["a-src.value"]},
+        {"id": "b", "purpose": "B.", "uses": ["a-src.value"]}
+    ]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": sections}));
+    // A section's file left with an error of its own (an edit never brings
+    // one, but a file can have one).
+    let mut doc = rig.doc("p");
+    doc["transforms"] = json!({"b-t": {"kind": "js", "src": "transforms/none.js"}});
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/p.json",
+        &doc.to_string(),
+    );
+    let judged = |submission: Value| {
+        rig.call(
+            VALIDATE_SECTION,
+            json!({"submission": submission.to_string()}),
+        )
+    };
+    let (verdict, _) = judged(json!({"panel": "p", "section": "a"}));
+    assert!(
+        verdict.contains("section a offers a-src.value, but has no a-src"),
+        "{verdict}"
+    );
+    let (verdict, _) = judged(json!({"panel": "p", "section": "b"}));
+    assert!(
+        verdict.contains("section b was to use a-src.value"),
+        "{verdict}"
+    );
+    assert!(verdict.contains("on b-t"), "{verdict}");
+    let (verdict, _) = judged(json!({"oops": 1}));
+    assert_eq!(
+        verdict,
+        json!({"ok": false, "reason": SECTION_ANSWER}).to_string()
+    );
+    let (verdict, _) = judged(json!({"panel": "q", "section": "a"}));
+    assert!(verdict.contains("has no file yet"), "{verdict}");
+    rig.ok(ADD, json!({"panel": "solo", "role": "element", "id": "t", "node": {"kind": "text", "text": "x"}}));
+    let (verdict, _) = judged(json!({"panel": "solo", "section": "a"}));
+    assert!(verdict.contains("has no sections"), "{verdict}");
+    let (verdict, _) = judged(json!({"panel": "p", "section": "z"}));
+    assert!(
+        verdict.contains("the panel has no section") && verdict.contains("its sections are: a, b"),
+        "{verdict}"
+    );
+    let text = rig.ok(ASSEMBLE, json!({"panel": "p"}));
+    assert!(
+        text.starts_with("Left to fix where the sections meet:\n- section a was not finished"),
+        "{text}"
+    );
+    // A panel with no sections has nothing to join.
+    assert!(
+        rig.ok(ASSEMBLE, json!({"panel": "solo"}))
+            .starts_with("The panel has no sections: nothing to join.")
+    );
+    assert!(
+        rig.refused(ASSEMBLE, json!({"panel": "none"}))
+            .contains("has no file yet")
+    );
+    assert!(
+        rig.refused(SECTIONS, json!({"panel": "p", "sections": 3}))
+            .starts_with("panel_sections: ")
+    );
+    assert!(
+        rig.refused(
+            SECTIONS,
+            json!({"panel": "solo", "sections": [{"id": "x"}]})
+        )
+        .contains("at least two")
+    );
+}
+
+#[test]
+fn a_plan_or_lock_that_can_t_be_kept_is_said() {
+    let rig = Rig::new();
+    // A file where the plan's folder goes.
+    crate::tests::designer::put(&rig.site.work, ".polywright/local/panel-build/p", "x");
+    let refused = rig.refused(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "t", "node": {"kind": "text"}}),
+    );
+    assert!(refused.contains("can't be locked"), "{refused}");
+    // A folder where the lock goes.
+    std::fs::create_dir_all(rig.site.work.join(".polywright/local/panel-build/q/.lock")).unwrap();
+    let refused = rig.refused(
+        ADD,
+        json!({"panel": "q", "role": "element", "id": "t", "node": {"kind": "text"}}),
+    );
+    assert!(refused.contains("can't be locked"), "{refused}");
+    let rig = Rig::new();
+    rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "t", "node": {"kind": "text", "text": "x"}}),
+    );
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/local/panel-build/p/sections",
+        "x",
+    );
+    let sections = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    let refused = rig.refused(SECTIONS, json!({"panel": "p", "sections": sections}));
+    assert!(
+        refused.contains("sections/a.md can't be written"),
+        "{refused}"
+    );
+    // Nothing of the split was kept.
+    assert_eq!(
+        rig.doc("p")["ui"]["children"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(
+        rig.ok(ASSEMBLE, json!({"panel": "p"}))
+            .starts_with("The panel has no sections")
+    );
+}
+
+#[test]
+fn a_file_or_asset_that_can_t_be_written_is_said() {
+    let rig = Rig::new();
+    // The panel's file is a folder.
+    std::fs::create_dir_all(rig.site.work.join(".polywright/panels/p.json/x")).unwrap();
+    let refused = rig.refused(
+        FROM_RECIPE,
+        json!({"panel": "p", "recipe": "file-explorer"}),
+    );
+    assert!(
+        refused.contains("the panel's file can't be written"),
+        "{refused}"
+    );
+    crate::tests::designer::put(&rig.site.work, ".polywright/panels/q/transforms", "x");
+    let refused = rig.refused(FROM_RECIPE, json!({"panel": "q", "recipe": "log-tail"}));
+    assert!(
+        refused.contains("transforms/tail.js can't be written"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_tools_are_listed_and_given_to_the_stages_that_build() {
+    let names: Vec<String> = specs()
+        .iter()
+        .map(|spec| spec["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(names, TOOLS);
+    assert!(TOOLS.iter().all(|tool| serves(tool)));
+    assert!(!serves("check_panel"));
+    let rig = Rig::new();
+    assert_eq!(
+        call(&rig.validate, &rig.site, "check_panel", &json!({})),
+        None
+    );
+    assert_eq!(tool_names("s")[0], "s__panel_outline");
+    let mut graph = json!({"stages": [
+        {"name": "build", "tools": []},
+        {"name": PLAN_STAGE, "tools": ["read_file"]},
+        {"name": SECTION_STAGE, "tools": []},
+        {"name": polywright_backend::tools::PANEL_BUILDER_STAGE, "tools": []},
+        {"name": "check"}
+    ]});
+    with_panel_tools(&mut graph, "pw");
+    assert_eq!(graph["tool_permissions"]["pw__panel_sections"], "allow");
+    let tools = |index: usize| graph["stages"][index]["tools"].clone();
+    assert_eq!(tools(0), json!([]));
+    assert_eq!(tools(1)[0], "read_file");
+    // The planner and section builders read the format's topics too; the
+    // finisher is given them with the check.
+    for index in [1, 2] {
+        assert!(
+            tools(index)
+                .as_array()
+                .unwrap()
+                .contains(&json!("pw__read_guide"))
+        );
+        assert_eq!(
+            graph["stages"][index]["tool_routing"]["tool_regions"]["pw__read_guide"],
+            crate::panel_check::GUIDES_REGION
+        );
+    }
+    assert!(
+        !tools(3)
+            .as_array()
+            .unwrap()
+            .contains(&json!("pw__read_guide"))
+    );
+    assert!(
+        tools(1)
+            .as_array()
+            .unwrap()
+            .contains(&json!("pw__panel_sections"))
+    );
+    assert_eq!(
+        graph["stages"][1]["tool_routing"]["tool_regions"]["pw__panel_sections"],
+        PLAN_REGION
+    );
+    assert_eq!(
+        graph["stages"][2]["output"]["validator_tool"]["tool"],
+        "pw__validate_section"
+    );
+    assert!(
+        tools(3)
+            .as_array()
+            .unwrap()
+            .contains(&json!("pw__panel_assemble"))
+    );
+    assert!(
+        !tools(3)
+            .as_array()
+            .unwrap()
+            .contains(&json!("pw__panel_sections"))
+    );
+    assert!(graph["stages"][4].get("tools").is_none());
+    // A building stage with no tools listed gets none added.
+    let mut bare = json!({"stages": [{"name": SECTION_STAGE}]});
+    with_panel_tools(&mut bare, "pw");
+    assert!(bare["stages"][0].get("tools").is_none());
+}
+
+#[test]
+fn the_check_s_server_serves_the_tools_too() {
+    let rig = Rig::new();
+    rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "t", "node": {"kind": "text", "text": "Hi"}}),
+    );
+    let lines = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": OUTLINE, "arguments": {"panel": "p"}}}),
+    ];
+    let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let mut out = Vec::new();
+    crate::panel_check::serve(&rig.validate, None, &rig.site, input.as_bytes(), &mut out).unwrap();
+    let answers: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let listed: Vec<&str> = answers[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        listed.contains(&"check_panel") && listed.contains(&ITEM_EDITOR),
+        "{listed:?}"
+    );
+    assert_eq!(answers[1]["result"]["isError"], false);
+    let text = answers[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.starts_with("panel p \"p\""), "{text}");
+}
+
+#[test]
+fn what_can_t_be_done_is_said_and_changes_nothing() {
+    let rig = Rig::new();
+    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.json", "{");
+    assert!(
+        rig.refused(NODE, json!({"panel": "broken", "id": "x"}))
+            .contains("isn't a panel document")
+    );
+    assert!(
+        rig.refused(ASSEMBLE, json!({"panel": "broken"}))
+            .contains("isn't a panel document")
+    );
+    let submission = json!({"panel": "broken", "section": "a"}).to_string();
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert!(verdict.contains("isn't a panel document"), "{verdict}");
+    // An element put first among its parent's children.
+    let add = |id: &str, index: Option<u64>| {
+        let mut args = json!({"panel": "p", "role": "element", "id": id, "node": {"kind": "text", "text": id}});
+        if let Some(index) = index {
+            args["index"] = json!(index);
+        }
+        args
+    };
+    rig.ok(ADD, add("one", None));
+    rig.ok(ADD, add("two", Some(0)));
+    assert_eq!(rig.doc("p")["ui"]["children"][0]["id"], "two");
+    // A section the panel doesn't have.
+    let mut scoped = add("three", None);
+    scoped["section"] = json!("s");
+    assert!(rig.refused(ADD, scoped).contains("leave \"section\" out"));
+    // A section that holds elements already takes no recipe.
+    rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "full", "node": {"kind": "column", "children": [{"kind": "text", "text": "x"}]}}));
+    let full = rig.refused(
+        FROM_RECIPE,
+        json!({"panel": "p", "recipe": "log-tail", "section": "full"}),
+    );
+    assert!(full.contains("holds elements already"), "{full}");
+    let lost = rig.refused(ITEM_EDITOR, json!({"panel": "p", "kind": "character", "section": "c", "editors": ["form"], "parent": "nowhere"}));
+    assert!(lost.contains("no element nowhere"), "{lost}");
+}
+
+#[test]
+fn a_plan_that_can_t_be_saved_again_is_said() {
+    let rig = Rig::new();
+    let sections = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": sections}));
+    // The plan, and the folder it is in, can't be written: a plan is
+    // replaced whole, so its folder must take a new file (Unix) and the
+    // file must take a replacement (Windows).
+    let plan = rig.site.work.join(panel_sections::plan_file("p"));
+    let folder = plan.parent().unwrap().to_path_buf();
+    let set_readonly = |readonly: bool| {
+        for path in [&plan, &folder] {
+            let mut permissions = std::fs::metadata(path).unwrap().permissions();
+            permissions.set_readonly(readonly);
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+    };
+    set_readonly(true);
+    let submission = json!({"panel": "p", "section": "a"}).to_string();
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert!(verdict.contains("\"ok\":false"), "{verdict}");
+    let again = rig.refused(SECTIONS, json!({"panel": "p", "sections": sections}));
+    assert!(
+        again.contains("the sections' plan can't be kept"),
+        "{again}"
+    );
+    assert!(
+        rig.refused(ASSEMBLE, json!({"panel": "p"}))
+            .contains("can't be kept")
+    );
+    set_readonly(false);
+}
+
+#[test]
+fn every_tool_refuses_a_name_that_isn_t_a_panel_id() {
+    let rig = Rig::new();
+    for tool in [OUTLINE, NODE, ASSEMBLE, ADD, SECTIONS] {
+        let refused = rig.refused(tool, json!({"panel": "../x", "id": "x", "sections": []}));
+        assert!(refused.contains("is not a panel id"), "{tool}: {refused}");
+    }
+    let submission = json!({"panel": "../x", "section": "a"}).to_string();
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert!(verdict.contains("is not a panel id"), "{verdict}");
+}
+
+#[test]
+fn an_error_on_a_section_s_own_root_holds_it_back() {
+    let rig = Rig::new();
+    let sections = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": sections}));
+    let mut doc = rig.doc("p");
+    doc["ui"]["children"][0]["gap"] = json!("wide");
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/p.json",
+        &doc.to_string(),
+    );
+    let judged = |section: &str| {
+        let submission = json!({"panel": "p", "section": section}).to_string();
+        rig.call(VALIDATE_SECTION, json!({"submission": submission}))
+            .0
+    };
+    let held = judged("a");
+    assert!(held.contains("on a: "), "{held}");
+    assert_eq!(judged("b"), json!({"ok": true}).to_string());
+}
+
+#[test]
+fn a_panel_is_split_again_while_none_of_its_sections_is_built_or_once_joined() {
+    let rig = Rig::new();
+    let three = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}, {"id": "c", "purpose": "C."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": three}));
+    // Split again into two: the third's empty root goes.
+    let two = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
+    let doc = rig.doc("p");
+    assert!(panel_doc::find(&doc, "c", false).is_none(), "{doc}");
+    // One that holds something stays.
+    rig.ok(ADD, json!({"panel": "p", "section": "b", "role": "element", "id": "b-t", "parent": "b", "node": {"kind": "text", "text": "x"}}));
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": [{"id": "a", "purpose": "A."}, {"id": "d", "purpose": "D."}]}));
+    assert!(panel_doc::find(&rig.doc("p"), "b-t", false).is_some());
+    // Once joined, it may be split anew.
+    let judged = |section: &str| {
+        let submission = json!({"panel": "p", "section": section}).to_string();
+        rig.call(VALIDATE_SECTION, json!({"submission": submission}))
+            .0
+    };
+    assert_eq!(judged("a"), json!({"ok": true}).to_string());
+    rig.ok(ASSEMBLE, json!({"panel": "p"}));
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
+}
+
+#[test]
+fn a_recipe_made_whole_replaces_a_plan_none_of_whose_sections_is_built() {
+    let rig = Rig::new();
+    let two = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
+    // The panel's file went (a fresh start); the plan is left.
+    std::fs::remove_file(rig.site.work.join(".polywright/panels/p.json")).unwrap();
+    rig.ok(
+        FROM_RECIPE,
+        json!({"panel": "p", "recipe": "file-explorer"}),
+    );
+    let plan = panel_sections::load(&rig.site.work, "p").unwrap();
+    assert!(plan.sections.is_empty() && !plan.building());
+    // With a section built, it stays.
+    rig.ok(SECTIONS, json!({"panel": "q", "sections": two}));
+    let submission = json!({"panel": "q", "section": "a"}).to_string();
+    rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    std::fs::remove_file(rig.site.work.join(".polywright/panels/q.json")).unwrap();
+    let held = rig.refused(
+        FROM_RECIPE,
+        json!({"panel": "q", "recipe": "file-explorer"}),
+    );
+    assert_eq!(held, crate::panel_edit::BUILDING);
+}
+
+#[test]
+fn a_whole_recipe_keeps_a_different_asset_of_the_same_name_and_a_refusal_puts_assets_back() {
+    let rig = Rig::new();
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/logs/transforms/tail.js",
+        "// mine",
+    );
+    rig.ok(FROM_RECIPE, json!({"panel": "logs", "recipe": "log-tail"}));
+    let doc = rig.doc("logs");
+    assert_eq!(
+        doc["transforms"]["tail"]["src"],
+        "transforms/log-tail-tail.js"
+    );
+    let folder = rig.site.work.join(".polywright/panels/logs/transforms");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("tail.js")).unwrap(),
+        "// mine"
+    );
+    // An edit that brings an error is refused, and the assets it wrote for
+    // the check go again: columns the selection can't show.
+    let before = rig.doc("logs");
+    let refused = rig.refused(
+        ITEM_EDITOR,
+        json!({"panel": "logs", "kind": "character", "section": "cast", "editors": ["form"], "columns": [{"label": 3}]}),
+    );
+    assert!(refused.starts_with("Refused"), "{refused}");
+    assert!(!folder.join("blank.js").exists());
+    assert_eq!(rig.doc("logs"), before);
+}

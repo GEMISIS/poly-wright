@@ -1,0 +1,170 @@
+//! Tests for [`super`]: what an item editor is built of. That it checks
+//! clean and works is held in [`crate::panel_tools`]'s tests, where it is
+//! added to a panel.
+
+use polywright_core::kind::{KindCatalog, KindDef};
+use serde_json::json;
+
+use super::*;
+
+/// The kinds a character editor is built for.
+pub(crate) fn kinds() -> KindCatalog {
+    let character: KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[fields]
+type = "object"
+[fields.properties.name]
+type = "string"
+[[parts]]
+name = "sprite"
+accepts = ["image/png"]
+image = { size = "64x64" }
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+"#,
+    )
+    .unwrap();
+    let note: KindDef = toml::from_str("id = \"note\"\nname = \"Note\"\n").unwrap();
+    let level: KindDef = toml::from_str(
+        "id = \"level\"\nname = \"Level\"\n[[parts]]\nname = \"map\"\naccepts = [\"application/json\"]\n",
+    )
+    .unwrap();
+    KindCatalog::with_project(vec![character, note, level]).0
+}
+
+/// An ask for `editors` of `kind`.
+fn asked(kind: &str, editors: &[&str]) -> Asked {
+    Asked {
+        kind: kind.into(),
+        section: "cast".into(),
+        editors: editors.iter().map(|e| e.to_string()).collect(),
+        agent: None,
+        list: None,
+        columns: None,
+    }
+}
+
+#[test]
+fn an_editor_is_its_list_its_editors_and_their_pipes() {
+    let mut ask = asked("character", &["form", "raster"]);
+    ask.agent = Some("artist".into());
+    ask.columns = Some(json!([{"key": "name", "label": "Name"}]));
+    let built = build(&kinds(), &ask).unwrap();
+    let ids: Vec<&str> = built.nodes.iter().map(|(_, id, _)| id.as_str()).collect();
+    for id in [
+        "cast-items",
+        "cast-open",
+        "cast-fields",
+        "cast-update",
+        "cast-raster-part",
+        "cast-agent",
+        "cast-make-again",
+        "cast-again",
+        "cast-ready",
+    ] {
+        assert!(ids.contains(&id), "{id}: {ids:?}");
+    }
+    let open = &built.nodes[1].2;
+    assert_eq!(
+        open["config"],
+        json!({"first": true, "columns": [{"key": "name", "label": "Name"}], "slot": "sprite"})
+    );
+    let pipe = |from: &str, to: &str| built.pipes.iter().any(|(f, t, _)| f == from && t == to);
+    // The open item drives every editor, and Regenerate fills that item.
+    assert!(pipe("cast-open.subject", "cast-form.subject"));
+    assert!(pipe("cast-open.subject", "cast-raster.subject"));
+    assert!(pipe("cast-open.target", "cast-raster-part.target"));
+    assert!(pipe("cast-open.item", "cast-again.item"));
+    assert!(pipe("cast-again.request", "cast-make-again.dispatch"));
+    assert!(pipe("cast-ready.disabled", "cast-regenerate.disabled"));
+    assert!(pipe("cast-raster.selection", "cast-again.selection"));
+    let raster = json!(built.elements).to_string();
+    assert!(raster.contains("\"size\":\"64x64\""), "{raster}");
+    let paths: Vec<&str> = built.assets.iter().map(|(path, _)| *path).collect();
+    assert_eq!(
+        paths,
+        [
+            "transforms/saved.js",
+            "transforms/fresh.js",
+            "transforms/again.js",
+            "transforms/ready.js"
+        ]
+    );
+}
+
+#[test]
+fn a_document_editor_reads_and_saves_its_own_part() {
+    let mut ask = asked("character", &["tile_grid", "lanes"]);
+    ask.list = Some("select".into());
+    // Its agent's Regenerate takes no area: there is no picture to select in.
+    ask.agent = Some("artist".into());
+    let with_agent = build(&kinds(), &ask).unwrap();
+    assert!(
+        !with_agent
+            .pipes
+            .iter()
+            .any(|(_, to, _)| to == "cast-again.selection")
+    );
+    ask.agent = None;
+    let built = build(&kinds(), &ask).unwrap();
+    let pipe = |from: &str, to: &str| built.pipes.iter().any(|(f, t, _)| f == from && t == to);
+    assert!(pipe("cast-tile_grid-part.content", "cast-tile_grid.value"));
+    assert!(pipe("cast-tile_grid.save", "cast-tile_grid-part.write"));
+    assert!(pipe("cast-lanes-split.click", "cast-lanes.split"));
+    assert!(pipe("cast-list.value", "cast-open.key"));
+    assert!(pipe("cast-tile_grid-tool.value", "cast-tile_grid.tool"));
+    // No agent, no actions; a selection with no part slot.
+    assert!(!built.nodes.iter().any(|(_, id, _)| id == "cast-agent"));
+    assert_eq!(built.nodes[1].2["config"], json!({"first": true}));
+    assert_eq!(capital("play"), "Play");
+    assert_eq!(capital(""), "");
+}
+
+#[test]
+fn an_editor_the_kind_can_t_take_is_refused_saying_why() {
+    let kinds = kinds();
+    assert!(
+        build(&kinds, &asked("monster", &["form"]))
+            .unwrap_err()
+            .contains("its kinds are: ")
+    );
+    assert!(
+        build(&kinds, &asked("character", &[]))
+            .unwrap_err()
+            .contains("at least one editor")
+    );
+    assert!(
+        build(&kinds, &asked("character", &["canvas"]))
+            .unwrap_err()
+            .contains("no editor \"canvas\"")
+    );
+    let mut odd = asked("character", &["form"]);
+    odd.list = Some("grid".into());
+    assert!(
+        build(&kinds, &odd)
+            .unwrap_err()
+            .contains("\"table\" or \"select\"")
+    );
+    let wrong = build(&kinds, &asked("note", &["raster"])).unwrap_err();
+    assert!(
+        wrong.contains("the kind note has no part a raster edits"),
+        "{wrong}"
+    );
+    assert!(build(&kinds, &asked("note", &["lanes"])).is_err());
+    assert!(build(&kinds, &asked("note", &["tile_grid"])).is_err());
+    let wrong = build(&kinds, &asked("level", &["raster"])).unwrap_err();
+    assert!(
+        wrong.ends_with("its parts are: map (application/json)"),
+        "{wrong}"
+    );
+    // A form of a kind with no fields edits an open object.
+    let built = build(&kinds, &asked("note", &["form"])).unwrap();
+    let schema = built.nodes.iter().find(|(role, _, _)| *role == "schema");
+    assert_eq!(
+        schema.map(|(_, _, s)| s.clone()),
+        Some(json!({"type": "object"}))
+    );
+}

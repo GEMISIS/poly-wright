@@ -1,8 +1,25 @@
 # PolyWright's panel builder: builds the panels the panel planner planned,
 # one builder per panel, all at once. Sent to Leviath as an inline run graph.
 #
-# build (fan-out: one build_panel worker per brief) -> check -> summary
-#                                                        \-> repair (fan-out, once) -> summary
+# build (fan-out: one panel worker per brief) -> check -> summary
+#                                                  \-> repair (fan-out, once) -> summary
+#
+# Each panel worker:
+#
+# plan_panel (open) -> build_sections (fan-out: one build_section per section) -> build_panel
+#            \---------------------------------------------------------------> build_panel
+#
+# plan_panel (the skeleton) makes the panel with PolyWright's structured
+# tools: a recipe with values (panel_from_recipe), an item kind's editor
+# (panel_item_editor), or, for a panel too big for one builder, sections
+# (panel_sections), each with its purpose and interface. A simple panel goes
+# straight to build_panel. Sections are built at once, each by a
+# build_section worker scoped to its own part (its tools refuse anything
+# else, and its submission is judged by PolyWright's validate_section),
+# then build_panel joins them in code (panel_assemble), fixes what the
+# check finds with the same tools, and submits. No stage writes the
+# panel's JSON by hand: write_file reaches only the panels' asset folders.
+# A repair worker starts at build_panel, from the file its builder left.
 #
 # `briefs` holds the fan-out's items, one per planned panel, as PolyWright
 # wrote them from the planner's answer. The build stage copies them into its
@@ -161,16 +178,20 @@ regions = [
     # The repair round's builders' submitted panels.
     { name = "repair_reports", kind = "clearable", budget = { percent = "4%", max = 24000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = { percent = "12%", max = 24000 } },
+    { name = "reading", kind = "clearable", budget = { percent = "9%", max = 24000 } },
     # What PolyWright's check and format validator answered, and the recipes
     # a builder read whole: each in a region of its own, not the conversation.
     { name = "checks", kind = "clearable", budget = { percent = "4%", max = 24000 }, description = "What the panel check and the format validator last answered.", describe_in_prompt = true },
-    { name = "recipes_read", kind = "clearable", budget = { percent = "6%", max = 24000 }, description = "The recipes read whole, to adapt.", describe_in_prompt = true },
+    { name = "recipes_read", kind = "clearable", budget = { percent = "2%", max = 24000 }, description = "The recipes read whole, to adapt.", describe_in_prompt = true },
     # The panel format's topics a builder read: apart from the recipes, so
     # neither pushes the other out.
     { name = "guides_read", kind = "clearable", budget = { percent = "8%", max = 24000 }, description = "The panel format's topics read whole.", describe_in_prompt = true },
+    # A panel's sections as its skeleton split it, for the stage that builds
+    # them, and what each section's builder answered.
+    { name = "sections_plan", kind = "clearable", budget = { percent = "2%", max = 8000 }, description = "The panel's sections as panel_sections declared them, with the fan-out items that build them.", describe_in_prompt = true },
+    { name = "section_reports", kind = "clearable", budget = { percent = "2%", max = 8000 }, description = "What each section's builder submitted, or why it failed." },
     # A builder's own turns: room for every one.
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = { percent = "26%", max = 24000 } },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = { percent = "21%", max = 24000 } },
 ]
 
 # ─── Stage 1: Build (fan-out) ────────────────────────────────────────────────
@@ -189,7 +210,7 @@ Hand the panels in `briefs` to the builders."""
 [graph.stages.mode.fan_out]
 stage = "build"
 workers_available = [
-    { name = "panel", stage = "build_panel", use_for = "Building one panel: its source files, then the panel itself" },
+    { name = "panel", stage = "plan_panel", use_for = "Building one panel: planning it, building it (in sections when it is big), then checking and submitting it" },
 ]
 merge_stage = "check"
 results_region = "panel_reports"
@@ -209,147 +230,266 @@ from = "build"
 to = "summary"
 when = "error"
 
-# ─── Worker: build one panel ─────────────────────────────────────────────────
-# Entered as a fan-out worker, one per panel, in the same workspace, by the
-# build stage and again by the repair round. Its submitted panel is what
-# PolyWright reads; `require_output` makes one that never submits count as a
-# failed worker. No edges: a worker ends here. Its reads, its checks and the
-# recipes it reads land in regions of their own (`reading`, `checks`,
-# `recipes_read`), which are rewritten and so sort after what is stable: the
-# cache holds.
-#
-# Its turns: a reply counts once however many tools it calls, and they run
-# in order, so a builder reads its brief (1), writes every file and checks
-# (1), then fixes everything the check names and checks again (1 each round),
-# and submits (1). Builders given 20 replies that also explored (up to 14
-# replies listing folders and reading kinds, recipes and regions) and fixed
-# one place a reply ran out: 6 of 8 hit the cap with their last submission
-# refused. Those that finished took 19 to 26 replies, exploring included.
-# 35 holds the longest of them with a look verdict's round or two of fixes
-# to spare (Leviath adds one submit-only reply at the cap, and warns two
-# before it); a builder that still runs out leaves its file and its last
-# check, which the repair round and PolyWright finish from.
+# ─── Worker: plan one panel (the skeleton) ──────────────────────────────────
+# Entered as a fan-out worker, one per panel, in the same workspace. The open
+# part of a panel's build: which recipe it starts from, or which sections it
+# splits into, each with its purpose and interface. It makes the panel with
+# PolyWright's structured tools (PolyWright adds them, behind the
+# `polywright` server, when it starts the run): never by writing its JSON.
+# A panel one recipe or one item editor covers goes straight to build_panel;
+# a bigger one is split into sections, which build_sections builds at once.
 [[graph.stages]]
-name = "build_panel"
-description = "Write one panel's files, check the panel, then submit it"
+name = "plan_panel"
+description = "Decide how one panel is built: from a recipe, an item editor, or in sections"
+clarity = "open"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["read_file", "read_files", "context_read"]
+max_iterations = 12
+allow_as_worker = true
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading" }, keep_results = true }
+system_prompt = """
+You plan and start one panel of PolyWright's workspace. When `task` names
+the file that holds your brief, read it first, with read_file: your panel's
+id, title, purpose and user flow, the project's facts, kinds and agents, and
+the recipes it may start from, each with its params and what it makes.
+Otherwise `task` is your brief and `project` the facts. `guide` is the core
+of the panel format; read more of it only when you need it, with
+polywright__read_guide {"topic": ...} (an element by its name, or items,
+editors, sources, sinks, transforms, commands): its answer lands in
+`guides_read`.
+
+You never write the panel's file: PolyWright's tools write it, each change
+checked before it is written, and answer with the panel's outline. Make the
+panel's skeleton, then hand it on:
+- One recipe fits: polywright__panel_from_recipe with your panel's id, the
+  recipe and its params (title, paths, commands, the kind and agent).
+- The panel edits one kind of the project's items: polywright__panel_item_editor
+  with the kind, a section id (it names everything it adds), the editors
+  (form, raster, tile_grid, lanes) and the agent that makes the kind. It
+  wires the selection, the list, each editor bound to the open item, and
+  Generate new and Regenerate on the open item: never wire those by hand.
+- Small changes after either: polywright__panel_add_node, panel_patch,
+  panel_connect and the rest, by id.
+Then take the `finish` edge.
+
+A panel too big for one builder (several editors, a toolbar, a list, a
+preview that each take real work) is split into sections instead: lay out
+the root (panel_add_node, or a recipe or item editor for one part), then
+call polywright__panel_sections once, last, with two to five sections, each
+with its id, purpose, and interface: `exports` (its own node.port others
+read, such as list-open.subject), `inputs` (its own ports others drive) and
+`uses` (others' ports it reads or drives). Every id in a section starts
+with its id and "-". Then take the `sections` edge. Builders of their own
+build the sections at once, each held to its own.
+
+For a live view, start from the live-preview or level-editor recipe: the
+command with `surface` runs the exact argv your brief gives. Never write the
+app's client or any of its code: if your brief says the client is missing,
+build the panel anyway, and its view waits for the app.
+
+Decide; don't ask. Read only files your brief names."""
+
+[[graph.edges]]
+name = "sections"
+from = "plan_panel"
+to = "build_sections"
+when = "llm_choice"
+hint = "The panel is split into sections with polywright__panel_sections: build them at once"
+gate = { require_regions = ["sections_plan"], max_attempts = 1, message = "Split the panel with polywright__panel_sections first, or take the finish edge." }
+
+[[graph.edges]]
+name = "finish"
+from = "plan_panel"
+to = "build_panel"
+when = "llm_choice"
+hint = "The panel is made whole (a recipe, an item editor, a few nodes): check it and submit it"
+
+[[graph.edges]]
+name = "finish_after_error"
+from = "plan_panel"
+to = "build_panel"
+when = "error"
+
+# ─── Worker: build the sections of one panel ─────────────────────────────────
+# A fan-out inside a panel's worker: one build_section worker per section the
+# skeleton declared, all at once, then build_panel joins and finishes them.
+# The items are the ones polywright__panel_sections answered with, each
+# pointing at its section's brief file; the model only copies them.
+[[graph.stages]]
+name = "build_sections"
+description = "Hand each section of the panel to a builder, all at once"
 clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
-tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_read", "submit_output"]
-max_iterations = 35
+hide = ["guide"]
+system_prompt = """
+Hand the panel's sections in `sections_plan` to the section builders."""
+
+[graph.stages.mode.fan_out]
+stage = "build_sections"
+workers_available = [
+    { name = "section", stage = "build_section", use_for = "Building one section of a panel, within its section" },
+]
+merge_stage = "build_panel"
+results_region = "section_reports"
+max_items = 5
+on_worker_failure = "continue"
+max_attempts = 3
+split_prompt = """
+Call fan_out once, with `items` exactly as the last panel_sections answer in
+`sections_plan` lists them: one per section, as a JSON array of objects
+(never a string). Copy them as they are."""
+
+[[graph.edges]]
+name = "join_after_error"
+from = "build_sections"
+to = "build_panel"
+when = "error"
+
+# ─── Worker: build one section ───────────────────────────────────────────────
+# Scoped by its brief to one section: PolyWright's tools refuse any change
+# outside it, and its submission is judged by validate_section (added by
+# PolyWright as the output's validator_tool) before it is recorded. It may
+# write only the panels' asset folders (its transforms' JS files).
+[[graph.stages]]
+name = "build_section"
+description = "Build one section of a panel, within it, then submit it"
+clarity = "defined"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["read_file", "read_files", "write_file", "context_read", "submit_output"]
+write_paths = [".polywright/panels/*/**", ".polywright/local/panels/*/**"]
+max_iterations = 16
 allow_as_worker = true
 require_output = true
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading" }, keep_results = true }
 system_prompt = """
-You build one panel of PolyWright's workspace. `task` names the file that
-holds your brief (otherwise `task` is your brief, `project` holds the facts
-and `recipes` names the recipe to read with polywright__read_recipe). The
-brief holds your panel's id, title and purpose, its user flow, its elements,
-the files it reads and writes, its commands and transforms; the facts about
-the project, its kinds and agents; and the recipes it starts from, whole.
-`guide` is the core of the panel format: the document, pipes and types,
-layout, and an index of the elements and topics. You need nothing else, and
-never list folders, read another panel, the project's kinds or a recipe your
-brief carries. The project may be any kind of work, not only code: use its
-own words for its work, and put code-only content (tests, APIs, modules) in
-a panel only when the project is software.
+You build one section of a panel of PolyWright's workspace. `task` names
+your section's brief: read it first, with read_file. It says the panel, your
+section, what it is for, its interface (what you export, the inputs you
+take, what you use of other sections) and the panel as it stands.
+
+Build it with PolyWright's tools, passing "panel" and "section" every time:
+polywright__panel_item_editor or panel_from_recipe for a whole part,
+panel_add_node (elements under your section's element), panel_connect,
+panel_patch, panel_remove_node and panel_disconnect. Each change is checked
+before it is written and answered with your section's outline and its
+problems: read those, never the panel's file. Name everything you add
+<section>-... . A transform's script goes in the panel's folder
+(transforms/<name>.js, with write_file) before you add its node, with
+inline tests. Build every port your interface lists, and pipe what you use.
+`guide` is the core of the panel format; read an element or topic you are
+unsure of with polywright__read_guide {"topic": ...}.
+
+When the outline lists no errors in your section, submit {"panel",
+"section", "notes"} with submit_output: PolyWright checks your section
+before it accepts it, and the refusal says what to fix. Once accepted,
+end your turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object: the panel's id, your section's id, and notes (a sentence, or empty)."
+on_validator_error = "reject"
+validator = { inline = '''
+fn validate(content) {
+    let answer = parse_json(content);
+    if type_of(answer) != "map" || type_of(answer.panel) != "string" || type_of(answer.section) != "string" {
+        return "Submit one JSON object: {\"panel\", \"section\", \"notes\"}.";
+    }
+    ()
+}
+''' }
+
+# ─── Worker: finish one panel ────────────────────────────────────────────────
+# Entered after plan_panel or build_sections in a panel's worker, and as a
+# repair round's worker, from the file an earlier builder left. Its
+# submitted panel is what PolyWright reads; `require_output` makes one that
+# never submits count as a failed worker. No edges: a worker ends here. Its
+# reads and checks land in regions of their own (`reading`, `checks`),
+# which are rewritten and so sort after what is stable: the cache holds.
+#
+# Its turns: the panel is made already, so it joins it (1), fixes what the
+# check names a round at a time (1 each), and submits (1). A builder that
+# still runs out leaves its file and its last check, which the repair round
+# and PolyWright finish from.
+[[graph.stages]]
+name = "build_panel"
+description = "Join and check one panel, fix what the check names, then submit it"
+clarity = "defined"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["read_file", "read_files", "write_file", "context_read", "submit_output"]
+write_paths = ["docs/**", ".polywright/panels/*/**", ".polywright/local/panels/*/**"]
+max_iterations = 20
+allow_as_worker = true
+require_output = true
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading" }, keep_results = true }
+system_prompt = """
+You finish one panel of PolyWright's workspace and submit it. Its file is
+made already, by PolyWright's tools; when `task` names your brief's file,
+read it with read_file (otherwise `task` is your brief and `project` holds
+the facts). When it says an earlier build of this panel was not added,
+read in the same reply what the check last said of it,
+.polywright/local/panel-check/last/<id>.md (a submission PolyWright
+refused is in .polywright/local/panel-check/<id>.json): start from the
+panel as it is, never over. `guide` is the core of the panel format. The
+project may be any kind of work, not only code: use its own words for its
+work, and put code-only content (tests, APIs, modules) in a panel only
+when the project is software.
 
 Your answers to tools are already in your prompt under their headings
-(`reading`, `checks`, `recipes_read`, `guides_read`): never call context_read to see
-them again, and never read a file you just wrote.
-
-Read more of the format only when you need it, with
-polywright__read_guide {"topic": ...}: an element by its name (its props
-and ports) before you use one you are unsure of, or sources, sinks,
-transforms, commands, items, editors, open-targets, well-known-types,
-webviews, live-views, example. One call per topic, with several topics in
-the same reply.
+(`reading`, `checks`, `recipes_read`, `guides_read`): never call
+context_read to see them again, and never read a file you just wrote. Read
+more of the format only when you need it, with polywright__read_guide
+{"topic": ...}: an element by its name (its props and ports), or sources,
+sinks, transforms, commands, items, editors, open-targets,
+well-known-types, webviews, live-views, example; several topics in one
+reply.
 
 Your procedure. You have a limited number of replies (a reply counts once
 however many tools it calls; they run in order), so batch:
-
-1. Read your brief. When it says an earlier build of this panel was not
-   added, read in the same reply, with read_files, your panel's file and
-   what the check last said of it,
-   .polywright/local/panel-check/last/<id>.md (a submission PolyWright
-   refused is in .polywright/local/panel-check/<id>.json): start from them,
-   never over.
-2. Write, in one reply: the data files and assets (below), then the panel's
-   file, each with write_file, each once and whole, and end the reply with
-   polywright__check_panel. Pretty-print the panel (two spaces per level,
-   one member per line) so a slip has a line of its own.
-3. Fix, one reply per check: every error the check named, all of them in
-   that reply, then check_panel again. Every error names its nodes and
-   ports by id and says the patch ("pipe `a.select` to `b.select`"), so
-   apply it with edit_file on those lines only. An error that says how many
-   places it covers has one cause: fix the cause everywhere at once. Never
-   write the panel's whole file again; when an edit_file does not match,
-   read that file once and edit again. PolyWright repairs slips with one
-   fix itself (an id's case, a `*/*` type, a pipe's one converting builtin,
-   a script that picks the selected item) and tells you in the check
-   ("repaired these"): leave those as they are.
-4. The check answers in order: the document's structure, then using the
-   panel as a user would, then its look. The look is judged only once the
-   first two are clean, and names elements by id. When the check says the
-   panel is clean, submit it in your next reply with submit_output:
-   {"id", "title", "description"} (the id and title your brief gives, a
-   one-line description), never the document, which PolyWright reads from
-   the panel's file. The same check judges the submission before it is
-   accepted, so submit only a panel the check called clean. If a
-   submission is refused, the refusal is the check's report: fix what it
-   names, check again, submit again.
+1. Call polywright__panel_assemble with your panel's id: it joins the
+   panel's sections, if it has any, and answers with its outline and what
+   is left to fix, by id.
+2. Fix it with PolyWright's tools, never by writing the panel's file:
+   panel_add_node, panel_remove_node, panel_connect, panel_disconnect,
+   panel_patch (props by id), panel_item_editor, and panel_node to see one
+   node whole. Each change is checked before it is written; a refused one
+   says why, by id. Write a transform's script in the panel's folder
+   (transforms/<name>.js, with inline tests in its node) with write_file,
+   and the files the panel reads (under docs/ or its folder), before the
+   nodes that read them.
+3. Check it with polywright__check_panel, passing its id, title and
+   description. It answers in order: the document's structure, then using
+   the panel as a user would, then its look, judged only once the first two
+   are clean. Every error names its nodes and ports by id and says the
+   patch; an error that says how many places it covers has one cause: fix
+   it everywhere at once. Fix every error it names, all of them in one
+   reply, and check again until it says clean. PolyWright repairs slips
+   with one fix itself and tells you ("repaired these"): leave those.
+4. Submit {"id", "title", "description"} with submit_output: the id and
+   title your brief gives and a one-line description, never the document.
+   The same check judges the submission; a refusal is its report: fix what
+   it names, check again, submit again.
 5. Once it is accepted you are done: end your turn with a short reply and
    no tool call. Never submit again, and don't touch your files after.
 
-What to write:
-- Files the panel reads, and only those: Markdown for prose under docs/; a
-  Mermaid flowchart (.mmd) or graph JSON for a `graph`; the panel's data in
-  its folder. Base every fact on the project's files or your brief, and
-  say what is planned as planned.
-- Assets in the panel's folder, .polywright/panels/<id>/ (or
-  .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
-  transforms/ (each with inline tests in the document), web pages in web/,
-  JSON Schemas in schemas/ (mark a prose string property, such as a story,
-  notes or synopsis, with "format": "textarea"). Prefer a builtin transform
-  to a script, and a native element to a web page. A visual editor is
-  native, composed from the catalog's primitives as its recipe shows; never
-  a table or a form of numbers standing in for one; a web page only when
-  your brief says nothing native fits. For a preview of an interface with no
-  web UI, read the files your brief names and draw a faithful mock (the
-  app-mock recipe), never a text summary. For a live_view follow the
-  live-preview or level-editor recipe: the command with `surface` runs the
-  exact argv your brief gives. Never write the app's client or any of its
-  code: if your brief says the client is missing, build the panel anyway.
-- The panel document, in `guide`'s format, whose sources read the files you
-  wrote, whose commands are the brief's (the exact argv and category) and
-  whose buttons run them. Every element and transform names its `kind`.
-  Every id (element, node, port) is lowercase letters, digits, "-" and "_",
-  and used once: a button and the sink it drives never share one. Lay it out
-  as `guide`'s Layout says, and wire it as the brief's user flow says: New
-  works with no items, Make again sends the selected item ({"items": [key],
-  "target": key}), each button does one thing, and an agent's buttons are
-  busy while it works (an agent_status source's busy and disabled ports),
-  with a dispatch's error said in a caption. Pipe what the brief says opens
-  something to an `open` sink. Never route an action through chat: only an
-  `agent` sink, when the brief asks for one. Making a picture or clip, or
-  making one again, is a dispatch to the agent `media` says makes that kind,
-  never media written as text.
-- Items. A panel that edits the project's kinds reads and changes its items
-  as read_guide topic `items` says, never their records as files, and has
-  agents make items through a `dispatch` sink naming the agent id your facts
-  give. Which item is open is the selection builtin's ({"kind": "builtin",
-  "name": "selection"}), never a script's: items source -> its `items`; its
-  `rows` -> the table's `value`, the table's `select` -> its `select` (or
-  its `options` -> a select's `options`, that select's `value` -> its
-  `key`); its `subject` -> every editor's `subject` (form, raster,
-  tile_grid, lanes); a form's `submit` straight to item_update's `update`;
-  its `target` -> item_part's `target`; its `subject` -> an item_update's or
-  item_delete's `subject`. The selected row drives the detail (never a fixed
-  /items/0). Write no selected-*.js or other script that picks an item.
+What the panel holds: files it reads, and only those (Markdown under docs/,
+its data in its folder), each fact from the project's files or your brief;
+commands with the brief's exact argv and category, run by its buttons; a
+native element before a web page, a builtin transform before a script.
+Every id is lowercase letters, digits, "-" and "_", used once. New works
+with no items; each button does one thing; an agent's buttons are busy
+while it works, with a dispatch's error in a caption. Pipe what opens
+something to an `open` sink. Never route an action through chat. Making a
+picture or clip, or making one again, is a dispatch to the agent `media`
+names, with the open item as its target, never media written as text.
 
-Write nothing outside docs/, your panel's file and your panel's folder, and
-never under .polywright/pipeui/ or .polywright/local/pipeui/: PolyWright
-puts back anything else. Never change a file another panel reads or
-writes."""
+Items: which item is open is the selection builtin's, never a script's, and
+every editor of an item is bound to its subject: panel_item_editor wires
+both, with Generate new and Regenerate on the open item. Never write a
+selected-*.js or other script that picks an item.
+
+Write nothing outside docs/ and your panel's folder, and never under
+.polywright/pipeui/ or .polywright/local/pipeui/: PolyWright puts back
+anything else. Never change a file another panel reads or writes."""
 
 # The answer's shape; PolyWright adds its schema. The validator is Rhai,
 # without files or programs, so it can't run PolyWright's check: it refuses

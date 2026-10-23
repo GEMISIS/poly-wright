@@ -142,3 +142,49 @@ fn every_recipe_has_categories_and_the_index_puts_the_project_s_first() {
          picked one's first picture and clip."
     );
 }
+
+#[test]
+fn every_item_recipe_parameter_names_places_its_recipe_has() {
+    for recipe in ITEM_RECIPES.iter().chain(CODE_RECIPES) {
+        let doc = recipe.document();
+        for param in pipeui_core::recipes::params::all(recipe) {
+            let schema: serde_json::Value = serde_json::from_str(param.schema).unwrap();
+            for at in param.at {
+                let own = doc.pointer(at).cloned();
+                assert!(own.is_some(), "{}: {} has no {at}", recipe.name, param.name);
+                let problems = pipeui_core::schema::validate(&schema, &own.unwrap());
+                assert!(problems.is_empty(), "{}: {at}: {problems:?}", recipe.name);
+            }
+            for transform in param.retests {
+                let node = doc.pointer(&format!("/transforms/{transform}"));
+                assert!(node.is_some(), "{}: {transform}", recipe.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_item_recipe_made_for_a_kind_still_checks_cleanly() {
+    let catalog = catalog();
+    let recipe = get("item-sprite-editor").unwrap();
+    let values = serde_json::json!({
+        "kind": "character", "agent": "sprite-artist", "slot": "sprite",
+        "columns": [{"key": "name", "label": "Name"}, {"key": "sprite", "label": "Sprite", "slot": "sprite"}],
+        "size": "128x128", "title": "Characters"
+    });
+    let doc = pipeui_core::recipes::params::instantiate(recipe, &values).unwrap();
+    assert_eq!(doc["edits"], serde_json::json!(["character"]));
+    assert_eq!(doc["sinks"]["make-again"]["agent"], "sprite-artist");
+    assert_eq!(doc["transforms"]["open"].get("tests"), None);
+    let report = check(&doc, &catalog, &recipe.reader(), None);
+    assert!(report.is_ok(), "{report}");
+}
+
+#[test]
+fn the_parameter_makers_make_what_they_say() {
+    let at: &[&str] = &["/a"];
+    assert_eq!(declared::kind(at).name, "kind");
+    assert_eq!(declared::agent(at).name, "agent");
+    let slot = declared::slot(at, &["open"]);
+    assert_eq!((slot.name, slot.retests), ("slot", &["open"][..]));
+}

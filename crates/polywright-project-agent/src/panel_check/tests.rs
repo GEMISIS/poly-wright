@@ -312,15 +312,14 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     let tool = tool_name(server);
     assert_eq!(tool, format!("{server}__check_panel"));
     let validator = validate_tool_name(server);
-    assert_eq!(
-        check_tools(server),
-        [
-            tool.clone(),
-            recipe_tool_name(server),
-            guide_tool_name(server),
-            validator.clone()
-        ]
-    );
+    let mut tools = vec![
+        tool.clone(),
+        recipe_tool_name(server),
+        guide_tool_name(server),
+        validator.clone(),
+    ];
+    tools.extend(crate::panel_tools::tool_names(server));
+    assert_eq!(check_tools(server), tools);
     for name in check_tools(server) {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
@@ -524,7 +523,9 @@ fn a_builder_reads_a_topic_of_the_panel_format_when_it_needs_it() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, [TOOL, RECIPE_TOOL, GUIDE_TOOL, VALIDATE_TOOL]);
+    assert_eq!(names[..4], [TOOL, RECIPE_TOOL, GUIDE_TOOL, VALIDATE_TOOL]);
+    // Then the structured panel tools.
+    assert_eq!(names[4..], crate::panel_tools::TOOLS);
     assert_eq!(
         guide_tool_spec()["inputSchema"]["required"],
         json!(["topic"])

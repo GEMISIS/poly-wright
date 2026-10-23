@@ -79,6 +79,7 @@ fn recipes_are_found_by_name_and_briefed() {
         summary: "",
         panel: "{",
         assets: &[],
+        params: &[],
     };
     assert_eq!(broken.document(), Value::Null);
 }

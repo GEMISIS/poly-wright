@@ -6,6 +6,8 @@
 
 use pipeui_core::recipes::{self, Recipe};
 
+mod declared;
+
 /// The recipes on the project's items, in brief order.
 pub const ITEM_RECIPES: &[Recipe] = &[
     Recipe {
@@ -13,6 +15,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items"],
         summary: "Every item of one kind in a table beside a preview of the picked one's first picture and clip; New and Make again start the project's agent (dispatch) on nothing or on the picked item, with the agent's live state (agent_status) on a badge and the buttons busy while it works.",
         panel: include_str!("pipe_recipes/item-board/panel.json"),
+        params: declared::ITEM_BOARD,
         assets: &[
             (
                 "transforms/rows.js",
@@ -26,6 +29,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 "transforms/again.js",
                 include_str!("pipe_recipes/item-board/transforms/again.js"),
             ),
+            ("transforms/ready.js", SHARED_READY),
             ("transforms/finished.js", SHARED_FINISHED),
         ],
     },
@@ -34,6 +38,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items"],
         summary: "One item at a time, chosen from a dropdown: its fields in a form saved back to its record (item_update), its first picture, clip and sound beside a table of its files, a New that makes an empty one to fill in (item_create), and a Delete that always asks (item_delete).",
         panel: include_str!("pipe_recipes/item-editor/panel.json"),
+        params: declared::ITEM_EDITOR,
         assets: &[
             (
                 "transforms/current.js",
@@ -54,6 +59,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items", "media"],
         summary: "A kind's items in order with their clips and sounds: play the current one, play through to the next when it ends, pick one from the list, move one earlier or later (its order field, through item_update), and add one at the end (item_create).",
         panel: include_str!("pipe_recipes/timeline/panel.json"),
+        params: declared::TIMELINE,
         assets: &[
             (
                 "transforms/sequence.js",
@@ -86,6 +92,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items", "art", "game"],
         summary: "A kind's pictures edited in place: pick an item in a table and paint its picture in a raster (tools, colors, undo, Save through item_part, which records it); Generate new and Regenerate (the whole picture or the selected area) start the agent that makes them (dispatch), bound to its live state (agent_status).",
         panel: include_str!("pipe_recipes/item-sprite-editor/panel.json"),
+        params: declared::ITEM_SPRITE_EDITOR,
         assets: &[
             (
                 "transforms/current.js",
@@ -103,6 +110,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items", "game"],
         summary: "A kind's maps (a JSON tile document part) edited in place: pick an item and paint its map in a tile_grid whose tiles are another kind's pictures (one item's picture per tile, or one linked picture cut into cells, chosen in a dropdown), with a tile palette, layers and an object form; Save through item_part; Generate new and Regenerate start the agent (dispatch), bound to its live state (agent_status).",
         panel: include_str!("pipe_recipes/item-map-editor/panel.json"),
+        params: declared::ITEM_MAP_EDITOR,
         assets: &[
             (
                 "transforms/current.js",
@@ -136,6 +144,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
         categories: &["items", "media"],
         summary: "A kind's edit lists (a JSON lanes document part) cut in place: choose or make an item, add other items' clips, pictures and sounds from a media tree as spans on lanes, preview them under the playhead (cue), Save through item_part, and Export through the agent (dispatch) or, with ffmpeg in the evidence, a make command.",
         panel: include_str!("pipe_recipes/item-clip-timeline/panel.json"),
+        params: declared::ITEM_CLIP_TIMELINE,
         assets: &[
             (
                 "transforms/current.js",
@@ -185,6 +194,7 @@ pub const CODE_RECIPES: &[Recipe] = &[Recipe {
     categories: &["software", "any"],
     summary: "One agent's tasks, going and ended: status, what changed (counted from the files) and in which top-level areas, and anything noted such as work beyond the agent's focus; pick one to read it in full, Open task, or Review and undo (the History page on that task's changes).",
     panel: include_str!("pipe_recipes/task-board/panel.json"),
+    params: declared::TASK_BOARD,
     assets: &[
         (
             "transforms/records.js",

@@ -76,9 +76,11 @@ fn each_brief_is_written_whole_and_its_item_points_at_it() {
         )),
         "{whole}"
     );
-    // Its recipes are in it whole, each once, so it reads nothing more.
+    // Its recipes are in it, each once: how to make it, its params and what
+    // it makes, never its whole document.
     for recipe in ["check-runner", "checklist"] {
-        assert!(whole.contains(&recipe_guide(recipe)), "{recipe}: {whole}");
+        assert!(whole.contains(&recipe_brief(recipe)), "{recipe}: {whole}");
+        assert!(!whole.contains(&recipe_guide(recipe)), "{recipe}: {whole}");
         let heading = format!("# The recipe {recipe}\n");
         assert_eq!(whole.matches(&heading).count(), 1, "{recipe}: {whole}");
     }
@@ -96,6 +98,18 @@ fn each_brief_is_written_whole_and_its_item_points_at_it() {
         format!("# Your brief\n\nThe odd (odd)\n\nShow the odd.\n\n{ALL_HERE}\n")
     );
     assert_eq!(recipe_guide("no-such-recipe"), "");
+    assert_eq!(recipe_brief("no-such-recipe"), "");
+    let brief = recipe_brief("log-tail");
+    assert!(brief.starts_with("log-tail: "), "{brief}");
+    assert!(brief.contains("\"recipe\": \"log-tail\""), "{brief}");
+    assert!(
+        brief.contains("\"path\":{\"description\":\"The log file followed.\""),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("What it makes:\npanel log-tail \"Log\""),
+        "{brief}"
+    );
 }
 
 #[test]
@@ -109,10 +123,10 @@ fn a_brief_names_a_few_recipes_it_combines_and_no_more() {
     assert_eq!(recipe_pointer("no-such-recipe"), "");
     assert_eq!(
         recipe_pointer("checklist, log-tail"),
-        "Your panel starts from `checklist` and `log-tail`: read each whole with \
-         polywright__read_recipe {\"id\": \"checklist\"}, then polywright__read_recipe \
-         {\"id\": \"log-tail\"}, then adapt it to your brief. A recipe is a starting point, \
-         not a template: change, drop and add what your brief needs."
+        "Your panel starts from `checklist` and `log-tail`: make it with \
+         polywright__panel_from_recipe (its params are in the tool's answer when they don't \
+         fit), then change what your brief needs with the polywright__panel_* tools. A recipe \
+         is a starting point, not a template."
     );
 }
 

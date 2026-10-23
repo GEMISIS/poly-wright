@@ -8,7 +8,14 @@ export function run(inputs) {
   if (!item || !item.key) {
     return {};
   }
-  const request = { items: [item.key], target: item.key };
+  // The items it links to go with it, so the agent sees what it draws on.
+  const items = [item.key];
+  for (const ref of Array.isArray(item.refs) ? item.refs : []) {
+    if (ref && typeof ref.key === "string" && !items.includes(ref.key)) {
+      items.push(ref.key);
+    }
+  }
+  const request = { items, target: item.key };
   const asked = [];
   const typed = inputs.typed && typeof inputs.typed.text === "string" ? inputs.typed.text.trim() : "";
   if (typed) {

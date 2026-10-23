@@ -2751,7 +2751,16 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(graph["title"], "PolyWright panel builder");
     assert_eq!(
         stage_order(graph),
-        ["build", PANEL_BUILDER_STAGE, "check", "repair", "summary"]
+        [
+            "build",
+            "plan_panel",
+            "build_sections",
+            "build_section",
+            PANEL_BUILDER_STAGE,
+            "check",
+            "repair",
+            "summary"
+        ]
     );
     assert_eq!(graph["entry"], "build");
     // Panels are files: writes ask (an unattended task allows them), and
@@ -2807,7 +2816,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         keys(&workers[0]),
         BTreeSet::from(["name", "stage", "use_for"])
     );
-    assert_eq!(workers[0]["stage"], PANEL_BUILDER_STAGE);
+    assert_eq!(workers[0]["stage"], "plan_panel");
     let split = fan_out["split_prompt"].as_str().expect("a split prompt");
     let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
@@ -2818,19 +2827,121 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "{split}"
     );
 
-    // The builder may be run as a worker, must answer, writes files, and
-    // ends its own run: no edge leaves it. Builders that finished took up to
-    // 26 replies; 35 leaves a round or two of fixes to spare.
+    // Each panel's worker plans it (the open part, on the skeleton's tools),
+    // then either finishes it whole or fans its sections out to builders of
+    // their own, which build_panel joins and finishes.
+    let plan = designer_stage(graph, "plan_panel");
+    assert_eq!(plan["allow_as_worker"], true);
+    assert!(
+        plan.get("require_output").is_none(),
+        "it hands on, never answers"
+    );
+    for tool in ["write_file", "edit_file", "submit_output"] {
+        assert!(!tools_of(plan).contains(&tool), "plan_panel offers {tool}");
+    }
+    let edges = graph["edges"].as_array().expect("edges");
+    let from = |stage: &str| -> Vec<(String, String)> {
+        edges
+            .iter()
+            .filter(|e| e["from"] == stage)
+            .map(|e| {
+                (
+                    e["to"].as_str().unwrap_or("").to_string(),
+                    e["when"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect()
+    };
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        from("plan_panel"),
+        pairs(&[
+            ("build_sections", "llm_choice"),
+            (PANEL_BUILDER_STAGE, "llm_choice"),
+            (PANEL_BUILDER_STAGE, "error")
+        ])
+    );
+    let into_sections = edges
+        .iter()
+        .find(|e| e["to"] == "build_sections")
+        .expect("an edge");
+    assert_eq!(
+        into_sections["gate"]["require_regions"],
+        json!(["sections_plan"])
+    );
+    let sections = &designer_stage(graph, "build_sections")["mode"]["fan_out"];
+    assert!(keys(sections).is_subset(&known), "{sections}");
+    assert_eq!(sections["merge_stage"], PANEL_BUILDER_STAGE);
+    assert_eq!(sections["workers_available"][0]["stage"], "build_section");
+    region(
+        graph,
+        sections["results_region"].as_str().expect("a region"),
+    );
+    assert_eq!(
+        from("build_sections"),
+        pairs(&[(PANEL_BUILDER_STAGE, "error")])
+    );
+    let section = designer_stage(graph, "build_section");
+    assert_eq!(section["allow_as_worker"], true);
+    assert_eq!(section["require_output"], true);
+    assert!(
+        from("build_section").is_empty(),
+        "a section's worker ends when it submits"
+    );
+    // Neither builder writes a panel's JSON: write_file reaches only the
+    // panels' asset folders (and docs/, for the finisher).
+    assert_eq!(
+        section["write_paths"],
+        json!([".polywright/panels/*/**", ".polywright/local/panels/*/**"])
+    );
+    let section_words = prompt_words(section);
+    for phrase in [
+        "passing \"panel\" and \"section\" every time",
+        "never the panel's file",
+        "PolyWright checks your section before it accepts it",
+        "end your turn with a short reply and no tool call",
+    ] {
+        assert!(
+            section_words.contains(phrase),
+            "the section builder says {phrase:?}"
+        );
+    }
+    let plan_words = prompt_words(plan);
+    for phrase in [
+        "You never write the panel's file",
+        "polywright__panel_from_recipe",
+        "polywright__panel_item_editor",
+        "never wire those by hand",
+        "call polywright__panel_sections once, last",
+        "Then take the `sections` edge",
+    ] {
+        assert!(plan_words.contains(phrase), "the planner says {phrase:?}");
+    }
+
+    // The finisher may be run as a worker, must answer, and ends its own
+    // run: no edge leaves it.
     let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
-    assert_eq!(worker["max_iterations"].as_u64(), Some(35));
+    assert_eq!(worker["max_iterations"].as_u64(), Some(20));
+    assert_eq!(
+        worker["write_paths"],
+        json!([
+            "docs/**",
+            ".polywright/panels/*/**",
+            ".polywright/local/panels/*/**"
+        ])
+    );
     // Its reads land in `reading`, which is rewritten and so sorts after what
     // is stable: a read never changes what a cached request starts with.
     assert!(worker.get("hide").is_none());
     assert_eq!(
         worker["tool_routing"]["tool_regions"],
-        json!({"read_file": "reading", "read_files": "reading", "list_dir": "reading"})
+        json!({"read_file": "reading", "read_files": "reading"})
     );
     let tools = worker["tools"].as_array().expect("tools");
     assert!(
@@ -2838,12 +2949,19 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "it can read a region"
     );
     let regions = graph["layout"]["regions"].as_array().expect("regions");
-    for name in ["reading", "checks", "recipes_read", "guides_read"] {
+    for name in [
+        "reading",
+        "checks",
+        "recipes_read",
+        "guides_read",
+        "sections_plan",
+        "section_reports",
+    ] {
         let region = regions.iter().find(|region| region["name"] == name);
         assert_eq!(region.expect(name)["kind"], "clearable", "{name}");
     }
     // Only the builders carry the panel format; the summary starts afresh.
-    for name in ["build", "check", "repair"] {
+    for name in ["build", "build_sections", "check", "repair"] {
         assert_eq!(
             designer_stage(graph, name)["hide"],
             json!(["guide"]),
@@ -2855,45 +2973,36 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let planner = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
     assert_eq!(terminal(planner)["hide"], json!(["guide"]));
     let tools = tools_of(worker);
-    for tool in ["write_file", "edit_file", "submit_output"] {
+    for tool in ["write_file", "submit_output"] {
         assert!(tools.contains(&tool), "{tool}");
     }
-    let edges = graph["edges"].as_array().expect("edges");
-    assert!(!edges.iter().any(|e| e["from"] == PANEL_BUILDER_STAGE));
-    assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
+    assert!(!tools.contains(&"edit_file"), "no hand edits of a panel");
+    assert!(from(PANEL_BUILDER_STAGE).is_empty());
     let words = prompt_words(worker);
     for phrase in [
-        "`task` names the file that holds your brief",
-        "`recipes` names the recipe",
-        "and the recipes it starts from, whole",
-        "never list folders, read another panel, the project's kinds or a recipe your brief carries",
+        "Call polywright__panel_assemble with your panel's id",
+        "never by writing the panel's file",
+        "Each change is checked before it is written",
+        ".polywright/local/panel-check/last/<id>.md",
+        "a submission PolyWright refused is in .polywright/local/panel-check/<id>.json",
         "never call context_read to see them again",
         "a reply counts once however many tools it calls",
-        "Write, in one reply: the data files and assets (below), then the panel's file, each with write_file, each once and whole, and end the reply with polywright__check_panel",
-        "An error that says how many places it covers has one cause: fix the cause everywhere at once",
         "polywright__read_guide",
-        "When the check says the panel is clean, submit it in your next reply",
-        ".polywright/local/panel-check/last/<id>.md",
-        "a button and the sink it drives never share one",
-        "Every id (element, node, port) is lowercase letters, digits, \"-\" and \"_\", and used once",
-        "Write nothing outside docs/, your panel's file and your panel's folder",
-        "never the document, which PolyWright reads from the panel's file",
-        "Every error names its nodes and ports by id and says the patch",
-        "PolyWright repairs slips with one fix itself",
+        "Check it with polywright__check_panel, passing its id",
         "then using the panel as a user would, then its look",
-        "The look is judged only once the first two are clean, and names elements by id",
+        "Every error names its nodes and ports by id and says the patch",
+        "fix it everywhere at once",
+        "PolyWright repairs slips with one fix itself",
+        "and check again until it says clean",
+        "a refusal is its report",
         "The project may be any kind of work, not only code",
         "only when the project is software",
-        "JS transforms in transforms/",
-        "web pages in web/",
-        "JSON Schemas in schemas/",
-        "so submit only a panel the check called clean",
-        "Never write the panel's whole file again",
-        "the refusal is the check's report",
-        "a submission PolyWright refused is in .polywright/local/panel-check/<id>.json",
-        "never under .polywright/pipeui/ or .polywright/local/pipeui/",
+        "which item is open is the selection builtin's, never a script's",
+        "Never write a selected-*.js or other script that picks an item",
+        "with the open item as its target",
         "Never route an action through chat",
-        "Write no selected-*.js or other script that picks an item",
+        "Write nothing outside docs/ and your panel's folder",
+        "never under .polywright/pipeui/ or .polywright/local/pipeui/",
         "Once it is accepted you are done: end your turn with a short reply and no tool call",
     ] {
         assert!(words.contains(phrase), "the builder says {phrase:?}");
@@ -3274,6 +3383,7 @@ fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
         (INVESTIGATOR_ID, "investigate"),
         (AGENT_CREATOR_ID, "design"),
         (PANEL_DESIGNER_ID, "plan"),
+        (PANEL_BUILDER_ID, "plan_panel"),
         (PROVIDER_SCOUT_ID, "research"),
         (CODER_ID, "reassess"),
     ]

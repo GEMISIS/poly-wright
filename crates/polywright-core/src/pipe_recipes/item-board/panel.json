@@ -8,7 +8,7 @@
     {"kind": "row", "gap": 8, "children": [
       {"kind": "text", "text": "Entries", "style": "title"},
       {"kind": "button", "id": "make", "label": "New entry", "style": "primary"},
-      {"kind": "button", "id": "remake", "label": "Make again", "style": "secondary"},
+      {"kind": "button", "id": "remake", "label": "Make again", "style": "secondary", "disabled": true},
       {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
     ]},
     {"kind": "text", "id": "status", "style": "caption", "text": "Pick an entry to preview it, or press New entry to have the agent make one."},
@@ -98,7 +98,31 @@
       "tests": [
         {"name": "asks for the picked item again",
          "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
-         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}}
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}},
+        {"name": "the items it links to go with it, each once",
+         "inputs": {"click": {"json": {"type": "click"}},
+                    "item": {"json": {"key": "entry/a", "refs": [{"name": "uses", "key": "spell/b"}, {"name": "also", "key": "spell/b"}, {"name": "odd"}]}}},
+         "expect": {"request": {"json": {"items": ["entry/a", "spell/b"], "target": "entry/a"}}}},
+        {"name": "nothing picked, nothing asked",
+         "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {}}
+      ]
+    },
+    "remake-ready": {
+      "kind": "js",
+      "src": "transforms/ready.js",
+      "in": {
+        "blocked": {"mime": "application/json", "optional": true},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"disabled": "application/json"},
+      "tests": [
+        {"name": "ready with an item open",
+         "inputs": {"blocked": {"json": false}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"disabled": {"json": false}}},
+        {"name": "disabled with nothing open",
+         "inputs": {"blocked": {"json": false}},
+         "expect": {"disabled": {"json": true}}}
       ]
     },
     "finished": {
@@ -154,6 +178,8 @@
     {"from": "maker.busy", "to": "make.busy"},
     {"from": "maker.busy", "to": "remake.busy"},
     {"from": "maker.disabled", "to": "make.disabled"},
-    {"from": "maker.disabled", "to": "remake.disabled"}
+    {"from": "maker.disabled", "to": "remake-ready.blocked"},
+    {"from": "open.item", "to": "remake-ready.item"},
+    {"from": "remake-ready.disabled", "to": "remake.disabled"}
   ]
 }
