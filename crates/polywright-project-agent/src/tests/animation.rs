@@ -129,10 +129,14 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
             "key_pose",
             "keep_key",
             "states",
+            "load_idle",
             "draw_idle",
             "keep_idle",
+            "done_idle",
+            "load_walk",
             "draw_walk",
             "keep_walk",
+            "done_walk",
             "report"
         ]
     );

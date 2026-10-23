@@ -644,3 +644,23 @@ fn keep_attachment_is_a_tool_the_project_agent_calls() {
         "{said}"
     );
 }
+
+#[test]
+fn an_animated_part_never_takes_one_file_in_place_of_its_frames() {
+    let unit = story();
+    for kind in crate::tests::animation::animated_kinds() {
+        unit.service.store.save_kind(&kind).unwrap();
+    }
+    let refused = unit
+        .service
+        .keep_attachment(&keeping("drop", "hero", "knight", None))
+        .unwrap_err();
+    assert!(
+        refused.starts_with("hero/knight's sprite is an animation"),
+        "{refused}"
+    );
+    assert_eq!(
+        unit.service.store.load_item(&key("hero/knight")).unwrap(),
+        None
+    );
+}

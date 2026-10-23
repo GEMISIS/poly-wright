@@ -133,6 +133,10 @@ pub struct AnimationJob {
     /// transparent background`); empty when it says nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
+    /// Whether it redraws part of an animation whose key pose is missing,
+    /// so it draws a new one first, which its result says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_missing: bool,
 }
 
 /// The poses of the common states, in order through their motion.
@@ -318,7 +322,15 @@ impl AnimationJob {
             ambiguous,
             budget: ask.budget,
             rules: String::new(),
+            key_missing: ask.state.is_some() && !kept,
         })
+    }
+
+    /// The part's key pose is gone after all (its file is missing): draw a
+    /// new one first.
+    pub fn lost_key(&mut self) {
+        self.key = KeyPose::Draw;
+        self.key_missing = true;
     }
 
     /// How many pictures it draws, the key pose included.
@@ -393,8 +405,12 @@ impl AnimationJob {
         let _ = match self.key {
             KeyPose::Draw => writeln!(
                 text,
-                "Key pose: draw it first, the subject whole in a neutral pose, then save it as \
-                 {STAGING}/{KEY}. Every frame keeps to it."
+                "Key pose: {}draw it first, the subject whole in a neutral pose, then save it \
+                 as {STAGING}/{KEY}. Every frame keeps to it.",
+                match self.key_missing {
+                    true => "the part has none, so ",
+                    false => "",
+                }
             ),
             KeyPose::Keep => writeln!(
                 text,

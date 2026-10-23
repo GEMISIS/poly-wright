@@ -244,3 +244,22 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
     let job = plan(&ask(Some(1)), Some(&index(3, false))).unwrap();
     assert!(job.seeds(&Animation::default()).is_empty());
 }
+
+#[test]
+fn a_redraw_without_a_key_pose_draws_one_and_says_so() {
+    let ask = AnimationAsk {
+        state: Some("walk".to_owned()),
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, Some(&index(2, false))).unwrap();
+    assert_eq!((job.key, job.key_missing), (KeyPose::Draw, true));
+    assert!(
+        job.brief()
+            .contains("Key pose: the part has none, so draw it first")
+    );
+    let mut kept = plan(&ask, Some(&index(2, true))).unwrap();
+    assert!(!kept.key_missing);
+    kept.lost_key();
+    assert_eq!((kept.key, kept.key_missing), (KeyPose::Draw, true));
+    assert!(!plan(&AnimationAsk::default(), None).unwrap().key_missing);
+}

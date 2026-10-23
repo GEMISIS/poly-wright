@@ -167,8 +167,10 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             "key_pose",
             "keep_key",
             "states",
+            "load_walk_left",
             "draw_walk_left",
             "keep_walk_left",
+            "done_walk_left",
             "report"
         ]
     );
@@ -216,34 +218,73 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         .clone();
     assert!(hidden.contains(&json!("animation")) && hidden.contains(&json!("poses")));
     assert!(!hidden.contains(&json!("character")) && !hidden.contains(&json!("brief")));
-    let worker = stage(&graph, "draw_walk_left");
-    assert_eq!(worker["allow_as_worker"], true);
-    assert!(
-        !worker["hide"]
+    // Each worker loads the key pose and the frame before into reference
+    // (never a seed, which holds text alone), draws from them, and saves.
+    let load = stage(&graph, "load_walk_left");
+    assert_eq!(load["allow_as_worker"], true);
+    assert_eq!(
+        load["tools"],
+        json!(["list_dir", "context_attach", "context_write"])
+    );
+    let prompt = load["system_prompt"].as_str().unwrap();
+    assert!(prompt.contains("under the key \"previous\""), "{prompt}");
+    assert!(prompt.contains(".pw-animation/walk-left-1.png, .pw-animation/walk-left-2.png"));
+    assert_eq!(region(&graph, "reference").get("seed"), None);
+    let draw = stage(&graph, "draw_walk_left");
+    assert_eq!(draw["prompt_regions"], json!(["brief"]));
+    let hidden = draw["hide"].as_array().unwrap();
+    assert!(!hidden.contains(&json!("reference")) && hidden.contains(&json!("frames")));
+    assert_eq!(draw["max_revisits"], 4);
+    let fan = &stage(&graph, "states")["mode"]["fan_out"];
+    assert_eq!(fan["workers_available"][0]["stage"], "load_walk_left");
+    assert_eq!(fan["max_items"], 1);
+    assert_eq!(
+        stage(&graph, "keep_walk_left")["tools"],
+        json!(["list_dir", "context_list", "context_export"])
+    );
+    let gate = |from: &str, to: &str| {
+        graph["edges"]
             .as_array()
             .unwrap()
-            .contains(&json!("reference"))
+            .iter()
+            .find(|edge| edge["from"] == from && edge["to"] == to && edge.get("gate").is_some())
+            .unwrap()["gate"]
+            .clone()
+    };
+    let loaded = gate("load_walk_left", "draw_walk_left");
+    assert_eq!(
+        loaded["require_region_entries"],
+        json!({"region": "reference", "at_least": 1})
     );
-    let fan = &stage(&graph, "states")["mode"]["fan_out"];
-    assert_eq!(fan["workers_available"][0]["stage"], "draw_walk_left");
-    assert_eq!(fan["max_items"], 1);
-    assert!(
-        stage(&graph, "keep_walk_left")["system_prompt"]
-            .as_str()
-            .unwrap()
-            .contains(".pw-animation/walk-left-1.png, .pw-animation/walk-left-2.png")
-    );
-    let gate = &graph["edges"]
+    // A retry for each frame before the gate gives up.
+    assert_eq!(gate("draw_walk_left", "keep_walk_left")["max_attempts"], 3);
+    let all = edges(&graph);
+    for (from, to) in [
+        ("plan", "key_pose"),
+        ("keep_walk_left", "load_walk_left"),
+        ("draw_walk_left", "keep_walk_left"),
+    ] {
+        assert!(
+            all.contains(&(from.to_owned(), to.to_owned())),
+            "{from} -> {to}"
+        );
+    }
+    // A draw cut off at its limit still saves what there is.
+    let short = graph["edges"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|edge| edge["to"] == "keep_walk_left")
-        .unwrap()["gate"];
-    assert_eq!(
-        gate["require_region_entries"],
-        json!({"region": "frames", "at_least": 3})
-    );
-    assert!(edges(&graph).contains(&("plan".to_owned(), "key_pose".to_owned())));
+        .any(|edge| edge["from"] == "draw_walk_left" && edge["when"] == "max_iterations");
+    assert!(short);
+}
+
+fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|region| region["name"] == name)
+        .unwrap()
 }
 
 #[test]
@@ -274,4 +315,26 @@ fn a_design_without_a_text_stage_plans_on_muse_and_one_without_pictures_has_no_g
         .remove("output_routing");
     assert_eq!(super::graph(&design, &job(KeyPose::Draw)), None);
     assert_eq!(super::graph(&json!({}), &job(KeyPose::Draw)), None);
+}
+
+#[test]
+fn a_key_pose_whose_file_is_gone_is_drawn_anew() {
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let knight = knight(root.path());
+    std::fs::remove_file(root.path().join("art/heroes/knight/sprite-key.png")).unwrap();
+    let at = (root.path(), copy.path());
+    let job = prepare(
+        &animator("hero"),
+        &asking(Some(walk())),
+        (&catalog(), Some(&knight)),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((job.key, job.key_missing), (KeyPose::Draw, true));
+    assert!(
+        job.brief()
+            .contains("Key pose: the part has none, so draw it first")
+    );
+    assert!(!copy.path().join(".pw-animation/key.png").exists());
 }

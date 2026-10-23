@@ -12,19 +12,25 @@
 //!   plan["plan (Spark; Wonder when poses are open)"] -->|brief| key_pose["key_pose (image)"]
 //!   key_pose -->|key_pose| keep_key["keep_key: export key.png"]
 //!   keep_key --> states["states: fan out, one worker a state"]
-//!   states --> draw_walk["draw_walk (image): key pose + frame before"]
-//!   draw_walk -->|n frames| keep_walk["keep_walk: export walk-n.png"]
+//!   states --> load_walk["load_walk: attach key.png + the frame before"]
+//!   load_walk -->|reference| draw_walk["draw_walk (image): the next frame"]
+//!   draw_walk -->|frames| keep_walk["keep_walk: export walk-n.png"]
+//!   keep_walk -->|frames left| load_walk
 //!   states --> report
 //! ```
 //!
-//! Each worker's image stage sees the key pose (seeded from the staging
-//! folder) and every frame it drew so far, so each frame is drawn from the
-//! key pose and the frame before it; a gate asks again until the state has
-//! its frames. Redrawing one state or one frame keeps the part's key pose,
-//! which PolyWright puts in the staging folder before the run starts, with
-//! the frame before a frame redrawn alone ([`AnimationJob::seeds`]). What
-//! lands is assembled in code ([`crate::outputs`]): the frames cut to size,
-//! laid out as the part keeps them, and the index.
+//! Each worker goes round its loop once a frame: its load stage attaches
+//! the key pose and the latest frame before the next one to `reference`
+//! (`context_attach`, by key, so each round replaces the last) and writes
+//! the next frame's brief; its image stage draws from those alone; its keep
+//! stage exports the frame. Gates allow a retry for each frame, and a stage
+//! cut off at its limit moves on rather than failing the worker, so a short
+//! state is reported, never lost. Redrawing one state or one frame keeps
+//! the part's key pose, which PolyWright puts in the staging folder before
+//! the run starts, with the frame before a frame redrawn alone
+//! ([`AnimationJob::seeds`]). What lands is assembled in code
+//! ([`crate::outputs`]): the frames cut to size, laid out as the part keeps
+//! them, and the index.
 
 use std::path::Path;
 
@@ -33,7 +39,9 @@ use polywright_core::files::write_atomic;
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files;
-use polywright_core::kind::animation::job::{AnimationJob, KeyPose, PREVIOUS, STAGING, StatePlan};
+use polywright_core::kind::animation::job::{
+    AnimationJob, KEY, KeyPose, PREVIOUS, STAGING, StatePlan,
+};
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
 
@@ -87,11 +95,13 @@ pub(crate) fn prepare(
         .as_ref()
         .map(|image| image.describe())
         .unwrap_or_default();
-    if let Some(record) = target {
-        let animation = files::read(root, record, &slot.name, spec);
-        for (path, bytes) in job.seeds(&animation) {
-            let _ = write_atomic(&copy.join(path), &bytes);
-        }
+    let animation = target.map(|record| files::read(root, record, &slot.name, spec));
+    // A key pose its index names but whose file is gone is drawn anew.
+    if job.key == KeyPose::Keep && animation.as_ref().is_none_or(|a| a.key.is_none()) {
+        job.lost_key();
+    }
+    for (path, bytes) in animation.map(|a| job.seeds(&a)).unwrap_or_default() {
+        let _ = write_atomic(&copy.join(path), &bytes);
     }
     Ok(Some(job))
 }
@@ -194,7 +204,6 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         .filter(|region| region.get("accepts").is_some())
         .filter_map(|region| region["name"].as_str().map(str::to_owned))
         .collect();
-    let most = job.states.iter().map(|s| s.frames.len()).max().unwrap_or(1);
     let images = json!(["image/*"]);
     regions.extend([
         json!({"name": ANIMATION, "kind": "pinned", "budget": "3%", "volatility": "stable"}),
@@ -202,9 +211,10 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         json!({"name": "poses", "kind": "pinned", "budget": "3%", "volatility": "stable"}),
         json!({"name": "key_pose", "kind": {"kind": "sliding_window", "max_items": 1},
                "budget": "8%", "accepts": images}),
-        json!({"name": "reference", "kind": "pinned", "budget": "8%", "accepts": images,
-               "seed": {"files": [format!("{STAGING}/key.png"), format!("{STAGING}/{PREVIOUS}")]}}),
-        json!({"name": "frames", "kind": {"kind": "sliding_window", "max_items": most},
+        // Filled by each worker's load stage (context_attach, by key), so
+        // each frame sees the key pose and the latest frame before it.
+        json!({"name": "reference", "kind": "pinned", "budget": "8%", "accepts": images}),
+        json!({"name": "frames", "kind": {"kind": "sliding_window", "max_items": 1},
                "budget": "15%", "accepts": images}),
         json!({"name": "worker_results", "kind": "pinned", "budget": "4%"}),
         json!({"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 20},
@@ -264,13 +274,13 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
             "description": "Save the key pose for the frames",
             "clarity": "defined",
             "model": spark,
-            "tools": ["context_export"],
-            "max_iterations": 4,
+            "tools": ["context_list", "context_export"],
+            "max_iterations": 6,
             "tool_routing": routing(),
             "system_prompt": format!(
-                "You work for PolyWright. Export the newest picture in the `key_pose` region \
-                 to {STAGING}/key.png with context_export, as it is. You are done when it is \
-                 saved."
+                "You work for PolyWright. Find the newest picture in the `key_pose` region \
+                 (context_list key_pose gives its name) and save it with context_export as \
+                 {STAGING}/{KEY}, as it is. You are done when it is saved."
             ),
         }));
         edges.push(json!({"name": "keep", "from": "key_pose", "to": "keep_key",
@@ -292,7 +302,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         .states
         .iter()
         .map(|state| {
-            json!({"name": state.name, "stage": stage_name("draw", &state.name),
+            json!({"name": state.name, "stage": stage_name("load", &state.name),
                    "use_for": format!("Drawing the {} state's frames", state.name)})
         })
         .collect();
@@ -319,44 +329,132 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     }));
     edges.push(json!({"name": "merge", "from": "states", "to": "report",
                       "hint": "Every state is drawn"}));
-    let keep_frames = ["task", "reference", "frames"];
+    // What a frame is drawn from: the brief for it, the key pose and the
+    // frame before it (`reference`), and the design's references.
+    let mut sees = vec!["brief", "reference"];
+    sees.extend(references.iter().map(String::as_str));
     for state in &job.states {
-        let draw = stage_name("draw", &state.name);
-        let keep = stage_name("keep", &state.name);
+        let (load, draw, keep, done) = (
+            stage_name("load", &state.name),
+            stage_name("draw", &state.name),
+            stage_name("keep", &state.name),
+            stage_name("done", &state.name),
+        );
+        // Each frame goes round the loop once: the bound on every visit.
+        let rounds = state.frames.len() + 1;
+        let attempts = state.frames.len().max(3);
+        let files = exports(state);
+        stages.push(json!({
+            "name": load,
+            "description": format!("Load the key pose and the frame before the next {} frame", state.name),
+            "clarity": "defined",
+            "model": spark,
+            "allow_as_worker": true,
+            "tools": ["list_dir", "context_attach", "context_write"],
+            "max_iterations": 8,
+            "max_revisits": rounds,
+            "tool_routing": routing(),
+            "system_prompt": format!(
+                "You work for PolyWright, drawing the {name} state's frames one at a time. Its \
+                 files, in order: {files}. The next frame is the first of them not in \
+                 {STAGING} yet (list_dir {STAGING}). With context_attach, put \
+                 {STAGING}/{KEY} in the `reference` region under the key \"key\", and the frame \
+                 before the next one under the key \"previous\": the file before it in the \
+                 list, or, for the first, {STAGING}/{PREVIOUS} when it exists. Then write to \
+                 `brief` with context_write what to draw: the next frame's number and its pose \
+                 from `task`, the same subject as the key pose, the same size and place on the \
+                 same plain background, moved on from the previous frame. You are done when \
+                 both are attached and the brief is written.",
+                name = state.name
+            ),
+        }));
         stages.push(json!({
             "name": draw,
-            "description": format!("Draw the {} frames, each from the key pose and the frame before", state.name),
+            "description": format!("Draw the next {} frame from the key pose and the frame before", state.name),
             "clarity": "defined",
             "model": image,
-            "allow_as_worker": true,
-            "max_iterations": state.frames.len() + 2,
-            "prompt_regions": ["task"],
-            "hide": hidden(&regions, &keep_frames),
+            "max_iterations": 3,
+            "max_revisits": rounds,
+            "prompt_regions": ["brief"],
+            "hide": hidden(&regions, &sees),
+            "reset": ["conversation"],
             "output_routing": {"image/*": "frames"},
         }));
         stages.push(json!({
             "name": keep,
-            "description": format!("Save the {} frames", state.name),
+            "description": format!("Save the {} frame just drawn", state.name),
+            "clarity": "defined",
+            "model": spark,
+            "tools": ["list_dir", "context_list", "context_export"],
+            "max_iterations": 10,
+            "max_revisits": rounds,
+            "tool_routing": routing(),
+            "system_prompt": format!(
+                "You work for PolyWright. The {name} state's files, in order: {files}. Find the \
+                 newest picture in the `frames` region (context_list frames gives its name) and \
+                 save it with context_export as the first of those files not in {STAGING} yet \
+                 (list_dir {STAGING}). While files of the list are still missing, take the edge \
+                 back to draw the next one; when every one is saved, or a frame can't be \
+                 drawn, take the edge to finish.",
+                name = state.name
+            ),
+        }));
+        stages.push(json!({
+            "name": done,
+            "description": format!("Say which {} frames were saved", state.name),
             "clarity": "defined",
             "model": spark,
             "mode": "output",
-            "tools": ["context_export", "submit_output"],
-            "max_iterations": state.frames.len() + 3,
+            "tools": ["list_dir", "submit_output"],
+            "max_iterations": 4,
             "allow_complete": true,
             "require_output": true,
             "tool_routing": routing(),
-            "output": {"format": "markdown", "instructions": "One line: the files saved."},
+            "output": {"format": "markdown", "instructions": "One line: the files saved, and any missing."},
             "system_prompt": format!(
-                "You work for PolyWright. Export each picture in `frames`, oldest first, with \
-                 context_export, as {}. Then submit one line naming the files.",
-                exports(state)
+                "You work for PolyWright. Of the {name} state's files ({files}), say which are \
+                 in {STAGING} (list_dir {STAGING}) and which are missing, in one line, with \
+                 submit_output.",
+                name = state.name
             ),
         }));
+        // However the loop ends, the worker says what it saved.
+        edges.push(
+            json!({"name": format!("{done}_now"), "from": keep, "to": done,
+                          "hint": "Every frame is saved, or one can't be drawn"}),
+        );
+        for from in [&load, &draw, &keep] {
+            edges.push(
+                json!({"name": format!("{from}_stranded"), "from": from, "to": done,
+                              "when": "dead_end"}),
+            );
+        }
+        edges.push(
+            json!({"name": format!("{draw}_next"), "from": load, "to": draw,
+            "hint": "The key pose and the frame before are loaded",
+            "gate": {"require_region_entries": {"region": "reference", "at_least": 1},
+                     "message": format!("Attach {STAGING}/{KEY} to reference first."),
+                     "max_attempts": 3}}),
+        );
+        // A load cut off at its limit still draws, from the brief alone.
+        edges.push(
+            json!({"name": format!("{draw}_anyway"), "from": load, "to": draw,
+                          "when": "max_iterations"}),
+        );
         edges.push(json!({"name": keep, "from": draw, "to": keep,
-            "hint": "Every frame of the state is drawn",
-            "gate": {"require_region_entries": {"region": "frames", "at_least": state.frames.len()},
-                     "message": "Draw the next frame, after those already drawn: from the key \
-                                 pose and the frame before it, its pose as the task says."}}));
+            "hint": "The frame is drawn",
+            "gate": {"require_region_updated": "frames",
+                     "message": "Draw the frame the brief describes.",
+                     "max_attempts": attempts}}));
+        // A frame the model won't draw is reported, never a failed worker.
+        edges.push(
+            json!({"name": format!("{keep}_short"), "from": draw, "to": keep,
+                          "when": "max_iterations"}),
+        );
+        edges.push(
+            json!({"name": format!("{load}_again"), "from": keep, "to": load,
+                          "hint": "Frames of the state are still to draw"}),
+        );
     }
     stages.push(json!({
         "name": "report",
@@ -380,7 +478,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         "entry": "plan",
         "tool_permissions": {
             "read_file": "allow", "read_files": "allow", "list_dir": "allow",
-            "context_export": "allow", "write_file": "deny", "edit_file": "deny",
+            "context_export": "allow", "context_attach": "allow", "context_list": "allow",
+            "write_file": "deny", "edit_file": "deny",
             "shell": "deny", "bash": "deny", "install_self_tool": "deny",
             "install_global_tool": "deny",
         },

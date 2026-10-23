@@ -102,6 +102,12 @@ impl Service {
         let (Some(plan), Some(run), Some(workspace), TaskStatus::Succeeded) =
             (plan, &record.run_id, &workspace, status)
         else {
+            // An animation's staged frames never land as files of their
+            // own, whatever became of the task.
+            let animated = plan.is_some_and(|plan| plan.animation.is_some());
+            if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
+                animation::clear(&workspace.dir);
+            }
             return;
         };
         let (catalog, registry) = match self.kinds() {

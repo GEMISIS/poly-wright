@@ -6,7 +6,7 @@ use chrono::Utc;
 use polywright_core::TaskId;
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::job::{AnimationAsk, Budget};
-use polywright_core::landing::{FileChange, Lander};
+use polywright_core::landing::Lander;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{
     ItemPlan, TaskDisposition, TaskLanding, TaskRecord, TaskResult, TaskStatus,
@@ -74,24 +74,24 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
     }
 }
 
-/// Stage `files` (name and bytes) in `dir`, as the run added them.
-fn stage(unit: &Unit, dir: &Path, files: &[(&str, Vec<u8>)]) {
-    let mut added = Vec::new();
+/// Stage `files` (name and bytes) in `dir`'s staging folder, as the run
+/// wrote them; the lander is never asked, as the project's ignore rules
+/// may hide the folder from it.
+fn stage(dir: &Path, files: &[(&str, Vec<u8>)]) {
+    std::fs::create_dir_all(dir.join(STAGING)).unwrap();
     for (name, bytes) in files {
-        let path = format!("{STAGING}/{name}");
-        std::fs::create_dir_all(dir.join(STAGING)).unwrap();
-        std::fs::write(dir.join(&path), bytes).unwrap();
-        added.push(FileChange::Added(path));
+        std::fs::write(dir.join(STAGING).join(name), bytes).unwrap();
     }
-    added.push(FileChange::Added("notes.md".to_string()));
-    unit.rig.lander.set_changes(&task(), added);
+}
+
+fn keep_as(unit: &Unit, record: &TaskRecord, status: TaskStatus) -> TaskResult {
+    let mut result = TaskResult::default();
+    unit.service.keep_outputs(record, &status, &mut result);
+    result
 }
 
 fn keep(unit: &Unit, record: &TaskRecord) -> TaskResult {
-    let mut result = TaskResult::default();
-    unit.service
-        .keep_outputs(record, &TaskStatus::Succeeded, &mut result);
-    result
+    keep_as(unit, record, TaskStatus::Succeeded)
 }
 
 fn whole() -> AnimationAsk {
@@ -101,11 +101,30 @@ fn whole() -> AnimationAsk {
     }
 }
 
+fn spec(kind_id: &str) -> AnimationSpec {
+    let catalog = KindCatalog::with_project(animated_kinds()).0;
+    catalog.get(kind_id).unwrap().parts[0]
+        .animation
+        .clone()
+        .unwrap()
+}
+
+fn counts(animation: &Animation) -> Vec<(&str, usize)> {
+    animation
+        .states
+        .iter()
+        .map(|strip| (strip.name.as_str(), strip.frames.len()))
+        .collect()
+}
+
+fn says(notes: &[String], text: &str) -> bool {
+    notes.iter().any(|note| note.contains(text))
+}
+
 #[test]
-fn a_run_s_frames_land_as_the_target_s_sheet_and_index() {
+fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
     let (unit, dir) = rig();
     stage(
-        &unit,
         &dir,
         &[
             ("walk-2.png", drawn(16)),
@@ -114,16 +133,29 @@ fn a_run_s_frames_land_as_the_target_s_sheet_and_index() {
             ("idle-2.png", drawn(8)),
             ("walk-1.png", drawn(16)),
             ("walk-3.png", b"not a picture".to_vec()),
-            // A state the job didn't plan still lands where it says.
+            // What the job didn't plan is left out, and said.
             ("jump-1.png", drawn(16)),
+            ("walk-9.png", drawn(16)),
+            ("notes.txt", b"hi".to_vec()),
+            // What PolyWright put there itself is passed over quietly.
+            ("previous.png", drawn(16)),
         ],
     );
     let result = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
-    assert_eq!(result.notes.len(), 1, "{:?}", result.notes);
-    assert!(result.notes[0].starts_with(".pw-animation/walk-3.png wasn't kept"));
+    let notes = &result.notes;
+    for said in [
+        ".pw-animation/jump-1.png was left out",
+        ".pw-animation/walk-9.png was left out",
+        ".pw-animation/notes.txt was left out",
+        ".pw-animation/walk-3.png wasn't kept",
+        "walk frame 3 wasn't drawn, so it is blank.",
+    ] {
+        assert!(says(notes, said), "{said}: {notes:?}");
+    }
+    assert_eq!(notes.len(), 5, "{notes:?}");
     assert_eq!(
         result.summary,
-        "Kept as hero/knight: 6 frames in 3 states, with their index."
+        "Kept as hero/knight: 4 of the 5 frames planned, with the index."
     );
     assert!(!dir.join(STAGING).exists(), "the staging folder is gone");
     let knight = FsStateStore::new(&dir)
@@ -139,21 +171,8 @@ fn a_run_s_frames_land_as_the_target_s_sheet_and_index() {
             "art/heroes/knight/sprite.png"
         ]
     );
-    let catalog = KindCatalog::with_project(animated_kinds()).0;
-    let spec = catalog
-        .slot("hero", "sprite")
-        .unwrap()
-        .animation
-        .clone()
-        .unwrap();
-    let read = files::read(&dir, &knight, "sprite", &spec);
-    let counts: Vec<(&str, usize)> = read
-        .states
-        .iter()
-        .map(|strip| (strip.name.as_str(), strip.frames.len()))
-        .collect();
-    // walk-3 failed, so it is blank; each frame is cut out to 4x4.
-    assert_eq!(counts, [("idle", 2), ("walk", 3), ("jump", 1)]);
+    let read = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(counts(&read), [("idle", 2), ("walk", 3)]);
     assert_eq!(read.states[0].frames[0].dimensions(), (4, 4));
     assert_eq!(
         read.states[0].frames[0].get_pixel(0, 0).0[..3],
@@ -164,82 +183,148 @@ fn a_run_s_frames_land_as_the_target_s_sheet_and_index() {
 }
 
 #[test]
-fn a_frame_drawn_alone_replaces_only_that_frame() {
+fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let (unit, dir) = rig();
-    let first = job("slime", &AnimationAsk::default());
-    stage(
-        &unit,
-        &dir,
-        &[("wiggle-1.png", drawn(8)), ("wiggle-2.png", drawn(8))],
-    );
     let mut blob = item("slime/blob");
     blob.fields.insert("hp".to_string(), serde_json::json!(3));
     FsStateStore::new(&dir).save_item(&blob).unwrap();
-    let result = keep(&unit, &record(first, Some("slime/blob")));
-    assert_eq!(result.notes, Vec::<String>::new());
+    let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("slime/blob")));
+    let frames = || {
+        let blob = FsStateStore::new(&dir)
+            .load_item(&key("slime/blob"))
+            .unwrap()
+            .unwrap();
+        files::read(&dir, &blob, "body", &spec("slime"))
+    };
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(8)),
+            ("wiggle-1.png", drawn(8)),
+            ("wiggle-2.png", drawn(8)),
+        ],
+    );
+    assert_eq!(
+        land(&unit, job("slime", &AnimationAsk::default())).notes,
+        Vec::<String>::new()
+    );
+    let first = frames();
+    // Drawn whole again, with its second frame and the key pose missing.
+    stage(&dir, &[("wiggle-1.png", drawn(16))]);
+    let notes = land(&unit, job("slime", &AnimationAsk::default())).notes;
+    assert_eq!(
+        notes,
+        [
+            "The key pose wasn't drawn, so the part keeps the one it had.",
+            "wiggle frame 2 wasn't drawn, so it keeps the frame it had."
+        ]
+    );
+    let second = frames();
+    assert_eq!(second.states[0].frames[1], first.states[0].frames[1]);
+    assert_eq!(second.key, first.key);
+    // Nothing of the state came back: it keeps every frame.
+    stage(&dir, &[("key.png", drawn(8))]);
+    let notes = land(&unit, job("slime", &AnimationAsk::default())).notes;
+    assert_eq!(
+        notes,
+        ["No wiggle frame was drawn, so the state keeps the frames it had."]
+    );
+    assert_eq!(frames().states, second.states);
+    // One frame redrawn on its kept key pose: the key PolyWright staged is
+    // passed over, never cut again.
     let ask = AnimationAsk {
         state: Some("wiggle".to_string()),
         frame: Some(2),
         budget: Budget::Full,
     };
-    stage(&unit, &dir, &[("wiggle-2.png", drawn(4))]);
-    let again = keep(&unit, &record(job("slime", &ask), Some("slime/blob")));
-    assert_eq!(again.notes, Vec::<String>::new());
+    let mut alone = job("slime", &ask);
+    alone.key = KeyPose::Keep;
+    let kept = frames().key;
+    stage(&dir, &[("key.png", drawn(4)), ("wiggle-2.png", drawn(4))]);
+    let result = land(&unit, alone.clone());
+    assert_eq!(result.notes, Vec::<String>::new());
+    assert_eq!(frames().key, kept);
     let blob = FsStateStore::new(&dir)
         .load_item(&key("slime/blob"))
         .unwrap()
         .unwrap();
-    // No layout: the kind's own folder; a frame folder, two frames.
     let paths: Vec<&str> = blob.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
         [
             "slime/blob-body.json",
+            "slime/blob-body-key.png",
             "slime/blob-body-wiggle-1.png",
             "slime/blob-body-wiggle-2.png"
         ]
     );
+    // A redraw whose key pose was missing says it drew a new one.
+    alone.lost_key();
+    stage(&dir, &[("key.png", drawn(8)), ("wiggle-2.png", drawn(8))]);
+    let result = land(&unit, alone);
+    assert!(
+        result
+            .summary
+            .ends_with("It had no key pose, so a new one was drawn first.")
+    );
 }
 
 #[test]
-fn what_can_t_land_is_said() {
+fn what_can_t_land_is_said_and_staging_never_lands() {
     let (unit, dir) = rig();
     // Nothing staged.
-    stage(&unit, &dir, &[]);
     let nothing = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
     assert!(nothing.notes[0].starts_with("The run handed back no frames for hero's sprite"));
     // A part no longer animated.
     let mut gone = job("hero", &whole());
     gone.slot = "portrait".to_string();
-    stage(&unit, &dir, &[("key.png", drawn(8))]);
+    stage(&dir, &[("key.png", drawn(8))]);
     let moved = keep(&unit, &record(gone, None));
     assert!(moved.notes[0].starts_with("hero's part portrait is no longer animated"));
+    assert!(!dir.join(STAGING).exists());
     // A record that can't be read.
     let records = dir.join(".polywright/items/hero");
     std::fs::create_dir_all(&records).unwrap();
     std::fs::write(records.join("knight.toml"), "not = [toml").unwrap();
-    stage(&unit, &dir, &[("key.png", drawn(8))]);
+    stage(&dir, &[("key.png", drawn(8))]);
     let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
     assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
     // Files that can't be written.
     std::fs::write(dir.join("art"), "").unwrap();
-    stage(&unit, &dir, &[("key.png", drawn(8))]);
+    stage(&dir, &[("key.png", drawn(8))]);
     let unwritten = keep(&unit, &record(job("hero", &whole()), Some("hero/paladin")));
-    assert!(unwritten.notes[0].starts_with("hero/paladin's frames weren't kept"));
+    assert!(says(&unwritten.notes, "hero/paladin's frames weren't kept"));
     // A staged picture that can't be read.
+    stage(&dir, &[]);
     std::fs::create_dir_all(dir.join(STAGING).join("wiggle-1.png")).unwrap();
-    let staged = format!("{STAGING}/wiggle-1.png");
-    unit.rig
-        .lander
-        .set_changes(&task(), vec![FileChange::Added(staged)]);
     let unread = keep(&unit, &record(job("slime", &whole()), None));
     assert!(unread.notes[0].starts_with(".pw-animation/wiggle-1.png wasn't kept"));
     // An item that breaks its kind lands its files, not its record.
-    stage(&unit, &dir, &[("wiggle-1.png", drawn(8))]);
+    stage(&dir, &[("wiggle-1.png", drawn(8))]);
     let unfit = keep(&unit, &record(job("slime", &whole()), None));
     assert!(
-        unfit.notes[0].contains("wasn't recorded as an item"),
+        says(&unfit.notes, "wasn't recorded as an item"),
         "{:?}",
         unfit.notes
     );
+    // A task that failed lands nothing, its staging folder least of all.
+    stage(&dir, &[("wiggle-1.png", drawn(8))]);
+    let failed = TaskStatus::Failed {
+        message: "stopped".to_string(),
+    };
+    keep_as(&unit, &record(job("slime", &whole()), None), failed.clone());
+    assert!(!dir.join(STAGING).exists());
+    // One with no animation leaves the folder alone.
+    stage(&dir, &[("wiggle-1.png", drawn(8))]);
+    let mut plain = record(job("slime", &whole()), None);
+    plain
+        .landing
+        .as_mut()
+        .unwrap()
+        .items
+        .as_mut()
+        .unwrap()
+        .animation = None;
+    keep_as(&unit, &plain, failed);
+    assert!(dir.join(STAGING).exists());
 }
