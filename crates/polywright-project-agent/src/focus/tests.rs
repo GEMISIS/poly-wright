@@ -790,3 +790,49 @@ fn a_launch_whose_items_cannot_be_handed_leaves_no_copy_behind() {
     );
     assert!(unit.rig.lander.open_workspaces().is_empty());
 }
+
+#[test]
+fn a_short_name_that_cannot_be_resolved_is_under_the_floor() {
+    let dir = std::env::temp_dir().join("pw-short-name-missing-dir-xyz");
+    assert!(short_name("POLYWR~1"));
+    assert!(short_name("GIT~12"));
+    assert!(!short_name("a~b"));
+    assert!(!short_name("plain"));
+    // Unresolvable (no such project folder): fail closed, on Windows only.
+    assert!(below_floor_in(&dir, "POLYWR~1/project.toml", true));
+    assert!(!below_floor_in(&dir, "POLYWR~1/project.toml", false));
+    assert!(below_floor_in(&dir, ".git/config", false));
+    assert!(!below_floor_in(&dir, "src/main.rs", true));
+}
+
+#[test]
+fn a_short_name_resolves_to_its_long_form() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
+    assert_eq!(
+        long_form(tmp.path(), "docs/new~1/a.md").as_deref(),
+        Some("docs/new~1/a.md")
+    );
+    assert_eq!(long_form(tmp.path(), "docs").as_deref(), Some("docs"));
+    assert!(!below_floor_in(tmp.path(), "docs/x~1/a.md", true));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_resolves_outside_the_project_cannot_be_resolved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), tmp.path().join("out")).unwrap();
+    assert_eq!(long_form(tmp.path(), "out/x~1"), None);
+    assert!(below_floor_in(tmp.path(), "out/x~1", true));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_real_windows_short_name_is_under_the_floor() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join(".polywright")).unwrap();
+    std::fs::write(tmp.path().join(".polywright").join("project.toml"), "").unwrap();
+    // The first short name Windows gives `.polywright` is `POLYWR~1`.
+    assert!(below_floor_in(tmp.path(), "POLYWR~1/project.toml", true));
+}
