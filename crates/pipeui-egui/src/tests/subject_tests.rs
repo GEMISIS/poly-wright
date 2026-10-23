@@ -426,3 +426,60 @@ fn an_editor_s_save_names_the_record_it_was_made_on() {
     let told = |port: &str| (port.to_owned(), off.clone());
     assert_eq!(said, [told("dirty"), told("can_undo"), told("can_redo")]);
 }
+
+#[test]
+fn keyed_rows_with_no_mark_open_the_row_last_picked_by_its_key() {
+    let mut harness = harness(json!({"kind": "table", "id": "t"}));
+    let rows = |keys: &[&str]| {
+        let rows: Vec<Value> = keys
+            .iter()
+            .map(|key| json!({"$key": key, "name": key.to_uppercase()}))
+            .collect();
+        value("t", "value", Payload::json(&json!({"rows": rows})))
+    };
+    // Nothing picked yet: no row is open.
+    apply(&mut harness, vec![rows(&["a", "b"])]);
+    harness.get_by_label("B").click();
+    harness.run_ok();
+    // It stays open where its key moved to, and is gone with its record.
+    apply(&mut harness, vec![rows(&["c", "b"])]);
+    apply(&mut harness, vec![rows(&["c", "d"])]);
+    let picks: Vec<Value> = take(&mut harness)
+        .into_iter()
+        .filter(|(_, port, _)| port == "select")
+        .map(|(_, _, event)| event["hit"].clone())
+        .collect();
+    assert_eq!(picks, [json!({"key": "b", "seq": 1})]);
+}
+
+#[test]
+fn a_cleared_field_has_landed_once_its_record_holds_none() {
+    let sent = json!({"name": "Ann", "role": null});
+    let mut form = FormState {
+        draft: Some(sent.clone()),
+        dirty: true,
+        submitted: Some(sent),
+        ..FormState::default()
+    };
+    // The record still holds a role: the save has not landed.
+    form.landed(&json!({"name": "Ann", "role": "knight"}));
+    assert!(form.dirty && form.submitted.is_some());
+    // No role, or a null one, is a cleared field.
+    form.landed(&json!({"name": "Ann"}));
+    assert!(!form.dirty && form.submitted.is_none() && form.resend);
+}
+
+#[test]
+fn a_subject_that_does_not_read_names_no_record() {
+    // A form nothing pipes a subject to takes none that does not read.
+    let mut unbound = hero_form();
+    unbound.edges.clear();
+    let mut harness = bench(PanelView::new(&unbound), StandaloneHost::default());
+    apply(
+        &mut harness,
+        vec![value("f", "subject", typed(SUBJECT, "{not json"))],
+    );
+    harness.get_by_label("Name");
+    assert!(harness.query_by_label(NOTHING_OPEN).is_none());
+    assert_eq!(field(&harness, "Role"), "");
+}

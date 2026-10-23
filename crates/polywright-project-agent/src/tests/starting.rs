@@ -73,7 +73,9 @@ fn story() -> Value {
              "refs": [{"name": "shot", "kind": "shot"}], "folder": "clips"},
             {"id": "line", "name": "Line", "parts": [{"name": "audio", "accepts": "audio/wav"}]},
             {"id": "timeline", "name": "Timeline",
-             "fields": [{"name": "order", "type": "list"}],
+             "fields": [{"name": "order", "type": "list"},
+                        {"name": "notes", "type": "string", "multiline": true},
+                        {"name": "beats", "type": "list", "multiline": true}],
              "parts": [{"name": "cut", "accepts": "video/mp4, video/quicktime"}],
              "refs": [{"name": "clips", "kind": "clip", "many": true}], "folder": "cuts"}
         ],
@@ -204,6 +206,19 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
     let mut kinds: Vec<String> = saved.iter().map(|kind| kind.id.to_string()).collect();
     kinds.sort();
     assert_eq!(kinds, ["character", "clip", "line", "shot", "timeline"]);
+    // Prose is edited in a tall box; a list is not prose, whatever it says.
+    let timeline = saved
+        .iter()
+        .find(|kind| kind.id.as_str() == "timeline")
+        .unwrap();
+    assert_eq!(
+        timeline.fields,
+        Some(json!({"type": "object", "properties": {
+            "order": {"type": "array", "items": {"type": "string"}},
+            "notes": {"type": "string", "format": "textarea"},
+            "beats": {"type": "array", "items": {"type": "string"}}
+        }}))
+    );
     let shot = saved
         .into_iter()
         .find(|kind| kind.id.as_str() == "shot")

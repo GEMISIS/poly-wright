@@ -431,3 +431,141 @@ fn kind_ids_are_singular_and_names_are_capitalised() {
     assert_eq!(kind_name("level_pack"), "Level pack");
     assert_eq!(kind_name(""), "");
 }
+
+fn kinds_of(files: &[(&str, &str)]) -> Vec<(String, Option<String>, usize)> {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(dir.path(), files);
+    let map = ProjectMap::scanned(&scan(dir.path()), &MimeRegistry::builtin());
+    map.kinds
+        .into_iter()
+        .map(|kind| (kind.id, kind.discover, kind.count))
+        .collect()
+}
+
+#[test]
+fn a_folder_of_items_is_told_by_the_file_most_of_them_share() {
+    let kinds = kinds_of(&[
+        // Three shared files in one folder: of those in as many items, the
+        // manifest wins.
+        ("pkgs/x/index.txt", ""),
+        ("pkgs/y/index.txt", ""),
+        ("pkgs/x/notes.txt", ""),
+        ("pkgs/y/notes.txt", ""),
+        ("pkgs/x/package.json", "{}"),
+        ("pkgs/y/package.json", "{}"),
+        // Two manifests in as many items each: the first stays.
+        ("mods/a/Cargo.toml", ""),
+        ("mods/b/Cargo.toml", ""),
+        ("mods/a/package.json", "{}"),
+        ("mods/b/package.json", "{}"),
+        // A shared file in more items than the rest.
+        ("apps/a/index.txt", ""),
+        ("apps/b/index.txt", ""),
+        ("apps/c/index.txt", ""),
+        ("apps/a/notes.txt", ""),
+        ("apps/b/notes.txt", ""),
+        // A folder whose name cannot name a kind, and one too deep to be one.
+        ("2024/a/Cargo.toml", ""),
+        ("2024/b/Cargo.toml", ""),
+        ("a/b/c/d/Cargo.toml", ""),
+        ("a/b/c/e/Cargo.toml", ""),
+    ]);
+    let found: Vec<(&str, Option<&str>, usize)> = kinds
+        .iter()
+        .map(|(id, discover, count)| (id.as_str(), discover.as_deref(), *count))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("app", Some("apps/*/index.txt"), 3),
+            ("mod", Some("mods/*/Cargo.toml"), 2),
+            ("pkg", Some("pkgs/*/package.json"), 2),
+        ]
+    );
+}
+
+#[test]
+fn a_folder_of_one_kind_of_media_is_a_kind_whose_items_are_its_files() {
+    let kinds = kinds_of(&[
+        ("sounds/a.wav", ""),
+        ("sounds/b.wav", ""),
+        ("sounds/c.wav", ""),
+        ("models/a.glb", ""),
+        ("models/b.glb", ""),
+        ("models/c.glb", ""),
+        ("notes/a.md", ""),
+        ("notes/b.md", ""),
+        ("notes/c.md", ""),
+        ("pics/a.png", ""),
+        ("pics/b.png", ""),
+        ("pics/c.png", ""),
+        ("clips/a.mp4", ""),
+        ("clips/b.mp4", ""),
+        ("clips/c.mp4", ""),
+        // The same name twice, as folders of items and as files: one kind.
+        ("clips/x/meta.json", "{}"),
+        ("clips/y/meta.json", "{}"),
+    ]);
+    let ids: Vec<(&str, Option<&str>)> = kinds
+        .iter()
+        .map(|(id, discover, _)| (id.as_str(), discover.as_deref()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            ("clip", Some("clips/*/meta.json")),
+            ("model", Some("models/*")),
+            ("note", Some("notes/*")),
+            ("pic", Some("pics/*")),
+            ("sound", Some("sounds/*")),
+        ]
+    );
+}
+
+#[test]
+fn only_markdown_files_are_the_docs_of_a_docs_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("docs/guide.md", "# Guide"),
+            ("docs/logo.png", ""),
+            ("README.md", "# Readme"),
+        ],
+    );
+    let map = ProjectMap::scanned(&scan(dir.path()), &MimeRegistry::builtin());
+    let docs: Vec<&str> = map.docs.iter().map(|doc| doc.path.as_str()).collect();
+    assert_eq!(docs, ["README.md", "docs/guide.md"]);
+}
+
+#[test]
+fn a_domain_the_explorer_missed_is_kept_from_the_scan() {
+    let (dir, scanned) = mapped(rust_workspace);
+    let report = ProjectMap {
+        summary: "Gears turns things.".to_string(),
+        ..ProjectMap::default()
+    };
+    let map = scanned.clone().explored(report, dir.path());
+    assert_eq!(domain_ids(&map), domain_ids(&scanned));
+    assert!(!map.domains.is_empty());
+}
+
+#[test]
+fn a_marker_file_without_a_known_extension_still_names_its_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(dir.path(), &[("logo.afdesign", "")]);
+    let map = ProjectMap::scanned(&scan(dir.path()), &MimeRegistry::builtin());
+    assert_eq!(domain_ids(&map), ["visual_art"]);
+    assert_eq!(map.domains[0].evidence, ["logo.afdesign"]);
+}
+
+#[test]
+fn only_the_files_of_a_continuous_integration_folder_are_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[(".circleci/config.yml", ""), (".circleci/orbs/one.yml", "")],
+    );
+    let found = scan(dir.path());
+    assert_eq!(found.hidden, [".circleci", ".circleci/config.yml"]);
+}

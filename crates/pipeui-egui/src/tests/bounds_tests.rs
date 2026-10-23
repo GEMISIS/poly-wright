@@ -232,3 +232,63 @@ fn the_page_scrolls_sideways_only_while_its_content_is_too_wide() {
     assert!(sideways(true, 1.0));
     assert!(!sideways(true, FITS_BY));
 }
+
+/// The lanes called "Cut", asking for `height`, on a page `size` tall.
+fn lanes_on_page(height: f32, size: f32) -> Harness<'static, Paged> {
+    let panel = compiled(json!({"kind": "lanes", "id": "cut", "label": "Cut", "height": height}));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(600.0, size))
+        .with_max_steps(64)
+        .build_ui_state(
+            |ui, paged: &mut Paged| {
+                page::scroll(ui, "page", |ui| {
+                    paged.view.show(ui, &mut paged.host);
+                });
+            },
+            Paged {
+                view: PanelView::new(&panel),
+                host: StandaloneHost::default(),
+                page: egui::Rect::NOTHING,
+                content: egui::Rect::NOTHING,
+                extra: None,
+            },
+        );
+    harness.run_ok();
+    harness
+}
+
+#[test]
+fn a_canvas_on_a_page_shrinks_to_the_room_the_page_has_but_never_below_the_least() {
+    let tall = lanes_on_page(5000.0, 600.0);
+    let canvas = tall.get_by_label("Cut").rect();
+    assert!(canvas.height() < 600.0, "{canvas:?}");
+    assert!(canvas.height() >= crate::editor::LEAST_HEIGHT, "{canvas:?}");
+    // The controls under it stay on the page.
+    assert!(canvas.bottom() <= 600.0, "{canvas:?}");
+    // A page with less room than the least keeps the least.
+    let cramped = lanes_on_page(5000.0, 150.0);
+    let canvas = cramped.get_by_label("Cut").rect();
+    assert_eq!(canvas.height(), crate::editor::LEAST_HEIGHT);
+    // A canvas that asks for less than the room has is not shrunk.
+    let short = lanes_on_page(200.0, 600.0);
+    assert_eq!(short.get_by_label("Cut").rect().height(), 200.0);
+}
+
+#[test]
+fn a_canvas_in_an_endless_ui_keeps_the_height_it_asks_for() {
+    let panel = compiled(json!({"kind": "lanes", "id": "cut", "label": "Cut", "height": 300}));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(600.0, 150.0))
+        .with_max_steps(64)
+        .build_ui_state(
+            |ui, state: &mut (PanelView, StandaloneHost)| {
+                // A ui with no bottom, as one inside a scroll area it
+                // grows without end can be.
+                ui.set_max_height(f32::INFINITY);
+                state.0.show(ui, &mut state.1);
+            },
+            (PanelView::new(&panel), StandaloneHost::default()),
+        );
+    harness.run_ok();
+    assert_eq!(harness.get_by_label("Cut").rect().height(), 300.0);
+}

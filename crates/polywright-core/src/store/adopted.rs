@@ -126,11 +126,7 @@ impl Adopting {
         }
         let bytes = std::fs::read(&stamp.0).ok()?;
         let part = PartRef::detect(slot, path, bytes, &self.registry);
-        let mut hashes = lock();
-        if hashes.len() >= MAX_REMEMBERED {
-            hashes.clear();
-        }
-        hashes.insert(stamp, part.blob.clone());
+        remember(&mut lock(), MAX_REMEMBERED, stamp, part.blob.clone());
         Some(part)
     }
 }
@@ -140,6 +136,15 @@ fn lock() -> std::sync::MutexGuard<'static, HashMap<Stamp, BlobRef>> {
     remembered()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Remember that the file at `stamp` is `blob`, forgetting everything
+/// remembered first when `limit` files already are.
+fn remember(hashes: &mut HashMap<Stamp, BlobRef>, limit: usize, stamp: Stamp, blob: BlobRef) {
+    if hashes.len() >= limit {
+        hashes.clear();
+    }
+    hashes.insert(stamp, blob);
 }
 
 /// `record`, an item's saved record, with the files `found` on disk now:
@@ -186,3 +191,6 @@ impl Adopting {
             .map(|found| found.dir)
     }
 }
+
+#[cfg(test)]
+mod tests;

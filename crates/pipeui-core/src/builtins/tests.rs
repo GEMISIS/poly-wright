@@ -1011,3 +1011,31 @@ fn selection_takes_what_arrived_last() {
         "hero/b"
     );
 }
+
+#[test]
+fn selection_shows_any_field_in_a_column_and_calls_a_bare_record_by_its_key() {
+    let config = json!({"columns": [{"key": "hp", "label": "HP"}]});
+    let mut selection = prepare("selection", &spec("selection", config)).unwrap();
+    let records = json!([{"key": "hero/q", "fields": {"hp": 7}}, {"key": "hero/r"}]);
+    let said = by_port(&run(&mut selection, vec![input("items", records)]).unwrap());
+    assert_eq!(said["rows"]["rows"][0]["hp"], 7);
+    assert_eq!(said["rows"]["rows"][1]["hp"], Value::Null);
+    // Neither has text of its own or an id: each is called by its key.
+    assert_eq!(said["options"][0]["label"], "hero/q");
+    assert_eq!(said["options"][1]["label"], "hero/r");
+}
+
+#[test]
+fn selection_refuses_an_input_that_does_not_read() {
+    for port in ["items", "select", "key"] {
+        let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+        let mime = Mime::parse("application/json").unwrap();
+        let broken = Named {
+            port: port.to_owned(),
+            payload: Payload::new(mime, Arc::from(&b"{"[..])),
+        };
+        let error = run(&mut selection, vec![broken]).unwrap_err();
+        assert_eq!(error.kind, TransformErrorKind::Runtime);
+        assert!(error.message.starts_with(port), "{}", error.message);
+    }
+}
