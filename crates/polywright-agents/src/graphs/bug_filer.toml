@@ -27,7 +27,7 @@
 # `schema` is set by PolyWright from the `BugFiled` type it parses the
 # answer into.
 #
-# Stages name models and no provider (Muse gets Meta's own API in front at launch, bare name behind), and there is no compaction model.
+# Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
 
 [graph]
 title = "PolyWright bug filer"

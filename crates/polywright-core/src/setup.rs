@@ -170,10 +170,6 @@ pub struct SetupReport {
     /// [`UserSettings::commit_landed`](crate::settings::UserSettings::commit_landed)).
     #[serde(default)]
     pub commit_landed: bool,
-    /// Whether open work runs on the deeper Muse model (see
-    /// [`UserSettings::deeper_model`](crate::settings::UserSettings::deeper_model)).
-    #[serde(default)]
-    pub deeper_model: bool,
 }
 
 /// What a report from before a field was known says: show it.
@@ -209,7 +205,6 @@ mod tests {
             },
             panel_storage: PanelStorage::Local,
             commit_landed: true,
-            deeper_model: true,
         }
     }
 
@@ -246,7 +241,6 @@ mod tests {
             "meta_preference",
             "panel_storage",
             "commit_landed",
-            "deeper_model",
             "show_version_control",
         ] {
             fields.remove(field);
@@ -262,7 +256,6 @@ mod tests {
                 meta_preference: ProviderPreference::Unknown,
                 panel_storage: PanelStorage::Committed,
                 commit_landed: false,
-                deeper_model: false,
                 ..report()
             }
         );

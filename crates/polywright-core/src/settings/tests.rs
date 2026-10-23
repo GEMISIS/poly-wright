@@ -24,7 +24,6 @@ fn custom() -> UserSettings {
         run_without_asking: true,
         panel_storage: PanelStorage::Local,
         commit_landed: true,
-        deeper_model: true,
         routing: MediaRouting {
             unfit: Vec::new(),
             rules: vec![crate::capability::routing::RouteRule {
@@ -56,7 +55,6 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
-            deeper_model: false,
             routing: MediaRouting::default(),
         }
     );
@@ -139,15 +137,6 @@ fn missing_fields_take_their_defaults() {
         !settings.run_without_asking,
         "off unless the user turns it on"
     );
-}
-
-#[test]
-fn the_deeper_model_is_off_until_the_user_turns_it_on_and_then_kept() {
-    assert!(!UserSettings::default().deeper_model);
-    let settings: UserSettings = toml::from_str("deeper_model = true").unwrap();
-    assert!(settings.deeper_model);
-    let text = toml::to_string(&settings).unwrap();
-    assert!(text.contains("deeper_model = true"), "{text}");
 }
 
 #[test]

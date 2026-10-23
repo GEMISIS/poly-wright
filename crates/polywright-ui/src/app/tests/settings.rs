@@ -611,27 +611,3 @@ fn committing_landed_tasks_is_offered_with_its_repository_and_off_by_default() {
     let rig = settings_with(plain_folder, SettingsSection::Workspace);
     assert!(!rig.has_label(COMMIT_LANDED), "only with version control");
 }
-
-#[test]
-fn the_deeper_model_for_ambiguous_work_is_off_by_default_and_says_what_it_costs() {
-    use crate::views::settings_view::model::{DEEPER_MODEL, DEEPER_MODEL_NOTE};
-    let _trace = tracing_guard();
-    let mut rig = settings_with(ready_report(), SettingsSection::Model);
-    assert!(rig.has_label(DEEPER_MODEL_NOTE));
-    assert!(DEEPER_MODEL_NOTE.contains("3-5x"));
-    assert_eq!(
-        rig.control(DEEPER_MODEL).accesskit_node().toggled(),
-        Some(Toggled::False)
-    );
-    rig.click(DEEPER_MODEL);
-    assert_eq!(rig.commands(), [Command::SetDeeperModel(true)]);
-    assert!(rig.has_label("Saving…"));
-
-    let on = SetupReport {
-        deeper_model: true,
-        ..ready_report()
-    };
-    let mut rig = settings_with(on, SettingsSection::Model);
-    rig.click(DEEPER_MODEL);
-    assert_eq!(rig.commands(), [Command::SetDeeperModel(false)]);
-}

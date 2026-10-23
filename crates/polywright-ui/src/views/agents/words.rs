@@ -263,9 +263,7 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
 }
 
 /// Each stage of `graph` with the models it names, such as
-/// `render: muse-image-1.0`; a stage that names none says so. A Muse model
-/// on Meta with the bare name behind it reads as one model: `Meta, then
-/// your provider order`. A stage whose work is open says why it may run on
+/// `render: muse-image-1.0`; a stage that names none says so. A stage whose work is open says why it may run on
 /// Muse Wonder ([`deeper_note`]).
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
     let stages = graph["stages"].as_array().cloned().unwrap_or_default();
@@ -284,16 +282,11 @@ pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
 
 /// What a stage of `clarity` says about Muse Wonder: an open stage runs on
 /// it first, and one open by its task does when the task is ambiguous,
-/// both only while the deeper model for ambiguous work is on.
+/// both when Muse Wonder is available.
 pub(crate) fn deeper_note(clarity: Option<Clarity>) -> &'static str {
     match clarity {
-        Some(Clarity::Open) => {
-            " (open work: Muse Wonder first while the deeper model for ambiguous work is on)"
-        }
-        Some(Clarity::ByTask) => {
-            " (Muse Wonder first for an ambiguous task while the deeper model for ambiguous \
-             work is on)"
-        }
+        Some(Clarity::Open) => " (open work: Muse Wonder first when available)",
+        Some(Clarity::ByTask) => " (Muse Wonder first for an ambiguous task, when available)",
         Some(Clarity::Defined) | None => "",
     }
 }
@@ -330,8 +323,9 @@ pub(crate) fn region_lines(regions: &[RegionChoice]) -> Vec<String> {
         .collect()
 }
 
-/// `models` as shown: `meta/muse-…` followed by the bare `muse-…` is the
-/// one model, on Meta first and then the user's provider order.
+/// `models` as shown: a `meta/muse-…` entry followed by the bare `muse-…`
+/// (as earlier versions wrote them) is the one model, on the user's provider
+/// order.
 fn shown(models: &[String]) -> Vec<String> {
     let mut shown = Vec::new();
     let mut at = 0;
@@ -342,7 +336,7 @@ fn shown(models: &[String]) -> Vec<String> {
             .filter(|id| id.starts_with("muse-") && models.get(at + 1).is_some_and(|n| n == id));
         match fallback {
             Some(id) => {
-                shown.push(format!("{id} (Meta, then your provider order)"));
+                shown.push(format!("{id} (your provider order)"));
                 at += 2;
             }
             None => {

@@ -74,8 +74,6 @@ pub(crate) enum Field {
     PanelStorage,
     /// Whether each landed task is committed to git.
     CommitLanded,
-    /// Whether open work runs on the deeper Muse model.
-    DeeperModel,
 }
 
 /// What the Settings sections remember between frames in a project window.

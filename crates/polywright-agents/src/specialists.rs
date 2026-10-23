@@ -9,10 +9,7 @@
 //!
 //! Stages name models and no provider, so Leviath starts each one on the
 //! user's own provider preference (`default_provider`, `provider_order`,
-//! `override_model`), as it does its bundled agents. The one exception is
-//! Muse: at launch PolyWright puts Meta's own API ahead of the bare name
-//! (`pin_meta`) when the user has Meta set up, so a gateway's relay never
-//! comes first, and the bare name stays behind it as the fallback. Every
+//! `override_model`), as it does its bundled agents, Muse models too. Every
 //! stage runs on Meta's `muse-spark-1.3` alone, with `allow_user_default = false`, so
 //! Leviath never puts the user's own fallback model behind it: when Meta
 //! cannot be reached, the stage fails plainly rather than running on another
@@ -23,8 +20,7 @@
 //! [`polywright_core::capability::clarity`]): investigating, clarifying and
 //! designing for an open ask are `open`, planning that is open only when the
 //! task is says `by_task`, and carrying out specified work (implementing,
-//! building, reporting, verifying) is `defined`. With the user's "Deeper
-//! model for ambiguous work" on, PolyWright puts Meta's Muse Wonder in front
+//! building, reporting, verifying) is `defined`. PolyWright puts Muse Wonder in front
 //! of Muse Spark on the open stages at launch, in code; the graphs never
 //! name it, and Leviath never sees the marking.
 //!

@@ -229,9 +229,6 @@ pub enum Command {
     /// stop: a user setting, offered only in a project that uses git.
     /// Answers with [`Event::Setup`].
     SetCommitLanded(bool),
-    /// Run open agent work, and the setup interview, on Meta's deeper Muse Wonder, or keep
-    /// everything on Muse Spark: a user setting. Answers with [`Event::Setup`].
-    SetDeeperModel(bool),
     /// Read the decision ledger; answers with [`Event::Decisions`].
     LoadDecisions,
     /// Read the generated workspace; answers with [`Event::Workspace`].
@@ -1608,7 +1605,6 @@ mod tests {
             },
             Command::LoadHistory,
             Command::SetCommitLanded(true),
-            Command::SetDeeperModel(true),
         ];
         for command in &commands {
             assert!(link.send(command.clone()));

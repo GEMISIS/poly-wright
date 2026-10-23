@@ -195,8 +195,8 @@ impl Service {
         if self.creating(id) {
             return Ok(self.setup_capability(id, args.needs, &snapshot));
         }
-        // The model an agent's stage would run on: Meta's own first, then
-        // the user's order, as every agent's stages are picked.
+        // The model an agent's stage would run on: the user's order
+        // decides the provider, as for every agent's stages.
         let status = self.status_for(&args.needs, &snapshot);
         let muse = self.muse_words(&args.needs, &snapshot.0);
         let makers = self.maker_line(&args.needs);

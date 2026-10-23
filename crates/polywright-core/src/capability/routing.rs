@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::purposes::{self, Fitness};
 use super::resolve::{
-    Catalog, META, Scope, StageNeed, StagePick, bare_id, is_muse, kept_reason, reason_in, resolve,
+    Catalog, Scope, StageNeed, StagePick, bare_id, is_muse, kept_reason, reason_in, resolve,
 };
 use super::{
     ContentNeed, Direction, ModelInfo, ModelRoute, ProviderOffer, connect_how, handles, matches,
@@ -509,14 +509,6 @@ fn still_fits(rule: &RouteRule, need: &StageNeed, catalog: &Catalog<'_>) -> Opti
         if better {
             return None;
         }
-    }
-    // A choice that left Meta's own API for a gateway is made again once
-    // Meta is set up and serves the model.
-    let meta_serves = catalog.models.iter().any(|known| {
-        known.configured && known.provider == META && bare_id(&known.model) == bare_id(&model.model)
-    });
-    if is_muse(model) && model.provider != META && meta_serves {
-        return None;
     }
     Some(StagePick::Model {
         route: ModelRoute {

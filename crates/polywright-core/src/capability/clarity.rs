@@ -1,5 +1,5 @@
 //! Whether a stage's work is already defined or still open, which decides
-//! whether it may run on Meta's deeper Muse model.
+//! whether it may run on the deeper Muse Wonder.
 //!
 //! The rule is the work's ambiguity, never its length:
 //!

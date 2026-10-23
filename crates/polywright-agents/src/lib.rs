@@ -32,10 +32,8 @@
 //! to regions of their own (`tool_routing`), so only its own turns fill the
 //! conversation. And
 //! ends in an output stage that submits a Markdown summary. Every stage runs
-//! on [`MUSE_MODEL`] alone, named bare in the graph: at launch PolyWright puts
-//! Meta's own API in front of it when the user has Meta set up, and the bare
-//! name behind it follows the user's Leviath provider order if Meta is
-//! unavailable. It never runs on another vendor's model.
+//! on [`MUSE_MODEL`] alone, named bare in the graph: the provider
+//! route is the user's Leviath provider order. It never runs on another vendor's model.
 //!
 //! The panel designer is the one specialist with more: it also takes
 //! `storage`, where its panels are kept, its `scope`, the `recipes`, the
@@ -135,9 +133,8 @@ pub const SPECIALIST_INPUTS: [&str; 5] =
 pub const AUTONOMY_INPUT: &str = "autonomy";
 
 /// The model every stage of every built-in graph runs on, alone: Meta's Muse
-/// Spark, named bare in the graph; at launch Meta's own API goes in front of
-/// it when the user has Meta set up, and the bare name behind it follows the
-/// user's Leviath provider preference (OpenRouter's `meta/` route, say), with
+/// Spark, named bare in the graph, so the provider route follows the user's
+/// Leviath provider preference, with
 /// `allow_user_default = false` so no other model stands in. A project
 /// specialist names another model only with a stated reason.
 pub const MUSE_MODEL: &str = "muse-spark-1.3";

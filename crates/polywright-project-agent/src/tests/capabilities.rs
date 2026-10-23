@@ -122,10 +122,9 @@ fn a_model_that_is_set_up_needs_nothing_more() {
 }
 
 #[test]
-fn meta_s_own_model_is_named_first_tools_or_not() {
+fn the_users_provider_order_decides_between_providers_for_a_model() {
     let rig = checking();
-    // Meta's model makes the files in an output stage, so it needs no
-    // tools, and it comes first whatever the user's order says.
+    // Meta is no favoured provider: the user's order puts acme first.
     let meta = polywright_core::capability::ModelInfo {
         provider: "meta".to_string(),
         model: "mesh-meta".to_string(),
@@ -143,7 +142,7 @@ fn meta_s_own_model_is_named_first_tools_or_not() {
     let mut h = started(rig);
     let (text, _) = result(&mut h, "Checked.", "k");
     assert!(
-        text.ends_with("(it reads the meshes): meta/mesh-meta. Nothing needs connecting."),
+        text.ends_with("(it reads the meshes): acme/mesh-1. Nothing needs connecting."),
         "{text}"
     );
     h.stop();
