@@ -5264,7 +5264,7 @@ dependencies = [
 name = "pipeui-egui"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "eframe",
  "egui",
  "egui_kittest",
@@ -5288,7 +5288,7 @@ dependencies = [
 name = "pipeui-surface"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "crossbeam-channel",
  "getrandom 0.4.3",
  "interprocess",
@@ -5488,7 +5488,7 @@ dependencies = [
 name = "polywright-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "dirs",
  "dunce",
@@ -5531,7 +5531,7 @@ name = "polywright-leviath"
 version = "0.1.0"
 dependencies = [
  "apollo-compiler",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
  "polywright-backend",
