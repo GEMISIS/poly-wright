@@ -465,6 +465,75 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
 }
 
 #[test]
+fn muse_spark_browses_whatever_window_leviath_reports_for_it() {
+    let models = vec![windowed(META, MUSE_SPARK, Some(8_000))];
+    let order = names(&[META]);
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let browse = need("explore", &[], &[], true);
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::InApp),
+        pick(META, MUSE_SPARK, true)
+    );
+    assert!(can_browse(&models[0]));
+    // Another model on that small a window can't.
+    assert!(!can_browse(&windowed(META, "muse-flash-1.0", Some(8_000))));
+}
+
+#[test]
+fn a_stage_that_cannot_run_for_want_of_tools_says_so() {
+    let browse = need("explore", &[], &[], true);
+    let provider = provider("b", ProviderAuth::ApiKey, false);
+    let tooled = off(model("b", "capable", &["text/*"], &["text/*"]));
+    let toolless = [toolless(model(
+        META,
+        "muse-flash-1.0",
+        &["text/*"],
+        &["text/*"],
+    ))];
+    let offered = [tooled];
+    let catalog = Catalog {
+        models: &offered,
+        providers: std::slice::from_ref(&provider),
+        order: &[],
+    };
+    let connect = resolve(&browse, &catalog, Scope::Agent);
+    let said = reason(&browse, &connect);
+    assert!(said.contains("no model set up takes tools with room to browse"));
+    // A purpose of text is no purpose to connect a provider for.
+    let coder = StageNeed {
+        purpose: Some("code".to_string()),
+        ..browse.clone()
+    };
+    assert_eq!(reason(&coder, &connect), said);
+    // A stage that browses not, and has nothing else to say, says so plainly.
+    let quiet = need("write", &[], &[], false);
+    assert!(reason(&quiet, &connect).contains("no model set up can."));
+    // Nothing anywhere: the type is empty, and the words don't name one.
+    let order = names(&[META]);
+    let none = Catalog {
+        models: &toolless,
+        providers: &[],
+        order: &order,
+    };
+    let unknown = resolve(&browse, &none, Scope::Agent);
+    assert!(reason(&browse, &unknown).ends_with("takes tools with room to browse."));
+    let offload = resolve(&browse, &none, Scope::InApp);
+    assert!(reason(&browse, &offload).contains("can't browse with tools here"));
+    let mime = StagePick::Offload {
+        mime: "video/*".to_string(),
+    };
+    assert!(reason(&browse, &mime).contains("can't handle video/*"));
+    let nothing = StagePick::Unknown {
+        mime: "model/obj".to_string(),
+    };
+    assert!(reason(&browse, &nothing).contains("handles model/obj"));
+}
+
+#[test]
 fn text_for_code_or_prose_prefers_a_model_made_for_it_and_media_is_unaffected() {
     let models = vec![
         windowed(META, "muse-flash-1.0", None),

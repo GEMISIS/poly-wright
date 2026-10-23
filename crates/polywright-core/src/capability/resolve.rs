@@ -95,7 +95,7 @@ impl StageNeed {
 
     /// Whether `model` can run it: it handles every type it reads and
     /// writes, and, for a browsing stage, can browse.
-    fn runs_on(&self, model: &ModelInfo, needs: &[ContentNeed]) -> bool {
+    pub fn runs_on(&self, model: &ModelInfo, needs: &[ContentNeed]) -> bool {
         handles(model, needs) && (!self.browses() || can_browse(model))
     }
 
@@ -557,27 +557,40 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
             "{stage} runs on {}: it {what}, and that is the best model set up that can.",
             pick.name().unwrap_or_default()
         ),
-        StagePick::Connect { offer } => match need.purpose.as_deref() {
-            Some(purpose) => {
-                let family = purposes::makers(purpose)
-                    .into_iter()
-                    .find(|maker| maker.provider == offer.provider.id)
-                    .map(|maker| format!(" ({})", maker.family))
-                    .unwrap_or_default();
-                format!(
-                    "{stage} needs a provider for {purpose}: connect {}{family}. It {what}, and \
-                     no model set up is made for that.",
+        StagePick::Connect { offer } => {
+            match need.purpose.as_deref().filter(|_| !need.writes.is_empty()) {
+                Some(purpose) => {
+                    let family = purposes::makers(purpose)
+                        .into_iter()
+                        .find(|maker| maker.provider == offer.provider.id)
+                        .map(|maker| format!(" ({})", maker.family))
+                        .unwrap_or_default();
+                    format!(
+                        "{stage} needs a provider for {purpose}: connect {}{family}. It {what}, \
+                         and no model set up is made for that.",
+                        offer.provider.name
+                    )
+                }
+                None if need.browses() => format!(
+                    "{stage} needs {} connected: it {what}, and no model set up takes tools \
+                     with room to browse.",
                     offer.provider.name
-                )
+                ),
+                None => format!(
+                    "{stage} needs {} connected: it {what}, and no model set up can.",
+                    offer.provider.name
+                ),
             }
-            None => format!(
-                "{stage} needs {} connected: it {what}, and no model set up can.",
-                offer.provider.name
-            ),
-        },
+        }
+        StagePick::Offload { mime } if mime.is_empty() => {
+            format!("{stage} goes to an agent: Meta's Muse models can't browse with tools here.")
+        }
         StagePick::Offload { mime } => {
             format!("{stage} goes to an agent: Meta's Muse models can't handle {mime}.")
         }
+        StagePick::Unknown { mime } if mime.is_empty() => format!(
+            "{stage} can't run yet: no model PolyWright knows of takes tools with room to browse."
+        ),
         StagePick::Unknown { mime } => {
             format!("{stage} can't run yet: nothing PolyWright knows of handles {mime}.")
         }

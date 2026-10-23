@@ -189,18 +189,37 @@ fn the_latest_ended_runs_are_kept_newest_first_and_an_update_replaces_its_run() 
         .collect();
     assert_eq!(kept.len(), 10);
     assert_eq!((kept[0].as_str(), kept[9].as_str()), ("t11", "t2"));
-    // The same run again is no second entry: it moves to the front.
+    // The same run again is no second entry: it is replaced where it
+    // stands, and an undone one says so.
     record.id = TaskId("t5".to_owned());
+    record.disposition = polywright_core::task::TaskDisposition::Undone;
     hub.ended(&record);
-    let kept: Vec<String> = hub
-        .recent("artist")
-        .into_iter()
-        .map(|run| run.task)
-        .collect();
+    let all = hub.recent("artist");
+    let kept: Vec<String> = all.iter().map(|run| run.task.clone()).collect();
     assert_eq!(kept.len(), 10);
-    assert_eq!(kept[0], "t5");
+    assert_eq!(kept[0], "t11");
     assert_eq!(kept.iter().filter(|task| *task == "t5").count(), 1);
+    assert!(all.iter().find(|run| run.task == "t5").unwrap().undone);
+    assert!(!all[0].undone);
     assert!(hub.recent("nobody").is_empty());
+}
+
+#[test]
+fn a_long_summary_is_cut_at_a_character() {
+    assert_eq!(clip("short", SUMMARY_BYTES), "short");
+    assert_eq!(clip("abcdef", 3), "abc...");
+    // Never inside a character.
+    assert_eq!(clip("a\u{e9}b", 2), "a...");
+    let hub = StatusHub::default();
+    let mut record = record();
+    record.status = TaskStatus::Succeeded;
+    record.result = Some(TaskResult {
+        summary: "x".repeat(SUMMARY_BYTES + 50),
+        ..TaskResult::default()
+    });
+    hub.ended(&record);
+    let said = hub.recent("artist").remove(0).summary;
+    assert_eq!(said.len(), SUMMARY_BYTES + 3);
 }
 
 #[test]

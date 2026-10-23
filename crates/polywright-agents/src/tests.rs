@@ -2500,8 +2500,8 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
     // With no kinds or items it plans no item tables or sample rows, but a
     // task board, test results and checks.
     for phrase in [
-        "When the project keeps no kinds and no items",
-        "plan no item table, no item editor, no `items` source and no panel of sample rows",
+        "When the project keeps no kinds and no items, never plan an item table",
+        "A project that is not code (writing, notes, a channel) gets none of these three",
         "task-board",
         "test-results",
         "check-runner",

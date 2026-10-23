@@ -51,7 +51,7 @@ function fromLines(text) {
       total.ignored += Number(result[3]);
       continue;
     }
-    const one = /^test (\S+) \.\.\. (ok|FAILED|ignored)/.exec(line);
+    const one = /^test (.+?) \.\.\. (ok|FAILED|ignored)/.exec(line);
     if (one) {
       if (one[2] === "FAILED") {
         names.push(one[1]);
@@ -60,7 +60,7 @@ function fromLines(text) {
       counted[kind] += 1;
       continue;
     }
-    const start = /^---- (\S+) stdout ----$/.exec(line);
+    const start = /^---- (.+) stdout ----$/.exec(line);
     if (start) {
       block = start[1];
       messages[block] = [];
@@ -72,10 +72,15 @@ function fromLines(text) {
       messages[block].push(line.trim());
     }
   }
-  // A panic's message is the line after "panicked at ...:"; any other
-  // failure's is its first line.
+  // A panic's message is the line after "panicked at ...:" (or, in the older
+  // format, the quoted text in "panicked at 'message', file:line"); any
+  // other failure's is its first line.
   const said = (name) => {
     const found = messages[name] || [];
+    const old = /panicked at '(.*)', /.exec(found[0] || "");
+    if (old) {
+      return old[1];
+    }
     return found.length > 1 && /panicked at/.test(found[0]) ? found[1] : found[0] || "";
   };
   const failures = names.map((name) => ({ name, message: said(name) }));

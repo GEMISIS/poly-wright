@@ -59,6 +59,10 @@ pub struct LastRun {
     /// `.` for the project's own top level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub areas: Vec<String>,
+    /// Whether its changes were taken back (undone or discarded), so what
+    /// `diff` and `areas` say is no longer in the project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
     /// What PolyWright noted while collecting the result: problems, and
     /// anything the run did beyond its focus.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

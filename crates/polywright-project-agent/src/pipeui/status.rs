@@ -20,7 +20,7 @@ use pipeui_core::wellknown::STATUS;
 use polywright_core::TaskId;
 use polywright_core::pipe_items::key_text;
 use polywright_core::pipe_status::{AgentRun, AgentState, AgentStatus, LastRun};
-use polywright_core::task::{ChangedFile, FileChange, TaskRecord, TaskStatus};
+use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::worker::Event;
 
 use super::{PanelDispatch, lock, with_service};
@@ -147,8 +147,12 @@ impl StatusHub {
             outcome: outcome.to_owned(),
             cost_micros: result.and_then(|result| result.cost_micros),
             summary: result
-                .map(|result| result.summary.clone())
+                .map(|result| clip(&result.summary, SUMMARY_BYTES))
                 .unwrap_or_default(),
+            undone: matches!(
+                record.disposition,
+                TaskDisposition::Undone | TaskDisposition::Discarded
+            ),
             diff: diff_words(files.unwrap_or_default()),
             areas: areas_of(files.unwrap_or_default()),
             notes: result
@@ -157,10 +161,15 @@ impl StatusHub {
         };
         let mut all = lock(&self.last);
         let runs = all.entry(record.specialist.clone()).or_default();
-        // A run updated again after it ended replaces its earlier entry.
-        runs.retain(|run| run.task != last.task);
-        runs.insert(0, last);
-        runs.truncate(RECENT);
+        // A run updated again after it ended is replaced where it stands;
+        // only a new one goes in front.
+        match runs.iter_mut().find(|run| run.task == last.task) {
+            Some(known) => *known = last,
+            None => {
+                runs.insert(0, last);
+                runs.truncate(RECENT);
+            }
+        }
     }
 
     /// `agent`'s latest runs that ended, newest first.
@@ -390,6 +399,22 @@ fn refresh_with(weak: &Weak<Service>) {
 
 /// How many ended runs of an agent a panel is told of.
 const RECENT: usize = 10;
+
+/// The most of a run's own summary a panel is told of, in bytes.
+const SUMMARY_BYTES: usize = 2048;
+
+/// `text` cut to at most `max` bytes at a character boundary, with an
+/// ellipsis when it was cut.
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
 
 /// `files` counted by how they changed, in words: "2 edited, 1 added".
 fn diff_words(files: &[ChangedFile]) -> String {

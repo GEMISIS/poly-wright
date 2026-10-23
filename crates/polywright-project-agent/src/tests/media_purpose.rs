@@ -102,6 +102,7 @@ fn music_maker() -> ProjectSpecialist {
 fn spark() -> ModelInfo {
     let mut spark = model("meta", "muse-spark-1.3", &["text/*"], true);
     spark.input_types.push("audio/*".to_string());
+    spark.supports_tools = true;
     spark
 }
 

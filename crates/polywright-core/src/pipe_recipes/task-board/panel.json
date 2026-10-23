@@ -37,24 +37,33 @@
          "inputs": {"agent": {"json": {"agent": "coder", "state": "ready", "running": 0, "tasks": []}}},
          "expect": {"items": {"json": {"items": []}},
                     "headline": {"text": "No tasks yet: ask the agent for something and it shows here."}}},
-        {"name": "runs going, then the ones that ended with what changed and what was noted",
+        {"name": "runs going, then the ones that ended with what changed and what was noted; a run in both lists is listed once",
          "inputs": {"agent": {"json": {"agent": "coder", "state": "ready", "running": 1,
            "tasks": [{"task": "t2", "title": "Fix the parser"}],
-           "recent": [{"task": "t1", "title": "Add a flag", "outcome": "succeeded", "summary": "Added --fast.",
+           "recent": [{"task": "t2", "title": "Fix the parser", "outcome": "succeeded"},
+                      {"task": "t1", "title": "Add a flag", "outcome": "succeeded", "summary": "Added --fast.",
                        "diff": "2 edited, 1 added", "areas": ["crates", "docs"],
-                       "notes": ["Changed docs/cli.md too: it described the flag"]}]}}},
+                       "notes": ["Changed docs/cli.md too | it described the flag"]}]}}},
          "expect": {"items": {"json": {"items": [
-           {"key": "t2", "id": "t2", "fields": {"title": "Fix the parser", "status": "working", "changes": "", "areas": "", "notes": "", "summary": ""}},
+           {"key": "t2", "id": "t2", "fields": {"title": "Fix the parser", "status": "working", "changes": "", "areas": "", "notes": [], "noted": "", "summary": ""}},
            {"key": "t1", "id": "t1", "fields": {"title": "Add a flag", "status": "succeeded", "changes": "2 edited, 1 added",
-                                                 "areas": "crates, docs", "notes": "Changed docs/cli.md too: it described the flag",
-                                                 "summary": "Added --fast."}}]}},
-                    "headline": {"text": "1 working, 1 done, 0 stopped or failed"}}},
+                                                 "areas": "crates, docs", "notes": ["Changed docs/cli.md too | it described the flag"],
+                                                 "noted": "1 note", "summary": "Added --fast."}}]}},
+                    "headline": {"text": "1 working, 1 done, 0 stopped, failed or undone"}}},
+        {"name": "an undone run shows no changes",
+         "inputs": {"agent": {"json": {"agent": "coder", "state": "ready", "running": 0, "tasks": [],
+           "recent": [{"task": "t4", "title": "Rename", "outcome": "succeeded", "diff": "3 edited", "areas": ["crates"],
+                       "notes": ["a", "b"], "undone": true}]}}},
+         "expect": {"items": {"json": {"items": [
+           {"key": "t4", "id": "t4", "fields": {"title": "Rename", "status": "undone", "changes": "", "areas": "",
+                                                 "notes": ["a", "b"], "noted": "2 notes", "summary": ""}}]}},
+                    "headline": {"text": "0 working, 0 done, 1 stopped, failed or undone"}}},
         {"name": "only a last run is still listed",
          "inputs": {"agent": {"json": {"agent": "coder", "state": "ready", "running": 0, "tasks": [],
            "last": {"task": "t3", "title": "Try it", "outcome": "failed"}}}},
          "expect": {"items": {"json": {"items": [
-           {"key": "t3", "id": "t3", "fields": {"title": "Try it", "status": "failed", "changes": "", "areas": "", "notes": "", "summary": ""}}]}},
-                    "headline": {"text": "0 working, 0 done, 1 stopped or failed"}}}
+           {"key": "t3", "id": "t3", "fields": {"title": "Try it", "status": "failed", "changes": "", "areas": "", "notes": [], "noted": "", "summary": ""}}]}},
+                    "headline": {"text": "0 working, 0 done, 1 stopped, failed or undone"}}}
       ]
     },
     "pick-task": {
@@ -65,17 +74,17 @@
         {"key": "status", "label": "Status"},
         {"key": "changes", "label": "Changed"},
         {"key": "areas", "label": "Where"},
-        {"key": "notes", "label": "Noted"}
+        {"key": "noted", "label": "Noted"}
       ]},
       "tests": [
         {"name": "one keyed row per task; the first is open",
          "inputs": {"items": {"json": {"items": [
-           {"key": "t1", "id": "t1", "fields": {"title": "Add a flag", "status": "succeeded", "changes": "1 added", "areas": "crates", "notes": ""}}]}}},
+           {"key": "t1", "id": "t1", "fields": {"title": "Add a flag", "status": "succeeded", "changes": "1 added", "areas": "crates", "noted": ""}}]}}},
          "expect": {"key": {"json": "t1"},
                     "rows": {"json": {
                       "columns": [{"key": "title", "label": "Task"}, {"key": "status", "label": "Status"}, {"key": "changes", "label": "Changed"},
-                                  {"key": "areas", "label": "Where"}, {"key": "notes", "label": "Noted"}],
-                      "rows": [{"$key": "t1", "$selected": true, "title": "Add a flag", "status": "succeeded", "changes": "1 added", "areas": "crates", "notes": ""}]}}}}
+                                  {"key": "areas", "label": "Where"}, {"key": "noted", "label": "Noted"}],
+                      "rows": [{"$key": "t1", "$selected": true, "title": "Add a flag", "status": "succeeded", "changes": "1 added", "areas": "crates", "noted": ""}]}}}}
       ]
     },
     "picked": {
@@ -85,6 +94,7 @@
       "out": {
         "details": "text/markdown",
         "disabled": "application/json",
+        "review_disabled": "application/json",
         "task": "application/json",
         "changes": "application/json"
       },
@@ -92,22 +102,24 @@
         {"name": "the open task in full, with what its buttons open",
          "inputs": {"item": {"json": {"key": "t1", "id": "t1", "fields": {
            "title": "Add a flag", "status": "succeeded", "summary": "Added --fast.", "changes": "2 edited",
-           "areas": "crates, docs", "notes": "Changed docs too | Left a TODO"}}}},
+           "areas": "crates, docs", "notes": ["Changed docs too | it described the flag", "Left a TODO"]}}}},
          "expect": {
-           "details": {"text": "**Add a flag**\nStatus: succeeded\n\nAdded --fast.\n\nChanged: 2 edited in crates, docs\n\nNoted:\n- Changed docs too\n- Left a TODO"},
+           "details": {"text": "**Add a flag**\nStatus: succeeded\n\nAdded --fast.\n\nChanged: 2 edited in crates, docs\n\nNoted:\n- Changed docs too | it described the flag\n- Left a TODO"},
            "disabled": {"json": false},
+           "review_disabled": {"json": false},
            "task": {"json": {"target": "task", "id": "t1"}},
            "changes": {"json": {"target": "history", "id": "t1"}}}},
-        {"name": "a task still going has nothing changed to show",
+        {"name": "a task still going, or undone, has no changes to review",
          "inputs": {"item": {"json": {"key": "t2", "id": "t2", "fields": {"title": "Fix", "status": "working"}}}},
          "expect": {
            "details": {"text": "**Fix**\nStatus: working"},
            "disabled": {"json": false},
+           "review_disabled": {"json": true},
            "task": {"json": {"target": "task", "id": "t2"}},
            "changes": {"json": {"target": "history", "id": "t2"}}}},
         {"name": "nothing open, nothing to press",
          "inputs": {"item": {"json": null}},
-         "expect": {"details": {"text": "Pick a task to see what it did."}, "disabled": {"json": true}}}
+         "expect": {"details": {"text": "Pick a task to see what it did."}, "disabled": {"json": true}, "review_disabled": {"json": true}}}
       ]
     },
     "open-it": {
@@ -155,7 +167,7 @@
     {"from": "pick-task.item", "to": "picked.item"},
     {"from": "picked.details", "to": "details.value"},
     {"from": "picked.disabled", "to": "open-task.disabled"},
-    {"from": "picked.disabled", "to": "review.disabled"},
+    {"from": "picked.review_disabled", "to": "review.disabled"},
     {"from": "picked.task", "to": "open-it.request"},
     {"from": "picked.changes", "to": "open-changes.request"},
     {"from": "open-task.click", "to": "open-it.click"},
