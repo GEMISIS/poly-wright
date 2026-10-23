@@ -491,6 +491,15 @@ impl TestBackend {
         self.started()
     }
 
+    /// The request `task` started with, once the backend has it: its card is
+    /// posted before its watcher starts it, so waiting on the card alone
+    /// races the start.
+    pub(crate) fn started_task(&self, task: &TaskId) -> TaskRequest {
+        let find = || self.started().into_iter().find(|r| r.task == *task);
+        wait_until("the task to start on the backend", &mut || find().is_some());
+        find().expect("it started")
+    }
+
     /// The requests of every started task.
     pub(crate) fn started(&self) -> Vec<TaskRequest> {
         self.calls()

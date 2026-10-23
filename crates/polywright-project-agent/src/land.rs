@@ -47,6 +47,12 @@ pub(crate) const NO_WORKSPACE: &str = "This task's copy of the project is gone, 
 pub(crate) const NOT_FENCED: &str = "PolyWright couldn't check which of this task's changes \
     it may keep, so none of them landed.";
 
+/// Why nothing a task changed lands: it changed files no agent writes, and
+/// they couldn't all be put back.
+pub(crate) const FLOOR_HELD: &str = "This task changed files no agent may write (PolyWright's \
+    own state, git's, or outside the project), and PolyWright couldn't put them all back, so \
+    none of its changes landed.";
+
 /// Why LandTask is refused for a task that is not waiting to land.
 pub(crate) const NOTHING_TO_LAND: &str = "This task has nothing waiting to land.";
 
@@ -91,8 +97,23 @@ impl Service {
     /// through. A task whose fence could not tell what it may keep
     /// ([`TaskLanding::unfenced`]) lands nothing.
     pub(crate) fn land_task(self: &Arc<Self>, record: &mut TaskRecord) {
+        // A task the floor held is checked again: once its workspace is
+        // clean, it lands.
+        if record
+            .landing
+            .as_ref()
+            .is_some_and(|held| held.floor.is_some())
+        {
+            let mut result = record.result.clone().unwrap_or_default();
+            self.hold_floor(record, &mut result);
+            record.result = Some(result);
+        }
         let held = record.landing.clone().unwrap_or_default();
-        let landed = match (self.lander.find(&record.id), held.unfenced) {
+        let found = self.lander.find(&record.id);
+        if let Some(why) = held.floor.filter(|_| found.is_some()) {
+            return self.not_landed(record, FLOOR_HELD, &why);
+        }
+        let landed = match (found, held.unfenced) {
             (Some(_), Some(why)) => return self.not_landed(record, NOT_FENCED, &why),
             (Some(workspace), None) => self
                 .land_versioned(record, &workspace, held.fence.as_deref())

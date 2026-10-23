@@ -11,7 +11,7 @@ use polywright_core::landing::{FileChange as Landed, Lander};
 use polywright_core::project_map::Area;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
-use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskStatus};
+use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskLanding, TaskStatus};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{ConversationId, TaskId};
 use serde_json::json;
@@ -83,6 +83,9 @@ fn the_floor_is_polywright_s_state_and_git_in_any_case() {
         ".PolyWright/kinds/shot.toml",
         ".git/config",
         "vendor/lib/.GIT/hooks/pre-commit",
+        // Windows reads a name without its trailing dots and spaces.
+        ".polywright./project.toml",
+        ".git /config",
     ] {
         assert!(below_floor(path), "{path}");
     }
@@ -97,17 +100,45 @@ fn the_floor_is_polywright_s_state_and_git_in_any_case() {
 }
 
 #[test]
+fn only_a_panel_s_own_folder_is_a_panel_asset() {
+    for path in [
+        ".polywright/panels/roadmap/data.json",
+        ".polywright/local/panels/board/web/index.html",
+        ".PolyWright/Panels/roadmap/data.json",
+    ] {
+        assert!(panel_asset(path), "{path}");
+    }
+    for path in [
+        ".polywright/panels/roadmap.json",
+        ".polywright/agents/coder.toml",
+        ".polywright/project.toml",
+        ".polywright/kinds/shot.toml",
+        ".polywright/items/shot/a.toml",
+        ".polywright/models.toml",
+        ".polywright/local/pipeui/state.json",
+        ".polywright/panels/roadmap/.git/config",
+        "src/panels/roadmap/data.json",
+    ] {
+        assert!(!panel_asset(path), "{path}");
+    }
+}
+
+#[test]
 fn a_path_through_a_link_or_up_and_out_escapes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src/ui")).unwrap();
     let outside = tempfile::tempdir().unwrap();
     link(outside.path(), &root.join("out"));
+    // A link that stays inside the project is fine.
+    link(&root.join("src"), &root.join("source"));
     assert!(!escapes(root, "src/ui/app.rs"));
+    assert!(!escapes(root, "source/ui/app.rs"));
     assert!(!escapes(root, "README.md"));
     assert!(!escapes(root, "new/folder/file.rs"), "not there yet");
     for path in [
         "out/x.rs",
+        "out/deeper/x.rs",
         "../x.rs",
         "src/../../x",
         "/etc/passwd",
@@ -116,6 +147,8 @@ fn a_path_through_a_link_or_up_and_out_escapes() {
     ] {
         assert!(escapes(root, path), "{path}");
     }
+    // A workspace that can't be resolved fails closed.
+    assert!(escapes(&root.join("gone"), "src/ui/app.rs"));
 }
 
 /// A symbolic link at `at` to the folder `to`.
@@ -176,26 +209,51 @@ fn the_beyond_the_focus_section_is_read_from_the_report() {
         beyond_focus(report).as_deref(),
         Some("- crates/core/src/save.rs: the save path was wrong there.")
     );
-    let inline = "Done.\n**Beyond the focus:** Nothing.\n**Caveats**\nNone.";
-    assert_eq!(beyond_focus(inline).as_deref(), Some("Nothing."));
+    let inline = "Done.\n**Beyond the focus:** the docs, which named the old flag.\n\
+                  **Caveats:** none.";
+    assert_eq!(
+        beyond_focus(inline).as_deref(),
+        Some("the docs, which named the old flag.")
+    );
+    let bold =
+        "Done.\n**Beyond the focus**\nThe build script.\nTests:\nall pass\n**Caveats**\nNone.";
+    assert_eq!(
+        beyond_focus(bold).as_deref(),
+        Some("The build script.\nTests:\nall pass"),
+        "a short label is not a heading"
+    );
     let plain = "Done.\nbeyond the focus: the build script, which pinned the old path.\n\
-                 It now reads the new one.\nCaveats:\nNone.";
+                 It now reads the new one.\n### Caveats:\nNone.";
     assert_eq!(
         beyond_focus(plain).as_deref(),
         Some("the build script, which pinned the old path.\nIt now reads the new one.")
     );
-    // A list item ending in a colon is not a heading.
-    let listed = "# Beyond the focus\n- one thing:\n  the reason\n";
+    let headed = "# Beyond the focus:\n- one thing:\n  the reason\n";
     assert_eq!(
-        beyond_focus(listed).as_deref(),
+        beyond_focus(headed).as_deref(),
         Some("- one thing:\n  the reason")
     );
-    assert_eq!(
-        beyond_focus("Done.\n## Beyond the focus\n\n## Caveats"),
-        None
-    );
-    assert_eq!(beyond_focus("Beyond the focusing lens, all is well."), None);
-    assert_eq!(beyond_focus("Nothing to see."), None);
+    // Nothing beyond the focus is no finding.
+    for nothing in [
+        "Done.\n## Beyond the focus\n\n## Caveats",
+        "**Beyond the focus:** Nothing.",
+        "Beyond the focus: None",
+        "## Beyond the focus\nN/A\n",
+    ] {
+        assert_eq!(beyond_focus(nothing), None, "{nothing}");
+    }
+    // Prose that starts with the words, or a bold phrase, is not the
+    // heading.
+    for prose in [
+        "Beyond the focusing lens, all is well.",
+        "Beyond the focus of this task: I renamed a crate.",
+        "## Beyond the focus of this task\nA crate.",
+        "**Beyond the focus of this task** I renamed a crate.",
+        "**unclosed bold",
+        "Nothing to see.",
+    ] {
+        assert_eq!(beyond_focus(prose), None, "{prose}");
+    }
     assert_eq!(
         beyond_focus(r#"{"summary": "x", "beyond_focus": " the docs "}"#).as_deref(),
         Some("the docs")
@@ -204,8 +262,46 @@ fn the_beyond_the_focus_section_is_read_from_the_report() {
         beyond_focus(r#"{"beyond_the_focus": "the tests"}"#).as_deref(),
         Some("the tests")
     );
-    assert_eq!(beyond_focus(r#"{"beyond_focus": ""}"#), None);
+    assert_eq!(beyond_focus(r#"{"beyond_focus": "nothing"}"#), None);
     assert_eq!(beyond_focus(r#"{"summary": "x"}"#), None);
+}
+
+#[test]
+fn a_focus_is_one_line_and_capped() {
+    assert_eq!(
+        one_line("  the UI,\n\n  not the\tbackend ").as_deref(),
+        Some("the UI, not the backend")
+    );
+    assert_eq!(one_line(" \n "), None);
+    let long = "word ".repeat(100);
+    let cut = one_line(&long).unwrap();
+    assert!(cut.ends_with("word..."), "{cut}");
+    assert!(cut.chars().count() <= FOCUS_CAP + 3, "{cut}");
+    let text = focus_text(Some(&long), Some(&long), false, AutonomyLevel::Balanced);
+    let first = text.lines().next().unwrap();
+    assert!(first.chars().count() <= FOCUS_CAP + 15, "{first}");
+}
+
+#[test]
+fn a_description_s_first_sentence_skips_abbreviations() {
+    assert_eq!(
+        first_sentence("Draws a shot's frame"),
+        "Draws a shot's frame"
+    );
+    assert_eq!(first_sentence("Draws frames. Never edits."), "Draws frames");
+    assert_eq!(
+        first_sentence("Tests tools, e.g. Cargo and npm. Reports failures."),
+        "Tests tools, e.g. Cargo and npm"
+    );
+    assert_eq!(
+        first_sentence("Reviews work by J. Smith. Then reports."),
+        "Reviews work by J. Smith"
+    );
+    assert_eq!(
+        first_sentence("Fixes v1. then v2. Ships 3 builds."),
+        "Fixes v1. then v2"
+    );
+    assert_eq!(first_sentence("Checks the build.  "), "Checks the build");
 }
 
 #[test]
@@ -215,11 +311,12 @@ fn an_old_agent_over_kinds_gets_a_focus_in_words() {
     assert_eq!(
         repair::derived_focus(&artist, &catalog).as_deref(),
         Some(
-            "Draws a shot's frame. Its work centres on the project's Character (Someone in the story)."
+            "Its work centres on the project's Character (Someone in the story). Originally made \
+             for: Draws a shot's frame."
         )
     );
     let mut sheets = artist.clone();
-    sheets.description = "Paints sheets. Never draws shots.".to_string();
+    sheets.description = "Paints sheets, e.g. Mira's. Never draws shots.".to_string();
     sheets.consumes = vec![
         KindRef {
             kind: kind("character"),
@@ -237,17 +334,22 @@ fn an_old_agent_over_kinds_gets_a_focus_in_words() {
     assert_eq!(
         repair::derived_focus(&sheets, &catalog).as_deref(),
         Some(
-            "Paints sheets. Its work centres on the project's Character's sheet (Someone in the \
-             story), Location, prop."
+            "Its work centres on the project's Character's sheet (Someone in the story), \
+             Location, prop. Originally made for: Paints sheets, e.g. Mira's."
         )
     );
     sheets.description = "  ".to_string();
     assert_eq!(
         repair::derived_focus(&sheets, &catalog).as_deref(),
         Some(
-            "Its work centres on the project's Character's sheet (Someone in the story), Location, prop."
+            "Its work centres on the project's Character's sheet (Someone in the story), \
+             Location, prop."
         )
     );
+    // A long description is cut, on one line.
+    sheets.description = "Paints\nsheets ".repeat(60);
+    let long = repair::derived_focus(&sheets, &catalog).unwrap();
+    assert!(long.ends_with("...") && !long.contains('\n'), "{long}");
     // An agent with a focus keeps its own, and one over no kinds gets none.
     let mut focused = artist.clone();
     focused.focus = Some("the storyboards".to_string());
@@ -335,7 +437,7 @@ fn a_launch_hears_its_focus_and_the_map_as_orientation() {
     assert!(
         sent(&old, FOCUS)
             .unwrap()
-            .starts_with("Your focus: Draws a shot's frame. Its work centres on the project's"),
+            .starts_with("Your focus: Its work centres on the project's Character"),
     );
 
     // A built-in with no focus of its own, and a graph that takes no focus:
@@ -392,6 +494,26 @@ fn record(specialist: &str) -> TaskRecord {
     }
 }
 
+/// A panel that shows each of `paths`.
+fn showing(unit: &Unit, paths: &[&str]) {
+    let sources: serde_json::Map<String, Value> = paths
+        .iter()
+        .enumerate()
+        .map(|(n, path)| (format!("f{n}"), json!({"kind": "file", "path": path})))
+        .collect();
+    let mut workspace = WorkspaceManifest::default();
+    workspace.views.push(ViewSpec {
+        id: "roadmap".to_string(),
+        title: "Roadmap".to_string(),
+        description: String::new(),
+        doc: json!({ "sources": sources }),
+        accepted: true,
+        storage: Default::default(),
+        error: None,
+    });
+    unit.rig.store.inner.save_workspace(&workspace).unwrap();
+}
+
 #[test]
 fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
     let unit = Rig::new(Vec::new()).unit();
@@ -410,19 +532,15 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
     unit.service.hold_floor(&mut task, &mut result);
     assert_eq!(result, TaskResult::default(), "nothing under the floor");
 
-    // A panel shows `.polywright/panels/roadmap/data.json`: it is the agents'
-    // to keep current.
-    let mut workspace = WorkspaceManifest::default();
-    workspace.views.push(ViewSpec {
-        id: "roadmap".to_string(),
-        title: "Roadmap".to_string(),
-        description: String::new(),
-        doc: json!({"sources": {"rows": {"kind": "file", "path": ".polywright/panels/roadmap/data.json"}}}),
-        accepted: true,
-        storage: Default::default(),
-        error: None,
-    });
-    unit.rig.store.inner.save_workspace(&workspace).unwrap();
+    // A panel shows a file in its own folder, which agents keep current,
+    // and PolyWright's agent file, which a panel showing it never opens up.
+    showing(
+        &unit,
+        &[
+            ".polywright/panels/roadmap/data.json",
+            ".polywright/agents/helper.toml",
+        ],
+    );
     lander.set_changes(
         &task.id,
         vec![
@@ -433,21 +551,28 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
         ],
     );
     unit.service.hold_floor(&mut task, &mut result);
+    let reverts: Vec<String> = lander
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("revert"))
+        .collect();
     assert_eq!(
-        lander.calls().last().unwrap(),
-        "revert task_f .polywright/agents/helper.toml .polywright/kinds/shot.toml"
+        reverts,
+        [
+            "revert task_f .polywright/agents/helper.toml",
+            "revert task_f .polywright/kinds/shot.toml"
+        ]
     );
-    assert_eq!(
-        result.notes,
-        [format!(
-            "{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml."
-        )]
-    );
+    let note = format!("{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml.");
+    assert_eq!(result.notes, std::slice::from_ref(&note));
     assert_eq!(task.landing, None, "the rest lands");
+    // Checking again notes nothing twice.
+    unit.service.hold_floor(&mut task, &mut result);
+    assert_eq!(result.notes, [note]);
 }
 
 #[test]
-fn a_floor_that_cannot_hold_lands_nothing() {
+fn a_floor_that_cannot_hold_lands_nothing_until_it_can() {
     let unit = Rig::new(Vec::new()).unit();
     let lander = &unit.rig.lander;
     let mut task = record("coder");
@@ -459,30 +584,66 @@ fn a_floor_that_cannot_hold_lands_nothing() {
     assert_eq!((result.notes.len(), &task.landing), (0, &None));
     lander.clear("changes");
 
+    // Each path is tried, and every one that couldn't be put back is said.
     lander.set_changes(
         &task.id,
-        vec![Landed::Added(".git/hooks/pre-push".to_string())],
+        vec![
+            Landed::Added(".git/hooks/pre-push".to_string()),
+            Landed::Added(".polywright/project.toml".to_string()),
+        ],
     );
     lander.fail("revert");
     unit.service.hold_floor(&mut task, &mut result);
-    let why = format!("{UNFLOORED}: couldn't revert a test path: a test failure");
+    let why = format!(
+        "{UNFLOORED}: .git/hooks/pre-push (couldn't revert a test path: a test failure); \
+         .polywright/project.toml (couldn't revert a test path: a test failure)."
+    );
     assert_eq!(result.notes, std::slice::from_ref(&why));
-    assert_eq!(task.landing.clone().unwrap().unfenced, Some(why));
+    let held = task.landing.clone().unwrap();
+    assert_eq!((held.floor, held.unfenced), (Some(why.clone()), None));
+    task.result = Some(result);
     unit.service.settle(&mut task);
     assert!(!lander.calls().iter().any(|call| call.starts_with("land")));
     assert_eq!(task.disposition, TaskDisposition::Pending);
+    let landing = task.landing.clone().unwrap();
+    assert_eq!(landing.problem.as_deref(), Some(crate::land::FLOOR_HELD));
+    assert_eq!(landing.details.as_deref(), Some(why.as_str()));
+
+    // Once the paths can be put back, landing it checks the floor again,
+    // and it lands.
+    lander.clear("revert");
+    unit.service.land_task(&mut task);
+    assert_eq!(task.landing.clone().unwrap().floor, None);
+    assert_eq!(task.disposition, TaskDisposition::Landed);
+    let notes = task.result.clone().unwrap().notes;
+    assert!(
+        notes.iter().any(|note| note.starts_with(FLOOR_NOTE)),
+        "{notes:?}"
+    );
+
+    // A held task whose workspace is gone says so, as any other.
+    let mut gone = record("coder");
+    gone.id = TaskId("task_gone".to_string());
+    gone.landing = Some(TaskLanding {
+        floor: Some(why),
+        ..TaskLanding::default()
+    });
+    unit.service.land_task(&mut gone);
+    let landing = gone.landing.unwrap();
+    assert_eq!(landing.problem.as_deref(), Some(crate::land::NO_WORKSPACE));
 
     // A change through a link out of the project holds it all back too.
-    let workspace = lander.find(&task.id).unwrap();
+    let mut escaped = record("coder");
+    escaped.id = TaskId("task_e".to_string());
+    let workspace = lander.open(&escaped.id).unwrap();
     let outside = tempfile::tempdir().unwrap();
     link(outside.path(), &workspace.dir.join("out"));
-    lander.set_changes(&task.id, vec![Landed::Added("out/evil.sh".to_string())]);
-    let mut escaped = record("coder");
+    lander.set_changes(&escaped.id, vec![Landed::Added("out/evil.sh".to_string())]);
     let mut result = TaskResult::default();
     unit.service.hold_floor(&mut escaped, &mut result);
     let why = format!("{ESCAPED} out/evil.sh.");
     assert_eq!(result.notes, std::slice::from_ref(&why));
-    assert_eq!(escaped.landing.unwrap().unfenced, Some(why));
+    assert_eq!(escaped.landing.unwrap().floor, Some(why));
 }
 
 #[test]
@@ -536,14 +697,14 @@ fn a_finished_task_lists_its_areas_and_what_it_did_beyond_its_focus() {
 
     // No files, no areas; the designer's result is its own.
     let mut quiet = TaskResult {
-        summary: "Beyond the focus: Nothing.".to_string(),
+        summary: "Beyond the focus: the docs.".to_string(),
         ..TaskResult::default()
     };
     read_beyond(&record("coder"), &mut quiet);
     unit.service.mark_areas(&record("coder"), &mut quiet);
     assert_eq!(
         (quiet.areas.len(), quiet.beyond_focus.as_deref()),
-        (0, Some("Nothing."))
+        (0, Some("the docs."))
     );
     let mut designed = result.clone();
     designed.areas.clear();
@@ -584,4 +745,48 @@ fn a_design_keeps_the_creator_s_focus_or_the_one_it_was_asked_with() {
         Some("the app")
     );
     assert_eq!(chosen_focus(None, None), None);
+}
+
+#[test]
+fn a_panel_never_binds_polywright_s_configuration() {
+    use polywright_core::panel::PanelFile;
+    let panel = |path: &str| PanelFile {
+        id: "roadmap".to_string(),
+        title: "Roadmap".to_string(),
+        description: String::new(),
+        doc: json!({"sources": {"rows": {"kind": "file", "path": path}}}),
+    };
+    assert!(crate::panels::bindings_fit(panel(".polywright/panels/roadmap/data.json")).is_ok());
+    assert!(crate::panels::bindings_fit(panel("docs/roadmap.md")).is_ok());
+    for config in [
+        ".polywright/agents/coder.toml",
+        ".polywright/project.toml",
+        ".git/HEAD",
+    ] {
+        let (id, why) = crate::panels::bindings_fit(panel(config)).unwrap_err();
+        assert_eq!(id, "roadmap");
+        assert!(
+            why.contains(&format!("{config} is PolyWright's or git's own state")),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_launch_whose_items_cannot_be_handed_leaves_no_copy_behind() {
+    let unit = Rig::new(Vec::new()).unit();
+    let mut bad = launch("coder", takes_focus(), None);
+    bad.args.items = vec!["not an item".to_string()];
+    let problem = unit.service.launch_task(bad).unwrap_err();
+    assert!(problem.contains("kind/id"), "{problem}");
+    let calls = unit.rig.lander.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("open")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|call| call.starts_with("close")),
+        "{calls:?}"
+    );
+    assert!(unit.rig.lander.open_workspaces().is_empty());
 }

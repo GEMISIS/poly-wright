@@ -289,7 +289,7 @@ fn a_design_with_problems_goes_back_twice_then_the_user_is_told() {
             text.contains(&format!("try {round} of 2")) && !text.contains("no tool named paint"),
             "{text}"
         );
-        let request = h.rig.backend.started().pop().unwrap();
+        let request = h.rig.backend.started_task(&task);
         assert!(
             request
                 .instructions

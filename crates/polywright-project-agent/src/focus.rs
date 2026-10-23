@@ -69,6 +69,12 @@ pub(crate) const UNFLOORED: &str = "PolyWright couldn't put back what the task c
 pub(crate) const ESCAPED: &str = "The task changed files through a link out of the project, so \
     none of its changes landed:";
 
+/// The most characters a focus keeps, on one line.
+pub(crate) const FOCUS_CAP: usize = 300;
+
+/// What a report's "Beyond the focus" says when nothing went beyond it.
+const NOTHING_BEYOND: [&str; 6] = ["nothing", "none", "n/a", "na", "no changes", "-"];
+
 /// What [`areas`] calls the files at the project's top level.
 pub(crate) const TOP_LEVEL: &str = "(top level)";
 
@@ -149,9 +155,23 @@ pub(crate) fn focus_text(
     lines.join("\n")
 }
 
-/// `focus` trimmed, when it says anything.
-fn said(focus: Option<&str>) -> Option<&str> {
-    focus.map(str::trim).filter(|focus| !focus.is_empty())
+/// `focus` on one line and at most [`FOCUS_CAP`] characters, when it says
+/// anything: a focus is a phrase about the work, not a document.
+fn said(focus: Option<&str>) -> Option<String> {
+    focus.and_then(one_line)
+}
+
+/// `text` with its whitespace collapsed to single spaces, cut to
+/// [`FOCUS_CAP`] characters with "..." when longer; `None` when blank.
+pub(crate) fn one_line(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    Some(match line.char_indices().nth(FOCUS_CAP) {
+        Some((cut, _)) => format!("{}...", line.get(..cut).unwrap_or_default().trim_end()),
+        None => line,
+    })
 }
 
 /// Whether the floor holds the task `record`: every task but the panel
@@ -162,19 +182,71 @@ pub(crate) fn floored(record: &TaskRecord) -> bool {
         && record.specialist != CONFLICT_RESOLVER
 }
 
+/// Words a sentence never ends on, though a full stop follows them.
+const ABBREVIATIONS: [&str; 9] = ["e.g", "i.e", "etc", "vs", "cf", "approx", "dr", "mr", "no"];
+
+/// The first sentence of `text`, without its full stop: it ends at a ". "
+/// before a capital letter or a digit, unless the word before is an
+/// abbreviation ("e.g. Rust") or a single letter ("J. Smith").
+pub(crate) fn first_sentence(text: &str) -> &str {
+    let text = text.trim();
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|rest| rest.find(". ")) {
+        let end = from + at;
+        let head = text.get(..end).unwrap_or_default();
+        let word = head.rsplit([' ', '(']).next().unwrap_or_default();
+        let next = text.get(end + 2..).and_then(|rest| rest.chars().next());
+        let starts = next.is_some_and(|next| next.is_uppercase() || next.is_ascii_digit());
+        let abbreviated = word.chars().count() == 1
+            || ABBREVIATIONS.contains(&word.to_ascii_lowercase().as_str());
+        if starts && !abbreviated {
+            return head;
+        }
+        from = end + 2;
+    }
+    text.trim_end_matches('.')
+}
+
+/// The parts of `path`, each as the file system reads it: Windows drops a
+/// name's trailing dots and spaces, so `.polywright.` is `.polywright`
+/// there. Doing so everywhere only ever floors more.
+fn plain_parts(path: &str) -> Vec<&str> {
+    path.split('/')
+        .map(|part| part.trim_end_matches(['.', ' ']))
+        .collect()
+}
+
 /// Whether `path`, relative to the project root, is under the floor: in
 /// `.polywright/` or in a `.git` folder, in any letter case.
 pub(crate) fn below_floor(path: &str) -> bool {
-    let mut parts = path.split('/');
-    let first = parts.next().unwrap_or_default();
-    first.eq_ignore_ascii_case(MARKER_DIR)
-        || path
-            .split('/')
-            .any(|part| part.eq_ignore_ascii_case(".git"))
+    let parts = plain_parts(path);
+    parts
+        .first()
+        .is_some_and(|first| first.eq_ignore_ascii_case(MARKER_DIR))
+        || parts.iter().any(|part| part.eq_ignore_ascii_case(".git"))
+}
+
+/// Whether `path` is a file in a panel's own folder,
+/// `.polywright/panels/<id>/...` or `.polywright/local/panels/<id>/...`:
+/// the one place under the floor a working agent may keep a file current,
+/// when a panel shows it. Never a panel's own file, and never PolyWright's
+/// configuration (its agents, kinds, items or project file).
+pub(crate) fn panel_asset(path: &str) -> bool {
+    let parts = plain_parts(path);
+    let lower: Vec<String> = parts.iter().map(|part| part.to_ascii_lowercase()).collect();
+    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let rest = match lower.as_slice() {
+        [".polywright", "panels", rest @ ..] => rest,
+        [".polywright", "local", "panels", rest @ ..] => rest,
+        _ => return false,
+    };
+    rest.len() >= 2 && !rest.iter().any(|part| part.is_empty() || *part == ".git")
 }
 
 /// Whether `path` leads out of the folder `dir`: it is not a plain relative
-/// path, or a folder on its way is a symbolic link.
+/// path, or the folder it is in, once links are followed, is not inside
+/// `dir`. A link that stays inside the project is fine. When `dir` itself
+/// can't be resolved, everything escapes: the floor fails closed.
 pub(crate) fn escapes(dir: &Path, path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     if parts
@@ -183,13 +255,13 @@ pub(crate) fn escapes(dir: &Path, path: &str) -> bool {
     {
         return true;
     }
-    let folders = parts.split_last().map_or(&[][..], |(_, folders)| folders);
-    let mut at = dir.to_path_buf();
-    folders.iter().any(|folder| {
-        at.push(folder);
-        at.symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-    })
+    let Ok(root) = dir.canonicalize() else {
+        return true;
+    };
+    // The deepest folder on its way that exists, resolved.
+    let mut at = dir.join(path);
+    while !at.is_dir() && at.pop() {}
+    !at.canonicalize().is_ok_and(|real| real.starts_with(&root))
 }
 
 /// The areas `paths` fall in, each once, in order: the project map's area
@@ -227,44 +299,65 @@ fn area_of(path: &str, map: &ProjectMap) -> String {
 }
 
 /// What a report says under "Beyond the focus": the section's text, up to
-/// the next heading, or the `beyond_focus` field of an answer in JSON.
-/// `None` when it has no such section, or the section is empty.
+/// the next Markdown or bold heading, or the `beyond_focus` field of an
+/// answer in JSON. `None` when it has no such section, or the section is
+/// empty or says nothing went beyond ("Nothing.", "None", "N/A").
 pub(crate) fn beyond_focus(summary: &str) -> Option<String> {
-    let said = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
+    let found = |text: &str| {
+        let text = text.trim();
+        let word = text.trim_end_matches('.').trim().to_ascii_lowercase();
+        let nothing = text.is_empty() || NOTHING_BEYOND.contains(&word.as_str());
+        (!nothing).then(|| text.to_string())
+    };
     if let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(summary.trim()) {
         return ["beyond_focus", "beyond_the_focus"]
             .iter()
             .find_map(|key| answer.get(*key)?.as_str())
-            .and_then(said);
+            .and_then(found);
     }
     let mut lines = summary.lines();
     let first = lines.by_ref().find_map(heading_rest)?;
     let mut body = vec![first];
     body.extend(lines.take_while(|line| !is_heading(line)));
-    said(&body.join("\n"))
+    found(&body.join("\n"))
 }
 
 /// When `line` is the "Beyond the focus" heading, what follows it on the
-/// line: "## Beyond the focus", "**Beyond the focus:** text" and "Beyond
-/// the focus: text" all are, in any letter case.
+/// line. The heading is the words alone: a Markdown heading ("## Beyond the
+/// focus"), a bold label ("**Beyond the focus:** text") or a plain label
+/// with its colon ("Beyond the focus: text"), in any letter case. Prose
+/// that starts with the words ("Beyond the focus of this task...") is not.
 fn heading_rest(line: &str) -> Option<&str> {
-    let bare = line.trim().trim_start_matches('#').trim_start();
-    let bare = bare.trim_start_matches(['*', '_']);
-    let (head, rest) = bare.split_at_checked(BEYOND_FOCUS.len())?;
-    let ends = rest.is_empty() || rest.starts_with(['*', '_', ':', ' ']);
-    (head.eq_ignore_ascii_case(BEYOND_FOCUS) && ends)
-        .then(|| rest.trim_start_matches(['*', '_', ':']).trim())
+    let line = line.trim();
+    let bare = line.trim_start_matches('#').trim_start();
+    if let Some(inner) = bare.strip_prefix("**") {
+        let (label, rest) = inner.split_once("**")?;
+        return is_label(label).then(|| rest.trim_start_matches(':').trim());
+    }
+    if line.starts_with('#') {
+        return is_label(bare).then_some("");
+    }
+    let (label, rest) = bare.split_once(':')?;
+    is_label(label).then(|| rest.trim())
 }
 
-/// Whether `line` starts another section: a Markdown heading, a line in
-/// bold alone, or a short label ending in a colon, such as "Caveats:".
+/// Whether `text` is the words "Beyond the focus", with or without a colon.
+fn is_label(text: &str) -> bool {
+    let text = text.trim().trim_end_matches(':').trim_end();
+    text.eq_ignore_ascii_case(BEYOND_FOCUS)
+}
+
+/// Whether `line` starts another section: a Markdown heading, or a bold
+/// heading ("**Caveats**", "**Caveats:**", "**Caveats:** none").
 fn is_heading(line: &str) -> bool {
     let line = line.trim();
-    let bold = line.len() > 4 && line.starts_with("**") && line.ends_with("**");
-    let label = line.ends_with(':')
-        && !line.starts_with(['-', '*', '+'])
-        && line.split_whitespace().count() <= 4;
-    line.starts_with('#') || bold || label
+    let bold = line
+        .strip_prefix("**")
+        .and_then(|inner| inner.split_once("**"));
+    let bold = bold.is_some_and(|(label, rest)| {
+        !label.trim().is_empty() && (rest.trim().is_empty() || label.trim_end().ends_with(':'))
+    });
+    line.starts_with('#') || bold
 }
 
 impl Service {
@@ -283,6 +376,7 @@ impl Service {
                     repair::derived_focus(&specialist, &catalog)
                 })
             });
+        // Each is cut to one line by `focus_text`.
         let text = focus_text(
             agent.as_deref(),
             launch.args.focus.as_deref(),
@@ -293,10 +387,13 @@ impl Service {
     }
 
     /// Hold `record`'s workspace to the floor before it lands: put back
-    /// every change in `.polywright/` or `.git/` (bar the files panels
-    /// show), noting them in `result`. When one can't be put back, or a
-    /// change leads out of the project, nothing lands, and `record`'s
-    /// landing says why.
+    /// every change in `.polywright/` or `.git/`, noting them in `result`;
+    /// a file in a panel's own folder that a panel shows is the one change
+    /// there that stays ([`panel_asset`]). Each path is put back on its own,
+    /// so one that fails leaves the rest done; when any fails, or a change
+    /// leads out of the project, the floor holds the task
+    /// ([`TaskLanding::floor`]) and nothing lands. Checking again clears the
+    /// hold once the workspace is clean.
     pub(crate) fn hold_floor(&self, record: &mut TaskRecord, result: &mut TaskResult) {
         if !floored(record) {
             return;
@@ -309,6 +406,9 @@ impl Service {
         let Ok(changes) = self.lander.changes(&workspace) else {
             return;
         };
+        if let Some(landing) = record.landing.as_mut() {
+            landing.floor = None;
+        }
         let paths: Vec<String> = changes
             .iter()
             .map(|change| changed_file(change).path)
@@ -323,18 +423,23 @@ impl Service {
             return hold_back(record, result, why);
         }
         let shown = self.maintained_files();
-        let back: Vec<String> = paths
+        let kept = |path: &String| panel_asset(path) && shown.contains_key(path);
+        let back = paths
             .into_iter()
-            .filter(|path| below_floor(path) && !shown.contains_key(path))
-            .collect();
-        if back.is_empty() {
-            return;
+            .filter(|path| below_floor(path) && !kept(path));
+        let (mut put_back, mut stuck) = (Vec::new(), Vec::new());
+        for path in back {
+            match self.lander.revert(&workspace, std::slice::from_ref(&path)) {
+                Ok(()) => put_back.push(path),
+                Err(error) => stuck.push(format!("{path} ({error})")),
+            }
         }
-        match self.lander.revert(&workspace, &back) {
-            Ok(()) => result
-                .notes
-                .push(format!("{FLOOR_NOTE} {}.", back.join(", "))),
-            Err(error) => hold_back(record, result, format!("{UNFLOORED}: {error}")),
+        if !put_back.is_empty() {
+            note(result, format!("{FLOOR_NOTE} {}.", put_back.join(", ")));
+        }
+        if !stuck.is_empty() {
+            let why = format!("{UNFLOORED}: {}.", stuck.join("; "));
+            hold_back(record, result, why);
         }
     }
 
@@ -364,11 +469,18 @@ pub(crate) fn read_beyond(record: &TaskRecord, result: &mut TaskResult) {
 /// Hold everything `record` changed back from landing, for `why`, which
 /// its result notes.
 fn hold_back(record: &mut TaskRecord, result: &mut TaskResult, why: String) {
-    result.notes.push(why.clone());
+    note(result, why.clone());
     record
         .landing
         .get_or_insert_with(TaskLanding::default)
-        .unfenced = Some(why);
+        .floor = Some(why);
+}
+
+/// Note `text` in `result`, once: checking the floor again says nothing new.
+fn note(result: &mut TaskResult, text: String) {
+    if !result.notes.contains(&text) {
+        result.notes.push(text);
+    }
 }
 
 #[cfg(test)]

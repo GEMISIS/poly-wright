@@ -394,14 +394,22 @@ impl Service {
             filing,
             resolving,
         } = launch;
-        let handed = self.hand_items(&args, &definition.graph)?;
-        context.extend(handed.context.clone());
-        context.extend(handed.guide.clone());
         let task = TaskId::generate();
         let workspace = self
             .lander
             .open(&task)
             .map_err(|error| with_details(NO_COPY, &error.to_string()))?;
+        // Its items are handed from its copy: what the copy lacks goes as
+        // bytes, or is said to be out of reach.
+        let handed = match self.hand_items(&args, &definition.graph, &workspace.dir) {
+            Ok(handed) => handed,
+            Err(problem) => {
+                let _ = self.lander.close(&workspace);
+                return Err(problem);
+            }
+        };
+        context.extend(handed.context.clone());
+        context.extend(handed.guide.clone());
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }

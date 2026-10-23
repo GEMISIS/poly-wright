@@ -106,6 +106,12 @@ pub struct TaskLanding {
     /// not: then nothing it changed lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfenced: Option<String>,
+    /// Why the floor holds it back, when it does: it changed files no agent
+    /// writes (PolyWright's state, git's, or outside the project) and they
+    /// couldn't all be put back. Nothing it changed lands until a later
+    /// check of the floor finds it clean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
     /// The items its run's files become, set when it starts; `None` for a
     /// task whose agent produces no kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,6 +549,7 @@ mod tests {
             unfenced: Some("the workspace could not be read".to_string()),
             items: None,
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
+            floor: None,
         });
         record.resolves = Some(TaskId("task_0".to_string()));
         assert_eq!(record.landed_files(), 2);

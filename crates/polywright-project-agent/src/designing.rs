@@ -480,14 +480,13 @@ fn is_named(model: &ModelInfo, name: &str) -> bool {
 }
 
 /// The focus a design keeps: the creator's words when it wrote any,
-/// otherwise the ones it was asked with; `None` when neither says one.
+/// otherwise the ones it was asked with, on one line and capped
+/// ([`crate::focus::one_line`]); `None` when neither says one.
 pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option<String> {
     [drafted, asked]
         .into_iter()
         .flatten()
-        .map(str::trim)
-        .find(|focus| !focus.is_empty())
-        .map(str::to_string)
+        .find_map(crate::focus::one_line)
 }
 
 /// Which model each stage runs on, in words.

@@ -173,8 +173,8 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
         found.map(|(_, text)| text.clone()).unwrap()
     };
     assert!(sent(crate::focus::FOCUS).starts_with(
-        "Your focus: Draws a shot's frame. Its work centres on the project's Character \
-             (Someone in the story)."
+        "Your focus: Its work centres on the project's Character (Someone in the story). \
+         Originally made for: Draws a shot's frame."
     ));
     assert!(sent(crate::explore::PROJECT_MAP).starts_with(crate::focus::ORIENTATION));
     // Besides its frame, the run wrote an agent of its own and a script.

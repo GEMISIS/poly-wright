@@ -36,7 +36,10 @@ fn items_are_attached_and_described_with_what_they_link_to() {
         ],
         Some("shot/opening"),
     );
-    let handed = unit.service.hand_items(&args, &artist_graph()).unwrap();
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
     assert_eq!(
         names(&handed),
         vec![
@@ -73,7 +76,11 @@ fn items_are_attached_and_described_with_what_they_link_to() {
     // An item it links to that it was not named is described, one hop out.
     let linked = unit
         .service
-        .hand_items(&handing("coder", &["shot/opening"], None), &artist_graph())
+        .hand_items(
+            &handing("coder", &["shot/opening"], None),
+            &artist_graph(),
+            &unit.rig.project.root,
+        )
         .unwrap();
     assert!(linked.context.unwrap().1.contains(
         "\n  - through characters: character/mira; its sheet is art/mira.png (image/png)\n"
@@ -92,14 +99,22 @@ fn a_dispatch_without_items_hands_only_its_plan() {
     let unit = rig().unit();
     let handed = unit
         .service
-        .hand_items(&handing("storyboard-artist", &[], None), &json!({}))
+        .hand_items(
+            &handing("storyboard-artist", &[], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
         .unwrap();
     assert_eq!((handed.attachments.len(), handed.context), (0, None));
     assert_eq!(handed.guide, None, "no picture rules to draw by");
     assert_eq!(handed.plan.unwrap().target, None);
     let coder = unit
         .service
-        .hand_items(&handing("coder", &[], None), &json!({}))
+        .hand_items(
+            &handing("coder", &[], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
         .unwrap();
     assert_eq!(coder.plan, None);
     assert_eq!(coder.landing(), None);
@@ -130,19 +145,112 @@ fn at_most_so_many_files_go_and_missing_ones_stay_behind() {
     let unit = rig.unit();
     let handed = unit
         .service
-        .hand_items(&handing("coder", &["shot/crowded"], None), &json!({}))
+        .hand_items(
+            &handing("coder", &["shot/crowded"], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
         .unwrap();
     assert_eq!(handed.attachments.len(), MAX_ATTACHED);
     let text = handed.context.unwrap().1;
-    // What doesn't fit in the project is there to browse; what is kept on
-    // this machine alone can't be, and is counted.
+    // What doesn't fit in the task's copy is there to browse; what is kept
+    // on this machine alone can't be, and is said so.
     assert!(
         text.ends_with(
             "Not attached, to read with your tools when the task needs them (at most 16 files \
-             and 8 MB go with one task): art/b16.png\n1 more of their files, kept on this \
-             machine alone, did not fit and were not attached."
+             and 8 MB go with one task): art/b16.png\nNot attached, and not in this task's \
+             copy of the project (kept on this machine alone, or left out by the project's \
+             ignore files), so they can't be read: .polywright/local/blobs/dir"
         ),
         "{text}"
+    );
+}
+
+#[test]
+fn the_named_items_files_go_before_the_ones_they_link_to() {
+    let rig = rig();
+    let root = rig.project.root.clone();
+    let mut shot = item("shot/linked");
+    for n in 0..MAX_ATTACHED {
+        let path = format!("art/s{n}.png");
+        std::fs::write(root.join(&path), b"s").unwrap();
+        shot.parts.push(part("boards", &path, "image/png", b"s"));
+    }
+    shot.refs.push(polywright_core::item::ItemRef {
+        name: "characters".to_string(),
+        kind: kind("character"),
+        id: polywright_core::ItemId("mira".to_string()),
+    });
+    rig.store.inner.save_item(&shot).unwrap();
+    let unit = rig.unit();
+    // Mira's sheet is linked, and comes first in the list of what the shot
+    // links to, but the shot's own files fill the attachments.
+    let handed = unit
+        .service
+        .hand_items(
+            &handing("coder", &["shot/linked"], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
+        .unwrap();
+    assert_eq!(handed.attachments.len(), MAX_ATTACHED);
+    assert!(
+        handed
+            .attachments
+            .iter()
+            .all(|file| file.name != "mira.png")
+    );
+    let text = handed.context.unwrap().1;
+    assert!(text.ends_with("go with one task): art/mira.png"), "{text}");
+    // Named themselves, Mira's files go too.
+    let named = unit
+        .service
+        .hand_items(
+            &handing("coder", &["character/mira", "shot/linked"], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
+        .unwrap();
+    assert_eq!(named.attachments[0].name, "mira.png");
+}
+
+#[test]
+fn files_the_task_s_copy_lacks_are_never_listed_to_browse_and_long_lists_are_cut() {
+    let rig = rig();
+    let root = rig.project.root.clone();
+    let mut many = item("shot/many");
+    let count = MAX_ATTACHED + MAX_LISTED + 3;
+    for n in 0..count {
+        let path = format!("art/m{n}.png");
+        std::fs::write(root.join(&path), b"m").unwrap();
+        many.parts.push(part("boards", &path, "image/png", b"m"));
+    }
+    rig.store.inner.save_item(&many).unwrap();
+    let unit = rig.unit();
+    let args = handing("coder", &["shot/many"], None);
+    let browsed = unit
+        .service
+        .hand_items(&args, &json!({}), &unit.rig.project.root)
+        .unwrap()
+        .context
+        .unwrap()
+        .1;
+    assert!(browsed.contains("art/m65.png, and 3 more"), "{browsed}");
+    let line = browsed.lines().last().unwrap();
+    assert!(!line.contains("art/m66.png"), "{line}");
+    // A copy without them (the project ignores them): they can't be read.
+    let empty = tempfile::tempdir().unwrap();
+    let ignored = unit
+        .service
+        .hand_items(&args, &json!({}), empty.path())
+        .unwrap()
+        .context
+        .unwrap()
+        .1;
+    assert!(!ignored.contains("to read with your tools"), "{ignored}");
+    assert!(
+        ignored.contains("so they can't be read: art/m16.png, art/m17.png"),
+        "{ignored}"
     );
 }
 
@@ -168,7 +276,11 @@ fn files_past_the_byte_budget_are_listed_to_browse() {
     let unit = rig.unit();
     let handed = unit
         .service
-        .hand_items(&handing("coder", &["shot/big"], None), &json!({}))
+        .hand_items(
+            &handing("coder", &["shot/big"], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
         .unwrap();
     // Two halves fill the budget; the third is the agent's to read.
     assert_eq!(handed.attachments.len(), 2);
@@ -232,7 +344,7 @@ fn items_that_cannot_be_handed_say_why() {
     let args = handing("coder", &["shot/opening"], None);
     let text = unit
         .service
-        .hand_items(&args, &json!({}))
+        .hand_items(&args, &json!({}), &unit.rig.project.root)
         .unwrap()
         .context
         .unwrap()
@@ -243,11 +355,23 @@ fn items_that_cannot_be_handed_say_why() {
     );
     unit.rig.store.fail.clear("load_item");
     let bad = handing("coder", &["nope"], None);
-    assert!(unit.service.hand_items(&bad, &json!({})).is_err());
+    assert!(
+        unit.service
+            .hand_items(&bad, &json!({}), &unit.rig.project.root)
+            .is_err()
+    );
     let bad_target = handing("storyboard-artist", &[], Some("nope"));
-    assert!(unit.service.hand_items(&bad_target, &json!({})).is_err());
+    assert!(
+        unit.service
+            .hand_items(&bad_target, &json!({}), &unit.rig.project.root)
+            .is_err()
+    );
     let bad_item = handing("storyboard-artist", &["nope"], None);
-    assert!(unit.service.hand_items(&bad_item, &json!({})).is_err());
+    assert!(
+        unit.service
+            .hand_items(&bad_item, &json!({}), &unit.rig.project.root)
+            .is_err()
+    );
 }
 
 #[test]
@@ -366,7 +490,11 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     let unit = rig.unit();
     let handed = unit
         .service
-        .hand_items(&handing("spriter", &[], None), &json!({}))
+        .hand_items(
+            &handing("spriter", &[], None),
+            &json!({}),
+            &unit.rig.project.root,
+        )
         .unwrap();
     let (name, text) = handed.guide.unwrap();
     assert_eq!(name, "drawing");
