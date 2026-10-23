@@ -1145,7 +1145,7 @@ fn a_launch_puts_meta_first_for_muse_when_meta_serves_it() {
     rig.backend.inner.on_providers(Ok((providers, order)));
     let unit = rig.unit();
     let mut with_meta = graph();
-    unit.service.meta_first(&mut with_meta);
+    unit.service.launch_graph(&mut with_meta, false);
     assert_eq!(with_meta["stages"][0]["model"]["models"], pinned);
     drop(unit);
     // Only a gateway serves it: the bare name alone.
@@ -1156,7 +1156,7 @@ fn a_launch_puts_meta_first_for_muse_when_meta_serves_it() {
     rig.backend.inner.on_providers(Ok((providers, order)));
     let unit = rig.unit();
     let mut without = graph();
-    unit.service.meta_first(&mut without);
+    unit.service.launch_graph(&mut without, false);
     assert_eq!(without, graph());
     drop(unit);
     // What the task runner offers can't be read: the graph is left as it is.
@@ -1168,6 +1168,6 @@ fn a_launch_puts_meta_first_for_muse_when_meta_serves_it() {
         )));
     let unit = rig.unit();
     let mut unread = graph();
-    unit.service.meta_first(&mut unread);
+    unit.service.launch_graph(&mut unread, false);
     assert_eq!(unread, graph());
 }

@@ -183,6 +183,7 @@ regions = [
 [[graph.stages]]
 name = "survey"
 description = "Read the project and what is already written about it"
+clarity = "by_task"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 12
@@ -266,6 +267,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Decide which panels to make, and how each one works"
+clarity = "open"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read"]
 allow_blocking_tools = true
@@ -474,6 +476,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Hand back a brief for each planned panel"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]

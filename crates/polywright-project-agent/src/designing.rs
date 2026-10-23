@@ -17,16 +17,26 @@
 //! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
 //! saying what failed, why and what to do; nothing fails silently.
 //!
+//! Each stage keeps whether its work is defined or open (`clarity`), which
+//! the creator marks and PolyWright fills from the stage's words where it
+//! didn't; it decides at launch whether the stage may run on Muse Wonder
+//! ([`crate::deeper`]). Muse models are named by their one name, whatever
+//! spelling the creator wrote.
+//!
 //! **Dispatch.** [`Service::ready`] checks each stage of a saved agent
 //! against what is set up now: a stage whose named models can't handle its
 //! content runs on the resolver's pick instead, or the dispatch waits for a
-//! provider to be connected.
+//! provider to be connected. A browsing stage whose model is known, from
+//! the catalog last read, to lack tools or room runs on the resolver's pick
+//! too; with no catalog read yet it is left alone. An agent saved before
+//! stages were marked gets its markings from their words.
 
 use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
+use polywright_core::capability::clarity;
 use polywright_core::capability::resolve::{MUSE_SPARK, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::MediaRouting;
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
@@ -169,6 +179,7 @@ impl Service {
             target: None,
             new_panels: Vec::new(),
             focus: None,
+            ambiguous: false,
         };
         let started = match self.run_problem() {
             Some(_) => false,
@@ -258,6 +269,8 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
+        clarity::mark_missing(&mut graph);
+        crate::deeper::muse_names(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
@@ -357,10 +370,13 @@ impl Service {
         Ok(issues.into_iter().filter(|issue| !waits(issue)).collect())
     }
 
-    /// What Leviath's dry run of `graph` finds.
+    /// What Leviath's dry run of `graph` finds, without its stages'
+    /// clarity markings, which Leviath doesn't know.
     fn validated(&self, graph: &Value) -> Result<Vec<String>, String> {
+        let mut graph = graph.clone();
+        clarity::take(&mut graph);
         self.runtime
-            .block_on(self.backend.validate_graph(graph.clone()))
+            .block_on(self.backend.validate_graph(graph))
             .map_err(|error| {
                 format!(
                     "Could not check the design with the task runner ({error}). Try \
@@ -387,7 +403,10 @@ impl Service {
             &registry,
         );
         repair::media_stages(&mut definition.graph, &registry);
+        clarity::mark_missing(&mut definition.graph);
+        crate::deeper::muse_names(&mut definition.graph);
         let needs = repair::stage_needs_for(specialist, &definition.graph, &kinds, &registry);
+        self.reroute_browsing(&mut definition.graph, &needs);
         let named = stage_models(&definition.graph);
         let media: Vec<StageNeed> = needs.into_iter().filter(|need| !need.text_only()).collect();
         if media.is_empty() {
@@ -471,11 +490,13 @@ fn covered(
         .any(|model| names.iter().any(|name| is_named(model, name)))
 }
 
-/// Whether `name`, as a stage's model list writes it, names `model`.
-fn is_named(model: &ModelInfo, name: &str) -> bool {
+/// Whether `name`, as a stage's model list writes it, names `model`: a
+/// Muse model by any of its spellings ([`bare_id`]).
+pub(crate) fn is_named(model: &ModelInfo, name: &str) -> bool {
     match name.split_once('/') {
-        Some((provider, id)) if provider == model.provider => model.model == id,
-        _ => model.model == name || bare_id(&model.model) == name,
+        Some((provider, id)) if provider == model.provider => bare_id(&model.model) == bare_id(id),
+        Some(_) => model.model == name,
+        None => bare_id(&model.model) == bare_id(name),
     }
 }
 

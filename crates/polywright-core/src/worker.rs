@@ -172,8 +172,7 @@ pub enum Command {
     /// Project Agent: its run is cancelled, its workspace closed, and it
     /// reads as stopped; nothing it did reaches the project. A task that
     /// already ended without landing has its workspace closed the same way.
-    /// The task's updated record follows, or a refusal with
-    /// [`Subject::Task`].
+    /// The task's updated record follows, or a refusal with [`Subject::Task`].
     StopTask(TaskId),
     /// Tell a running task something, such as "use port 3000 instead", for
     /// its agents to read on their next turn. Answers with
@@ -187,8 +186,7 @@ pub enum Command {
     },
     /// Read what one of a task's agents handed in and the end of its log,
     /// for its open row in the task's Agents tree; answers with
-    /// [`Event::AgentDetail`]. Sent again while the row stays open, for a
-    /// live tail.
+    /// [`Event::AgentDetail`]. Sent again while the row stays open, for a live tail.
     LoadAgentDetail {
         /// The task.
         task: TaskId,
@@ -207,8 +205,7 @@ pub enum Command {
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
     /// Read what a task changed; answers with [`Event::Diff`]: what its
-    /// landing did, or for a task that has not landed, what its workspace
-    /// changed.
+    /// landing did, or for a task that has not landed, what its workspace changed.
     LoadDiff(TaskId),
     /// Land a finished task whose changes did not land on their own: a
     /// failed task's ("Land anyway", after the user confirms), or one whose
@@ -232,6 +229,9 @@ pub enum Command {
     /// stop: a user setting, offered only in a project that uses git.
     /// Answers with [`Event::Setup`].
     SetCommitLanded(bool),
+    /// Run open agent work, and the setup interview, on Meta's deeper Muse Wonder, or keep
+    /// everything on Muse Spark: a user setting. Answers with [`Event::Setup`].
+    SetDeeperModel(bool),
     /// Read the decision ledger; answers with [`Event::Decisions`].
     LoadDecisions,
     /// Read the generated workspace; answers with [`Event::Workspace`].
@@ -1608,6 +1608,7 @@ mod tests {
             },
             Command::LoadHistory,
             Command::SetCommitLanded(true),
+            Command::SetDeeperModel(true),
         ];
         for command in &commands {
             assert!(link.send(command.clone()));

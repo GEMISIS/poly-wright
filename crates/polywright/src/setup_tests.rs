@@ -115,6 +115,7 @@ fn the_json_report_has_the_documented_fields() {
             "meta_preference": { "state": "unknown" },
             "panel_storage": "committed",
             "commit_landed": false,
+            "deeper_model": false,
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
     );

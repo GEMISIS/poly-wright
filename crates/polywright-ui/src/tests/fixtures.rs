@@ -238,6 +238,7 @@ pub(crate) fn ready_report() -> SetupReport {
         },
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        deeper_model: false,
     }
 }
 
@@ -296,6 +297,7 @@ pub(crate) fn missing_report() -> SetupReport {
         meta_preference: ProviderPreference::Unknown,
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        deeper_model: false,
     }
 }
 

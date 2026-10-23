@@ -193,6 +193,7 @@ regions = [
 [[graph.stages]]
 name = "discover"
 description = "Map the codebase and synthesize a verification workflow"
+clarity = "by_task"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "shell", "context_write", "context_read"]
 allow_blocking_tools = true
@@ -304,6 +305,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Turn the task into a short, verifiable implementation plan"
+clarity = "by_task"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 15
@@ -401,6 +403,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "implement"
 description = "Make the planned change, with tests"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 60
@@ -528,6 +531,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "review"
 description = "Review the change against the task and re-run the tests"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 20
@@ -601,6 +605,7 @@ compact_prompt = "Summarize the review findings as a numbered list of required f
 [[graph.stages]]
 name = "reassess"
 description = "Step back after no progress: diagnose the dead end and re-plan"
+clarity = "open"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 8
@@ -662,6 +667,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "shell", "context_append", "context_read"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", shell = "test_results" }, keep_results = true }
@@ -705,6 +711,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what changed"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]

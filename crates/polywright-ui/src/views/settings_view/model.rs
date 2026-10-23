@@ -1,6 +1,8 @@
 //! Model: whether the Project Agent can talk (its API key), where the key
 //! is kept, and which model it uses. A model that trains on what it is sent
-//! is a one-way door, confirmed first.
+//! is a one-way door, confirmed first. Whether open work (investigating,
+//! clarifying, planning an open ask) runs on Meta's deeper Muse Wonder is a
+//! switch here too, off until the user turns it on.
 
 use eframe::egui::{self, Margin, Ui};
 use polywright_core::decision::Door;
@@ -15,7 +17,8 @@ use crate::theme::{Text, Tone, colors, control, space};
 use crate::views::Confirm;
 use crate::views::common::door_badge;
 use crate::widgets::{
-    self, Button, Size, checkbox, disclosure, secret_field, segmented, status_dot, tag, text_field,
+    self, Button, Size, checkbox, disclosure, secret_field, segmented, status_dot, switch, tag,
+    text_field,
 };
 
 /// What the button that opens the key form says, with a key in place.
@@ -27,6 +30,13 @@ pub(crate) const ADD_KEY: &str = "Add key…";
 /// What sharing a key with the task runner does, for the Details.
 pub(crate) const SHARE_NOTE: &str = "Also gives the key to Leviath through its own settings, \
     so specialists can use it. This changes your Leviath setup.";
+
+/// What the switch for the deeper model says.
+pub(crate) const DEEPER_MODEL: &str = "Deeper model for ambiguous work";
+
+/// What its row explains: what moves, what it costs, and the fallback.
+pub(crate) const DEEPER_MODEL_NOTE: &str = "Investigating, clarifying and open planning run on \
+    Muse Wonder, about 3-5x Muse Spark's price. Muse Spark is used when Wonder isn't available.";
 
 /// The suffix of a model id whose provider may train on what is sent.
 pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
@@ -70,7 +80,27 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
         row_divider(ui);
         source(ui, report, project, now);
     });
-    group(ui, Some("Model"), |ui| model(ui, report, project, now));
+    group(ui, Some("Model"), |ui| {
+        model(ui, report, project, now);
+        row_divider(ui);
+        deeper(ui, report, project, now);
+    });
+}
+
+/// The switch for running open work on the deeper model, `on` as the
+/// report says; flipping it sends the change.
+fn deeper(ui: &mut Ui, report: &SetupReport, project: &mut ProjectCtx<'_, '_>, now: f64) {
+    let status = project.ui_state.settings.status(Field::DeeperModel, now);
+    let on = report.deeper_model;
+    let mut flipped = on;
+    row(ui, DEEPER_MODEL, Some(DEEPER_MODEL_NOTE), |ui| {
+        switch(ui, &mut flipped, DEEPER_MODEL);
+        field_status(ui, status);
+    });
+    if flipped != on {
+        project.out.outbox.push(Command::SetDeeperModel(flipped));
+        project.ui_state.settings.sent(Field::DeeperModel);
+    }
 }
 
 /// The API key: whether one is connected, where it was found, and the form

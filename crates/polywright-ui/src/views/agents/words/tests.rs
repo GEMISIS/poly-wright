@@ -156,7 +156,10 @@ fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
             {"provider": "meta", "model": "muse-spark-1.3"},
             {"model": "claude-opus-5"}
         ]}},
-        {"name": "bare"}
+        {"name": "bare"},
+        {"name": "dig", "clarity": "open", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+        {"name": "think", "clarity": "by_task", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+        {"name": "do", "clarity": "defined", "model": {"models": [{"model": "muse-spark-1.3"}]}}
     ]});
     assert_eq!(
         stage_lines(&graph),
@@ -165,6 +168,13 @@ fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
             "render: openai/gpt-image-2".to_string(),
             "odd: meta/muse-spark-1.3, claude-opus-5".to_string(),
             "bare: no model named".to_string(),
+            "dig: muse-spark-1.3 (open work: Muse Wonder first while the deeper model for \
+             ambiguous work is on)"
+                .to_string(),
+            "think: muse-spark-1.3 (Muse Wonder first for an ambiguous task while the deeper \
+             model for ambiguous work is on)"
+                .to_string(),
+            "do: muse-spark-1.3".to_string(),
         ]
     );
 }

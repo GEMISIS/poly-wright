@@ -148,7 +148,11 @@ impl Service {
         let models = self.runtime.block_on(self.backend.models());
         let providers = self.runtime.block_on(self.backend.providers());
         match (models, providers) {
-            (Ok(models), Ok((providers, order))) => Ok((models, providers, order)),
+            (Ok(models), Ok((providers, order))) => {
+                let snapshot = (models, providers, order);
+                self.keep_snapshot(&snapshot);
+                Ok(snapshot)
+            }
             (Err(error), _) | (_, Err(error)) => Err(format!(
                 "Could not read which models the task runner can use ({error})."
             )),
@@ -626,6 +630,7 @@ impl Service {
                 target: None,
                 new_panels: Vec::new(),
                 focus: None,
+                ambiguous: false,
             },
             definition: scout,
             conversation: known.conversation.clone(),
@@ -795,6 +800,7 @@ pub(crate) fn stage_status(
         reads: side(Direction::Read),
         writes: side(Direction::Write),
         tools: false,
+        clarity: Default::default(),
     };
     let catalog = Catalog {
         models,

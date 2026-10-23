@@ -212,7 +212,7 @@ impl Service {
         let definition = self.catalog.project_explorer.clone();
         let mut graph = definition.graph;
         scale(&mut graph, scanned);
-        self.meta_first(&mut graph);
+        self.launch_graph(&mut graph, false);
         let task = TaskId::generate();
         let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
         let autonomy = crate::policy::for_specialists(&self.preferences());

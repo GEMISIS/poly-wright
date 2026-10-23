@@ -62,6 +62,12 @@ provider = "meta"
 family = "Muse Spark"
 
 [[family]]
+pattern = "muse-wonder*"
+serves = ["code", "prose"]
+provider = "meta"
+family = "Muse Wonder"
+
+[[family]]
 pattern = "muse-image*"
 serves = ["illustration", "sprite", "concept_art", "portrait", "texture", "icon", "background"]
 provider = "meta"

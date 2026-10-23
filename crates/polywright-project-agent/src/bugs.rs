@@ -186,6 +186,7 @@ impl Service {
                 target: None,
                 new_panels: Vec::new(),
                 focus: None,
+                ambiguous: false,
             },
             definition,
             conversation: owner,

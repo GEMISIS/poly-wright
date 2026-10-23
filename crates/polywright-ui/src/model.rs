@@ -488,6 +488,7 @@ impl Model {
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
             | Command::SetCommitLanded(_)
+            | Command::SetDeeperModel(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
@@ -579,6 +580,7 @@ impl Model {
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
             | Command::SetCommitLanded(_)
+            | Command::SetDeeperModel(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {

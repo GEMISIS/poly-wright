@@ -61,6 +61,7 @@ fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
         reads: vec!["image/*".to_string()],
         writes: vec!["image/*".to_string()],
         tools: false,
+        clarity: Default::default(),
     };
     let named = |models: &[&str]| {
         vec![StageModels {
@@ -195,6 +196,7 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
         reads: Vec::new(),
         writes: vec!["audio/*".to_string()],
         tools: false,
+        clarity: Default::default(),
     };
     let pinned = |name: &str| {
         vec![StageModels {

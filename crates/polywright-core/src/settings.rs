@@ -74,6 +74,14 @@ pub struct UserSettings {
     /// it PolyWright never touches a project's `.git`.
     #[serde(default)]
     pub commit_landed: bool,
+    /// Whether agent stages whose work is open (investigating unknowns,
+    /// clarifying requirements, planning an open ask) run on Meta's deeper
+    /// Muse Wonder, with Muse Spark behind it, and the setup interview too
+    /// ([`crate::capability::clarity`]). Off by default until a comparison
+    /// run shows it earns its several-fold price: everything runs on Muse
+    /// Spark. When Muse Wonder isn't available, Muse Spark is used quietly.
+    #[serde(default)]
+    pub deeper_model: bool,
     /// The user's own routing rules, for every project: which models
     /// handle which content ([`crate::capability::routing`]).
     #[serde(default, skip_serializing_if = "MediaRouting::is_empty")]
@@ -100,6 +108,7 @@ impl Default for UserSettings {
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
+            deeper_model: false,
             routing: MediaRouting::default(),
         }
     }

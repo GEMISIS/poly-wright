@@ -196,6 +196,12 @@ pub struct DispatchArgs {
     /// never a fence: the agent still changes what the task needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
+    /// Whether the task itself is ambiguous: what is wanted, or how, still
+    /// needs investigating and clarifying. Its planning and investigating
+    /// stages (those marked [`by_task`](polywright_core::capability::clarity::Clarity::ByTask))
+    /// then run as open work, on Muse Wonder when the user allows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambiguous: bool,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1089,6 +1095,7 @@ mod tests {
                 target: None,
                 new_panels: Vec::new(),
                 focus: None,
+                ambiguous: false,
             }
         );
     }
@@ -1319,6 +1326,7 @@ mod tests {
             target: Some("shot/opening".to_string()),
             new_panels: vec!["level-editor".to_string()],
             focus: None,
+            ambiguous: true,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

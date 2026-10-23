@@ -11,6 +11,7 @@
 //! host("https://www.openrouter.ai/docs") // "openrouter.ai"
 //! ```
 
+use polywright_core::capability::clarity::{Clarity, marked};
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
 use polywright_core::kind::KindRef;
 use polywright_core::specialist::{Continuation, RegionChoice, stage_models};
@@ -264,15 +265,37 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
 /// Each stage of `graph` with the models it names, such as
 /// `render: muse-image-1.0`; a stage that names none says so. A Muse model
 /// on Meta with the bare name behind it reads as one model: `Meta, then
-/// your provider order`.
+/// your provider order`. A stage whose work is open says why it may run on
+/// Muse Wonder ([`deeper_note`]).
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
+    let stages = graph["stages"].as_array().cloned().unwrap_or_default();
     stage_models(graph)
         .into_iter()
-        .map(|stage| match stage.models.is_empty() {
-            true => format!("{}: no model named", stage.stage),
-            false => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
+        .zip(stages)
+        .map(|(stage, def)| {
+            let line = match stage.models.is_empty() {
+                true => format!("{}: no model named", stage.stage),
+                false => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
+            };
+            format!("{line}{}", deeper_note(marked(&def)))
         })
         .collect()
+}
+
+/// What a stage of `clarity` says about Muse Wonder: an open stage runs on
+/// it first, and one open by its task does when the task is ambiguous,
+/// both only while the deeper model for ambiguous work is on.
+pub(crate) fn deeper_note(clarity: Option<Clarity>) -> &'static str {
+    match clarity {
+        Some(Clarity::Open) => {
+            " (open work: Muse Wonder first while the deeper model for ambiguous work is on)"
+        }
+        Some(Clarity::ByTask) => {
+            " (Muse Wonder first for an ambiguous task while the deeper model for ambiguous \
+             work is on)"
+        }
+        Some(Clarity::Defined) | None => "",
+    }
 }
 
 /// Each context region of an agent with its kind, share and the reason it

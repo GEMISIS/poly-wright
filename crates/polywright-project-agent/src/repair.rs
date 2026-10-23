@@ -317,6 +317,7 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                 reads,
                 writes,
                 tools,
+                clarity: Default::default(),
             }
         })
         .collect()

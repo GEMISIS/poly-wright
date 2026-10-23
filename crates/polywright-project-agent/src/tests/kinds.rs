@@ -226,5 +226,6 @@ pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) ->
         target: target.map(str::to_string),
         new_panels: Vec::new(),
         focus: None,
+        ambiguous: false,
     }
 }

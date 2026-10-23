@@ -387,6 +387,10 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "focus": {
                     "type": "string",
                     "description": "Optional: what this task centres on, in plain words about the work, such as \"the save dialog's layout\". Never folders or paths, and never a limit: the specialist still changes what the task needs elsewhere, and says why."
+                },
+                "ambiguous": {
+                    "type": "boolean",
+                    "description": "true when the task itself is ambiguous: what is wanted, or how, still has to be investigated or clarified, such as a bug with no known cause, a feature whose requirements aren't settled, or an open design question. The specialist's planning and investigating then get more careful thought. Leave it out for a well-defined task, however long."
                 }
             },
             "required": ["specialist", "title", "task"],

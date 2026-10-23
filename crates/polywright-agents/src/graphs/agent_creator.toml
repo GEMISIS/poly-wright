@@ -24,7 +24,9 @@
 # PolyWright puts Meta's own API ahead of a Muse model when the user has Meta
 # set up, the bare name behind it as the fallback), and
 # there is no compaction model. Every stage runs on Meta's muse-spark-1.3
-# alone (`allow_user_default = false`), and so does every specialist it
+# alone (`allow_user_default = false`), the design stage on Muse Wonder
+# first when the user allows the deeper model for open work (`clarity`,
+# routed in code at launch), and so does every specialist it
 # designs, unless the user asked for another model or its content needs
 # one; the design then says why in `model_reason`, and PolyWright refuses a
 # design that names another model without one.
@@ -144,6 +146,7 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Learn what the specialist will work with in this project"
+clarity = "by_task"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 20
@@ -228,6 +231,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "design"
 description = "Design the specialist and hand back its definition"
+clarity = "open"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
@@ -311,9 +315,20 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   strings, such as "5%", adding up to at most "100%" with each at least "1%".
   A region may be seeded at spawn with {"files": [...]} or
   {"tools": {"calls": [{"tool": "list_dir", "args": {"path": "."}}]}}.
-- "stages": two to five. Each has "name", "description", "model", "tools",
-  "max_iterations", "max_revisits", a "tool_routing" (see below), and a
-  "system_prompt".
+- "stages": two to five. Each has "name", "description", "clarity",
+  "model", "tools", "max_iterations", "max_revisits", a "tool_routing" (see
+  below), and a "system_prompt".
+- "clarity": whether the stage's work is already defined or still open,
+  judged by the nature of the work, never by how long it runs. "open" for
+  work that needs investigating and clarifying before it can be done:
+  finding out unknowns, pinning down requirements, designing for an open
+  ask. "defined" for work that is specified: implementing, building,
+  rendering, reporting, verifying against a spec, and long loops that carry
+  out a plan already made. "by_task" for a stage that plans or investigates
+  and is open only when a task is: it runs as open when its dispatch says
+  the task is ambiguous. PolyWright picks the model from it (a deeper Muse
+  model for open work, when the user allows it), so never name a model to
+  make a stage think harder.
 - "model": on every stage, the one `resolved_models` gives for what that
   stage reads and makes: {"models": [{"model": "<that model>"}],
   "allow_user_default": false}, and {"model": "muse-spark-1.3"} for a stage
@@ -321,7 +336,8 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   bare name: PolyWright puts Meta's own API in front of it, with the bare
   name behind as the fallback, when the user has Meta set up. PolyWright
   sets every stage's model from the same table in code, so a stage's model follows from
-  the regions it sees and what it routes. No "compaction" anywhere.
+  the regions it sees, what it routes and its "clarity". No other Muse
+  model, and no "compaction" anywhere.
 - "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
   write_file, edit_file, shell, which_command, system_info, context_write,
   context_append, context_read, and submit_output in the output stage. No
