@@ -64,6 +64,8 @@ pub(crate) struct ElemState {
     pub log: Option<LogBuffer>,
     /// A form's edits.
     pub form: Option<FormState>,
+    /// The items a form's pickers list, from its `items` port.
+    pub form_items: crate::form::Pickable,
     /// A graph's layout, view, selection and edits in progress.
     pub graph: Option<Box<GraphState>>,
     /// A tree's data, folds, selection and scroll.
@@ -274,12 +276,16 @@ impl PanelView {
     /// Deliver one signal to an element port.
     fn deliver(&mut self, node: String, port: String, signal: Signal) {
         let kind = self.nodes.get(&node).map(|info| info.kind.as_str());
+        let is_form = kind == Some("form");
         match (&signal, kind) {
             (Signal::Value(payload), _) => {
                 if port == "subject" {
                     subject::arrived(self.store.element(&node), payload);
                 }
                 self.received(&node, &port);
+                if port == "items" && is_form {
+                    crate::form::take_items(&mut self.store.element(&node).form_items, payload);
+                }
                 self.store
                     .values
                     .entry(node)
