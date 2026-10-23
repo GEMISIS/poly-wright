@@ -191,6 +191,7 @@ pub(crate) fn muse() -> ModelInfo {
         input_types: vec!["text/*".to_string(), "image/*".to_string()],
         output_types: vec!["text/*".to_string()],
         supports_tools: true,
+        context_window: None,
         configured: true,
         pricing: None,
     }
@@ -205,6 +206,7 @@ pub(crate) fn brush() -> ModelInfo {
         input_types: vec!["text/*".to_string(), "image/*".to_string()],
         output_types: vec!["image/png".to_string()],
         supports_tools: false,
+        context_window: None,
         configured: true,
         pricing: None,
     }

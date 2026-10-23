@@ -20,7 +20,8 @@
 //!   media is for, from the design's needs, the kinds' slots, the words of
 //!   the stage's own name and description, or (for a lone media stage) the
 //!   agent's and kinds' descriptions, which the resolver picks its model
-//!   by.
+//!   by; and whether each text-writing stage writes `code` or `prose`, from
+//!   the stage's words, else the agent's.
 //! - **Models** ([`apply_picks`]): each stage's model list becomes the
 //!   resolver's pick, with no stand-in.
 
@@ -558,11 +559,13 @@ pub(crate) fn purpose_hints(
     words.join(" ")
 }
 
-/// Give each stage of `stages` that makes media and has no purpose the one
-/// `known` gives its type (a design's need or a kind's slot says it), else
-/// the one the words of its own name and description in `graph` say, else,
-/// when it is the only stage that makes media, the one the agent's `hints`
-/// say.
+/// Give each stage of `stages` that has no purpose one. A stage that makes
+/// media gets the one `known` gives its type (a design's need or a kind's
+/// slot says it), else the one the words of its own name and description in
+/// `graph` say, else, when it is the only stage that makes media, the one
+/// the agent's `hints` say. A stage that makes no media writes text and gets
+/// `code` or `prose` ([`text_purpose`]) from those same words, else the
+/// agent's.
 pub(crate) fn assign_purposes(
     stages: &mut [StageNeed],
     graph: &Value,
@@ -573,15 +576,7 @@ pub(crate) fn assign_purposes(
         .iter()
         .filter(|stage| !stage.writes.is_empty())
         .count();
-    for stage in stages
-        .iter_mut()
-        .filter(|stage| stage.purpose.is_none() && !stage.writes.is_empty())
-    {
-        let named = known
-            .iter()
-            .filter(|want| want.direction == Direction::Write)
-            .filter(|want| stage.writes.iter().any(|mime| overlaps(&want.mime, mime)))
-            .find_map(|want| want.purpose.clone());
+    for stage in stages.iter_mut().filter(|stage| stage.purpose.is_none()) {
         let own = graph["stages"]
             .as_array()
             .into_iter()
@@ -592,6 +587,15 @@ pub(crate) fn assign_purposes(
                 format!("{} {}", said("name"), said("description"))
             })
             .unwrap_or_default();
+        if stage.writes.is_empty() {
+            stage.purpose = text_purpose(&own).or_else(|| text_purpose(hints));
+            continue;
+        }
+        let named = known
+            .iter()
+            .filter(|want| want.direction == Direction::Write)
+            .filter(|want| stage.writes.iter().any(|mime| overlaps(&want.mime, mime)))
+            .find_map(|want| want.purpose.clone());
         let inferred = |words: &str| {
             stage
                 .writes
@@ -601,6 +605,12 @@ pub(crate) fn assign_purposes(
         let fallback = || (makers == 1).then_some(hints).and_then(inferred);
         stage.purpose = named.or_else(|| inferred(&own)).or_else(fallback);
     }
+}
+
+/// What the text a stage writes is for, from `words`: `code` for code work
+/// (a coder, a fix, a test, an implementation), `prose` for writing.
+fn text_purpose(words: &str) -> Option<String> {
+    purposes::infer("text/plain", words)
 }
 
 /// [`stage_needs_with`] for a saved agent, with the purposes of what its

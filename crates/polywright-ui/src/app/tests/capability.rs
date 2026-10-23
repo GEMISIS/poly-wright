@@ -40,6 +40,7 @@ fn model(id: &str) -> ModelInfo {
         input_types: vec!["model/obj".to_string()],
         output_types: Vec::new(),
         supports_tools: true,
+        context_window: None,
         configured: false,
         pricing: None,
     }

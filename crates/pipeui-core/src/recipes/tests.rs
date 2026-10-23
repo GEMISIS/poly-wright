@@ -53,14 +53,14 @@ fn every_asset_a_recipe_names_is_used() {
 
 #[test]
 fn recipes_are_found_by_name_and_briefed() {
-    assert_eq!(recipes().len(), 21);
+    assert_eq!(recipes().len(), 22);
     assert_eq!(
         get("publish-runner").map(|r| r.name),
         Some("publish-runner")
     );
     assert!(get("nope").is_none());
     let brief = recipe_brief();
-    assert_eq!(brief.lines().count(), 21);
+    assert_eq!(brief.lines().count(), 22);
     for recipe in recipes() {
         let categories = recipe.categories.join(", ");
         assert!(brief.contains(&format!("- {} [{categories}]: ", recipe.name)));

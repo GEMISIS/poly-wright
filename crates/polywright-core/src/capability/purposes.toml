@@ -56,6 +56,12 @@ family = "Whisper"
 key_url = "https://platform.openai.com/api-keys"
 
 [[family]]
+pattern = "muse-spark*"
+serves = ["code", "prose"]
+provider = "meta"
+family = "Muse Spark"
+
+[[family]]
 pattern = "muse-image*"
 serves = ["illustration", "sprite", "concept_art", "portrait", "texture", "icon", "background"]
 provider = "meta"
@@ -133,3 +139,17 @@ keywords = ["video", "clip", "cutscene", "animation", "film"]
 mime = "model/*"
 purpose = "3d_model"
 keywords = ["3d", "mesh", "model", "prop"]
+
+# The text a stage writes, for stages that make no media: code or prose.
+# Meta's Muse Spark is verified for both. The first entry whose keywords are in
+# the stage's words (its name and description, else the agent's) wins, so code
+# comes before prose.
+[[infer]]
+mime = "text/*"
+purpose = "code"
+keywords = ["code", "coder", "coding", "implement", "refactor", "bug", "fix", "debug", "patch", "compile", "program", "programming", "function", "test", "api", "crate", "module", "script", "commit"]
+
+[[infer]]
+mime = "text/*"
+purpose = "prose"
+keywords = ["prose", "write", "writing", "draft", "article", "story", "essay", "chapter", "blog", "post", "copy", "narrative", "edit", "editing", "summary", "summarize", "document", "documentation", "docs"]

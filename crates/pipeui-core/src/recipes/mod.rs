@@ -107,6 +107,22 @@ pub const RECIPES: &[Recipe] = &[
         ],
     },
     Recipe {
+        name: "test-results",
+        categories: &["software"],
+        summary: "A starting point for running the project's tests and keeping the latest results: a status, the counts, the failing tests with their messages (a JSON summary or the lines of a Rust test run), kept between sessions, and the log.",
+        panel: include_str!("test-results/panel.json"),
+        assets: &[
+            (
+                "transforms/parse.js",
+                include_str!("test-results/transforms/parse.js"),
+            ),
+            (
+                "transforms/show.js",
+                include_str!("test-results/transforms/show.js"),
+            ),
+        ],
+    },
+    Recipe {
         name: "config-editor",
         categories: &["software"],
         summary: "A starting point for editing a JSON settings file in a schema-checked form: outside edits re-render it, a save never overwrites a newer file, the file is created on first save.",

@@ -155,6 +155,7 @@ fn model(provider: &str, id: &str, configured: bool, priced: bool) -> ModelInfo 
         input_types: Vec::new(),
         output_types: Vec::new(),
         supports_tools: false,
+        context_window: None,
         configured,
         pricing: priced.then(|| ModelPricing {
             input_per_mtok: "2".to_string(),

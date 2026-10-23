@@ -331,6 +331,18 @@ editor and a sprite editor are two panels, never one tabbed panel. When
 `constraints` names the new panels the task asks for, plan each of them,
 with those ids; `scope` says how many new panels you may create.
 
+When the project keeps no kinds and no items (a code project is the usual
+case), there is nothing to list: plan no item table, no item editor, no
+`items` source and no panel of sample rows. Plan panels of the work itself,
+started from their recipes: task-board (an agent's tasks, what changed and
+where, anything noted beyond its focus; open a task or review and undo its
+changes), test-results (the latest results of the project's test command,
+failures listed) and check-runner (a build, lint or other check, on demand
+or on save). Bind task-board's `agent_status` to the agent that does the
+project's work (the built-in `coder`, unless `kinds` lists a project agent),
+and the other two to the project's real commands from `project`, never
+invented ones.
+
 Choose by what the project is, never assuming code. For a video channel or
 a social media account that is where each item stands, what is scheduled
 and the files it keeps; for a routine, a checklist; for numbers it watches,

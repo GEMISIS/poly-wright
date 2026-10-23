@@ -110,6 +110,41 @@ fn catalog_page(cursor: Option<&str>, rows: Vec<Value>) -> Reply {
 }
 
 #[tokio::test]
+async fn a_model_carries_its_context_window_when_leviath_knows_it() {
+    let (mock, client) = mock().await;
+    let mut roomy = row("openai", "gpt", &[]);
+    roomy["maxContextTokens"] = json!(200_000);
+    let mut zero = row("openai", "gpt-mini", &[]);
+    zero["maxContextTokens"] = json!(0);
+    let unsaid = row("openai", "gpt-old", &[]);
+    let mut offered = catalog_row("google", "veo", false);
+    offered["maxContextTokens"] = json!(1_000_000);
+    let mut offered_zero = catalog_row("google", "veo-lite", false);
+    offered_zero["maxContextTokens"] = json!(0);
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on("PolywrightModels", page(None, vec![roomy, zero, unsaid]))
+        .on(
+            "PolywrightCatalog",
+            catalog_page(None, vec![offered, offered_zero]),
+        );
+    let models = models(&client, T).await.expect("models");
+    let windows: Vec<(&str, Option<u32>)> = models
+        .iter()
+        .map(|model| (model.model.as_str(), model.context_window))
+        .collect();
+    assert_eq!(
+        windows,
+        [
+            ("gpt", Some(200_000)),
+            ("gpt-mini", None),
+            ("gpt-old", None),
+            ("veo", Some(1_000_000)),
+            ("veo-lite", None),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_routable_model_carries_its_price() {
     let (mock, client) = mock().await;
     let mut priced = row("google", "veo", &[]);
@@ -183,6 +218,7 @@ async fn the_catalog_adds_models_on_providers_not_set_up() {
             input_types: vec!["text/*".into()],
             output_types: vec!["video/*".into()],
             supports_tools: false,
+            context_window: None,
             configured: false,
             pricing: Some(ModelPricing {
                 input_per_mtok: "0".into(),

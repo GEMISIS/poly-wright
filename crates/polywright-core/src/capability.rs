@@ -62,6 +62,10 @@ pub struct ModelInfo {
     /// Whether it takes tool definitions.
     #[serde(default)]
     pub supports_tools: bool,
+    /// Its context window in tokens, when Leviath's catalog says; `None`
+    /// when it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u32>,
     /// Whether its provider is set up, so a run can use it now.
     #[serde(default)]
     pub configured: bool,
@@ -331,6 +335,21 @@ pub fn make_purpose(needs: &[ContentNeed]) -> Option<&str> {
         .find_map(|need| need.purpose.as_deref())
 }
 
+/// The least context window, in tokens, a model needs to work a project by
+/// browsing it with tools: reading files, searching, following what it
+/// finds. A model whose window is not known passes.
+pub const BROWSING_CONTEXT: u32 = 64_000;
+
+/// Whether `model` can drive a stage that works with tools: it takes tool
+/// definitions, and its context window, when Leviath reports one, is at
+/// least [`BROWSING_CONTEXT`].
+pub fn can_browse(model: &ModelInfo) -> bool {
+    model.supports_tools
+        && model
+            .context_window
+            .is_none_or(|window| window >= BROWSING_CONTEXT)
+}
+
 /// Whether `model` can handle every one of `needs`: it takes and puts out
 /// their types, and its family is not known to fail a need's purpose.
 pub fn handles(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
@@ -345,21 +364,16 @@ pub fn handles(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
 }
 
 /// How good a fitting model is: lower is better. A model made for the
-/// purpose comes before one nothing is known of, then one without tools
-/// comes after every one with them when the specialist uses tools, then the
-/// user's provider order decides, with providers it does not name last.
-fn rank(
-    model: &ModelInfo,
-    needs: &[ContentNeed],
-    provider_order: &[String],
-    uses_tools: bool,
-) -> (Fitness, bool, usize) {
-    let lacks_tools = uses_tools && !model.supports_tools;
+/// purpose comes before one nothing is known of, then the user's provider
+/// order decides, with providers it does not name last. (A specialist that
+/// uses tools gets only models that [`can_browse`]: that is a filter in
+/// [`ranked`], not a rank.)
+fn rank(model: &ModelInfo, needs: &[ContentNeed], provider_order: &[String]) -> (Fitness, usize) {
     let place = provider_order
         .iter()
         .position(|provider| *provider == model.provider)
         .unwrap_or(provider_order.len());
-    (suits_all(model, needs), lacks_tools, place)
+    (suits_all(model, needs), place)
 }
 
 /// The models of `models` that `keep` accepts and that fit `needs`, best
@@ -373,9 +387,9 @@ fn ranked<'a>(
 ) -> Vec<&'a ModelInfo> {
     let mut fitting: Vec<&ModelInfo> = models
         .iter()
-        .filter(|model| keep(model) && handles(model, needs))
+        .filter(|model| keep(model) && handles(model, needs) && (!uses_tools || can_browse(model)))
         .collect();
-    fitting.sort_by_key(|model| rank(model, needs, provider_order, uses_tools));
+    fitting.sort_by_key(|model| rank(model, needs, provider_order));
     fitting
 }
 
@@ -397,7 +411,7 @@ pub(crate) fn connect_how(provider: &ProviderInfo) -> Option<ConnectHow> {
 /// Whether a model can handle `needs`, and which.
 ///
 /// A configured model that fits comes first: one with tools when
-/// `uses_tools`, then the earliest provider in `provider_order` (the user's
+/// `uses_tools` (a filter: one that cannot [`can_browse`] never fits), then the earliest provider in `provider_order` (the user's
 /// preference; a provider it leaves out comes after those it names), then
 /// the catalog's own order. Failing that, the best fitting model on a
 /// provider that is not set up but that `providers` lists as connected with a

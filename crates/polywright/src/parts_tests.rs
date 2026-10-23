@@ -316,7 +316,10 @@ fn the_test_doubles_answer_as_documented() {
 fn every_item_recipe_passes_its_transform_tests_in_the_sandbox() {
     let runner = pipeui_wasm::WasmRunner::new(Default::default());
     let catalog = polywright_core::pipe_catalog::catalog();
-    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES {
+    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES
+        .iter()
+        .chain(polywright_core::pipe_recipes::CODE_RECIPES)
+    {
         let report = pipeui_core::check(
             &recipe.document(),
             &catalog,

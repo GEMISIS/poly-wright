@@ -691,3 +691,42 @@ fn each_media_stage_takes_its_purpose_from_its_own_words() {
     assign_purposes(&mut board, &graph, &[], "keeps a scoreboard");
     assert_eq!(board[0].purpose, None);
 }
+
+#[test]
+fn a_stage_that_writes_text_is_for_code_or_prose_by_its_words_else_the_agent_s() {
+    let graph = json!({"stages": [
+        {"name": "implement", "description": "Make the change"},
+        {"name": "draft", "description": "Writes the chapter"},
+        {"name": "other", "description": "Does the work"},
+        {"name": "render", "description": "Fix the bug"},
+    ]});
+    let stage = |name: &str, tools: bool| need(name, &[], &[], tools);
+    let mut stages = [
+        stage("implement", true),
+        stage("draft", false),
+        stage("other", false),
+        need("render", &[], &["image/*"], false),
+    ];
+    // The agent's words are used only where a stage's own say nothing.
+    assign_purposes(&mut stages, &graph, &[], "a coder for the crates");
+    assert_eq!(stages[0].purpose.as_deref(), Some("code"));
+    assert_eq!(stages[1].purpose.as_deref(), Some("prose"));
+    assert_eq!(stages[2].purpose.as_deref(), Some("code"));
+    // A stage that makes media is never given a text purpose.
+    assert_eq!(stages[3].purpose, None);
+    // A stage with a purpose keeps it, and nothing said means none.
+    let mut kept = [
+        StageNeed {
+            purpose: Some("prose".to_string()),
+            ..stage("implement", true)
+        },
+        stage("other", false),
+    ];
+    assign_purposes(&mut kept, &graph, &[], "ponders the weather");
+    assert_eq!(kept[0].purpose.as_deref(), Some("prose"));
+    assert_eq!(kept[1].purpose, None);
+    // A stage the graph doesn't name falls back to the agent's words.
+    let mut unnamed = [stage("elsewhere", false)];
+    assign_purposes(&mut unnamed, &graph, &[], "writes articles");
+    assert_eq!(unnamed[0].purpose.as_deref(), Some("prose"));
+}

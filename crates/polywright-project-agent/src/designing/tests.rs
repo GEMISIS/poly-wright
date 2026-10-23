@@ -132,6 +132,7 @@ fn audio_model(provider: &str, id: &str) -> ModelInfo {
         input_types: vec!["text/*".to_string()],
         output_types: vec!["audio/*".to_string()],
         supports_tools: false,
+        context_window: None,
         configured: true,
         pricing: None,
     }

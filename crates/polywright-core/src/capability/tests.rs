@@ -25,6 +25,7 @@ fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str]) -> ModelIn
         input_types: inputs.iter().map(|s| s.to_string()).collect(),
         output_types: outputs.iter().map(|s| s.to_string()).collect(),
         supports_tools: true,
+        context_window: None,
         configured: true,
         pricing: None,
     }
@@ -219,19 +220,50 @@ fn a_specialist_with_tools_prefers_a_model_with_tools() {
         check(&needs, &models, &[], &preferred, false),
         route("first", "plain")
     );
-    // Still a preference, not a requirement.
+    // A requirement, not a preference: a model that takes no tools never
+    // fits, so with only that one the answer is that nothing does.
     let only_plain = [without_tools(model("first", "plain", &["model/*"], &[]))];
     assert_eq!(
         check(&needs, &only_plain, &[], &[], true),
+        CapabilityStatus::Unknown
+    );
+    assert_eq!(
+        check(&needs, &only_plain, &[], &[], false),
         route("first", "plain")
     );
+}
+
+#[test]
+fn a_specialist_with_tools_needs_a_context_window_that_can_browse() {
+    let windowed = |provider: &str, window: Option<u32>| ModelInfo {
+        context_window: window,
+        ..model(provider, "m", &["model/*"], &[])
+    };
+    let needs = [read("model/obj")];
+    let preferred = order(&["small", "big", "unknown"]);
+    let models = [
+        windowed("small", Some(BROWSING_CONTEXT - 1)),
+        windowed("big", Some(BROWSING_CONTEXT)),
+        windowed("unknown", None),
+    ];
+    assert_eq!(
+        check(&needs, &models, &[], &preferred, true),
+        route("big", "m")
+    );
+    // A specialist with no tools may use the small window.
+    assert_eq!(
+        check(&needs, &models, &[], &preferred, false),
+        route("small", "m")
+    );
+    assert!(can_browse(&models[1]) && can_browse(&models[2]));
+    assert!(!can_browse(&models[0]));
 }
 
 #[test]
 fn a_configured_model_wins_over_a_better_ranked_unconfigured_one() {
     let models = [
         unconfigured(model("acme", "mesh-pro", &["model/*"], &[])),
-        without_tools(model("local", "mesh-lite", &["model/obj"], &[])),
+        model("local", "mesh-lite", &["model/obj"], &[]),
     ];
     let providers = [provider("acme", ProviderAuth::ApiKey, false)];
     assert_eq!(

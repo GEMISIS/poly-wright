@@ -74,7 +74,8 @@ pub const DOMAINS: [DomainProfile; 7] = [
             "tscn", "tres", "gd", "unity", "prefab", "uasset", "umap", "tmx",
         ],
         panels: "a level or map editor, a sprite and asset board, a playtest or live view of the \
-                 running game, and the build and run commands",
+                 running game, the build and run commands, and the coder's tasks with what they \
+                 changed (the task-board recipe)",
         agents: "sprite and tile artists, a level designer, sound effects and music, and a coder \
                  for gameplay",
         avoid: "",
@@ -195,12 +196,14 @@ pub const DOMAINS: [DomainProfile; 7] = [
             "rs", "py", "js", "mjs", "ts", "tsx", "jsx", "go", "java", "kt", "c", "h", "cc", "cpp",
             "hpp", "cs", "swift", "rb", "php", "ex", "exs", "dart", "scala", "lua", "zig", "sh",
         ],
-        panels: "its parts (crates, packages or modules) with what each does, the build, test \
-                 and lint commands with their latest results, and the tasks and changes in \
-                 flight",
+        panels: "its parts (crates, packages or modules) with what each does, the tests with \
+                 their latest results (the test-results recipe), the build and lint checks \
+                 (check-runner), and the coder's tasks with what they changed and where \
+                 (task-board)",
         agents: "the built-in coder and investigator; a project agent only for work they don't \
                  cover",
-        avoid: "",
+        avoid: "item tables, item editors and sample rows: a software project keeps no kinds \
+                or items unless it has real records or assets",
     },
     DomainProfile {
         id: "writing",

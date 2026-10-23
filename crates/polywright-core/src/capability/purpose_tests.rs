@@ -16,6 +16,7 @@ fn model(provider: &str, id: &str, outputs: &[&str], configured: bool) -> ModelI
         input_types: vec!["text/*".to_string()],
         output_types: outputs.iter().map(|s| s.to_string()).collect(),
         supports_tools: false,
+        context_window: None,
         configured,
         pricing: None,
     }

@@ -147,6 +147,7 @@ fn catalog_info(row: CatalogRow) -> ModelInfo {
         input_types: row.input_types,
         output_types: row.output_types,
         supports_tools: row.supports_tools,
+        context_window: (row.max_context_tokens > 0).then_some(row.max_context_tokens),
         configured: false,
         pricing: row.pricing.map(pricing),
     }
@@ -239,6 +240,7 @@ fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
         input_types: row.input_types,
         output_types: row.output_types,
         supports_tools: row.supports_tools,
+        context_window: (row.max_context_tokens > 0).then_some(row.max_context_tokens),
     }
 }
 

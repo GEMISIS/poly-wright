@@ -9,7 +9,7 @@
 //! the blocking pool, one at a time, and sends each source its agent's
 //! status only when it changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -20,7 +20,7 @@ use pipeui_core::wellknown::STATUS;
 use polywright_core::TaskId;
 use polywright_core::pipe_items::key_text;
 use polywright_core::pipe_status::{AgentRun, AgentState, AgentStatus, LastRun};
-use polywright_core::task::{TaskRecord, TaskStatus};
+use polywright_core::task::{ChangedFile, FileChange, TaskRecord, TaskStatus};
 use polywright_core::worker::Event;
 
 use super::{PanelDispatch, lock, with_service};
@@ -79,13 +79,14 @@ impl Subscription for Watching {
     }
 }
 
-/// Every live `agent_status` source, and each agent's last run that ended.
+/// Every live `agent_status` source, and each agent's latest runs that ended.
 #[derive(Default)]
 pub(crate) struct StatusHub {
     /// The sources, while they are live.
     watchers: Mutex<Vec<Arc<Watcher>>>,
-    /// Each agent's last run that ended this session, by agent.
-    last: Mutex<BTreeMap<String, LastRun>>,
+    /// Each agent's latest runs that ended this session, newest first, by
+    /// agent ([`RECENT`] at most).
+    last: Mutex<BTreeMap<String, Vec<LastRun>>>,
     /// Refreshes asked for.
     asked: Mutex<Asked>,
 }
@@ -129,7 +130,8 @@ impl StatusHub {
         }
     }
 
-    /// Note that `record`'s run ended, when it did, as its agent's last.
+    /// Note that `record`'s run ended, when it did, as its agent's last: with
+    /// what it says it did, what changed and what was noted.
     pub(crate) fn ended(&self, record: &TaskRecord) {
         let outcome = match &record.status {
             TaskStatus::Succeeded => "succeeded",
@@ -137,18 +139,33 @@ impl StatusHub {
             TaskStatus::Cancelled => "cancelled",
             _ => return,
         };
+        let result = record.result.as_ref();
+        let files = result.map(|result| result.changed_files.as_slice());
         let last = LastRun {
             task: record.id.0.clone(),
             title: record.title.clone(),
             outcome: outcome.to_owned(),
-            cost_micros: record.result.as_ref().and_then(|result| result.cost_micros),
+            cost_micros: result.and_then(|result| result.cost_micros),
+            summary: result
+                .map(|result| result.summary.clone())
+                .unwrap_or_default(),
+            diff: diff_words(files.unwrap_or_default()),
+            areas: areas_of(files.unwrap_or_default()),
+            notes: result
+                .map(|result| result.notes.clone())
+                .unwrap_or_default(),
         };
-        lock(&self.last).insert(record.specialist.clone(), last);
+        let mut all = lock(&self.last);
+        let runs = all.entry(record.specialist.clone()).or_default();
+        // A run updated again after it ended replaces its earlier entry.
+        runs.retain(|run| run.task != last.task);
+        runs.insert(0, last);
+        runs.truncate(RECENT);
     }
 
-    /// `agent`'s last run that ended, when one did.
-    pub(crate) fn last(&self, agent: &str) -> Option<LastRun> {
-        lock(&self.last).get(agent).cloned()
+    /// `agent`'s latest runs that ended, newest first.
+    pub(crate) fn recent(&self, agent: &str) -> Vec<LastRun> {
+        lock(&self.last).get(agent).cloned().unwrap_or_default()
     }
 
     /// Ask for a refresh: `true` when none is running, and the caller is
@@ -312,7 +329,8 @@ impl Service {
         status.name = name;
         status.running = tasks.len();
         status.tasks = tasks;
-        status.last = self.pipeui.statuses.last(agent);
+        status.recent = self.pipeui.statuses.recent(agent);
+        status.last = status.recent.first().cloned();
         status
     }
 
@@ -368,6 +386,39 @@ fn refresh_with(weak: &Weak<Service>) {
         let status_of = |agent: &str| service.agent_status(agent);
         service.pipeui.statuses.drain(&status_of);
     });
+}
+
+/// How many ended runs of an agent a panel is told of.
+const RECENT: usize = 10;
+
+/// `files` counted by how they changed, in words: "2 edited, 1 added".
+fn diff_words(files: &[ChangedFile]) -> String {
+    let count = |wanted: FileChange| files.iter().filter(|file| file.change == wanted).count();
+    let counts = [
+        (count(FileChange::Modified), "edited"),
+        (count(FileChange::Added), "added"),
+        (count(FileChange::Deleted), "deleted"),
+        (count(FileChange::Other), "changed"),
+    ];
+    let said: Vec<String> = counts
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+    said.join(", ")
+}
+
+/// The top-level folders `files` are in, sorted, each once; `.` for a file
+/// at the project's top.
+fn areas_of(files: &[ChangedFile]) -> Vec<String> {
+    let areas: BTreeSet<String> = files
+        .iter()
+        .map(|file| match file.path.split_once('/') {
+            Some((top, _)) => top.to_owned(),
+            None => ".".to_owned(),
+        })
+        .collect();
+    areas.into_iter().collect()
 }
 
 /// `record`'s run as an agent's run going.

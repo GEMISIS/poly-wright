@@ -310,7 +310,7 @@ pub const AGENT_STATUS: HostKind = HostKind {
             "value",
             JSON,
             PortMode::Value,
-            "{\"agent\", \"name\", \"state\": \"ready\"|\"being_set_up\"|\"missing\"|\"failed\", \"why\", \"running\": n, \"tasks\": [{\"task\", \"title\", \"items\"}], \"last\": {\"task\", \"title\", \"outcome\", \"cost_micros\"}}.",
+            "{\"agent\", \"name\", \"state\": \"ready\"|\"being_set_up\"|\"missing\"|\"failed\", \"why\", \"running\": n, \"tasks\": [{\"task\", \"title\", \"items\"}], \"last\": {\"task\", \"title\", \"outcome\", \"cost_micros\", \"summary\", \"diff\", \"areas\", \"notes\"}, \"recent\": [the latest ended runs like last, newest first]}.",
         ),
         port(
             "status",

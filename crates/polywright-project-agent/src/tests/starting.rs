@@ -32,6 +32,7 @@ fn voice() -> ModelInfo {
         input_types: vec!["text/*".to_string()],
         output_types: vec!["audio/wav".to_string()],
         supports_tools: false,
+        context_window: None,
         configured: false,
         pricing: None,
     }

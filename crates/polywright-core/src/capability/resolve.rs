@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 use super::{
     ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
-    connect_how, handles, make_purpose, purposes, suits_all,
+    can_browse, connect_how, handles, make_purpose, purposes, suits_all,
 };
 
 /// Meta's text model, which every stage that reads and writes text runs on.
@@ -56,8 +56,9 @@ pub struct StageNeed {
     /// Whether it calls tools beyond handing its output back.
     #[serde(default)]
     pub tools: bool,
-    /// What the media it writes is for, such as `music`: the model must
-    /// serve it, not only put out the type.
+    /// What the stage's output is for: for media it makes, such as `music`,
+    /// the model must serve it, not only put out the type; for text, `code`
+    /// or `prose`, which orders models made for it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
 }
@@ -82,6 +83,26 @@ impl StageNeed {
         let mut needs = side(&self.reads, Direction::Read, "reads");
         needs.extend(side(&self.writes, Direction::Write, "makes"));
         needs
+    }
+
+    /// Whether it browses: it calls tools and makes no media. Only a model
+    /// that [`can_browse`] runs it (takes tools, and a context window of at
+    /// least [`super::BROWSING_CONTEXT`] when that is known). A stage that
+    /// makes media runs on the model that makes it, whatever its tools.
+    pub fn browses(&self) -> bool {
+        self.tools && self.writes.is_empty()
+    }
+
+    /// Whether `model` can run it: it handles every type it reads and
+    /// writes, and, for a browsing stage, can browse.
+    fn runs_on(&self, model: &ModelInfo, needs: &[ContentNeed]) -> bool {
+        handles(model, needs) && (!self.browses() || can_browse(model))
+    }
+
+    /// The purpose of the text it writes (`code`, `prose`), when it writes
+    /// no media and has one.
+    fn text_purpose(&self) -> Option<&str> {
+        self.purpose.as_deref().filter(|_| self.writes.is_empty())
     }
 
     /// Whether it handles nothing beyond text.
@@ -300,7 +321,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         let mut spark: Vec<&ModelInfo> = configured
             .iter()
             .copied()
-            .filter(|model| bare_id(&model.model) == MUSE_SPARK && handles(model, &needs))
+            .filter(|model| bare_id(&model.model) == MUSE_SPARK && need.runs_on(model, &needs))
             .collect();
         spark.sort_by_key(|model| {
             (
@@ -315,9 +336,9 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
     let mut fitting: Vec<&ModelInfo> = configured
         .iter()
         .copied()
-        .filter(|model| handles(model, &needs))
+        .filter(|model| need.runs_on(model, &needs))
         .collect();
-    fitting.sort_by_key(|model| key(model, &needs, catalog.order, need.tools));
+    fitting.sort_by_key(|model| key(model, &needs, catalog.order, need));
     if let Some(best) = fitting.first() {
         return chosen(best, catalog);
     }
@@ -337,13 +358,13 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .collect();
         makers.sort_by_key(|model| {
             let missed = needs.len() - read_count(model, &needs);
-            (missed, key(model, &makes, catalog.order, need.tools))
+            (missed, key(model, &makes, catalog.order, need))
         });
         if let Some(best) = makers.first() {
             return chosen(best, catalog);
         }
     }
-    if let Some(offer) = offer(&needs, catalog, scope, need.tools) {
+    if let Some(offer) = offer(need, &needs, catalog, scope) {
         return StagePick::Connect { offer };
     }
     let mime = first_unhandled(&needs, catalog.models);
@@ -384,23 +405,25 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
 }
 
 /// How good a fitting model is: lower is better. One made for the purpose
-/// of what the stage makes comes before one nothing is known of, then one
-/// without tools comes after every one with them when the stage calls tools,
-/// then Meta's own, then the user's order, then the lowest price, with an
-/// unpriced model last. Prices compare within one basis (per million tokens,
-/// per image, per second of video): models charged on different bases, which
-/// cannot be converted into one another, keep a fixed order by basis.
+/// of what the stage writes (media, or text for `code` or `prose`) comes
+/// before one nothing is known of, then Meta's own, then the user's order,
+/// then the lowest price, with an unpriced model last. Prices compare within
+/// one basis (per million tokens, per image, per second of video): models
+/// charged on different bases, which cannot be converted into one another,
+/// keep a fixed order by basis.
 fn key<'a>(
     model: &'a ModelInfo,
     needs: &[ContentNeed],
     order: &[String],
-    tools: bool,
-) -> (Fitness, bool, u8, usize, bool, &'a str, u64) {
+    stage: &StageNeed,
+) -> (Fitness, u8, usize, bool, &'a str, u64) {
     let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
     let (basis, amount) = rate.unwrap_or(("", u64::MAX));
+    let text = stage.text_purpose().map_or(Fitness::Verified, |purpose| {
+        purposes::fitness(&model.model, purpose)
+    });
     (
-        suits_all(model, needs),
-        tools && !model.supports_tools,
+        suits_all(model, needs).max(text),
         meta_rank(model),
         place(order, &model.provider),
         rate.is_none(),
@@ -432,19 +455,19 @@ fn chosen(model: &ModelInfo, catalog: &Catalog<'_>) -> StagePick {
 /// that fits, best first; `None` when no provider the user could connect
 /// has one.
 fn offer(
+    stage: &StageNeed,
     needs: &[ContentNeed],
     catalog: &Catalog<'_>,
     scope: Scope,
-    tools: bool,
 ) -> Option<ProviderOffer> {
     let fits = |needs: &[ContentNeed]| -> Vec<&ModelInfo> {
         let mut fitting: Vec<&ModelInfo> = catalog
             .models
             .iter()
-            .filter(|model| !model.configured && handles(model, needs))
+            .filter(|model| !model.configured && stage.runs_on(model, needs))
             .filter(|model| scope == Scope::Agent || is_muse(model))
             .collect();
-        fitting.sort_by_key(|model| key(model, needs, catalog.order, tools));
+        fitting.sort_by_key(|model| key(model, needs, catalog.order, stage));
         fitting
     };
     // As with set up models, an agent's stage that makes media runs on a

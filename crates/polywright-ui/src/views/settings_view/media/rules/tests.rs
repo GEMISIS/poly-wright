@@ -39,6 +39,7 @@ fn model(provider: &str, id: &str) -> ModelInfo {
         input_types: Vec::new(),
         output_types: Vec::new(),
         supports_tools: false,
+        context_window: None,
         configured: true,
         pricing: None,
     }
