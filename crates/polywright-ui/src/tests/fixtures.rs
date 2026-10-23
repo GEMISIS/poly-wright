@@ -104,6 +104,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

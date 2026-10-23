@@ -1060,7 +1060,12 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
         toolless(windowed(META, MUSE_WONDER, None)),
     ];
     let absent = vec![windowed(META, MUSE_SPARK, None)];
-    for models in [&unset, &small, &toolless_wonder, &absent] {
+    // On a gateway alone it isn't Meta's, at Meta's price: not used.
+    let gateway = vec![
+        windowed(META, MUSE_SPARK, None),
+        windowed("openrouter", "meta/muse-wonder-1.0", None),
+    ];
+    for models in [&unset, &small, &toolless_wonder, &absent, &gateway] {
         let catalog = Catalog {
             models,
             providers: &[],

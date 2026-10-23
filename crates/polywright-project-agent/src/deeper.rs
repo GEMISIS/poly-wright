@@ -20,9 +20,11 @@
 use std::sync::{Arc, PoisonError};
 
 use leviath_core::mime::MimeRegistry;
+use polywright_backend::TurnRequest;
+use polywright_core::ConversationId;
 use polywright_core::capability::clarity::{self, Clarity};
 use polywright_core::capability::resolve::{
-    Catalog, MUSE_SPARK, MUSE_WONDER, Scope, StageNeed, StagePick, bare_id, pin_meta, reason,
+    Catalog, META, MUSE_SPARK, MUSE_WONDER, Scope, StageNeed, StagePick, bare_id, pin_meta, reason,
     resolve,
 };
 use polywright_core::capability::{ModelInfo, can_browse};
@@ -49,13 +51,17 @@ fn model_lists(graph: &mut Value) -> impl Iterator<Item = &mut Vec<Value>> {
         })
 }
 
-/// Name every Muse text model in `graph`'s model lists by its one name: a
-/// gateway's `meta/muse-…` id, or a short or differently cased spelling,
-/// becomes [`MUSE_SPARK`] or [`MUSE_WONDER`], bare unless the entry names
-/// a provider. Whether anything changed.
+/// Name every Muse text model a bare entry of `graph`'s model lists names
+/// by its one name: a gateway's `meta/muse-…` id, or a short or
+/// differently cased spelling, becomes [`MUSE_SPARK`] or [`MUSE_WONDER`].
+/// An entry that names a provider keeps the id that provider takes.
+/// Whether anything changed.
 pub(crate) fn muse_names(graph: &mut Value) -> bool {
     let mut changed = false;
-    for entry in model_lists(graph).flatten() {
+    let bare = model_lists(graph)
+        .flatten()
+        .filter(|entry| entry.get("provider").is_none());
+    for entry in bare {
         let written = entry["model"].as_str().unwrap_or_default();
         let named = bare_id(written);
         if [MUSE_SPARK, MUSE_WONDER].contains(&named) && named != written {
@@ -66,16 +72,47 @@ pub(crate) fn muse_names(graph: &mut Value) -> bool {
     changed
 }
 
-/// Take every Muse Wonder entry out of `graph`'s model lists: whether a
-/// stage runs on it is decided in code ([`deepen`]). A list it leaves
-/// empty names Muse Spark.
+/// Take Muse Wonder out of every stage's model settings in `graph`,
+/// wherever it is named (the `models` list, a single `model`, a compaction
+/// or fallback model): whether a stage runs on it is decided in code
+/// ([`deepen`]).
 pub(crate) fn no_wonder(graph: &mut Value) {
-    for models in model_lists(graph) {
-        let had = models.len();
-        models.retain(|entry| bare_id(entry["model"].as_str().unwrap_or_default()) != MUSE_WONDER);
-        if models.is_empty() && had > 0 {
-            models.push(json!({"model": MUSE_SPARK}));
+    let stages = graph
+        .get_mut("stages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten();
+    for model in stages.filter_map(|stage| stage.get_mut("model")) {
+        scrub(model);
+    }
+}
+
+/// Whether `value` is an entry, or a model table, that names Muse Wonder.
+fn is_wonder(value: &Value) -> bool {
+    value
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|id| bare_id(id) == MUSE_WONDER)
+}
+
+/// [`no_wonder`] for `value`, a stage's model settings or a part of them: a
+/// table that names Muse Wonder names Muse Spark instead, an entry that
+/// names it leaves its list, and a list it leaves empty names Muse Spark.
+fn scrub(value: &mut Value) {
+    if is_wonder(value) {
+        value["model"] = json!(MUSE_SPARK);
+    }
+    match value {
+        Value::Array(items) => {
+            let had = items.len();
+            items.retain(|item| !is_wonder(item));
+            if items.is_empty() && had > 0 {
+                items.push(json!({"model": MUSE_SPARK}));
+            }
+            items.iter_mut().for_each(scrub);
         }
+        Value::Object(fields) => fields.values_mut().for_each(scrub),
+        _ => {}
     }
 }
 
@@ -220,25 +257,55 @@ impl Service {
         said
     }
 
-    /// The model a conversation turn runs on: the user's model, or, for
-    /// the setup interview (`creator`), whose work is clarifying what the
-    /// user wants, Muse Wonder on Meta when the user allows the deeper
-    /// model, keeps Muse Spark, and the cached catalog has Muse Wonder set
-    /// up on Meta. Otherwise the user's model, quietly.
-    pub(crate) fn turn_model(&self, settings: &UserSettings, creator: bool) -> String {
-        let deeper = creator && settings.deeper_model && bare_id(&settings.model) == MUSE_SPARK;
+    /// Run the setup interview `id`'s turn `request` on the model chosen
+    /// for the interview ([`Service::interview_model`]): its work is
+    /// clarifying what the user wants. What the model reads is asked of
+    /// that model.
+    pub(crate) fn interview(&self, id: &ConversationId, request: &mut TurnRequest) {
+        let model = self.interview_model(id, &self.user_settings());
+        if model == request.model {
+            return;
+        }
+        if !request.input_types.is_empty() {
+            request.input_types = self.model_inputs(&model);
+        }
+        request.model = model;
+    }
+
+    /// The model the setup interview `id` runs on, chosen at its first turn
+    /// and kept, so an interview never changes model part way through:
+    /// Muse Wonder on Meta when the user allows the deeper model, keeps
+    /// Muse Spark, and Leviath (as last read, or read now when it hasn't
+    /// been) has Muse Wonder set up on Meta, taking tools with room to
+    /// browse. Otherwise the user's model, quietly.
+    pub(crate) fn interview_model(&self, id: &ConversationId, settings: &UserSettings) -> String {
+        if let Some(chosen) = self.state().interview_models.get(id) {
+            return chosen.clone();
+        }
+        let deeper = settings.deeper_model && bare_id(&settings.model) == MUSE_SPARK;
         let wonder = deeper
-            && self.cached_snapshot().is_some_and(|snapshot| {
+            && self.models_known().is_some_and(|snapshot| {
                 snapshot.0.iter().any(|model| {
                     model.configured
-                        && model.provider == polywright_core::capability::resolve::META
+                        && model.provider == META
                         && bare_id(&model.model) == MUSE_WONDER
+                        && can_browse(model)
                 })
             });
-        match wonder {
+        let chosen = match wonder {
             true => MUSE_WONDER.to_string(),
             false => settings.model.clone(),
-        }
+        };
+        let mut state = self.state();
+        state.interview_models.insert(id.clone(), chosen.clone());
+        chosen
+    }
+
+    /// What Leviath reported last, or, when it hasn't been read yet, what
+    /// it reports now; `None` when it can't be read.
+    fn models_known(&self) -> Option<Arc<Snapshot>> {
+        self.cached_snapshot()
+            .or_else(|| self.snapshot().ok().map(Arc::new))
     }
 }
 

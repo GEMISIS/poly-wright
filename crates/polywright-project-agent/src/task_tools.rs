@@ -135,7 +135,8 @@ impl Service {
             target,
             new_panels: args.new_panels,
             focus: None,
-            ambiguous: false,
+            // A follow-up on an ambiguous task is still part of that work.
+            ambiguous: earlier.ambiguous,
         };
         self.dispatch(id, call, dispatch)
     }

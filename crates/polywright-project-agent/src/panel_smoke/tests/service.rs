@@ -61,6 +61,7 @@ fn building(unit: &Unit, workdir: &std::path::Path) {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     };
     let mut state = unit.service.state();
     state.tasks.insert(

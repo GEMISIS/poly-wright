@@ -25,7 +25,7 @@ fn a_marking_reads_loosely_and_writes_its_word() {
 }
 
 #[test]
-fn words_say_how_clear_a_stage_is() {
+fn the_name_decides_and_the_description_only_when_the_name_has_no_verb() {
     let cases = [
         (
             "investigate",
@@ -33,22 +33,41 @@ fn words_say_how_clear_a_stage_is() {
             Clarity::Open,
         ),
         ("research", "Find a model", Clarity::Open),
+        ("clarify_scope", "Pin down what is wanted", Clarity::Open),
+        ("plan", "Turn the task into a plan", Clarity::ByTask),
+        ("design", "Design the approach", Clarity::ByTask),
         (
             "study",
             "Clarify the requirements with the user",
-            Clarity::Open,
+            Clarity::ByTask,
         ),
-        ("plan", "Turn the task into a plan", Clarity::ByTask),
-        ("design", "Design the approach", Clarity::ByTask),
-        // A name that carries the work out is defined, whatever else it says.
+        // An execution name is defined, whatever its description says.
         (
             "implement",
             "Make the planned change after research",
             Clarity::Defined,
         ),
+        (
+            "implementation",
+            "Plan and design as you go",
+            Clarity::Defined,
+        ),
         ("report", "Investigate nothing; report", Clarity::Defined),
         ("render_frame", "Draw the frame", Clarity::Defined),
-        ("check", "Check the result", Clarity::Defined),
+        (
+            "check",
+            "Check the result against the plan",
+            Clarity::Defined,
+        ),
+        ("writer", "Explore the unknowns", Clarity::Defined),
+        ("run_tests", "Decide what to explore", Clarity::Defined),
+        ("updating", "", Clarity::Defined),
+        ("commit", "", Clarity::Defined),
+        // With no verb in the name, the description decides.
+        ("step_two", "Investigate why it fails", Clarity::Open),
+        ("step_one", "Plan the change", Clarity::ByTask),
+        ("step_three", "Edit the files", Clarity::Defined),
+        ("stage", "Look around", Clarity::Defined),
     ];
     for (name, description, clarity) in cases {
         assert_eq!(from_words(name, description), clarity, "{name}");

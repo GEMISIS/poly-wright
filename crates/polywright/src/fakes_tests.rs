@@ -326,5 +326,6 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }

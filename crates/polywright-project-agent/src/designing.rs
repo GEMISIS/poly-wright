@@ -271,6 +271,7 @@ impl Service {
         repair::media_stages(&mut graph, &registry);
         clarity::mark_missing(&mut graph);
         crate::deeper::muse_names(&mut graph);
+        crate::deeper::no_wonder(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);

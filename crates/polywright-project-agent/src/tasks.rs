@@ -433,6 +433,7 @@ impl Service {
             auto_approved: Vec::new(),
             landing: handed.landing(),
             resolves: resolving.map(|resolving| resolving.task),
+            ambiguous: args.ambiguous,
         };
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&workspace, &error));

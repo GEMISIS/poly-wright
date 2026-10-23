@@ -352,7 +352,8 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .collect();
     // Text, and reads Muse Spark covers, stay on Muse Spark, on the route
     // the user's order gives it; open work goes to Muse Wonder first, when
-    // it is set up and fits.
+    // Meta serves it and it fits (its price is Meta's, which the setting
+    // states).
     let texts: &[&str] = match need.clarity {
         Clarity::Open => &[MUSE_WONDER, MUSE_SPARK],
         Clarity::Defined | Clarity::ByTask => &[MUSE_SPARK],
@@ -362,6 +363,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .iter()
             .copied()
             .filter(|model| bare_id(&model.model) == *text && need.runs_on(model, &needs))
+            .filter(|model| *text != MUSE_WONDER || model.provider == META)
             .collect();
         muse.sort_by_key(|model| {
             (

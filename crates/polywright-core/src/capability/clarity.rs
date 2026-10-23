@@ -78,48 +78,50 @@ impl Clarity {
     }
 }
 
-/// Words that say a stage investigates or clarifies: its work is open.
-const OPEN_WORDS: [&str; 16] = [
-    "investigate",
-    "investigation",
-    "research",
-    "clarify",
-    "clarification",
-    "explore",
-    "exploration",
-    "discover",
-    "discovery",
-    "unknown",
-    "unknowns",
-    "ambiguous",
-    "ambiguity",
-    "brainstorm",
-    "requirements",
-    "interview",
-];
-
-/// Words that say a stage plans or designs: open only when its task is.
-const PLANNING_WORDS: [&str; 8] = [
-    "plan", "planning", "design", "scope", "approach", "triage", "outline", "strategy",
-];
-
-/// Words that say a stage carries out specified work: defined, whatever
-/// else its words say.
-const DEFINED_WORDS: [&str; 14] = [
+/// Word stems that say a stage carries out specified work: defined.
+const DEFINED_STEMS: [&str; 21] = [
     "implement",
     "build",
-    "render",
-    "report",
-    "verify",
-    "summary",
-    "summarize",
-    "submit",
-    "write",
-    "draw",
-    "generate",
-    "apply",
     "fix",
-    "file",
+    "writ",
+    "report",
+    "verif",
+    "review",
+    "check",
+    "test",
+    "edit",
+    "updat",
+    "creat",
+    "run",
+    "commit",
+    "render",
+    "draw",
+    "generat",
+    "submit",
+    "summar",
+    "apply",
+    "repair",
+];
+
+/// Word stems that say a stage investigates or clarifies: open.
+const OPEN_STEMS: [&str; 11] = [
+    "investigat",
+    "research",
+    "clarif",
+    "explor",
+    "discover",
+    "interview",
+    "brainstorm",
+    "unknown",
+    "ambigu",
+    "requirement",
+    "diagnos",
+];
+
+/// Word stems that say a stage plans or designs: open only when its task
+/// is.
+const PLANNING_STEMS: [&str; 10] = [
+    "plan", "design", "scop", "approach", "triag", "outlin", "strateg", "survey", "stud", "decid",
 ];
 
 /// The lowercase words of `text`.
@@ -130,27 +132,36 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The clarity the words of `text` say, by the first kind of stem any of
+/// them starts with, in this order: carrying work out (defined), then
+/// investigating or clarifying (open), then planning (by task). `None`
+/// when no word starts with a stem this knows.
+fn verb_clarity(text: &str) -> Option<Clarity> {
+    let found = words(text);
+    let has = |stems: &[&str]| {
+        found
+            .iter()
+            .any(|word| stems.iter().any(|stem| word.starts_with(stem)))
+    };
+    [
+        (&DEFINED_STEMS[..], Clarity::Defined),
+        (&OPEN_STEMS[..], Clarity::Open),
+        (&PLANNING_STEMS[..], Clarity::ByTask),
+    ]
+    .into_iter()
+    .find(|(stems, _)| has(stems))
+    .map(|(_, clarity)| clarity)
+}
+
 /// The clarity a stage's `name` and `description` suggest, for a stage
-/// that was saved without one: a name that carries work out is defined;
-/// else words that investigate or clarify are open, and words that plan
-/// are open only when the task is; anything else is defined.
+/// that was saved without one. The name decides: a name that carries work
+/// out is defined, one that investigates or clarifies is open, one that
+/// plans is open only when the task is. The description decides only for
+/// a name with no verb this knows, the same way; with neither, defined.
 pub fn from_words(name: &str, description: &str) -> Clarity {
-    let named = words(name);
-    if named
-        .iter()
-        .any(|word| DEFINED_WORDS.contains(&word.as_str()))
-    {
-        return Clarity::Defined;
-    }
-    let all = words(&format!("{name} {description}"));
-    let any = |list: &[&str]| all.iter().any(|word| list.contains(&word.as_str()));
-    if any(&OPEN_WORDS) {
-        Clarity::Open
-    } else if any(&PLANNING_WORDS) {
-        Clarity::ByTask
-    } else {
-        Clarity::Defined
-    }
+    verb_clarity(name)
+        .or_else(|| verb_clarity(description))
+        .unwrap_or_default()
 }
 
 /// The marking `stage` carries, when it carries one this knows.

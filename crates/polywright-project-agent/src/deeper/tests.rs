@@ -1,9 +1,10 @@
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
-use polywright_core::Event;
 use polywright_core::capability::resolve::META;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::settings::UserSettings;
+use polywright_core::store::StateStore;
+use polywright_core::{ConversationId, Event};
 use serde_json::json;
 
 use super::*;
@@ -71,7 +72,7 @@ fn every_spelling_of_a_muse_model_gets_its_one_name() {
     let mut graph = json!({"stages": [
         {"name": "a", "model": {"models": [
             {"model": "muse-wonder"},
-            {"provider": "meta", "model": "Muse-Spark"},
+            {"provider": "openrouter", "model": "meta/muse-spark-1.3"},
             {"model": "meta/muse-spark-1.3"},
             {"model": MUSE_SPARK},
             {"model": "claude-x"},
@@ -79,11 +80,12 @@ fn every_spelling_of_a_muse_model_gets_its_one_name() {
         {"name": "b"},
     ]});
     assert!(muse_names(&mut graph));
+    // A provider-pinned entry keeps the id its provider takes.
     assert_eq!(
         models_of(&graph, 0),
         json!([
             {"model": MUSE_WONDER},
-            {"provider": "meta", "model": MUSE_SPARK},
+            {"provider": "openrouter", "model": "meta/muse-spark-1.3"},
             {"model": MUSE_SPARK},
             {"model": MUSE_SPARK},
             {"model": "claude-x"},
@@ -93,16 +95,35 @@ fn every_spelling_of_a_muse_model_gets_its_one_name() {
 }
 
 #[test]
-fn a_wonder_an_agent_wrote_is_taken_out_and_an_emptied_list_names_spark() {
+fn a_wonder_an_agent_wrote_is_taken_out_wherever_a_stage_names_it() {
     let mut graph = json!({"stages": [
         {"name": "a", "model": {"models": [{"model": "muse-wonder"}, {"model": MUSE_SPARK}]}},
         {"name": "b", "model": {"models": [{"provider": "meta", "model": MUSE_WONDER}]}},
         {"name": "c", "model": {"models": []}},
+        {"name": "d", "model": {"model": "meta/muse-wonder"}},
+        {"name": "e", "model": {
+            "models": [{"model": "claude-x"}],
+            "compaction": {"provider": "meta", "model": "muse-wonder-1.0"},
+            "fallback": [{"model": "muse-wonder"}, {"model": "gpt-x"}],
+            "request_timeout_secs": 900,
+        }},
+        {"name": "f"},
     ]});
     no_wonder(&mut graph);
     assert_eq!(models_of(&graph, 0), json!([{"model": MUSE_SPARK}]));
     assert_eq!(models_of(&graph, 1), json!([{"model": MUSE_SPARK}]));
     assert_eq!(models_of(&graph, 2), json!([]));
+    assert_eq!(graph["stages"][3]["model"], json!({"model": MUSE_SPARK}));
+    assert_eq!(
+        graph["stages"][4]["model"],
+        json!({
+            "models": [{"model": "claude-x"}],
+            "compaction": {"provider": "meta", "model": MUSE_SPARK},
+            "fallback": [{"model": "gpt-x"}],
+            "request_timeout_secs": 900,
+        })
+    );
+    assert_eq!(graph["stages"][5], json!({"name": "f"}));
 }
 
 #[test]
@@ -317,38 +338,111 @@ fn a_known_bad_model_with_nothing_better_is_left_alone() {
     assert_eq!(graph, pinned);
 }
 
+/// A conversation id for an interview.
+fn talk(id: &str) -> ConversationId {
+    ConversationId(id.to_string())
+}
+
 #[test]
-fn the_setup_interview_runs_on_wonder_only_when_allowed_and_available() {
+fn the_setup_interview_runs_on_wonder_only_when_allowed_and_able_and_keeps_it() {
     let on = UserSettings {
         deeper_model: true,
         ..UserSettings::default()
     };
+    // Nothing read yet: the catalog is read once, then kept.
     let unit = rig(muses(true), true).unit();
-    // Nothing read yet: the user's model.
-    assert_eq!(unit.service.turn_model(&on, true), MUSE_SPARK);
-    unit.service.snapshot().unwrap();
-    assert_eq!(unit.service.turn_model(&on, true), MUSE_WONDER);
-    // The Project Agent itself, the setting off, or a model the user chose
-    // keep the user's model.
-    assert_eq!(unit.service.turn_model(&on, false), MUSE_SPARK);
+    assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_WONDER);
+    assert!(unit.service.cached_snapshot().is_some());
+    // Chosen once per interview: turning the setting off mid-way changes
+    // nothing for it, while a new interview follows the setting.
     let off = UserSettings::default();
-    assert_eq!(unit.service.turn_model(&off, true), MUSE_SPARK);
+    assert_eq!(unit.service.interview_model(&talk("a"), &off), MUSE_WONDER);
+    assert_eq!(unit.service.interview_model(&talk("b"), &off), MUSE_SPARK);
     let chosen = UserSettings {
         model: "muse-spark-1.3-contributor".to_string(),
         ..on.clone()
     };
-    assert_eq!(unit.service.turn_model(&chosen, true), chosen.model);
+    assert_eq!(
+        unit.service.interview_model(&talk("c"), &chosen),
+        chosen.model
+    );
     drop(unit);
-    // Muse Wonder known but not on Meta, or not set up: Muse Spark.
+    // Muse Wonder on a gateway alone, not set up, without tools, or with
+    // too small a window: Muse Spark.
     let (mut models, providers, order) = muses(false);
     models.push(text("openrouter", MUSE_WONDER));
     models.push(ModelInfo {
         configured: false,
         ..text(META, MUSE_WONDER)
     });
+    models.push(ModelInfo {
+        supports_tools: false,
+        ..text(META, MUSE_WONDER)
+    });
+    models.push(ModelInfo {
+        context_window: Some(8_000),
+        ..text(META, MUSE_WONDER)
+    });
     let unit = rig((models, providers, order), true).unit();
-    unit.service.snapshot().unwrap();
-    assert_eq!(unit.service.turn_model(&on, true), MUSE_SPARK);
+    assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_SPARK);
+    drop(unit);
+    // What the task runner offers can't be read: Muse Spark.
+    let rig = Rig::new(Vec::new());
+    rig.backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    let unit = rig.unit();
+    assert_eq!(unit.service.interview_model(&talk("a"), &on), MUSE_SPARK);
+}
+
+#[test]
+fn an_interview_turn_runs_on_the_chosen_model_and_asks_it_what_it_reads() {
+    let unit = rig(muses(true), true).unit();
+    let creator = unit
+        .service
+        .agent(polywright_core::conversation::ConversationKind::Creator(
+            polywright_core::conversation::CreatorMode::NewProject,
+        ));
+    let mut text_only = crate::context::request(
+        &unit.service,
+        creator,
+        &[],
+        polywright_backend::CancelToken::new(),
+    );
+    unit.service.interview(&talk("a"), &mut text_only);
+    assert_eq!(text_only.model, MUSE_WONDER);
+    assert!(text_only.input_types.is_empty());
+    let mut with_media = crate::context::request(
+        &unit.service,
+        creator,
+        &[],
+        polywright_backend::CancelToken::new(),
+    );
+    with_media.input_types = vec!["image/*".to_string()];
+    unit.service.interview(&talk("b"), &mut with_media);
+    assert_eq!(with_media.model, MUSE_WONDER);
+    assert_eq!(with_media.input_types, vec!["text/*".to_string()]);
+    drop(unit);
+    // Off: the turn is left as it was built.
+    let unit = rig(muses(true), false).unit();
+    let mut plain = crate::context::request(
+        &unit.service,
+        creator_of(&unit),
+        &[],
+        polywright_backend::CancelToken::new(),
+    );
+    unit.service.interview(&talk("a"), &mut plain);
+    assert_eq!(plain.model, MUSE_SPARK);
+}
+
+/// The Project Creator `unit` runs.
+fn creator_of(unit: &Unit) -> &polywright_backend::AgentDefinition {
+    unit.service
+        .agent(polywright_core::conversation::ConversationKind::Creator(
+            polywright_core::conversation::CreatorMode::NewProject,
+        ))
 }
 
 #[test]
@@ -427,4 +521,27 @@ fn the_deeper_model_setting_is_saved_and_reported() {
             .is_ok_and(|saved| !saved.deeper_model)
     });
     h.stop();
+}
+
+#[test]
+fn a_reroute_changes_the_run_and_never_the_saved_agent() {
+    let (mut models, providers, order) = muses(false);
+    models.push(ModelInfo {
+        context_window: Some(8_000),
+        ..text("small", "tiny-1")
+    });
+    let mut saved = crate::media::tests::agent("checker", &[], &[], MUSE_SPARK);
+    saved.graph = json!({"stages": [
+        {"name": "explore_code", "description": "Look through the code",
+         "tools": ["read_file"], "model": {"models": [{"model": "tiny-1"}]}},
+    ]});
+    let unit = rig((models, providers, order), false).unit();
+    unit.rig.store.inner.save_specialist(&saved).unwrap();
+    unit.service.snapshot().unwrap();
+    let crate::designing::Ready::Run(run) = unit.service.ready(&saved).unwrap() else {
+        unreachable!("text alone runs")
+    };
+    assert_eq!(models_of(&run.graph, 0)[0]["model"], MUSE_SPARK);
+    let kept = unit.rig.store.inner.load_specialists().unwrap();
+    assert_eq!(models_of(&kept[0].graph, 0), json!([{"model": "tiny-1"}]));
 }

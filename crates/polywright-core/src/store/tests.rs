@@ -96,6 +96,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

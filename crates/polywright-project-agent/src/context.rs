@@ -93,11 +93,8 @@ pub(crate) fn request(
         ),
     ];
     // A creator sets the project up from its map, when its folder has
-    // anything in it. Its interview clarifies what the user wants: open
-    // work, on the deeper Muse model when the user allows it.
-    let creator = agent.tools.iter().any(|tool| tool.name == PROPOSE_PROJECT);
-    let model = service.turn_model(&settings, creator);
-    if creator {
+    // anything in it.
+    if agent.tools.iter().any(|tool| tool.name == PROPOSE_PROJECT) {
         let map = service.project_map();
         context.extend(
             (!map.is_empty())
@@ -158,7 +155,7 @@ pub(crate) fn request(
     let history = trimmed(routed.pointed(history, &context, &pointers));
     // Asked only when there is something besides text to send.
     let input_types = match media {
-        true => service.model_inputs(&model),
+        true => service.model_inputs(&settings.model),
         false => Vec::new(),
     };
     let ids: Vec<String> = mine
@@ -170,7 +167,7 @@ pub(crate) fn request(
         context,
         history,
         tools: dispatchable(&agent.tools, &ids),
-        model,
+        model: settings.model,
         input_types,
         blobs: service.blob_source(focus.paths),
         effort: Some(settings.effort),

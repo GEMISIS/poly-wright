@@ -43,6 +43,7 @@ pub(crate) fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

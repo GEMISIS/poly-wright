@@ -165,6 +165,7 @@ fn the_project_agent_drafts_a_report_for_the_dialog_and_files_nothing() {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     };
     rig.store.inner.save_task(&record).unwrap();
     let (result, drafts) = drafted(

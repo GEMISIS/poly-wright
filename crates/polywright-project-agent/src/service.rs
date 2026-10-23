@@ -135,6 +135,9 @@ pub(crate) struct State {
     /// How long the explorer may run; [`crate::explore::EXPLORE_WAIT`]
     /// unless a test says otherwise.
     pub(crate) explore_wait: Option<std::time::Duration>,
+    /// The model each setup interview runs on, chosen at its first turn
+    /// ([`crate::deeper`]).
+    pub(crate) interview_models: BTreeMap<ConversationId, String>,
 }
 
 /// Counts work in flight; dropping it marks the work done.

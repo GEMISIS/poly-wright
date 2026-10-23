@@ -313,6 +313,10 @@ pub struct TaskRecord {
     /// settles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolves: Option<TaskId>,
+    /// Whether its dispatch flagged the task as ambiguous, which a follow-up
+    /// on it carries on ([`crate::capability::clarity`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambiguous: bool,
 }
 
 impl TaskRecord {
@@ -522,6 +526,7 @@ mod tests {
             auto_approved: vec!["shell: npm test".to_string()],
             landing: None,
             resolves: None,
+            ambiguous: true,
         }
     }
 

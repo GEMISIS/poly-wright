@@ -28,6 +28,7 @@ fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

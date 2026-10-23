@@ -99,6 +99,7 @@ fn record(specialist: &str) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

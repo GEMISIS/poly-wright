@@ -69,6 +69,7 @@ fn task(id: &str, specialist: &str, status: TaskStatus, run: Option<&str>) -> Ta
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 
