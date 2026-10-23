@@ -16,7 +16,9 @@
 //!   `oneOf`, `not`.
 //! - **References:** `$ref` to a JSON Pointer within the same schema
 //!   (`#/$defs/item`), with definitions under `$defs`.
-//! - **Annotations,** accepted and ignored: [`ANNOTATIONS`].
+//! - **Annotations,** accepted and ignored: [`ANNOTATIONS`]. `x-order` (a
+//!   list of property names) is how a form knows the order to list its
+//!   fields in, as a parsed object does not keep it.
 //!
 //! Any other keyword is refused by [`check`], so a schema never silently
 //! means less than it says. `pattern` uses the `regex` crate's syntax,
@@ -48,6 +50,8 @@ pub const ANNOTATIONS: &[&str] = &[
     "deprecated",
     "readOnly",
     "writeOnly",
+    "x-order",
+    "x-multiline",
 ];
 
 /// Keywords that constrain a value.

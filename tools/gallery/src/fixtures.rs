@@ -93,6 +93,7 @@ pub fn task(
     minutes_ago: u64,
 ) -> TaskRecord {
     TaskRecord {
+        ambiguous: false,
         id: TaskId(id.to_string()),
         conversation: Some(conv()),
         specialist: specialist.to_string(),
@@ -203,6 +204,8 @@ pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
             ..TaskLanding::default()
         }),
         result: Some(TaskResult {
+            areas: Vec::new(),
+            beyond_focus: None,
             summary: "Added a quick-add bar above the roadmap. Press N to focus it; Enter adds a \
                       goal to the current quarter."
                 .to_string(),

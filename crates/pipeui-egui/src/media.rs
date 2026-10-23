@@ -2,7 +2,7 @@
 //! `video`, `audio`, `model3d` and `webview` are rectangles the host places
 //! a webview over.
 
-use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use pipeui_core::payload::Payload;
 use pipeui_core::wellknown::{FILE_REF, FileRef};
 use serde_json::json;
@@ -19,7 +19,9 @@ pub const SURFACE_HEIGHT: f32 = 240.0;
 /// What a picture says while it loads.
 pub const LOADING: &str = "Loading...";
 /// What an image with no picture says.
-pub const NO_PICTURE: &str = "No picture";
+pub const NO_PICTURE: &str = "No picture yet";
+/// The size of the picture icon in an image with no picture, in points.
+const ICON: f32 = 28.0;
 
 /// The path a `src` port's file reference names.
 pub fn file_path(port: Option<&Payload>) -> Option<String> {
@@ -35,10 +37,11 @@ pub fn source<'a>(
     file: Option<&'a str>,
     prop: Option<&'a str>,
 ) -> Option<ImageSource<'a>> {
+    let named = |path: &'a str| (!path.is_empty()).then_some(ImageSource::Path(path));
     match (file, port) {
-        (Some(path), _) => Some(ImageSource::Path(path)),
+        (Some(path), _) => named(path),
         (None, Some(payload)) => Some(ImageSource::Bytes(payload)),
-        (None, None) => prop.map(ImageSource::Path),
+        (None, None) => prop.and_then(named),
     }
 }
 
@@ -89,7 +92,7 @@ pub(crate) fn image(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             };
             cx.host.image(ui.ctx(), &request)
         }
-        None => Picture::Failed(NO_PICTURE.to_owned()),
+        None => Picture::Missing,
     };
     let shape = picture.ready().map_or(TILE, |(_, size)| aspect(size));
     let width = ui.available_width();
@@ -140,12 +143,52 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect, picture: &Picture) {
         Picture::Missing => {
             match file_path(cx.value(el.node, "src")).or(el.str("src").map(str::to_owned)) {
                 Some(path) if !path.is_empty() => format!("Missing: {path}"),
-                _ => NO_PICTURE.to_owned(),
+                _ => return empty(ui, el, cx, rect),
             }
         }
         Picture::Failed(why) => why.clone(),
     };
     placeholder(ui, theme, el.id().with("note"), rect, &note);
+}
+
+/// What an image with no picture yet shows: a quiet well with a picture
+/// icon over the element's `empty` note (else [`NO_PICTURE`]), and its
+/// `alt` text under that.
+fn empty(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect) {
+    let theme = cx.host.theme();
+    let note = el.str("empty").unwrap_or(NO_PICTURE).to_owned();
+    let response = ui.interact(rect, el.id().with("note"), Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        theme.radius,
+        theme.inset,
+        Stroke::new(1.0, theme.hairline),
+        StrokeKind::Inside,
+    );
+    let alt = el.str("alt").filter(|alt| !alt.is_empty());
+    let line = theme.caption_size + 4.0;
+    let lines = 1.0 + f32::from(u8::from(alt.is_some()));
+    let icon = (rect.height() * 0.3).min(ICON);
+    let top = rect.center().y - (icon + 8.0 + lines * line) / 2.0;
+    let at = pos2(rect.center().x, top + icon / 2.0);
+    let icon_rect = Rect::from_center_size(at, vec2(icon, icon));
+    let controls = cx.host.controls();
+    controls.icon(painter, icon_rect, "image", theme.text_tertiary);
+    let text = pos2(rect.center().x, top + icon + 8.0);
+    let font = theme.font(theme.caption_size);
+    painter.text(
+        text,
+        Align2::CENTER_TOP,
+        &note,
+        font.clone(),
+        theme.text_secondary,
+    );
+    if let Some(alt) = alt {
+        let below = text + vec2(0.0, line);
+        painter.text(below, Align2::CENTER_TOP, alt, font, theme.text_tertiary);
+    }
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, note.clone()));
 }
 
 /// The height a surface takes: its `height`, the rest of the panel with

@@ -11,14 +11,17 @@ use crate::text::code_job;
 
 #[test]
 fn text_shows_its_value_or_prop_in_each_style() {
-    let mut harness = harness(json!({"kind": "column", "children": [
-        {"kind": "text", "text": "Title", "style": "title"},
-        {"kind": "text", "text": "Heading", "style": "heading"},
-        {"kind": "text", "text": "Caption", "style": "caption"},
-        {"kind": "text", "text": "Mono", "style": "mono"},
-        {"kind": "text", "text": "Body", "wrap": false},
-        {"kind": "text", "id": "live", "text": "Before"}
-    ]}));
+    let mut harness = super::editing::piped(
+        json!({"kind": "column", "children": [
+            {"kind": "text", "text": "Title", "style": "title"},
+            {"kind": "text", "text": "Heading", "style": "heading"},
+            {"kind": "text", "text": "Caption", "style": "caption"},
+            {"kind": "text", "text": "Mono", "style": "mono"},
+            {"kind": "text", "text": "Body", "wrap": false},
+            {"kind": "text", "id": "live", "text": "Before"}
+        ]}),
+        &["live.click"],
+    );
     for label in ["Title", "Heading", "Caption", "Mono", "Body", "Before"] {
         harness.get_by_label(label);
     }
@@ -180,7 +183,10 @@ const DOCUMENT: &str = "# Title\n\nSome *soft* and **strong** and `code`.\n\n## 
 
 #[test]
 fn markdown_draws_every_block_and_emits_links() {
-    let mut harness = harness(json!({"kind": "markdown", "id": "doc", "text": DOCUMENT}));
+    let mut harness = super::editing::piped(
+        json!({"kind": "markdown", "id": "doc", "text": DOCUMENT}),
+        &["doc.click"],
+    );
     for label in [
         "Title",
         "Part",

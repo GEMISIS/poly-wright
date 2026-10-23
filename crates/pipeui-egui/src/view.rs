@@ -181,6 +181,8 @@ pub struct PanelView {
     piped: BTreeMap<String, BTreeSet<String>>,
     /// For each node, its accepted ports that something is piped to.
     fed: BTreeMap<String, BTreeSet<String>>,
+    /// For each element whose pipes all end in editors, those editors.
+    bound: BTreeMap<String, BTreeSet<String>>,
     /// What changes.
     store: Store,
 }
@@ -195,6 +197,7 @@ impl PanelView {
             nodes: BTreeMap::new(),
             piped: BTreeMap::new(),
             fed: BTreeMap::new(),
+            bound: BTreeMap::new(),
             store: Store::default(),
         };
         view.layout(compiled);
@@ -245,6 +248,7 @@ impl PanelView {
                 .or_default()
                 .insert(edge.to.port.clone());
         }
+        self.bound = bound(compiled, &self.nodes);
     }
 
     /// Apply what the driver presented.
@@ -338,9 +342,15 @@ impl PanelView {
             strips: &self.strips,
             piped: &self.piped,
             fed: &self.fed,
+            bound: &self.bound,
             events: Vec::new(),
         };
+        // A panel's text can be selected and copied, whatever the host's
+        // style says of its own labels.
+        let was = ui.style().interaction.selectable_labels;
+        ui.style_mut().interaction.selectable_labels = true;
         elements::element(ui, &self.root, "/ui", &mut cx);
+        ui.style_mut().interaction.selectable_labels = was;
         live_view::sweep(&mut cx, Some(ui.ctx().cumulative_pass_nr()));
         cx.events
     }
@@ -357,6 +367,7 @@ impl PanelView {
             strips: &self.strips,
             piped: &self.piped,
             fed: &self.fed,
+            bound: &self.bound,
             events: Vec::new(),
         };
         live_view::sweep(&mut cx, None);
@@ -463,6 +474,43 @@ fn drafts(state: &ElemState) -> BTreeMap<String, Value> {
     });
     open.into_iter().chain(parked).collect()
 }
+
+/// For each control (an element of [`CONTROLS`]) whose every pipe ends in
+/// an editor element ([`crate::subject::EDITORS`]), those editors: with
+/// none of them open, the control has nothing to drive.
+fn bound(
+    compiled: &Compiled,
+    nodes: &BTreeMap<String, NodeInfo>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let is = |id: &str, kinds: &[&str]| {
+        nodes
+            .get(id)
+            .is_some_and(|n| kinds.contains(&n.kind.as_str()))
+    };
+    let mut ends: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for edge in &compiled.edges {
+        if is(&edge.from.node, &CONTROLS) {
+            ends.entry(edge.from.node.clone())
+                .or_default()
+                .push(&edge.to.node);
+        }
+    }
+    ends.into_iter()
+        .filter(|(_, to)| to.iter().all(|id| is(id, &crate::subject::EDITORS)))
+        .map(|(from, to)| (from, to.into_iter().map(str::to_owned).collect()))
+        .collect()
+}
+
+/// The kinds of element a user works an editor with.
+const CONTROLS: [&str; 7] = [
+    "button",
+    "segmented",
+    "toggle",
+    "select",
+    "number",
+    "swatches",
+    "text_input",
+];
 
 /// For each element, the non-element nodes upstream of it whose issues show
 /// on it: each node that reaches it through other non-element nodes shows

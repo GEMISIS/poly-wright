@@ -118,7 +118,7 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     let detail = task_detail(card.tasks, record, ui_state.watch).filter(|_| !waiting);
     let line = |ui: &mut Ui, detail: &str| {
         let line = Text::Callout.color(detail, p.text_secondary);
-        ui.add(egui::Label::new(line).truncate());
+        ui.add(egui::Label::new(line).truncate().selectable(true));
     };
     let can_tell = tell::can_tell(record, card.tasks);
     indented(ui, &mut |ui| {
@@ -299,7 +299,7 @@ pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> Clicked {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = space::S2;
                 let title = Text::BodyStrong.color(header.title, p.text);
-                ui.add(egui::Label::new(title).truncate());
+                ui.add(egui::Label::new(title).truncate().selectable(true));
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
                     ui.label(Text::Mono.color(header.specialist, p.text_tertiary));
@@ -593,8 +593,12 @@ fn answer_row(
     } else {
         read.text.clone()
     };
-    ui.add(egui::Label::new(Text::Body.color(&line, p.text)).truncate())
-        .on_hover_text(full);
+    ui.add(
+        egui::Label::new(Text::Body.color(&line, p.text))
+            .truncate()
+            .selectable(true),
+    )
+    .on_hover_text(full);
     ui.add_space(space::S8);
     if tasks.answering.contains(task) {
         ui.horizontal(|ui| {

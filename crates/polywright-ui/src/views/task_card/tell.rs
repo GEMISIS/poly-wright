@@ -148,7 +148,8 @@ pub(crate) fn sent(ui: &mut Ui, task: &TaskId, tasks: &Tasks, latest: bool) {
             }
             _ => p.tone(Tone::Warning),
         };
-        let label = egui::Label::new(Text::Caption.color(line_text(message), color));
+        let label =
+            egui::Label::new(Text::Caption.color(line_text(message), color)).selectable(true);
         ui.add(if latest {
             label.truncate()
         } else {

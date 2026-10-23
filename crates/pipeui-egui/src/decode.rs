@@ -25,6 +25,62 @@ pub fn text_of(payload: &Payload) -> String {
     String::from_utf8_lossy(&payload.data).into_owned()
 }
 
+/// What a text element says of `payload`, and at what level: an object with
+/// a `text` field says that (and its `level`, when it names one); any other
+/// object a short summary of its fields; everything else as [`text_of`].
+/// Never raw JSON for an object.
+pub fn spoken(payload: &Payload) -> (String, Option<Level>) {
+    let object = payload
+        .mime
+        .is_json()
+        .then(|| payload.as_json().ok())
+        .flatten()
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map),
+            _ => None,
+        });
+    let Some(map) = object else {
+        return (text_of(payload), None);
+    };
+    match map.get("text").and_then(Value::as_str) {
+        Some(text) => {
+            let level = map.get("level").and_then(Value::as_str).map(level_named);
+            (text.to_owned(), level)
+        }
+        None => (summary(&map), None),
+    }
+}
+
+/// The fields of `map` on one line, as `name: value, name: value`: names
+/// with their underscores as spaces, scalars as written, a list of scalars
+/// as its items, anything nested as an ellipsis.
+pub fn summary(map: &serde_json::Map<String, Value>) -> String {
+    let scalar = |value: &Value| match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+        _ => None,
+    };
+    let parts: Vec<String> = map
+        .iter()
+        .map(|(key, value)| {
+            let shown = match value {
+                Value::Array(items) => items
+                    .iter()
+                    .map(scalar)
+                    .collect::<Option<Vec<_>>>()
+                    .map(|items| items.join(", ")),
+                other => scalar(other),
+            };
+            format!(
+                "{}: {}",
+                key.replace('_', " "),
+                shown.unwrap_or("...".to_owned())
+            )
+        })
+        .collect();
+    parts.join(", ")
+}
+
 /// A JSON value as text: a string as its content, a list of strings (a
 /// log's last lines) as its lines, others as JSON (pretty for arrays and
 /// objects).

@@ -325,7 +325,7 @@ fn updates_before_the_first_frame_are_kept() {
     ]);
     let harness = bench(view, StandaloneHost::default());
     harness.get_by_label("early");
-    assert_eq!(harness.get_by_label("x").value().as_deref(), Some("set"));
+    assert_eq!(harness.get_by_label("X").value().as_deref(), Some("set"));
 }
 
 #[test]

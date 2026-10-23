@@ -48,11 +48,12 @@ fn a_canvas_in_a_row_keeps_its_controls_under_it_and_inside_the_panel() {
 #[test]
 fn columns_and_rows_lay_out_and_click_through_to_the_container() {
     for alignment in ["start", "center", "end", "stretch"] {
-        let mut harness = harness(
+        let mut harness = super::editing::piped(
             json!({"kind": "column", "id": "col", "gap": 4, "align": alignment, "children": [
                 {"kind": "row", "align": alignment, "wrap": true, "children": texts(&["One", "Two"])},
                 {"kind": "text", "text": "Three"}
             ]}),
+            &["col.click"],
         );
         harness.get_by_label("Three").click();
         harness.run_ok();
@@ -88,10 +89,10 @@ fn a_card_folds_when_collapsible() {
     ]}));
     assert!(harness.query_by_label("Hidden").is_none());
     harness.get_by_label("Plain");
-    harness.get_by_label("- Status").click();
+    harness.get_by_label("Status").click();
     harness.run_ok();
     assert!(harness.query_by_label("Inside").is_none());
-    harness.get_by_label("+ Folded").click();
+    harness.get_by_label("Folded").click();
     harness.run_ok();
     harness.get_by_label("Hidden");
     let saved = harness.state().view.ui_state();
