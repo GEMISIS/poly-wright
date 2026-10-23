@@ -280,6 +280,7 @@ fn launch(specialist: &str) -> Launch {
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
+            animation: None,
         },
         definition: polywright_backend::SpecialistDefinition {
             id: specialist.to_string(),

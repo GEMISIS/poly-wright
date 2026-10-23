@@ -170,6 +170,19 @@ fn an_item_editor_is_built_whole_in_one_call_and_works() {
 }
 
 #[test]
+fn an_animation_editor_checks_clean_and_works() {
+    let rig = Rig::new();
+    let text = rig.ok(
+        ITEM_EDITOR,
+        json!({"panel": "heroes", "kind": "hero", "section": "moves",
+               "editors": ["form", "animation"], "agent": "artist"}),
+    );
+    assert!(text.contains("No errors."), "{text}");
+    let (report, error) = rig.checked("heroes", "Heroes");
+    assert!(!error, "{report}");
+}
+
+#[test]
 fn an_asset_of_the_same_name_but_other_content_is_never_overwritten() {
     let rig = Rig::new();
     crate::tests::designer::put(

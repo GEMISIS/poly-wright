@@ -97,6 +97,9 @@
           "$ref": "#/$defs/element-raster"
         },
         {
+          "$ref": "#/$defs/element-animation"
+        },
+        {
           "$ref": "#/$defs/element-tile_grid"
         },
         {
@@ -112,6 +115,67 @@
           "$ref": "#/$defs/element-layer_list"
         }
       ]
+    },
+    "element-animation": {
+      "additionalProperties": false,
+      "description": "Edits a sprite animation: named states (idle, walk, ...), each a run of equal frames at its fps, with a looping preview, a frame strip and the frame shown painted as on a raster. One undo covers pixels and structure.",
+      "properties": {
+        "color": {
+          "description": "The first color.",
+          "type": "string"
+        },
+        "fps": {
+          "description": "New document's speed (default 8).",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "frame_size": {
+          "description": "New document's frame \"WxH\" (default 32x32).",
+          "type": "string"
+        },
+        "grid": {
+          "description": "Pixel grid (default true).",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Points for canvas and strip (default 520).",
+          "maximum": 2000,
+          "minimum": 120,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "animation"
+        },
+        "label": {
+          "description": "Its name, for screen readers.",
+          "type": "string"
+        },
+        "onion": {
+          "description": "Onion skin at first.",
+          "type": "boolean"
+        },
+        "states": {
+          "description": "New document's states (default [\"idle\"]).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "The first tool.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
     },
     "element-audio": {
       "additionalProperties": false,

@@ -353,6 +353,7 @@ impl Service {
                 new_panels: Vec::new(),
                 focus: None,
                 ambiguous: false,
+                animation: None,
             };
             self.state()
                 .starting_agents

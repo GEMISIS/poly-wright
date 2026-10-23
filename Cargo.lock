@@ -5258,6 +5258,7 @@ dependencies = [
 name = "pipeui-egui"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "eframe",
  "egui",
  "egui_kittest",
@@ -5481,10 +5482,12 @@ dependencies = [
 name = "polywright-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "dunce",
  "ignore",
+ "image",
  "leviath-core",
  "pipeui-core",
  "pipeui-surface",

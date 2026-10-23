@@ -494,6 +494,41 @@ props:
   height (integer 120-2000): Points (default 360).
 example: {"kind": "raster", "id": "sprite", "src": "art/hero.png", "frames": 4, "strip": true}
 
+## animation
+Edits a sprite animation: named states (idle, walk, ...), each a run of equal frames at its fps, with a looping preview, a frame strip and the frame shown painted as on a raster. One undo covers pixels and structure.
+accepts:
+  value (json): The document (Editor documents); with unsaved edits, Reload is offered.
+  subject (subject, json)
+  tool (json): As raster's tool.
+  color (json)
+  ops (event json): Raster ops on the frame shown, or structure ops (Editor documents); one batch, one undo step.
+  undo (event any)
+  redo (event any)
+  save (event any)
+  play (event any): Play or pause the preview.
+  onion (json)
+emits:
+  change (event json): The bundle, after each edit.
+  save (event json): The bundle, on save or Cmd/Ctrl+S.
+  dirty (json)
+  can_undo (json)
+  can_redo (json)
+  state (json): {"state": name, "frame": index} shown: to regenerate it.
+  selection (json)
+  color (json)
+  pointer (event event)
+props:
+  frame_size (string): New document's frame "WxH" (default 32x32).
+  fps (integer 1-60): New document's speed (default 8).
+  states (list of strings): New document's states (default ["idle"]).
+  tool (string)
+  color (string)
+  onion (bool)
+  grid (bool)
+  label (string)
+  height (integer 120-2000): Points for canvas and strip (default 520).
+example: {"kind": "animation", "id": "slime", "frame_size": "32x32", "states": ["idle", "walk"]}
+
 ## tile_grid
 Edits layers of cells drawn from an atlas picture (levels, boards, floor plans), with typed objects on top. Gestures apply the tool natively.
 accepts:
@@ -609,11 +644,13 @@ Compose editors from the primitives: a toolbar row (segmented tools, swatches, b
 
 ops: {"op": ...} or a list; unknown ones are ignored, cells off the document left alone.
 - raster (color "#rrggbb[aa]" default in hand, frame default shown): set {points: [[x, y]...] or x, y}; erase {points}; line {from, to}; rect {x, y, width, height, fill}; fill {x, y, tolerance}; clear {x, y, width, height} (else the selection); stamp {x, y, width, pixels: [colors]} or {x, y, from: {x, y, width, height, frame}}; replace {from, to, tolerance}; frame_add; frame_delete; frame_select {frame}; select {x, y, width, height} (none clears).
+- animation: raster's ops act on the frame shown; structure ops (state default shown, by name or index): state_add {name}; state_remove {state}; state_rename {state, name}; state_select {state}; frame_add (blank, after the shown); frame_duplicate; frame_remove; frame_move {to}; frame_select {frame}; fps {state, fps}. Names are lowercase letters, digits, - and _, unique.
 - tile_grid (layer default edited, tile default in hand, -1 empty): set {cells, tile}; erase {cells}; fill {x, y}; rect {x, y, width, height}; object_add {type, x, y, properties}; object_move {id, x, y}; object_delete {id}; select {id}; layer_add {name, at}; layer_remove {index}; layer_move {from, to}; layer_set {index, name, visible, locked}.
 - lanes: add {src, name, kind, start, duration, in, lane} (else after the last span of the first lane taking its kind); move {span, lane, start}; trim {span, start, end}; split {span, at}; delete {span}; select {span}; lane_add {name, kind}; lane_remove {index}.
 
 Documents keep fields they don't know. tile_grid: {"width": 16, "height": 12, "tile_width": 16, "tile_height": 16, "tileset": "art/tiles.png", "layers": [{"name": "ground", "tiles": [0, 3, -1, ...], "visible": true, "locked": false}], "objects": [{"id": "o1", "type": "spawn", "x": 2, "y": 5.5, "properties": {}}]}: tiles is width * height numbers row by row, each counting the tileset's cells row by row from 0 (or its place in a list of pictures given to the tileset port); objects sit in cells.
 lanes: {"lanes": [{"id": "v1", "name": "Video", "kind": "video", "spans": [{"id": "s1", "src": "media/a.mp4", "name": "Intro", "start": 0, "duration": 4.5, "in": 0}]}]}: seconds; a lane of kind any takes every span, else spans of its kind (a span's kind, else its src's: video, audio, image); in is where a span starts in its src.
+animation: {"frame_size": "32x32", "fps": 8, "sheet": "art/slime.png", "key": "art/slime-key.png", "states": [{"name": "idle", "fps": 8, "loop": true, "frames": [{"x": 0, "y": 0}, {"file": "art/idle-2.png"}, null]}]}: a frame is a cell of sheet (top left, in pixels), a picture of its own, or blank (null); frames may be a count of blank ones; key is a picture shown beside the preview. change and save emit the bundle {"frame_size", "fps", "states": [{"name", "fps", "loop", "frames": count}], "sheet": base64 PNG}: a row per state, a column per frame.
 
 # Sources
 

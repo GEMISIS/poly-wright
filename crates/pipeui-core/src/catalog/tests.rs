@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 36] = [
+const PLAN_KINDS: [&str; 37] = [
     "column",
     "row",
     "grid",
@@ -41,6 +41,7 @@ const PLAN_KINDS: [&str; 36] = [
     "webview",
     "live_view",
     "raster",
+    "animation",
     "tile_grid",
     "lanes",
     "swatches",
@@ -261,7 +262,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        36
+        37
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -590,7 +591,7 @@ fn the_editing_primitives_are_inputs_and_documents_share_their_ports() {
         let spec = catalog.get(kind).unwrap();
         assert!(INPUT_KINDS.contains(&kind) && spec.emit("click").is_none());
     }
-    for kind in ["raster", "tile_grid", "lanes"] {
+    for kind in ["raster", "animation", "tile_grid", "lanes"] {
         let spec = catalog.get(kind).unwrap();
         assert!(INPUT_KINDS.contains(&kind) && spec.emit("click").is_none());
         for port in ["change", "save", "dirty", "can_undo", "can_redo"] {

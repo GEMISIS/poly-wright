@@ -35,7 +35,42 @@ accepts = ["application/json"]
         "id = \"level\"\nname = \"Level\"\n[[parts]]\nname = \"map\"\naccepts = [\"application/json\"]\n",
     )
     .unwrap();
-    KindCatalog::with_project(vec![character, note, level]).0
+    let hero: KindDef = toml::from_str(
+        r#"
+id = "hero"
+name = "Hero"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+[parts.animation]
+frame_size = "16x16"
+states = [{ name = "idle", frames = 2 }, { name = "walk", frames = 4 }]
+"#,
+    )
+    .unwrap();
+    KindCatalog::with_project(vec![character, note, level, hero]).0
+}
+
+#[test]
+fn an_animation_editor_edits_the_kind_s_animated_part() {
+    let built = build(&kinds(), &no_ids, &asked("hero", &["animation"])).unwrap();
+    let elements = json!(built.elements).to_string();
+    assert!(
+        elements.contains("\"frame_size\":\"16x16\"") && elements.contains("[\"idle\",\"walk\"]"),
+        "{elements}"
+    );
+    let pipe = |from: &str, to: &str| built.pipes.iter().any(|(f, t, _)| f == from && t == to);
+    assert!(pipe("cast-animation-part.content", "cast-animation.value"));
+    assert!(pipe("cast-animation.save", "cast-animation-part.write"));
+    assert!(pipe("cast-open.subject", "cast-animation.subject"));
+    let part = built
+        .nodes
+        .iter()
+        .find(|(_, id, _)| id == "cast-animation-part");
+    assert_eq!(part.unwrap().2["slot"], "sprite");
+    // A kind with no animated part has nothing for it to edit.
+    let none = build(&kinds(), &no_ids, &asked("level", &["animation"])).unwrap_err();
+    assert!(none.contains("no animated part"), "{none}");
 }
 
 /// No kind has items.

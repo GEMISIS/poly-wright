@@ -393,7 +393,15 @@ impl Graph {
         compiled.doc.ui.walk("/ui", &mut |at, element| {
             let usable = matches!(
                 element.kind.as_str(),
-                "button" | "table" | "tree" | "select" | "form" | "raster" | "tile_grid" | "lanes"
+                "button"
+                    | "table"
+                    | "tree"
+                    | "select"
+                    | "form"
+                    | "raster"
+                    | "tile_grid"
+                    | "lanes"
+                    | "animation"
             );
             if let (true, Some(id)) = (usable, &element.id) {
                 let label = element
@@ -455,7 +463,12 @@ impl Graph {
     fn editors(&self) -> impl Iterator<Item = &str> {
         self.controls
             .iter()
-            .filter(|control| matches!(control.kind.as_str(), "raster" | "tile_grid" | "lanes"))
+            .filter(|control| {
+                matches!(
+                    control.kind.as_str(),
+                    "raster" | "tile_grid" | "lanes" | "animation"
+                )
+            })
             .map(|control| control.id.as_str())
     }
 

@@ -86,6 +86,9 @@ pub(crate) struct Handed {
     pub(crate) plan: Option<ItemPlan>,
     /// How to draw the pictures its kinds' slots set rules for.
     pub(crate) guide: Option<(String, String)>,
+    /// What an agent that makes an animated part draws
+    /// ([`crate::animate`]).
+    pub(crate) animation: Option<(String, String)>,
 }
 
 impl Handed {
@@ -164,16 +167,26 @@ impl Service {
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
-            .map(|specialist| plan(&specialist, args))
+            .map(|specialist| self.item_plan(&specialist, args, copy))
             .transpose()?;
         let guide = plan
             .as_ref()
             .and_then(|plan| self.drawing_guide(&plan.produces))
             .map(|text| (DRAWING.to_string(), text));
+        let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
+        let animation = job.map(|job| (crate::animate::ANIMATION.to_string(), job.brief()));
+        // An animation's own frames are drawn again from the key pose and
+        // the frame before, which its seeds give; its other files would
+        // only crowd the attachments.
+        let redrawn = job.map(|job| {
+            let target = plan.as_ref().and_then(|plan| plan.target.clone());
+            (target, job.slot.clone())
+        });
         if args.items.is_empty() {
             return Ok(Handed {
                 plan,
                 guide,
+                animation,
                 ..Handed::default()
             });
         }
@@ -200,6 +213,9 @@ impl Service {
             }
         }
         files.extend(linked);
+        if let Some((target, slot)) = redrawn {
+            files.retain(|(key, part)| Some(key) != target.as_ref() || part.slot != slot);
+        }
         let Attached {
             files: attachments,
             browse,
@@ -227,7 +243,29 @@ impl Service {
             context: Some((ITEMS.to_string(), text.trim_end().to_string())),
             plan,
             guide,
+            animation,
         })
+    }
+
+    /// The plan for `specialist`'s task on `args`, with what it draws when
+    /// it makes an animated part, whose seeds go in the task's copy at
+    /// `copy`.
+    fn item_plan(
+        &self,
+        specialist: &ProjectSpecialist,
+        args: &DispatchArgs,
+        copy: &Path,
+    ) -> Result<ItemPlan, String> {
+        let mut plan = plan(specialist, args)?;
+        let (catalog, _) = self.kinds()?;
+        let target = match &plan.target {
+            Some(key) => self.item(key)?,
+            None => None,
+        };
+        let at = (self.project.root.as_path(), copy);
+        plan.animation =
+            crate::animate::prepare(specialist, args, (&catalog, target.as_ref()), at)?;
+        Ok(plan)
     }
 
     /// How to draw what `produces` keeps in slots that set rules for their
@@ -386,6 +424,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         from,
         target,
         prompt: args.task.clone(),
+        animation: None,
     })
 }
 

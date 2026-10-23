@@ -194,5 +194,8 @@ impl AnimationSpec {
     }
 }
 
+pub mod files;
+pub mod job;
+
 #[cfg(test)]
 mod tests;

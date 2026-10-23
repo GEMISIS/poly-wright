@@ -54,6 +54,7 @@ use serde_json::Value;
 
 use crate::service::Service;
 
+mod animation;
 mod cutout;
 
 /// The extension of a file whose type names none.
@@ -101,6 +102,12 @@ impl Service {
         let (Some(plan), Some(run), Some(workspace), TaskStatus::Succeeded) =
             (plan, &record.run_id, &workspace, status)
         else {
+            // An animation's staged frames never land as files of their
+            // own, whatever became of the task.
+            let animated = plan.is_some_and(|plan| plan.animation.is_some());
+            if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
+                animation::clear(&workspace.dir);
+            }
             return;
         };
         let (catalog, registry) = match self.kinds() {
@@ -125,7 +132,10 @@ impl Service {
             registry,
         };
         let outputs = result.outputs.clone();
-        let kept = self.land_outputs(&landing, &outputs, &mut result.notes);
+        let mut kept = self.land_outputs(&landing, &outputs, &mut result.notes);
+        if let Some(job) = &plan.animation {
+            kept.extend(self.land_animation(&landing, job, &mut result.notes));
+        }
         // What the run said of its files is what the model made; what the
         // project keeps (redrawn, cut to size) is said after it.
         if !kept.is_empty() {

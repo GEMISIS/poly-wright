@@ -6,8 +6,9 @@
 //! is open (by key, so each item keeps its own edits and undo), the list
 //! that picks one (a table, or a dropdown), and each editor asked for:
 //! a `form` of the kind's fields saved through `item_update`, a `raster`
-//! for its picture, a `tile_grid` for its map and `lanes` for its edit
-//! list, each saved through an `item_part` of its own slot, with their
+//! for its picture, a `tile_grid` for its map, `lanes` for its edit list
+//! and an `animation` for its animated part (states, frames and preview),
+//! each saved through an `item_part` of its own slot, with their
 //! tool rows, history buttons and saved badge. With the agent that makes
 //! the kind, it adds Generate new and Regenerate: Regenerate sends the open
 //! item as the dispatch's target (its output fills that item, never a new
@@ -23,7 +24,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 /// The editors it builds.
-pub(crate) const EDITORS: [&str; 4] = ["form", "raster", "tile_grid", "lanes"];
+pub(crate) const EDITORS: [&str; 5] = ["form", "raster", "tile_grid", "lanes", "animation"];
 
 /// What a builder asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -187,6 +188,7 @@ pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result
             "form" => form(&mut built, s, (kinds, kind), ids),
             "raster" => raster(&mut built, s, kind, picture),
             "tile_grid" => document(&mut built, s, kind, "tile_grid")?,
+            "animation" => animation(&mut built, s, kind)?,
             _ => document(&mut built, s, kind, "lanes")?,
         };
         editors.push(block);
@@ -442,6 +444,70 @@ fn document(built: &mut Built, s: &str, kind: &KindDef, editor: &str) -> Result<
     Ok(json!({"kind": "column", "gap": 8, "children": [
         row,
         {"kind": editor, "id": target, "label": label, "height": 360}
+    ]}))
+}
+
+/// An `animation` editor of the open item's animated part: its states,
+/// frame strip and preview, each frame painted with the tools beside it,
+/// read and saved through an `item_part` of its slot (which lays the frames
+/// out as the part keeps them).
+fn animation(built: &mut Built, s: &str, kind: &KindDef) -> Result<Value, String> {
+    let slot = kind
+        .parts
+        .iter()
+        .find(|slot| slot.animation.is_some())
+        .ok_or_else(|| {
+            format!(
+                "the kind {} has no animated part (one with animation states) for an animation \
+                 editor",
+                kind.id.as_str()
+            )
+        })?;
+    let target = format!("{s}-animation");
+    let tools = vec![
+        json!({"kind": "segmented", "id": format!("{target}-tool"), "label": "Tool", "options": [
+            {"value": "pencil", "label": "Pencil", "key": "B"},
+            {"value": "eraser", "label": "Eraser", "key": "E"},
+            {"value": "fill", "label": "Fill", "key": "G"},
+            {"value": "line", "label": "Line", "key": "L"},
+            {"value": "picker", "label": "Picker", "key": "I"}
+        ]}),
+        json!({"kind": "button", "id": format!("{target}-play"), "label": "Play"}),
+        json!({"kind": "toggle", "id": format!("{target}-onion"), "label": "Onion skin"}),
+    ];
+    let row = history(built, s, "animation", tools);
+    let part = format!("{target}-part");
+    built.node(
+        "sink",
+        part.clone(),
+        json!({"kind": "item_part", "of": kind.id.as_str(), "slot": slot.name}),
+    );
+    for (from, to) in [
+        ("open.subject", "animation.subject"),
+        ("open.subject", "animation-part.target"),
+        ("animation-part.content", "animation.value"),
+        ("animation.save", "animation-part.write"),
+        ("animation-tool.value", "animation.tool"),
+        ("animation-play.click", "animation.play"),
+        ("animation-onion.value", "animation.onion"),
+        ("animation-colors.value", "animation.color"),
+        ("animation.color", "animation-colors.value"),
+    ] {
+        built.pipe(format!("{s}-{from}"), format!("{s}-{to}"));
+    }
+    let spec = slot.animation.as_ref().expect("found by its animation");
+    let states: Vec<&str> = spec
+        .states
+        .iter()
+        .map(|state| state.name.as_str())
+        .collect();
+    let label = format!("The {}'s {}", kind.name.to_lowercase(), slot.name);
+    Ok(json!({"kind": "column", "gap": 8, "children": [
+        row,
+        {"kind": "swatches", "id": format!("{target}-colors"), "label": "Colors", "editable": true,
+         "items": ["#1b1b24", "#f4f1e8", "#d94a4a", "#f0c83c", "#5da14a", "#3f7fc8", "#8a5cc8", "#9a6b3f"]},
+        {"kind": "animation", "id": target, "label": label, "frame_size": spec.frame_size,
+         "fps": spec.fps, "states": states, "height": 420}
     ]}))
 }
 

@@ -51,6 +51,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         from: vec![key("character/mira")],
         target: target.map(key),
         prompt: "Draw it".to_string(),
+        animation: None,
     }
 }
 

@@ -40,6 +40,7 @@ use crate::service::Service;
 
 mod actions;
 mod agents;
+mod animate;
 mod approvals;
 mod attachments;
 mod brief;

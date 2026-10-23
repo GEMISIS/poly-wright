@@ -1,6 +1,6 @@
 //! The editing primitives a panel composes into editors: the document
-//! elements `raster`, `tile_grid` and `lanes`, and the pickers `swatches`,
-//! `segmented` and `layer_list`. A document element edits its document
+//! elements `raster`, `animation`, `tile_grid` and `lanes`, and the pickers
+//! `swatches`, `segmented` and `layer_list`. A document element edits its document
 //! natively, with the tool it is given and the ops it is sent, keeps its
 //! own undo, and emits `change`, `save`, `dirty`, `can_undo` and
 //! `can_redo`; buttons and pickers around it drive it through pipes.
@@ -137,6 +137,86 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         surface: Surface::Native,
         children: Children::None,
         example: r#"{"kind": "raster", "id": "sprite", "src": "art/hero.png", "frames": 4, "strip": true}"#,
+    },
+    ElementSpec {
+        kind: "animation",
+        summary: "Edits a sprite animation: named states (idle, walk, ...), each a run of equal frames at its fps, with a looping preview, a frame strip and the frame shown painted as on a raster. One undo covers pixels and structure.",
+        accepts: &[
+            port(
+                "value",
+                JSON,
+                Value,
+                "The document (Editor documents); with unsaved edits, Reload is offered.",
+            ),
+            SUBJECT_PORT,
+            port("tool", JSON, Value, "As raster's tool."),
+            port("color", JSON, Value, "\"#rrggbb[aa]\" in hand."),
+            port(
+                "ops",
+                JSON,
+                Event,
+                "Raster ops on the frame shown, or structure ops (Editor documents); one batch, one undo step.",
+            ),
+            UNDO,
+            REDO,
+            SAVE_IN,
+            port("play", ANY, Event, "Play or pause the preview."),
+            port("onion", JSON, Value, "Show the frame before faintly."),
+        ],
+        emits: &[
+            port("change", JSON, Event, "The bundle, after each edit."),
+            port("save", JSON, Event, "The bundle, on save or Cmd/Ctrl+S."),
+            DIRTY,
+            CAN_UNDO,
+            CAN_REDO,
+            port(
+                "state",
+                JSON,
+                Value,
+                "{\"state\": name, \"frame\": index} shown: to regenerate it.",
+            ),
+            port(
+                "selection",
+                JSON,
+                Value,
+                "{\"x\", \"y\", \"width\", \"height\", \"frame\"} or null.",
+            ),
+            port("color", JSON, Value, "What the picker took."),
+            POINTER,
+        ],
+        props: &[
+            prop(
+                "frame_size",
+                PropType::String,
+                "New document's frame \"WxH\" (default 32x32).",
+            ),
+            prop(
+                "fps",
+                PropType::Integer { min: 1, max: 60 },
+                "New document's speed (default 8).",
+            ),
+            prop(
+                "states",
+                PropType::Strings,
+                "New document's states (default [\"idle\"]).",
+            ),
+            TOOL,
+            prop("color", PropType::String, "The first color."),
+            prop("onion", PropType::Bool, "Onion skin at first."),
+            prop("grid", PropType::Bool, "Pixel grid (default true)."),
+            LABEL,
+            prop(
+                "height",
+                PropType::Integer {
+                    min: 120,
+                    max: 2000,
+                },
+                "Points for canvas and strip (default 520).",
+            ),
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "animation", "id": "slime", "frame_size": "32x32", "states": ["idle", "walk"]}"#,
     },
     ElementSpec {
         kind: "tile_grid",
@@ -345,6 +425,10 @@ y]...] or x, y}; erase {points}; line {from, to}; rect {x, y, width, height, fil
 y, tolerance}; clear {x, y, width, height} (else the selection); stamp {x, y, width, pixels: \
 [colors]} or {x, y, from: {x, y, width, height, frame}}; replace {from, to, tolerance}; \
 frame_add; frame_delete; frame_select {frame}; select {x, y, width, height} (none clears).
+- animation: raster's ops act on the frame shown; structure ops (state default shown, by name \
+or index): state_add {name}; state_remove {state}; state_rename {state, name}; state_select \
+{state}; frame_add (blank, after the shown); frame_duplicate; frame_remove; frame_move {to}; \
+frame_select {frame}; fps {state, fps}. Names are lowercase letters, digits, - and _, unique.
 - tile_grid (layer default edited, tile default in hand, -1 empty): set {cells, tile}; erase \
 {cells}; fill {x, y}; rect {x, y, width, height}; object_add {type, x, y, properties}; \
 object_move {id, x, y}; object_delete {id}; select {id}; layer_add {name, at}; layer_remove \
@@ -363,4 +447,11 @@ lanes: {\"lanes\": [{\"id\": \"v1\", \"name\": \"Video\", \"kind\": \"video\", \
 [{\"id\": \"s1\", \"src\": \"media/a.mp4\", \"name\": \"Intro\", \"start\": 0, \"duration\": \
 4.5, \"in\": 0}]}]}: seconds; a lane of kind any takes every span, else spans of its kind (a \
 span's kind, else its src's: video, audio, image); in is where a span starts in its src.
+animation: {\"frame_size\": \"32x32\", \"fps\": 8, \"sheet\": \"art/slime.png\", \"key\": \
+\"art/slime-key.png\", \"states\": [{\"name\": \"idle\", \"fps\": 8, \"loop\": true, \"frames\": \
+[{\"x\": 0, \"y\": 0}, {\"file\": \"art/idle-2.png\"}, null]}]}: a frame is a cell of sheet (top \
+left, in pixels), a picture of its own, or blank (null); frames may be a count of blank ones; \
+key is a picture shown beside the preview. change and save emit the bundle {\"frame_size\", \
+\"fps\", \"states\": [{\"name\", \"fps\", \"loop\", \"frames\": count}], \"sheet\": base64 PNG}: \
+a row per state, a column per frame.
 ";

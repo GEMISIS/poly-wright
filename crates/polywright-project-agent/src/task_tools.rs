@@ -137,6 +137,7 @@ impl Service {
             focus: None,
             // A follow-up on an ambiguous task is still part of that work.
             ambiguous: earlier.ambiguous,
+            animation: None,
         };
         self.dispatch(id, call, dispatch)
     }
