@@ -416,6 +416,7 @@ props:
   schema* (schema name): The schema in schemas the value follows.
   submit_label (string): The submit button's label (default Save).
   fields (json): Per-field hints by property: {"token": {"label": "...", "help": "...", "secret": true}}.
+  items (json): The items a field with format "ref:<kind>" picks from, by kind: {"spell": ["fireball", "frost"]}.
 example: {"kind": "form", "id": "config", "schema": "deploy-config"}
 
 ## webview

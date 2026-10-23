@@ -105,6 +105,16 @@ pub trait Controls {
         options: &[String],
         selected: &mut Option<usize>,
     ) -> Response;
+    /// A multi-select: a chip for each of `options`, lit where `picked`;
+    /// `changed` when the user flipped one.
+    fn chips(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        options: &[String],
+        picked: &mut [bool],
+    ) -> Response;
     /// A row of tabs; `changed` when the user picked one.
     fn tabs(&self, ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Response;
     /// A text link; `clicked` when followed.
@@ -354,6 +364,38 @@ impl Controls for RawControls {
         };
         if let Some(at) = picked.filter(|at| *selected != Some(*at)) {
             *selected = Some(at);
+            response.mark_changed();
+        }
+        response
+    }
+
+    fn chips(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        options: &[String],
+        picked: &mut [bool],
+    ) -> Response {
+        let shown = ui.push_id(id, |ui| {
+            ui.vertical(|ui| {
+                ui.label(label);
+                ui.horizontal_wrapped(|ui| {
+                    let mut flipped = None;
+                    for (at, option) in options.iter().enumerate() {
+                        if ui.selectable_label(picked[at], option).clicked() {
+                            flipped = Some(at);
+                        }
+                    }
+                    flipped
+                })
+                .inner
+            })
+            .inner
+        });
+        let mut response = shown.response;
+        if let Some(at) = shown.inner {
+            picked[at] = !picked[at];
             response.mark_changed();
         }
         response

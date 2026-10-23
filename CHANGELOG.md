@@ -8,6 +8,10 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Kinds designed for their forms.**
+  - **Better fields.** The creator now gives a kind's fields choices (`options`), a default, a minimum and maximum, a unit, a title and a reading order, so a character's role is a dropdown, its traits are chips, its health is a slider, and nothing opens on 0 by omission. A kind lint applies a choice list the description spells out, flags a number with no default, and refuses field names a record keeps for itself. Kinds saved before fields had an order are ordered from their file, or by what each field is.
+  - **Form widgets.** Forms draw a list of choices as chips, and a field linking to items (a `ref:<kind>` format) as a picker over the items the form is given, beside the dropdown, switch and slider they already had.
+  - **Animated parts.** A part can declare an animation: named states (idle, walk, attack), each with a frame count, one frame size and fps, kept as a sheet with an index or a folder of frames. The editor and the frame generation come next.
 - **Setting up in the background.**
   - **Leaving never stops it.** Going back while a project is being set up keeps it going in the same window's background, with a word that it continues. Recent shows "Setting up · Starting setup" with a small progress ring, and opening the project again shows its progress while it runs, or the project once it's ready. Leaving an interview asks first, and the interview waits in the background where you left it.
   - **It picks up after a quit or a crash.** Each step, the tasks it started and the panels that landed are recorded in `.polywright/local/creation.json`. The next time the project opens, setting up carries on from there: it follows the tasks still running, finishes what ended meanwhile, starts what comes next, and never repeats a finished step.

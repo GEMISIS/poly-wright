@@ -274,7 +274,7 @@ pub struct RestorePanelArgs {
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProposeProjectArgs {
     /// The project's name.
     pub name: String,
@@ -323,7 +323,7 @@ pub struct ProposeProjectArgs {
 /// One kind a proposal defines: a project kind
 /// ([`polywright_core::kind::KindDef`]) as the model writes it, kept flat
 /// enough for any model's tool schema.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProposedKind {
     /// Its id: lowercase letters, digits, `-` and `_`, such as `character`.
     pub id: String,
@@ -356,7 +356,7 @@ pub struct ProposedKind {
 }
 
 /// One typed value of a [`ProposedKind`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProposedField {
     /// Its name, such as `title`.
     pub name: String,
@@ -369,6 +369,28 @@ pub struct ProposedField {
     /// Whether it is prose (a story, notes), edited in a tall text box.
     #[serde(default)]
     pub multiline: bool,
+    /// The label its form shows, such as `Hit points`; its name when left
+    /// out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// For a string or list that is a closed set: the choices, comma
+    /// separated, such as `player, enemy, boss`. A string becomes a
+    /// dropdown, a list a multi-select.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<String>,
+    /// Where it starts, as text such as `10`, `true` or `idle`, read by
+    /// its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// For a number: the least it can be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    /// For a number: the most it can be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    /// For a number: what it is counted in, such as `px` or `seconds`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// What a [`ProposedField`] holds.
@@ -416,6 +438,23 @@ pub struct ProposedSlot {
     /// `src/**/*.rs` or `Cargo.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glob: Option<String>,
+    /// For a picture that moves, such as a character's sprite: the size of
+    /// every frame, `<width>x<height>` in pixels. Setting it or the states
+    /// makes the slot animated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_size: Option<String>,
+    /// Its frames per second; 8 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_fps: Option<u32>,
+    /// `sheet` (one picture and a JSON index, the default) or `frames` (a
+    /// folder of one picture per frame).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_storage: Option<String>,
+    /// Its states, comma separated, each as `name:frames` (`idle:4`), with
+    /// `:once` after the count for one that plays once rather than
+    /// repeating (`idle:4, walk:6, attack:3:once`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_states: Option<String>,
 }
 
 /// One link of a [`ProposedKind`] to items of another kind.

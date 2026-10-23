@@ -33,6 +33,8 @@ use pipeui_core::wellknown::FieldError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
+
 /// The core kind of any project file, in any format.
 pub const FILE: &str = "file";
 /// The core kind of a named group of other items.
@@ -175,6 +177,10 @@ pub struct PartSlot {
     /// come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageSpec>,
+    /// The named animation states its picture has, such as idle and walk;
+    /// `None` for a still picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<AnimationSpec>,
 }
 
 /// The largest side, in pixels, an [`ImageSpec`] asks for.
@@ -600,6 +606,7 @@ fn slot(name: &str, accepts: &[&str], many: bool, description: &str) -> PartSlot
         description: description.to_owned(),
         purpose: None,
         image: None,
+        animation: None,
     }
 }
 
@@ -656,10 +663,15 @@ impl PartSlot {
                  type/* or */*",
                 self.name
             )),
-            None => self
-                .image
-                .as_ref()
-                .map_or(Ok(()), |image| image.check(&self.name)),
+            None => {
+                if let Some(image) = &self.image {
+                    image.check(&self.name)?;
+                }
+                match &self.animation {
+                    Some(animation) => animation.check(&self.name, &self.accepts),
+                    None => Ok(()),
+                }
+            }
         }
     }
 
@@ -767,7 +779,10 @@ impl KindCatalog {
                 || pending.iter().any(|other| other.id == kind.id);
             let checked = match taken {
                 true => Err("another kind has its id".to_owned()),
-                false => kind.check_alone().and_then(|()| catalog.check_parts(&kind)),
+                false => kind
+                    .check_alone()
+                    .and_then(|()| lint::reserved(&kind))
+                    .and_then(|()| catalog.check_parts(&kind)),
             };
             match checked {
                 Ok(()) => pending.push(kind),
@@ -990,6 +1005,8 @@ pub fn project_registry(
 }
 
 pub mod adopt;
+pub mod animation;
+pub mod lint;
 
 #[cfg(test)]
 mod tests;

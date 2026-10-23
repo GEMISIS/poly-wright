@@ -19,7 +19,7 @@ use super::{
 };
 use crate::files;
 use crate::item::{ItemKey, ItemRecord};
-use crate::kind::{KindDef, KindId, Layout};
+use crate::kind::{KindDef, KindId, Layout, lint};
 use crate::{ItemId, MARKER_DIR};
 
 /// A kind's or an item's file extension.
@@ -144,7 +144,14 @@ impl ItemStore for FsStateStore {
         Ok(records
             .into_iter()
             .filter(|(name, kind)| named_after(&record_file(&dir, name), name, kind.id.as_str()))
-            .map(|(_, kind)| kind)
+            .map(|(name, mut kind)| {
+                // A kind written before fields carried an order is ordered
+                // as its file lists them, or naturally when that says nothing.
+                let text = std::fs::read_to_string(record_file(&dir, &name)).unwrap_or_default();
+                lint::order_fields(&mut kind, &lint::file_order(&text));
+                // And a choice its description spells out is a dropdown.
+                lint::lint(&kind).def
+            })
             .collect())
     }
 

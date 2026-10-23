@@ -84,7 +84,11 @@ fn a_form_edits_validates_and_submits() {
     assert_eq!(events[1], ev("f", "dirty", json!(true)));
     harness.get_by_label("Watch files").click();
     harness.run_ok();
-    harness.get_by_label("Workers").set_value_accesskit(3.0);
+    harness
+        .get_all_by_label("Workers")
+        .next()
+        .unwrap()
+        .set_value_accesskit(3.0);
     harness.run_ok();
     harness.get_by_label("Ratio").set_value_accesskit(0.5);
     harness.run_ok();

@@ -7,7 +7,7 @@ use eframe::egui::{Color32, Id, Painter, Popup, Rect, Response, ScrollArea, Sens
 use pipeui_egui::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec};
 
 use super::button::{Button, icon_button, link};
-use super::choice::{segmented, slider, toggle};
+use super::choice::{chip, segmented, slider, toggle};
 use super::field::{TextArea, secret_field, text_field};
 use super::menu::{Confirm, confirm_popover};
 use super::{Size, menu_item};
@@ -132,6 +132,39 @@ impl Controls for PipeControls {
                 true => ui.horizontal(draw).inner,
                 false => ui.vertical(draw).inner,
             }
+        })
+        .inner
+    }
+
+    fn chips(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        label_text: &str,
+        options: &[String],
+        picked: &mut [bool],
+    ) -> Response {
+        ui.push_id(id, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = space::S4;
+                label(ui, label_text);
+                let mut flipped = None;
+                let mut response = ui
+                    .horizontal_wrapped(|ui| {
+                        for (at, option) in options.iter().enumerate() {
+                            if chip(ui, option, picked[at], option).clicked() {
+                                flipped = Some(at);
+                            }
+                        }
+                    })
+                    .response;
+                if let Some(at) = flipped {
+                    picked[at] = !picked[at];
+                    response.mark_changed();
+                }
+                response
+            })
+            .inner
         })
         .inner
     }

@@ -13,6 +13,7 @@ description = "PolyWright's domain core: projects, activities, and the backgroun
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 dirs = { workspace = true }

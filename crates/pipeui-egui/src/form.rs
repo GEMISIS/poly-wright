@@ -37,6 +37,8 @@ pub const SAVE: &str = "Save";
 pub const ADD: &str = "Add";
 /// See [`ADD`].
 pub const REMOVE: &str = "Remove";
+/// An item picker's choice of no item.
+pub const NONE: &str = "None";
 /// What a field the form can't edit says.
 pub const UNSUPPORTED: &str = "Edited in the file, not here.";
 /// What a form without a schema says.
@@ -206,6 +208,7 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                 value: &mut value,
                 edits: &mut edits,
                 shown: &shown,
+                items: el.element.prop("items"),
             };
             for field in &fields {
                 form.field(ui, field);
@@ -314,6 +317,8 @@ struct FormUi<'a, 'c> {
     edits: &'a mut Vec<String>,
     /// A field's problem to show, by pointer.
     shown: &'a dyn Fn(&str) -> Option<String>,
+    /// The form's `items` prop: the ids of the items to pick, by kind.
+    items: Option<&'a Value>,
 }
 
 impl FormUi<'_, '_> {
@@ -368,9 +373,9 @@ impl FormUi<'_, '_> {
                     min: field.min,
                     max: field.max,
                     step: integer.then_some(1.0),
-                    slider: false,
+                    slider: field.slider,
                     integer,
-                    unit: None,
+                    unit: field.unit.as_deref(),
                 };
                 let edited = self
                     .cx
@@ -392,6 +397,15 @@ impl FormUi<'_, '_> {
                 edited.then_some(Value::Bool(on))
             }
             FieldKind::Strings => self.strings(ui, field, &current),
+            FieldKind::Chips(options) => {
+                let labels: Vec<String> = options.iter().map(decode::json_text).collect();
+                let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
+                self.chips(ui, field, &labels, options, chosen)
+            }
+            FieldKind::Item { kind, many } => {
+                let ids = self.items_of(kind);
+                self.item(ui, field, &ids, *many, &current)
+            }
             FieldKind::Object(children) => {
                 ui.label(
                     egui::RichText::new(&field.label)
@@ -434,6 +448,103 @@ impl FormUi<'_, '_> {
             schema::set(self.value, &field.pointer, new);
             self.edits.push(field.pointer.clone());
         }
+    }
+
+    /// The ids of the items of `kind` the form was given, in its `items`
+    /// prop (`{"spell": ["fireball", "frost"]}`).
+    fn items_of(&self, kind: &str) -> Vec<String> {
+        self.items
+            .and_then(|items| items.get(kind))
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().map(decode::json_text).collect())
+            .unwrap_or_default()
+    }
+
+    /// A multi-select: a chip for each of `options`, lit when chosen.
+    /// Chosen values the options lack are kept, in front.
+    fn chips(
+        &mut self,
+        ui: &mut Ui,
+        field: &Field,
+        labels: &[String],
+        options: &[Value],
+        chosen: &[Value],
+    ) -> Option<Value> {
+        let id = ui.scope_id().with(&field.pointer);
+        let mut picked: Vec<bool> = options
+            .iter()
+            .map(|option| chosen.contains(option))
+            .collect();
+        let edited = self
+            .cx
+            .host
+            .controls()
+            .chips(ui, id, &field.label, labels, &mut picked)
+            .changed();
+        edited.then(|| {
+            let kept = chosen.iter().filter(|value| !options.contains(value));
+            let lit = options
+                .iter()
+                .zip(&picked)
+                .filter_map(|(option, on)| on.then_some(option));
+            Value::Array(kept.chain(lit).cloned().collect())
+        })
+    }
+
+    /// An item picker over `ids`: a dropdown for one item (with None), chips
+    /// for many. Without any ids to pick from it is a text field, so an item
+    /// is never out of reach.
+    fn item(
+        &mut self,
+        ui: &mut Ui,
+        field: &Field,
+        ids: &[String],
+        many: bool,
+        current: &Value,
+    ) -> Option<Value> {
+        let id = ui.scope_id().with(&field.pointer);
+        if ids.is_empty() && !many {
+            let mut text = current.as_str().unwrap_or_default().to_owned();
+            let spec = FieldSpec {
+                id,
+                label: &field.label,
+                placeholder: "",
+                multiline: false,
+                secret: false,
+                max_length: None,
+            };
+            let edited = self
+                .cx
+                .host
+                .controls()
+                .text_field(ui, &spec, &mut text)
+                .changed();
+            return edited.then_some(Value::String(text));
+        }
+        if many {
+            let options: Vec<Value> = ids.iter().cloned().map(Value::String).collect();
+            let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
+            return self.chips(ui, field, ids, &options, chosen);
+        }
+        let mut labels = vec![NONE.to_owned()];
+        labels.extend(ids.iter().cloned());
+        let mut selected = Some(
+            current
+                .as_str()
+                .and_then(|now| ids.iter().position(|id| id == now))
+                .map_or(0, |at| at + 1),
+        );
+        let edited = self
+            .cx
+            .host
+            .controls()
+            .select(ui, id, &field.label, &labels, &mut selected)
+            .changed();
+        let at = selected.filter(|_| edited)?;
+        Some(match at.checked_sub(1).and_then(|at| ids.get(at)) {
+            Some(picked) => Value::String(picked.clone()),
+            None => Value::Null,
+        })
     }
 
     /// A list of strings: a field per item with Remove, then Add.

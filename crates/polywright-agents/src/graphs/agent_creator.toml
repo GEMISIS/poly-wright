@@ -86,7 +86,7 @@ binds = [{ region = "request" }]
 [[graph.inputs]]
 name = "kinds"
 type = { kind = "text", multiline = true }
-description = "The project's kinds: each one's slots and the file types they take, its links to other kinds, and where its files are kept."
+description = "The project's kinds: each one's slots and the file types they take (and the animation states of a moving picture), its links to other kinds, and where its files are kept."
 binds = [{ region = "kinds" }]
 
 [[graph.inputs]]

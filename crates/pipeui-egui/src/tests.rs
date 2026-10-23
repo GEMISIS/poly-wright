@@ -22,6 +22,7 @@ mod form_tests;
 mod graph_edit_tests;
 mod graph_tests;
 mod grid_tests;
+mod kind_form_tests;
 mod lanes_tests;
 mod layout_tests;
 mod live;

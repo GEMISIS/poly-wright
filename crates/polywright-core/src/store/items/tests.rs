@@ -63,6 +63,39 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// `character`, as it reads back: with its fields' order set.
+fn ordered() -> KindDef {
+    let mut kind = character();
+    kind.fields.as_mut().unwrap()["x-order"] = serde_json::json!(["name"]);
+    kind
+}
+
+#[test]
+fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
+    let (temp, store) = initialized();
+    let dir = temp.path().join(".polywright/kinds");
+    let file = "id = \"hero\"\nname = \"Hero\"\n[fields]\ntype = \"object\"\n\n[fields.properties.speed]\ntype = \"number\"\n\n[fields.properties.name]\ntype = \"string\"\n\n[fields.properties.alpha]\ntype = \"string\"\n";
+    write(&dir.join("hero.toml"), file);
+    let hero = store.load_kinds().unwrap().remove(0);
+    assert_eq!(
+        hero.fields.unwrap()["x-order"],
+        serde_json::json!(["name", "alpha", "speed"])
+    );
+    // A choice the description spells out is read back as one.
+    let roles = "id = \"npc\"\nname = \"Npc\"\n[fields]\ntype = \"object\"\n\n[fields.properties.role]\ntype = \"string\"\ndescription = \"player, enemy, boss or npc\"\n";
+    write(&dir.join("npc.toml"), roles);
+    let npc = store
+        .load_kinds()
+        .unwrap()
+        .into_iter()
+        .find(|kind| kind.id.as_str() == "npc")
+        .unwrap();
+    assert_eq!(
+        npc.fields.unwrap()["properties"]["role"]["enum"],
+        serde_json::json!(["player", "enemy", "boss", "npc"])
+    );
+}
+
 #[test]
 fn kinds_are_kept_one_file_each_and_read_back_by_id() {
     let (temp, store) = initialized();
@@ -72,10 +105,7 @@ fn kinds_are_kept_one_file_each_and_read_back_by_id() {
     store.save_kind(&character()).unwrap();
     let path = temp.path().join(".polywright/kinds/character.toml");
     assert!(path.is_file());
-    assert_eq!(
-        store.load_kinds().unwrap(),
-        vec![character(), scene.clone()]
-    );
+    assert_eq!(store.load_kinds().unwrap(), vec![ordered(), scene.clone()]);
     store.remove_kind(&id("character")).unwrap();
     store.remove_kind(&id("character")).unwrap();
     assert_eq!(store.load_kinds().unwrap(), vec![scene]);
@@ -93,7 +123,7 @@ fn a_kind_file_that_does_not_parse_or_is_misnamed_is_skipped() {
     );
     write(&dir.join("notes.txt"), "ignored");
     store.save_kind(&character()).unwrap();
-    assert_eq!(store.load_kinds().unwrap(), vec![character()]);
+    assert_eq!(store.load_kinds().unwrap(), vec![ordered()]);
     std::fs::create_dir(dir.join("folder.toml")).unwrap();
     assert_eq!(variant(&store.load_kinds().unwrap_err()), "Io");
     std::fs::remove_dir_all(&dir).unwrap();

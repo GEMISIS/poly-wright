@@ -14,6 +14,10 @@ use polywright_backend::tools::{
 };
 use serde_json::{Value, json};
 
+mod kinds;
+
+use kinds::proposed_kind;
+
 /// `Door`, as serde writes it.
 pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
 /// `Impact`, as serde writes it.
@@ -646,75 +650,6 @@ fn propose_project() -> ToolSpec {
             "additionalProperties": false
         }),
     )
-}
-
-/// A `ProposedKind`, as the model writes it.
-fn proposed_kind() -> Value {
-    let text = |description: &str| json!({"type": "string", "description": description});
-    let many =
-        json!({"type": "boolean", "description": "true when it holds any number rather than one."});
-    json!({
-        "type": "object",
-        "properties": {
-            "id": text("Lowercase letters, digits, - and _, starting with a letter, such as \"recipe\" or \"level\"."),
-            "name": text("The name people see, such as \"Recipe\"."),
-            "description": text("What it is, in a sentence."),
-            "extends": text("A core kind it narrows, such as \"file\"; leave it out otherwise."),
-            "fields": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": text("Lowercase, such as \"title\" or \"duration\"."),
-                        "type": {"type": "string", "enum": FIELD_TYPES, "description": "list: a list of texts."},
-                        "description": text("What it holds."),
-                        "multiline": {"type": "boolean", "description": "For a string of prose, such as a story, description, notes or synopsis: its form field is a tall, growing text box. Leave it out for a short value."}
-                    },
-                    "required": ["name", "type"],
-                    "additionalProperties": false
-                },
-                "description": "Its typed values."
-            },
-            "parts": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": text("Lowercase, such as \"photo\", \"tiles\" or \"audio\"."),
-                        "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
-                        "many": many,
-                        "description": text("What goes in it."),
-                        "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is."),
-                        "image_alpha": {"type": "boolean", "description": "true for a transparent background: the picture is cut out of the plain background it was drawn on."},
-                        "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."},
-                        "glob": text("Only for a kind with discover: the item's files it takes, relative to the item's folder, such as \"src/**/*.rs\", \"Cargo.toml\" or \"{id}.*\".")
-                    },
-                    "required": ["name", "accepts"],
-                    "additionalProperties": false
-                },
-                "description": "The named slots its files go in."
-            },
-            "refs": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": text("Lowercase, such as \"ingredients\"."),
-                        "kind": text("The kind it links to, by id, from kinds or the core kinds."),
-                        "many": many,
-                        "description": text("What it links to.")
-                    },
-                    "required": ["name", "kind"],
-                    "additionalProperties": false
-                },
-                "description": "Its links to items of other kinds, which keep work consistent: a picture made from an item is made with the items it links to."
-            },
-            "folder": text("The project folder its items' files go in, such as \"art/levels\"."),
-            "discover": text("Only for a kind whose items are already on disk: the glob from the project root whose every match is one item, such as \"crates/*/Cargo.toml\" (each crate's folder) or \"footage/*\" (each file). Its parts then say which files they take with glob.")
-        },
-        "required": ["id", "name"],
-        "additionalProperties": false
-    })
 }
 
 /// A `WorkflowStep`, as the model writes it.

@@ -65,7 +65,7 @@ fn story() -> Value {
              "parts": [{"name": "sheet", "accepts": "image/*"}], "folder": "art/characters"},
             {"id": "shot", "name": "Shot", "description": "One framed moment.",
              "fields": [{"name": "title", "type": "string", "description": "Its title."},
-                        {"name": "seconds", "type": "number"}],
+                        {"name": "seconds", "type": "number", "default": "4", "minimum": 0.0, "unit": "seconds"}],
              "parts": [{"name": "frame", "accepts": "image/*"}],
              "refs": [{"name": "characters", "kind": "character", "many": true}],
              "folder": "/art/shots/"},
@@ -218,7 +218,7 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
             "order": {"type": "array", "items": {"type": "string"}},
             "notes": {"type": "string", "format": "textarea"},
             "beats": {"type": "array", "items": {"type": "string"}}
-        }}))
+        }, "x-order": ["notes", "order", "beats"]}))
     );
     let shot = saved
         .into_iter()
@@ -228,8 +228,8 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
         shot.fields,
         Some(json!({"type": "object", "properties": {
             "title": {"type": "string", "description": "Its title."},
-            "seconds": {"type": "number"}
-        }}))
+            "seconds": {"type": "number", "default": 4, "minimum": 0, "format": "unit:seconds"}
+        }, "x-order": ["title", "seconds"]}))
     );
     assert_eq!(shot.layout.unwrap().folder, "art/shots");
     let root = h.rig.project.root.clone();

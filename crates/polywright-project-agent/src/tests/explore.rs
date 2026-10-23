@@ -337,6 +337,10 @@ fn an_adopted_kind_from_the_proposal_reads_its_crates_in_place() {
         image_alpha: false,
         image_pixel_art: false,
         glob: glob.map(str::to_string),
+        animation_size: None,
+        animation_fps: None,
+        animation_storage: None,
+        animation_states: None,
     };
     let proposed = ProposedKind {
         id: "crate".to_string(),
