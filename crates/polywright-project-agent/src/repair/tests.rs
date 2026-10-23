@@ -56,6 +56,7 @@ fn need(stage: &str, reads: &[&str], writes: &[&str], tools: bool) -> StageNeed 
         reads: reads.iter().map(|s| s.to_string()).collect(),
         writes: writes.iter().map(|s| s.to_string()).collect(),
         tools,
+        clarity: Default::default(),
     }
 }
 

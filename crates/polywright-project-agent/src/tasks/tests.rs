@@ -157,6 +157,7 @@ fn reports_say_what_happened() {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     };
     let empty = TaskResult {
         notes: vec!["git was busy".to_string()],
@@ -202,6 +203,7 @@ fn a_report_says_what_became_of_the_changes() {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     };
     let conflict = polywright_core::task::OpenConflict {
         path: "a.js".to_string(),
@@ -302,6 +304,7 @@ fn guide_me_asks_before_running_a_specialist() {
         target: None,
         new_panels: Vec::new(),
         focus: None,
+        ambiguous: false,
     };
     let question = dispatch_question(&args);
     assert_eq!(

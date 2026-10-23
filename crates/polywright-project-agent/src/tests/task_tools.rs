@@ -404,3 +404,41 @@ fn guide_me_asks_before_a_follow_up_too() {
     );
     h.stop();
 }
+
+#[test]
+fn a_follow_up_on_an_ambiguous_task_is_ambiguous_too() {
+    let rig = Rig::new(Vec::new());
+    let mut args = dispatch_args("coder");
+    args["ambiguous"] = json!(true);
+    rig.reasoner
+        .push(calls(vec![call("d", DISPATCH_SPECIALIST, args)]));
+    rig.reasoner.push(reply("Started."));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Something is off with the colours");
+    let task = h.task_started();
+    h.turn_finished();
+    finish(&h, &task, TaskStatus::Succeeded, "Found it.");
+    card(&mut h, &task);
+    let got = ask(
+        &mut h,
+        vec![call(
+            "next",
+            FOLLOW_UP_TASK,
+            json!({"from": task.0, "title": "Fix it", "task": "Fix what you found."}),
+        )],
+    );
+    assert!(!got[0].1, "{}", got[0].0);
+    h.rig.backend.wait_started(2);
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    let flags: Vec<(String, bool)> = saved
+        .iter()
+        .map(|record| (record.title.clone(), record.ambiguous))
+        .collect();
+    assert!(
+        flags.contains(&("Make it blue".to_string(), true)),
+        "{flags:?}"
+    );
+    assert!(flags.contains(&("Fix it".to_string(), true)), "{flags:?}");
+    h.stop();
+}

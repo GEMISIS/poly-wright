@@ -95,13 +95,10 @@ fn glob(pattern: &str, text: &str) -> bool {
     left.ends_with(last)
 }
 
-/// The id of `model` without a gateway's `vendor/` prefix, lowercase.
+/// The id of `model` without a gateway's `vendor/` prefix, lowercase, a
+/// Muse text model by its one name ([`super::resolve::bare_id`]).
 fn id_of(model: &str) -> String {
-    model
-        .rsplit('/')
-        .next()
-        .unwrap_or(model)
-        .to_ascii_lowercase()
+    super::resolve::bare_id(model).to_ascii_lowercase()
 }
 
 /// How well `model` (an id, bare or with a vendor prefix) suits `purpose`.

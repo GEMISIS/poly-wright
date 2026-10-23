@@ -14,6 +14,7 @@ fn args(live_view: bool) -> DispatchArgs {
         target: None,
         new_panels: Vec::new(),
         focus: None,
+        ambiguous: false,
     }
 }
 

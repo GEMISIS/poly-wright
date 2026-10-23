@@ -178,6 +178,7 @@ impl Service {
             meta_preference: self.last_meta(),
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
+            deeper_model: settings.deeper_model,
         }
     }
 

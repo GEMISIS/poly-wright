@@ -60,6 +60,7 @@ fn record(name: &str, status: TaskStatus) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

@@ -330,6 +330,7 @@ impl Service {
                 target: None,
                 new_panels: Vec::new(),
                 focus: None,
+                ambiguous: false,
             };
             self.state()
                 .starting_agents

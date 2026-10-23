@@ -135,6 +135,9 @@ pub(crate) struct State {
     /// How long the explorer may run; [`crate::explore::EXPLORE_WAIT`]
     /// unless a test says otherwise.
     pub(crate) explore_wait: Option<std::time::Duration>,
+    /// The model each setup interview runs on, chosen at its first turn
+    /// ([`crate::deeper`]).
+    pub(crate) interview_models: BTreeMap<ConversationId, String>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -214,6 +217,9 @@ pub(crate) struct Service {
     /// The input types of the Project Agent's model, by model id, once the
     /// backend's catalog has said ([`crate::selector`]).
     pub(crate) model_inputs: Mutex<BTreeMap<String, Vec<String>>>,
+    /// What Leviath reported the last time it was read: its models,
+    /// providers and provider order ([`crate::deeper`]).
+    pub(crate) known_models: Mutex<Option<Arc<crate::capabilities::Snapshot>>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -272,6 +278,7 @@ impl Service {
             step_clock: Mutex::new(HashMap::new()),
             inline_ms: AtomicU64::new(INLINE_MS),
             model_inputs: Mutex::new(BTreeMap::new()),
+            known_models: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -432,6 +439,9 @@ impl Service {
             Command::LoadHistory => self.spawn(Box::new(|service| service.emit_history())),
             Command::SetCommitLanded(on) => {
                 self.change_settings(&mut |settings| settings.commit_landed = on);
+            }
+            Command::SetDeeperModel(on) => {
+                self.change_settings(&mut |settings| settings.deeper_model = on);
             }
             Command::LoadDecisions => {
                 let ledger = self.ledger();

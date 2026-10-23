@@ -1167,6 +1167,7 @@ pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     };
     rig.store.inner.save_task(&left).unwrap();
     (rig, task)

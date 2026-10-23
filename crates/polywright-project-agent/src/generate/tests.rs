@@ -54,6 +54,7 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

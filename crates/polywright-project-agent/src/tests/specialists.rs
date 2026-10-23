@@ -145,7 +145,12 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         FakeBackendCall::ValidateGraph(graph) => Some(graph),
         _ => None,
     });
-    assert_eq!(checked, Some(saved[0].graph.clone()));
+    // Each stage is saved with whether its work is defined or open, from its
+    // words; Leviath checks the graph without the marking it doesn't know.
+    assert_eq!(saved[0].graph["stages"][0]["clarity"], "defined");
+    let mut unmarked = saved[0].graph.clone();
+    polywright_core::capability::clarity::take(&mut unmarked);
+    assert_eq!(checked, Some(unmarked));
     h.stop();
 }
 

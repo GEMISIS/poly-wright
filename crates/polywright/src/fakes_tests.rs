@@ -195,6 +195,7 @@ pub(crate) fn ready_report() -> SetupReport {
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        deeper_model: false,
     }
 }
 
@@ -221,6 +222,7 @@ pub(crate) fn bare_report() -> SetupReport {
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        deeper_model: false,
     }
 }
 
@@ -324,5 +326,6 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }

@@ -486,7 +486,13 @@ impl Service {
             if rounds >= MAX_TOOL_ROUNDS {
                 return End::Capped;
             }
-            let request = context::request(self, self.agent(kind), &records, turn.cancel.clone());
+            let mut request =
+                context::request(self, self.agent(kind), &records, turn.cancel.clone());
+            // The setup interview clarifies what the user wants: open work,
+            // on the deeper Muse model when the user allows it.
+            if let polywright_core::conversation::ConversationKind::Creator(_) = kind {
+                self.interview(id, &mut request);
+            }
             let sink = self.turn_sink(id, turn);
             let outcome = match self.runtime.block_on(self.reasoner.turn(request, sink)) {
                 Ok(outcome) => outcome,

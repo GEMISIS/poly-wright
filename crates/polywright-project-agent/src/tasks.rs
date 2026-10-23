@@ -433,6 +433,7 @@ impl Service {
             auto_approved: Vec::new(),
             landing: handed.landing(),
             resolves: resolving.map(|resolving| resolving.task),
+            ambiguous: args.ambiguous,
         };
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&workspace, &error));
@@ -493,7 +494,14 @@ impl Service {
         if self.project_specialist(&args.specialist).is_some() {
             crate::declared::declare_context(&mut graph, &context);
         }
-        self.meta_first(&mut graph);
+        let deeper = self.launch_graph(&mut graph, args.ambiguous);
+        if !deeper.is_empty() {
+            let text = deeper.join(" ");
+            self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text,
+            });
+        }
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,

@@ -261,7 +261,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "items": ["shot/opening", "character/mira"],
             "target": "shot/opening",
             "new_panels": [],
-            "focus": "the todo list's UI"
+            "focus": "the todo list's UI",
+            "ambiguous": true
         }),
     );
     // The panel designer's dispatch names its new panels and no items.
@@ -3251,4 +3252,44 @@ fn the_creators_keep_the_interview_short() {
             .instructions
             .contains("never what an earlier answer settles"),
     );
+}
+
+#[test]
+fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
+    use polywright_core::capability::clarity::{Clarity, marked};
+    let open: BTreeSet<(&str, &str)> = [
+        (INVESTIGATOR_ID, "investigate"),
+        (AGENT_CREATOR_ID, "design"),
+        (PANEL_DESIGNER_ID, "plan"),
+        (PROVIDER_SCOUT_ID, "research"),
+        (CODER_ID, "reassess"),
+    ]
+    .into();
+    let by_task: BTreeSet<(&str, &str)> = [
+        (CODER_ID, "discover"),
+        (CODER_ID, "plan"),
+        (SCAFFOLDER_ID, "plan"),
+        (PANEL_DESIGNER_ID, "survey"),
+        (AGENT_CREATOR_ID, "study"),
+    ]
+    .into();
+    let catalog = catalog();
+    let mut graphs = every_graph(&catalog);
+    graphs.push(&catalog.conflict_resolver);
+    for SpecialistDefinition { id, graph, .. } in graphs {
+        for stage in stages(graph) {
+            let name = stage["name"].as_str().expect("a name");
+            let key = (id.as_str(), name);
+            let want = match (open.contains(&key), by_task.contains(&key)) {
+                (true, _) => Clarity::Open,
+                (_, true) => Clarity::ByTask,
+                _ => Clarity::Defined,
+            };
+            assert_eq!(marked(stage), Some(want), "{id}: {name}");
+            // Routing fills the model: a graph names Muse Spark alone.
+            if let Some(models) = stage["model"]["models"].as_array() {
+                assert_eq!(models[0]["model"], MUSE_MODEL, "{id}: {name}");
+            }
+        }
+    }
 }

@@ -6,7 +6,9 @@
 //! it calls tools. [`resolve`] answers with a [`StagePick`]:
 //!
 //! - **Text, or reads Muse covers**: Meta's Muse Spark ([`MUSE_SPARK`]), on
-//!   the route the user's provider order gives it.
+//!   the route the user's provider order gives it. A stage whose work is
+//!   open ([`Clarity::Open`]) runs on Muse Wonder ([`MUSE_WONDER`]) instead
+//!   when it is set up and fits, Muse Spark when it isn't.
 //! - **Anything else**: the configured model that covers every type, Meta's
 //!   own first (such as `muse-image-1.0` for pictures), then the user's
 //!   provider order, then the lowest price.
@@ -31,6 +33,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::clarity::Clarity;
 use super::{
     ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
     can_browse, connect_how, handles, make_purpose, purposes, suits_all,
@@ -38,6 +41,21 @@ use super::{
 
 /// Meta's text model, which every stage that reads and writes text runs on.
 pub const MUSE_SPARK: &str = "muse-spark-1.3";
+
+/// Meta's deeper text model, for a stage whose work is open: investigating
+/// unknowns, clarifying requirements, designing for an open ask. It costs
+/// several times what Muse Spark does, so only open work runs on it, and
+/// only when the user allows it.
+pub const MUSE_WONDER: &str = "muse-wonder-1.0";
+
+/// The spellings of Muse's text models that name the same model, each with
+/// the one name PolyWright uses for it.
+const MUSE_NAMES: [(&str, &str); 4] = [
+    ("muse-spark", MUSE_SPARK),
+    (MUSE_SPARK, MUSE_SPARK),
+    ("muse-wonder", MUSE_WONDER),
+    (MUSE_WONDER, MUSE_WONDER),
+];
 
 /// Meta's provider id in Leviath.
 pub const META: &str = "meta";
@@ -61,6 +79,17 @@ pub struct StageNeed {
     /// or `prose`, which orders models made for it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    /// Whether its work is defined or open. [`resolve`] runs an
+    /// [`Clarity::Open`] stage on Muse Wonder when it fits; the caller
+    /// settles [`Clarity::ByTask`] by the task first, and leaves a stage
+    /// [`Clarity::Defined`] when the user keeps everything on Muse Spark.
+    #[serde(default, skip_serializing_if = "is_defined")]
+    pub clarity: Clarity,
+}
+
+/// Whether `clarity` is the default, defined.
+fn is_defined(clarity: &Clarity) -> bool {
+    *clarity == Clarity::Defined
 }
 
 impl StageNeed {
@@ -241,7 +270,7 @@ pub fn pin_meta(graph: &mut Value, catalog: &Catalog<'_>) -> bool {
         catalog
             .models
             .iter()
-            .any(|model| model.configured && model.provider == META && model.model == id)
+            .any(|model| model.configured && model.provider == META && bare_id(&model.model) == id)
     };
     let mut changed = false;
     let stages = graph
@@ -259,7 +288,7 @@ pub fn pin_meta(graph: &mut Value, catalog: &Catalog<'_>) -> bool {
         };
         let mut pinned = Vec::with_capacity(models.len());
         for entry in models.drain(..) {
-            let id = entry["model"].as_str().unwrap_or_default();
+            let id = bare_id(entry["model"].as_str().unwrap_or_default());
             let bare = entry.get("provider").is_none() && id.starts_with("muse-");
             if bare && served(id) {
                 let pin = json!({"provider": META, "model": id});
@@ -276,9 +305,15 @@ pub fn pin_meta(graph: &mut Value, catalog: &Catalog<'_>) -> bool {
 }
 
 /// The model id a bare name gives: a gateway's `vendor/model` id answers to
-/// its last part, as Leviath matches it.
+/// its last part, as Leviath matches it. Every spelling of a Muse text
+/// model (`muse-wonder`, `meta/muse-wonder`, `Muse-Wonder-1.0`) gives its
+/// one name ([`MUSE_WONDER`], [`MUSE_SPARK`]).
 pub fn bare_id(model: &str) -> &str {
-    model.rsplit('/').next().unwrap_or(model)
+    let id = model.rsplit('/').next().unwrap_or(model);
+    MUSE_NAMES
+        .iter()
+        .find(|(spelling, _)| id.eq_ignore_ascii_case(spelling))
+        .map_or(id, |(_, name)| name)
 }
 
 /// Whether `model` is one of Meta's Muse models, on Meta or a gateway.
@@ -316,20 +351,27 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .filter(pool)
         .collect();
     // Text, and reads Muse Spark covers, stay on Muse Spark, on the route
-    // the user's order gives it.
-    if need.writes.is_empty() {
-        let mut spark: Vec<&ModelInfo> = configured
+    // the user's order gives it; open work goes to Muse Wonder first, when
+    // Meta serves it and it fits (its price is Meta's, which the setting
+    // states).
+    let texts: &[&str] = match need.clarity {
+        Clarity::Open => &[MUSE_WONDER, MUSE_SPARK],
+        Clarity::Defined | Clarity::ByTask => &[MUSE_SPARK],
+    };
+    for text in texts.iter().filter(|_| need.writes.is_empty()) {
+        let mut muse: Vec<&ModelInfo> = configured
             .iter()
             .copied()
-            .filter(|model| bare_id(&model.model) == MUSE_SPARK && need.runs_on(model, &needs))
+            .filter(|model| bare_id(&model.model) == *text && need.runs_on(model, &needs))
+            .filter(|model| *text != MUSE_WONDER || model.provider == META)
             .collect();
-        spark.sort_by_key(|model| {
+        muse.sort_by_key(|model| {
             (
                 model.provider != META,
                 place(catalog.order, &model.provider),
             )
         });
-        if let Some(best) = spark.first() {
+        if let Some(best) = muse.first() {
             return chosen(best, catalog);
         }
     }
@@ -541,6 +583,11 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
     let stage = &need.stage;
     let what = what(need);
     match pick {
+        StagePick::Model { route, .. } if bare_id(&route.model) == MUSE_WONDER => format!(
+            "{stage} runs on Meta's Muse Wonder, with Muse Spark behind it: its work is open, \
+             needing investigation and clarity before it can be done, and you allow the deeper \
+             model for ambiguous work."
+        ),
         StagePick::Model { route, .. } if on_meta(route) => format!(
             "{stage} runs on Meta's {}, through Meta's own API first and then your provider \
              order if Meta is unavailable: it {what}.",

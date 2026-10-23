@@ -238,6 +238,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 

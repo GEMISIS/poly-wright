@@ -532,6 +532,7 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
         .find(|guide| guide.provider == provider)
 }
 
+pub mod clarity;
 pub mod purposes;
 pub mod resolve;
 pub mod routing;

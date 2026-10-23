@@ -132,6 +132,7 @@ regions = [
 [[graph.stages]]
 name = "investigate"
 description = "Read the files that answer the question and record the evidence"
+clarity = "open"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 30
@@ -195,6 +196,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Answer the question, with file references"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]

@@ -83,6 +83,7 @@ regions = [
 [[graph.stages]]
 name = "explore"
 description = "Visit every area of the project and record what it is, how it is kept and how its work is done"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "search_files", "context_write", "context_append", "context_read"]
 # PolyWright raises this at launch for a large project: a few reads per
@@ -154,6 +155,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "map"
 description = "Hand back the project map"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]

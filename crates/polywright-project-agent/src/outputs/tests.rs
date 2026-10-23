@@ -77,6 +77,7 @@ fn record(plan: ItemPlan) -> TaskRecord {
             ..TaskLanding::default()
         }),
         resolves: None,
+        ambiguous: false,
     }
 }
 

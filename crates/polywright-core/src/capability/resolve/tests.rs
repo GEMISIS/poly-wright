@@ -63,6 +63,7 @@ fn need(stage: &str, reads: &[&str], writes: &[&str], tools: bool) -> StageNeed 
         reads: reads.iter().map(|s| s.to_string()).collect(),
         writes: writes.iter().map(|s| s.to_string()).collect(),
         tools,
+        clarity: Clarity::Defined,
     }
 }
 
@@ -982,4 +983,167 @@ fn pin_meta_puts_meta_in_front_of_a_bare_muse_entry() {
             .map(Vec::len),
         Some(1)
     );
+}
+
+/// Meta with both Muse text models set up, Wonder with the window Leviath
+/// reports for it.
+fn both_muses(wonder_window: Option<u32>) -> Vec<ModelInfo> {
+    vec![
+        windowed(META, MUSE_SPARK, Some(8_000)),
+        windowed(META, MUSE_WONDER, wonder_window),
+    ]
+}
+
+#[test]
+fn an_open_stage_runs_on_muse_wonder_and_a_defined_one_on_muse_spark() {
+    let models = both_muses(None);
+    let order = names(&[META]);
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let open = StageNeed {
+        clarity: Clarity::Open,
+        ..need("investigate", &[], &[], true)
+    };
+    assert_eq!(
+        resolve(&open, &catalog, Scope::Agent),
+        pick(META, MUSE_WONDER, true)
+    );
+    // Defined work, and work open only by its task (settled by the caller),
+    // stays on Muse Spark.
+    for clarity in [Clarity::Defined, Clarity::ByTask] {
+        let stage = StageNeed {
+            clarity,
+            ..open.clone()
+        };
+        assert_eq!(
+            resolve(&stage, &catalog, Scope::Agent),
+            pick(META, MUSE_SPARK, true)
+        );
+    }
+    // Open media work runs on the model that makes it.
+    let makes = StageNeed {
+        clarity: Clarity::Open,
+        ..need("render", &[], &["image/*"], false)
+    };
+    let painter = [
+        models[1].clone(),
+        model("a", "painter", &["text/*"], &["image/*"]),
+    ];
+    let catalog = Catalog {
+        models: &painter,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&makes, &catalog, Scope::Agent),
+        pick("a", "painter", false)
+    );
+}
+
+#[test]
+fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() {
+    let open = StageNeed {
+        clarity: Clarity::Open,
+        ..need("investigate", &[], &[], true)
+    };
+    let order = names(&[META]);
+    let unset = vec![
+        windowed(META, MUSE_SPARK, None),
+        off(windowed(META, MUSE_WONDER, None)),
+    ];
+    let small = both_muses(Some(32_000));
+    let toolless_wonder = vec![
+        windowed(META, MUSE_SPARK, None),
+        toolless(windowed(META, MUSE_WONDER, None)),
+    ];
+    let absent = vec![windowed(META, MUSE_SPARK, None)];
+    // On a gateway alone it isn't Meta's, at Meta's price: not used.
+    let gateway = vec![
+        windowed(META, MUSE_SPARK, None),
+        windowed("openrouter", "meta/muse-wonder-1.0", None),
+    ];
+    for models in [&unset, &small, &toolless_wonder, &absent, &gateway] {
+        let catalog = Catalog {
+            models,
+            providers: &[],
+            order: &order,
+        };
+        assert_eq!(
+            resolve(&open, &catalog, Scope::Agent),
+            pick(META, MUSE_SPARK, true)
+        );
+    }
+    // Leviath's fallback figure of 128K for a model it has no row for still
+    // browses: only a known small window blocks it.
+    let fallback = both_muses(Some(128_000));
+    let catalog = Catalog {
+        models: &fallback,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&open, &catalog, Scope::Agent),
+        pick(META, MUSE_WONDER, true)
+    );
+}
+
+#[test]
+fn every_spelling_of_a_muse_text_model_is_one_model() {
+    for spelling in [
+        "muse-wonder",
+        "meta/muse-wonder",
+        "muse-wonder-1.0",
+        "meta/muse-wonder-1.0",
+        "Muse-Wonder",
+    ] {
+        assert_eq!(bare_id(spelling), MUSE_WONDER, "{spelling}");
+    }
+    for spelling in ["muse-spark", "meta/muse-spark", "muse-spark-1.3"] {
+        assert_eq!(bare_id(spelling), MUSE_SPARK, "{spelling}");
+    }
+    assert_eq!(bare_id("muse-image-1.0"), "muse-image-1.0");
+    let wonder = model(META, "muse-wonder", &["text/*"], &["text/*"]);
+    assert!(is_muse(&wonder));
+    assert_eq!(
+        purposes::fitness("meta/muse-wonder", "code"),
+        Fitness::Verified
+    );
+    assert_eq!(
+        purposes::fitness("muse-wonder-1.0", "prose"),
+        Fitness::Verified
+    );
+    // A catalog that spells it short still serves the stage, pinned to Meta
+    // under its one name.
+    let models = vec![wonder];
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &names(&[META]),
+    };
+    let mut graph = json!({"stages": [
+        {"name": "a", "model": {"models": [{"model": "muse-wonder"}]}},
+    ]});
+    assert!(pin_meta(&mut graph, &catalog));
+    assert_eq!(
+        graph["stages"][0]["model"]["models"],
+        json!([{"provider": META, "model": MUSE_WONDER}, {"model": "muse-wonder"}])
+    );
+}
+
+#[test]
+fn an_open_stage_on_muse_wonder_says_why() {
+    let open = StageNeed {
+        clarity: Clarity::Open,
+        ..need("investigate", &[], &[], true)
+    };
+    let said = reason(&open, &pick(META, MUSE_WONDER, true));
+    assert!(said.starts_with("investigate runs on Meta's Muse Wonder, with Muse Spark behind it"));
+    assert!(said.contains("needing investigation and clarity"));
+    let json = serde_json::to_value(&open).unwrap();
+    assert_eq!(json["clarity"], "open");
+    let defined = serde_json::to_value(need("x", &[], &[], false)).unwrap();
+    assert_eq!(defined.get("clarity"), None);
 }

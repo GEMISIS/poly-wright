@@ -104,6 +104,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        ambiguous: false,
     }
 }
 
@@ -238,6 +239,7 @@ pub(crate) fn ready_report() -> SetupReport {
         },
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        deeper_model: false,
     }
 }
 
@@ -296,6 +298,7 @@ pub(crate) fn missing_report() -> SetupReport {
         meta_preference: ProviderPreference::Unknown,
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        deeper_model: false,
     }
 }
 

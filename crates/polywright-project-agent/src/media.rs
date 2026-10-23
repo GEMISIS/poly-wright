@@ -181,6 +181,7 @@ pub(crate) fn section(
                 Direction::Write => vec![one.mime.clone()],
             },
             tools: false,
+            clarity: Default::default(),
         };
         let made = routing::resolve_routed(&need(Direction::Write), &catalog, Scope::Agent, tables);
         let read = routing::resolve_routed(&need(Direction::Read), &catalog, Scope::InApp, tables);

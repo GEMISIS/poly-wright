@@ -91,6 +91,7 @@ fn render() -> StageNeed {
         reads: vec!["image/*".to_string()],
         writes: vec!["image/*".to_string()],
         tools: false,
+        clarity: Default::default(),
     }
 }
 
