@@ -417,14 +417,16 @@ fn a_media_stage_prompts_from_the_brief_and_hides_what_polywright_declares() {
     assert_eq!(graph["stages"][0].get("hide"), None);
     assert_eq!(graph["stages"][2].get("prompt_regions"), None);
     // The outcome edges that skipped the gate are gone; the gated edge and
-    // the plan's way to its report stay.
+    // the plan's way to its report stay, and a plan cut off at its limit
+    // renders from the seeded brief.
     let names: Vec<&str> = graph["edges"]
         .as_array()
         .unwrap()
         .iter()
         .map(|edge| edge["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["done", "report"]);
+    assert_eq!(names, ["done", "report", "render_on_seed"]);
+    assert_eq!(graph["edges"][2]["when"], "max_iterations");
     // A second pass changes nothing.
     assert!(!media_stages(&mut graph, &registry));
 }
@@ -630,19 +632,23 @@ fn only_a_planner_s_failures_are_cut_from_a_media_stage_and_a_way_out_is_kept() 
     assert!(media_stages(&mut graph, &registry));
     let edges = graph["edges"].as_array().unwrap();
     let names: Vec<&str> = edges.iter().map(|e| e["name"].as_str().unwrap()).collect();
-    // The ones that go on from a plan that worked are gated, not dropped.
-    assert_eq!(names, ["done", "pick"]);
+    // The ones that go on from a plan that worked are gated, not dropped;
+    // those at its limit stay ungated, to render from the seeded brief, so
+    // no fallback is added.
+    assert_eq!(names, ["done", "pick", "maxed", "stuck"]);
     assert!(
-        edges
+        edges[..2]
             .iter()
             .all(|edge| edge["gate"]["require_regions"] == json!(["brief"]))
     );
+    assert!(edges[2..].iter().all(|edge| edge.get("gate").is_none()));
 
     // When the failure is the planner's only way out, it stays, gated.
     let mut only = music_graph();
     only["edges"] = json!([{"name": "failed", "from": "plan", "to": "render", "when": "error"}]);
     assert!(media_stages(&mut only, &registry));
-    assert_eq!(only["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(only["edges"].as_array().unwrap().len(), 2);
+    assert_eq!(only["edges"][1]["name"], "render_on_seed");
     assert_eq!(
         only["edges"][0]["gate"]["require_regions"],
         json!(["brief"])
@@ -661,7 +667,7 @@ fn only_a_planner_s_failures_are_cut_from_a_media_stage_and_a_way_out_is_kept() 
         .iter()
         .map(|e| e["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["failed", "report"]);
+    assert_eq!(names, ["failed", "report", "render_on_seed"]);
 }
 
 #[test]

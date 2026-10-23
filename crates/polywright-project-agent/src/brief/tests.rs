@@ -1,0 +1,179 @@
+//! Finding the gated media stages, their fallback edges, and the brief
+//! PolyWright drafts for them.
+
+use polywright_core::item::{ItemKey, ItemRecord};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::tests::kinds::{handing, with_story};
+use crate::tests::support::Rig;
+
+/// A graph that plans, then draws once `brief` is written.
+fn gated_graph() -> Value {
+    json!({
+        "stages": [
+            {"name": "plan"},
+            {"name": "draw", "mode": "output"},
+            {"name": "check"}
+        ],
+        "edges": [
+            {"name": "draw", "from": "plan", "to": "draw",
+             "gate": {"require_region_updated": "brief"}}
+        ]
+    })
+}
+
+fn record(text: &str) -> ItemRecord {
+    let key = ItemKey::parse(text).unwrap();
+    ItemRecord::new(key.kind, key.id)
+}
+
+fn plan_to_draw() -> Gated {
+    Gated {
+        region: "brief".to_string(),
+        from: "plan".to_string(),
+        to: "draw".to_string(),
+    }
+}
+
+#[test]
+fn an_edge_gated_on_a_region_into_an_output_stage_is_found() {
+    assert_eq!(gated(&gated_graph()), [plan_to_draw()]);
+}
+
+#[test]
+fn an_edge_requiring_regions_is_gated_on_each() {
+    let mut graph = gated_graph();
+    graph["edges"][0]["gate"] = json!({"require_regions": ["brief", "notes"]});
+    let found = gated(&graph);
+    let regions: Vec<&str> = found.iter().map(|edge| edge.region.as_str()).collect();
+    assert_eq!(regions, ["brief", "notes"]);
+}
+
+#[test]
+fn edges_without_a_region_gate_or_into_other_stages_are_not() {
+    let mut graph = gated_graph();
+    graph["edges"] = json!([
+        {"from": "plan", "to": "draw"},
+        {"from": "plan", "to": "draw", "gate": {"require_regions": [7]}},
+        {"from": "draw", "to": "draw", "gate": {"require_region_updated": "brief"}},
+        {"from": "plan", "to": "check", "gate": {"require_region_updated": "brief"}},
+        {"to": "draw", "gate": {"require_region_updated": "brief"}},
+        {"from": "plan", "gate": {"require_region_updated": "brief"}}
+    ]);
+    assert!(gated(&graph).is_empty());
+    assert!(gated(&json!({})).is_empty());
+}
+
+#[test]
+fn a_gated_stage_falls_back_to_its_media_stage_at_its_limit() {
+    let mut graph = gated_graph();
+    let found = gated(&graph);
+    assert!(fall_back(&mut graph, &found));
+    let edges = graph["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    assert_eq!(
+        edges[1],
+        json!({
+            "name": "draw_on_seed",
+            "from": "plan",
+            "to": "draw",
+            "when": "max_iterations",
+            "hint": ON_SEED,
+        })
+    );
+}
+
+#[test]
+fn a_stage_with_its_own_limit_edge_gets_no_second_one() {
+    let mut graph = gated_graph();
+    let edges = graph["edges"].as_array_mut().unwrap();
+    edges.push(json!({"from": "plan", "to": "check", "when": "max_iterations"}));
+    let before = graph.clone();
+    assert!(!fall_back(&mut graph, &[plan_to_draw()]));
+    assert_eq!(graph, before);
+}
+
+#[test]
+fn a_graph_without_edges_gets_the_fallback_as_its_first() {
+    let mut graph = json!({});
+    fall_back(&mut graph, &[plan_to_draw()]);
+    assert_eq!(graph["edges"][0]["name"], "draw_on_seed");
+}
+
+#[test]
+fn an_item_line_names_it_and_lists_its_other_fields() {
+    let mut shot = record("shot/opening");
+    shot.fields
+        .insert("title".to_string(), json!("The opening"));
+    shot.fields.insert("beats".to_string(), json!(3));
+    shot.fields.insert("mood".to_string(), json!("quiet"));
+    assert_eq!(
+        item_line(&shot),
+        "shot \"The opening\"; beats: 3; mood: quiet"
+    );
+    // A name wins over a title, which is then just another field.
+    shot.fields.insert("name".to_string(), json!("Opening"));
+    assert_eq!(
+        item_line(&shot),
+        "shot \"Opening\"; beats: 3; mood: quiet; title: The opening"
+    );
+}
+
+#[test]
+fn an_item_line_without_a_name_uses_its_id() {
+    let mut mira = record("character/mira");
+    assert_eq!(item_line(&mira), "character mira");
+    mira.fields
+        .insert("name".to_string(), json!(["not", "text"]));
+    assert_eq!(item_line(&mira), "character mira; name: [\"not\",\"text\"]");
+}
+
+#[test]
+fn a_seed_is_the_task_what_it_is_for_and_what_to_keep_to() {
+    let lines = vec![
+        "- shot \"The opening\"".to_string(),
+        "  - its characters: character mira".to_string(),
+    ];
+    let constraints = vec![
+        "no text".to_string(),
+        " ".to_string(),
+        " square ".to_string(),
+    ];
+    assert_eq!(
+        seed("  Draw the opening  ", &lines, &constraints),
+        "Draw the opening\n\nWhat it is for:\n- shot \"The opening\"\n  - its characters: \
+         character mira\n\nKeep to: no text; square"
+    );
+    assert_eq!(seed("Draw it", &[], &[" ".to_string()]), "Draw it");
+}
+
+#[test]
+fn a_brief_the_task_already_sends_is_kept_and_items_without_records_are_skipped() {
+    let unit = Rig::new(Vec::new()).unit();
+    with_story(&unit.rig);
+    let mut args = handing(
+        "storyboard-artist",
+        &["shot/opening", "shot/opening", "not an item"],
+        Some("shot/closing"),
+    );
+    args.constraints = vec!["no text".to_string()];
+    let mut graph = gated_graph();
+    let mut context = vec![("brief".to_string(), "mine".to_string())];
+    unit.service.seed_briefs(&args, &mut graph, &mut context);
+    assert_eq!(context, [("brief".to_string(), "mine".to_string())]);
+    assert_eq!(graph["edges"][1]["name"], "draw_on_seed");
+    // The opening once, with Mira; the closing has no record, the dock
+    // neither, and the text that names no item is skipped.
+    assert_eq!(
+        unit.service.brief_lines(&args),
+        [
+            "- shot \"The opening\"",
+            "  - its characters: character mira"
+        ]
+    );
+    let mut fresh = Vec::new();
+    unit.service
+        .seed_briefs(&args, &mut gated_graph(), &mut fresh);
+    assert!(fresh[0].1.ends_with("Keep to: no text"), "{}", fresh[0].1);
+}

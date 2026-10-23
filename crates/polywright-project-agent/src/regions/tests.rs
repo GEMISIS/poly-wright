@@ -508,3 +508,53 @@ fn the_sprite_artist_and_gameplay_builder_meet_the_rules() {
         .sum();
     assert!(total <= 100.0, "{total}");
 }
+
+#[test]
+fn the_conversation_becomes_a_sliding_window_and_says_why() {
+    let mut graph = json!({
+        "layout": {"regions": [{"name": "conversation", "kind": "compacting"}]},
+        "stages": [{"name": "plan", "layout": {"regions": [
+            {"name": "conversation", "kind": {"kind": "pinned"}},
+            {"name": "notes", "kind": "compacting"}
+        ]}}]
+    });
+    let reasons = enforce(&mut graph, &facts());
+    let window = json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}});
+    assert_eq!(region(&graph, "conversation")["kind"], window);
+    let own = &graph["stages"][0]["layout"]["regions"];
+    assert_eq!(own[0]["kind"], window);
+    // Only the conversation is a dialogue.
+    assert_eq!(own[1]["kind"], "compacting");
+    let said = why(&reasons, "conversation");
+    assert_eq!(said.len(), 2);
+    assert!(
+        said[0].starts_with("PolyWright made it a sliding_window"),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains("declared compacting"), "{}", said[0]);
+    assert!(said[1].contains("declared pinned"), "{}", said[1]);
+}
+
+#[test]
+fn a_sliding_window_conversation_is_left_alone() {
+    let kind = json!({"kind": "sliding_window", "max_items": 12, "eviction": {"bulk": 4}});
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "conversation", "kind": kind.clone()}
+    ]}});
+    let reasons = enforce(&mut graph, &facts());
+    assert_eq!(region(&graph, "conversation")["kind"], kind);
+    assert!(why(&reasons, "conversation").is_empty());
+}
+
+#[test]
+fn a_saved_agent_s_conversation_is_kept_a_dialogue_at_launch() {
+    let mut graph = json!({"layout": {"regions": [
+        {"name": "conversation", "kind": "compacting"}
+    ]}});
+    keep_dialogue(&mut graph);
+    assert_eq!(
+        region(&graph, "conversation")["kind"]["kind"],
+        "sliding_window"
+    );
+}

@@ -202,10 +202,14 @@ fn a_configured_lyria_model_makes_the_music_and_the_old_graph_is_repaired() {
             "project_map"
         ])
     );
-    // A plan that failed fails the run; it does not render from nothing.
+    // A plan that failed fails the run; one cut off at its limit renders
+    // from the brief PolyWright seeded.
     let edges = request.graph["edges"].as_array().unwrap();
-    assert_eq!(edges.len(), 1);
+    assert_eq!(edges.len(), 2, "{edges:?}");
     assert_eq!(edges[0]["name"], "compose_done");
+    assert_eq!(edges[1]["when"], "max_iterations");
+    assert_eq!(edges[1].get("gate"), None);
+    assert!(request.context.iter().any(|(name, _)| name == "brief"));
     h.stop();
 }
 
@@ -379,8 +383,11 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
     assert_eq!(render["prompt_regions"], json!(["brief"]));
     assert!(render["hide"].as_array().unwrap().contains(&json!("items")));
     let edges = saved.graph["edges"].as_array().unwrap();
-    assert_eq!(edges.len(), 1);
+    assert_eq!(edges.len(), 2, "{edges:?}");
     assert!(edges[0].get("gate").is_some());
+    // At its limit the planner hands on the seeded brief, ungated.
+    assert_eq!(edges[1]["when"], "max_iterations");
+    assert_eq!(edges[1].get("gate"), None);
     h.stop();
 }
 

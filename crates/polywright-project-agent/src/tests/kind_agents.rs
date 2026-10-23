@@ -776,3 +776,112 @@ fn a_project_agent_gets_the_live_view_protocol_as_a_declared_input_not_in_its_ta
     );
     h.stop();
 }
+
+/// The storyboard artist's graph, with a pinned `brief` its plan stage
+/// writes, a compacting conversation, and a draw stage gated on the brief.
+fn briefing_graph() -> serde_json::Value {
+    let mut graph = artist_graph();
+    let regions = graph["layout"]["regions"].as_array_mut().unwrap();
+    regions.push(json!({"name": "brief", "kind": "pinned", "budget": "5%"}));
+    regions.push(json!({"name": "conversation", "kind": "compacting", "budget": "20%"}));
+    graph["edges"][0]["gate"] = json!({"require_region_updated": "brief"});
+    graph
+}
+
+/// The request a dispatch of the storyboard artist, designed as `graph`,
+/// sends for the opening shot.
+fn briefed(graph: serde_json::Value) -> polywright_backend::TaskRequest {
+    let args = json!({
+        "specialist": "storyboard-artist",
+        "title": "Draw the opening",
+        "task": "Draw the opening shot's frame",
+        "items": ["shot/opening"]
+    });
+    let rig = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
+        reply("Started."),
+    ])
+    .settings(polywright_core::settings::UserSettings {
+        autonomy: polywright_core::decision::AutonomyLevel::Autonomous,
+        ..polywright_core::settings::UserSettings::default()
+    });
+    with_story(&rig);
+    let mut briefing = artist();
+    briefing.graph = graph;
+    rig.store.inner.save_specialist(&briefing).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let h = started(rig);
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    h.stop();
+    request
+}
+
+/// The edges of `request`'s graph named `name`.
+fn edges_named(request: &polywright_backend::TaskRequest, name: &str) -> usize {
+    let edges = request.graph["edges"].as_array().unwrap();
+    edges.iter().filter(|edge| edge["name"] == name).count()
+}
+
+#[test]
+fn a_media_stage_gated_on_its_brief_starts_from_a_seeded_one() {
+    let request = briefed(briefing_graph());
+    let brief = request
+        .context
+        .iter()
+        .find(|(name, _)| name == "brief")
+        .map(|(_, text)| text.clone())
+        .expect("the brief is seeded");
+    assert!(
+        brief.starts_with("Draw the opening shot's frame"),
+        "{brief}"
+    );
+    assert!(brief.contains("shot \"The opening\""), "{brief}");
+    // Mira has a record and is listed; the dock has none and is not.
+    assert!(
+        brief.contains("  - its characters: character mira"),
+        "{brief}"
+    );
+    assert!(!brief.contains("dock"), "{brief}");
+    let declared = request.graph["inputs"].as_array().unwrap();
+    let input = declared
+        .iter()
+        .find(|input| input["name"] == "brief")
+        .unwrap();
+    assert_eq!(input["binds"][0]["region"], "brief");
+    let edges = request.graph["edges"].as_array().unwrap();
+    let fallback = edges
+        .iter()
+        .find(|edge| edge["name"] == "draw_on_seed")
+        .unwrap();
+    assert_eq!(fallback["from"], "plan");
+    assert_eq!(fallback["to"], "draw");
+    assert_eq!(fallback["when"], "max_iterations");
+    let regions = request.graph["layout"]["regions"].as_array().unwrap();
+    let conversation = regions
+        .iter()
+        .find(|region| region["name"] == "conversation")
+        .unwrap();
+    assert_eq!(conversation["kind"]["kind"], "sliding_window");
+}
+
+#[test]
+fn a_graph_with_no_gated_media_stage_gets_no_brief() {
+    let request = briefed(artist_graph());
+    assert!(request.context.iter().all(|(name, _)| name != "brief"));
+    assert_eq!(request.graph["edges"], artist_graph()["edges"]);
+}
+
+#[test]
+fn a_stage_that_already_ends_at_its_limit_gets_no_second_edge() {
+    let mut graph = briefing_graph();
+    let edges = graph["edges"].as_array_mut().unwrap();
+    edges.push(json!({"name": "give_up", "from": "plan", "to": "draw", "when": "max_iterations"}));
+    let request = briefed(graph);
+    assert_eq!(edges_named(&request, "draw_on_seed"), 0);
+    assert_eq!(edges_named(&request, "give_up"), 1);
+    // The planner's own edge at its limit survives readying, ungated.
+    let edges = request.graph["edges"].as_array().unwrap();
+    let give_up = edges.iter().find(|edge| edge["name"] == "give_up").unwrap();
+    assert_eq!(give_up.get("gate"), None);
+    assert!(request.context.iter().any(|(name, _)| name == "brief"));
+}

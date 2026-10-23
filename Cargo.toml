@@ -230,9 +230,9 @@ apollo-compiler = "1"
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "2e60bba3568e40ca4c826299beb1aa1659381beb" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "1e0b027432c40401ed2962a265b90dfb86f390c5" }
 # Tests only: the graph checker a design is held to, run in process.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "2e60bba3568e40ca4c826299beb1aa1659381beb" }
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "1e0b027432c40401ed2962a265b90dfb86f390c5" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,
