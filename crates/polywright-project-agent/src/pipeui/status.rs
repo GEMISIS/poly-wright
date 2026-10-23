@@ -409,11 +409,12 @@ fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &text[..end])
+    let kept: String = text
+        .char_indices()
+        .take_while(|(at, ch)| at + ch.len_utf8() <= max)
+        .map(|(_, ch)| ch)
+        .collect();
+    format!("{kept}...")
 }
 
 /// `files` counted by how they changed, in words: "2 edited, 1 added".
