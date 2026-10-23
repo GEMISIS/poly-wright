@@ -3,67 +3,69 @@
 //!
 //! "Never reached the sink" sends a builder to read every pipe. The smoke
 //! run knows more: which transforms ran when the control was used, and
-//! whether each produced anything. The first that didn't is where the value
-//! stopped, so that is what the error names.
+//! whether each produced anything. The value spreads from the control
+//! through what produced something; a transform it reaches that did not run,
+//! or ran and produced nothing, from which the sink can still be reached, is
+//! where it stopped. Transforms on paths the control never exercised are
+//! never blamed.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// The shortest chain of nodes from `from` to `to` through `next`, both
-/// ends included; empty when there is none.
-pub(super) fn chain(
-    next: &BTreeMap<String, BTreeSet<String>>,
-    from: &str,
-    to: &str,
-) -> Vec<String> {
-    let mut came: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut queue: VecDeque<&str> = VecDeque::from([from]);
-    while let Some(at) = queue.pop_front() {
-        if at == to {
-            break;
-        }
+/// Whether `to` can be reached from `from` through `next`.
+fn reaches(next: &BTreeMap<String, BTreeSet<String>>, from: &str, to: &str) -> bool {
+    let mut seen: BTreeSet<&str> = BTreeSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(at) = stack.pop() {
         for step in next.get(at).into_iter().flatten() {
-            if step != from && !came.contains_key(step.as_str()) {
-                came.insert(step, at);
-                queue.push_back(step);
+            if step == to {
+                return true;
+            }
+            if seen.insert(step) {
+                stack.push(step);
             }
         }
     }
-    let mut path = vec![to];
-    while let Some(&before) = path.last().and_then(|at| came.get(at)) {
-        path.push(before);
-    }
-    path.reverse();
-    match path.first() {
-        Some(&first) if first == from && path.len() > 1 => {
-            path.into_iter().map(str::to_owned).collect()
-        }
-        _ => Vec::new(),
-    }
+    false
 }
 
-/// What stopped the value from `control` on its way to `sink` along
-/// `path`: the first transform in `transforms` that did not run, or ran
-/// and produced nothing (`ran` says, by node, whether it ever produced).
-pub(super) fn stopped_at(
-    path: &[String],
+/// What stopped the value from `control` on its way to `sink`: the first
+/// transform in `transforms` that the value reached but that did not run, or
+/// ran and produced nothing (`ran` says, by node, whether it ever
+/// produced), with the sink still beyond it.
+pub(super) fn stopped(
+    next: &BTreeMap<String, BTreeSet<String>>,
     transforms: &BTreeSet<String>,
     ran: &BTreeMap<String, bool>,
     control: &str,
     sink: &str,
 ) -> String {
-    let blamed = path
-        .iter()
-        .enumerate()
-        .find(|(_, node)| transforms.contains(*node) && ran.get(*node) != Some(&true));
-    let Some((at, node)) = blamed else {
-        let last = path.iter().rev().nth(1).map_or(control, String::as_str);
+    let mut came: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut queue: VecDeque<&str> = VecDeque::from([control]);
+    let mut stuck: Vec<&str> = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        for step in next.get(at).into_iter().flatten() {
+            let step = step.as_str();
+            if step == control || came.contains_key(step) {
+                continue;
+            }
+            came.insert(step, at);
+            let produced = ran.get(step) == Some(&true);
+            if transforms.contains(step) && !produced {
+                stuck.push(step);
+            } else if step != sink {
+                queue.push_back(step);
+            }
+        }
+    }
+    let blamed = stuck.into_iter().find(|node| reaches(next, node, sink));
+    let Some(node) = blamed else {
+        let last = came.get(sink).copied().unwrap_or(control);
         return format!(
-            "every transform on the way produced a value, so check that `{last}`'s output is \
+            "every transform it reached produced a value, so check that `{last}`'s output is \
              piped to the port `{sink}` accepts (pipe `{last}.<port>` to `{sink}.<port>`)"
         );
     };
-    let before = at.checked_sub(1).and_then(|i| path.get(i));
-    let before = before.map_or(control, String::as_str);
+    let before = came.get(node).copied().unwrap_or(control);
     match ran.get(node) {
         Some(_) => format!(
             "the transform `{node}` ran but its output stayed empty: its `run` must return a \

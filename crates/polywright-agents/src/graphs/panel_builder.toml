@@ -166,6 +166,9 @@ regions = [
     # a builder read whole: each in a region of its own, not the conversation.
     { name = "checks", kind = "clearable", budget = { percent = "4%", max = 24000 }, description = "What the panel check and the format validator last answered.", describe_in_prompt = true },
     { name = "recipes_read", kind = "clearable", budget = { percent = "6%", max = 24000 }, description = "The recipes read whole, to adapt.", describe_in_prompt = true },
+    # The panel format's topics a builder read: apart from the recipes, so
+    # neither pushes the other out.
+    { name = "guides_read", kind = "clearable", budget = { percent = "8%", max = 24000 }, description = "The panel format's topics read whole.", describe_in_prompt = true },
     # A builder's own turns: room for every one.
     { name = "conversation", kind = { kind = "sliding_window", max_items = 64, eviction = { bulk = 16 } }, budget = { percent = "26%", max = 24000 } },
 ]
@@ -251,8 +254,8 @@ own words for its work, and put code-only content (tests, APIs, modules) in
 a panel only when the project is software.
 
 Your answers to tools are already in your prompt under their headings
-(`reading`, `checks`, `recipes_read`): never call context_read to see them
-again, and never read a file you just wrote.
+(`reading`, `checks`, `recipes_read`, `guides_read`): never call context_read to see
+them again, and never read a file you just wrote.
 
 Read more of the format only when you need it, with
 polywright__read_guide {"topic": ...}: an element by its name (its props

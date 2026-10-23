@@ -11,22 +11,23 @@
 //! - an id used twice that nothing refers to is renumbered (one that is
 //!   referred to is left, for the error to name both);
 //! - a transform output left as `*/*` takes the one concrete type the port
-//!   it feeds accepts;
+//!   it feeds accepts (JSON only where a port says it accepts JSON);
 //! - a pipe whose types never fit gets the one builtin that converts them,
-//!   when there is exactly one;
+//!   when there is exactly one and it needs no configuration;
 //! - a `selected-*` script that only stands in for the selection builtin
 //!   is removed and its pipes go to the builtin, when every port it uses
-//!   is one the builtin has.
+//!   (in pipes, params and triggers) is one the builtin has, it is fed the
+//!   items, and no selection input would get a second source.
 //!
 //! A repair that is not obvious is not made: the check's error says what to
-//! do instead ([`super::explain`]).
+//! do instead ([`super::explain`]). Meaning is never changed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pipeui_core::builtins::BUILTINS;
 use pipeui_core::diag::valid_id;
 use pipeui_core::path::is_node_id;
-use pipeui_core::{Code, Mime, MimePattern, Report};
+use pipeui_core::{Code, Mime, MimePattern, PortMode, Report};
 use serde_json::{Map, Value, json};
 
 /// The sections that hold nodes by id.
@@ -66,20 +67,30 @@ pub(crate) fn types(
         .iter()
         .filter(|e| e.code == Code::MimeMismatch)
     {
-        let found = Mismatch::parse(&error.message);
+        // A pipe whose modes fail too needs more than a converter.
+        let moded = report
+            .errors
+            .iter()
+            .any(|other| other.code == Code::ModeMismatch && other.pointer == error.pointer);
+        let found = Mismatch::parse(&error.message).filter(|_| !moded);
         notes.extend(found.and_then(|found| bridge(document, &error.pointer, &found)));
     }
     notes
 }
 
-/// The notes as the text a builder is told after its check.
-pub(crate) fn told(notes: &[String]) -> String {
+/// The notes as the text a builder is told after its check: done in its
+/// file (`in_file`), or only in what the check read of it.
+pub(crate) fn told(notes: &[String], in_file: bool) -> String {
     let lines: Vec<String> = notes.iter().map(|note| format!("- {note}")).collect();
-    format!(
-        "PolyWright repaired these while checking (nothing to change; the panel lands with \
-         them):\n{}",
-        lines.join("\n")
-    )
+    let said = match in_file {
+        true => {
+            "PolyWright repaired these in your file (already done; check again, don't redo them)"
+        }
+        false => {
+            "PolyWright repaired these while checking (your file is as you left it; the panel lands with them)"
+        }
+    };
+    format!("{said}:\n{}", lines.join("\n"))
 }
 
 // ---- ids ----
@@ -197,7 +208,14 @@ fn bad_ids(document: &mut Value) -> Vec<String> {
     let all = ids(document);
     let taken: BTreeSet<&String> = all.iter().collect();
     let mut renames: BTreeMap<String, String> = BTreeMap::new();
-    for old in all.iter().filter(|id| !is_node_id(id)) {
+    // An id used twice, or holding a dot (which splits a `node.port`), is
+    // left for the error: renaming it could join or split nodes.
+    let once = |id: &&String| all.iter().filter(|other| other == id).count() == 1;
+    for old in all
+        .iter()
+        .filter(|id| !is_node_id(id) && !id.contains('.'))
+        .filter(once)
+    {
         let new = valid_id(old).filter(|new| is_node_id(new) && !taken.contains(new));
         let free = |new: &String| !renames.values().any(|used| used == new);
         if let Some(new) = new.filter(free) {
@@ -227,9 +245,10 @@ fn duplicate_ids(document: &mut Value) -> Vec<String> {
     for id in &all {
         *count.entry(id).or_default() += 1;
     }
+    // An id that breaks the rule is not renumbered into another that does.
     let dupes: BTreeSet<String> = count
         .into_iter()
-        .filter(|(id, times)| *times > 1 && !referred(document, id))
+        .filter(|(id, times)| *times > 1 && is_node_id(id) && !referred(document, id))
         .map(|(id, _)| id.clone())
         .collect();
     let mut taken: BTreeSet<String> = all.iter().cloned().collect();
@@ -279,20 +298,33 @@ fn duplicate_ids(document: &mut Value) -> Vec<String> {
 // ---- scripts that pick the selected item ----
 
 /// Whether the transform `id` (`node`) is a script written to pick the
-/// selected item: `selected-*` by id or by file.
+/// selected item: `selected` alone or `selected-*`/`selected_*` by id or by
+/// file, and declaring no port the selection builtin hasn't.
 fn picks_selection(id: &str, node: &Value) -> bool {
-    let named = |text: &str| text.starts_with("selected");
+    let named = |text: &str| {
+        let stem = text.split('.').next().unwrap_or_default();
+        stem == "selected" || stem.starts_with("selected-") || stem.starts_with("selected_")
+    };
     let src = node.get("src").and_then(Value::as_str);
     let file = src.and_then(|src| src.rsplit('/').next());
-    node.get("kind").and_then(Value::as_str) == Some("js") && (named(id) || file.is_some_and(named))
+    let declared = |key: &str, allowed: &[&str]| {
+        let ports = node.get(key).and_then(Value::as_object);
+        ports.is_none_or(|ports| ports.keys().all(|port| allowed.contains(&port.as_str())))
+    };
+    node.get("kind").and_then(Value::as_str) == Some("js")
+        && (named(id) || file.is_some_and(named))
+        && declared("in", &SELECTION_IN)
+        && declared("out", &SELECTION_OUT)
 }
 
-/// The ports of `script` that pipes use: into it, and out of it. `None`
-/// when it is also a `via`, which no builtin stands in for.
-fn ports_used(pipes: &[Value], script: &str) -> Option<(Vec<String>, Vec<String>)> {
+/// The ports of `script` that the document uses: into it (pipes), and out
+/// of it (pipes, command params and triggers). `None` when it is also a
+/// `via`, which no builtin stands in for.
+fn ports_used(document: &Value, script: &str) -> Option<(Vec<String>, Vec<String>)> {
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
-    for pipe in pipes {
+    let pipes = document.get("pipes").and_then(Value::as_array);
+    for pipe in pipes.into_iter().flatten() {
         let end = |key: &str| pipe[key].as_str().unwrap_or_default();
         let vias = pipe["via"].as_array().into_iter().flatten();
         if vias.filter_map(Value::as_str).any(|hop| hop == script) {
@@ -306,10 +338,28 @@ fn ports_used(pipes: &[Value], script: &str) -> Option<(Vec<String>, Vec<String>
             }
         }
     }
+    // A command reads a script's output as a param or a trigger.
+    let commands = document.get("commands").and_then(Value::as_object);
+    for command in commands.into_iter().flat_map(|commands| commands.values()) {
+        let params = command.get("params").and_then(Value::as_object);
+        let params = params.into_iter().flat_map(|params| params.values());
+        let triggers = command.get("triggers").and_then(Value::as_array);
+        let triggers = triggers.into_iter().flatten();
+        for from in params
+            .chain(triggers)
+            .filter_map(|node| node["from"].as_str())
+        {
+            if let Some((node, port)) = from.split_once('.')
+                && node == script
+            {
+                outputs.push(port.to_owned());
+            }
+        }
+    }
     Some((inputs, outputs))
 }
 
-/// The id of the document's one selection builtin, if it has exactly one.
+/// The ids of the document's selection builtins.
 fn selections(document: &Value) -> Vec<String> {
     let nodes = document.get("transforms").and_then(Value::as_object);
     nodes
@@ -323,8 +373,23 @@ fn selections(document: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What feeds the input `port` of `node`: each pipe into it, by where it
+/// comes from and what it goes through.
+fn feeders(document: &Value, node: &str, port: &str) -> Vec<(Value, Value)> {
+    let want = format!("{node}.{port}");
+    let pipes = document.get("pipes").and_then(Value::as_array);
+    let into = pipes.into_iter().flatten();
+    let mut found: Vec<(Value, Value)> = into
+        .filter(|pipe| pipe["to"].as_str() == Some(want.as_str()))
+        .map(|pipe| (pipe["from"].clone(), pipe["via"].clone()))
+        .collect();
+    found.dedup();
+    found
+}
+
 /// Replace each `selected-*` script by the selection builtin when every
-/// port it uses is one the builtin has.
+/// port it uses is one the builtin has, it is fed the items, and (in a
+/// selection the panel has) no input would get a second source.
 fn selected_scripts(document: &mut Value) -> Vec<String> {
     let scripts: Vec<String> = document
         .get("transforms")
@@ -336,11 +401,11 @@ fn selected_scripts(document: &mut Value) -> Vec<String> {
         .collect();
     let mut notes = Vec::new();
     for script in scripts {
-        let pipes = document["pipes"].as_array().cloned().unwrap_or_default();
-        let Some((inputs, outputs)) = ports_used(&pipes, &script) else {
+        let Some((inputs, outputs)) = ports_used(document, &script) else {
             continue;
         };
         let fits = !outputs.is_empty()
+            && inputs.iter().any(|port| port == "items")
             && inputs
                 .iter()
                 .all(|port| SELECTION_IN.contains(&port.as_str()))
@@ -348,7 +413,15 @@ fn selected_scripts(document: &mut Value) -> Vec<String> {
                 .iter()
                 .all(|port| SELECTION_OUT.contains(&port.as_str()));
         let existing = selections(document);
-        if !fits || existing.len() > 1 {
+        // Merging into a selection the panel has must not give an input a
+        // second source: what feeds it must be what fed the script.
+        let crowded = existing.first().is_some_and(|node| {
+            inputs.iter().any(|port| {
+                let theirs = feeders(document, node, port);
+                !theirs.is_empty() && theirs != feeders(document, &script, port)
+            })
+        });
+        if !fits || existing.len() > 1 || crowded {
             continue;
         }
         let (selection, made) = match existing.first() {
@@ -401,18 +474,18 @@ fn dedupe_pipes(document: &mut Value) {
 
 /// A type mismatch, as the check words it: `A.x emits t1 or t2, which B.y
 /// doesn't accept; it accepts p1 or p2`.
-struct Mismatch {
+pub(super) struct Mismatch {
     /// The emitting end, `node.port`.
-    from: String,
+    pub(super) from: String,
     /// What it emits; none when its declaration is not a concrete type.
-    produced: Vec<String>,
+    pub(super) produced: Vec<String>,
     /// What the accepting end takes.
-    accepts: Vec<String>,
+    pub(super) accepts: Vec<String>,
 }
 
 impl Mismatch {
     /// The mismatch `message` says, when it is worded that way.
-    fn parse(message: &str) -> Option<Self> {
+    pub(super) fn parse(message: &str) -> Option<Self> {
         let (from, rest) = message.split_once(" emits ")?;
         let (produced, rest) = rest.split_once(", which ")?;
         let (_, accepts) = rest.split_once(" doesn't accept; it accepts ")?;
@@ -452,11 +525,14 @@ fn open_outputs(document: &Value, report: &Report) -> Vec<(String, String)> {
     found
 }
 
-/// Declare each transform output left as `*/*` as the one concrete type the
-/// pipe it feeds takes. A trial declares them all `application/json` and
-/// asks `check` what is then left of each: nothing (JSON fits), or the one
-/// type the pipe accepts; an output whose pipe takes several types, or
-/// none, stays as it was.
+/// A type no port accepts by accident, to ask what a pipe takes.
+const PROBE: &str = "application/x-pipeui-probe";
+
+/// Declare each transform output left as `*/*` as the type the pipe it
+/// feeds takes. A trial declares them all a type nothing accepts and asks
+/// `check` what each pipe then says it accepts: JSON among them (an
+/// explicit JSON port), else the one concrete type. An output whose pipe
+/// takes anything, or several types and not JSON, stays as it was.
 fn open_types(
     document: &mut Value,
     report: &Report,
@@ -468,7 +544,7 @@ fn open_types(
     }
     let mut trial = document.clone();
     for (node, port) in &outputs {
-        set_type(&mut trial, node, port, "application/json");
+        set_type(&mut trial, node, port, PROBE);
     }
     let after = check(&trial);
     let mismatches: Vec<Mismatch> = after
@@ -481,10 +557,16 @@ fn open_types(
     for (node, port) in outputs {
         let from = format!("{node}.{port}");
         let mut here = mismatches.iter().filter(|found| found.from == from);
-        let wanted = match here.next() {
-            None => Some("application/json".to_owned()),
-            Some(found) => single_concrete(&found.accepts).filter(|_| here.next().is_none()),
-        };
+        let wanted = here
+            .next()
+            .filter(|_| here.next().is_none())
+            .and_then(|found| {
+                let json = found.accepts.iter().any(|mime| mime == "application/json");
+                match json {
+                    true => Some("application/json".to_owned()),
+                    false => single_concrete(&found.accepts),
+                }
+            });
         if let Some(mime) = wanted {
             set_type(document, &node, &port, &mime);
             notes.push(format!(
@@ -515,11 +597,24 @@ fn set_type(document: &mut Value, node: &str, port: &str, mime: &str) {
     });
 }
 
-/// The builtins that turn one of `produced` into one of `accepts`.
+/// The builtins that need no configuration, so inserting one is not a
+/// guess about what the panel wants.
+const BRIDGES: [&str; 3] = ["to-series", "mermaid-to-graph", "to-open"];
+
+/// The builtins that turn one of `produced` into one of `accepts`, among
+/// those worth inserting unasked: configuration-free, one value in and one
+/// out.
 fn converters(produced: &[Mime], accepts: &[MimePattern]) -> Vec<&'static str> {
     BUILTINS
         .iter()
-        .filter(|builtin| !builtin.passthrough && builtin.inputs.len() == 1)
+        .filter(|builtin| BRIDGES.contains(&builtin.name))
+        .filter(|builtin| builtin.inputs.len() == 1 && builtin.outputs.len() == 1)
+        .filter(|builtin| {
+            builtin
+                .inputs
+                .iter()
+                .all(|(_, _, mode, _)| *mode == PortMode::Value)
+        })
         .filter(|builtin| {
             let takes = builtin.input_decls().into_values().any(|decl| {
                 produced
@@ -597,4 +692,20 @@ fn bridge_id(document: &Value, name: &str) -> String {
         return base;
     }
     unused(document, &base)
+}
+
+/// `document` with the repairs that need no judgment made, and the notes
+/// on what was done: the ones [`structure`] makes, then the ones the
+/// checker's report on that calls for. It is the document as a builder's
+/// file will hold it, so nothing else (a failing test of its own, say) is
+/// changed.
+pub(crate) fn repaired(
+    validate: &crate::PanelValidator,
+    mut document: Value,
+    assets: &dyn pipeui_core::host::AssetReader,
+) -> (Value, Vec<String>) {
+    let mut notes = structure(&mut document);
+    let report = validate(&document, assets);
+    notes.extend(types(&mut document, &report, &|doc| validate(doc, assets)));
+    (document, notes)
 }

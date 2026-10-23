@@ -343,11 +343,11 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     let guide = guide_tool_name(server);
     assert_eq!(
         graph["stages"][1]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", guide.clone(): "recipes_read", validator.clone(): "checks"})
+        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", guide.clone(): "guides_read", validator.clone(): "checks"})
     );
     assert_eq!(
         graph["stages"][2]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "recipes_read"})
+        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read"})
     );
     // Its prompts name its tools as it serves them.
     assert_eq!(

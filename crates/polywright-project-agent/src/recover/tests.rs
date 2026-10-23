@@ -119,7 +119,7 @@ fn expected(name: &str) -> String {
              /transforms/refs-labels/out/audioOptions, \
              /transforms/refs-labels/tests/0/expect/audioOptions, \
              /transforms/refs-labels/tests/1/expect/audioOptions\n\
-             PolyWright repaired these while checking (nothing to change; the panel lands with \
+             PolyWright repaired these in your file (already done; check again, don't redo \
              them):\n\
              - renamed the id `audioSel` to `audio-sel` (ids are lowercase letters, digits, - and \
              _)\n\

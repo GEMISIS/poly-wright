@@ -309,7 +309,7 @@ fn settled(
     if !report.is_ok() {
         let mut why = format!("its panel doesn't check:\n{}", report.grouped());
         if !notes.is_empty() {
-            why.push_str(&format!("\n{}", told(&notes)));
+            why.push_str(&format!("\n{}", told(&notes, false)));
         }
         return Err((built.id, why));
     }

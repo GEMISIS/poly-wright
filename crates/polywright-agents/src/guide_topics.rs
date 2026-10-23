@@ -209,7 +209,7 @@ fn element_index(blocks: &[Block]) -> String {
 fn topic_index(blocks: &[Block]) -> String {
     let mut text = String::from(
         "# More of this guide, on demand\nCall polywright__read_guide with a topic when you need \
-         it; an answer stays in your prompt under `recipes_read`, so never read one twice. \
+         it; an answer stays in your prompt under `guides_read`, so never read one twice. \
          Topics:\n",
     );
     for (name, what, _) in TOPICS {

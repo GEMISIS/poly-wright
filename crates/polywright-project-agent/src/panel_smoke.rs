@@ -597,8 +597,8 @@ impl<'a> Run<'a> {
         }
         for (control, left, ran) in unfired {
             for sink in left {
-                let path = blame::chain(&graph.next, &control.id, &sink);
-                let stopped = blame::stopped_at(&path, &graph.transforms, &ran, &control.id, &sink);
+                let stopped =
+                    blame::stopped(&graph.next, &graph.transforms, &ran, &control.id, &sink);
                 report.error(problem(
                     Rule::Unfired,
                     &control.at,

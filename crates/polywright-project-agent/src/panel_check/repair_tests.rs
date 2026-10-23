@@ -142,6 +142,22 @@ fn an_id_that_cannot_be_fixed_or_would_clash_is_left_for_the_error() {
 }
 
 #[test]
+fn an_id_with_a_dot_or_used_in_two_places_is_left_for_the_error() {
+    // `a.b` would split a `node.port`; `fooBar` is an element and a sink,
+    // and renaming both would still leave one id used twice.
+    let document = panel(
+        json!({"kind": "column", "children": [
+            {"kind": "text", "id": "a.b"},
+            {"kind": "text", "id": "fooBar"}
+        ]}),
+        json!({"sinks": {"fooBar": {"kind": "file", "path": "x.json"}}}),
+    );
+    let mut fixed = document.clone();
+    assert_eq!(structure(&mut fixed), Vec::<String>::new());
+    assert_eq!(fixed, document);
+}
+
+#[test]
 fn an_id_used_twice_is_renumbered_only_when_nothing_refers_to_it() {
     let document = panel(
         json!({"kind": "column", "children": [
@@ -229,6 +245,31 @@ fn a_script_that_picks_the_selected_item_gives_way_to_the_selection_builtin() {
 }
 
 #[test]
+fn a_command_that_reads_the_script_follows_it_to_the_builtin() {
+    let mut document = by_script(json!([
+        {"from": "heroes.value", "to": "chooser.items"},
+        {"from": "chooser.subject", "to": "fields.subject"}
+    ]));
+    document["commands"] = json!({"go": {
+        "argv": ["x", "{key}"], "category": "run",
+        "params": {"key": {"from": "chooser.key", "pattern": ".*"},
+                   "other": {"from": "heroes.value", "pattern": ".*"},
+                   "bare": {"from": "elsewhere", "pattern": ".*"}},
+        "triggers": [{"from": "chooser.item"}]
+    }});
+    let notes = structure(&mut document);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        document["commands"]["go"]["params"]["key"]["from"],
+        "selection.key"
+    );
+    assert_eq!(
+        document["commands"]["go"]["triggers"][0]["from"],
+        "selection.item"
+    );
+}
+
+#[test]
 fn the_selection_builtin_the_panel_has_is_used_and_repeated_pipes_are_dropped() {
     // The script is found by its id, too, and the builtin is `open`.
     let mut document = by_script(json!([
@@ -288,6 +329,49 @@ fn a_script_is_left_when_the_builtin_could_not_stand_in_for_it() {
     two["transforms"]["one"] = json!({"kind": "builtin", "name": "selection"});
     two["transforms"]["two"] = json!({"kind": "builtin", "name": "selection"});
     each(two);
+    // No `items` feed: nothing says what it picks from.
+    each(by_script(json!([
+        {"from": "list.select", "to": "chooser.select"},
+        {"from": "chooser.rows", "to": "list.value"}
+    ])));
+    // A command reads a port the builtin hasn't.
+    let mut command = by_script(json!([
+        {"from": "heroes.value", "to": "chooser.items"},
+        {"from": "chooser.rows", "to": "list.value"}
+    ]));
+    command["commands"] = json!({"go": {"argv": ["x"], "category": "run",
+        "params": {"p": {"from": "chooser.table", "pattern": ".*"}}}});
+    each(command);
+    // The script declares a port the builtin hasn't.
+    let mut declared = by_script(json!([
+        {"from": "heroes.value", "to": "chooser.items"},
+        {"from": "chooser.rows", "to": "list.value"}
+    ]));
+    declared["transforms"]["chooser"]["in"] =
+        json!({"items": "application/json", "extra": "text/plain"});
+    each(declared.clone());
+    declared["transforms"]["chooser"]["in"] = json!({"items": "application/json"});
+    declared["transforms"]["chooser"]["out"] = json!({"table": "application/json"});
+    each(declared.clone());
+    // The selection the panel has is fed by something else already.
+    let mut crowded = by_script(json!([
+        {"from": "heroes.value", "to": "chooser.items"},
+        {"from": "other-heroes.value", "to": "open.items"},
+        {"from": "chooser.rows", "to": "list.value"}
+    ]));
+    crowded["transforms"]["open"] = json!({"kind": "builtin", "name": "selection"});
+    each(crowded);
+    // Only a name that starts the word is a stand-in.
+    let mut named = by_script(json!([
+        {"from": "heroes.value", "to": "selectedness.items"},
+        {"from": "selectedness.rows", "to": "list.value"}
+    ]));
+    named["transforms"]
+        .as_object_mut()
+        .unwrap()
+        .remove("chooser");
+    named["transforms"]["selectedness"] = json!({"kind": "js", "src": "transforms/x.js"});
+    each(named);
     // A builtin or a script of another name is not a stand-in.
     let mut other = by_script(json!([
         {"from": "heroes.value", "to": "other.items"},
@@ -485,11 +569,17 @@ fn a_mismatch_with_no_single_converter_is_left_for_the_error() {
 
 #[test]
 fn the_notes_are_told_as_a_list() {
-    let text = told(&["did a".to_owned(), "did b".to_owned()]);
+    let notes = ["did a".to_owned(), "did b".to_owned()];
+    let text = told(&notes, true);
     assert_eq!(
         text,
-        "PolyWright repaired these while checking (nothing to change; the panel lands with \
-         them):\n- did a\n- did b"
+        "PolyWright repaired these in your file (already done; check again, don't redo them):\n\
+         - did a\n- did b"
+    );
+    assert_eq!(
+        told(&notes, false),
+        "PolyWright repaired these while checking (your file is as you left it; the panel \
+         lands with them):\n- did a\n- did b"
     );
 }
 
@@ -497,6 +587,11 @@ fn the_notes_are_told_as_a_list() {
 fn written(site: &CheckSite, document: &Value) -> Value {
     let file = crate::pipeline::panel_file(site.storage, "p");
     put(&site.work, &file, &document.to_string());
+    json!({"id": "p", "title": "P", "description": "d"})
+}
+
+/// The check's arguments for the panel `p`, whose file is already written.
+fn written_args() -> Value {
     json!({"id": "p", "title": "P", "description": "d"})
 }
 
@@ -523,7 +618,7 @@ fn the_check_repairs_what_it_can_and_says_so_whether_the_panel_is_clean_or_not()
     assert!(!error, "{text}");
     assert!(text.starts_with(&format!("p: {CLEAN}")), "{text}");
     assert!(
-        text.contains("PolyWright repaired these while checking"),
+        text.contains("PolyWright repaired these in your file"),
         "{text}"
     );
     assert!(
@@ -531,9 +626,16 @@ fn the_check_repairs_what_it_can_and_says_so_whether_the_panel_is_clean_or_not()
         "{text}"
     );
     assert!(text.contains("- added the `to-series` builtin"), "{text}");
-    // The file is the builder's own: the repairs are in what lands.
+    // The repairs are in the builder's own file, so its next edit sees them.
     let file = std::fs::read_to_string(site.work.join(".polywright/panels/p.json")).unwrap();
-    assert!(file.contains("chartView"));
+    assert!(
+        file.contains("chart-view") && !file.contains("chartView"),
+        "{file}"
+    );
+    assert!(file.contains("bridge-to-series"), "{file}");
+    // Checked again, nothing is left to repair.
+    let (again, error) = check(&validate, None, &site, &written_args());
+    assert!(!error && !again.contains("repaired"), "{again}");
 
     // Not clean: the format's errors come first, then what was repaired,
     // and the pipe is named by its ends.
@@ -603,6 +705,176 @@ fn a_type_left_as_any_is_repaired_by_the_check_itself() {
         text.contains(
             "- declared the output `to-graph.out` as `application/vnd.pipeui.series+json`"
         ),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_checkers_own_mismatch_is_what_the_repair_reads() {
+    // The repair reads the checker's English; this holds that its wording
+    // and the parse stay together.
+    let document = panel(
+        json!({"kind": "badge", "id": "tag"}),
+        json!({
+            "sources": {"data": {"kind": "file", "path": "data/x.csv"}},
+            "pipes": [{"from": "data.value", "to": "tag.value"}]
+        }),
+    );
+    let report = report_of(&document);
+    let error = report
+        .errors
+        .iter()
+        .find(|e| e.code == Code::MimeMismatch)
+        .unwrap();
+    let found = super::repair::Mismatch::parse(&error.message).unwrap();
+    assert_eq!(found.from, "data.value");
+    assert_eq!(found.produced, ["text/csv"]);
+    assert!(
+        found.accepts.contains(&"text/plain".to_owned()),
+        "{:?}",
+        found.accepts
+    );
+}
+
+#[test]
+fn only_a_builtin_that_needs_no_configuration_is_inserted_unasked() {
+    // `template` turns JSON into Markdown, but it needs a template: the
+    // error hints at it, and the repair leaves it.
+    let words = "data.value emits application/json, which view.value doesn't accept; it \
+                 accepts text/markdown";
+    let mut document = panel(
+        json!({"kind": "markdown", "id": "view"}),
+        json!({
+            "sources": {"data": {"kind": "file", "path": "data/x.json"}},
+            "pipes": [{"from": "data.value", "to": "view.value"}]
+        }),
+    );
+    let before = document.clone();
+    let report = Report {
+        errors: vec![Diagnostic::new(Code::MimeMismatch, "/pipes/0", words)],
+        ..Report::default()
+    };
+    assert_eq!(
+        types(&mut document, &report, &report_of),
+        Vec::<String>::new()
+    );
+    assert_eq!(document, before);
+    // A pipe whose modes fail too needs more than a converter.
+    let mut chart = json_to_chart(json!([]));
+    let both = Report {
+        errors: vec![
+            Diagnostic::new(
+                Code::MimeMismatch,
+                "/pipes/0",
+                "data.value emits application/json, which graph.value doesn't accept; it \
+                 accepts application/vnd.pipeui.series+json",
+            ),
+            Diagnostic::new(Code::ModeMismatch, "/pipes/0", "a stream"),
+        ],
+        ..Report::default()
+    };
+    assert_eq!(types(&mut chart, &both, &report_of), Vec::<String>::new());
+    assert!(chart["transforms"].get("bridge-to-series").is_none());
+}
+
+#[test]
+fn a_type_left_as_any_is_not_made_json_unless_the_pipe_says_json() {
+    // A sink that takes anything says nothing about JSON: the error stays.
+    let document = panel(
+        json!({"kind": "button", "id": "go", "label": "Go"}),
+        json!({
+            "sources": {"data": {"kind": "file", "path": "data/x.json"}},
+            "transforms": {"loose": {"kind": "builtin", "name": "pick",
+                "config": {"pointer": ""}, "out": {"out": "*/*"}}},
+            "sinks": {"ask": {"kind": "agent"}},
+            "pipes": [{"from": "data.value", "to": "ask.send", "via": ["loose"]}]
+        }),
+    );
+    let report = report_of(&document);
+    let mut same = document.clone();
+    assert_eq!(types(&mut same, &report, &report_of), Vec::<String>::new());
+    assert_eq!(same["transforms"]["loose"]["out"]["out"], "*/*");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_checked_as_it_is_and_one_named_by_path_is_not_touched() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path());
+    let mut document = json_to_chart(json!([]));
+    document["ui"]["children"][0]["id"] = json!("chartView");
+    document["pipes"][0]["to"] = json!("chartView.value");
+    let args = written(&site, &document);
+    let file = site.work.join(".polywright/panels/p.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    // Named by path, it is another file, not the panel's own.
+    let by_path = json!({"path": ".polywright/panels/p.json", "id": "p"});
+    let (text, error) = check(&real_validator(), None, &site, &by_path);
+    assert!(!error, "{text}");
+    assert!(
+        !text.contains("in your file") && text.contains("while checking"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    // A read-only file keeps the builder's text; the check still repairs
+    // what it checks, and says nothing about the file.
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+    let _trace = polywright_testkit::tracing_guard();
+    let (text, error) = check(&real_validator(), None, &site, &args);
+    assert!(!error && text.contains("while checking"), "{text}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+}
+
+/// A panel `p` whose file is read-only, so that the check can only repair
+/// what it reads of it.
+fn locked(site: &CheckSite, document: &Value) -> Value {
+    let args = written(site, document);
+    let file = site.work.join(".polywright/panels/p.json");
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+    args
+}
+
+#[test]
+fn repairs_the_file_cannot_hold_are_still_made_in_what_the_check_reads() {
+    let _trace = polywright_testkit::tracing_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path());
+    // A `*/*` output the file keeps, and the pipe's type found by a trial.
+    let document = panel(
+        json!({"kind": "column", "children": [{"kind": "chart", "id": "graph"}]}),
+        json!({
+            "sources": {"data": {"kind": "file", "path": "data/x.json"}},
+            "transforms": {"to-graph": {"kind": "builtin", "name": "pick",
+                "config": {"pointer": ""}, "out": {"out": "*/*"}}},
+            "pipes": [{"from": "data.value", "to": "graph.value", "via": ["to-graph"]}]
+        }),
+    );
+    let args = locked(&site, &document);
+    let (text, error) = check(&real_validator(), None, &site, &args);
+    assert!(!error, "{text}");
+    assert!(
+        text.contains("while checking") && text.contains("- declared the output `to-graph.out`"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_panel_that_still_fails_says_what_was_repaired_in_what_it_read() {
+    let _trace = polywright_testkit::tracing_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path());
+    let mut document = json_to_chart(json!([]));
+    document["ui"]["children"][0]["id"] = json!("chartView");
+    document["pipes"][0]["to"] = json!("chartView.value");
+    document["pipes"][0]["from"] = json!("daat.value");
+    let args = locked(&site, &document);
+    let (text, error) = check(&real_validator(), None, &site, &args);
+    assert!(error, "{text}");
+    assert!(
+        text.contains("while checking") && text.contains("- renamed the id `chartView`"),
         "{text}"
     );
 }

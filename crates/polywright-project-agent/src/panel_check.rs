@@ -38,7 +38,7 @@ use crate::generate::storage_word;
 use crate::look_desk::{self, LOOK_POLL, LookRequest, Looked, panel_hash};
 use crate::panel_assets::panel_folder;
 use crate::panel_smoke::{World, read_agents, reader, refusal, smoke_document};
-use crate::panels::{PanelAt, bindings_fit, checked_with_report};
+use crate::panels::{PanelAt, bindings_fit, checked_with_report, panel_document};
 
 use crate::pipeline::{LandingAssets, panel_file};
 pub(crate) use explain::by_id;
@@ -294,18 +294,21 @@ fn judge(
         let landing = landing(&site.work, site.storage, id);
         LandingAssets::new(&site.work, &site.project, site.storage, id, Some(&landing))
     };
+    // What has one fix is fixed in the builder's own file first, so its next
+    // edit and check see the names as they are now.
+    let fixed = mend_file(validate, site, at, &id, &content, &assets);
     // Structure first, then use, then look: each is told only once the one
     // before it is clean, so a builder fixes things in the order they depend.
     let checked = checked_with_report(validate, &content.to_string(), at, assets).and_then(
         |(panel, report, notes)| {
-            let panel = bindings_fit(panel).map_err(|(id, why)| (id, with_notes(why, &notes)))?;
+            let panel = bindings_fit(panel)?;
             let Some(runner) = runner else {
                 return Ok((panel, report, notes));
             };
             let smoke = smoke_document(&panel.doc, &assets(&panel.id), runner, &site.world());
             match smoke.report.is_ok() {
                 true => Ok((panel, report, notes)),
-                false => Err((panel.id, with_notes(refusal(&smoke.report), &notes))),
+                false => Err((panel.id, refusal(&smoke.report))),
             }
         },
     );
@@ -314,7 +317,10 @@ fn judge(
             // A panel that works has its screenshot judged before it is
             // called clean, so its builder fixes the look in the same turn.
             if let Some(wrong) = runner.and_then(|_| looked_wrong(site, at, &panel)) {
-                return (with_notes(wrong, &notes), true);
+                return (
+                    with_notes(with_notes(wrong, &notes, false), &fixed, true),
+                    true,
+                );
             }
             let brief = std::fs::read_to_string(site.work.join(brief_file(&panel.id)));
             let stub = brief.ok().and_then(|brief| placeholder(&panel.doc, &brief));
@@ -325,17 +331,54 @@ fn judge(
             if !report.warnings.is_empty() {
                 text.push_str(&format!(" Worth fixing first:\n{}", report.grouped()));
             }
-            (with_notes(text, &notes), false)
+            (
+                with_notes(with_notes(text, &notes, false), &fixed, true),
+                false,
+            )
         }
-        Err((id, why)) => (format!("{id}: {NOT_CLEAN}\n{why}"), true),
+        Err((id, why)) => (
+            with_notes(format!("{id}: {NOT_CLEAN}\n{why}"), &fixed, true),
+            true,
+        ),
+    }
+}
+
+/// Make the repairs that need no judgment ([`repair::repaired`]) in the
+/// panel's own file in the workspace, and say what was done. A file named
+/// by `path`, or one that can't be read or written, is left alone: the
+/// check then repairs it only in what it checks.
+fn mend_file(
+    validate: &PanelValidator,
+    site: &CheckSite,
+    at: PanelAt<'_>,
+    id: &str,
+    content: &Value,
+    assets: &dyn Fn(&str) -> LandingAssets,
+) -> Vec<String> {
+    let document = at.document(id).ok().filter(|_| at.path.is_none());
+    let field = |key: &str| content[key].as_str().unwrap_or_default();
+    let document = document.map(|document| {
+        let document = panel_document(document, id, field("title"), field("description"));
+        repair::repaired(validate, document, &assets(id))
+    });
+    let Some((document, notes)) = document.filter(|(_, notes)| !notes.is_empty()) else {
+        return Vec::new();
+    };
+    let text = serde_json::to_string_pretty(&document).unwrap_or_default();
+    match std::fs::write(site.work.join(at.file(id)), text) {
+        Ok(()) => notes,
+        Err(error) => {
+            tracing::warn!(%error, panel = %id, "the repairs were not written to the panel's file");
+            Vec::new()
+        }
     }
 }
 
 /// `text`, then what was repaired on the way, when something was.
-fn with_notes(text: String, notes: &[String]) -> String {
+fn with_notes(text: String, notes: &[String], in_file: bool) -> String {
     match notes.is_empty() {
         true => text,
-        false => format!("{text}\n{}", told(notes)),
+        false => format!("{text}\n{}", told(notes, in_file)),
     }
 }
 
@@ -719,7 +762,7 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
         let mut routed = vec![
             (&names[0], CHECKS_REGION),
             (&names[1], RECIPES_REGION),
-            (&names[2], RECIPES_REGION),
+            (&names[2], GUIDES_REGION),
         ];
         routed.extend(builds.then_some((&validator, CHECKS_REGION)));
         for (tool, region) in routed {
@@ -748,8 +791,12 @@ pub fn check_tools(server: &str) -> Vec<String> {
 /// The region the check's and the validator's answers go to.
 const CHECKS_REGION: &str = "checks";
 
-/// The region a recipe or a guide topic read whole goes to.
+/// The region a recipe read whole goes to.
 const RECIPES_REGION: &str = "recipes_read";
+
+/// The region a guide topic read whole goes to: its own, so reading recipes
+/// never evicts it and it is never evicted with them.
+const GUIDES_REGION: &str = "guides_read";
 
 /// The panel builder's stages that are given the check.
 const CHECKING_STAGES: [Option<&str>; 2] = [

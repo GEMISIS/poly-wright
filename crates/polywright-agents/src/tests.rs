@@ -2825,7 +2825,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "it can read a region"
     );
     let regions = graph["layout"]["regions"].as_array().expect("regions");
-    for name in ["reading", "checks", "recipes_read"] {
+    for name in ["reading", "checks", "recipes_read", "guides_read"] {
         let region = regions.iter().find(|region| region["name"] == name);
         assert_eq!(region.expect(name)["kind"], "clearable", "{name}");
     }

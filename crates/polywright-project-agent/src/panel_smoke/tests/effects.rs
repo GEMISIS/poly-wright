@@ -462,34 +462,54 @@ fn a_value_that_stopped_is_blamed_on_the_first_transform_that_gave_nothing() {
 }
 
 #[test]
-fn where_a_value_stopped_is_told_from_the_chain_of_nodes() {
-    use super::super::blame::{chain, stopped_at};
+fn where_a_value_stopped_is_told_from_the_nodes_it_reached() {
+    use super::super::blame::stopped;
     let next: BTreeMap<String, std::collections::BTreeSet<String>> = [
-        ("go", vec!["a", "go"]),
+        ("go", vec!["a", "go", "dead"]),
         ("a", vec!["b", "sink"]),
         ("b", vec!["sink"]),
+        ("dead", vec!["y", "x"]),
+        ("y", vec!["w"]),
+        ("x", vec!["w"]),
+        ("side", vec!["z"]),
+        ("z", vec!["elsewhere"]),
     ]
     .into_iter()
     .map(|(from, to)| (from.to_owned(), to.into_iter().map(str::to_owned).collect()))
     .collect();
-    let path = chain(&next, "go", "sink");
-    assert_eq!(path, ["go", "a", "sink"]);
-    assert_eq!(chain(&next, "go", "nowhere"), Vec::<String>::new());
-    assert_eq!(chain(&next, "go", "go"), Vec::<String>::new());
-    let transforms = ["a".to_owned(), "b".to_owned()].into();
-    let ran = |a: Option<bool>| -> BTreeMap<String, bool> {
-        a.map(|produced| ("a".to_owned(), produced))
-            .into_iter()
+    let transforms = ["a", "b", "z", "dead"].map(str::to_owned).into();
+    let ran = |entries: &[(&str, bool)]| -> BTreeMap<String, bool> {
+        entries
+            .iter()
+            .map(|(node, produced)| ((*node).to_owned(), *produced))
             .collect()
     };
-    let at = |ran: BTreeMap<String, bool>| stopped_at(&path, &transforms, &ran, "go", "sink");
-    assert!(at(ran(None)).starts_with("the transform `a` never ran: nothing reached it from `go`"));
-    assert!(at(ran(Some(false))).starts_with("the transform `a` ran but its output stayed empty"));
-    // Every transform on the way produced: the pipe into the sink is next.
+    let at = |ran: BTreeMap<String, bool>| stopped(&next, &transforms, &ran, "go", "sink");
+    assert!(at(ran(&[])).starts_with("the transform `a` never ran: nothing reached it from `go`"));
     assert!(
-        at(ran(Some(true))).contains("check that `a`'s output is piped to the port `sink` accepts")
+        at(ran(&[("a", false)])).starts_with("the transform `a` ran but its output stayed empty")
     );
-    // No chain at all names the control.
-    let none = stopped_at(&[], &transforms, &BTreeMap::new(), "go", "sink");
+    // Past a transform that produced, the next that did not is the one.
+    assert!(
+        at(ran(&[("a", true)]))
+            .starts_with("the transform `b` never ran: nothing reached it from `a`")
+    );
+    // Every transform it reached produced: the pipe into the sink is next.
+    let all = at(ran(&[("a", true), ("b", true)]));
+    assert!(
+        all.contains("check that `a`'s output is piped to the port `sink` accepts"),
+        "{all}"
+    );
+    // A transform on a path from some other control, or one that cannot
+    // reach the sink, is never blamed.
+    let beside = stopped(&next, &transforms, &BTreeMap::new(), "side", "sink");
+    assert!(beside.contains("check that `side`'s output"), "{beside}");
+    let none = stopped(
+        &next,
+        &transforms,
+        &ran(&[("a", true), ("b", true)]),
+        "go",
+        "nowhere",
+    );
     assert!(none.contains("check that `go`'s output"), "{none}");
 }
