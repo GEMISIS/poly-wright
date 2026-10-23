@@ -410,6 +410,7 @@ impl Service {
         };
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
+        context.extend(handed.animation.clone());
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -489,6 +490,16 @@ impl Service {
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let mut graph = definition.graph;
+        // An agent that draws an animated part runs the frames' graph,
+        // built from its design; its poses may be the plan's to work out.
+        let job = handed
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.animation.as_ref());
+        if let Some(built) = job.and_then(|job| crate::animate::graph(&graph, job)) {
+            graph = built;
+        }
+        let ambiguous = args.ambiguous || job.is_some_and(|job| job.ambiguous);
         // A project agent's graph is a design, so what this task sends is
         // declared on it; a built-in graph declares its own inputs.
         if self.project_specialist(&args.specialist).is_some() {
@@ -499,7 +510,7 @@ impl Service {
             self.seed_briefs(&args, &mut graph, &mut context);
             crate::declared::declare_context(&mut graph, &context);
         }
-        let deeper = self.launch_graph(&mut graph, args.ambiguous);
+        let deeper = self.launch_graph(&mut graph, ambiguous);
         // Why a stage runs on a deeper model is quiet detail on the run,
         // never a notice.
         let mut metadata = metadata;

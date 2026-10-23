@@ -21,7 +21,7 @@ use pipeui_core::{Code, Diagnostic};
 use serde_json::Value;
 
 /// The elements that edit what they are given.
-pub(crate) const EDITORS: [&str; 4] = ["form", "raster", "tile_grid", "lanes"];
+pub(crate) const EDITORS: [&str; 5] = ["form", "raster", "tile_grid", "lanes", "animation"];
 
 /// The sinks that change an item.
 pub(crate) const ITEM_WRITES: [&str; 3] = ["item_update", "item_part", "item_delete"];

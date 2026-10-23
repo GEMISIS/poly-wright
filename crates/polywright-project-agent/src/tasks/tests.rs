@@ -305,6 +305,7 @@ fn guide_me_asks_before_running_a_specialist() {
         new_panels: Vec::new(),
         focus: None,
         ambiguous: false,
+        animation: None,
     };
     let question = dispatch_question(&args);
     assert_eq!(

@@ -60,7 +60,7 @@ fn weight(element: &Element) -> Weight {
         _ => {}
     }
     match element.kind.as_str() {
-        "raster" | "tile_grid" | "lanes" | "live_view" => Weight::Canvas,
+        "raster" | "animation" | "tile_grid" | "lanes" | "live_view" => Weight::Canvas,
         "card" | "split" | "grid" | "table" | "chart" | "graph" | "tree" | "log" | "form"
         | "tabs" | "code" | "scroll" | "image" | "video" | "model3d" | "webview" => Weight::Block,
         _ => Weight::Line,

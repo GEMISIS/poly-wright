@@ -180,6 +180,7 @@ impl Service {
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
+            animation: None,
         };
         let started = match self.run_problem() {
             Some(_) => false,

@@ -265,7 +265,8 @@ panel's skeleton, then hand it on:
   recipe and its params (title, paths, commands, the kind and agent).
 - The panel edits one kind of the project's items: polywright__panel_item_editor
   with the kind, a section id (it names everything it adds), the editors
-  (form, raster, tile_grid, lanes) and the agent that makes the kind. It
+  (form, raster, tile_grid, lanes, animation for an animated part) and the
+  agent that makes the kind. It
   wires the selection, the list, each editor bound to the open item, and
   Generate new and Regenerate on the open item: never wire those by hand.
 - Small changes after either: polywright__panel_add_node, panel_patch,

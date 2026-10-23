@@ -1,7 +1,7 @@
 //! The editing primitives a panel composes into editors: the document
-//! elements `raster` (pixels), `tile_grid` (cells over an atlas) and
-//! `lanes` (spans in time), and the pickers around them, `swatches`,
-//! `segmented` and `layer_list`.
+//! elements `raster` (pixels), `animation` (a sprite's states of frames),
+//! `tile_grid` (cells over an atlas) and `lanes` (spans in time), and the
+//! pickers around them, `swatches`, `segmented` and `layer_list`.
 //!
 //! A document element edits one document in place. Pointer gestures with
 //! the tool it was given, and the ops it is sent, edit it natively: no
@@ -15,6 +15,8 @@
 //! written to a file and read back) is known as its own and changes
 //! nothing.
 
+pub(crate) mod anim_doc;
+pub(crate) mod animation;
 pub(crate) mod atlas;
 pub(crate) mod lanes;
 pub(crate) mod layer_list;

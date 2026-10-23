@@ -2,6 +2,7 @@
 //! through the UI's channel with fakes for every seam.
 
 mod agents;
+pub(crate) mod animation;
 mod any_kind;
 mod approvals;
 mod asking;

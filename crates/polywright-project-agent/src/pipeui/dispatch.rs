@@ -74,6 +74,7 @@ impl Service {
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
+            animation: dispatch.request.animation.clone(),
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

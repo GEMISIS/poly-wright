@@ -395,6 +395,16 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "ambiguous": {
                     "type": "boolean",
                     "description": "true when the task itself is ambiguous: what is wanted, or how, still has to be investigated or clarified, such as a bug with no known cause, a feature whose requirements aren't settled, or an open design question. The specialist's planning and investigating then get more careful thought. Leave it out for a well-defined task, however long."
+                },
+                "animation": {
+                    "type": "object",
+                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; and the budget, cheap (2-4 frames a state, a first working version) or full (the frames each state declares, the default). Leave it out to draw the whole animation in full.",
+                    "properties": {
+                        "state": { "type": "string" },
+                        "frame": { "type": "integer", "minimum": 1 },
+                        "budget": { "type": "string", "enum": ["cheap", "full"] }
+                    },
+                    "additionalProperties": false
                 }
             },
             "required": ["specialist", "title", "task"],

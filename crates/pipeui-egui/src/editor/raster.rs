@@ -107,6 +107,9 @@ pub(crate) struct RasterState {
     stale: bool,
     /// PNGs being encoded.
     encoding: Vec<Encoding>,
+    /// Whether another element holds its picture and history
+    /// ([`embedded`]).
+    embedded: bool,
 }
 
 impl RasterState {
@@ -119,6 +122,28 @@ impl RasterState {
     pub(crate) fn resend(&mut self) {
         self.doc.resend();
     }
+
+    /// Hand its canvas keyboard focus next frame (a press elsewhere in the
+    /// element took it).
+    pub(crate) fn refocus(&mut self) {
+        self.doc.refocus = true;
+    }
+
+    /// Whether a gesture is in progress on its canvas.
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
+/// What an embedded raster hands back after drawing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Held {
+    /// The frames, with this frame's gesture applied.
+    pub sheet: Sheet,
+    /// The frame shown.
+    pub frame: usize,
+    /// Whether Space asked to play.
+    pub play: bool,
 }
 
 /// Something asked for with a key this frame.
@@ -160,36 +185,114 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut RasterState) {
     }
     for batch in op_batches(cx, el) {
         let before = sheet.clone();
-        let ink = ink(state);
-        for op in &batch {
-            raster_ops::apply(&mut sheet, &mut state.cursor, op, ink);
-        }
-        if std::mem::take(&mut state.cursor.selected) {
-            emit_selection(el, cx, state);
-        }
-        state.stale = true;
+        let frame = state.cursor.frame;
+        state.cursor.frame = paint_ops(el, cx, state, &mut sheet, (frame, &batch));
         finish(state, &sheet, before);
     }
     if fired(cx, el, "play") > 0 {
         toggle_play(ui, state);
     }
-    for act in keys(ui, focused) {
-        apply(ui, el, cx, state, &mut sheet, act);
+    let strip = el.bool("strip", false) && sheet.frames.len() > 1;
+    let height = super::fitted(ui, el);
+    if surface(
+        ui,
+        el,
+        cx,
+        state,
+        &mut sheet,
+        (canvas_id, focused, height, strip),
+    ) {
+        toggle_play(ui, state);
     }
-    let nudge = state.nudge.take().or(view::keys(ui, focused));
-    let (response, view) = canvas(ui, el, cx, state, &mut sheet, (canvas_id, nudge));
-    if el.bool("strip", false) && sheet.frames.len() > 1 {
-        strip(ui, el, cx, state, &sheet);
-    }
-    state.nudge = status(ui, cx, state, &sheet, &response, &view);
-    if state.nudge.is_some() {
-        ui.ctx().request_repaint();
-    }
-    state.cursor.frame = state.cursor.frame.min(sheet.frames.len() - 1);
     advance(ui, el, state, &sheet);
     state.doc.emit(cx, el);
     poll(ui, el, cx, state);
     state.sheet = Some(sheet);
+}
+
+/// Draw a raster another element embeds (`animation`), on `sheet` showing
+/// `frame`, its canvas `height` points tall. It draws, paints and answers
+/// keys as a raster does, but the element holds the picture and its
+/// history: it runs no undo, redo or save, emits no change, save, dirty
+/// or undo state, and encodes nothing. What it hands back is the sheet
+/// with this frame's gesture applied and the frame shown.
+pub(crate) fn embedded(
+    ui: &mut Ui,
+    el: &El<'_>,
+    cx: &mut Cx<'_>,
+    state: &mut RasterState,
+    (mut sheet, frame, height): (Sheet, usize, f32),
+) -> Held {
+    state.embedded = true;
+    state.stale |= state.sheet.as_ref() != Some(&sheet);
+    state.cursor.frame = frame.min(sheet.frames.len() - 1);
+    let canvas_id = el.id().with("canvas");
+    let focused = super::focus(ui, canvas_id, &mut state.doc.refocus);
+    take_tool(el, cx, state);
+    let play = surface(
+        ui,
+        el,
+        cx,
+        state,
+        &mut sheet,
+        (canvas_id, focused, height, false),
+    );
+    state.sheet = Some(sheet.clone());
+    Held {
+        sheet,
+        frame: state.cursor.frame,
+        play,
+    }
+}
+
+/// Apply the pixel ops `ops` to `sheet` with `frame` shown (each on the
+/// frame it names, else that one), with the tool and color in hand; the
+/// frame shown after them.
+pub(crate) fn paint_ops(
+    el: &El<'_>,
+    cx: &mut Cx<'_>,
+    state: &mut RasterState,
+    sheet: &mut Sheet,
+    (frame, ops): (usize, &[Value]),
+) -> usize {
+    take_tool(el, cx, state);
+    state.cursor.frame = frame;
+    let ink = ink(state);
+    for op in ops {
+        raster_ops::apply(sheet, &mut state.cursor, op, ink);
+    }
+    if std::mem::take(&mut state.cursor.selected) {
+        emit_selection(el, cx, state);
+    }
+    state.stale = true;
+    state.cursor.frame
+}
+
+/// The canvas, the keys pressed on it, the strip under it when `strip`
+/// and the status line; whether Space asked to play.
+fn surface(
+    ui: &mut Ui,
+    el: &El<'_>,
+    cx: &mut Cx<'_>,
+    state: &mut RasterState,
+    sheet: &mut Sheet,
+    (canvas_id, focused, height, strip): (egui::Id, bool, f32, bool),
+) -> bool {
+    let mut play = false;
+    for act in keys(ui, focused) {
+        play |= apply(el, cx, state, sheet, act);
+    }
+    let nudge = state.nudge.take().or(view::keys(ui, focused));
+    let (response, view) = canvas(ui, el, cx, state, sheet, (canvas_id, nudge, height));
+    if strip {
+        self::strip(ui, el, cx, state, sheet);
+    }
+    state.nudge = status(ui, cx, state, sheet, &response, &view);
+    if state.nudge.is_some() {
+        ui.ctx().request_repaint();
+    }
+    state.cursor.frame = state.cursor.frame.min(sheet.frames.len() - 1);
+    play
 }
 
 /// Take the tool and color from their ports when they change, or from the
@@ -356,18 +459,17 @@ fn keys(ui: &Ui, focused: bool) -> Vec<Act> {
     .collect()
 }
 
-/// Do what a key asked.
+/// Do what a key asked; whether it asked to play, which is the caller's.
 fn apply(
-    ui: &Ui,
     el: &El<'_>,
     cx: &mut Cx<'_>,
     state: &mut RasterState,
     sheet: &mut Sheet,
     act: Act,
-) {
+) -> bool {
     let count = sheet.frames.len() as isize;
     match act {
-        Act::Play => toggle_play(ui, state),
+        Act::Play => return true,
         Act::Step(by) => {
             state.cursor.frame = (state.cursor.frame as isize + by).rem_euclid(count) as usize;
         }
@@ -381,6 +483,7 @@ fn apply(
             }
         }
     }
+    false
 }
 
 /// Start or stop playing the frames.
@@ -412,9 +515,9 @@ fn edited(state: &mut RasterState, sheet: &Sheet) {
 }
 
 /// An edit ended: when it changed the picture, remember the picture before
-/// it and emit the new one.
+/// it and emit the new one. An embedded raster's holder does that.
 fn finish(state: &mut RasterState, sheet: &Sheet, before: Sheet) {
-    if state.doc.finish(sheet, before) {
+    if !state.embedded && state.doc.finish(sheet, before) {
         edited(state, sheet);
     }
 }
@@ -485,9 +588,9 @@ fn canvas(
     cx: &mut Cx<'_>,
     state: &mut RasterState,
     sheet: &mut Sheet,
-    (id, nudge): (egui::Id, Option<Nudge>),
+    (id, nudge, height): (egui::Id, Option<Nudge>, f32),
 ) -> (Response, View) {
-    let (_, rect) = ui.allocate_space(view::canvas_size(ui, super::fitted(ui, el)));
+    let (_, rect) = ui.allocate_space(view::canvas_size(ui, height));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let name = label(el, NAME);
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Canvas, true, name.clone()));
@@ -737,7 +840,7 @@ fn texture(ui: &Ui, el: &El<'_>, state: &mut RasterState, sheet: &Sheet) -> Text
 }
 
 /// Where frame `frame` is in the strip's texture.
-fn uv(sheet: &Sheet, frame: usize) -> Rect {
+pub(crate) fn uv(sheet: &Sheet, frame: usize) -> Rect {
     let frames = sheet.frames.len() as f32;
     let left = frame as f32 / frames;
     Rect::from_min_max(pos2(left, 0.0), pos2(left + 1.0 / frames, 1.0))

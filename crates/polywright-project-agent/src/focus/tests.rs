@@ -373,6 +373,7 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             new_panels: Vec::new(),
             focus: focus.map(str::to_string),
             ambiguous: false,
+            animation: None,
         },
         definition: SpecialistDefinition {
             id: specialist.to_string(),

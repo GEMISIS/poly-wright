@@ -255,6 +255,9 @@ pub struct ItemPlan {
     /// What it was asked for.
     #[serde(default)]
     pub prompt: String,
+    /// The frames it draws, for an agent that makes an animated part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<crate::kind::animation::job::AnimationJob>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -773,6 +776,7 @@ mod tests {
                 from: vec![key("character/mira")],
                 target: Some(key("shot/opening")),
                 prompt: "Draw the opening shot".to_string(),
+                animation: None,
             }),
             ..TaskLanding::default()
         });

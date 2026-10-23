@@ -234,7 +234,7 @@ pub const DISPATCH: HostKind = HostKind {
         "dispatch",
         JSON,
         PortMode::Event,
-        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\"}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); an items value or one item fits too; anything else (a click) starts it on no items. While a run of the same agent on the same items is going, a value is refused, never started twice.",
+        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\", \"animation\": {\"state\", \"frame\", \"budget\": \"cheap\"|\"full\"}}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); animation redraws one state or one frame of an animated part (an animation element's state value), cheap drawing 2-4 frames a state; an items value or one item fits too; anything else (a click) starts it on no items. While a run of the same agent on the same items is going, a value is refused, never started twice.",
     )],
     emits: &[
         port(
@@ -278,13 +278,13 @@ pub const ITEM_PART: HostKind = HostKind {
             "target",
             JSON,
             PortMode::Value,
-            "The part to edit: {\"key\": \"kind/id\", \"slot\"}, or the item itself (its kind's first slot that takes the file is used); a JSON part's file comes back on content.",
+            "The part to edit: {\"key\": \"kind/id\", \"slot\"}, or the item itself (its kind's first slot that takes the file is used); a JSON part's file comes back on content, and an animated part as an animation element's value.",
         ),
         port(
             "write",
             &["*/*"],
             PortMode::Event,
-            "The edited file, of its own type: a native editor's save. It is written where the part's file is (or where the kind keeps it) and recorded on the item.",
+            "The edited file, of its own type: a native editor's save. It is written where the part's file is (or where the kind keeps it) and recorded on the item; an animation element's save is laid out as the part's sheet or frames and index.",
         ),
     ],
     emits: &[
@@ -292,7 +292,7 @@ pub const ITEM_PART: HostKind = HostKind {
             "content",
             JSON,
             PortMode::Value,
-            "The part's file, when it is JSON (a map, an edit list), for the editor's value; null when the file isn't JSON (so the last item's document never stays); nothing while the part has no file.",
+            "The part's file, when it is JSON (a map, an edit list), for the editor's value; an animated part's states and frames, for an animation element's value; null when the file isn't JSON (so the last item's document never stays); nothing while the part has no file.",
         ),
         port("written", ONE_ITEM, PortMode::Event, "The item as saved."),
     ],

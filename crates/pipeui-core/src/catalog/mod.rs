@@ -40,9 +40,9 @@ use shape::{Field, Variant};
 /// Element kinds that take user input and therefore emit value events
 /// instead of `click`. `webview` emits only its declared ports and `ready`;
 /// `live_view` sends its input to the app; the editing primitives
-/// (`raster`, `tile_grid`, `lanes`, `swatches`, `segmented`, `layer_list`)
-/// emit their documents, picks and edits.
-pub const INPUT_KINDS: [&str; 14] = [
+/// (`raster`, `animation`, `tile_grid`, `lanes`, `swatches`, `segmented`,
+/// `layer_list`) emit their documents, picks and edits.
+pub const INPUT_KINDS: [&str; 15] = [
     "button",
     "text_input",
     "number",
@@ -52,6 +52,7 @@ pub const INPUT_KINDS: [&str; 14] = [
     "webview",
     "live_view",
     "raster",
+    "animation",
     "tile_grid",
     "lanes",
     "swatches",

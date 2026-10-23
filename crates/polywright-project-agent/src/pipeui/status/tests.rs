@@ -31,6 +31,7 @@ fn dispatch(agent: &str, keys: &[&str]) -> PanelDispatch {
             items: keys.iter().map(|key| parse_key(key).unwrap()).collect(),
             prompt: None,
             target: None,
+            animation: None,
         },
     }
 }

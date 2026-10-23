@@ -2542,7 +2542,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=ef9635cc73161bdd206250926949e06efd605b73#ef9635cc73161bdd206250926949e06efd605b73"
+source = "git+https://github.com/GEMISIS/leviath?rev=1e0b027432c40401ed2962a265b90dfb86f390c5#1e0b027432c40401ed2962a265b90dfb86f390c5"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3453,6 +3453,7 @@ dependencies = [
 name = "pipeui-egui"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "egui",
  "image",
  "pipeui-core",
@@ -3595,6 +3596,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "polywright-agents"
+version = "0.1.0"
+dependencies = [
+ "pipeui-core",
+ "pipeui-web",
+ "polywright-backend",
+ "polywright-core",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "polywright-audio"
 version = "0.1.0"
 
@@ -3614,9 +3628,12 @@ dependencies = [
 name = "polywright-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "dunce",
+ "ignore",
+ "image",
  "leviath-core",
  "pipeui-core",
  "pipeui-surface",
@@ -3624,6 +3641,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
  "tracing",
  "uuid",
 ]
@@ -3678,6 +3696,7 @@ dependencies = [
  "pipeui-core",
  "pipeui-surface",
  "pipeui-sys",
+ "polywright-agents",
  "polywright-backend",
  "polywright-core",
  "polywright-landing",
@@ -4700,6 +4719,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

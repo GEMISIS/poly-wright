@@ -419,6 +419,7 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
                 items: vec![key.clone()],
                 prompt: Some("Brighter.".to_owned()),
                 target: Some(key),
+                animation: None,
             },
         }
     );

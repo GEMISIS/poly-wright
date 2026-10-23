@@ -583,3 +583,11 @@ fn editors_are_used_by_changing_and_saving_their_documents() {
     assert_eq!(wrong.len(), 1, "{}", smoke.report);
     assert!(wrong[0].starts_with("/sinks/relink "), "{wrong:?}");
 }
+
+#[test]
+fn an_animation_saves_a_bundle_in_a_smoke_run() {
+    let saved = super::uses::edited("animation", Some(&json!({"states": []})));
+    let bundle = saved.as_json().unwrap();
+    assert_eq!(bundle["states"][0]["name"], "idle");
+    assert!(bundle["sheet"].as_str().unwrap().starts_with("iVBOR"));
+}

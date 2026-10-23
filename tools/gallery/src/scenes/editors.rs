@@ -11,6 +11,7 @@ use eframe::egui::{Color32, ColorImage, Ui};
 use pipeui_egui::pipeui_core::catalog::Catalog;
 use pipeui_egui::pipeui_core::compile::compile;
 use pipeui_egui::pipeui_core::engine::{Effect, Engine, Input, Update};
+use pipeui_egui::pipeui_core::host::AssetReader;
 use pipeui_egui::pipeui_core::payload::{ContentHash, Payload, Signal};
 use pipeui_egui::pipeui_core::recipes;
 use pipeui_egui::pipeui_core::wellknown::FileRef;
@@ -294,13 +295,32 @@ fn run(
     pictures: Vec<(&str, ColorImage)>,
     script: Vec<Update>,
 ) {
-    let key = format!("{name} {} {}", ui.visuals().dark_mode, ui.available_width());
+    let recipe = recipes::get(name).expect("a recipe");
+    let shown = Document { name, doc: &recipe.document(), assets: &recipe.reader() };
+    run_document(ui, shown, files, pictures, script);
+}
+
+/// A panel document to run: its name, the document and its assets.
+pub(super) struct Document<'a> {
+    pub name: &'a str,
+    pub doc: &'a Value,
+    pub assets: &'a dyn AssetReader,
+}
+
+/// Run the panel `shown` as [`run`] runs a recipe.
+pub(super) fn run_document(
+    ui: &mut Ui,
+    shown: Document<'_>,
+    files: Vec<(&str, Vec<u8>)>,
+    pictures: Vec<(&str, ColorImage)>,
+    script: Vec<Update>,
+) {
+    let key = format!("{} {} {}", shown.name, ui.visuals().dark_mode, ui.available_width());
     RUNNING.with(|running| {
         let mut running = running.borrow_mut();
         let panel = running.entry(key).or_insert_with(|| {
-            let recipe = recipes::get(name).expect("a recipe");
-            let compiled = compile(&recipe.document(), &Catalog::baseline(), &recipe.reader())
-                .expect("the recipe compiles");
+            let compiled = compile(shown.doc, &Catalog::baseline(), shown.assets)
+                .expect("the panel compiles");
             let mut host = StandaloneHost::new(theme(ui));
             for (path, picture) in pictures {
                 // Asked for with its pixels first, as a raster asks, so the
@@ -330,7 +350,7 @@ fn run(
 }
 
 /// An event on `node.port`.
-fn event(node: &str, port: &str, value: Value) -> Update {
+pub(super) fn event(node: &str, port: &str, value: Value) -> Update {
     Update::Port {
         node: node.to_owned(),
         port: port.to_owned(),

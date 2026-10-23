@@ -262,7 +262,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "target": "shot/opening",
             "new_panels": [],
             "focus": "the todo list's UI",
-            "ambiguous": true
+            "ambiguous": true,
+            "animation": {"state": "walk", "frame": 2, "budget": "cheap"}
         }),
     );
     // The panel designer's dispatch names its new panels and no items.
