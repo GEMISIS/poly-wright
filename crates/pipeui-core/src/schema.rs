@@ -18,7 +18,8 @@
 //!   (`#/$defs/item`), with definitions under `$defs`.
 //! - **Annotations,** accepted and ignored: [`ANNOTATIONS`]. `x-order` (a
 //!   list of property names) is how a form knows the order to list its
-//!   fields in, as a parsed object does not keep it.
+//!   fields in, as a parsed object does not keep it; `x-widget: "slider"`
+//!   asks a bounded number to be edited with a slider.
 //!
 //! Any other keyword is refused by [`check`], so a schema never silently
 //! means less than it says. `pattern` uses the `regex` crate's syntax,
@@ -52,6 +53,7 @@ pub const ANNOTATIONS: &[&str] = &[
     "writeOnly",
     "x-order",
     "x-multiline",
+    "x-widget",
 ];
 
 /// Keywords that constrain a value.

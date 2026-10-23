@@ -149,16 +149,15 @@ fn a_kind_keeps_an_animated_part_and_the_catalog_checks_it() {
 }
 
 #[test]
-fn a_project_kind_with_a_reserved_field_name_is_left_out() {
+fn a_stored_kind_with_a_reserved_field_name_still_loads() {
+    // Field values live under a record's `fields`, so nothing collides:
+    // only a proposal is advised against the name.
     let mut taken = character("frame_size = \"32x32\"\nstates = [{ name = \"idle\", frames = 2 }]");
     taken.fields =
         Some(serde_json::json!({"type": "object", "properties": {"id": {"type": "string"}}}));
     let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![taken]);
-    assert!(catalog.get("character").is_none());
-    assert!(
-        problems[0].message.contains("keeps for itself"),
-        "{problems:?}"
-    );
+    assert_eq!(problems, vec![]);
+    assert!(catalog.get("character").is_some());
 }
 
 #[test]

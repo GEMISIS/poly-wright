@@ -131,6 +131,11 @@ impl Service {
     /// each; empty when they can be set up.
     pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
         let (defs, mut problems) = kind_defs(&args.kinds);
+        for def in &defs {
+            if let Err(why) = lint::reserved(def) {
+                problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
+            }
+        }
         let (catalog, invalid) = KindCatalog::with_project(defs);
         problems.extend(invalid.iter().map(ToString::to_string));
         let mut agents: BTreeSet<&str> = BTreeSet::new();
@@ -673,14 +678,20 @@ fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {
 /// One field's schema: its type, and the choices, bounds, default and
 /// title it was given.
 fn field_schema(name: &str, field: &ProposedField) -> Result<Value, String> {
-    let options: Vec<&str> = field
-        .options
-        .as_deref()
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|option| !option.is_empty())
-        .collect();
+    let mut options: Vec<&str> = Vec::new();
+    let listed = field.options.as_deref().unwrap_or_default().split(',');
+    for option in listed.map(str::trim).filter(|option| !option.is_empty()) {
+        if !options.contains(&option) {
+            options.push(option);
+        }
+    }
+    if !options.is_empty() && !matches!(field.value, FieldType::String | FieldType::List) {
+        return Err(format!(
+            "its field {name:?} has options but is not a string or a list: options are the \
+             choices of a string (a dropdown) or a list (a multi-select), comma-separated, so \
+             no option can contain a comma"
+        ));
+    }
     let mut schema = match field.value {
         FieldType::String if !options.is_empty() => json!({"type": "string", "enum": options}),
         FieldType::String => json!({"type": "string"}),
@@ -715,6 +726,13 @@ fn field_schema(name: &str, field: &ProposedField) -> Result<Value, String> {
                 schema[key] = bound_json(bound, field.value == FieldType::Integer);
             }
         }
+        // A small range is a slider; a wide one stays a field.
+        if let (Some(low), Some(high)) = (field.minimum, field.maximum)
+            && high > low
+            && high - low <= SLIDER_RANGE
+        {
+            schema["x-widget"] = json!("slider");
+        }
         if let Some(unit) = given(&field.unit) {
             schema["format"] = json!(format!("unit:{unit}"));
         }
@@ -731,6 +749,10 @@ fn field_schema(name: &str, field: &ProposedField) -> Result<Value, String> {
     }
     Ok(schema)
 }
+
+/// The widest range from `minimum` to `maximum` a proposed number gets a
+/// slider for.
+const SLIDER_RANGE: f64 = 100.0;
 
 /// A bound as JSON: a whole number for an integer field or a whole bound.
 fn bound_json(bound: f64, integer: bool) -> Value {

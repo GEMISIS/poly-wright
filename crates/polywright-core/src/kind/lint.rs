@@ -123,9 +123,20 @@ fn properties(def: &KindDef) -> Option<&Map<String, Value>> {
     def.fields.as_ref()?.get("properties")?.as_object()
 }
 
-/// `def` with every unambiguous fix applied, and what the lint found.
+/// `def` with every unambiguous fix applied, and what the lint found: for
+/// a kind being proposed, whose fields have no values yet.
 #[must_use]
 pub fn lint(def: &KindDef) -> Linted {
+    lint_stored(def, &|_, _| true)
+}
+
+/// [`lint`] for a kind that exists, whose items may hold values already:
+/// an `enum` is applied to a field only when `fits` says the values its
+/// items hold for it (field name, options) are all among the options.
+/// Otherwise it is only suggested, and nothing a project holds is
+/// changed or contradicted.
+#[must_use]
+pub fn lint_stored(def: &KindDef, fits: &dyn Fn(&str, &[String]) -> bool) -> Linted {
     let mut def = def.clone();
     let mut findings = Vec::new();
     let Some(Value::Object(properties)) = def
@@ -137,7 +148,7 @@ pub fn lint(def: &KindDef) -> Linted {
     };
     for (name, schema) in properties.iter_mut() {
         match schema.get("type").and_then(Value::as_str) {
-            Some("string") => options_found(name, schema, &mut findings),
+            Some("string") => options_found(name, schema, fits, &mut findings),
             Some("number" | "integer") if schema.get("default").is_none() => {
                 findings.push(Finding::NoDefault {
                     field: name.clone(),
@@ -165,7 +176,12 @@ fn suggested_default(schema: &Value) -> Value {
 
 /// Look for options in the string field `name`'s description, applying
 /// them when plain.
-fn options_found(name: &str, schema: &mut Value, findings: &mut Vec<Finding>) {
+fn options_found(
+    name: &str,
+    schema: &mut Value,
+    fits: &dyn Fn(&str, &[String]) -> bool,
+    findings: &mut Vec<Finding>,
+) {
     let prose = schema.get("format").and_then(Value::as_str) == Some("textarea")
         || schema.get("x-multiline") == Some(&Value::Bool(true))
         || schema.get("maxLength").is_some()
@@ -180,7 +196,7 @@ fn options_found(name: &str, schema: &mut Value, findings: &mut Vec<Finding>) {
         return;
     };
     let field = name.to_owned();
-    if plain && options.len() >= APPLY_AT {
+    if plain && options.len() >= APPLY_AT && fits(name, &options) {
         schema["enum"] = Value::from(options.clone());
         findings.push(Finding::Applied { field, options });
     } else {
@@ -242,12 +258,8 @@ pub const ORDER_KEY: &str = "x-order";
 /// Names that identify an item; they come first.
 const IDENTITY: [&str; 4] = ["name", "title", "label", "id"];
 
-/// `fields`' property names in the order a form should list them: what
-/// identifies the item, then its short choices and text, then its prose,
-/// then its numbers, its switches and last its lists and links. Names in
-/// the same group keep the order they are given in.
-#[must_use]
-pub fn natural_order(properties: &Map<String, Value>, given: &[String]) -> Vec<String> {
+/// The property names, `given` first as given, then any others.
+fn in_order(properties: &Map<String, Value>, given: &[String]) -> Vec<String> {
     let mut names: Vec<String> = given
         .iter()
         .filter(|name| properties.contains_key(name.as_str()))
@@ -258,6 +270,16 @@ pub fn natural_order(properties: &Map<String, Value>, given: &[String]) -> Vec<S
             names.push(name.clone());
         }
     }
+    names
+}
+
+/// `fields`' property names in the order a form should list them: what
+/// identifies the item, then its short choices and text, then its prose,
+/// then its numbers, its switches and last its lists and links. Names in
+/// the same group keep the order they are given in.
+#[must_use]
+pub fn natural_order(properties: &Map<String, Value>, given: &[String]) -> Vec<String> {
+    let mut names = in_order(properties, given);
     let rank = |name: &String| -> u8 {
         let schema = &properties[name.as_str()];
         let format = schema.get("format").and_then(Value::as_str).unwrap_or("");
@@ -276,7 +298,8 @@ pub fn natural_order(properties: &Map<String, Value>, given: &[String]) -> Vec<S
 }
 
 /// `def` with its fields' `x-order` set when it has none: from `given`
-/// when that carries information (it is not just alphabetical), else the
+/// as it is when that is a deliberate order (not just alphabetical, which
+/// is what a file written from a map looks like), else the
 /// [`natural_order`] of the properties.
 pub fn order_fields(def: &mut KindDef, given: &[String]) {
     let Some(fields) = def.fields.as_mut() else {
@@ -289,8 +312,10 @@ pub fn order_fields(def: &mut KindDef, given: &[String]) {
         return;
     };
     let sorted = given.windows(2).all(|pair| pair[0] <= pair[1]);
-    let known: &[String] = if sorted { &[] } else { given };
-    let order = natural_order(properties, known);
+    let order = match sorted {
+        true => natural_order(properties, &[]),
+        false => in_order(properties, given),
+    };
     fields[ORDER_KEY] = Value::from(order);
 }
 

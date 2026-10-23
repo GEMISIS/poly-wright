@@ -28,10 +28,10 @@ pub(super) fn proposed_kind() -> Value {
                         "description": text("What it holds."),
                         "multiline": {"type": "boolean", "description": "For a string of prose, such as a story, description, notes or synopsis: its form field is a tall, growing text box. Leave it out for a short value."},
                         "title": text("The label its form shows, in words, such as \"Hit points\" or \"Mana cost\". Leave it out to use the name."),
-                        "options": text("For a string or list whose values are a closed set, such as a role or an element: every choice, comma-separated, one lowercase word each, such as \"player, enemy, boss, npc\". A string becomes a dropdown, a list a multi-select. Never describe the choices in the description instead."),
+                        "options": text("For a string or list whose values are a closed set, such as a role or an element: every choice, comma-separated (so no option contains a comma), one lowercase word each, such as \"player, enemy, boss, npc\". A string becomes a dropdown, a list a multi-select. Never describe the choices in the description instead."),
                         "default": text("Where it starts, as text: \"10\", \"true\", \"idle\". Every number has one that makes sense for it, never 0 by omission."),
                         "minimum": {"type": "number", "description": "For a number: the least it can be."},
-                        "maximum": {"type": "number", "description": "For a number: the most it can be. With a small range (such as 0 to 100) its form shows a slider."},
+                        "maximum": {"type": "number", "description": "For a number: the most it can be. A range of 100 or less (such as 0 to 100) shows a slider."},
                         "unit": text("For a number: what it is counted in, such as \"px\", \"seconds\" or \"tiles per second\".")
                     },
                     "required": ["name", "type"],

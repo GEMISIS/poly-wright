@@ -155,6 +155,31 @@ fn a_number_without_a_default_is_flagged_with_one_to_start_from() {
 }
 
 #[test]
+fn a_stored_kind_only_gets_a_choice_its_values_fit() {
+    let def = with(json!({"biome": string("forest, cave, ruins or sea")}));
+    // Values the options contain: applied.
+    let fits = |field: &str, options: &[String]| {
+        assert_eq!(field, "biome");
+        options.contains(&"cave".to_owned())
+    };
+    let linted = lint_stored(&def, &fits);
+    assert_eq!(
+        applied(&linted.def, "biome"),
+        Some(json!(["forest", "cave", "ruins", "sea"]))
+    );
+    // A value the options lack: left as it is, and only suggested.
+    let linted = lint_stored(&def, &|_, _| false);
+    assert_eq!(applied(&linted.def, "biome"), None);
+    assert_eq!(
+        linted.findings,
+        vec![Finding::Suggested {
+            field: "biome".to_owned(),
+            options: vec!["forest".into(), "cave".into(), "ruins".into(), "sea".into()],
+        }]
+    );
+}
+
+#[test]
 fn a_kind_with_no_properties_has_nothing_to_lint() {
     assert!(lint(&kind(None)).findings.is_empty());
     let bare = kind(Some(json!({"type": "object"})));
@@ -235,8 +260,7 @@ fn a_kind_without_an_order_is_given_one() {
         sorted.fields.unwrap()[ORDER_KEY],
         json!(["name", "role", "speed"])
     );
-    // An order that is not alphabetical is the author's: its groups win,
-    // within a group it is kept.
+    // An order that is not alphabetical is the author's, kept as it is.
     let mut authored = with(props.clone());
     order_fields(
         &mut authored,
@@ -244,7 +268,14 @@ fn a_kind_without_an_order_is_given_one() {
     );
     assert_eq!(
         authored.fields.unwrap()[ORDER_KEY],
-        json!(["name", "role", "speed"])
+        json!(["speed", "role", "name"])
+    );
+    // A name the order leaves out follows it.
+    let mut partial = with(props.clone());
+    order_fields(&mut partial, &["speed".into(), "ghost".into()]);
+    assert_eq!(
+        partial.fields.unwrap()[ORDER_KEY],
+        json!(["speed", "name", "role"])
     );
     let strings = json!({"b": {"type": "string"}, "a": {"type": "string"}});
     let mut kept = with(strings);

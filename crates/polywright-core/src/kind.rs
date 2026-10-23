@@ -779,10 +779,7 @@ impl KindCatalog {
                 || pending.iter().any(|other| other.id == kind.id);
             let checked = match taken {
                 true => Err("another kind has its id".to_owned()),
-                false => kind
-                    .check_alone()
-                    .and_then(|()| lint::reserved(&kind))
-                    .and_then(|()| catalog.check_parts(&kind)),
+                false => kind.check_alone().and_then(|()| catalog.check_parts(&kind)),
             };
             match checked {
                 Ok(()) => pending.push(kind),

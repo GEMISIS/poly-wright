@@ -178,12 +178,6 @@ fn a_number_is_never_shown_below_its_minimum() {
             Payload::json(&json!({"speed": 0, "gap": 9})),
         )],
     );
-    assert_eq!(
-        harness
-            .get_all_by_label("Speed")
-            .find_map(|node| node.value())
-            .as_deref(),
-        Some("2.00")
-    );
+    assert_eq!(harness.get_by_label("Speed").value().as_deref(), Some("2"));
     assert_eq!(harness.get_by_label("Gap").value().as_deref(), Some("5"));
 }

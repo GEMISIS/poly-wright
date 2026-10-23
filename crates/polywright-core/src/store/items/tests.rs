@@ -79,7 +79,7 @@ fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
     let hero = store.load_kinds().unwrap().remove(0);
     assert_eq!(
         hero.fields.unwrap()["x-order"],
-        serde_json::json!(["name", "alpha", "speed"])
+        serde_json::json!(["speed", "name", "alpha"])
     );
     // A choice the description spells out is read back as one.
     let roles = "id = \"npc\"\nname = \"Npc\"\n[fields]\ntype = \"object\"\n\n[fields.properties.role]\ntype = \"string\"\ndescription = \"player, enemy, boss or npc\"\n";
@@ -94,6 +94,34 @@ fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
         npc.fields.unwrap()["properties"]["role"]["enum"],
         serde_json::json!(["player", "enemy", "boss", "npc"])
     );
+    // But not when an item already holds a value that is not one of them, or
+    // when the items can't be read: nothing a project holds is contradicted.
+    let record = |role: &str| format!("id = \"x\"\nkind = \"npc\"\n[fields]\nrole = \"{role}\"\n");
+    let items = temp.path().join(".polywright/items/npc");
+    write(
+        &items.join("a.toml"),
+        &record("boss").replace("\"x\"", "\"a\""),
+    );
+    write(&items.join("b.toml"), "id = \"b\"\nkind = \"npc\"\n");
+    let kept = |store: &FsStateStore| {
+        let npc = store
+            .load_kinds()
+            .unwrap()
+            .into_iter()
+            .find(|k| k.id.as_str() == "npc");
+        npc.unwrap().fields.unwrap()["properties"]["role"]
+            .get("enum")
+            .cloned()
+    };
+    assert!(kept(&store).is_some(), "every value is one of them");
+    write(
+        &items.join("c.toml"),
+        &record("zombie").replace("\"x\"", "\"c\""),
+    );
+    assert_eq!(kept(&store), None);
+    std::fs::remove_dir_all(&items).unwrap();
+    write(&items, "a file, not a folder");
+    assert_eq!(kept(&store), None);
 }
 
 #[test]

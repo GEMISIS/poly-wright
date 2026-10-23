@@ -74,10 +74,12 @@ fn fields_of(fields: serde_json::Value) -> Result<serde_json::Value, String> {
 #[test]
 fn a_field_carries_its_choices_bounds_default_title_and_unit() {
     let fields = fields_of(json!([
-        {"name": "role", "type": "string", "options": "player, enemy ,,", "title": "Role", "default": "player"},
+        {"name": "role", "type": "string", "options": "player, enemy ,, player", "title": "Role", "default": "player"},
         {"name": "traits", "type": "list", "options": "fast, tough", "default": "fast, tough"},
         {"name": "tags", "type": "list", "default": "a, b"},
         {"name": "health", "type": "integer", "minimum": 1.0, "maximum": 100.0, "default": "10", "unit": "hp", "title": " "},
+        {"name": "gold", "type": "integer", "minimum": 0.0, "maximum": 5000.0, "default": "0"},
+        {"name": "flat", "type": "integer", "minimum": 5.0, "maximum": 5.0, "default": "5"},
         {"name": "speed", "type": "number", "minimum": 0.5, "default": "1.5"},
         {"name": "alive", "type": "boolean", "default": "true"},
         {"name": "story", "type": "string", "multiline": true},
@@ -97,8 +99,12 @@ fn a_field_carries_its_choices_bounds_default_title_and_unit() {
     assert_eq!(props["tags"]["default"], json!(["a", "b"]));
     assert_eq!(
         props["health"],
-        json!({"type": "integer", "minimum": 1, "maximum": 100, "format": "unit:hp", "default": 10})
+        json!({"type": "integer", "minimum": 1, "maximum": 100, "x-widget": "slider",
+               "format": "unit:hp", "default": 10})
     );
+    // Only a small range is a slider.
+    assert!(props["gold"].get("x-widget").is_none());
+    assert!(props["flat"].get("x-widget").is_none());
     assert_eq!(props["speed"]["minimum"], json!(0.5));
     assert_eq!(props["speed"]["default"], json!(1.5));
     assert_eq!(props["alive"]["default"], json!(true));
@@ -108,9 +114,18 @@ fn a_field_carries_its_choices_bounds_default_title_and_unit() {
     assert_eq!(
         fields["x-order"],
         json!([
-            "name", "role", "story", "health", "speed", "alive", "traits", "tags"
+            "name", "role", "story", "health", "gold", "flat", "speed", "alive", "traits", "tags"
         ])
     );
+}
+
+#[test]
+fn options_on_a_field_that_is_not_a_string_or_a_list_are_refused() {
+    for kind_of in ["number", "integer", "boolean"] {
+        let field = json!([{"name": "x", "type": kind_of, "options": "a, b"}]);
+        let error = fields_of(field).unwrap_err();
+        assert!(error.contains("no option can contain a comma"), "{error}");
+    }
 }
 
 #[test]

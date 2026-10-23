@@ -68,14 +68,10 @@ pub struct Field {
     pub max: Option<f64>,
     /// What a number counts, from a `format` of `unit:<unit>`.
     pub unit: Option<String>,
-    /// Whether a number is shown as a slider: it has both bounds, and the
-    /// range is at most [`SLIDER_RANGE`].
+    /// Whether a number is shown as a slider: the schema asks for it with
+    /// `x-widget: "slider"`, and it has both bounds.
     pub slider: bool,
 }
-
-/// The widest range, from `minimum` to `maximum`, a number gets a slider
-/// for; a wider one is a field.
-pub const SLIDER_RANGE: f64 = 1000.0;
 
 /// A text field whose `maxLength` is over this many characters is multiline.
 pub const MULTILINE_OVER: f64 = 200.0;
@@ -127,7 +123,12 @@ fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: us
             let max = bound(["maximum", "maxLength"]);
             let kind = kind(property, hints, &at, depth);
             let numeric = matches!(kind, FieldKind::Number | FieldKind::Integer);
-            let slider = numeric && slides(min, max);
+            let slider = numeric
+                && slides(
+                    property.get("x-widget") == Some(&Value::from("slider")),
+                    min,
+                    max,
+                );
             Field {
                 key: key.clone(),
                 label: text("label")
@@ -222,11 +223,32 @@ pub fn apply_defaults(fields: &[Field], value: &mut Value) {
     }
 }
 
-/// Whether a range from `min` to `max` is small enough for a slider.
-pub(crate) fn slides(min: Option<f64>, max: Option<f64>) -> bool {
-    match (min, max) {
-        (Some(low), Some(high)) => high > low && high - low <= SLIDER_RANGE,
+/// Whether a number is a slider: it asked for one (`x-widget: "slider"`)
+/// and has a range to slide over.
+pub(crate) fn slides(asked: bool, min: Option<f64>, max: Option<f64>) -> bool {
+    match (asked, min, max) {
+        (true, Some(low), Some(high)) => high > low,
         _ => false,
+    }
+}
+
+/// The step of a slider over a fractional number from `low` to `high`: a
+/// power of ten giving about a hundred stops, so it reads `0.25`, not
+/// `0.2500000001`.
+pub(crate) fn slider_step(low: f64, high: f64) -> f64 {
+    let stops = ((high - low) / 100.0).log10() + 1e-9;
+    10f64.powf(stops.floor())
+}
+
+/// `root` without the value at `pointer` (one or two levels).
+pub fn remove(root: &mut Value, pointer: &str) {
+    let (parent, key) = pointer.rsplit_once('/').unwrap_or(("", pointer));
+    let target = match parent.is_empty() {
+        true => Some(root),
+        false => root.pointer_mut(parent),
+    };
+    if let Some(map) = target.and_then(Value::as_object_mut) {
+        map.remove(key);
     }
 }
 
@@ -363,11 +385,12 @@ fn check(field: &Field, value: Option<&Value>, root: &Value, errors: &mut Vec<Fi
             }
         }
         FieldKind::Item { many, .. } => {
+            let names = |value: &Value| value.is_string() || value.is_number();
             let fits = match many {
                 true => value
                     .as_array()
-                    .is_some_and(|items| items.iter().all(Value::is_string)),
-                false => value.is_string(),
+                    .is_some_and(|items| items.iter().all(names)),
+                false => names(value),
             };
             if !fits {
                 fail(format!("{} must name an item", field.label));

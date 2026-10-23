@@ -39,6 +39,8 @@ pub const ADD: &str = "Add";
 pub const REMOVE: &str = "Remove";
 /// An item picker's choice of no item.
 pub const NONE: &str = "None";
+/// What follows an id a field holds that none of the items has.
+pub const MISSING: &str = "(missing)";
 /// What a field the form can't edit says.
 pub const UNSUPPORTED: &str = "Edited in the file, not here.";
 /// What a form without a schema says.
@@ -372,7 +374,11 @@ impl FormUi<'_, '_> {
                     label: &field.label,
                     min: field.min,
                     max: field.max,
-                    step: integer.then_some(1.0),
+                    step: match (integer, field.slider) {
+                        (true, _) => Some(1.0),
+                        (false, true) => Some(schema::slider_step(low, high)),
+                        (false, false) => None,
+                    },
                     slider: field.slider,
                     integer,
                     unit: field.unit.as_deref(),
@@ -404,7 +410,7 @@ impl FormUi<'_, '_> {
             }
             FieldKind::Item { kind, many } => {
                 let ids = self.items_of(kind);
-                self.item(ui, field, &ids, *many, &current)
+                self.item(ui, field, ids, *many, &current)
             }
             FieldKind::Object(children) => {
                 ui.label(
@@ -445,18 +451,23 @@ impl FormUi<'_, '_> {
             );
         }
         if let Some(new) = changed {
-            schema::set(self.value, &field.pointer, new);
+            // No value (an item picker's None) removes the key, rather than
+            // writing a null the schema would refuse.
+            match new.is_null() {
+                true => schema::remove(self.value, &field.pointer),
+                false => schema::set(self.value, &field.pointer, new),
+            }
             self.edits.push(field.pointer.clone());
         }
     }
 
     /// The ids of the items of `kind` the form was given, in its `items`
-    /// prop (`{"spell": ["fireball", "frost"]}`).
-    fn items_of(&self, kind: &str) -> Vec<String> {
+    /// prop (`{"spell": ["fireball", "frost"]}`), as they were given.
+    fn items_of(&self, kind: &str) -> Vec<Value> {
         self.items
             .and_then(|items| items.get(kind))
             .and_then(Value::as_array)
-            .map(|ids| ids.iter().map(decode::json_text).collect())
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -491,20 +502,28 @@ impl FormUi<'_, '_> {
         })
     }
 
-    /// An item picker over `ids`: a dropdown for one item (with None), chips
-    /// for many. Without any ids to pick from it is a text field, so an item
-    /// is never out of reach.
+    /// An item picker over `ids`: a dropdown for one item (with None),
+    /// chips for many. An id the field holds that no item has is shown as
+    /// missing, never as None, and keeps its type. Without items to pick
+    /// from, one is typed and many are a list of texts, so an item is never
+    /// out of reach.
     fn item(
         &mut self,
         ui: &mut Ui,
         field: &Field,
-        ids: &[String],
+        ids: Vec<Value>,
         many: bool,
         current: &Value,
     ) -> Option<Value> {
         let id = ui.scope_id().with(&field.pointer);
-        if ids.is_empty() && !many {
-            let mut text = current.as_str().unwrap_or_default().to_owned();
+        if ids.is_empty() && many {
+            return self.strings(ui, field, current);
+        }
+        if ids.is_empty() {
+            let mut text = match current.is_null() {
+                true => String::new(),
+                false => decode::json_text(current),
+            };
             let spec = FieldSpec {
                 id,
                 label: &field.label,
@@ -521,30 +540,50 @@ impl FormUi<'_, '_> {
                 .changed();
             return edited.then_some(Value::String(text));
         }
-        if many {
-            let options: Vec<Value> = ids.iter().cloned().map(Value::String).collect();
-            let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
-            return self.chips(ui, field, ids, &options, chosen);
+        let held: Vec<Value> = match (many, current) {
+            (true, Value::Array(items)) => items.clone(),
+            (false, Value::Null) | (true, _) => Vec::new(),
+            (false, one) => vec![one.clone()],
+        };
+        let mut options = ids;
+        let known = options.len();
+        for value in held
+            .iter()
+            .filter(|value| !options.contains(value))
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            options.push(value);
         }
-        let mut labels = vec![NONE.to_owned()];
-        labels.extend(ids.iter().cloned());
+        let labels: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(at, option)| match at < known {
+                true => decode::json_text(option),
+                false => format!("{} {MISSING}", decode::json_text(option)),
+            })
+            .collect();
+        if many {
+            return self.chips(ui, field, &labels, &options, &held);
+        }
+        let mut shown = vec![NONE.to_owned()];
+        shown.extend(labels);
         let mut selected = Some(
-            current
-                .as_str()
-                .and_then(|now| ids.iter().position(|id| id == now))
+            held.first()
+                .and_then(|now| options.iter().position(|option| option == now))
                 .map_or(0, |at| at + 1),
         );
         let edited = self
             .cx
             .host
             .controls()
-            .select(ui, id, &field.label, &labels, &mut selected)
+            .select(ui, id, &field.label, &shown, &mut selected)
             .changed();
         let at = selected.filter(|_| edited)?;
-        Some(match at.checked_sub(1).and_then(|at| ids.get(at)) {
-            Some(picked) => Value::String(picked.clone()),
-            None => Value::Null,
-        })
+        Some(
+            at.checked_sub(1)
+                .map_or(Value::Null, |at| options[at].clone()),
+        )
     }
 
     /// A list of strings: a field per item with Remove, then Add.

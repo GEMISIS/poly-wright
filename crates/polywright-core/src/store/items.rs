@@ -149,8 +149,22 @@ impl ItemStore for FsStateStore {
                 // as its file lists them, or naturally when that says nothing.
                 let text = std::fs::read_to_string(record_file(&dir, &name)).unwrap_or_default();
                 lint::order_fields(&mut kind, &lint::file_order(&text));
-                // And a choice its description spells out is a dropdown.
-                lint::lint(&kind).def
+                // And a choice its description spells out is a dropdown, but
+                // only when every value its items hold is one of the choices.
+                let items = read_records::<ItemRecord>(&self.items_dir(&kind.id), "item");
+                let fits = |field: &str, options: &[String]| {
+                    items.as_ref().is_ok_and(|items| {
+                        items.iter().all(|(_, item)| {
+                            item.fields.get(field).is_none_or(|value| {
+                                value.is_null()
+                                    || value
+                                        .as_str()
+                                        .is_some_and(|v| options.iter().any(|o| o == v))
+                            })
+                        })
+                    })
+                };
+                lint::lint_stored(&kind, &fits).def
             })
             .collect())
     }
