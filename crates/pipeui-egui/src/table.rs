@@ -362,6 +362,12 @@ impl Cell<'_> {
         let at = pos2(x, self.rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, self.color);
         let response = ui.interact(self.rect, id, self.sense);
+        // Copy (Cmd/Ctrl+C) with the pointer over a cell copies its text:
+        // painted text can't be selected like a label.
+        let copy = ui.input(|input| input.events.contains(&egui::Event::Copy));
+        if response.hovered() && copy {
+            ui.ctx().copy_text(self.value.to_owned());
+        }
         let name = self.value.to_owned();
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));

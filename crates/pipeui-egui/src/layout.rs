@@ -17,10 +17,6 @@ pub const HANDLE: f32 = 6.0;
 /// a vertical split's, and the most a side-by-side pane offers a child that
 /// fills.
 pub const SPLIT_HEIGHT: f32 = 400.0;
-/// What a card's fold control says before its title.
-pub const FOLDED: &str = "+";
-/// See [`FOLDED`].
-pub const UNFOLDED: &str = "-";
 
 /// The space between children: the `gap` prop, or the theme's.
 fn gap(el: &El<'_>, cx: &Cx<'_>) -> f32 {
@@ -198,10 +194,14 @@ pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                     }
                     let (before, top) = (ui.cursor().left(), ui.cursor().top());
                     element(ui, child, &child_pointer(el.pointer, index), cx);
-                    if (ui.cursor().top() - top).abs() < 1.0 {
-                        now[index] =
-                            (ui.cursor().left() - before - ui.spacing().item_spacing.x).max(0.0);
-                    }
+                    // A child the layout wrapped itself starts a line: its
+                    // width is from the line's start. Remembering it keeps
+                    // the next frame from drawing it on the old line.
+                    let from = match (ui.cursor().top() - top).abs() < 1.0 {
+                        true => before,
+                        false => start,
+                    };
+                    now[index] = (ui.cursor().left() - from - ui.spacing().item_spacing.x).max(0.0);
                 }
                 if now.iter().zip(&known).any(|(a, b)| (a - b).abs() > 0.5)
                     || known.len() != now.len()
@@ -295,19 +295,19 @@ pub(crate) fn card(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .inner_margin(Margin::same(theme.card_padding.round() as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // Last resort: what still runs wider than the card is cut off at
+            // its edge, never widening the card.
+            let edge = ui.max_rect();
+            ui.shrink_clip_rect(Rect::from_x_y_ranges(
+                edge.x_range(),
+                ui.clip_rect().y_range(),
+            ));
             stacked(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = theme.gap;
                 let title = el.str("title").unwrap_or_default();
                 let titled = collapsible || !title.is_empty();
                 if collapsible {
-                    let mark = if folded { FOLDED } else { UNFOLDED };
-                    let text = egui::RichText::new(format!("{mark} {title}"))
-                        .size(theme.heading_size)
-                        .color(theme.text);
-                    if ui
-                        .add(egui::Label::new(text).sense(Sense::click()))
-                        .clicked()
-                    {
+                    if disclosure(ui, cx, title, folded) {
                         cx.state(el.key).collapsed = Some(!folded);
                     }
                 } else if !title.is_empty() {
@@ -325,6 +325,32 @@ pub(crate) fn card(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                 }
             });
         });
+}
+
+/// A collapsible card's heading: a chevron (right while folded, down while
+/// open) before `title`, all of it the control that folds the card. Whether
+/// it was pressed.
+fn disclosure(ui: &mut Ui, cx: &Cx<'_>, title: &str, folded: bool) -> bool {
+    let theme = cx.host.theme();
+    let text = egui::RichText::new(title)
+        .size(theme.heading_size)
+        .color(theme.text);
+    let label = egui::Label::new(text).sense(Sense::click());
+    let side = theme.heading_size;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme.label_gap;
+        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+        let name = if folded {
+            "chevron-right"
+        } else {
+            "chevron-down"
+        };
+        cx.host
+            .controls()
+            .icon(ui.painter(), rect, name, theme.text_secondary);
+        ui.add(label).clicked()
+    })
+    .inner
 }
 
 /// Draw `add` top to bottom from the left, whatever layout `ui` has: what

@@ -112,7 +112,7 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut SegmentedState) {
             }
         }
     });
-    if !ui.ctx().text_edit_focused() {
+    if ui.is_enabled() && !ui.ctx().text_edit_focused() {
         for choice in &options {
             let Some(key) = choice.key else {
                 continue;

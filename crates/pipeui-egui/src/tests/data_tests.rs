@@ -311,11 +311,14 @@ fn chart_arithmetic() {
 
 #[test]
 fn a_log_appends_streams_with_colors_and_clears() {
-    let mut harness = harness(json!({"kind": "column", "children": [
-        {"kind": "log", "id": "log", "height": 160, "max_lines": 100},
-        {"kind": "log", "id": "wrapped", "wrap": true, "follow": false},
-        {"kind": "log", "id": "fill", "fill": true}
-    ]}));
+    let mut harness = super::editing::piped(
+        json!({"kind": "column", "children": [
+            {"kind": "log", "id": "log", "height": 160, "max_lines": 100},
+            {"kind": "log", "id": "wrapped", "wrap": true, "follow": false},
+            {"kind": "log", "id": "fill", "fill": true}
+        ]}),
+        &["wrapped.click"],
+    );
     apply(
         &mut harness,
         vec![

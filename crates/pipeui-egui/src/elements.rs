@@ -37,6 +37,8 @@ pub(crate) struct Cx<'a> {
     pub piped: &'a BTreeMap<String, BTreeSet<String>>,
     /// For each node, its accepted ports that something is piped to.
     pub fed: &'a BTreeMap<String, BTreeSet<String>>,
+    /// For each control whose pipes all end in editors, those editors.
+    pub bound: &'a BTreeMap<String, BTreeSet<String>>,
     /// What the user did this frame.
     pub events: Vec<ElementEvent>,
 }
@@ -101,6 +103,26 @@ impl Cx<'_> {
     pub fn fed(&self, node: Option<&str>, port: &str) -> bool {
         node.and_then(|node| self.fed.get(node))
             .is_some_and(|ports| ports.contains(port))
+    }
+
+    /// Whether `node` is a control that only drives editors with no record
+    /// open: it has nothing to act on.
+    pub fn idle(&mut self, node: Option<&str>) -> bool {
+        let Some(editors) = node.and_then(|node| self.bound.get(node)) else {
+            return false;
+        };
+        let open = |id: &String| {
+            self.store
+                .elements
+                .get(id)
+                .is_some_and(|s| s.subject.is_some())
+        };
+        editors.iter().all(|id| {
+            self.fed
+                .get(id)
+                .is_some_and(|ports| ports.contains("subject"))
+                && !open(id)
+        })
     }
 
     /// The UI state of the element at `key`.
@@ -259,13 +281,23 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         ui.label(egui::RichText::new(subject::NOTHING_OPEN).color(theme.text_tertiary));
         return;
     }
+    if cx.idle(el.node) {
+        ui.add_enabled_ui(false, |ui| show(ui, el, cx));
+    } else {
+        show(ui, el, cx);
+    }
+}
+
+/// Draw `el` with the renderer for its kind.
+fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     match renderer(&el.element.kind) {
         Some((draw, Click::Wrap)) if el.node.is_some() => {
             let builder = UiBuilder::new().id_salt(el.key).sense(Sense::click());
             let response = ui
                 .scope_builder(builder, |ui| {
-                    // Selectable text would take the click for selecting.
-                    ui.style_mut().interaction.selectable_labels = false;
+                    // Selectable text would take a piped click for selecting.
+                    let piped = cx.piped(el.node, "click");
+                    ui.style_mut().interaction.selectable_labels = !piped;
                     draw(ui, el, cx);
                 })
                 .response;

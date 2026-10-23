@@ -30,7 +30,10 @@ fn content(el: &El<'_>, cx: &Cx<'_>) -> String {
 /// A line or paragraph of plain text.
 pub(crate) fn text(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme();
-    let shown = content(el, cx);
+    let (shown, level) = match cx.value(el.node, "value") {
+        Some(payload) => decode::spoken(payload),
+        None => (el.str("text").unwrap_or_default().to_owned(), None),
+    };
     let rich = egui::RichText::new(shown);
     let rich = match el.str("style") {
         Some("title") => rich.size(theme.title_size).strong().color(theme.text),
@@ -38,6 +41,13 @@ pub(crate) fn text(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         Some("caption") => rich.size(theme.caption_size).color(theme.text_secondary),
         Some("mono") => rich.font(theme.mono()).color(theme.text),
         _ => rich.size(theme.body_size).color(theme.text),
+    };
+    // A level tones the text, as it does a badge.
+    // Something still going on stays quiet.
+    let rich = match level {
+        Some(Level::Pending) => rich.color(theme.text_secondary),
+        Some(level) => rich.color(theme.level(level)),
+        None => rich,
     };
     let label = egui::Label::new(rich);
     let label = match el.bool("wrap", true) {

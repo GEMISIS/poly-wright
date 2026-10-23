@@ -129,7 +129,7 @@ pub trait Controls {
 }
 
 /// The icon `name` as plain line art in `rect`, drawn on a 16-point grid:
-/// a chevron, a folder, or (for any other name) a page.
+/// a chevron, a folder, a picture, or (for any other name) a page.
 pub fn paint_icon(painter: &Painter, rect: Rect, name: &str, color: Color32) {
     let scale = rect.width().min(rect.height()) / 16.0;
     let origin = rect.center() - vec2(8.0, 8.0) * scale;
@@ -152,6 +152,21 @@ pub fn paint_icon(painter: &Painter, rect: Rect, name: &str, color: Color32) {
                 at(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
                 stroke,
             ));
+        }
+        "image" => {
+            let frame = Rect::from_min_max(at(&[(2.0, 3.0)])[0], at(&[(14.0, 13.0)])[0]);
+            painter.rect_stroke(frame, 2.0 * scale, stroke, egui::StrokeKind::Inside);
+            painter.add(PathShape::line(
+                at(&[
+                    (2.5, 11.5),
+                    (6.0, 8.0),
+                    (9.0, 11.0),
+                    (10.5, 9.5),
+                    (13.5, 12.5),
+                ]),
+                stroke,
+            ));
+            painter.circle_stroke(at(&[(10.5, 6.0)])[0], 1.0 * scale, stroke);
         }
         "folder" | "folder-open" => {
             let outline = [

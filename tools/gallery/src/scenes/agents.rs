@@ -62,6 +62,7 @@ pub fn scenes() -> Vec<Scene> {
 
 fn obj() -> ContentNeed {
     ContentNeed {
+        purpose: None,
         mime: "model/obj".to_string(),
         direction: Direction::Read,
         why: "it reads the exported meshes".to_string(),
@@ -131,6 +132,7 @@ fn made() -> Vec<AgentSummary> {
             built_in: false,
             read_only: false,
             needs: vec![ContentNeed {
+                purpose: None,
                 mime: "image/png".to_string(),
                 direction: Direction::Write,
                 why: String::new(),
@@ -216,6 +218,7 @@ fn opening(stage: &mut Stage) {
 
 fn specialist() -> ProjectSpecialist {
     ProjectSpecialist {
+        focus: None,
         schema: 1,
         id: "mesh-checker".to_string(),
         name: "Mesh checker".to_string(),
@@ -297,6 +300,7 @@ fn request() -> CapabilityRequestId {
 
 fn model(id: &str, name: &str) -> ModelInfo {
     ModelInfo {
+        context_window: None,
         provider: "openai".to_string(),
         model: id.to_string(),
         display_name: Some(name.to_string()),

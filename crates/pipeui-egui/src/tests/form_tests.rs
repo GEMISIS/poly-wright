@@ -84,18 +84,18 @@ fn a_form_edits_validates_and_submits() {
     assert_eq!(events[1], ev("f", "dirty", json!(true)));
     harness.get_by_label("Watch files").click();
     harness.run_ok();
-    harness.get_by_label("workers").set_value_accesskit(3.0);
+    harness.get_by_label("Workers").set_value_accesskit(3.0);
     harness.run_ok();
-    harness.get_by_label("ratio").set_value_accesskit(0.5);
+    harness.get_by_label("Ratio").set_value_accesskit(0.5);
     harness.run_ok();
     harness.get_by_label(ADD).click();
     harness.run_ok();
-    harness.get_by_label("tags 2").focus();
-    harness.get_by_label("tags 2").type_text("b");
+    harness.get_by_label("Tags 2").focus();
+    harness.get_by_label("Tags 2").type_text("b");
     harness.run_ok();
     harness.get_all_by_label(REMOVE).next().unwrap().click();
     harness.run_ok();
-    harness.get_by_label("region").click();
+    harness.get_by_label("Region").click();
     harness.run_ok();
     harness.get_by_label("eu").click();
     harness.run_ok();
@@ -124,7 +124,7 @@ fn a_conflict_offers_reload_and_keep_mine() {
         vec![value(
             "f",
             "value",
-            Payload::json(&json!({"name": "abc", "region": "us"})),
+            Payload::json(&json!({"name": "abc", "Region": "us"})),
         )],
     );
     harness.get_by_label("Name").focus();
@@ -211,14 +211,14 @@ fn reported_errors_show_on_fields_and_drafts_save_without_secrets() {
     );
     harness.get_by_label("Deploy failed");
     harness.get_by_label("Region is closed");
-    harness.get_by_label("token").focus();
-    harness.get_by_label("token").type_text("secret");
+    harness.get_by_label("Token").focus();
+    harness.get_by_label("Token").type_text("secret");
     harness.run_ok();
-    harness.get_by_label("host").focus();
-    harness.get_by_label("host").type_text("h");
+    harness.get_by_label("Host").focus();
+    harness.get_by_label("Host").type_text("h");
     harness.run_ok();
-    harness.get_by_label("password").focus();
-    harness.get_by_label("password").type_text("p");
+    harness.get_by_label("Password").focus();
+    harness.get_by_label("Password").type_text("p");
     harness.run_ok();
     let saved = harness.state().view.ui_state();
     assert_eq!(saved.elements["f"].forms[""], json!({"db": {}}));
@@ -259,9 +259,9 @@ fn schema_fields_and_validation() {
         .map(|error| error.message)
         .collect();
     assert!(messages.contains(&"Name takes at most 8 characters".to_owned()));
-    assert!(messages.contains(&"region must be one of the choices".to_owned()));
-    assert!(messages.contains(&"workers must be a whole number".to_owned()));
-    assert!(messages.contains(&"ratio must be a number".to_owned()));
+    assert!(messages.contains(&"Region must be one of the choices".to_owned()));
+    assert!(messages.contains(&"Workers must be a whole number".to_owned()));
+    assert!(messages.contains(&"Ratio must be a number".to_owned()));
     let bounds = validate(
         &fields,
         &json!({"name": "ok", "region": "us", "workers": 9}),
@@ -270,7 +270,7 @@ fn schema_fields_and_validation() {
         bounds,
         [FieldError {
             pointer: "/workers".into(),
-            message: "workers must be at most 4".into()
+            message: "Workers must be at most 4".into()
         }]
     );
     let low = validate(&fields, &json!({"name": "", "region": "us", "workers": 0}));
@@ -332,16 +332,16 @@ fn prose_properties_are_multiline_and_enter_adds_a_line() {
     );
     let role = egui::accesskit::Role::MultilineTextInput;
     assert_eq!(harness.get_all_by_role(role).count(), 3);
-    let story = harness.get_by_label("story");
+    let story = harness.get_by_label("Story");
     story.focus();
     story.type_text("one");
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    harness.get_by_label("story").type_text("two");
+    harness.get_by_label("Story").type_text("two");
     harness.run_ok();
     assert_eq!(
-        harness.get_by_label("story").value().as_deref(),
+        harness.get_by_label("Story").value().as_deref(),
         Some("one\ntwo")
     );
 }

@@ -49,6 +49,8 @@ pub struct Field {
     /// schema says `format: "textarea"` or `x-multiline: true`, or allows
     /// more than [`MULTILINE_OVER`] characters.
     pub multiline: bool,
+    /// What a new or empty value starts as: the schema's `default`.
+    pub default: Option<Value>,
     /// The least number, or the fewest characters.
     pub min: Option<f64>,
     /// The most.
@@ -77,8 +79,8 @@ fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: us
         .get("properties")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    properties
-        .iter()
+    ordered(schema, properties)
+        .into_iter()
         .map(|(key, property)| {
             let at = format!("{pointer}/{key}");
             let hint_key = at.trim_start_matches('/').replace('/', ".");
@@ -105,7 +107,8 @@ fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: us
                 key: key.clone(),
                 label: text("label")
                     .or_else(|| text("title"))
-                    .unwrap_or_else(|| key.clone()),
+                    .unwrap_or_else(|| humanize(key)),
+                default: property.get("default").cloned(),
                 help: text("help").or_else(|| text("description")),
                 kind: kind(property, hints, &at, depth),
                 required: required.contains(&key.as_str()),
@@ -117,6 +120,75 @@ fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: us
             }
         })
         .collect()
+}
+
+/// The properties of `schema` in the order its fields are shown: the
+/// schema's `x-order` (a list of names) first, then the `required` ones in
+/// the order they are listed (authors list those as they think of them),
+/// then the rest by name. JSON objects do not keep their order when
+/// parsed, so the schema has to say it.
+fn ordered<'a>(schema: &Value, properties: &'a Map<String, Value>) -> Vec<(&'a String, &'a Value)> {
+    let names = |key: &str| -> Vec<&str> {
+        schema
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let mut first: Vec<&str> = names("x-order");
+    first.extend(names("required"));
+    let mut out: Vec<(&String, &Value)> = Vec::new();
+    for name in first {
+        let seen = out.iter().any(|(key, _)| key.as_str() == name);
+        if let Some(entry) = properties.get_key_value(name).filter(|_| !seen) {
+            out.push(entry);
+        }
+    }
+    for entry in properties {
+        if !out.iter().any(|(key, _)| *key == entry.0) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// A property name as a label: `movement_speed` and `movementSpeed` as
+/// "Movement speed".
+pub fn humanize(key: &str) -> String {
+    let mut words = String::new();
+    let mut before = ' ';
+    for letter in key.chars() {
+        match letter {
+            '_' | '-' | ' ' => words.push(' '),
+            upper if upper.is_uppercase() && before.is_lowercase() => {
+                words.push(' ');
+                words.extend(upper.to_lowercase());
+            }
+            other => words.push(other),
+        }
+        before = letter;
+    }
+    let words = words.trim();
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => key.to_owned(),
+    }
+}
+
+/// `value` with each of `fields` it lacks (or holds null for) set to the
+/// schema's default.
+pub fn apply_defaults(fields: &[Field], value: &mut Value) {
+    for field in fields {
+        let lacking = value.pointer(&field.pointer).is_none_or(Value::is_null);
+        if let Some(default) = field.default.as_ref().filter(|_| lacking) {
+            set(value, &field.pointer, default.clone());
+        }
+        let nested = value.pointer(&field.pointer).is_some_and(Value::is_object);
+        if let (FieldKind::Object(children), true) = (&field.kind, nested) {
+            apply_defaults(children, value);
+        }
+    }
 }
 
 /// Whether a string property is prose.

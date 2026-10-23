@@ -1,0 +1,298 @@
+{
+ "description": "Lay out each level's tile map and objective, draft them with agents, paint backgrounds, then polish tiles by hand.",
+ "edits": [
+  "level"
+ ],
+ "id": "levels",
+ "pipes": [
+  {
+   "from": "levels.value",
+   "to": "open.items"
+  },
+  {
+   "from": "levels.value",
+   "to": "bg-open.items"
+  },
+  {
+   "from": "list.select",
+   "to": "open.select"
+  },
+  {
+   "from": "list.select",
+   "to": "bg-open.select"
+  },
+  {
+   "from": "open.rows",
+   "to": "list.value"
+  },
+  {
+   "from": "open.subject",
+   "to": "level-form.subject"
+  },
+  {
+   "from": "level-form.submit",
+   "to": "update-level.update"
+  },
+  {
+   "from": "open.subject",
+   "to": "update-level.subject"
+  },
+  {
+   "from": "open.subject",
+   "to": "map.subject"
+  },
+  {
+   "from": "open.target",
+   "to": "map-part.target"
+  },
+  {
+   "from": "map-part.content",
+   "to": "map.value"
+  },
+  {
+   "from": "map.save",
+   "to": "map-part.write"
+  },
+  {
+   "from": "bg-open.part",
+   "to": "background.src"
+  },
+  {
+   "from": "tool.value",
+   "to": "map.tool"
+  },
+  {
+   "from": "save-map.click",
+   "to": "map.save"
+  }
+ ],
+ "pipeui": 1,
+ "schemas": {
+  "level-fields": {
+   "properties": {
+    "objective": {
+     "description": "Goal, puzzle and exit conditions",
+     "format": "textarea",
+     "type": "string"
+    },
+    "story_purpose": {
+     "description": "What happens here in the story and why the player comes",
+     "format": "textarea",
+     "type": "string"
+    },
+    "theme": {
+     "description": "Visual theme, e.g. mushroom forest, ice cavern",
+     "type": "string"
+    },
+    "title": {
+     "description": "Level name shown in game",
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "sinks": {
+  "create-level": {
+   "kind": "item_create",
+   "of": "level"
+  },
+  "map-part": {
+   "kind": "item_part",
+   "of": "level",
+   "slot": "map"
+  },
+  "update-level": {
+   "kind": "item_update",
+   "of": "level"
+  }
+ },
+ "sources": {
+  "levels": {
+   "kind": "items",
+   "of": "level"
+  }
+ },
+ "title": "Levels",
+ "transforms": {
+  "bg-open": {
+   "config": {
+    "columns": [
+     {
+      "key": "title",
+      "label": "Title"
+     }
+    ],
+    "first": true,
+    "label": "title",
+    "slot": "background"
+   },
+   "kind": "builtin",
+   "name": "selection"
+  },
+  "open": {
+   "config": {
+    "columns": [
+     {
+      "key": "title",
+      "label": "Title"
+     },
+     {
+      "key": "theme",
+      "label": "Theme"
+     },
+     {
+      "key": "objective",
+      "label": "Objective"
+     }
+    ],
+    "first": true,
+    "label": "title",
+    "slot": "map"
+   },
+   "kind": "builtin",
+   "name": "selection"
+  }
+ },
+ "ui": {
+  "children": [
+   {
+    "children": [
+     {
+      "children": [
+       {
+        "empty": "No levels \u2014 New makes one, Design layout drafts map+objective, Paint background illustrates it, then polish tiles by hand.",
+        "id": "list",
+        "kind": "table",
+        "sortable": true
+       }
+      ],
+      "kind": "card",
+      "title": "Levels"
+     },
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "id": "level-form",
+          "kind": "form",
+          "schema": "level-fields",
+          "submit_label": "Save"
+         }
+        ],
+        "collapsible": true,
+        "kind": "card",
+        "title": "Level"
+       },
+       {
+        "children": [
+         {
+          "align": "center",
+          "children": [
+           {
+            "id": "tool",
+            "kind": "segmented",
+            "label": "Tool",
+            "options": [
+             {
+              "key": "B",
+              "label": "Paint",
+              "value": "paint"
+             },
+             {
+              "key": "E",
+              "label": "Erase",
+              "value": "erase"
+             },
+             {
+              "key": "G",
+              "label": "Fill",
+              "value": "fill"
+             },
+             {
+              "key": "R",
+              "label": "Rectangle",
+              "value": "rect"
+             },
+             {
+              "key": "I",
+              "label": "Pick tile",
+              "value": "pick"
+             },
+             {
+              "key": "1",
+              "label": "Spawn",
+              "value": {
+               "tool": "object",
+               "type": "spawn"
+              }
+             },
+             {
+              "key": "2",
+              "label": "Door",
+              "value": {
+               "tool": "object",
+               "type": "door"
+              }
+             }
+            ],
+            "value": "paint"
+           },
+           {
+            "id": "save-map",
+            "kind": "button",
+            "label": "Save map"
+           },
+           {
+            "id": "saved",
+            "kind": "badge",
+            "level": "ok",
+            "text": "Saved"
+           }
+          ],
+          "gap": 8,
+          "kind": "row"
+         },
+         {
+          "height": 220,
+          "id": "map",
+          "kind": "tile_grid",
+          "label": "The level's tile map",
+          "layers": [
+           "ground",
+           "decor"
+          ],
+          "size": "32x18",
+          "tile_size": "16x16",
+          "tool": "paint"
+         }
+        ],
+        "kind": "card",
+        "title": "Map"
+       },
+       {
+        "children": [
+         {
+          "alt": "Level background illustration",
+          "height": 160,
+          "id": "background",
+          "kind": "image"
+         }
+        ],
+        "kind": "card",
+        "title": "Background"
+       }
+      ],
+      "gap": 8,
+      "kind": "column"
+     }
+    ],
+    "kind": "split",
+    "ratio": 0.32
+   }
+  ],
+  "gap": 8,
+  "kind": "column"
+ }
+}

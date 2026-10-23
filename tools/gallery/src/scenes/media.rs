@@ -45,6 +45,7 @@ fn rule(
     reason: &str,
 ) -> RouteRule {
     RouteRule {
+        purpose: None,
         mime: mime.to_string(),
         direction,
         scope,
@@ -59,6 +60,7 @@ fn rule(
 /// pick for video, and the user's editor-wide rules.
 pub fn view() -> RoutingView {
     let project = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "image/png",
@@ -96,6 +98,7 @@ pub fn view() -> RoutingView {
         ],
     };
     let user = MediaRouting {
+        unfit: Vec::new(),
         rules: vec![
             rule(
                 "image/*",
@@ -136,6 +139,7 @@ fn agent(id: &str, name: &str, needs: &[(&str, Direction)]) -> AgentSummary {
         needs: needs
             .iter()
             .map(|(mime, direction)| ContentNeed {
+                purpose: None,
                 mime: mime.to_string(),
                 direction: *direction,
                 why: String::new(),
@@ -179,6 +183,7 @@ fn model(
     price: Option<(&str, &str)>,
 ) -> ModelInfo {
     ModelInfo {
+        context_window: None,
         provider: provider.to_string(),
         model: id.to_string(),
         display_name: Some(name.to_string()),

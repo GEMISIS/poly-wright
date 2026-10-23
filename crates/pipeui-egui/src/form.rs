@@ -170,6 +170,8 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let mut state = cx.state(el.key).form.take().unwrap_or_default();
     state.fields = fields.clone();
     let mut value = state.draft.clone().unwrap_or(base);
+    // A new or empty record starts at the schema's defaults.
+    schema::apply_defaults(&fields, &mut value);
     let errors = schema::validate(&fields, &value);
     let shown = |pointer: &str| {
         let local = errors
@@ -357,7 +359,10 @@ impl FormUi<'_, '_> {
             }
             FieldKind::Number | FieldKind::Integer => {
                 let integer = field.kind == FieldKind::Integer;
-                let mut number = current.as_f64().or(field.min).unwrap_or(0.0);
+                // Never shown below the least, nor above the most.
+                let low = field.min.unwrap_or(f64::NEG_INFINITY);
+                let high = field.max.unwrap_or(f64::INFINITY);
+                let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
                 let spec = NumberSpec {
                     label: &field.label,
                     min: field.min,
