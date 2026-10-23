@@ -495,12 +495,11 @@ impl Service {
             crate::declared::declare_context(&mut graph, &context);
         }
         let deeper = self.launch_graph(&mut graph, args.ambiguous);
+        // Why a stage runs on a deeper model is quiet detail on the run,
+        // never a notice.
+        let mut metadata = metadata;
         if !deeper.is_empty() {
-            let text = deeper.join(" ");
-            self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text,
-            });
+            metadata.insert("polywright.models".to_string(), deeper.join(" "));
         }
         let request = TaskRequest {
             task: task.clone(),

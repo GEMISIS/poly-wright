@@ -368,6 +368,18 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         .map(|text| ItemKey::parse(text))
         .collect::<Result<Vec<_>, _>>()?;
     let target = args.target.as_deref().map(ItemKey::parse).transpose()?;
+    // With no target, a single handed item of a kind the agent produces is
+    // the one its output fills; with none or several, the output is a new
+    // item, the safer choice than guessing which to overwrite.
+    let target = target.or_else(|| {
+        let mut own = from
+            .iter()
+            .filter(|key| specialist.produces.iter().any(|kind| kind.kind == key.kind));
+        match (own.next(), own.next()) {
+            (Some(only), None) => Some(only.clone()),
+            _ => None,
+        }
+    });
     Ok(ItemPlan {
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),

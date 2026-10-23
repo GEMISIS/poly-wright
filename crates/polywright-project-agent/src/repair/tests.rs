@@ -730,3 +730,29 @@ fn a_stage_that_writes_text_is_for_code_or_prose_by_its_words_else_the_agent_s()
     assign_purposes(&mut unnamed, &graph, &[], "writes articles");
     assert_eq!(unnamed[0].purpose.as_deref(), Some("prose"));
 }
+
+#[test]
+fn a_region_without_a_kind_is_pinned() {
+    let mut graph = json!({
+        "layout": {"regions": [{"name": "error_report", "budget": "1%"}]},
+        "stages": [{"layout": {"regions": [{"name": "x", "budget": "2%"}]}}]
+    });
+    region_shapes(&mut graph);
+    assert_eq!(graph["layout"]["regions"][0]["kind"], "pinned");
+    assert_eq!(graph["stages"][0]["layout"]["regions"][0]["kind"], "pinned");
+}
+
+#[test]
+fn a_region_missing_what_cannot_be_defaulted_is_told_by_pointer() {
+    let graph = json!({
+        "layout": {"regions": [{"name": "ok"}, {"name": "error_report", "kind": "pinned"}]},
+        "stages": [{"layout": {"regions": [{"budget": "2%"}]}}, {}]
+    });
+    assert_eq!(
+        region_problems(&graph),
+        vec![
+            "stages[0].layout.regions[0] (unnamed) has no `name`: add \"name\": \"<a short snake_case name>\"",
+        ]
+    );
+    assert!(region_problems(&json!({})).is_empty());
+}

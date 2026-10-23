@@ -521,3 +521,27 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(unit.service.drawing_guide(&spriter.produces), None);
 }
+
+#[test]
+fn an_untargeted_dispatch_fills_the_single_handed_item_it_produces() {
+    let artist = artist();
+    let target = |items: &[&str], target: Option<&str>| {
+        plan(&artist, &handing("storyboard-artist", items, target))
+            .unwrap()
+            .target
+            .map(|key| key.to_string())
+    };
+    // One candidate among the handed items: the output fills it.
+    assert_eq!(
+        target(&["character/mira", "shot/opening"], None).as_deref(),
+        Some("shot/opening")
+    );
+    // None: a new item. Two: a new item too, never a guess at which to overwrite.
+    assert_eq!(target(&["character/mira"], None), None);
+    assert_eq!(target(&["shot/a", "shot/b"], None), None);
+    // An explicit target wins.
+    assert_eq!(
+        target(&["shot/a", "shot/b"], Some("shot/b")).as_deref(),
+        Some("shot/b")
+    );
+}

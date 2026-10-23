@@ -322,6 +322,7 @@ impl Service {
         let mut issues = self
             .checked(&graph, &waiting)
             .map_err(Unusable::Elsewhere)?;
+        issues.splice(0..0, repair::region_problems(&graph));
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());
