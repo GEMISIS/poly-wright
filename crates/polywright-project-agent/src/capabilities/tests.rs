@@ -29,6 +29,7 @@ fn model(provider: &str, id: &str, configured: bool, tools: bool) -> ModelInfo {
         input_types: vec!["text/*".to_string(), "model/obj".to_string()],
         output_types: vec!["text/*".to_string()],
         supports_tools: tools,
+        context_window: None,
         configured,
         pricing: None,
     }
@@ -190,6 +191,7 @@ fn an_endpoint_is_offered_with_its_models_taken_to_fit() {
             input_types: vec!["model/obj".to_string()],
             output_types: vec!["image/png".to_string()],
             supports_tools: false,
+            context_window: None,
             configured: false,
             pricing: None,
         }]

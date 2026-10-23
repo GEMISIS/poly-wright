@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use polywright_backend::tools::ProposedAgent;
 use polywright_core::pipe_items::{Dispatch, parse_key};
 use polywright_core::pipe_status::AgentState;
-use polywright_core::task::{ItemPlan, TaskLanding, TaskResult};
+use polywright_core::task::{ChangedFile, FileChange, ItemPlan, TaskLanding, TaskResult};
 use polywright_core::worker::CreationProgress;
 
 use super::*;
@@ -103,9 +103,10 @@ fn the_hub_sends_each_source_only_what_changed_until_it_ends() {
 #[test]
 fn a_run_that_ended_is_its_agent_s_last_with_its_cost() {
     let hub = StatusHub::default();
+    let last = |hub: &StatusHub| hub.recent("artist").into_iter().next();
     let mut record = record();
     hub.ended(&record);
-    assert_eq!(hub.last("artist"), None, "a run going is no last run");
+    assert_eq!(last(&hub), None, "a run going is no last run");
     for (status, outcome) in [
         (TaskStatus::Cancelled, "cancelled"),
         (
@@ -118,17 +119,107 @@ fn a_run_that_ended_is_its_agent_s_last_with_its_cost() {
     ] {
         record.status = status;
         hub.ended(&record);
-        assert_eq!(hub.last("artist").unwrap().outcome, outcome);
+        assert_eq!(last(&hub).unwrap().outcome, outcome);
     }
-    assert_eq!(hub.last("artist").unwrap().cost_micros, None);
+    assert_eq!(last(&hub).unwrap().cost_micros, None);
     record.result = Some(TaskResult {
         cost_micros: Some(120_000),
         ..TaskResult::default()
     });
     hub.ended(&record);
-    let last = hub.last("artist").unwrap();
+    let last = last(&hub).unwrap();
     assert_eq!(last.cost_micros, Some(120_000));
     assert_eq!(last.title, "Make art");
+}
+
+fn changed(path: &str, change: FileChange) -> ChangedFile {
+    ChangedFile {
+        path: path.to_owned(),
+        change,
+    }
+}
+
+#[test]
+fn an_ended_run_says_what_it_did_what_changed_where_and_what_was_noted() {
+    let hub = StatusHub::default();
+    let mut record = record();
+    record.status = TaskStatus::Succeeded;
+    record.result = Some(TaskResult {
+        summary: "Added a flag.".to_owned(),
+        changed_files: vec![
+            changed("crates/a/src/lib.rs", FileChange::Modified),
+            changed("crates/b/src/lib.rs", FileChange::Modified),
+            changed("docs/cli.md", FileChange::Added),
+            changed("old.txt", FileChange::Deleted),
+            changed("moved.txt", FileChange::Other),
+        ],
+        notes: vec!["Also changed docs/cli.md".to_owned()],
+        ..TaskResult::default()
+    });
+    hub.ended(&record);
+    let last = hub.recent("artist").remove(0);
+    assert_eq!(last.summary, "Added a flag.");
+    assert_eq!(last.diff, "2 edited, 1 added, 1 deleted, 1 changed");
+    assert_eq!(last.areas, [".", "crates", "docs"]);
+    assert_eq!(last.notes, ["Also changed docs/cli.md"]);
+    // A run with no result says nothing of its changes.
+    record.id = TaskId("t2".to_owned());
+    record.result = None;
+    hub.ended(&record);
+    let bare = hub.recent("artist").remove(0);
+    assert_eq!(
+        (bare.summary.as_str(), bare.diff.as_str(), bare.areas.len()),
+        ("", "", 0)
+    );
+}
+
+#[test]
+fn the_latest_ended_runs_are_kept_newest_first_and_an_update_replaces_its_run() {
+    let hub = StatusHub::default();
+    let mut record = record();
+    record.status = TaskStatus::Succeeded;
+    for n in 0..12 {
+        record.id = TaskId(format!("t{n}"));
+        hub.ended(&record);
+    }
+    let kept: Vec<String> = hub
+        .recent("artist")
+        .into_iter()
+        .map(|run| run.task)
+        .collect();
+    assert_eq!(kept.len(), 10);
+    assert_eq!((kept[0].as_str(), kept[9].as_str()), ("t11", "t2"));
+    // The same run again is no second entry: it is replaced where it
+    // stands, and an undone one says so.
+    record.id = TaskId("t5".to_owned());
+    record.disposition = polywright_core::task::TaskDisposition::Undone;
+    hub.ended(&record);
+    let all = hub.recent("artist");
+    let kept: Vec<String> = all.iter().map(|run| run.task.clone()).collect();
+    assert_eq!(kept.len(), 10);
+    assert_eq!(kept[0], "t11");
+    assert_eq!(kept.iter().filter(|task| *task == "t5").count(), 1);
+    assert!(all.iter().find(|run| run.task == "t5").unwrap().undone);
+    assert!(!all[0].undone);
+    assert!(hub.recent("nobody").is_empty());
+}
+
+#[test]
+fn a_long_summary_is_cut_at_a_character() {
+    assert_eq!(clip("short", SUMMARY_BYTES), "short");
+    assert_eq!(clip("abcdef", 3), "abc...");
+    // Never inside a character.
+    assert_eq!(clip("a\u{e9}b", 2), "a...");
+    let hub = StatusHub::default();
+    let mut record = record();
+    record.status = TaskStatus::Succeeded;
+    record.result = Some(TaskResult {
+        summary: "x".repeat(SUMMARY_BYTES + 50),
+        ..TaskResult::default()
+    });
+    hub.ended(&record);
+    let said = hub.recent("artist").remove(0).summary;
+    assert_eq!(said.len(), SUMMARY_BYTES + 3);
 }
 
 #[test]

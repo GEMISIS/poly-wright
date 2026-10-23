@@ -174,3 +174,49 @@ fn speech_models_are_not_for_music() {
     assert_eq!(fitness("gpt-4o-mini-tts", "soundtrack"), Fitness::Unfit);
     assert_eq!(fitness("gpt-4o-mini-tts", "score"), Fitness::Unfit);
 }
+
+#[test]
+fn muse_spark_is_verified_for_code_and_prose_and_others_are_unverified() {
+    for purpose in ["code", "prose", "Code"] {
+        assert_eq!(fitness("muse-spark-1.3", purpose), Fitness::Verified);
+        assert_eq!(fitness("meta/muse-spark-1.3", purpose), Fitness::Verified);
+    }
+    assert_eq!(fitness("claude-opus-5", "code"), Fitness::Unverified);
+    assert_eq!(fitness("muse-spark-1.3", "music"), Fitness::Unverified);
+    assert_eq!(makers("code")[0].provider, "meta");
+    assert_eq!(makers("prose")[0].family, "Muse Spark");
+}
+
+#[test]
+fn the_words_of_a_text_stage_say_whether_it_writes_code_or_prose() {
+    for words in [
+        "coder implement the change",
+        "Fix the failing test",
+        "refactor the parser module",
+    ] {
+        assert_eq!(
+            infer("text/plain", words),
+            Some("code".to_string()),
+            "{words}"
+        );
+    }
+    for words in [
+        "Draft the chapter",
+        "writer polishes the article",
+        "summarize the docs",
+    ] {
+        assert_eq!(
+            infer("text/plain", words),
+            Some("prose".to_string()),
+            "{words}"
+        );
+    }
+    // Code outranks prose when a stage says both.
+    assert_eq!(
+        infer("text/plain", "write the code"),
+        Some("code".to_string())
+    );
+    assert_eq!(infer("text/plain", "ponder the weather"), None);
+    // Text words never say what media is for.
+    assert_eq!(infer("image/png", "implement the change"), None);
+}

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pipeui_core::host::{HostCall, Named, PortError};
 use polywright_core::kind::{KindCatalog, KindDef};
 use polywright_core::pipe_items;
-use polywright_core::pipe_status::{AgentState, AgentStatus};
+use polywright_core::pipe_status::{AgentState, AgentStatus, LastRun};
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
 
@@ -125,6 +125,18 @@ impl World {
             Some(agents) => agents.get(agent).copied().unwrap_or(AgentState::Missing),
             None => AgentState::Ready,
         };
+        // A task board is shown a run that ended, as items are shown
+        // samples, so the panel's use of one is tried.
+        status.recent = vec![LastRun {
+            task: "sample-1".to_owned(),
+            title: "Sample task".to_owned(),
+            outcome: "succeeded".to_owned(),
+            summary: "Did the sample work.".to_owned(),
+            diff: "1 edited".to_owned(),
+            areas: vec!["src".to_owned()],
+            notes: vec!["A sample note".to_owned()],
+            ..LastRun::default()
+        }];
         Ok(status_named(&status))
     }
 }

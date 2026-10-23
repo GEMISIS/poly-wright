@@ -38,7 +38,7 @@ pub struct AgentRun {
 }
 
 /// An agent's last run that ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRun {
     /// Its task's id.
     pub task: String,
@@ -49,6 +49,24 @@ pub struct LastRun {
     /// What it cost, in millionths of a US dollar, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
+    /// What the run says it did, in its own words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// What changed, counted from the files: "2 edited, 1 added".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+    /// The top-level folders the changed files are in (`crates`, `docs`), or
+    /// `.` for the project's own top level.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<String>,
+    /// Whether its changes were taken back (undone or discarded), so what
+    /// `diff` and `areas` say is no longer in the project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
+    /// What PolyWright noted while collecting the result: problems, and
+    /// anything the run did beyond its focus.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// What an `agent_status` source emits on `value`.
@@ -71,6 +89,10 @@ pub struct AgentStatus {
     /// Its last run that ended this session, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<LastRun>,
+    /// Its latest runs that ended this session, newest first, the last
+    /// among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<LastRun>,
 }
 
 impl AgentStatus {
@@ -84,6 +106,7 @@ impl AgentStatus {
             running: 0,
             tasks: Vec::new(),
             last: None,
+            recent: Vec::new(),
         }
     }
 

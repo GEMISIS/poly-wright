@@ -108,6 +108,55 @@ fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
 }
 
 #[test]
+fn a_browsing_stage_is_not_covered_by_a_model_without_tools_or_room() {
+    let (mut models, providers, order) = snapshot();
+    let tables = (&MediaRouting::default(), &MediaRouting::default());
+    let browse = StageNeed {
+        stage: "explore".to_string(),
+        tools: true,
+        ..StageNeed::default()
+    };
+    let named = vec![StageModels {
+        stage: "explore".to_string(),
+        models: vec!["quick-1".to_string()],
+    }];
+    let quick = |tools: bool, window: Option<u32>| ModelInfo {
+        provider: "acme".to_string(),
+        model: "quick-1".to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string()],
+        output_types: vec!["text/*".to_string()],
+        supports_tools: tools,
+        context_window: window,
+        configured: true,
+        pricing: None,
+    };
+    for (tools, window, covers) in [
+        (true, None, true),
+        (true, Some(200_000), true),
+        (false, None, false),
+        (true, Some(8_000), false),
+    ] {
+        models.push(quick(tools, window));
+        let snapshot = (models.clone(), providers.clone(), order.clone());
+        assert_eq!(
+            covered(&browse, &named, &snapshot, tables),
+            covers,
+            "{tools} {window:?}"
+        );
+        models.pop();
+    }
+    // A stage that uses no tools may use it either way.
+    let quiet = StageNeed {
+        tools: false,
+        ..browse
+    };
+    models.push(quick(false, Some(8_000)));
+    let snapshot = (models, providers, order);
+    assert!(covered(&quiet, &named, &snapshot, tables));
+}
+
+#[test]
 fn routing_reads_as_each_stage_and_its_model() {
     let picks = [
         ("plan".to_string(), model("meta", "muse-spark-1.3")),
@@ -132,6 +181,7 @@ fn audio_model(provider: &str, id: &str) -> ModelInfo {
         input_types: vec!["text/*".to_string()],
         output_types: vec!["audio/*".to_string()],
         supports_tools: false,
+        context_window: None,
         configured: true,
         pricing: None,
     }

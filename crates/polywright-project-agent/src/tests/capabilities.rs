@@ -130,6 +130,7 @@ fn meta_s_own_model_is_named_first_tools_or_not() {
         provider: "meta".to_string(),
         model: "mesh-meta".to_string(),
         supports_tools: false,
+        context_window: None,
         ..mesh_model(true)
     };
     rig.backend

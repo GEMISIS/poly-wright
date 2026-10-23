@@ -2497,6 +2497,17 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
     ] {
         assert!(plan.contains(phrase), "the planner says {phrase:?}");
     }
+    // With no kinds or items it plans no item tables or sample rows, but a
+    // task board, test results and checks.
+    for phrase in [
+        "When the project keeps no kinds and no items, never plan an item table",
+        "A project that is not code (writing, notes, a channel) gets none of these three",
+        "task-board",
+        "test-results",
+        "check-runner",
+    ] {
+        assert!(plan.contains(phrase), "the planner says {phrase:?}");
+    }
     // The coder asks about a one-way door before it gives up on it.
     let coder = stage(CODER_ID, "plan");
     assert!(

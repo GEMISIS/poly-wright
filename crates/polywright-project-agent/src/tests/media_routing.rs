@@ -930,6 +930,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
         input_types: vec!["model/*".to_string()],
         output_types: vec!["text/*".to_string()],
         supports_tools: true,
+        context_window: None,
         configured: on,
         pricing: None,
     };
@@ -940,6 +941,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
         input_types: vec!["text/*".to_string()],
         output_types: vec!["audio/*".to_string()],
         supports_tools: false,
+        context_window: None,
         configured: false,
         pricing: None,
     };

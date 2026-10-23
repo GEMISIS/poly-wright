@@ -185,7 +185,10 @@ fn pipes_are_read_by_node_and_port() {
 
 #[test]
 fn every_item_recipe_binds_its_editors_to_their_items() {
-    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES {
+    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES
+        .iter()
+        .chain(polywright_core::pipe_recipes::CODE_RECIPES)
+    {
         let document: Value = serde_json::from_str(recipe.panel).unwrap();
         assert_eq!(problems(&document), [], "{}", recipe.name);
     }

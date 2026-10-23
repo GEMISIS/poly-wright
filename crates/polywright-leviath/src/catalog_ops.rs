@@ -17,7 +17,7 @@ pub const MODELS: &str = "query PolywrightModels($after: Cursor) {
   models(first: 200, after: $after) {
     cursor
     results {
-      modelId providerName displayName supportsTools inputTypes outputTypes
+      modelId providerName displayName supportsTools maxContextTokens inputTypes outputTypes
       pricing { inputPerMtok outputPerMtok unit { usd unit label } }
     }
   }
@@ -29,7 +29,7 @@ pub const CATALOG: &str = "query PolywrightCatalog($after: Cursor) {
   catalog(first: 200, after: $after, filter: { isConfigured: { eq: false } }) {
     cursor
     results {
-      modelId providerName displayName supportsTools inputTypes outputTypes isConfigured auth
+      modelId providerName displayName supportsTools maxContextTokens inputTypes outputTypes isConfigured auth
       pricing { inputPerMtok outputPerMtok unit { usd unit label } }
     }
   }
@@ -119,6 +119,9 @@ pub struct ModelRow {
     pub display_name: Option<String>,
     /// Whether it takes tools.
     pub supports_tools: bool,
+    /// Its context window in tokens; zero when Leviath does not know.
+    #[serde(default)]
+    pub max_context_tokens: u32,
     /// The mime patterns it takes.
     pub input_types: Vec<String>,
     /// The mime patterns it produces.
@@ -165,6 +168,9 @@ pub struct CatalogRow {
     pub display_name: Option<String>,
     /// Whether it takes tools.
     pub supports_tools: bool,
+    /// Its context window in tokens; zero when Leviath does not know.
+    #[serde(default)]
+    pub max_context_tokens: u32,
     /// The mime patterns it takes.
     pub input_types: Vec<String>,
     /// The mime patterns it produces.

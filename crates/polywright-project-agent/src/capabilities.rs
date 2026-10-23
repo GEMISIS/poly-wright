@@ -956,6 +956,7 @@ pub(crate) fn offer_for(
                     input_types: types(needs, Direction::Read),
                     output_types: types(needs, Direction::Write),
                     supports_tools: false,
+                    context_window: None,
                     configured: false,
                     pricing: None,
                 })

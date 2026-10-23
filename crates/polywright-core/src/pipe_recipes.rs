@@ -176,6 +176,31 @@ pub const ITEM_RECIPES: &[Recipe] = &[
     },
 ];
 
+/// The recipes on an agent's tasks rather than the project's items, for a
+/// project whose agents work on code or documents by focus: they need
+/// PolyWright's `agent_status` source and `open` targets, so only its
+/// catalog checks them.
+pub const CODE_RECIPES: &[Recipe] = &[Recipe {
+    name: "task-board",
+    categories: &["software", "any"],
+    summary: "One agent's tasks, going and ended: status, what changed (counted from the files) and in which top-level areas, and anything noted such as work beyond the agent's focus; pick one to read it in full, Open task, or Review and undo (the History page on that task's changes).",
+    panel: include_str!("pipe_recipes/task-board/panel.json"),
+    assets: &[
+        (
+            "transforms/records.js",
+            include_str!("pipe_recipes/task-board/transforms/records.js"),
+        ),
+        (
+            "transforms/picked.js",
+            include_str!("pipe_recipes/task-board/transforms/picked.js"),
+        ),
+        (
+            "transforms/go.js",
+            include_str!("pipe_recipes/task-board/transforms/go.js"),
+        ),
+    ],
+}];
+
 /// Regenerate: the open item (or its selected area) asked for again.
 const SHARED_AGAIN: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/again.js");
 
@@ -193,9 +218,14 @@ const SHARED_READY: &str = include_str!("pipe_recipes/item-sprite-editor/transfo
 /// An editor's dirty flag as a badge.
 const SHARED_SAVED: &str = include_str!("pipe_recipes/item-sprite-editor/transforms/saved.js");
 
-/// Every recipe PolyWright offers: pipeui's, then the item recipes.
+/// Every recipe PolyWright offers: pipeui's, then the item recipes, then
+/// the task recipes.
 pub fn recipes() -> Vec<&'static Recipe> {
-    recipes::recipes().iter().chain(ITEM_RECIPES).collect()
+    recipes::recipes()
+        .iter()
+        .chain(ITEM_RECIPES)
+        .chain(CODE_RECIPES)
+        .collect()
 }
 
 /// The recipe called `name`.

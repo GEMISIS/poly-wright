@@ -10,7 +10,7 @@ use pipeui_core::host::AssetReader;
 use pipeui_core::recipes::Recipe;
 use polywright_core::kind::{KindCatalog, KindDef};
 use polywright_core::pipe_catalog::catalog;
-use polywright_core::pipe_recipes::ITEM_RECIPES;
+use polywright_core::pipe_recipes::{CODE_RECIPES, ITEM_RECIPES};
 use polywright_core::pipe_status::AgentState;
 use serde_json::json;
 
@@ -238,6 +238,18 @@ fn every_item_recipe_passes_the_smoke_test() {
         let smoke = smoke(&compiled, &assets, runner(), &world);
         assert!(smoke.report.is_ok(), "{}:\n{}", recipe.name, smoke.report);
         // Their scripts' own tests pass in the real sandbox.
+        let checked = pipeui_core::check(&recipe.document(), &catalog(), &assets, Some(runner()));
+        assert!(checked.is_ok(), "{}:\n{checked}", recipe.name);
+    }
+}
+
+#[test]
+fn every_task_recipe_passes_the_smoke_test_in_a_project_with_no_kinds() {
+    let world = world(&[], &[("coder", AgentState::Ready)]);
+    for recipe in CODE_RECIPES {
+        let (compiled, assets) = recipe_panel(recipe);
+        let smoke = smoke(&compiled, &assets, runner(), &world);
+        assert!(smoke.report.is_ok(), "{}:\n{}", recipe.name, smoke.report);
         let checked = pipeui_core::check(&recipe.document(), &catalog(), &assets, Some(runner()));
         assert!(checked.is_ok(), "{}:\n{checked}", recipe.name);
     }

@@ -351,6 +351,7 @@ fn id_tags(ui: &mut Ui, ids: &[String]) {
             input_types: Vec::new(),
             output_types: Vec::new(),
             supports_tools: false,
+            context_window: None,
             configured: false,
             pricing: None,
         })

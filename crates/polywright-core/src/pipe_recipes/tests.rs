@@ -54,9 +54,50 @@ fn every_item_recipe_fits_the_schema_and_uses_its_assets() {
 }
 
 #[test]
+fn every_task_recipe_compiles_cleanly_against_polywright_s_catalog_and_edits_no_items() {
+    let catalog = catalog();
+    for recipe in CODE_RECIPES {
+        let doc = recipe.document();
+        let compiled = compile(&doc, &catalog, &recipe.reader())
+            .unwrap_or_else(|report| panic!("{}:\n{report}", recipe.name));
+        assert!(
+            compiled.warnings.warnings.is_empty(),
+            "{}:\n{}",
+            recipe.name,
+            compiled.warnings
+        );
+        // It is for projects with no kinds: nothing in it lists items.
+        assert!(compiled.doc.edits.is_empty(), "{}", recipe.name);
+        assert!(
+            !recipe.panel.contains("\"kind\": \"items\""),
+            "{}",
+            recipe.name
+        );
+        let report = check(&doc, &catalog, &recipe.reader(), None);
+        assert!(report.is_ok(), "{}:\n{report}", recipe.name);
+        // The core alone doesn't know the agent's status.
+        assert!(
+            compile(&doc, &pipeui_core::Catalog::baseline(), &recipe.reader()).is_err(),
+            "{}",
+            recipe.name
+        );
+        let problems = pipeui_core::schema::validate(&catalog.json_schema(), &doc);
+        assert!(problems.is_empty(), "{}: {problems:?}", recipe.name);
+        for (path, content) in recipe.assets {
+            assert!(recipe.panel.contains(path), "{} {path}", recipe.name);
+            assert!(!content.is_empty());
+        }
+    }
+    assert_eq!(
+        get("task-board").map(|recipe| recipe.name),
+        Some("task-board")
+    );
+}
+
+#[test]
 fn polywright_offers_pipeui_s_recipes_and_its_own() {
     let all = recipes();
-    assert_eq!(all.len(), pipeui_core::recipes::recipes().len() + 6);
+    assert_eq!(all.len(), pipeui_core::recipes::recipes().len() + 7);
     assert_eq!(
         get("item-board").map(|recipe| recipe.name),
         Some("item-board")

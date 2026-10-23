@@ -9,7 +9,8 @@ fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], on: bool) 
         display_name: None,
         input_types: inputs.iter().map(|s| s.to_string()).collect(),
         output_types: outputs.iter().map(|s| s.to_string()).collect(),
-        supports_tools: false,
+        supports_tools: outputs == ["text/*"],
+        context_window: None,
         configured: on,
         pricing: None,
     }

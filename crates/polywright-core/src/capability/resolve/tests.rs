@@ -9,6 +9,7 @@ fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str]) -> ModelIn
         input_types: inputs.iter().map(|s| s.to_string()).collect(),
         output_types: outputs.iter().map(|s| s.to_string()).collect(),
         supports_tools: true,
+        context_window: None,
         configured: true,
         pricing: None,
     }
@@ -329,6 +330,243 @@ fn a_stage_with_tools_prefers_a_model_that_takes_them() {
         resolve(&quiet, &catalog, Scope::Agent),
         pick("a", "fast", true)
     );
+}
+
+/// A text model with a context window of `window` tokens, when known.
+fn windowed(provider: &str, id: &str, window: Option<u32>) -> ModelInfo {
+    ModelInfo {
+        context_window: window,
+        ..model(provider, id, &["text/*"], &["text/*"])
+    }
+}
+
+#[test]
+fn a_browsing_stage_runs_only_on_a_model_that_takes_tools() {
+    let models = vec![
+        toolless(model("a", "quick", &["text/*"], &["text/*"])),
+        off(model("b", "capable", &["text/*"], &["text/*"])),
+    ];
+    let providers = [provider("b", ProviderAuth::ApiKey, false)];
+    let catalog = Catalog {
+        models: &models,
+        providers: &providers,
+        order: &names(&["a", "b"]),
+    };
+    let browse = need("explore", &[], &[], true);
+    assert!(browse.browses());
+    // Nothing set up takes tools, so it is a filter, not a preference: the
+    // provider that has one is offered.
+    let StagePick::Connect { offer } = resolve(&browse, &catalog, Scope::Agent) else {
+        unreachable!("a tool-capable provider is offered");
+    };
+    assert_eq!(offer.provider.id, "b");
+    assert_eq!(offer.models[0].model, "capable");
+    // A stage that uses no tools runs on the model set up.
+    let quiet = need("write", &[], &[], false);
+    assert!(!quiet.browses());
+    assert_eq!(
+        resolve(&quiet, &catalog, Scope::Agent),
+        pick("a", "quick", true)
+    );
+    // With none that takes tools anywhere, it can't run yet.
+    let neither = [toolless(model("a", "quick", &["text/*"], &["text/*"]))];
+    let catalog = Catalog {
+        models: &neither,
+        providers: &[],
+        order: &names(&["a"]),
+    };
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::Agent),
+        StagePick::Unknown {
+            mime: String::new()
+        }
+    );
+}
+
+#[test]
+fn a_stage_that_makes_media_is_not_held_to_tools() {
+    let models = vec![toolless(model("a", "painter", &["text/*"], &["image/*"]))];
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &names(&["a"]),
+    };
+    let draw = need("draw", &[], &["image/*"], true);
+    assert!(!draw.browses());
+    assert_eq!(
+        resolve(&draw, &catalog, Scope::Agent),
+        pick("a", "painter", true)
+    );
+}
+
+#[test]
+fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
+    let browse = need("explore", &[], &[], true);
+    let order = names(&["small", "big", "unknown"]);
+    let models = vec![
+        windowed("small", "tiny-1", Some(32_000)),
+        windowed("big", "roomy-1", Some(200_000)),
+        windowed("unknown", "mystery-1", None),
+    ];
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::Agent),
+        pick("big", "roomy-1", true)
+    );
+    // Exactly 64k is enough; an unknown window passes.
+    let edge = [
+        windowed("small", "tiny-1", Some(32_000)),
+        windowed("big", "roomy-1", Some(64_000)),
+    ];
+    let catalog = Catalog {
+        models: &edge,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::Agent),
+        pick("big", "roomy-1", true)
+    );
+    let unknown = [
+        windowed("small", "tiny-1", Some(32_000)),
+        windowed("unknown", "mystery-1", None),
+    ];
+    let catalog = Catalog {
+        models: &unknown,
+        providers: &[],
+        order: &order,
+    };
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::Agent),
+        pick("unknown", "mystery-1", true)
+    );
+    // A stage that doesn't browse may use the small window.
+    let small = [windowed("small", "tiny-1", Some(32_000))];
+    let catalog = Catalog {
+        models: &small,
+        providers: &[],
+        order: &order,
+    };
+    let write = need("write", &[], &[], false);
+    assert_eq!(
+        resolve(&write, &catalog, Scope::Agent),
+        pick("small", "tiny-1", true)
+    );
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::Agent),
+        StagePick::Unknown {
+            mime: String::new()
+        }
+    );
+}
+
+#[test]
+fn muse_spark_browses_whatever_window_leviath_reports_for_it() {
+    let models = vec![windowed(META, MUSE_SPARK, Some(8_000))];
+    let order = names(&[META]);
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let browse = need("explore", &[], &[], true);
+    assert_eq!(
+        resolve(&browse, &catalog, Scope::InApp),
+        pick(META, MUSE_SPARK, true)
+    );
+    assert!(can_browse(&models[0]));
+    // Another model on that small a window can't.
+    assert!(!can_browse(&windowed(META, "muse-flash-1.0", Some(8_000))));
+}
+
+#[test]
+fn a_stage_that_cannot_run_for_want_of_tools_says_so() {
+    let browse = need("explore", &[], &[], true);
+    let provider = provider("b", ProviderAuth::ApiKey, false);
+    let tooled = off(model("b", "capable", &["text/*"], &["text/*"]));
+    let toolless = [toolless(model(
+        META,
+        "muse-flash-1.0",
+        &["text/*"],
+        &["text/*"],
+    ))];
+    let offered = [tooled];
+    let catalog = Catalog {
+        models: &offered,
+        providers: std::slice::from_ref(&provider),
+        order: &[],
+    };
+    let connect = resolve(&browse, &catalog, Scope::Agent);
+    let said = reason(&browse, &connect);
+    assert!(said.contains("no model set up takes tools with room to browse"));
+    // A purpose of text is no purpose to connect a provider for.
+    let coder = StageNeed {
+        purpose: Some("code".to_string()),
+        ..browse.clone()
+    };
+    assert_eq!(reason(&coder, &connect), said);
+    // A stage that browses not, and has nothing else to say, says so plainly.
+    let quiet = need("write", &[], &[], false);
+    assert!(reason(&quiet, &connect).contains("no model set up can."));
+    // Nothing anywhere: the type is empty, and the words don't name one.
+    let order = names(&[META]);
+    let none = Catalog {
+        models: &toolless,
+        providers: &[],
+        order: &order,
+    };
+    let unknown = resolve(&browse, &none, Scope::Agent);
+    assert!(reason(&browse, &unknown).ends_with("takes tools with room to browse."));
+    let offload = resolve(&browse, &none, Scope::InApp);
+    assert!(reason(&browse, &offload).contains("can't browse with tools here"));
+    let mime = StagePick::Offload {
+        mime: "video/*".to_string(),
+    };
+    assert!(reason(&browse, &mime).contains("can't handle video/*"));
+    let nothing = StagePick::Unknown {
+        mime: "model/obj".to_string(),
+    };
+    assert!(reason(&browse, &nothing).contains("handles model/obj"));
+}
+
+#[test]
+fn text_for_code_or_prose_prefers_a_model_made_for_it_and_media_is_unaffected() {
+    let models = vec![
+        windowed(META, "muse-flash-1.0", None),
+        windowed(META, "muse-spark-1.4", None),
+    ];
+    let order = names(&[META]);
+    let catalog = Catalog {
+        models: &models,
+        providers: &[],
+        order: &order,
+    };
+    let plain = need("write", &[], &[], false);
+    assert_eq!(
+        resolve(&plain, &catalog, Scope::Agent)
+            .route()
+            .unwrap()
+            .model,
+        "muse-flash-1.0"
+    );
+    let code = StageNeed {
+        purpose: Some("code".to_string()),
+        ..plain
+    };
+    assert_eq!(
+        resolve(&code, &catalog, Scope::Agent)
+            .route()
+            .unwrap()
+            .model,
+        "muse-spark-1.4"
+    );
+    // The purpose of text is no purpose for media: it neither marks the
+    // writes nor reaches the model's needs.
+    assert!(code.content().is_empty());
 }
 
 #[test]

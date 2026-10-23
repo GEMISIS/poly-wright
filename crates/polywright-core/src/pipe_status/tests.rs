@@ -64,6 +64,7 @@ fn a_ready_agent_with_runs_going_is_busy_and_says_how_many() {
         title: "Make art".to_owned(),
         outcome: "succeeded".to_owned(),
         cost_micros: Some(1_091_832),
+        ..LastRun::default()
     });
     let badge = status.badge();
     assert_eq!(badge.text, "artist: 2 runs going");
@@ -81,6 +82,7 @@ fn every_port_carries_its_part() {
         title: "Old".to_owned(),
         outcome: "failed".to_owned(),
         cost_micros: None,
+        ..LastRun::default()
     });
     let ports = status.ports();
     assert_eq!(ports[0].0, "value");

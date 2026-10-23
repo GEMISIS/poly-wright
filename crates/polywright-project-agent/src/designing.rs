@@ -29,9 +29,7 @@ use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
 use polywright_core::capability::resolve::{MUSE_SPARK, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::MediaRouting;
-use polywright_core::capability::{
-    CapabilityStatus, Fitness, ModelInfo, ModelRoute, handles, suits_all,
-};
+use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
@@ -454,7 +452,7 @@ fn covered(
     let content = need.content();
     let usable: Vec<&ModelInfo> = models
         .iter()
-        .filter(|model| model.configured && handles(model, &content))
+        .filter(|model| model.configured && need.runs_on(model, &content))
         .filter(|model| {
             !need.purpose.as_deref().is_some_and(|purpose| {
                 project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)

@@ -127,6 +127,7 @@ fn services_models_and_links_read_by_name() {
         input_types: Vec::new(),
         output_types: Vec::new(),
         supports_tools: true,
+        context_window: None,
         configured: false,
         pricing: None,
     };
