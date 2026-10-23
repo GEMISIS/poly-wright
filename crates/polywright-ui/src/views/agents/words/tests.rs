@@ -164,7 +164,7 @@ fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
     assert_eq!(
         stage_lines(&graph),
         vec![
-            "plan: muse-spark-1.3 (Meta, then your provider order)".to_string(),
+            "plan: muse-spark-1.3 (your provider order)".to_string(),
             "render: openai/gpt-image-2".to_string(),
             "odd: meta/muse-spark-1.3, claude-opus-5".to_string(),
             "bare: no model named".to_string(),

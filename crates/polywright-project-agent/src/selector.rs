@@ -410,7 +410,7 @@ impl Service {
     }
 
     /// The input types of the model `model`, as the backend's catalog lists
-    /// them (Meta's row first, since the Project Agent runs there), asked
+    /// them (the row of the provider the user's order puts first), asked
     /// once per model and kept. Empty, so every stored part goes as its
     /// stand-in, while the catalog can't be read or doesn't list it; that
     /// is asked again next time.
@@ -428,8 +428,18 @@ impl Service {
             .runtime
             .block_on(self.backend.models())
             .unwrap_or_default();
+        let order = self
+            .runtime
+            .block_on(self.backend.providers())
+            .map(|(_, order)| order)
+            .unwrap_or_default();
         let mut rows: Vec<_> = models.iter().filter(|row| row.model == model).collect();
-        rows.sort_by_key(|row| row.provider != "meta");
+        rows.sort_by_key(|row| {
+            order
+                .iter()
+                .position(|named| *named == row.provider)
+                .unwrap_or(order.len())
+        });
         let Some(row) = rows.first() else {
             return Vec::new();
         };

@@ -20,8 +20,7 @@
 //! [`polywright_core::capability::clarity`]): investigating, clarifying and
 //! designing for an open ask are `open`, planning that is open only when the
 //! task is says `by_task`, and carrying out specified work (implementing,
-//! building, reporting, verifying) is `defined`. With the user's "Deeper
-//! model for ambiguous work" on, PolyWright puts Meta's Muse Wonder in front
+//! building, reporting, verifying) is `defined`. PolyWright puts Muse Wonder in front
 //! of Muse Spark on the open stages at launch, in code; the graphs never
 //! name it, and Leviath never sees the marking.
 //!

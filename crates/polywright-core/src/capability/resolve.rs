@@ -9,8 +9,8 @@
 //!   the route the user's provider order gives it. A stage whose work is
 //!   open ([`Clarity::Open`]) runs on Muse Wonder ([`MUSE_WONDER`]) instead
 //!   when it is set up and fits, Muse Spark when it isn't.
-//! - **Anything else**: the configured model that covers every type, Meta's
-//!   own first (such as `muse-image-1.0` for pictures), then the user's
+//! - **Anything else**: the configured model that covers every type, a Muse
+//!   model first (such as `muse-image-1.0` for pictures), then the user's
 //!   provider order, then the lowest price.
 //! - **Nothing configured covers it**: a provider the user could connect
 //!   ([`StagePick::Connect`]), or nothing known at all ([`StagePick::Unknown`]).
@@ -290,7 +290,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .collect();
     // Text, and reads Muse Spark covers, stay on Muse Spark, on the route
     // the user's order gives it; open work goes to Muse Wonder first, when
-    // a provider serves it (Meta first) and it fits.
+    // a provider serves it and it fits.
     let texts: &[&str] = match need.clarity {
         Clarity::Open => &[MUSE_WONDER, MUSE_SPARK],
         Clarity::Defined | Clarity::ByTask => &[MUSE_SPARK],
@@ -602,7 +602,7 @@ fn with_unverified(
 }
 
 /// Why a stage runs on `pick`, a model the project chose before for what
-/// it handles and kept: [`reason_in`] for Meta's own Muse models, whose
+/// it handles and kept: [`reason_in`] for Muse models, whose
 /// reason holds whenever they are picked; for any other, that the project
 /// chose it before, since a fresh choice may differ.
 pub fn kept_reason(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> String {

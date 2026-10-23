@@ -389,6 +389,8 @@ fn the_models_input_types_come_from_the_catalog_and_are_kept() {
     backend.on_models(Err(BackendError::Unavailable("down".to_string())));
     backend.on_models(Ok(vec![elsewhere, brush(), muse()]));
     backend.on_models(Ok(Vec::new()));
+    // The user's provider order picks the row, not Meta.
+    backend.on_providers(Ok((Vec::new(), vec![muse().provider.clone()])));
     assert!(unit.service.model_inputs("muse-spark-1.3").is_empty());
     assert_eq!(
         unit.service.model_inputs("muse-spark-1.3"),
@@ -401,4 +403,19 @@ fn the_models_input_types_come_from_the_catalog_and_are_kept() {
     );
     assert!(unit.service.model_inputs("unlisted").is_empty());
     let _ = MimeRegistry::builtin();
+}
+
+#[test]
+fn the_row_of_the_provider_the_users_order_puts_first_gives_the_input_types() {
+    let unit = rig().unit();
+    let backend = &unit.rig.backend.inner;
+    let mut elsewhere = muse();
+    elsewhere.provider = "gateway".to_string();
+    elsewhere.input_types = vec!["text/*".to_string()];
+    backend.on_models(Ok(vec![muse(), elsewhere]));
+    backend.on_providers(Ok((Vec::new(), vec!["gateway".to_string()])));
+    assert_eq!(
+        unit.service.model_inputs("muse-spark-1.3"),
+        vec!["text/*".to_string()]
+    );
 }

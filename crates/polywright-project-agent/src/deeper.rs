@@ -295,8 +295,8 @@ impl Service {
 
     /// The model the setup interview `id` runs on, chosen at its first turn
     /// and kept, so an interview never changes model part way through:
-    /// Muse Wonder on Meta when the user keeps Muse Spark and Leviath (as last read, or read now when it hasn't
-    /// been) has Muse Wonder set up on Meta, taking tools with room to
+    /// Muse Wonder when the user keeps Muse Spark and Leviath (as last read, or read now when it hasn't
+    /// been) has Muse Wonder set up, taking tools with room to
     /// browse. Otherwise the user's model, quietly.
     pub(crate) fn interview_model(&self, id: &ConversationId, settings: &UserSettings) -> String {
         if let Some(chosen) = self.state().interview_models.get(id) {

@@ -23,12 +23,12 @@ fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {
         "the request timed out",
     ] {
         let message = hinted(trouble);
-        assert_eq!(message, format!("{} {CHECK_META}", trouble.trim_end()));
+        assert_eq!(message, format!("{} {CHECK_MUSE}", trouble.trim_end()));
         // Said once, however often it passes through.
         assert_eq!(hinted(&message), message);
     }
-    assert!(CHECK_META.contains("Meta API key"));
-    assert!(CHECK_META.contains("no fallback to another model"));
+    assert!(CHECK_MUSE.contains("Leviath order"));
+    assert!(CHECK_MUSE.contains("no fallback to another model"));
     // Other failures, and other statuses, are left as they are: a provider
     // that refused a setting was reached, key and all.
     assert_eq!(hinted("the tests failed"), "the tests failed");
