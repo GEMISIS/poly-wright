@@ -294,3 +294,80 @@ fn a_switch_and_the_sliders_edit_their_values() {
     assert_eq!(shown(&harness, "Luck"), "0.50");
     assert_eq!(harness.get_by_label("Speed").value().as_deref(), Some("3"));
 }
+
+#[test]
+fn the_items_port_updates_the_pickers_over_the_prop() {
+    let mut harness = kind_harness();
+    // A kind's items piped in replace its prop's; other kinds keep theirs.
+    apply(
+        &mut harness,
+        vec![value(
+            "f",
+            "items",
+            Payload::json(&json!({"spell": ["bolt"], "skip": 3})),
+        )],
+    );
+    harness.get_by_label("bolt").click();
+    harness.run_ok();
+    let events = take(&mut harness);
+    assert_eq!(events[0].2["spells"], json!(["bolt"]));
+    assert!(harness.query_by_label("fireball").is_none());
+    harness.get_by_label("Mentor").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("mira").is_some());
+}
+
+#[test]
+fn an_items_source_shows_names_and_picks_ids() {
+    let mut harness = kind_harness();
+    let source = |kind: &str, items: Value| {
+        value(
+            "f",
+            "items",
+            Payload::json(&json!({"kind": kind, "items": items})),
+        )
+    };
+    apply(
+        &mut harness,
+        vec![source(
+            "spell",
+            json!([
+                {"key": "spell/a", "id": "a", "fields": {"name": "Arc"}},
+                {"id": "b", "title": "Bolt"},
+                {"id": "c", "fields": {"name": ""}},
+                {"fields": {"name": "no id"}}
+            ]),
+        )],
+    );
+    // Another kind's list joins; it does not replace the first.
+    apply(
+        &mut harness,
+        vec![source(
+            "character",
+            json!([{"id": "z", "fields": {"title": "Zed"}}]),
+        )],
+    );
+    harness.get_by_label("Arc").click();
+    harness.run_ok();
+    let events = take(&mut harness);
+    assert_eq!(events[0].2["spells"], json!(["a"]));
+    assert!(harness.query_by_label("Bolt").is_some());
+    assert!(harness.query_by_label("c").is_some());
+    assert!(harness.query_by_label("no id").is_none());
+    harness.get_by_label("Mentor").click();
+    harness.run_ok();
+    harness.get_by_label("Zed").click();
+    harness.run_ok();
+    let events = take(&mut harness);
+    assert_eq!(events[0].2["mentor"], json!("z"));
+    // Not an object, or no kinds: nothing changes.
+    apply(
+        &mut harness,
+        vec![value("f", "items", Payload::json(&json!([1])))],
+    );
+    apply(
+        &mut harness,
+        vec![value("f", "items", Payload::json(&json!({"x": 1})))],
+    );
+    assert!(harness.query_by_label("Bolt").is_some());
+}

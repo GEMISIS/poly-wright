@@ -156,6 +156,73 @@ fn keyed(value: &Value, subject: Option<&Subject>) -> Payload {
     }
 }
 
+/// The items a form's pickers list, by kind: each one's id and the label
+/// shown for it.
+pub type Pickable = std::collections::BTreeMap<String, Vec<(Value, String)>>;
+
+/// One pickable item: a bare id, or an item (an object with an `id` and
+/// a `name` or `title`, on it or in its `fields`) shown by its name.
+fn pickable(item: &Value) -> Option<(Value, String)> {
+    let Some(map) = item.as_object() else {
+        return Some((item.clone(), decode::json_text(item)));
+    };
+    let id = map.get("id").filter(|id| !id.is_null())?;
+    let named = |from: &Map<String, Value>| {
+        ["name", "title"]
+            .iter()
+            .find_map(|key| from.get(*key).and_then(Value::as_str))
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    let label = map
+        .get("fields")
+        .and_then(Value::as_object)
+        .and_then(named)
+        .or_else(|| named(map))
+        .unwrap_or_else(|| decode::json_text(id));
+    Some((id.clone(), label))
+}
+
+/// Take the `items` port's `value` into `into`: `{"<kind>": [ids]}`, or an
+/// items source's payload (`{"kind", "items": [...]}`) for one kind. A
+/// kind it names replaces the kind's earlier items; the rest stay.
+pub(crate) fn take_items(into: &mut Pickable, payload: &Payload) {
+    let Ok(Value::Object(map)) = payload.as_json() else {
+        return;
+    };
+    let source = map.get("kind").and_then(Value::as_str).zip(
+        map.get("items")
+            .and_then(Value::as_array)
+            .filter(|items| items.iter().all(Value::is_object)),
+    );
+    let shapes = match source {
+        Some((kind, items)) => vec![(kind.to_owned(), items.clone())],
+        None => map
+            .iter()
+            .filter_map(|(kind, ids)| Some((kind.clone(), ids.as_array()?.clone())))
+            .collect(),
+    };
+    for (kind, items) in shapes {
+        into.insert(kind, items.iter().filter_map(pickable).collect());
+    }
+}
+
+/// The items to pick, by kind: the `items` prop, then those the port gave.
+fn pickables(prop: Option<&Value>, port: &Pickable) -> Pickable {
+    let mut all = Pickable::new();
+    if let Some(Value::Object(map)) = prop {
+        for (kind, ids) in map {
+            let items = ids.as_array().into_iter().flatten();
+            all.insert(kind.clone(), items.filter_map(pickable).collect());
+        }
+    }
+    all.extend(
+        port.iter()
+            .map(|(kind, items)| (kind.clone(), items.clone())),
+    );
+    all
+}
+
 /// Fields from a JSON Schema, validated before submit.
 pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();
@@ -171,6 +238,7 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .and_then(|payload| payload.from_json::<ErrorInfo>().ok())
         .unwrap_or_default();
     let has_conflict = cx.value(el.node, "conflict").is_some();
+    let items = pickables(el.element.prop("items"), &cx.state(el.key).form_items);
     let mut state = cx.state(el.key).form.take().unwrap_or_default();
     state.fields = fields.clone();
     let mut value = state.draft.clone().unwrap_or(base);
@@ -210,7 +278,7 @@ pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                 value: &mut value,
                 edits: &mut edits,
                 shown: &shown,
-                items: el.element.prop("items"),
+                items: &items,
             };
             for field in &fields {
                 form.field(ui, field);
@@ -319,8 +387,8 @@ struct FormUi<'a, 'c> {
     edits: &'a mut Vec<String>,
     /// A field's problem to show, by pointer.
     shown: &'a dyn Fn(&str) -> Option<String>,
-    /// The form's `items` prop: the ids of the items to pick, by kind.
-    items: Option<&'a Value>,
+    /// The items to pick, by kind.
+    items: &'a Pickable,
 }
 
 impl FormUi<'_, '_> {
@@ -461,14 +529,9 @@ impl FormUi<'_, '_> {
         }
     }
 
-    /// The ids of the items of `kind` the form was given, in its `items`
-    /// prop (`{"spell": ["fireball", "frost"]}`), as they were given.
-    fn items_of(&self, kind: &str) -> Vec<Value> {
-        self.items
-            .and_then(|items| items.get(kind))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
+    /// The items of `kind` the form was given, as they were given.
+    fn items_of(&self, kind: &str) -> Vec<(Value, String)> {
+        self.items.get(kind).cloned().unwrap_or_default()
     }
 
     /// A multi-select: a chip for each of `options`, lit when chosen.
@@ -511,7 +574,7 @@ impl FormUi<'_, '_> {
         &mut self,
         ui: &mut Ui,
         field: &Field,
-        ids: Vec<Value>,
+        ids: Vec<(Value, String)>,
         many: bool,
         current: &Value,
     ) -> Option<Value> {
@@ -545,7 +608,7 @@ impl FormUi<'_, '_> {
             (false, Value::Null) | (true, _) => Vec::new(),
             (false, one) => vec![one.clone()],
         };
-        let mut options = ids;
+        let (mut options, names): (Vec<Value>, Vec<String>) = ids.into_iter().unzip();
         let known = options.len();
         for value in held
             .iter()
@@ -559,7 +622,7 @@ impl FormUi<'_, '_> {
             .iter()
             .enumerate()
             .map(|(at, option)| match at < known {
-                true => decode::json_text(option),
+                true => names[at].clone(),
                 false => format!("{} {MISSING}", decode::json_text(option)),
             })
             .collect();

@@ -184,7 +184,7 @@ pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result
     };
     for editor in &asked.editors {
         let block = match editor.as_str() {
-            "form" => form(&mut built, s, kind, ids),
+            "form" => form(&mut built, s, (kinds, kind), ids),
             "raster" => raster(&mut built, s, kind, picture),
             "tile_grid" => document(&mut built, s, kind, "tile_grid")?,
             _ => document(&mut built, s, kind, "lanes")?,
@@ -251,7 +251,12 @@ fn slot<'a>(
 }
 
 /// A form of `kind`'s fields, saved through `item_update`.
-fn form(built: &mut Built, s: &str, kind: &KindDef, ids: &Ids<'_>) -> Value {
+fn form(
+    built: &mut Built,
+    s: &str,
+    (kinds, kind): (&KindCatalog, &KindDef),
+    ids: &Ids<'_>,
+) -> Value {
     let fields = kind.fields.clone().unwrap_or(json!({"type": "object"}));
     built.node("schema", format!("{s}-fields"), fields);
     built.node(
@@ -263,10 +268,24 @@ fn form(built: &mut Built, s: &str, kind: &KindDef, ids: &Ids<'_>) -> Value {
     built.pipe(format!("{s}-form.submit"), format!("{s}-update.update"));
     built.pipe(format!("{s}-open.subject"), format!("{s}-update.subject"));
     let mut form = json!({"kind": "form", "id": format!("{s}-form"), "schema": format!("{s}-fields"), "submit_label": "Save"});
-    let mut kinds = BTreeSet::new();
-    ref_kinds(&kind.fields.clone().unwrap_or_default(), &mut kinds);
-    if !kinds.is_empty() {
-        let items: Map<String, Value> = kinds
+    let mut linked_kinds = BTreeSet::new();
+    ref_kinds(&kind.fields.clone().unwrap_or_default(), &mut linked_kinds);
+    // The pickers follow the linked kinds' items live; the ids known now
+    // are there before the first of them arrives.
+    for linked in linked_kinds
+        .iter()
+        .filter(|linked| kinds.get(linked).is_some())
+    {
+        let source = format!("{s}-ref-{linked}");
+        built.node(
+            "source",
+            source.clone(),
+            json!({"kind": "items", "of": linked}),
+        );
+        built.pipe(format!("{source}.value"), format!("{s}-form.items"));
+    }
+    if !linked_kinds.is_empty() {
+        let items: Map<String, Value> = linked_kinds
             .into_iter()
             .map(|linked| {
                 let ids = ids(&linked);

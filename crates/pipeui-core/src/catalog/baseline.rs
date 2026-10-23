@@ -999,6 +999,12 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "The value to edit (replaces the fields unless dirty); with a subject and no value piped, the subject's fields.",
             ),
             SUBJECT_PORT,
+            port(
+                "items",
+                JSON,
+                Value,
+                "The items a ref:<kind> field picks from, live: {\"spell\": [\"fireball\"]}, or an items source's list (one kind, shown by each item's name or title, valued by its id). Over the items prop, kind by kind.",
+            ),
             port("errors", &[ERROR], Value, "Problems to show on fields."),
             port(
                 "conflict",

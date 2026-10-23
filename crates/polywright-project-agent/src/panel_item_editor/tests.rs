@@ -52,6 +52,10 @@ fn a_form_s_pickers_of_linked_items_list_their_ids() {
         elements.contains("\"items\":{\"note\":[\"note-one\",\"note-two\"]}"),
         "{elements}"
     );
+    // The pickers also follow the linked kind's items live.
+    let pipe = |from: &str, to: &str| built.pipes.iter().any(|(f, t, _)| f == from && t == to);
+    assert!(pipe("cast-ref-note.value", "cast-form.items"));
+    assert!(built.nodes.iter().any(|(_, id, _)| id == "cast-ref-note"));
     // A kind that links to nothing has no pickers to fill.
     let built = build(&kinds(), &ids, &asked("note", &["form"])).unwrap();
     assert!(!json!(built.elements).to_string().contains("\"items\""));
@@ -189,4 +193,15 @@ fn an_editor_the_kind_can_t_take_is_refused_saying_why() {
         schema.map(|(_, _, s)| s.clone()),
         Some(json!({"type": "object"}))
     );
+}
+
+#[test]
+fn a_link_to_an_unknown_kind_gets_no_live_source() {
+    let kind: KindDef = toml::from_str(
+        "id = \"hero\"\nname = \"Hero\"\n[fields]\ntype = \"object\"\n[fields.properties.foe]\ntype = \"string\"\nformat = \"ref:ghost\"\n",
+    )
+    .unwrap();
+    let kinds = KindCatalog::with_project(vec![kind]).0;
+    let built = build(&kinds, &no_ids, &asked("hero", &["form"])).unwrap();
+    assert!(!built.nodes.iter().any(|(_, id, _)| id.contains("-ref-")));
 }

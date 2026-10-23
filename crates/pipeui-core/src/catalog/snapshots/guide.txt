@@ -406,6 +406,7 @@ Fields generated from a JSON Schema, validated before submit; bind it to a file 
 accepts:
   value (json): The value to edit (replaces the fields unless dirty); with a subject and no value piped, the subject's fields.
   subject (subject, json): The record it edits, by key: a selection builtin's subject ({"key", "item"}). Its edits, undo and drafts are kept per key, so each record shows its own; with no record open it offers nothing to edit. Its save names the record in its type (a subject parameter), so a sink refuses one for another. Bind every editor of a project's items to one.
+  items (json): The items a ref:<kind> field picks from, live: {"spell": ["fireball"]}, or an items source's list (one kind, shown by each item's name or title, valued by its id). Over the items prop, kind by kind.
   errors (error): Problems to show on fields.
   conflict (any): The file changed on disk while edited: offer keep mine / take theirs.
 emits:
