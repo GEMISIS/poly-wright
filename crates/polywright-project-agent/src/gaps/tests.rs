@@ -1,0 +1,109 @@
+use serde_json::json;
+
+use super::*;
+
+/// What a game's review checks: an enemy and a level, an artist that makes
+/// enemies, a level file and a sprite sheet, and two jobs that need panels.
+fn subjects() -> Subjects {
+    Subjects {
+        kinds: vec![
+            "enemy".to_string(),
+            "level".to_string(),
+            "spell".to_string(),
+        ],
+        agents: vec!["artist".to_string()],
+        files: vec![
+            "src/level.js".to_string(),
+            "art/sheet.png".to_string(),
+            "art/other.png".to_string(),
+        ],
+        jobs: vec![
+            ("tune-enemy".to_string(), vec!["artist".to_string()]),
+            ("lay-out-level".to_string(), vec!["mapper".to_string()]),
+        ],
+    }
+}
+
+#[test]
+fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
+    let docs = vec![
+        json!({
+            "id": "enemies",
+            "edits": ["enemy"],
+            "sinks": {
+                "make": {"kind": "dispatch", "agent": "artist"},
+                "save": {"kind": "item_update", "of": "level"},
+                "open": {"kind": "open"}
+            },
+            "sources": {"sheet": {"kind": "file", "path": "art/sheet.png"}}
+        }),
+        json!({"pipeui": 1}),
+    ];
+    let covers = BTreeMap::from([
+        ("enemies".to_string(), vec!["tune-enemy".to_string()]),
+        ("gone".to_string(), vec!["lay-out-level".to_string()]),
+    ]);
+    assert_eq!(
+        gaps(&subjects(), &docs, &covers),
+        [
+            "The kind spell is edited in no panel.",
+            "The agent mapper can be started from no panel.",
+            "The file art/other.png is editable in no panel.",
+            "The job lay-out-level needs a panel and has none.",
+        ]
+    );
+    assert!(gaps(&Subjects::default(), &[], &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn the_editor_edits_text_and_the_data_formats_as_text() {
+    let registry = MimeRegistry::builtin();
+    for path in [
+        "src/main.rs",
+        "README.md",
+        "data/enemies.json",
+        "Cargo.toml",
+    ] {
+        assert!(is_text(path, &registry), "{path}");
+    }
+    for path in ["art/sheet.png", "music/loop.ogg", "LICENSE"] {
+        assert!(!is_text(path, &registry), "{path}");
+    }
+}
+
+#[test]
+fn which_jobs_a_panel_covers_is_kept_from_its_brief() {
+    let mut covers = BTreeMap::from([("old".to_string(), vec!["a".to_string()])]);
+    covered(
+        &mut covers,
+        &[
+            json!({"id": "enemies", "jobs": ["tune-enemy", 3]}),
+            json!({"id": "notes", "jobs": []}),
+            json!({"jobs": ["orphan"]}),
+        ],
+    );
+    assert_eq!(
+        covers,
+        BTreeMap::from([
+            ("enemies".to_string(), vec!["tune-enemy".to_string()]),
+            ("old".to_string(), vec!["a".to_string()]),
+        ])
+    );
+}
+
+#[test]
+fn the_offer_names_what_was_added_and_asks_once() {
+    let question = offer_question(&["the kind spell".to_string(), "the agent sfx".to_string()]);
+    assert!(
+        question.prompt.starts_with(
+            "Since the panels were planned, the project gained the kind spell and the agent sfx."
+        ),
+        "{}",
+        question.prompt
+    );
+    let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Update the panels", "Not now"]);
+    assert!(!question.allow_free_text);
+    assert_eq!(plural_gaps(1), "1 gap");
+    assert_eq!(plural_gaps(2), "2 gaps");
+}

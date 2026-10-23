@@ -7,7 +7,9 @@ use polywright_core::conversation::CreatorMode;
 use polywright_core::progress::Doing;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 
-/// Every step, in the order they run.
+/// The steps every setup shows, in the order they run. A project set up
+/// slice first reports its other steps as it starts, and they show too
+/// ([`Creation::shown`]).
 pub(crate) const STEPS: [CreationStep; 3] = [
     CreationStep::SaveConfig,
     CreationStep::Scaffold,
@@ -35,7 +37,12 @@ pub(crate) fn step_label(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Save project configuration",
         CreationStep::Scaffold => "Set up the project",
+        CreationStep::SlicePlan => "Plan a working slice",
+        CreationStep::ApproveSlice => "Approve the slice and its cost",
+        CreationStep::SliceBuild => "Build the slice",
+        CreationStep::Jobs => "Work out the recurring jobs",
         CreationStep::Panels => "Generate the workspace panels",
+        CreationStep::GapReview => "Review what the panels cover",
     }
 }
 
@@ -45,7 +52,12 @@ pub(crate) fn step_now(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Saving",
         CreationStep::Scaffold => "Starting setup",
+        CreationStep::SlicePlan => "Planning the slice",
+        CreationStep::ApproveSlice => "Approving the slice",
+        CreationStep::SliceBuild => "Building the slice",
+        CreationStep::Jobs => "Working out jobs",
         CreationStep::Panels => "Building panels",
+        CreationStep::GapReview => "Reviewing panels",
     }
 }
 
@@ -88,6 +100,16 @@ impl Creation {
         !self.finished && !self.steps.is_empty()
     }
 
+    /// The steps to show, in the order they run: every setup's, and any
+    /// other that has reported.
+    pub(crate) fn shown(&self) -> Vec<CreationStep> {
+        let mut shown = STEPS.to_vec();
+        shown.extend(self.steps.iter().map(|known| known.step));
+        shown.sort();
+        shown.dedup();
+        shown
+    }
+
     /// The step running now, or the first not yet over.
     pub(crate) fn current(&self) -> Option<CreationStep> {
         let state = |step| {
@@ -96,11 +118,13 @@ impl Creation {
                 .find(|known| known.step == step)
                 .map(|known| &known.state)
         };
-        STEPS
-            .into_iter()
+        let shown = self.shown();
+        shown
+            .iter()
+            .copied()
             .find(|step| matches!(state(*step), Some(StepState::Running)))
             .or_else(|| {
-                STEPS
+                shown
                     .into_iter()
                     .find(|step| matches!(state(*step), None | Some(StepState::Pending)))
             })
@@ -118,7 +142,7 @@ impl Creation {
                 StepState::Pending => 0.0,
             })
             .sum();
-        (done / STEPS.len() as f32).clamp(0.0, 1.0)
+        (done / self.shown().len() as f32).clamp(0.0, 1.0)
     }
 
     /// What the agent behind `step` is doing, while it runs.
@@ -181,6 +205,47 @@ mod tests {
                 ("Generate the workspace panels", "Building panels"),
             ]
         );
+    }
+
+    #[test]
+    fn the_slice_first_steps_have_labels_and_words_for_now_and_show_once_reported() {
+        let slice = [
+            CreationStep::SlicePlan,
+            CreationStep::ApproveSlice,
+            CreationStep::SliceBuild,
+            CreationStep::Jobs,
+            CreationStep::GapReview,
+        ];
+        let labels: Vec<(&str, &str)> = slice
+            .iter()
+            .map(|step| (step_label(*step), step_now(*step)))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("Plan a working slice", "Planning the slice"),
+                ("Approve the slice and its cost", "Approving the slice"),
+                ("Build the slice", "Building the slice"),
+                ("Work out the recurring jobs", "Working out jobs"),
+                ("Review what the panels cover", "Reviewing panels"),
+            ]
+        );
+        let mut creation = Creation::default();
+        assert_eq!(creation.shown(), STEPS);
+        creation.progressed(progress(CreationStep::GapReview, StepState::Pending));
+        creation.progressed(progress(CreationStep::Jobs, StepState::Running));
+        assert_eq!(
+            creation.shown(),
+            [
+                CreationStep::SaveConfig,
+                CreationStep::Scaffold,
+                CreationStep::Jobs,
+                CreationStep::Panels,
+                CreationStep::GapReview,
+            ]
+        );
+        assert_eq!(creation.current(), Some(CreationStep::Jobs));
+        assert_eq!(creation.fraction(), 0.1);
     }
 
     #[test]

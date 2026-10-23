@@ -22,11 +22,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use polywright_core::TaskId;
 use polywright_core::conversation::{CreatorMode, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::{CreationStep, Event, StepState};
+use polywright_core::{ConversationId, TaskId};
 
 use crate::conversation::Conversation;
 use crate::creator::SET_UP;
@@ -114,6 +114,9 @@ impl Service {
             let result = SET_UP.to_string();
             return self.close_interview(&record.interview, &record.call, result, false, notice);
         };
+        if record.slice_first {
+            return self.continue_slice_first(record, &agent, &ended);
+        }
         if record.settled(CreationStep::Panels) {
             // Every step is over: only the end was not said.
             self.change_record(&mut |record| record.finished = true);
@@ -136,6 +139,38 @@ impl Service {
         if let Some(finished) = ended.get(PANELS_TASK) {
             self.designer_finished(finished);
         }
+    }
+
+    /// Carry setting up slice first on in the Project Agent's conversation
+    /// `agent`, from `record`: the panel designer is followed when it was
+    /// running, or held for the jobs; each task of setting up that ended
+    /// while PolyWright was away is taken as if it ended now; then what
+    /// comes next starts.
+    fn continue_slice_first(
+        self: &Arc<Self>,
+        record: &CreationRecord,
+        agent: &ConversationId,
+        ended: &BTreeMap<String, TaskRecord>,
+    ) {
+        let designing = record.task(PANELS_TASK).is_some() && !record.settled(CreationStep::Panels);
+        let designer = match designing {
+            true => Designer::Working(Progress::default()),
+            false => Designer::Held,
+        };
+        let next = {
+            let mut state = self.state();
+            conversation(&mut state, agent).generation = Some(Generation { designer });
+            self.decide(&mut state, agent)
+        };
+        self.resume(agent, next);
+        for (part, task) in ended {
+            match part.as_str() {
+                PANELS_TASK => self.designer_finished(task),
+                SCAFFOLD_TASK => {}
+                part => self.setup_part_ended(part, task),
+            }
+        }
+        self.advance_setup();
     }
 
     /// The tasks of setting up, by their part, that ended while

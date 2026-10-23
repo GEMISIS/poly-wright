@@ -8,6 +8,14 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Setting up slice first.** Panels are built for the project's real work, not guessed from its description.
+  - **A working slice.** Once a new project's design is accepted, the slice planner plans its smallest working version from what its kind of work calls a slice (a game: one level, a player and an enemy with basic animation, a spell, a music loop and two sounds; a film: a rough cut of one scene; a book: an outline and one chapter; software: a walking skeleton with one feature path), with an estimated cost from the models' prices.
+  - **Spending follows your autonomy.** Guide me and Balanced show the slice and its cost and ask; you can build it, skip it, or say what to change. Autonomous builds it and says what it costs.
+  - **Built in small pieces.** Its items are saved directly; its code, and its media made cheaply by the project's own agents (never as code), run side by side; then the pieces are wired together and its build, run and test commands are run once.
+  - **Jobs, then panels.** The job deriver lists the jobs that recur (how often, and whether each needs a panel or only a request), kept in `.polywright/local/jobs.json`, and the panel planner plans from them and the real items. A project that already exists is its own slice, and starts here.
+  - **A gap review.** Every kind, file, agent and job must have a place in the panels. What doesn't goes back to the planner once, and what is still uncovered is reported.
+  - **As the project grows.** A kind or an agent added later brings an offer to update the panels the same way, never a rebuild on its own.
+  - Every step shows in the setup progress, and picks up where it was after a restart.
 - **Kinds designed for their forms.**
   - **Better fields.** The creator now gives a kind's fields choices (`options`), a default, a minimum and maximum, a unit, a title and a reading order, so a character's role is a dropdown, its traits are chips, its health is a slider, and nothing opens on 0 by omission. A kind lint applies a choice list the description spells out, flags a number with no default, and refuses field names a record keeps for itself. Kinds saved before fields had an order are ordered from their file, or by what each field is.
   - **Form widgets.** Forms draw a list of choices as chips, and a field linking to items (a `ref:<kind>` format) as a picker over the items the form is given, beside the dropdown, switch and slider they already had.

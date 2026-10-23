@@ -1088,6 +1088,46 @@ fn memory_keeps_the_creation_record_too() {
     assert_eq!(memory.load_creation().unwrap(), Some(creation()));
 }
 
+fn jobs() -> crate::jobs::Jobs {
+    crate::jobs::Jobs {
+        jobs: vec![crate::jobs::Job {
+            id: "tune-enemy".to_string(),
+            title: "Tune an enemy".to_string(),
+            ..crate::jobs::Job::default()
+        }],
+        ..crate::jobs::Jobs::default()
+    }
+}
+
+#[test]
+fn the_jobs_are_kept_on_this_machine() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    assert_eq!(store.load_jobs().unwrap(), None, "nothing yet");
+    assert_eq!(
+        variant(&store.save_jobs(&jobs()).unwrap_err()),
+        "NotInitialized"
+    );
+    store.init(&manifest()).unwrap();
+    store.save_jobs(&jobs()).unwrap();
+    assert_eq!(store.load_jobs().unwrap(), Some(jobs()));
+    assert!(store.dir().join(crate::jobs::JOBS_FILE).is_file());
+    let path = store.dir().join(crate::jobs::JOBS_FILE);
+    std::fs::write(&path, "{ not json").unwrap();
+    assert_eq!(variant(&store.load_jobs().unwrap_err()), "Invalid");
+    replace_with_dir(&path);
+    assert_eq!(variant(&store.load_jobs().unwrap_err()), "Io");
+    assert_eq!(variant(&store.save_jobs(&jobs()).unwrap_err()), "Io");
+}
+
+#[test]
+fn memory_keeps_the_jobs_too() {
+    let memory = MemoryStateStore::default();
+    assert_eq!(memory.load_jobs().unwrap(), None);
+    memory.save_jobs(&jobs()).unwrap();
+    assert_eq!(memory.load_jobs().unwrap(), Some(jobs()));
+}
+
 fn plan(task: &str) -> PanelPlan {
     PanelPlan {
         task: TaskId(task.to_string()),

@@ -9,18 +9,34 @@
 use std::sync::PoisonError;
 
 use polywright_core::TaskId;
-use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
+use polywright_core::creation::{
+    CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK, SLICE_PART, SLICE_PLAN_TASK,
+};
 use polywright_core::worker::CreationStep;
 
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 
-/// The tasks' parts in setting up, with the step each one runs.
-pub(crate) const STEP_PARTS: [(&str, CreationStep); 2] = [
+/// The tasks' parts in setting up, with the step each one runs; every
+/// piece of building the slice ([`SLICE_PART`]) runs [`CreationStep::SliceBuild`].
+pub(crate) const STEP_PARTS: [(&str, CreationStep); 4] = [
     (SCAFFOLD_TASK, CreationStep::Scaffold),
     (PANELS_TASK, CreationStep::Panels),
+    (SLICE_PLAN_TASK, CreationStep::SlicePlan),
+    (JOBS_TASK, CreationStep::Jobs),
 ];
+
+/// The step a task playing `part` in setting up runs.
+pub(crate) fn step_of(part: &str) -> Option<CreationStep> {
+    let known = STEP_PARTS.into_iter().find(|(known, _)| *known == part);
+    match known {
+        Some((_, step)) => Some(step),
+        None => part
+            .starts_with(SLICE_PART)
+            .then_some(CreationStep::SliceBuild),
+    }
+}
 
 impl Service {
     /// Start recording setting the project up with `record`.
@@ -55,10 +71,12 @@ impl Service {
     /// way.
     pub(crate) fn creation_step_of(&self, task: &TaskId) -> Option<CreationStep> {
         let record = self.creation_record()?;
-        STEP_PARTS
-            .into_iter()
-            .find(|(part, step)| record.task(part) == Some(task) && !record.settled(*step))
-            .map(|(_, step)| step)
+        record
+            .tasks
+            .iter()
+            .filter(|(_, id)| *id == task)
+            .find_map(|(part, _)| step_of(part))
+            .filter(|step| !record.settled(*step))
     }
 
     /// Note that `task` plays `part` in setting up, when it plays one.
@@ -72,11 +90,13 @@ impl Service {
 }
 
 /// The part a task of `specialist`, whose result goes back to `caller`,
-/// plays in setting up: the scaffolder's, or the panel designer's when
-/// setting up starts it (with no call waiting for it).
-pub(crate) fn part_of(caller: Option<&Caller>, specialist: &str) -> Option<&'static str> {
+/// plays in setting up: the scaffolder's, a piece of setting up slice first
+/// ([`After::Setup`]), or the panel designer's when setting up starts it
+/// (with no call waiting for it).
+pub(crate) fn part_of<'a>(caller: Option<&'a Caller>, specialist: &str) -> Option<&'a str> {
     match caller.map(|caller| &caller.after) {
         Some(After::Scaffold(_)) => Some(SCAFFOLD_TASK),
+        Some(After::Setup(part)) => Some(part.as_str()),
         None if specialist == PANEL_DESIGNER => Some(PANELS_TASK),
         _ => None,
     }

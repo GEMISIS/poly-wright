@@ -230,6 +230,14 @@ impl StateStore for TestStore {
         self.check("save_creation")?;
         self.inner.save_creation(record)
     }
+    fn load_jobs(&self) -> Result<Option<polywright_core::jobs::Jobs>, StoreError> {
+        self.check("load_jobs")?;
+        self.inner.load_jobs()
+    }
+    fn save_jobs(&self, jobs: &polywright_core::jobs::Jobs) -> Result<(), StoreError> {
+        self.check("save_jobs")?;
+        self.inner.save_jobs(jobs)
+    }
     fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
         self.check("load_panel_plans")?;
         self.inner.load_panel_plans()
@@ -994,7 +1002,27 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist("project-explorer", true)
         },
+        // No graphs: projects are set up with panels straight from the
+        // design, unless a test sets them up slice first
+        // ([`slice_catalog`]).
+        slice_planner: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist("slice-planner", true)
+        },
+        job_deriver: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist("job-deriver", true)
+        },
     }
+}
+
+/// [`catalog`], setting projects up slice first: its slice planner and job
+/// deriver have graphs.
+pub(crate) fn slice_catalog() -> AgentCatalog {
+    let mut catalog = catalog();
+    catalog.slice_planner.graph = json!({"stages": ["survey", "slice"]});
+    catalog.job_deriver.graph = json!({"stages": ["study", "jobs"]});
+    catalog
 }
 
 /// A validator that accepts pipeui documents with a `ui` element whose

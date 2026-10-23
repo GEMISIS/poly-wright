@@ -159,6 +159,7 @@ fn a_panel_far_smaller_than_its_brief_is_warned_about_as_a_placeholder() {
             .to_string(),
         facts: String::new(),
         recipe: String::new(),
+        jobs: Vec::new(),
     };
     let bad = PanelBrief {
         id: "Bad Id".to_string(),

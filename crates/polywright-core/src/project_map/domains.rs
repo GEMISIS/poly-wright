@@ -39,6 +39,10 @@ pub struct DomainProfile {
     pub agents: &'static str,
     /// What not to suggest for it.
     pub avoid: &'static str,
+    /// Its smallest working slice: what a new project of this kind builds
+    /// first, end to end and cheaply, before its panels are planned from
+    /// what that slice shows the work to be.
+    pub slice: &'static str,
 }
 
 /// How much one marker file counts, against one file of the domain's
@@ -79,6 +83,9 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "sprite and tile artists, a level designer, sound effects and music, and a coder \
                  for gameplay",
         avoid: "",
+        slice: "one playable level with the player and one enemy, each with a basic \
+                 animation (idle and one move, a few frames each), one spell or attack, one \
+                 music loop and two sound effects, wired so the game runs",
     },
     DomainProfile {
         id: "film",
@@ -103,6 +110,8 @@ pub const DOMAINS: [DomainProfile; 7] = [
                  lists, captions and subtitles, and a render step that exports with a command \
                  such as ffmpeg when it is installed",
         avoid: "source control, branches, commits, code review, builds and tests",
+        slice: "a rough cut of one scene: its shots logged, a cut list, and an export of the \
+                 cut",
     },
     DomainProfile {
         id: "music",
@@ -120,6 +129,8 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "a session organiser that names and tags takes, a lyric and arrangement helper, \
                  and a mixdown or mastering step that runs a command when one is installed",
         avoid: "source control, branches, commits, code review, builds and tests",
+        slice: "one track sketched end to end: a few takes or stems, a rough arrangement \
+                 and a mixdown",
     },
     DomainProfile {
         id: "visual_art",
@@ -146,6 +157,7 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "an illustrator or 3D artist that makes and varies pieces, and an export step \
                  that sizes and converts them",
         avoid: "source control, branches, commits, code review, builds and tests",
+        slice: "one finished piece and one variation, with their exports at one size",
     },
     DomainProfile {
         id: "research",
@@ -167,6 +179,8 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "a reader that summarises sources, an analyst that runs the notebooks or \
                  scripts, and a writer for the report",
         avoid: "",
+        slice: "one question taken end to end: one dataset, one analysis that runs, one \
+                 figure and a paragraph of findings",
     },
     DomainProfile {
         id: "software",
@@ -204,6 +218,8 @@ pub const DOMAINS: [DomainProfile; 7] = [
                  cover",
         avoid: "item tables, item editors and sample rows: a software project keeps no kinds \
                 or items unless it has real records or assets",
+        slice: "a walking skeleton with one feature path, from its entry point to its \
+                 output, with a test that passes",
     },
     DomainProfile {
         id: "writing",
@@ -226,12 +242,32 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "an editor that reviews chapters, a continuity checker, and an export step that \
                  builds the book or script",
         avoid: "source control, branches, commits, code review, builds and tests",
+        slice: "an outline of the whole work and one chapter or scene drafted from it",
     },
 ];
 
 /// The profile with id `id`, if there is one.
 pub fn profile(id: &str) -> Option<&'static DomainProfile> {
     DOMAINS.iter().find(|domain| domain.id == id)
+}
+
+/// The profile `text` names, such as a proposal's kind of project ("a 2D
+/// platformer game", "a short film"): the first whose id or a word of its
+/// name is one of `text`'s words, most specific first.
+pub fn named(text: &str) -> Option<&'static DomainProfile> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    DOMAINS.iter().find(|domain| {
+        let mut names = domain
+            .name
+            .split(' ')
+            .filter(|word| word.len() > 3)
+            .chain(std::iter::once(domain.id));
+        names.any(|name| words.iter().any(|word| word == name))
+    })
 }
 
 /// Whether `pattern`, one of a profile's markers, names the file at `path`

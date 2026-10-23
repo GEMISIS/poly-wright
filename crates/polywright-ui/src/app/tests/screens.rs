@@ -339,6 +339,15 @@ fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::SaveConfig), "Writing the configuration");
     assert_eq!(doing(CreationStep::Scaffold), "Starting the setup");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
+    for step in [
+        CreationStep::SlicePlan,
+        CreationStep::ApproveSlice,
+        CreationStep::SliceBuild,
+        CreationStep::Jobs,
+        CreationStep::GapReview,
+    ] {
+        assert!(doing(step).len() > 10, "{step:?}");
+    }
 }
 
 #[test]
@@ -665,4 +674,24 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
     let mut over = creation.clone();
     over.finished = true;
     assert!(!open_early(&over));
+    // Set up slice first, the project opens while its jobs are worked out,
+    // and not while a later step only waits its turn.
+    let mut sliced = crate::model::creation::Creation::default();
+    for (step, state) in [
+        (CreationStep::Scaffold, StepState::Done),
+        (CreationStep::Panels, StepState::Pending),
+    ] {
+        sliced.progressed(CreationProgress {
+            step,
+            state,
+            detail: None,
+        });
+    }
+    assert!(!open_early(&sliced));
+    sliced.progressed(CreationProgress {
+        step: CreationStep::Jobs,
+        state: StepState::Running,
+        detail: None,
+    });
+    assert!(open_early(&sliced));
 }

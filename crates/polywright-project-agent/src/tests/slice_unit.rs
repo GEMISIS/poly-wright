@@ -1,0 +1,454 @@
+//! Setting up slice first, called directly: what each step does when
+//! something it needs is missing or fails.
+
+use std::path::PathBuf;
+
+use chrono::Utc;
+use polywright_core::conversation::{ConversationKind, CreatorMode};
+use polywright_core::creation::{CreationRecord, JOBS_TASK, SLICE_PART};
+use polywright_core::jobs::{Jobs, Seen};
+use polywright_core::project_map::{DomainFinding, ProjectMap, WorkflowCommand};
+use polywright_core::store::StateStore;
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
+use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::{ConversationId, Event, TaskId};
+use serde_json::json;
+
+use super::kinds::{artist, with_story};
+use super::routing::{acme, mine};
+use super::support::*;
+use crate::slice::NO_HOME;
+
+#[test]
+fn setup_graphs_pass_the_pinned_leviath_validator() {
+    use leviath_runtime::spec::graph::RunGraph;
+    use leviath_runtime::spec::issues::SpecPath;
+
+    let catalog = polywright_agents::catalog();
+    let panel_planner = catalog
+        .specialist(polywright_agents::PANEL_DESIGNER_ID)
+        .expect("the panel designer is registered")
+        .clone();
+    for definition in [catalog.slice_planner, catalog.job_deriver, panel_planner] {
+        let mut prepared = definition.graph;
+        polywright_core::capability::clarity::take(&mut prepared);
+        let graph: RunGraph =
+            serde_json::from_value(prepared).expect("Leviath reads the prepared setup graph");
+        let checked = graph.validate(&SpecPath::root().field("graph"));
+        assert!(checked.is_ok(), "{}: {checked:?}", definition.id);
+    }
+}
+
+fn home() -> ConversationId {
+    ConversationId("conv_home".to_string())
+}
+
+/// A record set up slice first in `mode`, with `done` over and the
+/// Project Agent's conversation `home`.
+fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
+    let mut record = CreationRecord {
+        mode,
+        slice_first: true,
+        agent: Some(home()),
+        ..CreationRecord::default()
+    };
+    for step in done {
+        record.progressed(CreationProgress {
+            step: *step,
+            state: StepState::Done,
+            detail: None,
+        });
+    }
+    record
+}
+
+/// `rig`'s service, setting up as `record` says, with its conversation
+/// open.
+fn unit(mut rig: Rig, record: Option<CreationRecord>) -> Unit {
+    rig.catalog = slice_catalog();
+    let unit = rig.unit();
+    if let Some(record) = record {
+        unit.service.begin_record(record);
+    }
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    unit
+}
+
+/// The news of each step among `events`, in order.
+fn steps(events: &[Event]) -> Vec<(CreationStep, StepState)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::CreationProgress(progress) => Some((progress.step, progress.state.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A task of setting up that ended with `status`, answering `summary`.
+fn ended(id: &str, status: TaskStatus, summary: &str) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: Some(home()),
+        specialist: "job-deriver".to_string(),
+        title: "t".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: Utc::now(),
+        status,
+        run_id: None,
+        result: Some(TaskResult {
+            summary: summary.to_string(),
+            ..TaskResult::default()
+        }),
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    }
+}
+
+#[test]
+fn nothing_is_carried_on_without_a_slice_first_record_under_way() {
+    let unit = unit(Rig::new(Vec::new()), None);
+    unit.service.advance_setup();
+    let task = ended("x", TaskStatus::Succeeded, "");
+    unit.service.setup_task_ended(&task);
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let mut legacy = record(CreatorMode::NewProject, &[]);
+    legacy.slice_first = false;
+    unit.service.begin_record(legacy);
+    unit.service.advance_setup();
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let mut over = record(CreatorMode::NewProject, &[]);
+    over.finished = true;
+    unit.service.begin_record(over);
+    unit.service.advance_setup();
+    // A task that plays no part is passed over.
+    unit.service.setup_task_ended(&task);
+    let mut homeless = record(CreatorMode::NewProject, &[]);
+    homeless.agent = None;
+    unit.service.begin_record(homeless);
+    unit.service.advance_setup();
+    let args = crate::slice::setup_args("coder", "t", String::new());
+    let coder = unit.rig.catalog.specialist("coder").cloned().unwrap();
+    assert_eq!(
+        unit.service.launch_part("p", args, coder, Vec::new()),
+        Err(NO_HOME.to_string())
+    );
+    assert!(steps(&unit.events()).is_empty());
+}
+
+#[test]
+fn every_step_that_cannot_start_says_so_and_setting_up_still_ends() {
+    let rig = Rig::new(Vec::new());
+    rig.backend.fail.set("probe_down");
+    let done = [CreationStep::SaveConfig, CreationStep::Scaffold];
+    let unit = unit(rig, Some(record(CreatorMode::NewProject, &done)));
+    unit.service.state().project_map = Some(ProjectMap {
+        domains: vec![DomainFinding {
+            domain: "game".to_string(),
+            evidence: Vec::new(),
+        }],
+        ..ProjectMap::default()
+    });
+    unit.service.advance_setup();
+    let link = &unit.link;
+    let mut seen = Vec::new();
+    polywright_testkit::wait_until("setting up to end", &mut || {
+        seen.extend(link.drain());
+        seen.iter()
+            .any(|event| matches!(event, Event::CreationFinished { .. }))
+    });
+    let failed = |step| {
+        steps(&seen)
+            .into_iter()
+            .any(|(known, state)| known == step && matches!(state, StepState::Failed(_)))
+    };
+    assert!(failed(CreationStep::SlicePlan));
+    assert!(failed(CreationStep::Jobs));
+    assert!(failed(CreationStep::Panels));
+    assert!(steps(&seen).contains(&(CreationStep::GapReview, StepState::Skipped)));
+}
+
+#[test]
+fn jobs_that_do_not_read_well_are_kept_with_what_is_wrong() {
+    let rig = Rig::new(Vec::new());
+    rig.store.fail.set("save_jobs");
+    let mut deriving = record(CreatorMode::ExistingProject, &[]);
+    deriving
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    let unit = unit(rig, Some(deriving));
+    let jobs = json!({"jobs": [
+        {"id": "a", "title": "A", "frequency": "daily", "need": "panel"},
+        {"id": "a", "title": "A", "frequency": "daily", "need": "agent"}
+    ]});
+    let task = ended("j", TaskStatus::Succeeded, &jobs.to_string());
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let news = steps(&unit.events());
+    assert_eq!(news[0], (CreationStep::Jobs, StepState::Done));
+    let record = unit.service.creation_record().unwrap();
+    let detail = record.step(CreationStep::Jobs).unwrap().detail.clone();
+    assert_eq!(
+        detail.as_deref(),
+        Some("2 jobs, 1 need panels (Two jobs are called \"a\".)")
+    );
+    // Kept nowhere: saving failed, and said so.
+    assert_eq!(unit.rig.store.inner.load_jobs().unwrap(), None);
+}
+
+#[test]
+fn the_jobs_input_lists_the_real_items_with_their_parts() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let unit = unit(rig, None);
+    let input = unit.service.jobs_input().unwrap();
+    assert!(input.contains("- character/mira (parts: sheet)"), "{input}");
+    unit.rig.store.fail.set("save_jobs");
+    unit.service
+        .note_covers(&[json!({"id": "p", "jobs": ["j"]})]);
+    assert_eq!(
+        unit.rig.store.inner.load_jobs().unwrap(),
+        Some(Jobs::default())
+    );
+}
+
+/// A plan with `items`, `code` and `media`, approved.
+fn approved(plan: serde_json::Value) -> CreationRecord {
+    let done = [
+        CreationStep::SaveConfig,
+        CreationStep::Scaffold,
+        CreationStep::SlicePlan,
+        CreationStep::ApproveSlice,
+    ];
+    let mut record = record(CreatorMode::NewProject, &done);
+    record.slice = Some(plan);
+    record.approved = true;
+    record
+}
+
+/// How each piece went, once `record` is built as far as it can go.
+fn built(unit: &Unit, record: &CreationRecord) -> Vec<(String, String)> {
+    unit.service.build_slice(record);
+    unit.events();
+    let record = unit.service.creation_record().unwrap();
+    record.slice_done.into_iter().collect()
+}
+
+#[test]
+fn pieces_that_cannot_be_made_say_why_and_the_rest_go_on() {
+    let mut rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.backend.inner.on_models(Ok(Vec::new()));
+    rig.backend
+        .inner
+        .on_providers(Ok((vec![acme(false)], vec!["acme".to_string()])));
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    let mut catalog_without_coder = slice_catalog();
+    catalog_without_coder
+        .specialists
+        .retain(|known| known.id != "coder");
+    rig.catalog = catalog_without_coder.clone();
+    let plan = json!({
+        "summary": "s",
+        "items": [{"kind": "nothing", "item": "x"}],
+        "code": [{"what": "c"}],
+        "media": [{"item": "shot/opening", "agent": "storyboard-artist", "what": "Draw it."}]
+    });
+    let record = approved(plan);
+    let mut unit = rig.unit();
+    unit.rig.catalog = catalog_without_coder;
+    unit.service.begin_record(record.clone());
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    let mut done = built(&unit, &record);
+    let record = unit.service.creation_record().unwrap();
+    done.extend(built(&unit, &record));
+    let found: std::collections::BTreeMap<String, String> = done.into_iter().collect();
+    assert!(
+        found["slice_items"].starts_with("made 0 of 1 items: "),
+        "{found:?}"
+    );
+    assert_eq!(
+        found[&format!("{SLICE_PART}code_0")],
+        "couldn't start: there is no coder"
+    );
+    assert!(
+        found[&format!("{SLICE_PART}media_0")].starts_with("waits for a model"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_media_piece_whose_agent_can_t_be_readied_or_started_says_why() {
+    let rig = Rig::new(Vec::new());
+    rig.backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )));
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&mine("plain", Vec::new(), false))
+        .unwrap();
+    with_story(&rig);
+    let plan = json!({
+        "summary": "s",
+        "media": [
+            {"item": "shot/opening", "agent": "storyboard-artist", "what": "Draw it."},
+            {"item": "shot/opening", "agent": "plain", "what": "Note it."}
+        ],
+        "code": [{"what": "c"}]
+    });
+    let record = approved(plan);
+    let unit = unit(rig, Some(record.clone()));
+    unit.rig.backend.fail.set("probe_down");
+    let done: std::collections::BTreeMap<String, String> =
+        built(&unit, &record).into_iter().collect();
+    assert!(
+        done["slice_media_0"].starts_with("couldn't start: "),
+        "{done:?}"
+    );
+    assert!(
+        done["slice_media_1"].starts_with("couldn't start: "),
+        "{done:?}"
+    );
+    assert!(
+        done["slice_code_0"].starts_with("couldn't start: "),
+        "{done:?}"
+    );
+}
+
+#[test]
+fn a_slice_never_approved_is_skipped_and_the_smoke_run_uses_the_map() {
+    let unit = unit(Rig::new(Vec::new()), None);
+    let mut record = approved(json!({"summary": "s"}));
+    record.approved = false;
+    unit.service.begin_record(record.clone());
+    unit.service.build_slice(&record);
+    assert!(steps(&unit.events()).contains(&(CreationStep::SliceBuild, StepState::Skipped)));
+    unit.service.state().project_map = Some(ProjectMap {
+        workflows: vec![WorkflowCommand {
+            stage: "test".to_string(),
+            command: "npm test".to_string(),
+            source: "package.json".to_string(),
+        }],
+        ..ProjectMap::default()
+    });
+    let plan = polywright_backend::tools::SlicePlanned::default();
+    assert_eq!(unit.service.smoke_commands(&plan), ["npm test"]);
+}
+
+#[test]
+fn the_slice_s_words_name_the_files_its_tasks_changed() {
+    let unit = unit(Rig::new(Vec::new()), None);
+    let mut record = approved(json!({"summary": "One level."}));
+    let part = format!("{SLICE_PART}code_0");
+    record.tasks.insert(part.clone(), TaskId("c".to_string()));
+    record
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    record.slice_done.insert(part, "done".to_string());
+    let mut task = ended("c", TaskStatus::Succeeded, "");
+    task.result.as_mut().unwrap().changed_files = vec![polywright_core::task::ChangedFile {
+        path: "src/level.js".to_string(),
+        change: polywright_core::task::FileChange::Added,
+    }];
+    unit.rig.store.inner.save_task(&task).unwrap();
+    let words = unit.service.slice_words(&record);
+    assert!(
+        words.ends_with("Files its tasks made or changed:\n- src/level.js"),
+        "{words}"
+    );
+}
+
+#[test]
+fn updating_the_panels_says_why_when_it_can_t() {
+    let rig = Rig::new(Vec::new());
+    let unit = unit(rig, None);
+    // Nobody to ask: no conversation is open.
+    unit.rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    unit.rig
+        .store
+        .inner
+        .save_specialist(&mine("sfx", Vec::new(), false))
+        .unwrap();
+    unit.service.offer_panel_update();
+    // Asked where it isn't the Project Agent's conversation.
+    let creator = ConversationId("conv_creator".to_string());
+    let interview = unit
+        .service
+        .fresh(&creator, ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service
+        .state()
+        .conversations
+        .insert(creator.clone(), interview);
+    unit.service.state().current = Some(creator);
+    unit.service.offer_panel_update();
+    assert!(unit.service.panel_offer.lock().unwrap().asked.is_none());
+    // A refresh whose answer isn't jobs, or whose designer can't start.
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, "no"));
+    unit.rig.store.fail.set("save_jobs");
+    let jobs = json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel"}]});
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, &jobs.to_string()));
+    // Its designer's end, with nothing uncovered, says nothing.
+    let designer = TaskId("d".to_string());
+    unit.service.panel_offer.lock().unwrap().designer = Some(designer.clone());
+    let mut finished = ended("d", TaskStatus::Succeeded, "");
+    finished.id = designer;
+    unit.rig.store.fail.clear("save_jobs");
+    unit.rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    unit.rig.store.inner.remove_specialist("sfx").unwrap();
+    unit.service.refresh_finished(&finished);
+    let notices: Vec<String> = unit
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Notice { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.contains("didn't hand back the project's jobs")),
+        "{notices:?}"
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.starts_with("The panels couldn't be updated: ")),
+        "{notices:?}"
+    );
+    let _ = Seen::default();
+}
+
+#[test]
+fn a_panel_update_that_can_t_start_or_be_kept_says_so() {
+    let rig = Rig::new(Vec::new());
+    rig.backend.fail.set("probe_down");
+    rig.store.fail.set("save_jobs");
+    let unit = unit(rig, None);
+    let question = crate::gaps::offer_question(&["the agent sfx".to_string()]);
+    unit.service.panel_offer_answered(
+        &home(),
+        &question,
+        &polywright_core::conversation::Answer::Option(0),
+        "Update the panels",
+    );
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.starts_with("The panels couldn't be updated"))
+    });
+    assert!(warned);
+}

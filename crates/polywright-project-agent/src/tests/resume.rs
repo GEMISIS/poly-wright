@@ -20,16 +20,16 @@ use crate::generate::{NO_DESIGNER, NO_PANELS_MADE, PANELS_FAILED};
 use crate::panels::PANEL_DESIGNER;
 use crate::resume::SCAFFOLD_STOPPED;
 
-fn interview() -> ConversationId {
+pub(crate) fn interview() -> ConversationId {
     ConversationId("conv_interview".to_string())
 }
 
-fn agent() -> ConversationId {
+pub(crate) fn agent() -> ConversationId {
     ConversationId("conv_agent".to_string())
 }
 
 /// A record of setting up "Todo", as far as `steps` went.
-fn record(mode: CreatorMode, steps: &[(CreationStep, StepState)]) -> CreationRecord {
+pub(crate) fn record(mode: CreatorMode, steps: &[(CreationStep, StepState)]) -> CreationRecord {
     let mut record = CreationRecord::started(mode, "Todo", &interview(), "p");
     record.panels_request = Some("The starting panels.".to_string());
     for (step, state) in steps {
@@ -42,7 +42,12 @@ fn record(mode: CreatorMode, steps: &[(CreationStep, StepState)]) -> CreationRec
     record
 }
 
-fn task(id: &str, specialist: &str, status: TaskStatus, run: Option<&str>) -> TaskRecord {
+pub(crate) fn task(
+    id: &str,
+    specialist: &str,
+    status: TaskStatus,
+    run: Option<&str>,
+) -> TaskRecord {
     TaskRecord {
         id: TaskId(id.to_string()),
         conversation: Some(if specialist == PANEL_DESIGNER {
@@ -75,7 +80,7 @@ fn task(id: &str, specialist: &str, status: TaskStatus, run: Option<&str>) -> Ta
 
 /// A project whose setting up stopped as `record` says, with `tasks`; the
 /// reasoner plays `steps`.
-fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) -> Rig {
+pub(crate) fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) -> Rig {
     let rig = Rig::new(steps);
     let opened = TranscriptRecord::opened(ConversationKind::Creator(record.mode));
     rig.store
@@ -95,7 +100,7 @@ fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) ->
 }
 
 /// Open the project, and return the steps setting up resumed with.
-fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
+pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
     h.send(Command::OpenConversation);
     match h.next("setting up to resume", &|e| {
         matches!(e, Event::CreationResumed { .. })

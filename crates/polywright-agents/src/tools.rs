@@ -879,7 +879,7 @@ fn keep_attachment() -> ToolSpec {
     )
 }
 
-fn save_item() -> ToolSpec {
+pub(crate) fn save_item() -> ToolSpec {
     let text = |description: &str| json!({"type": "string", "description": description});
     spec(
         SAVE_ITEM,
