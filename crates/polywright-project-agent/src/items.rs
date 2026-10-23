@@ -146,7 +146,7 @@ impl Service {
     }
 
     /// The item `key`, or `None` when it has no record.
-    fn item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
+    pub(crate) fn item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
         self.store
             .load_item(key)
             .map_err(|error| format!("PolyWright couldn't read the item {key}: {error}"))

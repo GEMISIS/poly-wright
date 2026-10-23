@@ -42,6 +42,7 @@ mod actions;
 mod agents;
 mod approvals;
 mod attachments;
+mod brief;
 mod browse;
 mod budget;
 mod bugs;

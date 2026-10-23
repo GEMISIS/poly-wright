@@ -18,6 +18,9 @@
 //!   to a named region, unless the design maps it to the conversation on
 //!   purpose.
 //! - **Budgets add up**: shares total at most 100%, each at least 1%.
+//! - **The conversation is a dialogue** ([`keep_dialogue`]): the region
+//!   named `conversation` is a sliding window, the only kind Leviath sends
+//!   the model as turns.
 
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::RegionChoice;
@@ -99,12 +102,44 @@ pub(crate) fn drawing(produces: &[KindRef], catalog: &KindCatalog) -> bool {
 /// Every rule, in order. What changed, by region.
 pub(crate) fn enforce(graph: &mut Value, facts: &Facts) -> Reasons {
     let mut reasons = Reasons::new();
+    each_layout(graph, |layout| dialogue(layout, &mut reasons));
     each_layout(graph, |layout| pin(layout, &mut reasons));
     route_tools(graph, &mut reasons);
     reasons.extend(declare_inputs(graph, facts));
     each_layout(graph, |layout| budgets(layout, &mut reasons));
     each_layout(graph, |layout| caps(layout, &mut reasons));
     reasons
+}
+
+/// Make the conversation of a saved agent's `graph` a sliding window, at
+/// launch: an agent saved before the rule still runs as a dialogue.
+pub(crate) fn keep_dialogue(graph: &mut Value) {
+    let mut reasons = Reasons::new();
+    each_layout(graph, |layout| dialogue(layout, &mut reasons));
+}
+
+/// Make the region named `conversation` a sliding window when it is any
+/// other kind. The run's turns land there, and Leviath sends only a sliding
+/// window to the model as turns: any other kind goes in as text, where the
+/// model's own tool calls are lost, so it sees its results and repeats the
+/// calls.
+fn dialogue(layout: &mut Value, reasons: &mut Reasons) {
+    for region in regions_of(layout) {
+        let declared = kind_word(region).to_string();
+        if region["name"] != CONVERSATION || declared == "sliding_window" {
+            continue;
+        }
+        region["kind"] =
+            json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}});
+        reasons.push((
+            CONVERSATION.to_string(),
+            format!(
+                "PolyWright made it a sliding_window: the run's turns land here, and only a \
+                 sliding window is sent to the model as the dialogue; declared {declared}, the \
+                 model saw its results but not its own calls and repeated them."
+            ),
+        ));
+    }
 }
 
 /// The most tokens a region that evicts at its bound holds, whatever its
