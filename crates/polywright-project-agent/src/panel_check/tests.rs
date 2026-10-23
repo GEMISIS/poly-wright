@@ -314,7 +314,12 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     let validator = validate_tool_name(server);
     assert_eq!(
         check_tools(server),
-        [tool.clone(), recipe_tool_name(server), validator.clone()]
+        [
+            tool.clone(),
+            recipe_tool_name(server),
+            guide_tool_name(server),
+            validator.clone()
+        ]
     );
     for name in check_tools(server) {
         assert_eq!(graph["tool_permissions"][name], "allow");
@@ -326,7 +331,8 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     assert!(graph["stages"][0].get("tools").is_none());
     // Only a builder is judged by the check when it submits, so it is given
     // the validator too.
-    assert_eq!(graph["stages"][1]["tools"][3], validator);
+    assert_eq!(graph["stages"][1]["tools"][4], validator);
+    assert_eq!(graph["stages"][1]["tools"][3], guide_tool_name(server));
     assert_eq!(
         graph["stages"][1]["output"],
         json!({"format": "json", "validator_tool": {"tool": validator, "content_arg": "submission"}})
@@ -334,13 +340,14 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     assert!(graph["stages"][2].get("output").is_none());
     // Their answers land in regions of their own, not the conversation.
     let recipe = recipe_tool_name(server);
+    let guide = guide_tool_name(server);
     assert_eq!(
         graph["stages"][1]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", validator.clone(): "checks"})
+        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", guide.clone(): "guides_read", validator.clone(): "checks"})
     );
     assert_eq!(
         graph["stages"][2]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe: "recipes_read"})
+        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read"})
     );
     // Its prompts name its tools as it serves them.
     assert_eq!(
@@ -491,6 +498,47 @@ fn a_builder_reads_a_recipe_whole_when_it_needs_it() {
     assert!(missing.contains("item-board"));
     assert_eq!(answers[2]["result"]["isError"], true);
     assert_eq!(recipe_tool_name("polywright"), "polywright__read_recipe");
+}
+
+#[test]
+fn a_builder_reads_a_topic_of_the_panel_format_when_it_needs_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let site = site(temp.path(), PanelStorage::Committed);
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_guide","arguments":{"topic":"button"}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_guide","arguments":{"topic":"nope"}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_guide","arguments":{}}}"#,
+    ]
+    .join("\n");
+    let mut output = Vec::new();
+    serve(&validator(), None, &site, input.as_bytes(), &mut output).unwrap();
+    let answers: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let names: Vec<&str> = answers[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [TOOL, RECIPE_TOOL, GUIDE_TOOL, VALIDATE_TOOL]);
+    assert_eq!(
+        guide_tool_spec()["inputSchema"]["required"],
+        json!(["topic"])
+    );
+    let whole = answers[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(whole.starts_with("## button"), "{whole}");
+    assert_eq!(answers[1]["result"]["isError"], false);
+    for missing in [&answers[2], &answers[3]] {
+        let text = missing["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("There is no guide topic"), "{text}");
+        assert!(text.contains("The topics are: example, elements"), "{text}");
+        assert_eq!(missing["result"]["isError"], true);
+    }
+    assert_eq!(guide_tool_name("polywright"), "polywright__read_guide");
 }
 
 #[test]

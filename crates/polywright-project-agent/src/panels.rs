@@ -39,6 +39,7 @@ use serde_json::Value;
 use crate::PanelValidator;
 use crate::json_error;
 use crate::panel_bindings::binding_problems;
+use crate::panel_check::{by_id, structure, told, types};
 use crate::pipeline::{Phase, panel_file};
 use crate::service::Service;
 
@@ -266,36 +267,51 @@ pub(crate) fn checked<R: AssetReader>(
     at: PanelAt<'_>,
     assets: impl FnOnce(&str) -> R,
 ) -> Result<PanelFile, (String, String)> {
-    checked_with_report(validate, content, at, assets).map(|(panel, _)| panel)
+    checked_with_report(validate, content, at, assets).map(|(panel, _, _)| panel)
 }
 
-/// [`checked`], with the whole report on a panel that checks: its
-/// warnings and hints.
+/// [`checked`], with the whole report on a panel that checks (its warnings
+/// and hints) and the notes on what was repaired on the way
+/// ([`crate::panel_check::structure`], [`crate::panel_check::types`]).
 pub(crate) fn checked_with_report<R: AssetReader>(
     validate: &PanelValidator,
     content: &str,
     at: PanelAt<'_>,
     assets: impl FnOnce(&str) -> R,
-) -> Result<(PanelFile, pipeui_core::Report), (String, String)> {
+) -> Result<(PanelFile, pipeui_core::Report, Vec<String>), (String, String)> {
     let named = |why: String| (answer_id(content), why);
     let built: Built = json_error::parse(content.trim())
         .map_err(|error| named(format!("not a panel: {error}")))?;
     if !panel::valid_panel_id(&built.id) {
         return Err(named(panel::PanelError::Id(built.id).to_string()));
     }
-    let document = match built.pipeui {
+    let document = match built.pipeui.clone() {
         Some(document) => document,
         None => at
             .document(&built.id)
             .map_err(|why| (built.id.clone(), why))?,
     };
+    let reader = assets(&built.id);
+    settled(validate, built, document, &reader)
+}
+
+/// The panel `built` says, with `document` for its document, repaired and
+/// checked against `assets` (not generic, so every caller is the same code).
+fn settled(
+    validate: &PanelValidator,
+    built: Built,
+    document: Value,
+    assets: &dyn AssetReader,
+) -> Result<(PanelFile, pipeui_core::Report, Vec<String>), (String, String)> {
     let document = panel_document(document, &built.id, &built.title, &built.description);
-    let (document, report) = validated(validate, document, &assets(&built.id));
+    let (document, mut report, notes) = mended(validate, document, assets);
+    by_id(&mut report, &document);
     if !report.is_ok() {
-        return Err((
-            built.id,
-            format!("its panel doesn't check:\n{}", report.grouped()),
-        ));
+        let mut why = format!("its panel doesn't check:\n{}", report.grouped());
+        if !notes.is_empty() {
+            why.push_str(&format!("\n{}", told(&notes, false)));
+        }
+        return Err((built.id, why));
     }
     let panel = PanelFile {
         id: built.id,
@@ -303,7 +319,28 @@ pub(crate) fn checked_with_report<R: AssetReader>(
         description: built.description,
         doc: document,
     };
-    Ok((panel, report))
+    Ok((panel, report, notes))
+}
+
+/// `document` repaired, checked with `validate` against `assets`, and
+/// repaired where the check's report shows what to do: the document as
+/// it will land, its report and the notes on what was repaired. A repair
+/// that does not make the panel check is still kept: each one is exact.
+fn mended(
+    validate: &PanelValidator,
+    mut document: Value,
+    assets: &dyn AssetReader,
+) -> (Value, Report, Vec<String>) {
+    let mut notes = structure(&mut document);
+    let (mut document, mut report) = validated(validate, document, assets);
+    // The report names every pipe whose types fail, so one round of fixes
+    // covers them all; the document is then checked again as it stands.
+    let more = types(&mut document, &report, &|doc| validate(doc, assets));
+    if !more.is_empty() {
+        notes.extend(more);
+        (document, report) = validated(validate, document, assets);
+    }
+    (document, report, notes)
 }
 
 /// `document` checked with `validate` against `assets`, and its report. A
@@ -495,10 +532,13 @@ fn fails(panel: PanelFile, mut report: Report) -> Result<PanelFile, (String, Str
     }
     match report.is_ok() {
         true => Ok(panel),
-        false => Err((
-            panel.id,
-            format!("its panel doesn't check:\n{}", report.grouped()),
-        )),
+        false => {
+            by_id(&mut report, &panel.doc);
+            Err((
+                panel.id,
+                format!("its panel doesn't check:\n{}", report.grouped()),
+            ))
+        }
     }
 }
 

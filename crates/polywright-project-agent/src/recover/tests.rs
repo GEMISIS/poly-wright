@@ -98,28 +98,35 @@ fn expected(name: &str) -> String {
              /transforms/tick-item/out/items, /sources/checklist-state/schema",
             not_clean("playtest-build")
         ),
-        // 22 errors, 3628 bytes, for six camelCase names.
+        // 22 errors, 3628 bytes, for six camelCase names: the three on the
+        // elements are renamed by PolyWright and said so; the three that
+        // are a transform's ports are named, with the pipes (by id) that
+        // use them, for its builder to rename in its code and tests.
         "camel-ids" => format!(
-            "{}error[bad-id] 6 names are not ids ({RULE}): rename each everywhere it is used, in \
+            "{}error[bad-id] 3 names are not ids ({RULE}): rename each everywhere it is used, in \
              the code and tests of a transform whose port it names too\n  \
-             \"tilesSel\" -> \"tiles-sel\" (4 places): /pipes/21/to, /pipes/32/to, \
-             /pipes/35/from, /ui/children/3/children/1/children/0/children/1/id\n  \
-             \"castOptions\" -> \"cast-options\" (4 places): /pipes/31/from, \
-             /transforms/refs-labels/out/castOptions, \
+             \"castOptions\" -> \"cast-options\" (4 places): pipe \"refs-labels.castOptions\" -> \
+             \"cast-sel.options\", /transforms/refs-labels/out/castOptions, \
              /transforms/refs-labels/tests/0/expect/castOptions, \
              /transforms/refs-labels/tests/1/expect/castOptions\n  \
-             \"castSel\" -> \"cast-sel\" (3 places): /pipes/31/to, /pipes/34/from, \
-             /ui/children/3/children/1/children/4/children/1/children/0/id\n  \
-             \"tilesOptions\" -> \"tiles-options\" (4 places): /pipes/32/from, \
+             \"tilesOptions\" -> \"tiles-options\" (4 places): pipe \
+             \"refs-labels.tilesOptions\" -> \"tiles-sel.options\", \
              /transforms/refs-labels/out/tilesOptions, \
              /transforms/refs-labels/tests/0/expect/tilesOptions, \
              /transforms/refs-labels/tests/1/expect/tilesOptions\n  \
-             \"audioOptions\" -> \"audio-options\" (4 places): /pipes/33/from, \
+             \"audioOptions\" -> \"audio-options\" (4 places): pipe \
+             \"refs-labels.audioOptions\" -> \"audio-sel.options\", \
              /transforms/refs-labels/out/audioOptions, \
              /transforms/refs-labels/tests/0/expect/audioOptions, \
-             /transforms/refs-labels/tests/1/expect/audioOptions\n  \
-             \"audioSel\" -> \"audio-sel\" (3 places): /pipes/33/to, /pipes/36/from, \
-             /ui/children/3/children/1/children/4/children/1/children/1/id",
+             /transforms/refs-labels/tests/1/expect/audioOptions\n\
+             PolyWright repaired these in your file (already done; check again, don't redo \
+             them):\n\
+             - renamed the id `audioSel` to `audio-sel` (ids are lowercase letters, digits, - and \
+             _)\n\
+             - renamed the id `castSel` to `cast-sel` (ids are lowercase letters, digits, - and \
+             _)\n\
+             - renamed the id `tilesSel` to `tiles-sel` (ids are lowercase letters, digits, - and \
+             _)",
             not_clean("level-forge")
         ),
         // 8 errors: two sinks given their buttons' ids, and six pipes meant
@@ -136,14 +143,24 @@ fn expected(name: &str) -> String {
                  \"build\": /ui/children/0/children/2 and /sinks/build\n  \
                  \"remake\": /ui/children/0/children/3 and /sinks/remake\n\
                  error[unknown-port] build has none of the ports 3 pipes name {}\n  \
-                 it accepts busy, label, disabled, enabled, not \"dispatch\" (/pipes/62/to)\n  \
-                 it emits click, not \"started\" (/pipes/70/from), \"error\" (/pipes/72/from)\n\
+                 it accepts busy, label, disabled, enabled, not \"dispatch\" (pipe \
+                 \"build.click\" -> \"build.dispatch\"; Patch: change this pipe's \"to\" to an \
+                 end that exists)\n  \
+                 it emits click, not \"started\" (pipe \"build.started\" -> \"status.value\" via \
+                 started-note; Patch: change this pipe's \"from\" to an end that exists), \
+                 \"error\" (pipe \"build.error\" -> \"errors.value\"; Patch: change this pipe's \
+                 \"from\" to an end that exists)\n\
                  error[unknown-port] remake has none of the ports 3 pipes name {}\n  \
-                 it accepts busy, label, disabled, enabled, not \"dispatch\" (/pipes/64/to)\n  \
-                 it emits click, not \"started\" (/pipes/71/from), \"error\" (/pipes/73/from)\n\
+                 it accepts busy, label, disabled, enabled, not \"dispatch\" (pipe \
+                 \"again.request\" -> \"remake.dispatch\"; Patch: change this pipe's \"to\" to an \
+                 end that exists)\n  \
+                 it emits click, not \"started\" (pipe \"remake.started\" -> \"status.value\" via \
+                 started-note; Patch: change this pipe's \"from\" to an end that exists), \
+                 \"error\" (pipe \"remake.error\" -> \"errors.value\"; Patch: change this pipe's \
+                 \"from\" to an end that exists)\n\
                  warning[unused] /transforms/again: nothing reads again's output\n\
-                 warning[unused] /ui/children/2: no pipe or param uses errors; an element needs \
-                 an id only when one does\n\
+                 warning[unused] element \"errors\" (text): no pipe or param uses errors; an \
+                 element needs an id only when one does\n\
                  warning[unused] /transforms/started-note: nothing reads started-note's output",
                 not_clean("level-forge"),
                 cause("build"),
@@ -156,11 +173,12 @@ fn expected(name: &str) -> String {
 #[test]
 fn what_real_builders_left_is_reported_once_per_root_cause() {
     // Each fixture: its panel, how many root causes it has, and how long the
-    // report was when it said every place on a line of its own.
+    // report was when it said every place on a line of its own. (shared-ids
+    // is allowed more: its pipes are now named by id, each with its patch.)
     for (name, id, causes, before) in [
         ("schema-renamed", "playtest-build", 1, 1455),
         ("camel-ids", "level-forge", 1, 3628),
-        ("shared-ids", "level-forge", 3, 1178),
+        ("shared-ids", "level-forge", 3, 1700),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let site = site_of(temp.path(), name);

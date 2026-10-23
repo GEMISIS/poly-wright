@@ -5570,6 +5570,7 @@ dependencies = [
  "pipeui-surface",
  "pipeui-sys",
  "pipeui-wasm",
+ "polywright-agents",
  "polywright-backend",
  "polywright-core",
  "polywright-landing",

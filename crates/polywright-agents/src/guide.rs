@@ -75,3 +75,19 @@ pub(crate) fn panel_guide() -> String {
         pipe_recipes::recipe_index("").trim_end(),
     )
 }
+
+/// The core of the panel format, which a panel builder carries on every
+/// turn ([`crate::guide_topics`]); the rest is read on demand.
+pub(crate) fn panel_guide_core() -> String {
+    crate::guide_topics::core_of(&panel_guide())
+}
+
+/// The panel guide's topic `name` (the `read_guide` tool's answer), or why
+/// there is none and which there are.
+///
+/// # Errors
+///
+/// `name` is no topic of the guide.
+pub fn read_guide(name: &str) -> Result<String, String> {
+    crate::guide_topics::topic_of(&panel_guide(), name)
+}

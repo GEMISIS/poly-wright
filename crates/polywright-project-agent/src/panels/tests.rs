@@ -541,7 +541,7 @@ fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
         "note": {"tests": [test("fails"), test("passes"), test("fails")]},
         "rows": {"tests": [test("fails")]}
     });
-    let (panel, report) = check(pipeui.clone()).unwrap();
+    let (panel, report, _) = check(pipeui.clone()).unwrap();
     assert_eq!(
         panel.doc["transforms"]["note"]["tests"],
         json!([test("passes")])

@@ -71,12 +71,15 @@ use polywright_backend::{AgentCatalog, AgentDefinition};
 
 mod explorer;
 mod guide;
+mod guide_topics;
 mod instructions;
 mod panels;
 mod specialists;
 #[cfg(test)]
 mod tests;
 mod tools;
+
+pub use guide::read_guide;
 
 /// The Project Agent's id.
 pub const PROJECT_AGENT_ID: &str = "project-agent";
