@@ -238,6 +238,14 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
         Some(CliCommand::Open(args)) => run_open(args.dir, args.window, false, env, &gui),
+        Some(CliCommand::New(args)) if args.cli => {
+            let typing = Typing {
+                stdin,
+                terminal: stdin_is_terminal,
+                wake,
+            };
+            run_new_chat(args, env, &services, typing, out)
+        }
         Some(CliCommand::New(args)) => run_new(args, env, &gui),
         Some(CliCommand::Chat(args)) => {
             let typing = Typing {
@@ -506,6 +514,30 @@ fn run_new(args: NewArgs, env: &dyn Env, gui: &Gui<'_>) -> anyhow::Result<()> {
     std::fs::create_dir_all(&args.dir)
         .with_context(|| format!("could not create {}", args.dir.display()))?;
     run_open(Some(args.dir), args.window, true, env, gui)
+}
+
+/// `new --cli`: create the destination and run the same Project Creator
+/// interview as the window, with its messages and questions printed here.
+fn run_new_chat(
+    args: NewArgs,
+    env: &dyn Env,
+    services: &Services<'_>,
+    typing: Typing,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&args.dir)
+        .with_context(|| format!("could not create {}", args.dir.display()))?;
+    let (project, link) = services.start(Some(args.dir), env)?;
+    headless::write_text(
+        out,
+        &format!(
+            "PolyWright new project: {} ({})\n",
+            project.name,
+            project.root.display()
+        ),
+    )?;
+    let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
+    Session::new_project(&link, &mut keyboard, typing.terminal, out, services.wait).run()
 }
 
 fn run_open(

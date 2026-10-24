@@ -790,14 +790,15 @@ fn sprite_artist_workflow_has_a_single_callable_final_output() {
 }
 
 #[test]
-fn workflow_review_rejects_multiple_or_unreachable_outputs() {
+fn workflow_review_accepts_multiple_callable_worker_outputs_and_rejects_unreachable_stages() {
     let valid = json!({
         "entry": "plan",
         "stages": [
             {"name": "plan", "tools": ["context_write"]},
-            {"name": "finish", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"]}
+            {"name": "finish", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"]},
+            {"name": "worker_done", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["list_dir", "submit_output"]}
         ],
-        "edges": [{"from": "plan", "to": "finish"}]
+        "edges": [{"from": "plan", "to": "finish"}, {"from": "plan", "to": "worker_done"}]
     });
     assert!(workflow_problems(&valid).is_empty());
 
@@ -806,13 +807,21 @@ fn workflow_review_rejects_multiple_or_unreachable_outputs() {
         "name": "stray", "mode": "output", "require_output": true, "allow_complete": true,
         "tools": ["submit_output"]
     }));
+    invalid["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"from": "plan", "to": "stray"}));
+    invalid["stages"][2]["tools"] = json!(["list_dir"]);
+    invalid["stages"].as_array_mut().unwrap().push(json!({
+        "name": "unreachable", "mode": "output", "require_output": true, "allow_complete": true,
+        "tools": ["submit_output"]
+    }));
     let problems = workflow_problems(&invalid);
     assert!(
-        problems
-            .iter()
-            .any(|problem| problem.contains("exactly one final output stage"))
+        problems.iter().any(
+            |problem| problem.contains("output stage 'worker_done' must include submit_output")
+        )
     );
-    assert!(problems.iter().any(|problem| problem.contains("exactly one stage must be able to call submit_output")));
     assert!(
         problems
             .iter()

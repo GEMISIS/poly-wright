@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `polywright [--foreground] [--debug-ui] [--exit-after-frames N]` | Open the start page, where you create a project or open a folder |
 //! | `polywright open [DIR] [--foreground] [--debug-ui] [--exit-after-frames N]` | Open `DIR` (the current directory by default) |
-//! | `polywright new <DIR> [--foreground] [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator |
+//! | `polywright new <DIR> [--cli] [--foreground] [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator (in the terminal with `--cli`) |
 //! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
@@ -62,7 +62,9 @@ A window opens on its own and the command returns at once, leaving the
 terminal free; the window writes its log to polywright.log in
 ~/Library/Logs/PolyWright on macOS, and in the logs folder of PolyWright's data
 folder elsewhere. With --foreground (or --wait), the command waits for the
-window to close and logs here instead.
+window to close and logs here instead. `polywright new DIR --cli` runs the
+Project Creator interview in the terminal, so the new-project flow can be
+scripted and its questions and messages can be read without opening a window.
 
 The log filter is taken from --log, then the POLYWRIGHT_LOG environment
 variable, then a default that shows warnings and PolyWright's own info lines.";
@@ -248,6 +250,10 @@ pub struct NewArgs {
     /// The new project's folder, created if it does not exist
     #[arg(value_name = "DIR")]
     pub dir: PathBuf,
+
+    /// Run the Project Creator interview in this terminal instead of opening a window
+    #[arg(long)]
+    pub cli: bool,
 
     /// Window options.
     #[command(flatten)]

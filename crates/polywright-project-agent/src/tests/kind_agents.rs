@@ -418,19 +418,19 @@ fn a_dispatch_runs_each_stage_on_a_model_that_handles_it_now() {
 }
 
 #[test]
-fn a_saved_agent_with_multiple_final_output_stages_is_not_run() {
-    let mut broken = artist();
-    let mut duplicate = broken.graph["stages"][1].clone();
+fn a_saved_agent_with_multiple_callable_output_stages_can_run() {
+    let mut multi_output = artist();
+    let mut duplicate = multi_output.graph["stages"][1].clone();
     duplicate["name"] = json!("second_output");
-    broken.graph["stages"]
+    multi_output.graph["stages"]
         .as_array_mut()
         .unwrap()
         .push(duplicate);
-    let problem = readied(Ok(vec![muse(), brush()]), &broken).unwrap_err();
-    assert!(
-        problem.contains("exactly one final output stage"),
-        "{problem}"
-    );
+    multi_output.graph["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "second", "from": "plan", "to": "second_output"}));
+    readied(Ok(vec![muse(), brush()]), &multi_output).unwrap();
 }
 
 #[test]

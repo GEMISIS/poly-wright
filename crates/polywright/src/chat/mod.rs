@@ -29,6 +29,7 @@ pub mod state;
 use std::collections::VecDeque;
 use std::io::Write;
 
+use polywright_core::conversation::CreatorMode;
 use polywright_core::{Command, Event, WorkerLink};
 
 use crate::headless::{self, Listener};
@@ -54,6 +55,7 @@ pub struct Session<'a> {
     held: VecDeque<Typed>,
     /// The user asked to leave.
     quit: bool,
+    start_creator: bool,
 }
 
 impl<'a> Session<'a> {
@@ -77,7 +79,22 @@ impl<'a> Session<'a> {
             state: ChatState::default(),
             held: VecDeque::new(),
             quit: false,
+            start_creator: false,
         }
+    }
+
+    /// A session that starts the new-project interview instead of reopening
+    /// the project's current conversation.
+    pub fn new_project(
+        link: &'a WorkerLink,
+        keyboard: &'a mut dyn Keyboard,
+        interrupts: bool,
+        out: &'a mut dyn Write,
+        wait: &'a dyn Fn(),
+    ) -> Self {
+        let mut session = Self::new(link, keyboard, interrupts, out, wait);
+        session.start_creator = true;
+        session
     }
 
     /// Run until `/quit` or the end of the input.
@@ -86,7 +103,14 @@ impl<'a> Session<'a> {
     pub fn run(&mut self) -> anyhow::Result<()> {
         let opening = [
             (Command::LoadSetup, Reply::Setup),
-            (Command::OpenConversation, Reply::Conversation),
+            (
+                if self.start_creator {
+                    Command::StartCreator(CreatorMode::NewProject)
+                } else {
+                    Command::OpenConversation
+                },
+                Reply::Conversation,
+            ),
         ];
         for (command, reply) in opening {
             if !self.quit {

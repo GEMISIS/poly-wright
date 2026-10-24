@@ -114,8 +114,9 @@ pub(crate) fn region_problems(graph: &Value) -> Vec<String> {
 }
 
 /// Structural review of the workflow before Leviath validates or the user
-/// accepts it. The output contract belongs to one final stage, and every
-/// stage must be able to reach it.
+/// accepts it. Workflows may hand off results at multiple points (for example,
+/// one result per fan-out worker), but every output handoff must be callable
+/// and every stage must be able to reach an output stage.
 pub(crate) fn workflow_problems(graph: &Value) -> Vec<String> {
     let stages = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
     let mut problems = Vec::new();
@@ -138,57 +139,50 @@ pub(crate) fn workflow_problems(graph: &Value) -> Vec<String> {
                 .any(|tool| tool == "submit_output")
         })
         .collect();
-    if output_stages.len() != 1 {
+    if output_stages.is_empty() {
         problems.push(format!(
-            "graph must have exactly one final output stage; found {}",
+            "graph must have at least one output stage; found {}",
             output_stages.len()
         ));
     }
-    if submit_stages.len() != 1 {
+    if submit_stages.is_empty() {
         problems.push(format!(
-            "exactly one stage must be able to call submit_output; found {}",
+            "at least one stage must be able to call submit_output; found {}",
             submit_stages.len()
         ));
     }
-
-    let Some(final_stage) = output_stages.first() else {
+    if output_stages.is_empty() {
         return problems;
-    };
-    let final_name = final_stage["name"].as_str().unwrap_or_default();
-    if final_stage["mode"] != "output" {
-        problems.push(format!(
-            "the final output stage '{final_name}' must set mode = \"output\""
-        ));
     }
-    if final_stage["require_output"] != true {
-        problems.push(format!(
-            "the final output stage '{final_name}' must require its output"
-        ));
-    }
-    if !strings(final_stage.get("tools"))
-        .iter()
-        .any(|tool| tool == "submit_output")
-    {
-        problems.push(format!(
-            "the final output stage '{final_name}' must include submit_output"
-        ));
-    }
-    if final_stage["allow_complete"] != true {
-        problems.push(format!(
-            "the final output stage '{final_name}' must allow completion after submit_output"
-        ));
-    }
-    if strings(final_stage.get("tools")) != ["submit_output"] {
-        problems.push(format!(
-            "the final output stage '{final_name}' must have only the submit_output tool"
-        ));
-    }
-
     let edges = graph["edges"].as_array().map_or(&[][..], Vec::as_slice);
-    if edges.iter().any(|edge| edge["from"] == final_name) {
-        problems.push(format!(
-            "the final output stage '{final_name}' cannot have outgoing edges"
-        ));
+    for output in &output_stages {
+        let name = output["name"].as_str().unwrap_or("unnamed");
+        if output["mode"] != "output" {
+            problems.push(format!("output stage '{name}' must set mode = \"output\""));
+        }
+        if output["require_output"] != true {
+            problems.push(format!("output stage '{name}' must require its output"));
+        }
+        if !strings(output.get("tools"))
+            .iter()
+            .any(|tool| tool == "submit_output")
+        {
+            problems.push(format!("output stage '{name}' must include submit_output"));
+        }
+        if output["allow_complete"] != true {
+            problems.push(format!(
+                "output stage '{name}' must allow completion after submit_output"
+            ));
+        }
+    }
+    for stage in &submit_stages {
+        let name = stage["name"].as_str().unwrap_or("unnamed");
+        if stage["mode"] != "output"
+            || stage["require_output"] != true
+            || stage["allow_complete"] != true
+        {
+            problems.push(format!("stage '{name}' can call submit_output but does not declare a required, completable output"));
+        }
     }
     let entry = graph["entry"].as_str().unwrap_or_default();
     if entry.is_empty() {
@@ -210,8 +204,12 @@ pub(crate) fn workflow_problems(graph: &Value) -> Vec<String> {
         }
     }
 
-    let mut reaches_output = std::collections::HashSet::from([final_name.to_string()]);
-    let mut queue = std::collections::VecDeque::from([final_name.to_string()]);
+    let output_names: std::collections::HashSet<String> = output_stages
+        .iter()
+        .filter_map(|stage| stage["name"].as_str().map(str::to_string))
+        .collect();
+    let mut reaches_output = output_names.clone();
+    let mut queue = std::collections::VecDeque::from_iter(output_names);
     while let Some(to) = queue.pop_front() {
         for from in edges
             .iter()
@@ -230,9 +228,7 @@ pub(crate) fn workflow_problems(graph: &Value) -> Vec<String> {
             problems.push(format!("stage '{name}' is not reachable from graph.entry"));
         }
         if !reaches_output.contains(name) {
-            problems.push(format!(
-                "stage '{name}' has no route to the final output stage '{final_name}'"
-            ));
+            problems.push(format!("stage '{name}' has no route to an output stage"));
         }
     }
     problems
