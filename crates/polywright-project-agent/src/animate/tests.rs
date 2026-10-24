@@ -242,6 +242,13 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         stage(&graph, "keep_walk_left")["tools"],
         json!(["list_dir", "context_list", "context_export"])
     );
+    let key_handoff = graph["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| edge["from"] == "keep_key" && edge["to"] == "states")
+        .unwrap();
+    assert!(key_handoff.get("gate").is_none());
     let gate = |from: &str, to: &str| {
         graph["edges"]
             .as_array()

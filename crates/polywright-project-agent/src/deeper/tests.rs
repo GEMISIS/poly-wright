@@ -461,10 +461,10 @@ fn an_ambiguous_dispatch_runs_its_plan_on_wonder_and_says_why() {
 #[test]
 fn a_saved_agent_is_marked_from_its_words_and_its_muse_names_mended_at_dispatch() {
     let mut saved = crate::media::tests::agent("checker", &[], &[], MUSE_SPARK);
-    saved.graph = json!({"stages": [
+    saved.graph = json!({"entry": "investigate", "edges": [{"from": "investigate", "to": "report"}], "stages": [
         {"name": "investigate", "description": "Find out what breaks",
          "tools": ["read_file"], "model": {"models": [{"model": "muse-spark"}]}},
-        {"name": "report", "mode": "output", "tools": ["submit_output"],
+        {"name": "report", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
          "model": {"models": [{"model": "muse-wonder"}]}},
     ]});
     let unit = rig(muses(true)).unit();

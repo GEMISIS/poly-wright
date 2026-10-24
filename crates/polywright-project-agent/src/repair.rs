@@ -62,6 +62,12 @@ const DEFAULT_REGION_KIND: &str = "pinned";
 const REQUIRED_REGION_FIELDS: [(&str, &str); 1] =
     [("name", "\"name\": \"<a short snake_case name>\"")];
 
+/// The smallest complete workflow and the largest graph an agent design
+/// may submit. Repeated work belongs in loops or fan-out, not one stage per
+/// file or frame.
+pub(crate) const MIN_WORKFLOW_STAGES: usize = 2;
+pub(crate) const MAX_WORKFLOW_STAGES: usize = 5;
+
 /// The budget a kind region added here gets.
 pub(crate) const KIND_REGION_BUDGET: &str = "5%";
 
@@ -103,6 +109,127 @@ pub(crate) fn region_problems(graph: &Value) -> Vec<String> {
     let stages = graph.get("stages").and_then(Value::as_array);
     for (index, stage) in stages.into_iter().flatten().enumerate() {
         check(format!("stages[{index}].layout"), stage.get("layout"));
+    }
+    problems
+}
+
+/// Structural review of the workflow before Leviath validates or the user
+/// accepts it. Workflows may hand off results at multiple points (for example,
+/// one result per fan-out worker), but every output handoff must be callable
+/// and every stage must be able to reach an output stage.
+pub(crate) fn workflow_problems(graph: &Value) -> Vec<String> {
+    let stages = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut problems = Vec::new();
+    if stages.len() < MIN_WORKFLOW_STAGES || stages.len() > MAX_WORKFLOW_STAGES {
+        problems.push(format!(
+            "graph.stages has {} stages; use {MIN_WORKFLOW_STAGES}–{MAX_WORKFLOW_STAGES} workflow stages, grouping repeated work in loops or fan-out",
+            stages.len()
+        ));
+    }
+
+    let output_stages: Vec<&Value> = stages
+        .iter()
+        .filter(|stage| stage["mode"] == "output" || stage["require_output"] == true)
+        .collect();
+    let submit_stages: Vec<&Value> = stages
+        .iter()
+        .filter(|stage| {
+            strings(stage.get("tools"))
+                .iter()
+                .any(|tool| tool == "submit_output")
+        })
+        .collect();
+    if output_stages.is_empty() {
+        problems.push(format!(
+            "graph must have at least one output stage; found {}",
+            output_stages.len()
+        ));
+    }
+    if submit_stages.is_empty() {
+        problems.push(format!(
+            "at least one stage must be able to call submit_output; found {}",
+            submit_stages.len()
+        ));
+    }
+    if output_stages.is_empty() {
+        return problems;
+    }
+    let edges = graph["edges"].as_array().map_or(&[][..], Vec::as_slice);
+    for output in &output_stages {
+        let name = output["name"].as_str().unwrap_or("unnamed");
+        if output["mode"] != "output" {
+            problems.push(format!("output stage '{name}' must set mode = \"output\""));
+        }
+        if output["require_output"] != true {
+            problems.push(format!("output stage '{name}' must require its output"));
+        }
+        if !strings(output.get("tools"))
+            .iter()
+            .any(|tool| tool == "submit_output")
+        {
+            problems.push(format!("output stage '{name}' must include submit_output"));
+        }
+        if output["allow_complete"] != true {
+            problems.push(format!(
+                "output stage '{name}' must allow completion after submit_output"
+            ));
+        }
+    }
+    for stage in &submit_stages {
+        let name = stage["name"].as_str().unwrap_or("unnamed");
+        if stage["mode"] != "output"
+            || stage["require_output"] != true
+            || stage["allow_complete"] != true
+        {
+            problems.push(format!("stage '{name}' can call submit_output but does not declare a required, completable output"));
+        }
+    }
+    let entry = graph["entry"].as_str().unwrap_or_default();
+    if entry.is_empty() {
+        problems.push("graph.entry must name the workflow's first stage".to_string());
+        return problems;
+    }
+
+    let mut forward = std::collections::HashSet::from([entry.to_string()]);
+    let mut queue = std::collections::VecDeque::from([entry.to_string()]);
+    while let Some(from) = queue.pop_front() {
+        for to in edges
+            .iter()
+            .filter(|edge| edge["from"] == from)
+            .filter_map(|edge| edge["to"].as_str())
+        {
+            if forward.insert(to.to_string()) {
+                queue.push_back(to.to_string());
+            }
+        }
+    }
+
+    let output_names: std::collections::HashSet<String> = output_stages
+        .iter()
+        .filter_map(|stage| stage["name"].as_str().map(str::to_string))
+        .collect();
+    let mut reaches_output = output_names.clone();
+    let mut queue = std::collections::VecDeque::from_iter(output_names);
+    while let Some(to) = queue.pop_front() {
+        for from in edges
+            .iter()
+            .filter(|edge| edge["to"] == to)
+            .filter_map(|edge| edge["from"].as_str())
+        {
+            if reaches_output.insert(from.to_string()) {
+                queue.push_back(from.to_string());
+            }
+        }
+    }
+
+    for stage in stages {
+        let name = stage["name"].as_str().unwrap_or("unnamed");
+        if !forward.contains(name) {
+            problems.push(format!("stage '{name}' is not reachable from graph.entry"));
+        }
+        if !reaches_output.contains(name) {
+            problems.push(format!("stage '{name}' has no route to an output stage"));
+        }
     }
     problems
 }
@@ -348,9 +475,10 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                     push_new(&mut writes, pattern.to_string());
                 }
             }
-            let tools = strings(stage.get("tools"))
-                .iter()
-                .any(|tool| tool != "submit_output");
+            // `submit_output` is a model tool call too. Excluding it made a
+            // text-only final stage look tool-free, so routing could pin a
+            // model that cannot make the call needed to finish the run.
+            let tools = !strings(stage.get("tools")).is_empty();
             StageNeed {
                 purpose: None,
                 stage: stage["name"].as_str().unwrap_or_default().to_string(),

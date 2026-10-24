@@ -13,6 +13,7 @@
 [[family]]
 pattern = "lyria*"
 serves = ["music", "song", "soundtrack", "score", "jingle", "ambient"]
+avoid = ["sound_effect", "foley", "sfx"]
 provider = "google"
 family = "Lyria"
 key_url = "https://aistudio.google.com/apikey"

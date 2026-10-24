@@ -289,9 +289,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
                      "message": "Draw the key pose from the brief."}}));
         edges.push(
             json!({"name": "fan_out", "from": "keep_key", "to": "states",
-            "hint": "The key pose is saved",
-            "gate": {"require_modifications": true, "tools": ["context_export"],
-                     "message": format!("Export the key pose to {STAGING}/key.png.")}}),
+            "hint": "The key pose is saved"}),
         );
         edges.push(
             json!({"name": "report_error", "from": "key_pose", "to": "report",

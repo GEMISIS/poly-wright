@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
 use super::designer::with_designer;
-use super::kinds::{brush, muse};
+use super::kinds::{artist_graph, brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
 use crate::panels::PANEL_DESIGNER;
@@ -316,13 +316,11 @@ fn artist_draft(id: &str) -> String {
         "id": id,
         "name": "Storyboard artist",
         "description": "Draws frames.",
-        "read_only": true,
+        "read_only": false,
         "model_reason": "It draws.",
         "consumes": [{"kind": "character"}],
         "produces": [{"kind": "shot", "slot": "frame"}],
-        "graph": {"stages": [
-            {"name": "draw", "model": {"models": [{"model": "brush-1"}]}, "tools": ["read_file"]}
-        ]}
+        "graph": artist_graph()
     })
     .to_string()
 }

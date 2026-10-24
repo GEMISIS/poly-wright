@@ -3387,7 +3387,8 @@ fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
     use polywright_core::capability::clarity::{Clarity, marked};
     let open: BTreeSet<(&str, &str)> = [
         (INVESTIGATOR_ID, "investigate"),
-        (AGENT_CREATOR_ID, "design"),
+        (AGENT_CREATOR_ID, "plan"),
+        (AGENT_CREATOR_ID, "review"),
         (PANEL_DESIGNER_ID, "plan"),
         (PANEL_BUILDER_ID, "plan_panel"),
         (PROVIDER_SCOUT_ID, "research"),

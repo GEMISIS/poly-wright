@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use polywright_core::conversation::{ConversationKind, Role};
+use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::profile::BaseDirs;
 use polywright_core::recents::{MemoryRecentsStore, RecentEntry, RecentsError};
 use polywright_core::setup::KeyOrigin;
@@ -724,6 +724,22 @@ fn conversing() -> FakeService {
     )
 }
 
+/// The new-project interview responds to the terminal start command.
+fn creating() -> FakeService {
+    FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::StartCreator(CreatorMode::NewProject) => vec![Event::ConversationOpened {
+                conversation: ConversationId("creator_1".to_string()),
+                messages: vec![crate::fakes::text(Role::Agent, "What are you making?")],
+                kind: ConversationKind::Creator(CreatorMode::NewProject),
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
 /// A service for `setup` and `key`: every request gets the ready report.
 fn reporting() -> FakeService {
     FakeService::new(
@@ -972,6 +988,33 @@ fn new_accepts_an_existing_folder() {
 }
 
 #[test]
+fn new_cli_runs_the_creator_interview_and_prints_its_messages() {
+    let temp = TempProject::new();
+    let dir = temp.path().join("fresh").join("bakery");
+    let seams = Seams {
+        stdin: b"/quit\n",
+        service: creating(),
+        ..Seams::default()
+    };
+    let outcome = run_with(
+        &["new", path_arg(&dir), "--cli"],
+        &FakeEnv::default(),
+        seams,
+    );
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(dir.is_dir());
+    assert!(outcome.launches.is_empty(), "--cli opened a window");
+    assert!(outcome.out.contains("The Project Creator's interview"));
+    assert!(outcome.out.contains("What are you making?"));
+    assert!(
+        outcome
+            .commands
+            .contains(&Command::StartCreator(CreatorMode::NewProject))
+    );
+    assert!(!outcome.commands.contains(&Command::OpenConversation));
+}
+
+#[test]
 fn new_fails_when_the_folder_cannot_be_created() {
     let temp = TempProject::new().with_file("file", "");
     let dir = temp.path().join("file").join("app");
@@ -1013,6 +1056,8 @@ fn the_new_commands_have_help() {
         assert_eq!(outcome.code, EXIT_OK, "{command}");
         assert!(outcome.out.contains(needle), "{command}: {}", outcome.out);
     }
+    let new_help = run(&["new", "--help"]);
+    assert!(new_help.out.contains("--cli"), "{}", new_help.out);
 }
 
 #[test]

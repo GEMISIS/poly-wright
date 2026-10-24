@@ -90,7 +90,7 @@ fn music_maker() -> ProjectSpecialist {
         "stages": [
             {"name": "compose", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
-            {"name": "render", "mode": "output", "tools": ["submit_output"],
+            {"name": "render", "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"],
              "model": {"models": [{"model": "gpt-audio-mini"}]},
              "output_routing": {"audio/*": "clip"},
              "output": {"artifacts": [{"name": "clip", "mime_type": "audio/*", "required": true}]}}

@@ -285,15 +285,16 @@ impl Service {
         );
         repair::assign_purposes(&mut needs, &graph, &known, &hints);
         let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
-        // A stage that only handles text runs on Muse Spark, named bare (no
-        // provider known, so none pinned), even when the catalog lists none:
-        // it never waits for a provider, nor runs on another vendor's model.
+        // A stage that only handles text and makes no tool calls runs on
+        // Muse Spark, named bare (no provider pinned), even when the catalog
+        // lists none. A tool-using text stage keeps the resolver's tool-aware
+        // pick so it can make its calls.
         for (need, routed) in needs.iter().zip(routed.iter_mut()) {
             let spark = routed
                 .pick
                 .route()
                 .is_some_and(|route| bare_id(&route.model) == MUSE_SPARK);
-            if need.text_only() && !spark {
+            if need.text_only() && !need.tools && !spark {
                 routed.pick = StagePick::Model {
                     route: ModelRoute {
                         provider: String::new(),
@@ -323,6 +324,7 @@ impl Service {
         let mut issues = self
             .checked(&graph, &waiting)
             .map_err(Unusable::Elsewhere)?;
+        issues.splice(0..0, repair::workflow_problems(&graph));
         issues.splice(0..0, repair::region_problems(&graph));
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
@@ -405,6 +407,26 @@ impl Service {
             &registry,
         );
         repair::media_stages(&mut definition.graph, &registry);
+        let expects_output = definition.graph["stages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|stage| {
+                stage["mode"] == "output"
+                    || stage["require_output"] == true
+                    || stage["tools"]
+                        .as_array()
+                        .is_some_and(|tools| tools.iter().any(|tool| tool == "submit_output"))
+            });
+        if expects_output {
+            let problems = repair::workflow_problems(&definition.graph);
+            if !problems.is_empty() {
+                return Err(format!(
+                    "This saved agent has an invalid output workflow: {}. Recreate the agent before running it.",
+                    problems.join("; ")
+                ));
+            }
+        }
         clarity::mark_missing(&mut definition.graph);
         crate::deeper::muse_names(&mut definition.graph);
         let needs = repair::stage_needs_for(specialist, &definition.graph, &kinds, &registry);
