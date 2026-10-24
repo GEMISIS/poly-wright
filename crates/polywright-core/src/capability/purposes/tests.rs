@@ -44,6 +44,11 @@ fn a_speech_chat_model_is_unfit_for_music_and_a_lyria_model_is_verified() {
     assert_eq!(fitness("gpt-audio-mini", "speech"), Fitness::Verified);
     assert_eq!(fitness("lyria-3-pro-preview", "music"), Fitness::Verified);
     assert_eq!(fitness("google/lyria-3", "music"), Fitness::Verified);
+    assert_eq!(
+        fitness("lyria-3-pro-preview", "sound_effect"),
+        Fitness::Unfit
+    );
+    assert_eq!(fitness("lyria-3-pro-preview", "foley"), Fitness::Unfit);
 }
 
 #[test]

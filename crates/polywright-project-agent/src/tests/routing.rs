@@ -71,7 +71,7 @@ pub(crate) fn graph(tools: &[&str]) -> Value {
         "tool_permissions": {"read_file": "allow", "shell": "allow"},
         "stages": [
             {"name": "inspect", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": tools},
-            {"name": "report", "model": {"models": [{"model": "muse-spark-1.3"}]}, "mode": "output", "tools": ["submit_output"]}
+            {"name": "report", "model": {"models": [{"model": "muse-spark-1.3"}]}, "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"]}
         ],
         "edges": [{"name": "report", "from": "inspect", "to": "report"}]
     })

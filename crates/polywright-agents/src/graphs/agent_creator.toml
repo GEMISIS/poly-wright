@@ -1,7 +1,7 @@
 # PolyWright's agent creator: designs a specialist for one project, sent to
 # Leviath as an inline run graph, and hands the design back as JSON.
 #
-# study -> design
+# study -> plan -> review -> design
 #
 # The Project Agent asks for one when no built-in specialist fits the work, or
 # the work needs content a built-in one cannot handle. `task` holds the
@@ -22,10 +22,9 @@
 #
 # Stages name models and no provider, as the built-in graphs do (Muse
 # models too: the provider route is Leviath's), and
-# there is no compaction model. Every stage runs on Meta's muse-spark-1.3
-# alone (`allow_user_default = false`), the design stage on Muse Wonder
-# first when it is available for open work (`clarity`,
-# routed in code at launch), and so does every specialist it
+# there is no compaction model. Plan and review use Muse Wonder first when it
+# is available for open work (`clarity`, routed in code at launch); final
+# JSON assembly uses Muse Spark 1.3, as does every specialist it
 # designs, unless the user asked for another model or its content needs
 # one; the design then says why in `model_reason`, and PolyWright refuses a
 # design that names another model without one.
@@ -135,6 +134,7 @@ regions = [
     # What the study established about this project. The design is fitted to
     # it, and the edge into the design waits until it holds something.
     { name = "findings", kind = "pinned", budget = "5%", volatility = "grows" },
+    { name = "workflow_plan", kind = "pinned", budget = "6%", volatility = "stable" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "files", kind = "compacting", budget = { percent = "30%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
@@ -201,28 +201,104 @@ project:
    and the command that verifies the work, if there is one.
 
 Read enough to fit the specialist to this project, and stop there: this is
-not an audit. Then take the `design` edge."""
+not an audit. Then take the `plan_workflow` edge."""
 
 [[graph.edges]]
-name = "design"
+name = "plan_workflow"
 from = "study"
-to = "design"
-hint = "You know enough about the project to design the specialist"
-gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what you learned in `findings` (context_append), each fact with its path, before designing." }
+to = "plan"
+hint = "Enough project context has been gathered to plan the workflow"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what you learned in `findings` (context_append), each fact with its path, before planning." }
 
 # A failed inference or a revisit-exhausted stage still designs from what was
 # found.
 [[graph.edges]]
-name = "design_error"
+name = "plan_error"
 from = "study"
+to = "plan"
+when = "error"
+
+[[graph.edges]]
+name = "plan_dead_end"
+from = "study"
+to = "plan"
+when = "dead_end"
+
+[[graph.edges]]
+name = "review_plan"
+from = "plan"
+to = "review"
+hint = "The complete workflow plan is ready for adversarial review"
+gate = { require_regions = ["workflow_plan"], max_attempts = 2, message = "Write the complete plan to `workflow_plan` before reviewing it." }
+
+[[graph.edges]]
+name = "review_plan_error"
+from = "plan"
+to = "review"
+when = "error"
+
+[[graph.edges]]
+name = "review_plan_dead_end"
+from = "plan"
+to = "review"
+when = "dead_end"
+
+[[graph.edges]]
+name = "design"
+from = "review"
+to = "design"
+hint = "The workflow plan has passed its adversarial review"
+gate = { require_regions = ["workflow_plan"], max_attempts = 2, message = "Write the reviewed plan to `workflow_plan` before assembling the definition." }
+
+[[graph.edges]]
+name = "design_review_error"
+from = "review"
 to = "design"
 when = "error"
 
 [[graph.edges]]
-name = "design_dead_end"
-from = "study"
+name = "design_review_dead_end"
+from = "review"
 to = "design"
 when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Plan workflow inputs, outputs, panel actions and model fit"
+clarity = "open"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["context_write", "context_read"]
+max_iterations = 8
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
+system_prompt = """
+Write a concise workflow plan in `workflow_plan` using context_write. Name
+agent inputs and outputs. For every stage specify inputs, output MIME types,
+semantic purpose (such as sound effect versus music), model capability
+evidence and handoff. Keep MIME types generic for future user-defined types.
+Include a final stage that can call submit_output. Identify deterministic
+panel actions, such as direct pixel edits and build buttons, that need no
+agent; keep project context consistent across areas. Use a complete workflow
+of two to five stages, grouping repetition into loops or fan-out. Do not
+assume model support: use `models` and `resolved_models`, and flag gaps.
+"""
+
+[[graph.stages]]
+name = "review"
+description = "Adversarially review and correct the workflow plan"
+clarity = "open"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["context_write", "context_read"]
+max_iterations = 8
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
+system_prompt = """
+Challenge `workflow_plan` against the task, acceptance, findings, kinds,
+models and resolved_models. Check input delivery, output compatibility,
+semantic model fit, a callable submit_output handoff, safe failure paths,
+generic MIME handling and persistent project context. Remove agent stages
+where deterministic panel actions suffice. Correct the plan in place with
+context_write and state any model gaps plainly, then take the design edge.
+"""
 
 # ─── Final output ────────────────────────────────────────────────────────────
 # The definition, as JSON. Its schema is set by PolyWright from the type it
@@ -230,7 +306,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "design"
 description = "Design the specialist and hand back its definition"
-clarity = "open"
+clarity = "defined"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
@@ -243,6 +319,8 @@ Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
 read, the content its model must handle and the kinds it consumes and
 produces; `findings` holds what the study learned about this project;
+`workflow_plan` holds the reviewed stage-by-stage workflow, which your
+definition and model assignments must implement;
 `kinds` lists the project's kinds; `models` lists the models the user can
 reach; `resolved_models` says which model PolyWright picked for each media
 type, read and made; `examples` holds PolyWright's built-in investigator as JSON, the

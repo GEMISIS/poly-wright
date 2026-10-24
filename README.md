@@ -1,6 +1,16 @@
 # PolyWright
 
-An agentic environment that builds the workspace around your product.
+PolyWright helps you work on a project through **agent workflows**, **purpose-built panels** and a shared **project context**. It is designed to feel like a polished native app: clear, calm and direct, with the complexity kept out of your way until you need it.
+
+Setup should feel like a short conversation, not a configuration form. PolyWright learns what you are making and what you want to accomplish, reads an existing project before asking about it, and asks only for decisions that materially affect the result. It should use sensible defaults, explain consequential choices in plain language, and let you change those choices later. A non-code project should not be forced to choose a programming language, framework or test runner.
+
+The workspace has three connected parts:
+
+- **Projects** keep the work, its decisions and its history together, even when it spans different tools or kinds of work. The Project Agent can help start something new or pick up existing work with that shared context.
+- **Agent workflows** break a goal into stages with explicit inputs, outputs and media types. Each stage should use a model suited to its task; plans can be reviewed and revised before execution, and a workflow must have a working way to deliver its final result.
+- **Panels** give each kind of work a fitting, high-density interface. They can combine text, images, structured data and live project views. Direct actions such as editing pixels or building a preview should update the project directly; an agent is used when its judgment or generation is useful.
+
+The aim is for these pieces to fit together without making users learn the machinery underneath them.
 
 **Status: pre-alpha.** The v1 loop works end to end:
 1. You describe a change to the Project Agent.
@@ -34,7 +44,7 @@ An agentic environment that builds the workspace around your product.
 - **Generated panels.**
   - The Project Agent can propose project-specific panels: pipeui documents whose native elements are wired by pipes to project files, commands, transforms and, where nothing native fits, web surfaces.
   - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
-- **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
+- **Project Creator.** `polywright new <dir>` asks about the product, the outcome and the work to be done, then proposes a starting setup for you to review. For an existing project it reads first and uses what is already there. It avoids asking for technical choices that are not relevant to your work, then has the scaffolder create the accepted starting structure.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
 
 ## Install

@@ -905,10 +905,12 @@ fn a_check_that_fails_is_not_sent_back() {
 fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
     // An agent that reads meshes, then speaks: two stages, two providers.
     let graph = json!({
+        "entry": "inspect",
+        "edges": [{"from": "inspect", "to": "speak"}],
         "layout": {"regions": [{"name": "task", "kind": "pinned"}]},
         "stages": [
             {"name": "inspect", "tools": ["read_file"], "model": {"models": [{"model": "muse-spark-1.3"}]}},
-            {"name": "speak", "mode": "output", "tools": ["submit_output"],
+            {"name": "speak", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
              "model": {"models": [{"model": "muse-spark-1.3"}]},
              "output_routing": {"audio/*": "task"}}
         ]

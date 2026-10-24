@@ -189,7 +189,7 @@ fn each_stage_needs_what_it_sees_and_what_it_makes() {
         stage_needs(&graph, &registry),
         [
             need("plan", &["image/*"], &[], true),
-            need("render", &["image/*"], &["image/*"], false),
+            need("render", &["image/*"], &["image/*"], true),
         ]
     );
     // The gameplay builder reads the pictures it consumes once they have a
@@ -204,7 +204,7 @@ fn each_stage_needs_what_it_sees_and_what_it_makes() {
         [
             need("implement", &["image/*"], &[], true),
             need("verify", &["image/*"], &[], true),
-            need("report", &["image/*"], &[], false),
+            need("report", &["image/*"], &[], true),
         ]
     );
     // A stage's own layout counts instead of the graph's, and a stage with
@@ -269,7 +269,7 @@ fn declared_needs_go_to_the_stages_that_use_them() {
         [
             need("inspect", &["model/obj"], &[], true),
             need("quiet", &[], &[], false),
-            need("report", &[], &["audio/*"], false),
+            need("report", &[], &["audio/*"], true),
         ]
     );
     let all = all_content(&[needs[0].clone(), needs[0].clone(), needs[2].clone()]);
@@ -699,6 +699,16 @@ fn each_media_stage_takes_its_purpose_from_its_own_words() {
 }
 
 #[test]
+fn a_sound_effect_stage_keeps_its_semantic_purpose_for_model_routing() {
+    let graph = json!({"stages": [
+        {"name": "sound_effect", "description": "Create a short sound effect"}
+    ]});
+    let mut stages = [need("sound_effect", &[], &["audio/*"], false)];
+    assign_purposes(&mut stages, &graph, &[], "sound designer");
+    assert_eq!(stages[0].purpose.as_deref(), Some("sound_effect"));
+}
+
+#[test]
 fn a_stage_that_writes_text_is_for_code_or_prose_by_its_words_else_the_agent_s() {
     let graph = json!({"stages": [
         {"name": "implement", "description": "Make the change"},
@@ -761,4 +771,51 @@ fn a_region_missing_what_cannot_be_defaulted_is_told_by_pointer() {
         ]
     );
     assert!(region_problems(&json!({})).is_empty());
+}
+
+#[test]
+fn sprite_artist_workflow_has_a_single_callable_final_output() {
+    let graph = sprite_artist()["graph"].clone();
+    assert!(
+        workflow_problems(&graph).is_empty(),
+        "{:?}",
+        workflow_problems(&graph)
+    );
+    let needs = stage_needs(&graph, &MimeRegistry::builtin());
+    let output = needs.iter().find(|need| need.stage == "render").unwrap();
+    assert!(
+        output.tools,
+        "submit_output must count as a tool requirement"
+    );
+}
+
+#[test]
+fn workflow_review_rejects_multiple_or_unreachable_outputs() {
+    let valid = json!({
+        "entry": "plan",
+        "stages": [
+            {"name": "plan", "tools": ["context_write"]},
+            {"name": "finish", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"]}
+        ],
+        "edges": [{"from": "plan", "to": "finish"}]
+    });
+    assert!(workflow_problems(&valid).is_empty());
+
+    let mut invalid = valid.clone();
+    invalid["stages"].as_array_mut().unwrap().push(json!({
+        "name": "stray", "mode": "output", "require_output": true, "allow_complete": true,
+        "tools": ["submit_output"]
+    }));
+    let problems = workflow_problems(&invalid);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("exactly one final output stage"))
+    );
+    assert!(problems.iter().any(|problem| problem.contains("exactly one stage must be able to call submit_output")));
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("not reachable from graph.entry"))
+    );
 }

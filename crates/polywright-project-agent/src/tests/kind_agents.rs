@@ -418,6 +418,22 @@ fn a_dispatch_runs_each_stage_on_a_model_that_handles_it_now() {
 }
 
 #[test]
+fn a_saved_agent_with_multiple_final_output_stages_is_not_run() {
+    let mut broken = artist();
+    let mut duplicate = broken.graph["stages"][1].clone();
+    duplicate["name"] = json!("second_output");
+    broken.graph["stages"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate);
+    let problem = readied(Ok(vec![muse(), brush()]), &broken).unwrap_err();
+    assert!(
+        problem.contains("exactly one final output stage"),
+        "{problem}"
+    );
+}
+
+#[test]
 fn the_models_a_graph_names_are_read_from_its_stages() {
     let graph = json!({"stages": [
         {"model": {"models": [{"model": "a"}, {"provider": "p", "model": "b"}, {"model": "a"}]}},

@@ -17,6 +17,7 @@ use polywright_core::{Command, Event, SpecialistProposalId, Subject};
 use polywright_testkit::wait_until;
 use serde_json::json;
 
+use super::kinds::muse;
 use super::routing::*;
 use super::support::*;
 use crate::specialists::{BUILT_IN, NO_PROPOSAL, NOT_READ_ONLY};
@@ -129,11 +130,12 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         text.contains("dispatch_specialist and the id \"mesh-checker\""),
         "{text}"
     );
-    // Text alone: every stage on Muse Spark, as PolyWright picked it.
+    // Both stages need tools, including the final handoff. With no model
+    // catalog available, the saved stages wait instead of assuming a model.
     assert!(
         text.ends_with(
-            "PolyWright chose each stage's model: inspect on muse-spark-1.3, report on \
-             muse-spark-1.3."
+            "PolyWright chose each stage's model: inspect waits for a model, report waits for a \
+             model."
         ),
         "{text}"
     );
@@ -198,7 +200,7 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert!(
         text.ends_with(
             "PolyWright chose each stage's model: inspect on acme/mesh-1, report on \
-             muse-spark-1.3."
+             acme/mesh-1."
         ),
         "{text}"
     );
@@ -307,7 +309,9 @@ fn a_created_specialist_runs_on_the_models_polywright_picks() {
     // reason is PolyWright's (none, for text).
     for reason in ["", "The user asked for GPT-5.5 for its long context."] {
         let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
-        let mut h = designed(create(creating(true, vec![])), &on_models(models, reason));
+        let rig = create(creating(true, vec![]));
+        rig.backend.inner.on_models(Ok(vec![muse()]));
+        let mut h = designed(rig, &on_models(models, reason));
         let (text, is_error) = result(&mut h);
         assert!(!is_error, "{text}");
         let saved = h.rig.store.inner.load_specialists().unwrap();
@@ -363,8 +367,8 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
         create(creating(true, vec![obj_json()])),
         &draft("mesh-checker", true, &["read_file"]),
     );
-    // Nothing reads meshes: the agent is saved, its stage waits, and the
-    // user is asked whether the scout may look for a model.
+    // Neither stage can call tools without a model. The saved agent waits,
+    // and the user is asked whether the scout may look for one.
     let event = h.next("the request", &|e| {
         matches!(e, Event::CapabilityNeeded { .. })
     });
@@ -379,8 +383,8 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
     let (text, _) = result(&mut h);
     assert!(
         text.ends_with(
-            "PolyWright chose each stage's model: inspect waits for a model, report on \
-             muse-spark-1.3."
+            "PolyWright chose each stage's model: inspect waits for a model, report waits for a \
+             model."
         ),
         "{text}"
     );

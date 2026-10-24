@@ -117,6 +117,29 @@ fn a_lyria_model_is_accepted_for_music() {
 }
 
 #[test]
+fn a_music_model_is_never_picked_for_a_sound_effect() {
+    let models = [lyria(true)];
+    let providers = [provider("google", true)];
+    let effect = StageNeed {
+        stage: "render_effect".to_string(),
+        writes: vec!["audio/*".to_string()],
+        purpose: Some("sound_effect".to_string()),
+        ..StageNeed::default()
+    };
+
+    assert_eq!(
+        resolve(&effect, &catalog(&models, &providers), Scope::Agent),
+        StagePick::Unknown {
+            mime: "audio/*".to_string()
+        }
+    );
+    assert_eq!(
+        check(&want(Some("sound_effect")), &models, &providers, &[], false,),
+        CapabilityStatus::Unknown
+    );
+}
+
+#[test]
 fn with_nothing_made_for_music_set_up_google_is_offered_with_its_key_page() {
     let models = [speech_chat()];
     let providers = [provider("openai", true), provider("google", false)];
