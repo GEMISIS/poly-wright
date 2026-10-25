@@ -13,8 +13,8 @@
 #
 # Read-only: every tool that writes or runs anything is denied for the whole
 # graph. The jobs stage's output `schema` is set by PolyWright from the
-# `JobsDerived` type it parses the answer into. Its study is open work, so
-# PolyWright runs it on the deeper model at launch.
+# `JobsDerived` type it parses the answer into. Its study stage names the
+# model it uses.
 #
 # Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
 
@@ -93,8 +93,7 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Work backwards from the real files, items and commands to the jobs that recur"
-clarity = "open"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 16
 max_revisits = 2
@@ -149,8 +148,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "jobs"
 description = "Hand back the jobs"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6

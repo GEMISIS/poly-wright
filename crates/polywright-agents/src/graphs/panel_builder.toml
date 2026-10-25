@@ -87,8 +87,8 @@
 #
 # Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
-# one only on the provider it names, which would bypass that preference, and
-# no stage sets a provider's own parameters (such as a reasoning effort).
+# one only on the provider it names, which would bypass that preference. Each
+# stage uses only provider-neutral model settings.
 
 [graph]
 title = "PolyWright panel builder"
@@ -201,8 +201,7 @@ regions = [
 [[graph.stages]]
 name = "build"
 description = "Hand each planned panel to a builder, all at once"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 hide = ["guide"]
 system_prompt = """
 Hand the panels in `briefs` to the builders."""
@@ -241,8 +240,7 @@ when = "error"
 [[graph.stages]]
 name = "plan_panel"
 description = "Decide how one panel is built: from a recipe, an item editor, or in sections"
-clarity = "open"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "context_read"]
 max_iterations = 12
 allow_as_worker = true
@@ -319,8 +317,7 @@ when = "error"
 [[graph.stages]]
 name = "build_sections"
 description = "Hand each section of the panel to a builder, all at once"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 hide = ["guide"]
 system_prompt = """
 Hand the panel's sections in `sections_plan` to the section builders."""
@@ -354,8 +351,7 @@ when = "error"
 [[graph.stages]]
 name = "build_section"
 description = "Build one section of a panel, within it, then submit it"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["read_file", "read_files", "write_file", "context_read", "submit_output"]
 write_paths = [".polywright/panels/*/**", ".polywright/local/panels/*/**"]
 max_iterations = 16
@@ -414,8 +410,7 @@ fn validate(content) {
 [[graph.stages]]
 name = "build_panel"
 description = "Join and check one panel, fix what the check names, then submit it"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["read_file", "read_files", "write_file", "context_read", "submit_output"]
 write_paths = ["docs/**", ".polywright/panels/*/**", ".polywright/local/panels/*/**"]
 max_iterations = 20
@@ -519,8 +514,7 @@ fn validate(content) {
 [[graph.stages]]
 name = "check"
 description = "Check the builders' work against the briefs, fix small problems, and send back what needs building again"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "edit_file", "context_append", "context_read"]
 max_iterations = 10
 # It writes no panel, so it carries no panel format.
@@ -593,8 +587,7 @@ when = "error"
 [[graph.stages]]
 name = "repair"
 description = "Hand each panel the check sent back to a builder, once"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 hide = ["guide"]
 system_prompt = """
 Hand the panels in `repairs` back to the builders, once."""
@@ -634,8 +627,7 @@ when = "error"
 [[graph.stages]]
 name = "summary"
 description = "Report which panels were built"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6

@@ -157,23 +157,6 @@ fn a_browsing_stage_is_not_covered_by_a_model_without_tools_or_room() {
     assert!(covered(&quiet, &named, &snapshot, tables));
 }
 
-#[test]
-fn routing_reads_as_each_stage_and_its_model() {
-    let picks = [
-        ("plan".to_string(), model("meta", "muse-spark-1.3")),
-        (
-            "render".to_string(),
-            StagePick::Unknown {
-                mime: "model/*".to_string(),
-            },
-        ),
-    ];
-    assert_eq!(
-        routing_words(&picks),
-        "PolyWright chose each stage's model: plan on muse-spark-1.3, render waits for a model."
-    );
-}
-
 fn audio_model(provider: &str, id: &str) -> ModelInfo {
     ModelInfo {
         provider: provider.to_string(),

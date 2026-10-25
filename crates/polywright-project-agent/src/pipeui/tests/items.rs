@@ -260,23 +260,14 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
 fn a_project_agent_dispatches_through_its_model_route() {
     use crate::tests::routing::{mesh_model, mine, obj};
     let rig = TestRig::new(Vec::new());
-    let specialists = [
-        mine("tidy", Vec::new(), false),
-        mine("mesh-checker", vec![obj()], true),
-    ];
+    let mut mesh_checker = mine("mesh-checker", vec![obj()], true);
+    mesh_checker.graph["stages"][0]["model"]["models"] =
+        json!([{"provider": "acme", "model": "mesh-1"}]);
+    let specialists = [mine("tidy", Vec::new(), false), mesh_checker];
     for specialist in &specialists {
         rig.store.inner.save_specialist(specialist).unwrap();
     }
-    rig.backend
-        .inner
-        // The first and third launches read the models too, to put Meta first.
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(vec![mesh_model(true)]))
-        .on_models(Ok(vec![mesh_model(true)]))
-        .on_models(Err(polywright_backend::BackendError::Transport(
-            "reset".to_owned(),
-        )));
+    rig.backend.inner.on_models(Ok(vec![mesh_model(true)]));
     let unit = rig.unit();
     let service = &unit.service;
     service.open_conversation();
@@ -291,20 +282,8 @@ fn a_project_agent_dispatches_through_its_model_route() {
             animation: None,
         },
     };
-    assert!(service.dispatch_items("board", dispatch("tidy")).is_ok());
-    let unrouted = service.dispatch_items("board", dispatch("mesh-checker"));
-    assert!(
-        unrouted
-            .unwrap_err()
-            .contains("No model you set up handles")
-    );
-    assert!(
-        service
-            .dispatch_items("board", dispatch("mesh-checker"))
-            .is_ok()
-    );
-    let unread = service.dispatch_items("board", dispatch("mesh-checker"));
-    assert!(unread.unwrap_err().contains("Could not read which models"));
+    let routed = service.dispatch_items("board", dispatch("mesh-checker"));
+    assert!(routed.is_ok(), "{routed:?}");
 }
 
 #[test]

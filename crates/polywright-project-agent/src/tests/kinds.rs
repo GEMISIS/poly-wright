@@ -149,6 +149,7 @@ pub(crate) fn artist_graph() -> Value {
         "stages": [
             {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["context_write"]},
             {"name": "draw", "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"],
+             "layout": {"regions": [{"name": "character", "accepts": ["image/*"]}, {"name": "frames", "accepts": ["image/*"]}]},
              "model": {"models": [{"model": "brush-1"}]},
              "output_routing": {"image/*": "frames"},
              "output": {"artifacts": [{"name": "frame", "mime_type": "image/*", "required": true}]}}
@@ -206,7 +207,7 @@ pub(crate) fn brush() -> ModelInfo {
         display_name: None,
         input_types: vec!["text/*".to_string(), "image/*".to_string()],
         output_types: vec!["image/png".to_string()],
-        supports_tools: false,
+        supports_tools: true,
         context_window: None,
         configured: true,
         pricing: None,

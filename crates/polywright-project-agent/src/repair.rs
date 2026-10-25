@@ -22,11 +22,9 @@
 //!   agent's and kinds' descriptions, which the resolver picks its model
 //!   by; and whether each text-writing stage writes `code` or `prose`, from
 //!   the stage's words, else the agent's.
-//! - **Models** ([`apply_picks`]): each stage's model list becomes the
-//!   resolver's pick, with no stand-in.
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::capability::resolve::{StageNeed, StagePick};
+use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{ContentNeed, Direction, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
@@ -445,12 +443,24 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                 false => &graph["layout"],
             };
             let hidden = strings(stage.get("hide"));
+            let output_targets: Vec<(&str, &str)> = stage["output_routing"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(mime, region)| Some((mime.as_str(), region.as_str()?)))
+                .collect();
             let mut reads = Vec::new();
             let seen = layout["regions"].as_array().into_iter().flatten();
             for region in seen.filter(|region| {
-                region["name"]
-                    .as_str()
-                    .is_none_or(|name| !hidden.iter().any(|hide| hide == name))
+                region["name"].as_str().is_none_or(|name| {
+                    !hidden.iter().any(|hide| hide == name)
+                        && !output_targets.iter().any(|(mime, target)| {
+                            *target == name
+                                && strings(region.get("accepts"))
+                                    .iter()
+                                    .any(|accepts| overlaps(mime, accepts))
+                        })
+                })
             }) {
                 for pattern in strings(region.get("accepts")) {
                     if media(&pattern) {
@@ -491,40 +501,50 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
         .collect()
 }
 
-/// [`stage_needs`], with `declared` (what the design or its request said the
-/// agent's models must handle) added where it belongs: what it reads to
-/// every stage that works with tools. A declared media write is purpose
-/// metadata for the stage whose graph actually routes or declares that
-/// output; it must not turn every final-output stage into a media generator.
+/// Stage requirements from the blueprint's graph. A declared input need is
+/// attached only to stages whose visible regions accept that type; it never
+/// becomes an implicit requirement of every tool-using stage.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,
     declared: &[ContentNeed],
 ) -> Vec<StageNeed> {
     let mut needs = stage_needs(graph, registry);
-    let outputs: Vec<bool> = graph["stages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|stage| stage["mode"] == "output")
-        .collect();
-    for (need, output) in needs.iter_mut().zip(outputs) {
-        // A type the design names is kept even when its bytes are text (an
-        // OBJ mesh): it said a model must handle it. Text itself is not.
-        let named = declared
-            .iter()
-            .filter(|want| !matches!(want.mime.split_once('/'), Some(("text" | "*", _)) | None));
-        for want in named {
-            match (want.direction, output) {
-                (Direction::Read, false) if need.tools => {
-                    push_new(&mut need.reads, want.mime.clone())
-                }
-                // Media writes are already discoverable from the stage's
-                // output_routing or declared output artifacts. Applying an
-                // agent-wide write to every output stage routes a verifier
-                // (which may only need submit_output) to the media model and
-                // can give it a model that cannot call tools.
-                _ => {}
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    for (need, stage) in needs.iter_mut().zip(stages) {
+        let layout = match stage["layout"]["regions"].is_array() {
+            true => &stage["layout"],
+            false => &graph["layout"],
+        };
+        let hidden = strings(stage.get("hide"));
+        let targets = stage["output_routing"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(mime, region)| Some((mime.as_str(), region.as_str()?)))
+            .collect::<Vec<_>>();
+        for want in declared.iter().filter(|want| {
+            want.direction == Direction::Read
+                && !matches!(want.mime.split_once('/'), Some(("text" | "*", _)) | None)
+        }) {
+            let visible = layout["regions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|region| {
+                    let Some(name) = region["name"].as_str() else {
+                        return false;
+                    };
+                    !hidden.iter().any(|hide| hide == name)
+                        && !targets
+                            .iter()
+                            .any(|(mime, target)| *target == name && overlaps(mime, &want.mime))
+                        && strings(region.get("accepts"))
+                            .iter()
+                            .any(|accepts| overlaps(accepts, &want.mime))
+                });
+            if visible {
+                push_new(&mut need.reads, want.mime.clone());
             }
         }
     }
@@ -543,29 +563,6 @@ pub(crate) fn all_content(stages: &[StageNeed]) -> Vec<ContentNeed> {
         }
     }
     all
-}
-
-/// Set each stage's model list to its pick in `picks`, by stage name, with
-/// no stand-in. A pick with no model (nothing known handles the stage's
-/// content) leaves the stage as it was.
-pub(crate) fn apply_picks(graph: &mut Value, picks: &[(String, StagePick)]) {
-    let stages = graph
-        .get_mut("stages")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten();
-    for stage in stages {
-        let name = stage["name"].as_str().unwrap_or_default().to_string();
-        let entries = picks
-            .iter()
-            .find(|(stage, _)| *stage == name)
-            .map(|(_, pick)| pick.entries())
-            .filter(|entries| !entries.is_empty());
-        if let Some(entries) = entries {
-            stage["model"]["models"] = Value::Array(entries);
-            stage["model"]["allow_user_default"] = json!(false);
-        }
-    }
 }
 
 /// The region a media stage's prompt comes from.

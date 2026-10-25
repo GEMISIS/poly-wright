@@ -8,8 +8,8 @@
 # purpose, whether the specialist must only read, and the content types its
 # model must read or write. The run reads the project to fit the specialist to
 # it, then submits a definition. PolyWright checks its graph with Leviath (a
-# dry-run spawn), routes it to a model that handles the content, and shows it
-# to the user before saving it to `.polywright/agents/`.
+# dry-run spawn) and shows it to the user before saving it to
+# `.polywright/agents/`.
 #
 # Read-only for real, like the investigator: the stages are offered only read
 # tools, and every tool that writes or runs anything is denied for the whole
@@ -20,25 +20,24 @@
 # built-in investigator's graph, as JSON), and the design stage's output
 # `schema` (from the `SpecialistDraft` type PolyWright parses the answer into).
 #
-# Stages name models and no provider, as the built-in graphs do (Muse
-# models too: the provider route is Leviath's), and
-# there is no compaction model. Plan and review use Muse Wonder first when it
-# is available for open work (`clarity`, routed in code at launch); final
-# JSON assembly uses Muse Spark 1.3, as does every specialist it
-# designs, unless the user asked for another model or its content needs
-# one; the design then says why in `model_reason`, and PolyWright refuses a
-# design that names another model without one.
+# Stages name ordered model candidates and effort directly in each `model`
+# block, with no provider. Study and review prefer Muse Wonder; plan and final
+# JSON assembly use Muse Spark 1.3. Each specialist it designs names the
+# models and effort appropriate to its workflow and content needs, with a
+# reason in `model_reason` for non-obvious choices.
 #
 # A specialist may be a workflow over the project's kinds: it consumes items
 # of some and produces items of others. `kinds` lists the project's kinds,
-# `models` the models the user can reach, and `resolved_models` the model
-# PolyWright picked for each media type the kinds keep, read and made, with
-# the routing rules in effect. A design that makes pictures, video, sound or
+# `models` the models the user can reach, and `resolved_models` the best
+# capability match PolyWright finds for each media type the kinds keep, read
+# and made, with the routing rules in effect. Use it as evidence when
+# selecting the stage models; it does not rewrite the graph. A design that makes pictures, video, sound or
 # 3D models puts each on an output stage (`mode = "output"`,
-# `output_routing`, declared artifacts). PolyWright then sets every stage's
-# model in code from what the stage reads and makes, adds a region for each
-# consumed kind's media, and writes `model_reason`; a design with problems
-# it can't fix comes back with the list.
+# `output_routing`, declared artifacts). The definition itself specifies each
+# stage's model candidates and effort; PolyWright adds a region for each
+# consumed kind's media, then records its model rationale in `model_reason`.
+# A design with problems it
+# can't fix comes back with the list.
 #
 # The study stage may ask the user (ask_user_choice, ask_user_text,
 # ask_user_confirm) under the ask policy in its prompt.
@@ -145,8 +144,7 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Learn what the specialist will work with in this project"
-clarity = "by_task"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 20
 allow_blocking_tools = true
@@ -266,8 +264,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Plan workflow inputs, outputs, panel actions and model fit"
-clarity = "open"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["context_write", "context_read"]
 max_iterations = 8
 tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
@@ -286,8 +283,7 @@ assume model support: use `models` and `resolved_models`, and flag gaps.
 [[graph.stages]]
 name = "review"
 description = "Adversarially review and correct the workflow plan"
-clarity = "open"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["context_write", "context_read"]
 max_iterations = 8
 tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
@@ -306,8 +302,7 @@ context_write and state any model gaps plainly, then take the design edge.
 [[graph.stages]]
 name = "design"
 description = "Design the specialist and hand back its definition"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8
@@ -351,13 +346,13 @@ format written out in full.
   lowercase words joined by "_", such as "music", "speech", "sound_effect",
   "sprite", "illustration", "texture", "video" or "3d_model". A type alone
   does not say which model can do it: a model that speaks audio cannot
-  compose a song. PolyWright checks that the model it picks is made for the
-  purpose, and asks the user to connect a provider that is when none set up
-  is. Name the purpose even when the need comes from the kinds (state it in
+  compose a song. PolyWright checks that at least one declared model is made
+  for the purpose, and asks the user to connect a provider when none is set
+  up. Name the purpose even when the need comes from the kinds (state it in
   the output stage's description): "Composes theme music" is "music", not
   "audio". Reads never have one.
-- model_reason: leave it empty. PolyWright writes it from the model it
-  picks for each stage.
+- model_reason: briefly explain why the ordered models and effort fit the
+  workflow, including any output purpose or capability constraint.
 - consumes: the kinds in `kinds` whose items it works from, each
   {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
   slot matters. Empty when the work is not about the project's items.
@@ -392,28 +387,19 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   strings, such as "5%", adding up to at most "100%" with each at least "1%".
   A region may be seeded at spawn with {"files": [...]} or
   {"tools": {"calls": [{"tool": "list_dir", "args": {"path": "."}}]}}.
-- "stages": two to five. Each has "name", "description", "clarity",
+- "stages": two to five. Each has "name", "description",
   "model", "tools", "max_iterations", "max_revisits", a "tool_routing" (see
   below), and a "system_prompt".
-- "clarity": whether the stage's work is already defined or still open,
-  judged by the nature of the work, never by how long it runs. "open" for
-  work that needs investigating and clarifying before it can be done:
-  finding out unknowns, pinning down requirements, designing for an open
-  ask. "defined" for work that is specified: implementing, building,
-  rendering, reporting, verifying against a spec, and long loops that carry
-  out a plan already made. "by_task" for a stage that plans or investigates
-  and is open only when a task is: it runs as open when its dispatch says
-  the task is ambiguous. PolyWright picks the model from it (a deeper Muse
-  model for open work, when the user allows it), so never name a model to
-  make a stage think harder.
-- "model": on every stage, the one `resolved_models` gives for what that
-  stage reads and makes: {"models": [{"model": "<that model>"}],
-  "allow_user_default": false}, and {"model": "muse-spark-1.3"} for a stage
-  that only reads and writes text. Use exactly those, a Muse model by its
-  bare name: the provider route is Leviath's, never named in a graph. PolyWright
-  sets every stage's model from the same table in code, so a stage's model follows from
-  the regions it sees, what it routes and its "clarity". No other Muse
-  model, and no "compaction" anywhere.
+- "model": explicitly order the models each stage may use, using the models
+  the user can reach and the capabilities needed for its inputs and outputs.
+  For example: {"models": [{"model": "muse-wonder-1.0"},
+  {"model": "muse-spark-1.3"}], "allow_user_default": false,
+  "effort": "medium"}. Put the preferred model first and a deliberate
+  fallback after it; never rely on runtime model inference or an implicit
+  user default. Set provider-neutral effort to "low", "medium" or "high"
+  based on the stage's reasoning needs. Name models by their bare name; the
+  provider route is Leviath's, never named in a graph. Do not use a
+  compaction model.
 - "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
   write_file, edit_file, shell, which_command, system_info, context_write,
   context_append, context_read, and submit_output in the output stage. No
@@ -536,12 +522,12 @@ same. Build it as Leviath runs media:
   resolution such as "720p" or an aspect ratio such
   as "16:9". Never a word such as "lowest", "shortest" or "draft", which a
   provider refuses: leave a setting out to get its default.
-- Its model: the one `resolved_models` names for making that type, as it
-  is written there. Every stage that plans, reads or writes text stays on
-  muse-spark-1.3. When `resolved_models` says a type needs a provider
-  connected, or that nothing makes it, design the stage anyway: PolyWright
-  offers the user the provider and holds the agent's runs until it is
-  connected.
+- Its model: declare the ordered candidates and effort explicitly in the
+  stage's `model` block. Use `resolved_models` as evidence about which models
+  can make or read the type and purpose, then name a deliberate first choice
+  and any fallback. Do not assume a text-only stage has to use Spark. When
+  the necessary provider is not connected, design the stage anyway so the
+  user can connect one before running it.
 - A produced kind whose slot is animated (its states in `kinds`): design
   the same planning stage and picture stage. For each task PolyWright runs
   it on a graph it builds from your design: a key pose, then each state's

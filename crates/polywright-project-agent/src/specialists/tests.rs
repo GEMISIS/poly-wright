@@ -15,13 +15,6 @@ fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
     }
 }
 
-fn route() -> ModelRoute {
-    ModelRoute {
-        provider: "acme".to_string(),
-        model: "mesh-1".to_string(),
-    }
-}
-
 #[test]
 fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
     let args = CreateSpecialistArgs {
@@ -134,21 +127,6 @@ fn a_shell_is_never_allowed_without_asking() {
 }
 
 #[test]
-fn no_stage_lets_the_users_default_stand_in() {
-    let mut graph = json!({"stages": [
-        {"name": "plan", "model": {"models": [{"model": MUSE}], "allow_user_default": true}},
-        {"name": "report", "model": {"models": [{"model": MUSE}]}},
-        {"name": "bare"},
-        {"name": "odd", "model": "muse-spark-1.3"},
-    ]});
-    no_stand_in(&mut graph);
-    assert_eq!(graph["stages"][0]["model"]["allow_user_default"], false);
-    assert_eq!(graph["stages"][1]["model"]["allow_user_default"], false);
-    assert_eq!(graph["stages"][2].get("model"), None);
-    assert_eq!(graph["stages"][3]["model"], MUSE);
-}
-
-#[test]
 fn the_stage_that_hands_back_the_answer_has_no_revisit_budget() {
     let mut graph = json!({"stages": [
         {"name": "plan", "max_revisits": 2},
@@ -238,7 +216,7 @@ fn a_stage_that_makes_files_declares_them_by_family() {
          "output": {"artifacts": artifacts(&["image/png"])}}
     ]}));
     specialist.route = None;
-    let ran = as_definition(&specialist, None);
+    let ran = as_definition(&specialist);
     assert_eq!(
         ran.graph["stages"][0]["output"]["artifacts"][0]["mime_type"],
         "image/*"
@@ -263,49 +241,6 @@ fn specialist_for(graph: Value) -> ProjectSpecialist {
         consumes: Vec::new(),
         produces: Vec::new(),
     }
-}
-
-#[test]
-fn a_route_goes_first_in_every_stage_once() {
-    let entry = json!({"provider": "acme", "model": "mesh-1"});
-    let graph = json!({
-        "stages": [
-            {"name": "a", "model": {"models": [{"model": "muse-spark-1.3"}, entry]}},
-            {"name": "b"},
-            {"name": "c", "model": "named-some-other-way"}
-        ]
-    });
-    assert_eq!(
-        routed(graph, &route()),
-        json!({
-            "stages": [
-                {"name": "a", "model": {"models": [entry, {"model": "muse-spark-1.3"}]}},
-                {"name": "b", "model": {"models": [entry]}},
-                {"name": "c", "model": "named-some-other-way"}
-            ]
-        })
-    );
-    assert_eq!(
-        routed(json!({"entry": "a"}), &route()),
-        json!({"entry": "a"})
-    );
-}
-
-#[test]
-fn a_project_specialist_runs_as_a_definition_routed_when_asked() {
-    let specialist = specialist_for(json!({"stages": [{"name": "a"}]}));
-    let plain = as_definition(&specialist, None);
-    assert_eq!(
-        (plain.id.as_str(), plain.name.as_str(), plain.read_only),
-        ("mesh-checker", "Mesh checker", true)
-    );
-    assert_eq!(plain.description, "Checks meshes");
-    assert_eq!(plain.graph, specialist.graph);
-    let routed = as_definition(&specialist, Some(&route()));
-    assert_eq!(
-        routed.graph["stages"][0]["model"]["models"][0],
-        json!({"provider": "acme", "model": "mesh-1"})
-    );
 }
 
 #[test]

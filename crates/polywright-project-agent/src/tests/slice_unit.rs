@@ -30,10 +30,8 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
         .expect("the panel designer is registered")
         .clone();
     for definition in [catalog.slice_planner, catalog.job_deriver, panel_planner] {
-        let mut prepared = definition.graph;
-        polywright_core::capability::clarity::take(&mut prepared);
-        let graph: RunGraph =
-            serde_json::from_value(prepared).expect("Leviath reads the prepared setup graph");
+        let graph: RunGraph = serde_json::from_value(definition.graph)
+            .expect("Leviath reads the declared setup graph");
         let checked = graph.validate(&SpecPath::root().field("graph"));
         assert!(checked.is_ok(), "{}: {checked:?}", definition.id);
     }

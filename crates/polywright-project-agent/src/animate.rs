@@ -9,7 +9,7 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!   plan["plan (Spark; Wonder when poses are open)"] -->|brief| key_pose["key_pose (image)"]
+//!   plan["plan (design's text model)"] -->|brief| key_pose["key_pose (image model)"]
 //!   key_pose -->|key_pose| keep_key["keep_key: export key.png"]
 //!   keep_key --> states["states: fan out, one worker a state"]
 //!   states --> load_walk["load_walk: attach key.png + the frame before"]
@@ -44,8 +44,6 @@ use polywright_core::kind::animation::job::{
 };
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
-
-use crate::specialists::MUSE;
 
 /// The input the job is described in.
 pub(crate) const ANIMATION: &str = "animation";
@@ -106,15 +104,12 @@ pub(crate) fn prepare(
     Ok(Some(job))
 }
 
-/// A Spark stage's model: the design's own for its text stages, else
-/// Muse Spark.
-fn text_model(design: &Value) -> Value {
+/// A declared text stage's model. An animation graph cannot invent a model
+/// choice the blueprint did not make.
+fn text_model(design: &Value) -> Option<Value> {
     stages(design)
         .find(|stage| stage.get("output_routing").is_none() && stage.get("model").is_some())
-        .map_or_else(
-            || json!({"models": [{"model": MUSE}], "allow_user_default": false}),
-            |stage| stage["model"].clone(),
-        )
+        .map(|stage| stage["model"].clone())
 }
 
 /// The model the design draws pictures on: its stage that routes them.
@@ -168,7 +163,7 @@ fn exports(state: &StatePlan) -> String {
 /// shape the module docs draw. `None` when the design draws no pictures.
 pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     let image = image_model(design)?;
-    let spark = text_model(design);
+    let text = text_model(design)?;
     let mut inputs: Vec<Value> = design["inputs"]
         .as_array()
         .into_iter()
@@ -230,8 +225,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     let mut stages = vec![json!({
         "name": "plan",
         "description": "Plan the key pose and every frame's pose",
-        "clarity": "by_task",
-        "model": spark,
+        "model": text,
         "tools": ["read_file", "read_files", "list_dir", "context_write"],
         "max_iterations": 12,
         "max_revisits": 2,
@@ -261,7 +255,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": "key_pose",
             "description": "Draw the key pose every frame keeps to",
-            "clarity": "defined",
+
             "model": image,
             "max_iterations": 3,
             "prompt_regions": ["brief"],
@@ -272,8 +266,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": "keep_key",
             "description": "Save the key pose for the frames",
-            "clarity": "defined",
-            "model": spark,
+
+            "model": text,
             "tools": ["context_list", "context_export"],
             "max_iterations": 6,
             "tool_routing": routing(),
@@ -307,8 +301,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     stages.push(json!({
         "name": "states",
         "description": "Draw each state's frames, one worker a state",
-        "clarity": "defined",
-        "model": spark,
+        "model": text,
         "mode": {"fan_out": {
             "stage": "states",
             "workers_available": workers,
@@ -345,8 +338,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": load,
             "description": format!("Load the key pose and the frame before the next {} frame", state.name),
-            "clarity": "defined",
-            "model": spark,
+
+            "model": text,
             "allow_as_worker": true,
             "tools": ["list_dir", "context_attach", "context_write"],
             "max_iterations": 8,
@@ -369,7 +362,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": draw,
             "description": format!("Draw the next {} frame from the key pose and the frame before", state.name),
-            "clarity": "defined",
+
             "model": image,
             "max_iterations": 3,
             "max_revisits": rounds,
@@ -381,8 +374,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": keep,
             "description": format!("Save the {} frame just drawn", state.name),
-            "clarity": "defined",
-            "model": spark,
+
+            "model": text,
             "tools": ["list_dir", "context_list", "context_export"],
             "max_iterations": 10,
             "max_revisits": rounds,
@@ -400,8 +393,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": done,
             "description": format!("Say which {} frames were saved", state.name),
-            "clarity": "defined",
-            "model": spark,
+
+            "model": text,
             "mode": "output",
             "tools": ["list_dir", "submit_output"],
             "max_iterations": 4,
@@ -457,8 +450,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     stages.push(json!({
         "name": "report",
         "description": "Report the frames drawn",
-        "clarity": "defined",
-        "model": spark,
+        "model": text,
         "mode": "output",
         "tools": ["submit_output"],
         "max_iterations": 4,

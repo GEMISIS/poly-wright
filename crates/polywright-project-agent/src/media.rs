@@ -162,8 +162,9 @@ pub(crate) fn section(
         order,
     };
     let mut text = String::from(
-        "Models and media, from what Leviath offers (PolyWright picks every agent stage's model \
-         by these; you never pick one yourself):\n",
+        "Models and media, from what Leviath offers. Use these capabilities as evidence when \
+         declaring each stage's ordered model choices; PolyWright checks the choices but does not \
+         select or rewrite them:\n",
     );
     for one in uses {
         let need = |direction: Direction| StageNeed {

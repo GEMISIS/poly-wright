@@ -34,6 +34,7 @@ The aim is for these pieces to fit together without making users learn the machi
 - **Specialists on Leviath.**
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
   - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
+  - Each graph is the source of truth for its stages, ordered model choices, tools and user questions. PolyWright designs and validates the blueprint, supplies its declared project inputs and required integration schemas/tools, then Leviath runs the graph as written; PolyWright does not silently reroute a stage to another model.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
   - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
 - **Changes.**
@@ -72,7 +73,7 @@ Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its star
   - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
   - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
 - **A Meta API key** for the Project Agent, which calls Meta's API directly. See [The API key](#the-api-key).
-  - The specialists run on whichever provider you prefer in Leviath (`default_provider`, `provider_order`). Their graphs name Meta's `muse-spark-1.3` first and a Claude, GPT and Gemini model after it, so the same Meta key covers both when Leviath has it.
+  - Specialist blueprints declare the ordered model choices for each stage. Leviath executes those choices using the providers configured in Leviath; PolyWright does not silently replace a stage's model.
 - Node.js, only to run the sample's tests (`node --test`).
 
 ## Quick start

@@ -48,9 +48,8 @@ fn region(name: &str) -> Value {
     json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
 }
 
-/// The Music Maker as the game project saved it: a render stage on the
-/// speech model, both of the plan's outcomes edging into it, and every
-/// input PolyWright declares visible to it.
+/// The Music Maker blueprint names a music-capable model explicitly, both of
+/// the plan's outcomes edge into it, and its inputs are declared.
 fn music_maker() -> ProjectSpecialist {
     let mut maker = agent("music-maker", &[], &[], "gpt-audio-mini");
     maker.name = "Music Maker".to_string();
@@ -91,7 +90,7 @@ fn music_maker() -> ProjectSpecialist {
             {"name": "compose", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
             {"name": "render", "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"],
-             "model": {"models": [{"model": "gpt-audio-mini"}]},
+             "model": {"models": [{"model": "lyria-3-pro-preview"}]},
              "output_routing": {"audio/*": "clip"},
              "output": {"artifacts": [{"name": "clip", "mime_type": "audio/*", "required": true}]}}
         ]
@@ -232,7 +231,7 @@ fn the_speech_model_is_not_used_for_music_and_google_is_offered_with_its_key_pag
 }
 
 #[test]
-fn a_configured_lyria_model_makes_the_music_and_the_old_graph_is_repaired() {
+fn a_configured_lyria_model_runs_when_the_blueprint_declares_it() {
     let rig = dispatching(
         vec![spark(), speech_chat(), lyria(true)],
         vec![
@@ -278,7 +277,11 @@ fn a_configured_lyria_model_makes_the_music_and_the_old_graph_is_repaired() {
 /// unknown audio model set up, and Google known.
 fn refusing() -> (Unit, polywright_core::task::TaskRecord) {
     let rig = Rig::new(Vec::new());
-    rig.store.inner.save_specialist(&music_maker()).unwrap();
+    let mut maker = music_maker();
+    // This fixture records a refusal by an older, purpose-unknown model. It
+    // must be named in the blueprint so the refusal can be attributed to it.
+    maker.graph["stages"][1]["model"]["models"] = json!([{"model": "tunesmith-1"}]);
+    rig.store.inner.save_specialist(&maker).unwrap();
     let mystery = model("acme", "tunesmith-1", &["audio/*"], true);
     rig.backend
         .inner
@@ -424,6 +427,7 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
         "needs": [{"mime": "audio/*", "direction": "write", "why": "it makes the tracks"}],
         "consumes": [],
         "produces": [],
+        "model_reason": "Lyria is the declared music model.",
         "graph": maker.graph,
     });
     let mut h = designing(rig, &draft);
@@ -435,11 +439,7 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
         .find(|need| need.mime == "audio/*" && need.direction == Direction::Write)
         .unwrap();
     assert_eq!(made.purpose.as_deref(), Some("music"));
-    assert!(
-        saved.model_reason.contains("needs a provider for music"),
-        "{}",
-        saved.model_reason
-    );
+    assert_eq!(saved.model_reason, "Lyria is the declared music model.");
     let render = &saved.graph["stages"][1];
     assert_eq!(render["prompt_regions"], json!(["brief"]));
     assert!(render["hide"].as_array().unwrap().contains(&json!("items")));
@@ -495,7 +495,7 @@ fn only_a_media_stage_the_task_was_last_in_is_learned_from() {
 }
 
 #[test]
-fn the_model_the_graph_pins_is_the_one_marked_and_the_next_dispatch_leaves_it() {
+fn an_unfit_model_does_not_silently_replace_the_graphs_declared_choice() {
     let rig = Rig::new(Vec::new());
     let mut maker = music_maker();
     maker.graph["stages"][1]["model"]["models"][0]["model"] = json!("tunesmith-2");
@@ -513,15 +513,15 @@ fn the_model_the_graph_pins_is_the_one_marked_and_the_next_dispatch_leaves_it() 
     let mut record = super::records::task(1, TaskStatus::Succeeded, &[]);
     record.specialist = "music-maker".to_string();
     record.title = "Score level 1".to_string();
-    // The saved pin still covers the stage, so the run used it.
-    let pinned = |unit: &Unit| match unit.service.ready(&maker).unwrap() {
-        crate::designing::Ready::Run(run) => run.graph["stages"][1]["model"]["models"][0]["model"]
-            .as_str()
-            .unwrap()
-            .to_string(),
-        other => unreachable!("{other:?}"),
-    };
-    assert_eq!(pinned(&unit), "tunesmith-2");
+    // The saved model is available and remains exactly as named.
+    assert_eq!(
+        maker.graph["stages"][1]["model"]["models"][0]["model"],
+        "tunesmith-2"
+    );
+    assert!(matches!(
+        unit.service.ready(&maker).unwrap(),
+        crate::designing::Ready::Run(_)
+    ));
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
@@ -535,8 +535,17 @@ fn the_model_the_graph_pins_is_the_one_marked_and_the_next_dispatch_leaves_it() 
     let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
     assert!(table.is_unfit("tunesmith-2", "music"));
     assert!(!table.is_unfit("tunesmith-1", "music"));
-    // The graph that names it no longer runs on it.
-    assert_eq!(pinned(&unit), "tunesmith-1");
+    // Once the chosen model is marked unfit, the graph needs an explicit
+    // model-list update instead of an automatic replacement.
+    let problem = unit.service.ready(&maker).unwrap_err();
+    assert!(
+        problem.contains("declares models that cannot handle its media"),
+        "{problem}"
+    );
+    assert_eq!(
+        maker.graph["stages"][1]["model"]["models"][0]["model"],
+        "tunesmith-2"
+    );
 }
 
 /// `model`, reading audio too, as a stage that sees a clip region needs.

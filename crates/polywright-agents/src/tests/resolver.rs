@@ -127,11 +127,18 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
         }
     }
 
-    // Every stage runs on Muse alone, on the user's route to it; nothing
-    // names a provider, a compaction model or a file, and every name is
-    // ASCII.
+    // Model order and effort are authored in the graph; nothing names a
+    // provider, a compaction model or a file, and every name is ASCII.
     for stage in stages(graph) {
-        assert_eq!(stage["model"], muse_only(), "{}", stage["name"]);
+        assert_eq!(
+            stage["model"],
+            expected_stage_model(
+                CONFLICT_RESOLVER_ID,
+                stage["name"].as_str().expect("a stage name")
+            ),
+            "{}",
+            stage["name"]
+        );
         let cap = match &stage["mode"]["fan_out"] {
             Value::Null => &stage["max_iterations"],
             fan_out => &fan_out["max_attempts"],
@@ -268,7 +275,10 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
     // The resolve stage asks the user rather than leaving a file; a worker
     // never asks, and leaves it for the review to ask.
     assert!(prompt(resolver_stage(graph, "resolve")).contains("only when the user left it open"));
-    assert!(prompt(resolver_stage(graph, RESOLVE_FILE_STAGE)).contains("the review asks them"));
+    assert!(
+        prompt(resolver_stage(graph, RESOLVE_FILE_STAGE))
+            .contains("The review stage will ask the user")
+    );
     let review = prompt(resolver_stage(graph, "review"));
     assert!(review.contains("still holds a conflict marker"));
     assert!(review.contains("is unresolved"));
