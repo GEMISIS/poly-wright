@@ -169,7 +169,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 png = "0.18"
 # pipeui-surface: binary port values and emits travel as base64 in the app
 # view protocol. Already in the tree.
-base64 = "0.22"
+base64 = "0.23"
 # pipeui-surface's app view transport on Windows: named pipes, through a
 # safe API. Windows only.
 interprocess = "2.4"
