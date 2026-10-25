@@ -83,7 +83,7 @@ pub mod shell {
     /// How wide text-heavy pages read.
     pub const READING_WIDTH: f32 = 760.0;
     /// How wide grids of cards grow.
-    pub const GRID_WIDTH: f32 = 1120.0;
+    pub const GRID_WIDTH: f32 = 1560.0;
     /// The smallest window, in points.
     pub const WINDOW_MIN: [f32; 2] = [900.0, 580.0];
     /// The window's size on first launch, in points.

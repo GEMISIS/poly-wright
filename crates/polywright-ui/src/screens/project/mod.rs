@@ -143,6 +143,7 @@ impl ProjectScreen {
                 .map(Page::from_key)
                 .unwrap_or_default(),
             drawer_open: remembered.drawer_open,
+            nav_compact: remembered.nav_compact,
             ..UiState::default()
         };
         ui_state.chat.show_reasoning = prefs.detail().reasoning_open();
@@ -461,9 +462,11 @@ fn remember(ctx: &mut Ctx<'_>) {
     let key = ctx.project_key();
     let page = ctx.ui_state.page.key();
     let open = ctx.ui_state.drawer_open;
+    let nav_compact = ctx.ui_state.nav_compact;
     let remembered = ctx.prefs.project(&key);
     remembered.last_page = Some(page);
     remembered.drawer_open = open;
+    remembered.nav_compact = nav_compact;
 }
 
 #[cfg(test)]
