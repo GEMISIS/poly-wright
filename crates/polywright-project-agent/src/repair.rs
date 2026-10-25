@@ -493,7 +493,9 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
 
 /// [`stage_needs`], with `declared` (what the design or its request said the
 /// agent's models must handle) added where it belongs: what it reads to
-/// every stage that works with tools, what it writes to the output stages.
+/// every stage that works with tools. A declared media write is purpose
+/// metadata for the stage whose graph actually routes or declares that
+/// output; it must not turn every final-output stage into a media generator.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,
@@ -517,7 +519,11 @@ pub(crate) fn stage_needs_with(
                 (Direction::Read, false) if need.tools => {
                     push_new(&mut need.reads, want.mime.clone())
                 }
-                (Direction::Write, true) => push_new(&mut need.writes, want.mime.clone()),
+                // Media writes are already discoverable from the stage's
+                // output_routing or declared output artifacts. Applying an
+                // agent-wide write to every output stage routes a verifier
+                // (which may only need submit_output) to the media model and
+                // can give it a model that cannot call tools.
                 _ => {}
             }
         }

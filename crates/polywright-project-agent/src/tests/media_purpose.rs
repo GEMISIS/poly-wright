@@ -117,6 +117,14 @@ fn lyria(configured: bool) -> ModelInfo {
 /// A rig whose Project Agent dispatches the Music Maker, with `models` and
 /// `providers` reported.
 fn dispatching(models: Vec<ModelInfo>, providers: Vec<ProviderInfo>) -> Rig {
+    dispatching_as(music_maker(), models, providers)
+}
+
+fn dispatching_as(
+    specialist: ProjectSpecialist,
+    models: Vec<ModelInfo>,
+    providers: Vec<ProviderInfo>,
+) -> Rig {
     let rig = Rig::new(vec![
         calls(vec![call(
             "d",
@@ -129,7 +137,7 @@ fn dispatching(models: Vec<ModelInfo>, providers: Vec<ProviderInfo>) -> Rig {
         autonomy: AutonomyLevel::Autonomous,
         ..UserSettings::default()
     });
-    rig.store.inner.save_specialist(&music_maker()).unwrap();
+    rig.store.inner.save_specialist(&specialist).unwrap();
     rig.backend.inner.on_models(Ok(models));
     let order = vec![
         "meta".to_string(),
@@ -138,6 +146,59 @@ fn dispatching(models: Vec<ModelInfo>, providers: Vec<ProviderInfo>) -> Rig {
     ];
     rig.backend.inner.on_providers(Ok((providers, order)));
     rig
+}
+
+#[test]
+fn a_tool_required_audio_verifier_keeps_its_tool_capable_model() {
+    let mut designer = music_maker();
+    designer.name = "Sound Designer".to_string();
+    designer.description = "Makes spell sound effects".to_string();
+    designer.needs = vec![polywright_core::capability::ContentNeed {
+        purpose: Some("sound_effect".to_string()),
+        mime: "audio/*".to_string(),
+        direction: Direction::Write,
+        why: "it makes spell sounds".to_string(),
+    }];
+    designer.graph = json!({
+        "entry": "brief",
+        "edges": [
+            {"from": "brief", "to": "generate"},
+            {"from": "generate", "to": "verify"}
+        ],
+        "layout": {"regions": [
+            {"name": "task"}, {"name": "brief"},
+            {"name": "sound", "accepts": ["audio/*"]}
+        ]},
+        "stages": [
+            {"name": "brief", "tools": ["context_write"],
+             "model": {"models": [{"model": "muse-spark-1.3"}]}},
+            {"name": "generate", "output_routing": {"audio/*": "sound"},
+             "model": {"models": [{"model": "fxgen-v1"}]}},
+            {"name": "verify", "mode": "output", "require_output": true,
+             "allow_complete": true, "tools": ["submit_output"],
+             "model": {"models": [{"model": "muse-spark-1.3"}]}}
+        ]
+    });
+    let fxgen = model("acme", "fxgen-v1", &["audio/*"], true);
+
+    let rig = dispatching_as(
+        designer,
+        vec![spark(), fxgen],
+        vec![provider("meta", true), provider("acme", true)],
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make a sound for Arcane Spark");
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let stages = request.graph["stages"].as_array().unwrap();
+    let model_for = |name: &str| {
+        stages.iter().find(|stage| stage["name"] == name).unwrap()["model"]["models"][0]["model"]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(model_for("generate"), "fxgen-v1");
+    assert_eq!(model_for("verify"), "muse-spark-1.3");
+    h.stop();
 }
 
 #[test]

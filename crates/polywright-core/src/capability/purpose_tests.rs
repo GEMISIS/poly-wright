@@ -53,6 +53,10 @@ fn speech_chat() -> ModelInfo {
     model("openai", "gpt-audio-mini", &["text/*", "audio/*"], true)
 }
 
+fn speech_tts() -> ModelInfo {
+    model("openai", "gpt-4o-mini-tts", &["audio/*"], true)
+}
+
 fn lyria(configured: bool) -> ModelInfo {
     model("google", "lyria-3-pro-preview", &["audio/*"], configured)
 }
@@ -137,6 +141,35 @@ fn a_music_model_is_never_picked_for_a_sound_effect() {
         check(&want(Some("sound_effect")), &models, &providers, &[], false,),
         CapabilityStatus::Unknown
     );
+}
+
+#[test]
+fn a_tts_model_is_not_picked_for_sound_effects_even_when_it_is_the_only_audio_maker() {
+    let models = [speech_tts()];
+    let providers = [provider("openai", true)];
+    let effect = StageNeed {
+        stage: "generate_effect".to_string(),
+        writes: vec!["audio/*".to_string()],
+        purpose: Some("sound_effect".to_string()),
+        ..StageNeed::default()
+    };
+    let catalog = catalog(&models, &providers);
+    let expected = StagePick::Unknown {
+        mime: "audio/*".to_string(),
+    };
+
+    assert_eq!(resolve(&effect, &catalog, Scope::Agent), expected);
+    let stale = MediaRouting {
+        rules: vec![old_rule(&["gpt-4o-mini-tts"], Some("sound_effect"))],
+        unfit: Vec::new(),
+    };
+    let routed = resolve_routed(
+        &effect,
+        &catalog,
+        Scope::Agent,
+        (&stale, &MediaRouting::default()),
+    );
+    assert_eq!(routed.pick, expected);
 }
 
 #[test]

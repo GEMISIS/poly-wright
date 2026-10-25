@@ -185,17 +185,28 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let frame = egui::Frame::NONE
         .fill(p.sidebar)
         .inner_margin(Margin::symmetric(space::S12 as i8, space::S16 as i8));
+    let compact = ctx.ui_state.nav_compact;
     let response = egui::Panel::left("polywright-nav")
         .frame(frame)
-        .resizable(true)
-        .default_size(ctx.prefs.nav_width)
-        .size_range(shell::NAV_MIN..=shell::NAV_MAX)
+        .resizable(!compact)
+        .default_size(if compact { 68.0 } else { ctx.prefs.nav_width })
+        .size_range(if compact {
+            68.0..=68.0
+        } else {
+            shell::NAV_MIN..=shell::NAV_MAX
+        })
         .show(ui, |ui| contents(ui, ctx));
-    ctx.prefs.nav_width = response.response.rect.width().round();
+    if !compact {
+        ctx.prefs.nav_width = response.response.rect.width().round();
+    }
 }
 
 /// The nav's two sections, the pages over the files, sharing its height.
 fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    if ctx.ui_state.nav_compact {
+        compact_pages(ui, ctx);
+        return;
+    }
     let full = ui.available_rect_before_wrap();
     let files = files_height(full.height(), ctx.prefs.files);
     let split = full.bottom() - files - SPLIT_GAP;
@@ -227,6 +238,64 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         }
     }
     ui.advance_cursor_after_rect(full);
+}
+
+/// The navigation's icon rail. Each symbol keeps its full name in a tooltip.
+fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    ui.spacing_mut().item_spacing.y = 3.0;
+    let entries = [
+        (Page::ProjectStart, Icon::Home),
+        (Page::History, Icon::Diff),
+        (Page::Decisions, Icon::Book),
+        (Page::Agents, Icon::Sparkle),
+    ];
+    for (page, icon) in entries {
+        let item = NavItem {
+            label: "",
+            selected: ctx.ui_state.page == page,
+            icon: Some(icon),
+            ..NavItem::default()
+        };
+        if nav_row(ui, item).on_hover_text(page.label()).clicked() {
+            ctx.ui_state.page = page;
+        }
+    }
+    for view in &ctx.model.workspace.views {
+        let page = Page::Panel(view.spec.id.clone());
+        let item = NavItem {
+            label: "",
+            selected: ctx.ui_state.page == page,
+            icon: Some(panel_icon(ctx, &view.spec.id)),
+            ..NavItem::default()
+        };
+        if nav_row(ui, item).on_hover_text(&view.spec.title).clicked() {
+            ctx.ui_state.page = page;
+        }
+    }
+    for panel in &ctx.model.pipes.panels {
+        if ctx.model.workspace.get(&panel.id).is_some() {
+            continue;
+        }
+        let page = Page::Panel(panel.id.clone());
+        let item = NavItem {
+            label: "",
+            selected: ctx.ui_state.page == page,
+            icon: Some(Icon::Panel),
+            ..NavItem::default()
+        };
+        if nav_row(ui, item).on_hover_text(&panel.title).clicked() {
+            ctx.ui_state.page = page;
+        }
+    }
+    let add = NavItem {
+        label: "",
+        icon: Some(Icon::Plus),
+        subtle: true,
+        ..NavItem::default()
+    };
+    if nav_row(ui, add).on_hover_text("New panel").clicked() {
+        ctx.ui_state.ask_agent(Some(NEW_PANEL_PROMPT));
+    }
 }
 
 /// How tall the files are in a nav `height` tall: their share of it,
@@ -330,7 +399,7 @@ fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
         label: &title,
         selected: ctx.ui_state.page == page,
         state,
-        icon: Some(Icon::Panel),
+        icon: Some(panel_icon(ctx, &id)),
         ..NavItem::default()
     };
     let response = nav_row(ui, item);
@@ -368,7 +437,7 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
         label: &title,
         selected,
         state: panel_state(view, &ctx.model.workspace, failed, selected),
-        icon: Some(Icon::Panel),
+        icon: Some(panel_icon(ctx, &id)),
         ..NavItem::default()
     };
     // The drag handle lies under the row, so the row still takes clicks
@@ -396,6 +465,34 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     let confirm = Id::unique(("polywright-remove-from-nav", &id));
     context_menu(&response, |ui| {
         ui.set_max_width(MENU_WIDTH);
+        ui.menu_button("Panel icon", |ui| {
+            for icon in [
+                Icon::Panel,
+                Icon::Home,
+                Icon::Folder,
+                Icon::Picture,
+                Icon::Film,
+                Icon::Sound,
+                Icon::Cube,
+                Icon::Book,
+                Icon::Chat,
+                Icon::Tasks,
+                Icon::Sparkle,
+                Icon::Bug,
+                Icon::Gear,
+                Icon::Diff,
+                Icon::File,
+                Icon::Info,
+            ] {
+                if menu_item(ui, Some(icon), &format!("{:?}", icon), false).clicked() {
+                    ctx.prefs
+                        .project(&ctx.project_key())
+                        .panel_icons
+                        .insert(id.clone(), format!("{:?}", icon));
+                    ui.close();
+                }
+            }
+        });
         if menu_item(ui, None, "Rename…", false).clicked() {
             ctx.ui_state.renaming = Some(Renaming::of(&id, &title));
         }
@@ -420,6 +517,21 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
         }
     });
     confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
+}
+
+fn panel_icon(ctx: &Ctx<'_>, id: &str) -> Icon {
+    let stored = ctx
+        .prefs
+        .projects
+        .get(&ctx.project_key())
+        .and_then(|project| project.panel_icons.get(id));
+    stored
+        .and_then(|name| {
+            Icon::ALL
+                .into_iter()
+                .find(|icon| format!("{:?}", icon) == *name)
+        })
+        .unwrap_or(Icon::Panel)
 }
 
 /// The row being dragged, drawn small beside the pointer.

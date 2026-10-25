@@ -199,6 +199,8 @@ pub(crate) struct UiState {
     pub(crate) versions: Option<versions::VersionsDialog>,
     /// Whether the user hid the nav, from View > Hide Panels.
     pub(crate) nav_hidden: bool,
+    /// Whether the project navigation is reduced to its icons.
+    pub(crate) nav_compact: bool,
     /// What the Settings sections remember: fields being saved, the key
     /// form.
     pub(crate) settings: settings_view::SettingsUi,

@@ -181,6 +181,12 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     if IconButton::new(Icon::ArrowLeft, BACK).show(ui).clicked() {
         ctx.requests.push(ShellRequest::CloseProject);
     }
+    if IconButton::new(Icon::Panel, "Toggle compact navigation")
+        .show(ui)
+        .clicked()
+    {
+        ctx.ui_state.nav_compact = !ctx.ui_state.nav_compact;
+    }
     ui.add_space(space::S4);
     let name = &ctx.project.name;
     monogram(ui, &initials(name), name, 28.0);

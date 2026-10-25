@@ -309,7 +309,10 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
     let mut fitting: Vec<&ModelInfo> = configured
         .iter()
         .copied()
-        .filter(|model| need.runs_on(model, &needs))
+        .filter(|model| {
+            need.runs_on(model, &needs)
+                && (need.writes.is_empty() || suits_all(model, &needs) != Fitness::Unfit)
+        })
         .collect();
     fitting.sort_by_key(|model| key(model, &needs, catalog.order, need));
     if let Some(best) = fitting.first() {
@@ -327,7 +330,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .collect();
         let mut makers: Vec<&ModelInfo> = configured
             .into_iter()
-            .filter(|model| handles(model, &makes))
+            .filter(|model| handles(model, &makes) && suits_all(model, &makes) != Fitness::Unfit)
             .collect();
         makers.sort_by_key(|model| {
             let missed = needs.len() - read_count(model, &needs);
@@ -438,7 +441,11 @@ fn offer(
         let mut fitting: Vec<&ModelInfo> = catalog
             .models
             .iter()
-            .filter(|model| !model.configured && stage.runs_on(model, needs))
+            .filter(|model| {
+                !model.configured
+                    && stage.runs_on(model, needs)
+                    && (stage.writes.is_empty() || suits_all(model, needs) != Fitness::Unfit)
+            })
             .filter(|model| scope == Scope::Agent || is_muse(model))
             .collect();
         fitting.sort_by_key(|model| key(model, needs, catalog.order, stage));

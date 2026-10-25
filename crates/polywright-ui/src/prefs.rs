@@ -25,6 +25,9 @@ pub(crate) const DEFAULT_VOLUME: f32 = 0.6;
 pub(crate) struct ProjectPrefs {
     /// Whether the Project Agent drawer is open.
     pub(crate) drawer_open: bool,
+    /// Whether the navigation is shown as an icon rail.
+    #[serde(default)]
+    pub(crate) nav_compact: bool,
     /// The drawer's width, in points.
     pub(crate) drawer_width: f32,
     /// The page shown last, as [`crate::views::Page::key`] spells it.
@@ -34,15 +37,20 @@ pub(crate) struct ProjectPrefs {
     /// and per user, never in the project, so a project cannot allow
     /// itself.
     pub(crate) web_origins: BTreeMap<String, BTreeMap<String, bool>>,
+    /// User-chosen sidebar symbols for generated panels, by panel id.
+    #[serde(default)]
+    pub(crate) panel_icons: BTreeMap<String, String>,
 }
 
 impl Default for ProjectPrefs {
     fn default() -> Self {
         Self {
             drawer_open: true,
+            nav_compact: false,
             drawer_width: shell::DRAWER_WIDTH,
             last_page: None,
             web_origins: BTreeMap::new(),
+            panel_icons: BTreeMap::new(),
         }
     }
 }

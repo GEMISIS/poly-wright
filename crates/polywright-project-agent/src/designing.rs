@@ -500,7 +500,9 @@ fn covered(
         .filter(|model| model.configured && need.runs_on(model, &content))
         .filter(|model| {
             !need.purpose.as_deref().is_some_and(|purpose| {
-                project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)
+                project.is_unfit(&model.model, purpose)
+                    || user.is_unfit(&model.model, purpose)
+                    || suits_all(model, &content) == Fitness::Unfit
             })
         })
         .collect();
