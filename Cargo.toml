@@ -188,7 +188,7 @@ objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
 objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLResource", "MTLTexture", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
-mach2 = "0.6"
+mach2 = "0.7"
 libc = "0.2"
 # Linux: the raw Vulkan calls behind DMA-BUF export, at wgpu-hal's version.
 ash = "0.38"
