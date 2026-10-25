@@ -21,7 +21,7 @@ key_url = "https://aistudio.google.com/apikey"
 [[family]]
 pattern = "*tts*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue"]
-avoid = ["music", "song", "soundtrack", "score"]
+avoid = ["music", "song", "soundtrack", "score", "sound_effect", "foley", "sfx", "ambient"]
 provider = "openai"
 family = "text to speech"
 key_url = "https://platform.openai.com/api-keys"

@@ -269,19 +269,41 @@ fn declared_needs_go_to_the_stages_that_use_them() {
         [
             need("inspect", &["model/obj"], &[], true),
             need("quiet", &[], &[], false),
-            need("report", &[], &["audio/*"], true),
+            need("report", &[], &[], true),
         ]
     );
     let all = all_content(&[needs[0].clone(), needs[0].clone(), needs[2].clone()]);
     let mimes: Vec<(&str, Direction)> =
         all.iter().map(|n| (n.mime.as_str(), n.direction)).collect();
-    assert_eq!(
-        mimes,
-        [
-            ("model/obj", Direction::Read),
-            ("audio/*", Direction::Write)
+    assert_eq!(mimes, [("model/obj", Direction::Read)]);
+}
+
+#[test]
+fn a_media_writer_does_not_make_the_final_tool_stage_a_media_writer() {
+    let registry = MimeRegistry::builtin();
+    let graph = json!({
+        "layout": {"regions": [
+            {"name": "brief"},
+            {"name": "sound", "accepts": ["audio/*"]}
+        ]},
+        "stages": [
+            {"name": "generate", "output_routing": {"audio/*": "sound"}},
+            {"name": "verify", "mode": "output", "require_output": true,
+             "allow_complete": true, "tools": ["submit_output"]}
         ]
-    );
+    });
+    let declared = [ContentNeed {
+        purpose: Some("sound_effect".to_string()),
+        mime: "audio/*".to_string(),
+        direction: Direction::Write,
+        why: "the agent makes spell sounds".to_string(),
+    }];
+
+    let needs = stage_needs_with(&graph, &registry, &declared);
+    assert_eq!(needs[0].writes, ["audio/*"]);
+    assert_eq!(needs[1].reads, ["audio/*"]);
+    assert!(needs[1].writes.is_empty());
+    assert!(needs[1].tools);
 }
 
 fn model(provider: &str, model: &str, bare: bool) -> StagePick {
@@ -610,11 +632,7 @@ fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
     }];
     assert_eq!(
         purposes(&agent),
-        [
-            None,
-            Some("sound_effect".to_string()),
-            Some("sound_effect".to_string())
-        ]
+        [None, Some("sound_effect".to_string()), None]
     );
 }
 

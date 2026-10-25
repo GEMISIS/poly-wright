@@ -214,6 +214,7 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
     let mystery = audio_model("acme", "tunesmith-1");
     let lyria = audio_model("google", "lyria-3-pro-preview");
     let speech = audio_model("openai", "gpt-audio-mini");
+    let speech_tts = audio_model("openai", "gpt-4o-mini-tts");
 
     // An unknown model covers the stage while nothing made for music is set up.
     let alone = with(std::slice::from_ref(&mystery));
@@ -229,6 +230,17 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
         &music,
         &pinned("gpt-audio-mini"),
         &speechy,
+        (&none, &none)
+    ));
+    let tts_only = with(std::slice::from_ref(&speech_tts));
+    let effect = StageNeed {
+        purpose: Some("sound_effect".to_string()),
+        ..music.clone()
+    };
+    assert!(!covered(
+        &effect,
+        &pinned("gpt-4o-mini-tts"),
+        &tts_only,
         (&none, &none)
     ));
     // A run showed the model can't: either table's mark uncovers it.

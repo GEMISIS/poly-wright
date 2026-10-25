@@ -176,6 +176,7 @@ fn speech_models_are_not_for_music() {
         assert_eq!(fitness(model, "song"), Fitness::Unfit, "{model}");
         assert_eq!(fitness(model, "speech"), Fitness::Verified, "{model}");
     }
+    assert_eq!(fitness("gpt-4o-mini-tts", "sound_effect"), Fitness::Unfit);
     assert_eq!(fitness("gpt-4o-mini-tts", "soundtrack"), Fitness::Unfit);
     assert_eq!(fitness("gpt-4o-mini-tts", "score"), Fitness::Unfit);
 }

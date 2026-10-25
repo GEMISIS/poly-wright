@@ -498,6 +498,11 @@ fn still_fits(rule: &RouteRule, need: &StageNeed, catalog: &Catalog<'_>) -> Opti
     let model = named(name, catalog)
         .into_iter()
         .find(|model| model.configured && handles(model, &content))?;
+    // A model its family is known not to fit must never remain pinned by an
+    // old automatic rule, even when no verified maker is configured.
+    if need.purpose.is_some() && suits_all(model, &content) == Fitness::Unfit {
+        return None;
+    }
     // A model nothing is known to make the purpose is kept only while no
     // model made for it is set up.
     if need.purpose.is_some() && suits_all(model, &content) != Fitness::Verified {
