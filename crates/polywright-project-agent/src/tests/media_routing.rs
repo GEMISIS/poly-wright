@@ -109,7 +109,7 @@ fn region<'a>(graph: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 #[test]
-fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomous() {
+fn the_sprite_artist_s_broken_draft_keeps_its_authored_models_and_is_saved_under_autonomous() {
     let rig = game(
         asked("sprites", &["sprite"], &["sprite"]),
         AutonomyLevel::Autonomous,
@@ -126,8 +126,7 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
         region(&artist.graph, "conversation").unwrap()["kind"],
         json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}})
     );
-    // Text and reading pictures stay on Muse Spark; drawing goes to Meta's
-    // own image model. Both are named bare: the provider route is Leviath's.
+    // Text and image stages retain the model choices the blueprint authored.
     assert_eq!(
         stage_model(&artist, 0),
         json!({"allow_user_default": false, "models": [
@@ -156,7 +155,7 @@ fn the_sprite_artist_s_broken_draft_is_repaired_routed_and_saved_under_autonomou
     assert!(
         artist
             .model_reason
-            .contains("render runs on muse-image-1.0"),
+            .contains("render stage runs on muse-image-1.0"),
         "{}",
         artist.model_reason
     );
@@ -237,11 +236,7 @@ fn the_gameplay_builder_gets_picture_regions_and_a_decline_is_said() {
             ])
         );
     }
-    assert!(
-        specialist.model_reason.contains("Muse Spark"),
-        "{}",
-        specialist.model_reason
-    );
+    assert_eq!(specialist.model_reason, "");
     h.send(Command::DeclineSpecialist(proposal));
     let notice = h.message("the decline", &|c| {
         matches!(c, MessageContent::Notice { .. })
@@ -360,6 +355,7 @@ fn a_stage_that_needs_google_offers_to_connect_it_and_its_runs_wait() {
     let render = &mut draft["graph"]["stages"][1];
     render["output_routing"] = json!({"video/*": "frames"});
     render["output"]["artifacts"][0]["mime_type"] = json!("video/*");
+    render["model"]["models"] = json!([{"provider": "google", "model": "veo-3.1-fast"}]);
     let rig = game(asked("clips", &["sprite"], &[]), AutonomyLevel::Autonomous);
     rig.backend.inner.on_validate_graph(Ok(vec![
         "source.raw.stages.render.model: unresolvable: provider 'google' is not set up".to_string(),
@@ -907,11 +903,14 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
     let graph = json!({
         "entry": "inspect",
         "edges": [{"from": "inspect", "to": "speak"}],
-        "layout": {"regions": [{"name": "task", "kind": "pinned"}]},
+        "layout": {"regions": [
+            {"name": "task", "kind": "pinned"},
+            {"name": "meshes", "accepts": ["model/obj"]}
+        ]},
         "stages": [
-            {"name": "inspect", "tools": ["read_file"], "model": {"models": [{"model": "muse-spark-1.3"}]}},
+            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "meshes", "accepts": ["model/obj"]}]}, "model": {"models": [{"provider": "acme", "model": "mesh-1"}]}},
             {"name": "speak", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
-             "model": {"models": [{"model": "muse-spark-1.3"}]},
+             "model": {"models": [{"provider": "voices", "model": "voice-1"}]},
              "output_routing": {"audio/*": "task"}}
         ]
     });
@@ -932,7 +931,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
         display_name: None,
         input_types: vec!["text/*".to_string()],
         output_types: vec!["audio/*".to_string()],
-        supports_tools: false,
+        supports_tools: true,
         context_window: None,
         configured: false,
         pricing: None,
@@ -1117,48 +1116,4 @@ fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
     );
     let requests = h.requests(2);
     result_of(requests.last().unwrap(), id)
-}
-
-#[test]
-fn a_launch_names_muse_bare_whichever_provider_serves_it() {
-    let graph = || {
-        json!({"stages": [{"name": "plan", "model": {
-            "models": [{"model": "muse-spark-1.3"}], "allow_user_default": false
-        }}]})
-    };
-    let pinned = json!([
-        {"model": "muse-spark-1.3"}
-    ]);
-    // Meta is set up and serves Muse Spark: the bare name, no provider.
-    let rig = Rig::new(Vec::new());
-    let (models, providers, order) = crate::media::tests::snapshot();
-    rig.backend.inner.on_models(Ok(models));
-    rig.backend.inner.on_providers(Ok((providers, order)));
-    let unit = rig.unit();
-    let mut with_meta = graph();
-    unit.service.launch_graph(&mut with_meta, false);
-    assert_eq!(with_meta["stages"][0]["model"]["models"], pinned);
-    drop(unit);
-    // Only a gateway serves it: the bare name alone.
-    let rig = Rig::new(Vec::new());
-    let (mut models, providers, order) = crate::media::tests::snapshot();
-    models.retain(|model| model.provider != "meta");
-    rig.backend.inner.on_models(Ok(models));
-    rig.backend.inner.on_providers(Ok((providers, order)));
-    let unit = rig.unit();
-    let mut without = graph();
-    unit.service.launch_graph(&mut without, false);
-    assert_eq!(without, graph());
-    drop(unit);
-    // What the task runner offers can't be read: the graph is left as it is.
-    let rig = Rig::new(Vec::new());
-    rig.backend
-        .inner
-        .on_models(Err(polywright_backend::BackendError::Transport(
-            "reset".to_owned(),
-        )));
-    let unit = rig.unit();
-    let mut unread = graph();
-    unit.service.launch_graph(&mut unread, false);
-    assert_eq!(unread, graph());
 }

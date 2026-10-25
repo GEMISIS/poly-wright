@@ -847,7 +847,7 @@ pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> 
 /// what Muse can't.
 pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list can: create one \
     with create_specialist, naming the kinds it consumes and produces, as the user's autonomy \
-    setting allows; PolyWright picks the model each of its stages runs on.";
+    setting allows; its blueprint must declare the ordered model choices for every stage.";
 
 /// Every model `graph`'s stages name, as `provider/model` or the bare
 /// model, each once, in the order they are named.

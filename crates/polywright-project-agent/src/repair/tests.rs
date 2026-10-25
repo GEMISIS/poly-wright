@@ -2,7 +2,6 @@
 //! sprite artist's draft (regions written flat) and the gameplay builder,
 //! which consumes sprites and spells but had no region for their pictures.
 
-use polywright_core::capability::ModelRoute;
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::specialist::ProjectSpecialist;
 
@@ -224,17 +223,28 @@ fn each_stage_needs_what_it_sees_and_what_it_makes() {
             need("", &["audio/*"], &["model/*"], false),
         ]
     );
+    // A generated-media region is a write target, not something the model
+    // must also be able to read.
+    let media_output = json!({
+        "layout": {"regions": [{"name": "clip", "accepts": ["audio/*"]}]},
+        "stages": [{"name": "render", "output_routing": {"audio/*": "clip"}}]
+    });
+    assert_eq!(
+        stage_needs(&media_output, &registry),
+        [need("render", &[], &["audio/*"], false)]
+    );
     assert!(stage_needs(&Value::Null, &registry).is_empty());
 }
 
 #[test]
-fn declared_needs_go_to_the_stages_that_use_them() {
+fn stages_get_media_needs_from_their_visible_regions() {
     let registry = MimeRegistry::builtin();
     let graph = json!({
+        "layout": {"regions": [{"name": "mesh", "accepts": ["model/obj"]}]},
         "stages": [
-            {"name": "inspect", "tools": ["read_file"]},
-            {"name": "quiet"},
-            {"name": "report", "mode": "output", "tools": ["submit_output"]}
+            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "mesh", "accepts": ["model/obj"]}]}},
+            {"name": "quiet", "layout": {"regions": []}},
+            {"name": "report", "mode": "output", "tools": ["submit_output"], "layout": {"regions": []}}
         ]
     });
     let declared = [
@@ -304,64 +314,6 @@ fn a_media_writer_does_not_make_the_final_tool_stage_a_media_writer() {
     assert_eq!(needs[1].reads, ["audio/*"]);
     assert!(needs[1].writes.is_empty());
     assert!(needs[1].tools);
-}
-
-fn model(provider: &str, model: &str, bare: bool) -> StagePick {
-    StagePick::Model {
-        route: ModelRoute {
-            provider: provider.to_string(),
-            model: model.to_string(),
-        },
-        bare,
-    }
-}
-
-#[test]
-fn picks_become_each_stage_s_only_model() {
-    let mut graph = sprite_artist()["graph"].clone();
-    let picks = [
-        ("plan".to_string(), model("meta", "muse-spark-1.3", true)),
-        ("render".to_string(), model("openai", "gpt-image-2", false)),
-        ("missing".to_string(), model("x", "y", true)),
-    ];
-    apply_picks(&mut graph, &picks);
-    // A Muse model on Meta: Meta pinned first, the bare name behind it.
-    assert_eq!(
-        graph["stages"][0]["model"],
-        json!({
-            "models": [
-                {"model": "muse-spark-1.3"}
-            ],
-            "allow_user_default": false
-        })
-    );
-    assert_eq!(
-        graph["stages"][1]["model"]["models"],
-        json!([{"provider": "openai", "model": "gpt-image-2"}])
-    );
-    // Any other Muse pick is its one entry, as before.
-    let mut gateway = sprite_artist()["graph"].clone();
-    apply_picks(
-        &mut gateway,
-        &[(
-            "plan".to_string(),
-            model("openrouter", "meta/muse-spark-1.3", true),
-        )],
-    );
-    assert_eq!(
-        gateway["stages"][0]["model"]["models"],
-        json!([{"model": "muse-spark-1.3"}])
-    );
-    // A pick with no model leaves the stage as it was.
-    let unknown = StagePick::Unknown {
-        mime: "model/*".to_string(),
-    };
-    let before = graph.clone();
-    apply_picks(&mut graph, &[("plan".to_string(), unknown)]);
-    assert_eq!(graph, before);
-    let mut nothing = Value::Null;
-    apply_picks(&mut nothing, &picks);
-    assert_eq!(nothing, Value::Null);
 }
 
 #[test]

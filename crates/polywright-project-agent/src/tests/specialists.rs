@@ -130,12 +130,11 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         text.contains("dispatch_specialist and the id \"mesh-checker\""),
         "{text}"
     );
-    // Both stages need tools, including the final handoff. With no model
-    // catalog available, the saved stages wait instead of assuming a model.
+    // Both stages keep their declared model list. The caller is told that
+    // Leviath executes those choices in order.
     assert!(
         text.ends_with(
-            "PolyWright chose each stage's model: inspect waits for a model, report waits for a \
-             model."
+            "Stage model choices are declared in the blueprint and run in their listed order."
         ),
         "{text}"
     );
@@ -147,37 +146,37 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         FakeBackendCall::ValidateGraph(graph) => Some(graph),
         _ => None,
     });
-    // Each stage is saved with whether its work is defined or open, from its
-    // words; Leviath checks the graph without the marking it doesn't know.
-    assert_eq!(saved[0].graph["stages"][0]["clarity"], "defined");
-    let mut unmarked = saved[0].graph.clone();
-    polywright_core::capability::clarity::take(&mut unmarked);
-    assert_eq!(checked, Some(unmarked));
+    // Leviath validates the graph exactly as authored, without PolyWright-only
+    // stage-selection metadata.
+    assert_eq!(checked, Some(saved[0].graph.clone()));
     h.stop();
 }
 
 #[test]
 fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
-    let rig = create(creating(false, vec![obj_json()]));
+    let rig = create(creating(false, vec![obj_json()])).settings(guide_me());
     rig.backend.inner.on_models(Ok(vec![mesh_model(true)]));
-    let mut h = designed(
-        rig,
-        &draft("mesh-fixer", false, &["read_file", "write_file"]),
-    );
+    rig.backend.inner.on_validate_graph(Ok(Vec::new()));
+    let mut blueprint: serde_json::Value = serde_json::from_str(&on_models(
+        "mesh-fixer",
+        json!([{"provider": "acme", "model": "mesh-1"}]),
+        "",
+    ))
+    .unwrap();
+    // The report stage also has tools, so the blueprint explicitly gives it
+    // the same configured text capable model.
+    blueprint["graph"]["stages"][1]["model"]["models"] =
+        json!([{"provider": "acme", "model": "mesh-1"}]);
+    blueprint["graph"]["stages"][0]["tools"] = json!(["read_file", "write_file"]);
+    let mut h = designed(rig, &blueprint.to_string());
     let (proposal, specialist, issues) = proposed(&mut h);
     assert_eq!(issues, Vec::<String>::new());
     assert!(!specialist.read_only);
     assert_eq!(specialist.needs, vec![obj()]);
-    // No one route: each stage has its own model, the one that reads meshes
-    // on the stage that reads them.
+    // The graph's own declared choices are saved verbatim; a project-wide
+    // route is not used to rewrite the individual stages.
     assert_eq!(specialist.route, None);
-    assert!(
-        specialist
-            .model_reason
-            .starts_with("inspect runs on acme/mesh-1: it reads model/obj"),
-        "{}",
-        specialist.model_reason
-    );
+    assert_eq!(specialist.model_reason, "");
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
         json!({"provider": "acme", "model": "mesh-1"})
@@ -193,14 +192,13 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert_eq!(decision.summary, "Add the specialist \"Mesh checker\"");
     assert_eq!(decision.status, DecisionStatus::Accepted);
     let list = agents(&mut h);
-    assert_eq!(list[3].route, Some(mesh_route()));
+    assert_eq!(list[3].route, None);
     let (text, is_error) = result(&mut h);
     assert!(!is_error);
     assert!(text.starts_with("The user accepted it: "), "{text}");
     assert!(
         text.ends_with(
-            "PolyWright chose each stage's model: inspect on acme/mesh-1, report on \
-             acme/mesh-1."
+            "Stage model choices are declared in the blueprint and run in their listed order."
         ),
         "{text}"
     );
@@ -294,36 +292,38 @@ fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
 }
 
 /// A design whose working stage runs on `models`, with `reason` for it.
-fn on_models(models: serde_json::Value, reason: &str) -> String {
+fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
     let mut design: serde_json::Value =
-        serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
+        serde_json::from_str(&draft(id, true, &["read_file"])).unwrap();
     design["graph"]["stages"][0]["model"] = json!({"models": models});
     design["model_reason"] = json!(reason);
     design.to_string()
 }
 
 #[test]
-fn a_created_specialist_runs_on_the_models_polywright_picks() {
-    // Another vendor's model, with no reason, or with one: a stage that
-    // only handles text runs on Muse Spark all the same, and the saved
-    // reason is PolyWright's (none, for text).
+fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
+    // A text stage keeps both candidates, in the order the blueprint wrote.
     for reason in ["", "The user asked for GPT-5.5 for its long context."] {
         let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
         let rig = create(creating(true, vec![]));
         rig.backend.inner.on_models(Ok(vec![muse()]));
-        let mut h = designed(rig, &on_models(models, reason));
+        let mut h = designed(rig, &on_models("mesh-checker", models, reason));
         let (text, is_error) = result(&mut h);
         assert!(!is_error, "{text}");
         let saved = h.rig.store.inner.load_specialists().unwrap();
-        assert_eq!(saved[0].model_reason, "");
-        for stage in saved[0].graph["stages"].as_array().unwrap() {
-            assert_eq!(
-                stage["model"]["models"],
-                json!([{"model": "muse-spark-1.3"}])
-            );
-            // Leviath is never asked to put the user's own model behind it.
-            assert_eq!(stage["model"]["allow_user_default"], false);
-        }
+        assert_eq!(saved[0].model_reason, reason);
+        let stages = saved[0].graph["stages"].as_array().unwrap();
+        assert_eq!(
+            stages[0]["model"]["models"],
+            json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}])
+        );
+        assert_eq!(
+            stages[1]["model"]["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "output-stage choices are not copied from another stage"
+        );
+        assert_eq!(stages[0]["model"].get("allow_user_default"), None);
+        assert_eq!(stages[1]["model"].get("allow_user_default"), None);
         h.stop();
     }
 }
@@ -363,9 +363,17 @@ fn an_assumed_design_that_cannot_be_saved_is_an_error() {
 
 #[test]
 fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadable() {
+    let mut mesh_need = obj_json();
+    mesh_need["mime"] = json!("application/x-mesh");
+    let mut blueprint: serde_json::Value =
+        serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).expect("draft is JSON");
+    blueprint["graph"]["layout"]["regions"] =
+        json!([{"name": "meshes", "accepts": ["application/x-mesh"]}]);
+    blueprint["graph"]["stages"][0]["layout"]["regions"] =
+        blueprint["graph"]["layout"]["regions"].clone();
     let mut h = designed(
-        create(creating(true, vec![obj_json()])),
-        &draft("mesh-checker", true, &["read_file"]),
+        create(creating(true, vec![mesh_need.clone()])),
+        &blueprint.to_string(),
     );
     // Neither stage can call tools without a model. The saved agent waits,
     // and the user is asked whether the scout may look for one.
@@ -383,17 +391,16 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
     let (text, _) = result(&mut h);
     assert!(
         text.ends_with(
-            "PolyWright chose each stage's model: inspect waits for a model, report waits for a \
-             model."
+            "Stage model choices are declared in the blueprint and run in their listed order."
         ),
         "{text}"
     );
     h.stop();
-    let rig = create(creating(true, vec![obj_json()]));
+    let rig = create(creating(true, vec![mesh_need]));
     rig.backend
         .inner
         .on_models(Err(BackendError::Transport("reset".to_string())));
-    let mut h = designed(rig, &draft("mesh-checker", true, &["read_file"]));
+    let mut h = designed(rig, &blueprint.to_string());
     // Not the design's fault: it doesn't go back to the creator.
     let (text, is_error) = result(&mut h);
     assert!(is_error);
@@ -524,16 +531,26 @@ fn a_stop_while_checking_starts_no_creator() {
 #[test]
 fn the_agents_list_has_routes_and_statuses() {
     let rig = Rig::new(Vec::new());
-    rig.store
-        .inner
-        .save_specialist(&mine("mesh-checker", vec![obj()], true))
-        .unwrap();
-    let mut routed = mine("tidy", Vec::new(), false);
-    routed.route = Some(mesh_route());
-    rig.store.inner.save_specialist(&routed).unwrap();
+    let mut mesh_need = obj();
+    mesh_need.mime = "application/x-mesh".to_string();
+    let mut mesh_checker = mine("mesh-checker", vec![mesh_need], true);
+    mesh_checker.graph["stages"][0]["model"]["models"] =
+        json!([{"provider": "acme", "model": "mesh-1"}]);
+    mesh_checker.graph["layout"]["regions"] =
+        json!([{"name": "meshes", "accepts": ["application/x-mesh"]}]);
+    mesh_checker.graph["stages"][0]["layout"]["regions"] =
+        mesh_checker.graph["layout"]["regions"].clone();
+    let mut tidy = mine("tidy", Vec::new(), false);
+    tidy.route = Some(mesh_route());
+    rig.store.inner.save_specialist(&mesh_checker).unwrap();
+    rig.store.inner.save_specialist(&tidy).unwrap();
+    let mut mesh_model = mesh_model(true);
+    mesh_model
+        .input_types
+        .push("application/x-mesh".to_string());
     rig.backend
         .inner
-        .on_models(Ok(vec![mesh_model(true)]))
+        .on_models(Ok(vec![mesh_model]))
         .on_models(Err(BackendError::Transport("reset".to_string())));
     let mut h = rig.start();
     h.send(Command::LoadAgents);
@@ -560,7 +577,7 @@ fn the_agents_list_has_routes_and_statuses() {
     assert_eq!(list[3].route, Some(mesh_route()));
     assert_eq!(
         (list[4].status.clone(), list[4].route.clone()),
-        (None, Some(mesh_route()))
+        (None, None)
     );
     // The catalog cannot be read: no status, the saved route.
     h.send(Command::LoadAgents);

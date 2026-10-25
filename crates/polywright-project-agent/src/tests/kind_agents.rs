@@ -374,7 +374,7 @@ fn runs_on(ready: crate::designing::Ready, stage: usize) -> serde_json::Value {
 }
 
 #[test]
-fn a_dispatch_runs_each_stage_on_a_model_that_handles_it_now() {
+fn a_dispatch_keeps_declared_models_and_refuses_an_incompatible_media_choice() {
     let mut plain = artist();
     plain.consumes.clear();
     plain.produces.clear();
@@ -388,11 +388,19 @@ fn a_dispatch_runs_each_stage_on_a_model_that_handles_it_now() {
     );
     let ready = readied(Ok(vec![muse(), brush()]), &artist()).unwrap();
     assert_eq!(runs_on(ready, 1), json!([{"model": "brush-1"}]));
-    // A stage whose model is gone runs on the one that handles it now.
+    // A stage whose declared model is gone is refused with an actionable
+    // suggestion, while the saved blueprint remains unchanged.
     let mut elsewhere = artist();
     elsewhere.graph["stages"][1]["model"]["models"][0]["model"] = json!("pencil-2");
-    let ready = readied(Ok(vec![muse(), brush()]), &elsewhere).unwrap();
-    assert_eq!(runs_on(ready, 1), json!([{"model": "brush-1"}]));
+    let problem = readied(Ok(vec![muse(), brush()]), &elsewhere).unwrap_err();
+    assert!(
+        problem.contains("declares models that cannot handle its media"),
+        "{problem}"
+    );
+    assert_eq!(
+        elsewhere.graph["stages"][1]["model"]["models"][0]["model"],
+        "pencil-2"
+    );
     // One only a provider the user hasn't set up has waits for it.
     let mut offered = brush();
     offered.configured = false;
@@ -570,19 +578,13 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     assert_eq!(specialist.route, None);
     assert_eq!(specialist.consumes, artist().consumes);
     assert_eq!(specialist.produces, artist().produces);
-    // Each stage on its own pick: the drawing stage on the model that draws.
+    // The graph keeps the model choice in its blueprint.
     assert_eq!(
         specialist.graph["stages"][1]["model"]["models"],
-        json!([{"provider": "acme", "model": "brush-1"}]),
-        "not routed to one model"
+        json!([{"model": "brush-1"}]),
+        "blueprint order is unchanged"
     );
-    assert!(
-        specialist
-            .model_reason
-            .contains("draw runs on acme/brush-1"),
-        "{}",
-        specialist.model_reason
-    );
+    assert_eq!(specialist.model_reason, "Its draw stage makes pictures.");
     h.stop();
 }
 
@@ -706,18 +708,19 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     stages[0]["model"]["models"] = json!([
         {"model": "muse-spark-1.3"}
     ]);
-    // The stage that draws never sees what PolyWright declares on every
-    // agent.
-    stages[1]["hide"] = json!([
-        "items",
-        "media",
-        "panel",
-        "maintained",
-        "live_view_protocol",
-        "focus",
-        "project_map"
-    ]);
-    assert_eq!(request.graph["stages"], stages);
+    // The stage's authored layout names the regions it sees. PolyWright
+    // leaves the model choice and stage inputs as the blueprint declared.
+    assert_eq!(
+        polywright_core::specialist::stage_models(&request.graph),
+        polywright_core::specialist::stage_models(&json!({"stages": stages}))
+    );
+    assert_eq!(
+        request.graph["stages"][1]["layout"]["regions"],
+        json!([
+            {"name": "character", "kind": "pinned", "accepts": ["image/*"]},
+            {"name": "frames", "kind": "pinned", "accepts": ["image/*"]}
+        ])
+    );
     let inputs: Vec<&str> = request.graph["inputs"]
         .as_array()
         .unwrap()

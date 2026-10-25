@@ -1344,11 +1344,42 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
 
 // ── Specialists ──────────────────────────────────────────────────────────────
 
-/// The one model choice every built-in stage makes: Meta's Muse Spark,
-/// named bare so the user's Leviath provider preference picks its route,
-/// alone, and with no user default standing in behind it.
-fn muse_only() -> Value {
-    json!({"models": [{"model": MUSE_MODEL}], "allow_user_default": false})
+/// Model order is authored in each bundled blueprint: hard reasoning stages
+/// prefer Wonder, with Spark as the explicit fallback; straightforward stages
+/// use Spark alone. No stage allows an implicit user default.
+fn expected_stage_model(id: &str, name: &str) -> Value {
+    let wonder = match id {
+        AGENT_CREATOR_ID => ["study", "plan", "review"].contains(&name),
+        CODER_ID => ["discover", "review", "error_recovery"].contains(&name),
+        CONFLICT_RESOLVER_ID => {
+            ["resolve", "resolve_file", "review", "error_recovery"].contains(&name)
+        }
+        INVESTIGATOR_ID => name == "investigate",
+        PANEL_BUILDER_ID => ["plan_panel", "check"].contains(&name),
+        PANEL_DESIGNER_ID => ["survey", "plan"].contains(&name),
+        PROJECT_EXPLORER_ID => name == "explore",
+        PROVIDER_SCOUT_ID => name == "research",
+        SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
+        SLICE_PLANNER_ID => name == "survey",
+        _ => false,
+    };
+    let effort = match id {
+        CODER_ID if ["review", "error_recovery"].contains(&name) => "high",
+        CONFLICT_RESOLVER_ID
+            if ["resolve", "resolve_file", "review", "error_recovery"].contains(&name) =>
+        {
+            "high"
+        }
+        SCAFFOLDER_ID if ["plan", "verify", "error_recovery"].contains(&name) => "high",
+        _ if wonder => "medium",
+        _ => "low",
+    };
+    let models = if wonder {
+        json!([{"model": "muse-wonder-1.0"}, {"model": MUSE_MODEL}])
+    } else {
+        json!([{"model": MUSE_MODEL}])
+    };
+    json!({"models": models, "allow_user_default": false, "effort": effort})
 }
 
 fn specialist<'a>(catalog: &'a AgentCatalog, id: &str) -> &'a SpecialistDefinition {
@@ -1584,13 +1615,12 @@ fn every_graph_is_a_well_formed_inline_graph() {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
 
-        // Meta's Muse Spark alone on every stage, named bare so the user's
-        // Leviath provider preference picks its route, with no user default
-        // standing in behind it.
+        // The blueprint authors its exact model preference order, with no
+        // implicit user default standing in behind it.
         for stage in stages(graph) {
             assert_eq!(
                 stage["model"],
-                muse_only(),
+                expected_stage_model(&s.id, stage["name"].as_str().expect("a stage name")),
                 "{id}: {} names {}",
                 stage["name"],
                 stage["model"]
@@ -2241,10 +2271,9 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "Never \"allow\" the shell",
         "Leviath's built-in tools only",
         "task (also \"required\": true), constraints, acceptance, project, request, autonomy",
-        "the one `resolved_models` gives for what that stage reads and makes",
-        "{\"model\": \"muse-spark-1.3\"} for a stage that only reads and writes text",
-        "model_reason: leave it empty",
-        "PolyWright sets every stage's model from the same table in code",
+        "explicitly order the models each stage may use",
+        "model_reason: briefly explain why the ordered models and effort fit the",
+        "declare the ordered candidates and effort explicitly in the stage's `model` block",
         "stages that build, change files or report never ask",
         "\"format\": \"markdown\"",
         "never run it again or get its effect another way",
@@ -2260,8 +2289,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "\"tools\": [\"submit_output\"] (an output stage is granted",
         "\"required\": true",
         "with \"accepts\" set to that slot's types",
-        "the one `resolved_models` names for making that type",
-        "holds the agent's runs until it is connected",
+        "Use `resolved_models` as evidence about which models can make or read the type and purpose",
         "PolyWright adds any you leave out",
         "{\"require_region_updated\": \"brief\"}",
         "consumes: the kinds in `kinds`",
@@ -2444,18 +2472,23 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
 }
 
 #[test]
-fn every_stage_of_every_graph_runs_on_meta_muse_alone() {
-    // No fallback to another vendor, and no user default behind Muse: when
-    // Meta cannot be reached, the stage errors rather than running on a
-    // model the owner did not choose.
+fn every_stage_of_every_graph_uses_its_authored_model_order() {
+    // Verify each stage's explicit preference order and prohibit an implicit
+    // user default. Wonder stages name Spark as the deliberate fallback.
     let catalog = catalog();
     let mut all = every_graph(&catalog);
     all.push(&catalog.conflict_resolver);
     for s in all {
         for stage in stages(&s.graph) {
+            assert!(
+                stage.get("clarity").is_none(),
+                "{} {} retains obsolete clarity routing",
+                s.id,
+                stage["name"]
+            );
             assert_eq!(
                 stage["model"],
-                muse_only(),
+                expected_stage_model(&s.id, stage["name"].as_str().expect("a stage name")),
                 "{} {}: names {}",
                 s.id,
                 stage["name"],
@@ -3380,50 +3413,6 @@ fn the_creators_keep_the_interview_short() {
             .instructions
             .contains("never what an earlier answer settles"),
     );
-}
-
-#[test]
-fn every_built_in_stage_says_whether_its_work_is_defined_or_open() {
-    use polywright_core::capability::clarity::{Clarity, marked};
-    let open: BTreeSet<(&str, &str)> = [
-        (INVESTIGATOR_ID, "investigate"),
-        (AGENT_CREATOR_ID, "plan"),
-        (AGENT_CREATOR_ID, "review"),
-        (PANEL_DESIGNER_ID, "plan"),
-        (PANEL_BUILDER_ID, "plan_panel"),
-        (PROVIDER_SCOUT_ID, "research"),
-        (CODER_ID, "reassess"),
-        (SLICE_PLANNER_ID, "survey"),
-        (JOB_DERIVER_ID, "study"),
-    ]
-    .into();
-    let by_task: BTreeSet<(&str, &str)> = [
-        (CODER_ID, "discover"),
-        (CODER_ID, "plan"),
-        (SCAFFOLDER_ID, "plan"),
-        (PANEL_DESIGNER_ID, "survey"),
-        (AGENT_CREATOR_ID, "study"),
-    ]
-    .into();
-    let catalog = catalog();
-    let mut graphs = every_graph(&catalog);
-    graphs.push(&catalog.conflict_resolver);
-    for SpecialistDefinition { id, graph, .. } in graphs {
-        for stage in stages(graph) {
-            let name = stage["name"].as_str().expect("a name");
-            let key = (id.as_str(), name);
-            let want = match (open.contains(&key), by_task.contains(&key)) {
-                (true, _) => Clarity::Open,
-                (_, true) => Clarity::ByTask,
-                _ => Clarity::Defined,
-            };
-            assert_eq!(marked(stage), Some(want), "{id}: {name}");
-            // Routing fills the model: a graph names Muse Spark alone.
-            if let Some(models) = stage["model"]["models"].as_array() {
-                assert_eq!(models[0]["model"], MUSE_MODEL, "{id}: {name}");
-            }
-        }
-    }
 }
 
 #[test]

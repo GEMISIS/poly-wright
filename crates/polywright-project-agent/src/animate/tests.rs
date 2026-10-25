@@ -187,7 +187,6 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         stage(&graph, "plan")["model"]["models"][0]["model"],
         "muse-spark-1.3"
     );
-    assert_eq!(stage(&graph, "plan")["clarity"], "by_task");
     // The design's references stay; its own working space is replaced.
     let regions: Vec<&str> = graph["layout"]["regions"]
         .as_array()
@@ -308,14 +307,10 @@ fn a_kept_key_pose_goes_straight_to_the_states() {
 }
 
 #[test]
-fn a_design_without_a_text_stage_plans_on_muse_and_one_without_pictures_has_no_graph() {
+fn a_design_without_a_text_stage_does_not_invent_a_model_or_build_an_animation_graph() {
     let mut design = artist_graph();
     design["stages"].as_array_mut().unwrap().remove(0);
-    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
-    assert_eq!(
-        stage(&graph, "plan")["model"],
-        json!({"models": [{"model": MUSE}], "allow_user_default": false})
-    );
+    assert_eq!(graph(&design, &job(KeyPose::Draw)), None);
     design["stages"][0]
         .as_object_mut()
         .unwrap()

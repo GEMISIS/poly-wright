@@ -7,22 +7,11 @@
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
 //!
-//! Stages name models and no provider, so Leviath starts each one on the
-//! user's own provider preference (`default_provider`, `provider_order`,
-//! `override_model`), as it does its bundled agents, Muse models too. Every
-//! stage runs on Meta's `muse-spark-1.3` alone, with `allow_user_default = false`, so
-//! Leviath never puts the user's own fallback model behind it: when Meta
-//! cannot be reached, the stage fails plainly rather than running on another
-//! vendor's model. No graph has a compaction model: Leviath runs one only on
-//! the provider it names, which would bypass that preference.
-//!
-//! Each stage says whether its work is defined or open (`clarity`, see
-//! [`polywright_core::capability::clarity`]): investigating, clarifying and
-//! designing for an open ask are `open`, planning that is open only when the
-//! task is says `by_task`, and carrying out specified work (implementing,
-//! building, reporting, verifying) is `defined`. PolyWright puts Muse Wonder in front
-//! of Muse Spark on the open stages at launch, in code; the graphs never
-//! name it, and Leviath never sees the marking.
+//! Each graph declares its ordered model candidates. Leviath executes those
+//! choices as written, with provider routing and any explicit
+//! `allow_user_default` policy handled by Leviath. PolyWright checks whether
+//! declared models are configured and capable, then reports gaps without
+//! rewriting the graph.
 //!
 //! The stages that decide how the work goes (the panel planner's plan, the
 //! coder's discover and plan, project setup's plan, the agent creator's
@@ -42,9 +31,10 @@
 //!
 //! Every output stage submits once and then ends its turn without a tool
 //! call: a model that keeps calling `submit_output` would otherwise keep the
-//! stage going until its iterations run out (Leviath #990). No stage sets a
-//! provider's own parameters, such as a reasoning effort: they would bind it
-//! to one route to Muse rather than the user's (Leviath #991).
+//! stage going until its iterations run out (Leviath #990). Stages may set
+//! Leviath's provider-neutral `model.effort`; provider-specific request
+//! extras are avoided because they can bind a model to one route rather than
+//! the user's provider order.
 //!
 //! The conflict resolver fans out the same way when a landing leaves more
 //! than two files that did not merge: one `resolve_file` worker per file.

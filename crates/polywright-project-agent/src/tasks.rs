@@ -506,7 +506,6 @@ impl Service {
         if let Some(built) = job.and_then(|job| crate::animate::graph(&graph, job)) {
             graph = built;
         }
-        let ambiguous = args.ambiguous || job.is_some_and(|job| job.ambiguous);
         // A project agent's graph is a design, so what this task sends is
         // declared on it; a built-in graph declares its own inputs.
         if self.project_specialist(&args.specialist).is_some() {
@@ -516,13 +515,6 @@ impl Service {
             crate::regions::keep_dialogue(&mut graph);
             self.seed_briefs(&args, &mut graph, &mut context);
             crate::declared::declare_context(&mut graph, &context);
-        }
-        let deeper = self.launch_graph(&mut graph, ambiguous);
-        // Why a stage runs on a deeper model is quiet detail on the run,
-        // never a notice.
-        let mut metadata = metadata;
-        if !deeper.is_empty() {
-            metadata.insert("polywright.models".to_string(), deeper.join(" "));
         }
         let request = TaskRequest {
             task: task.clone(),

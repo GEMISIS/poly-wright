@@ -258,9 +258,26 @@ impl Service {
             .media
             .iter()
             .map(|piece| {
-                let route = self
-                    .project_specialist(&piece.agent)
-                    .and_then(|agent| agent.route);
+                // Pricing follows the models declared by the agent's
+                // blueprint. A legacy saved route must not stand in for its
+                // stage model choices.
+                let route = self.project_specialist(&piece.agent).and_then(|agent| {
+                    let writer = crate::repair::stage_needs(
+                        &agent.graph,
+                        &leviath_core::mime::MimeRegistry::builtin(),
+                    )
+                    .into_iter()
+                    .find(|need| !need.writes.is_empty())?;
+                    let stage = polywright_core::specialist::stage_models(&agent.graph)
+                        .into_iter()
+                        .find(|stage| stage.stage == writer.stage)?;
+                    let model = stage.models.first()?;
+                    let (provider, model) = model.split_once('/')?;
+                    Some(ModelRoute {
+                        provider: provider.to_string(),
+                        model: model.to_string(),
+                    })
+                });
                 (piece, route)
             })
             .collect();

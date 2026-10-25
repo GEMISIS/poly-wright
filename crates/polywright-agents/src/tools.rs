@@ -807,8 +807,9 @@ fn create_specialist() -> ToolSpec {
         CREATE_SPECIALIST,
         "Have the agent creator design a specialist for this project, when no specialist in your \
          list fits the work, or the work needs content they cannot handle. It reads the project \
-         and designs one; PolyWright checks it, routes it to a model that handles its content, \
-         and shows it to the user, who accepts or declines it. The result says which, with the \
+         and designs one; PolyWright checks its declared model choices and capabilities, then \
+         shows it to the user, who accepts or declines it. Leviath executes the ordered choices \
+         in the graph. The result says which, with the \
          new specialist's id to dispatch it by. Call it on its own, as the last call of your \
          turn.",
         json!({
@@ -1055,7 +1056,7 @@ pub(crate) fn specialist_draft() -> Value {
             "needs": content_needs("The content its model must read or write that its kinds do not already say. Usually empty when it consumes or produces kinds."),
             "model_reason": {
                 "type": "string",
-                "description": "Empty when every stage runs on muse-spark-1.3 alone. Otherwise why a stage names another model: the user asked for it, or its content needs one."
+                "description": "Briefly explain why the ordered models and effort fit the workflow, including any output purpose or capability constraint."
             },
             "consumes": kind_refs("The project's kinds it takes in, from `kinds`."),
             "produces": kind_refs("The project's kinds it hands back, from `kinds`: each file its run hands back becomes an item of one of these, by its type."),

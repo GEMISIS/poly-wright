@@ -89,10 +89,15 @@ fn dispatching() -> Rig {
         )]),
         reply("Reported."),
     ]);
-    rig.store
-        .inner
-        .save_specialist(&mine("mesh-checker", vec![obj()], true))
-        .unwrap();
+    let mut specialist = mine("mesh-checker", vec![obj()], true);
+    // This blueprint explicitly asks for the model that reads meshes, so
+    // connecting it makes the held task runnable without rewriting it.
+    for stage in specialist.graph["stages"].as_array_mut().unwrap() {
+        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
+    }
+    specialist.graph["stages"][0]["layout"]["regions"] =
+        json!([{"name": "meshes", "accepts": ["model/obj"]}]);
+    rig.store.inner.save_specialist(&specialist).unwrap();
     rig
 }
 

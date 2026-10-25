@@ -30,10 +30,12 @@
 //! files. Every piece of context a specialist is given is a declared input,
 //! never text folded into the task. A graph also routes its tools' results
 //! to regions of their own (`tool_routing`), so only its own turns fill the
-//! conversation. And
-//! ends in an output stage that submits a Markdown summary. Every stage runs
-//! on [`MUSE_MODEL`] alone, named bare in the graph: the provider
-//! route is the user's Leviath provider order. It never runs on another vendor's model.
+//! conversation. It ends in an output stage that submits a Markdown
+//! summary. Each stage's ordered `model.models` list in its blueprint is
+//! authoritative: PolyWright does not rewrite stage model choices at launch
+//! or dispatch. Leviath executes the listed choices using its configured
+//! providers. PolyWright supplies declared inputs and only the integration
+//! schemas and tools required by its own task interface.
 //!
 //! The panel designer is the one specialist with more: it also takes
 //! `storage`, where its panels are kept, its `scope`, the `recipes`, the

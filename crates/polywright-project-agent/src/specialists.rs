@@ -3,11 +3,7 @@
 //!
 //! The agent creator runs as a task and answers with a
 //! [`SpecialistDraft`] as JSON. PolyWright keeps its shell at "ask", holds
-//! every stage to Meta's Muse Spark ([`model_problems`]: another model only
-//! with the draft's stated `model_reason`, which the saved specialist
-//! keeps), turns off the user's default model behind each stage
-//! ([`no_stand_in`]), puts the model that handles its content first in every
-//! stage's model list when one is set up, and checks the graph with the
+//! stage choices as declared, and checks the graph with the
 //! backend (a dry run). A design that breaks the model rule is shown with
 //! the problem, and can only be declined.
 //! Saving it is a two-way door: the user's preferences may let the Project
@@ -21,7 +17,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
-use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
+use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::NoticeTone;
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
@@ -384,7 +380,7 @@ impl Service {
             );
             let route = match &status {
                 Some(CapabilityStatus::Available { route }) => Some(route.clone()),
-                _ => specialist.route.clone(),
+                _ => None,
             };
             AgentSummary {
                 id: specialist.id,
@@ -610,20 +606,9 @@ fn ask_in(owner: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// The model every specialist runs on unless it says why not: Meta's Muse
-/// Spark, named bare: their provider preference picks the route.
+/// Meta's Muse Spark, used when the Project Agent checks its own ability to
+/// read content; each specialist declares its own models in its graph.
 pub(crate) const MUSE: &str = "muse-spark-1.3";
-
-/// Turn off the user's own default model behind every stage's list, so a
-/// stage runs on what it names or fails plainly, never on a model nobody
-/// chose for it.
-pub(crate) fn no_stand_in(graph: &mut Value) {
-    for stage in stages_mut(graph) {
-        if let Some(model) = stage.get_mut("model").and_then(Value::as_object_mut) {
-            model.insert("allow_user_default".to_string(), Value::Bool(false));
-        }
-    }
-}
 
 /// Take any revisit budget off the stages that hand the run's answer back
 /// (`mode = "output"`, `require_output`, or no edge leading on): the stages
@@ -719,7 +704,7 @@ fn media_family(mime: &Value) -> Option<String> {
     (MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*")).then(|| format!("{family}/*"))
 }
 
-/// Every stage of `graph` that is an object, to change.
+/// Every stage of `graph` that is an object, for graph integration repairs.
 fn stages_mut(graph: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<String, Value>> {
     graph
         .get_mut("stages")
@@ -729,33 +714,9 @@ fn stages_mut(graph: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<St
         .filter_map(Value::as_object_mut)
 }
 
-/// `graph` with `route` first in every stage's model list. A stage that
-/// names no model gets just `route`; one that names its model some other
-/// way is left as it is.
-pub(crate) fn routed(mut graph: Value, route: &ModelRoute) -> Value {
-    let entry = json!({"provider": route.provider, "model": route.model});
-    for stage in stages_mut(&mut graph) {
-        let model = stage
-            .entry("model")
-            .or_insert_with(|| json!({"models": []}));
-        if let Some(models) = model.get_mut("models").and_then(Value::as_array_mut) {
-            models.retain(|known| *known != entry);
-            models.insert(0, entry.clone());
-        }
-    }
-    graph
-}
-
-/// A project specialist as the task machinery runs it, routed to `route`
-/// when one is given.
-pub(crate) fn as_definition(
-    specialist: &ProjectSpecialist,
-    route: Option<&ModelRoute>,
-) -> SpecialistDefinition {
-    let mut graph = match route {
-        Some(route) => routed(specialist.graph.clone(), route),
-        None => specialist.graph.clone(),
-    };
+/// A project specialist as the task machinery runs it.
+pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinition {
+    let mut graph = specialist.graph.clone();
     // A specialist saved before its design was held to this.
     family_artifacts(&mut graph);
     SpecialistDefinition {

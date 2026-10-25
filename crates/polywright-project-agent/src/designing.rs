@@ -1,45 +1,28 @@
 //! From the agent creator's answer to an agent PolyWright can run, and from
 //! a saved agent to the graph a dispatch runs.
 //!
-//! **Design.** The creator's JSON is parsed, then repaired in code
-//! ([`crate::repair`]): region shapes, a region per consumed kind's media,
-//! and each stage's model, which the resolver picks from what the stage
-//! reads and writes under the routing tables ([`crate::model_routing`]).
-//! `model_reason` and the agent's `needs` are written from those picks, so
-//! the saved agent says truthfully what it runs on. Leviath then checks the
-//! graph; a bare model Leviath routes to a provider that doesn't serve it
-//! is pinned and checked again. A stage whose model needs a provider
-//! connected (or one nobody offers) doesn't stop the design: the user is
-//! offered the provider (or the provider scout) now, and a dispatch waits
-//! for it.
+//! **Design.** The creator's JSON is parsed, then PolyWright repairs graph
+//! integration contracts such as region shapes, consumed media regions, and
+//! input/output bindings. Model choices remain exactly as declared in the
+//! blueprint. PolyWright checks model capability and reports gaps; it does
+//! not rewrite the graph to fix them.
 //!
 //! **Problems** the code can't fix go back to the agent creator with the
 //! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
 //! saying what failed, why and what to do; nothing fails silently.
 //!
-//! Each stage keeps whether its work is defined or open (`clarity`), which
-//! the creator marks and PolyWright fills from the stage's words where it
-//! didn't; it decides at launch whether the stage may run on Muse Wonder
-//! ([`crate::deeper`]). Muse models are named by their one name, whatever
-//! spelling the creator wrote.
-//!
-//! **Dispatch.** [`Service::ready`] checks each stage of a saved agent
-//! against what is set up now: a stage whose named models can't handle its
-//! content runs on the resolver's pick instead, or the dispatch waits for a
-//! provider to be connected. A browsing stage whose model is known, from
-//! the catalog last read, to lack tools or room runs on the resolver's pick
-//! too; with no catalog read yet it is left alone. An agent saved before
-//! stages were marked gets its markings from their words.
+//! **Dispatch.** [`Service::ready`] checks each saved stage's declared models
+//! against the capabilities currently available. The graph runs its ordered
+//! model choices as authored.
 
 use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
-use polywright_core::capability::clarity;
-use polywright_core::capability::resolve::{MUSE_SPARK, Scope, StageNeed, StagePick, bare_id};
+use polywright_core::capability::resolve::{Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::MediaRouting;
-use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
+use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
@@ -54,7 +37,7 @@ use crate::repair;
 use crate::service::Service;
 use crate::specialists::{
     NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
-    keep_asking, kind_issues, merged, merged_kinds, no_stand_in, open_ends,
+    keep_asking, kind_issues, merged, merged_kinds, open_ends,
 };
 use crate::starting::starting_task;
 use crate::tasks::{After, Caller};
@@ -68,7 +51,7 @@ pub(crate) struct Design {
     pub(crate) specialist: ProjectSpecialist,
     /// What is still wrong with it; empty when it can run.
     pub(crate) issues: Vec<String>,
-    /// Which model each stage runs on, in words for the Project Agent.
+    /// A short note that the blueprint's ordered model choices are authoritative.
     pub(crate) routing: String,
     /// The stages that wait for a provider, and where each stands.
     pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
@@ -260,7 +243,6 @@ impl Service {
         let mut graph = draft.graph;
         repair::region_shapes(&mut graph);
         keep_asking(&mut graph);
-        no_stand_in(&mut graph);
         open_ends(&mut graph);
         let mut repairs = repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
         family_artifacts(&mut graph);
@@ -270,9 +252,6 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
-        clarity::mark_missing(&mut graph);
-        crate::deeper::muse_names(&mut graph);
-        crate::deeper::no_wonder(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
@@ -284,48 +263,40 @@ impl Service {
             &kinds,
         );
         repair::assign_purposes(&mut needs, &graph, &known, &hints);
-        let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
-        // A stage that only handles text and makes no tool calls runs on
-        // Muse Spark, named bare (no provider pinned), even when the catalog
-        // lists none. A tool-using text stage keeps the resolver's tool-aware
-        // pick so it can make its calls.
-        for (need, routed) in needs.iter().zip(routed.iter_mut()) {
-            let spark = routed
-                .pick
-                .route()
-                .is_some_and(|route| bare_id(&route.model) == MUSE_SPARK);
-            if need.text_only() && !need.tools && !spark {
-                routed.pick = StagePick::Model {
-                    route: ModelRoute {
-                        provider: String::new(),
-                        model: MUSE_SPARK.to_string(),
-                    },
-                    bare: true,
-                };
+        let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
+        let named = stage_models(&graph);
+        let (project, user) = self.routing_tables();
+        let mut model_issues = Vec::new();
+        for (need, routed) in needs.iter().zip(&routed) {
+            if need.text_only() {
+                continue;
+            }
+            let has_declared_models = named
+                .iter()
+                .find(|stage| stage.stage == need.stage)
+                .is_some_and(|stage| !stage.models.is_empty());
+            if has_declared_models && !declared_supports(need, &named, &snapshot, (&project, &user))
+            {
+                if let Some(name) = routed.pick.name() {
+                    model_issues.push(format!(
+                        "Blueprint stage '{}' declares models that are not configured or capable for its content. A compatible model is available as {name}; update the blueprint's ordered model list to use it.",
+                        need.stage
+                    ));
+                }
             }
         }
-        let picks: Vec<(String, StagePick)> = needs
-            .iter()
-            .zip(&routed)
-            .map(|(need, routed)| (need.stage.clone(), routed.pick.clone()))
-            .collect();
-        repair::apply_picks(&mut graph, &picks);
         let waiting: Vec<(StageNeed, CapabilityStatus)> = needs
             .iter()
             .zip(&routed)
-            .filter_map(|(need, routed)| waits(&routed.pick).map(|status| (need.clone(), status)))
-            .collect();
-        let model_reason: Vec<&str> = needs
-            .iter()
-            .zip(&routed)
             .filter(|(need, _)| !need.text_only())
-            .map(|(_, routed)| routed.reason.as_str())
+            .filter_map(|(need, routed)| waits(&routed.pick).map(|status| (need.clone(), status)))
             .collect();
         let mut issues = self
             .checked(&graph, &waiting)
             .map_err(Unusable::Elsewhere)?;
         issues.splice(0..0, repair::workflow_problems(&graph));
         issues.splice(0..0, repair::region_problems(&graph));
+        issues.splice(0..0, model_issues);
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());
@@ -340,7 +311,7 @@ impl Service {
             regions: region_choices,
             needs: merged(&declared, &repair::all_content(&needs)),
             route: None,
-            model_reason: model_reason.join(" "),
+            model_reason: draft.model_reason,
             graph,
             created_at: Utc::now(),
             consumes,
@@ -348,7 +319,9 @@ impl Service {
         };
         issues.extend(kind_issues(&specialist, &kinds));
         Ok(Design {
-            routing: routing_words(&picks),
+            routing:
+                "Stage model choices are declared in the blueprint and run in their listed order."
+                    .to_string(),
             specialist,
             issues,
             waiting,
@@ -374,13 +347,10 @@ impl Service {
         Ok(issues.into_iter().filter(|issue| !waits(issue)).collect())
     }
 
-    /// What Leviath's dry run of `graph` finds, without its stages'
-    /// clarity markings, which Leviath doesn't know.
+    /// What Leviath's dry run of the graph finds, exactly as declared by its author.
     fn validated(&self, graph: &Value) -> Result<Vec<String>, String> {
-        let mut graph = graph.clone();
-        clarity::take(&mut graph);
         self.runtime
-            .block_on(self.backend.validate_graph(graph))
+            .block_on(self.backend.validate_graph(graph.clone()))
             .map_err(|error| {
                 format!(
                     "Could not check the design with the task runner ({error}). Try \
@@ -389,10 +359,10 @@ impl Service {
             })
     }
 
-    /// The graph a dispatch of `specialist` runs, with each stage on a model
-    /// that can handle its content now; or where a stage waits.
+    /// The graph a dispatch of `specialist` runs as authored, or why a
+    /// declared model choice cannot run with the current configuration.
     pub(crate) fn ready(&self, specialist: &ProjectSpecialist) -> Result<Ready, String> {
-        let mut definition = as_definition(specialist, None);
+        let mut definition = as_definition(specialist);
         let (kinds, registry) = self.kinds()?;
         repair::region_shapes(&mut definition.graph);
         let facts = regions::Facts {
@@ -427,10 +397,7 @@ impl Service {
                 ));
             }
         }
-        clarity::mark_missing(&mut definition.graph);
-        crate::deeper::muse_names(&mut definition.graph);
         let needs = repair::stage_needs_for(specialist, &definition.graph, &kinds, &registry);
-        self.reroute_browsing(&mut definition.graph, &needs);
         let named = stage_models(&definition.graph);
         let media: Vec<StageNeed> = needs.into_iter().filter(|need| !need.text_only()).collect();
         if media.is_empty() {
@@ -443,14 +410,15 @@ impl Service {
             .filter(|need| !covered(need, &named, &snapshot, (&project, &user)))
             .collect();
         let routed = self.route_stages(&uncovered, Scope::Agent, &snapshot);
-        let mut picks = Vec::new();
         for (need, routed) in uncovered.iter().zip(routed) {
             if let Some(status) = waits(&routed.pick) {
                 return Ok(Ready::Hold(Box::new((need.clone(), status))));
             }
-            picks.push((need.stage.clone(), routed.pick));
+            return Err(format!(
+                "Saved agent stage '{}' declares models that cannot handle its media. Update its blueprint to declare a compatible model (suggested: {}).",
+                need.stage, routed.reason
+            ));
         }
-        repair::apply_picks(&mut definition.graph, &picks);
         Ok(Ready::Run(Box::new(definition)))
     }
 }
@@ -516,6 +484,35 @@ fn covered(
         .any(|model| names.iter().any(|name| is_named(model, name)))
 }
 
+/// Whether one of the blueprint's named models has the declared capability,
+/// even when its provider still needs connecting. Configuration is handled
+/// separately by `waits`, so a valid blueprint is not rewritten or returned
+/// for redesign just because its chosen provider is not set up yet.
+fn declared_supports(
+    need: &StageNeed,
+    named: &[StageModels],
+    (models, _, _): &Snapshot,
+    (project, user): (&MediaRouting, &MediaRouting),
+) -> bool {
+    let names = named
+        .iter()
+        .find(|stage| stage.stage == need.stage)
+        .map(|stage| stage.models.as_slice())
+        .unwrap_or_default();
+    let content = need.content();
+    models
+        .iter()
+        .filter(|model| need.runs_on(model, &content))
+        .filter(|model| {
+            !need.purpose.as_deref().is_some_and(|purpose| {
+                project.is_unfit(&model.model, purpose)
+                    || user.is_unfit(&model.model, purpose)
+                    || suits_all(model, &content) == Fitness::Unfit
+            })
+        })
+        .any(|model| names.iter().any(|name| is_named(model, name)))
+}
+
 /// Whether `name`, as a stage's model list writes it, names `model`: a
 /// Muse model by any of its spellings ([`bare_id`]).
 pub(crate) fn is_named(model: &ModelInfo, name: &str) -> bool {
@@ -534,21 +531,6 @@ pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option
         .into_iter()
         .flatten()
         .find_map(crate::focus::one_line)
-}
-
-/// Which model each stage runs on, in words.
-fn routing_words(picks: &[(String, StagePick)]) -> String {
-    let stages: Vec<String> = picks
-        .iter()
-        .map(|(stage, pick)| match pick.name() {
-            Some(name) => format!("{stage} on {name}"),
-            None => format!("{stage} waits for a model"),
-        })
-        .collect();
-    format!(
-        "PolyWright chose each stage's model: {}.",
-        stages.join(", ")
-    )
 }
 
 #[cfg(test)]

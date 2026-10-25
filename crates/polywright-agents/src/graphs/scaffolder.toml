@@ -138,8 +138,7 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
-clarity = "by_task"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
 # file again.
@@ -236,8 +235,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "build"
 description = "Create the starting setup, with its README when it helps"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
@@ -312,8 +310,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3
@@ -372,8 +369,7 @@ carry = { compact = { prompt = "Summarize the required fixes as a numbered list.
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
 max_iterations = 8
@@ -400,8 +396,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what was set up"
-clarity = "defined"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8
