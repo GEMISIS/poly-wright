@@ -140,6 +140,7 @@ fn agents() -> Vec<AgentSummary> {
         }],
         route: None,
         status: None,
+        stages: Vec::new(),
     };
     vec![
         agent("Sprite artist", "image/png"),

@@ -12,6 +12,10 @@
 //! - **Anything else**: the configured model that covers every type, a Muse
 //!   model first (such as `muse-image-1.0` for pictures), then the user's
 //!   provider order, then the lowest price.
+//! - **Only some of what it reads**: an agent's stage still runs on the
+//!   model that makes what it makes, or, when it makes nothing, the text
+//!   model that reads the most. What it doesn't take reaches it as text
+//!   standing in ([`stand_ins`]), as Leviath delivers it.
 //! - **Nothing configured covers it**: a provider the user could connect
 //!   ([`StagePick::Connect`]), or nothing known at all ([`StagePick::Unknown`]).
 //!
@@ -329,7 +333,8 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .cloned()
             .collect();
         let mut makers: Vec<&ModelInfo> = configured
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|model| handles(model, &makes) && suits_all(model, &makes) != Fitness::Unfit)
             .collect();
         makers.sort_by_key(|model| {
@@ -337,6 +342,22 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             (missed, key(model, &makes, catalog.order, need))
         });
         if let Some(best) = makers.first() {
+            return chosen(best, catalog);
+        }
+    }
+    // Likewise an agent's stage that only reads runs on a text model: what
+    // it reads that no model set up takes reaches it as text standing in.
+    // Of the models that run it, the one that reads the most.
+    if scope == Scope::Agent && need.writes.is_empty() {
+        let mut readers: Vec<&ModelInfo> = configured
+            .into_iter()
+            .filter(|model| need.runs_on(model, &[]))
+            .collect();
+        readers.sort_by_key(|model| {
+            let missed = needs.len() - read_count(model, &needs);
+            (missed, key(model, &needs, catalog.order, need))
+        });
+        if let Some(best) = readers.first() {
             return chosen(best, catalog);
         }
     }
@@ -635,11 +656,14 @@ fn with_stand_ins(
     catalog: &Catalog<'_>,
 ) -> String {
     let missed = stand_ins(need, pick, catalog);
+    let why = match need.writes.is_empty() {
+        true => "no model set up that runs it reads that",
+        false => "no model set up both reads that and makes what it makes",
+    };
     match missed.is_empty() {
         true => said,
         false => format!(
-            "{said} It reads {} as text standing in: no model set up both reads that and makes \
-             what it makes.",
+            "{said} It reads {} as text standing in: {why}.",
             missed.join(", ")
         ),
     }

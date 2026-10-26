@@ -72,6 +72,16 @@ fn needs_read_as_sentences() {
 }
 
 #[test]
+fn stages_and_sentences_start_with_a_capital() {
+    assert_eq!(stage_name("generate"), "Generate stage");
+    assert_eq!(stage_name("plan_sounds"), "Plan sounds stage");
+    assert_eq!(stage_name("mix-down"), "Mix down stage");
+    assert_eq!(stage_name(""), " stage");
+    assert_eq!(sentence("no model"), "No model");
+    assert_eq!(sentence(""), "");
+}
+
+#[test]
 fn tools_and_permissions_read_as_what_the_specialist_may_do() {
     let coder = json!({
         "tool_permissions": {"read_file": "allow", "edit_file": "ask", "shell": "ask", "bash": "deny"},

@@ -17,19 +17,21 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
+use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::NoticeTone;
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::kind::{KindCatalog, KindRef};
-use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
+use polywright_core::specialist::{AgentSummary, ProjectSpecialist, StageStatus, stage_models};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
 use serde_json::{Value, json};
 
 use crate::calls::agent_decision;
 use crate::capabilities::catalog_text;
+use crate::designing::stage_status_declared;
 use crate::policy;
 use crate::repair;
 use crate::service::Service;
@@ -333,12 +335,6 @@ impl Service {
     /// The built-in specialists, then the project's own, each with the model
     /// it routes to and whether its needs are met now.
     pub(crate) fn agent_summaries(&self) -> Vec<AgentSummary> {
-        let specialists = self.project_specialists();
-        let snapshot = specialists
-            .iter()
-            .any(|specialist| !specialist.needs.is_empty())
-            .then(|| self.snapshot().ok())
-            .flatten();
         let mut list: Vec<AgentSummary> = self
             .catalog
             .specialists
@@ -352,46 +348,70 @@ impl Service {
                 needs: Vec::new(),
                 route: None,
                 status: None,
+                stages: Vec::new(),
             })
             .collect();
         // A specialist over kinds lists what its kinds need too. Each stage
-        // that handles media is checked on its own: the first that can't
-        // run now says where it stands, else the first one's model.
+        // that handles content beyond text is checked on its own, on the
+        // models it declares: the card says where the worst one stands.
         let kinds = self.kinds().ok();
-        list.extend(specialists.into_iter().map(|specialist| {
+        let specialists: Vec<(ProjectSpecialist, Vec<StageNeed>)> = self
+            .project_specialists()
+            .into_iter()
+            .map(|specialist| {
+                let stages = kinds.as_ref().map_or_else(Vec::new, |(catalog, registry)| {
+                    repair::stage_needs_for(&specialist, &specialist.graph, catalog, registry)
+                        .into_iter()
+                        .filter(|stage| !stage.text_only())
+                        .collect()
+                });
+                (specialist, stages)
+            })
+            .collect();
+        let snapshot = specialists
+            .iter()
+            .any(|(_, stages)| !stages.is_empty())
+            .then(|| self.snapshot().ok())
+            .flatten();
+        let tables = snapshot.as_ref().map(|_| self.routing_tables());
+        list.extend(specialists.into_iter().map(|(specialist, stages)| {
             let needs = match &kinds {
                 Some((catalog, registry)) => specialist.content_needs(catalog, registry),
                 None => specialist.needs.clone(),
             };
-            let status = snapshot.as_ref().zip(kinds.as_ref()).and_then(
-                |(snapshot, (catalog, registry))| {
-                    let stages =
-                        repair::stage_needs_for(&specialist, &specialist.graph, catalog, registry);
-                    let statuses: Vec<CapabilityStatus> = stages
+            let named = stage_models(&specialist.graph);
+            let stages: Vec<StageStatus> = snapshot
+                .as_ref()
+                .zip(tables.as_ref())
+                .map(|(snapshot, (project, user))| {
+                    stages
                         .iter()
-                        .filter(|stage| !stage.text_only())
-                        .map(|stage| self.status_for(&stage.content(), snapshot))
-                        .collect();
-                    let waiting = statuses
-                        .iter()
-                        .find(|status| !matches!(status, CapabilityStatus::Available { .. }));
-                    waiting.or(statuses.first()).cloned()
-                },
-            );
-            let route = match &status {
-                Some(CapabilityStatus::Available { route }) => Some(route.clone()),
-                _ => None,
-            };
-            AgentSummary {
+                        .map(|stage| {
+                            stage_status_declared(stage, &named, snapshot, (project, user))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut summary = AgentSummary {
                 id: specialist.id,
                 name: specialist.name,
                 description: specialist.description,
                 built_in: false,
                 read_only: specialist.read_only,
                 needs,
-                route,
-                status,
-            }
+                route: None,
+                status: None,
+                stages,
+            };
+            summary.status = summary
+                .blocked()
+                .or(summary.stages.first())
+                .map(|stage| stage.status.clone());
+            summary.route = match &summary.status {
+                Some(CapabilityStatus::Available { route }) => Some(route.clone()),
+                _ => None,
+            };
+            summary
         }));
         list
     }

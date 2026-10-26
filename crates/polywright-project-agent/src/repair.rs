@@ -598,8 +598,9 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
 }
 
 /// Stage requirements from the blueprint's graph. A declared input need is
-/// attached only to stages whose visible regions accept that type; it never
-/// becomes an implicit requirement of every tool-using stage.
+/// attached only to stages whose visible regions accept that type by name
+/// or family; it never becomes an implicit requirement of every tool-using
+/// stage, and a region that takes anything (`*/*`) attaches nothing.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,
@@ -619,10 +620,10 @@ pub(crate) fn stage_needs_with(
             .flatten()
             .filter_map(|(mime, region)| Some((mime.as_str(), region.as_str()?)))
             .collect::<Vec<_>>();
-        for want in declared.iter().filter(|want| {
-            want.direction == Direction::Read
-                && !matches!(want.mime.split_once('/'), Some(("text" | "*", _)) | None)
-        }) {
+        for want in declared
+            .iter()
+            .filter(|want| want.direction == Direction::Read && needs_a_model(&want.mime, registry))
+        {
             let visible = layout["regions"]
                 .as_array()
                 .into_iter()
@@ -637,6 +638,7 @@ pub(crate) fn stage_needs_with(
                             .any(|(mime, target)| *target == name && overlaps(mime, &want.mime))
                         && strings(region.get("accepts"))
                             .iter()
+                            .filter(|accepts| needs_a_model(accepts, registry))
                             .any(|accepts| overlaps(accepts, &want.mime))
                 });
             if visible {

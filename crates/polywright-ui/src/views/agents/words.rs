@@ -93,6 +93,20 @@ pub(crate) fn can_phrase(needs: &[ContentNeed]) -> String {
     parts.join(" and ")
 }
 
+/// `text` with its first letter capitalized.
+pub(crate) fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// An agent stage's name to show: `Plan sounds stage` for `plan_sounds`.
+pub(crate) fn stage_name(stage: &str) -> String {
+    let words = stage.replace(['_', '-'], " ");
+    format!("{} stage", sentence(words.trim()))
+}
+
 /// A model request's title: `Needs a model that can read 3D models (.obj)`.
 pub(crate) fn needs_title(needs: &[ContentNeed]) -> String {
     if needs.is_empty() {

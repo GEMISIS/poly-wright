@@ -9,7 +9,7 @@ use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{CHECK_CAPABILITY, CheckCapabilityArgs, DISPATCH_SPECIALIST};
 use polywright_core::capability::{
-    CapabilityStatus, ConnectHow, ConnectOutcome, ProviderAuth, ScoutFinding,
+    CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, ProviderAuth, ScoutFinding,
 };
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door};
@@ -89,14 +89,19 @@ fn dispatching() -> Rig {
         )]),
         reply("Reported."),
     ]);
-    let mut specialist = mine("mesh-checker", vec![obj()], true);
+    // Binary meshes: an .obj is text, which any model reads.
+    let glb = ContentNeed {
+        mime: "model/gltf-binary".to_string(),
+        ..obj()
+    };
+    let mut specialist = mine("mesh-checker", vec![glb], true);
     // This blueprint explicitly asks for the model that reads meshes, so
     // connecting it makes the held task runnable without rewriting it.
     for stage in specialist.graph["stages"].as_array_mut().unwrap() {
         stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
     }
     specialist.graph["stages"][0]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/obj"]}]);
+        json!([{"name": "meshes", "accepts": ["model/gltf-binary"]}]);
     rig.store.inner.save_specialist(&specialist).unwrap();
     rig
 }
@@ -354,8 +359,8 @@ fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
         Event::Notice {
             level: NoticeLevel::Info,
             // The held stage's own needs: the one that waits for a model.
-            text: "mesh-checker name didn't run: it needs a model that can read model/obj (its \
-                   inspect stage reads it)."
+            text: "mesh-checker name didn't run: it needs a model that can read \
+                   model/gltf-binary (its inspect stage reads it)."
                 .to_string(),
         }
     );

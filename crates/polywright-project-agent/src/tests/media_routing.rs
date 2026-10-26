@@ -899,16 +899,17 @@ fn a_check_that_fails_is_not_sent_back() {
 
 #[test]
 fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
-    // An agent that reads meshes, then speaks: two stages, two providers.
+    // An agent that reads binary meshes, then speaks: two stages, two
+    // providers.
     let graph = json!({
         "entry": "inspect",
         "edges": [{"from": "inspect", "to": "speak"}],
         "layout": {"regions": [
             {"name": "task", "kind": "pinned"},
-            {"name": "meshes", "accepts": ["model/obj"]}
+            {"name": "meshes", "accepts": ["model/gltf-binary"]}
         ]},
         "stages": [
-            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "meshes", "accepts": ["model/obj"]}]}, "model": {"models": [{"provider": "acme", "model": "mesh-1"}]}},
+            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "meshes", "accepts": ["model/gltf-binary"]}]}, "model": {"models": [{"provider": "acme", "model": "mesh-1"}]}},
             {"name": "speak", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
              "model": {"models": [{"provider": "voices", "model": "voice-1"}]},
              "output_routing": {"audio/*": "task"}}
@@ -954,7 +955,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
         narrator.graph = graph.clone();
         narrator.needs = vec![polywright_core::capability::ContentNeed {
             purpose: None,
-            mime: "model/obj".to_string(),
+            mime: "model/gltf-binary".to_string(),
             direction: Direction::Read,
             why: "it reads the meshes".to_string(),
         }];

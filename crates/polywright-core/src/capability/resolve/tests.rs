@@ -718,9 +718,32 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
         reason_in(&three, &unknown, &catalog_more),
         reason(&three, &unknown)
     );
-    let none = need("x", &["image/*", "model/obj"], &[], false);
+    // A stage that only reads runs on the model that reads the most, what
+    // it doesn't take reaching it as text standing in.
+    let reads = need("x", &["image/*", "model/obj"], &[], false);
+    let reader = resolve(&reads, &catalog, Scope::Agent);
+    assert_eq!(reader.name().as_deref(), Some("a/reader"));
+    assert_eq!(stand_ins(&reads, &reader, &catalog), ["model/obj"]);
+    assert!(reason_in(&reads, &reader, &catalog).ends_with(
+        "It reads model/obj as text standing in: no model set up that runs it reads that."
+    ),);
+    // In the app it still goes to an agent; and with nothing set up that
+    // could run it, nothing is known.
     assert_eq!(
-        resolve(&none, &catalog, Scope::Agent),
+        resolve(&reads, &catalog, Scope::InApp),
+        StagePick::Offload {
+            mime: "model/obj".to_string()
+        }
+    );
+    let browsing = need("x", &["image/*", "model/obj"], &[], true);
+    let toolless_models: Vec<ModelInfo> = models.iter().cloned().map(toolless).collect();
+    let bare = Catalog {
+        models: &toolless_models,
+        providers: &[],
+        order: &[],
+    };
+    assert_eq!(
+        resolve(&browsing, &bare, Scope::Agent),
         StagePick::Unknown {
             mime: "model/obj".to_string()
         }

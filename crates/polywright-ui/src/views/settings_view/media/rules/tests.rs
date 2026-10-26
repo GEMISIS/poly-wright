@@ -291,6 +291,7 @@ fn agents_use_the_rules_that_govern_their_needs() {
         }],
         route: None,
         status: None,
+        stages: Vec::new(),
     };
     let agents = [
         agent("Sprite artist", "image/png", Direction::Write),

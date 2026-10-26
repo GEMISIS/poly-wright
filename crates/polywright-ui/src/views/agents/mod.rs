@@ -252,19 +252,52 @@ fn made_here(
     }
 }
 
-/// Whether an agent's model is ready, in words, with its tone.
+/// Whether an agent's model is ready, in words, with its tone. For a
+/// project agent the worst stage speaks, by name and with only its own
+/// needs: "Generate stage: no model you have can make audio".
 pub(crate) fn status_words(agent: &AgentSummary) -> (String, Tone) {
-    match &agent.status {
-        None | Some(CapabilityStatus::Available { .. }) => ("Ready".to_string(), Tone::Success),
-        Some(CapabilityStatus::NeedsProvider { offer }) => (
-            format!("Needs {} connected", offer.provider.name),
-            Tone::Warning,
-        ),
-        Some(CapabilityStatus::Unknown) => (
-            format!("No model you have can {}", words::can_phrase(&agent.needs)),
-            Tone::Warning,
-        ),
-    }
+    let blocked = agent.blocked();
+    let needs = blocked.map_or(agent.needs.as_slice(), |stage| stage.needs.as_slice());
+    let said = match &agent.status {
+        None | Some(CapabilityStatus::Available { .. }) => {
+            return ("Ready".to_string(), Tone::Success);
+        }
+        Some(CapabilityStatus::NeedsProvider { offer }) => {
+            format!("needs {} connected", offer.provider.name)
+        }
+        Some(CapabilityStatus::Unknown) => {
+            format!("no model you have can {}", words::can_phrase(needs))
+        }
+    };
+    let text = match blocked {
+        Some(stage) => format!("{}: {said}", words::stage_name(&stage.stage)),
+        None => words::sentence(&said),
+    };
+    (text, Tone::Warning)
+}
+
+/// What an agent's stages read as text standing in, because no model they
+/// run on takes it: "Plan stage reads audio as text". `None` when nothing
+/// does.
+pub(crate) fn stand_in_note(agent: &AgentSummary) -> Option<String> {
+    let notes: Vec<String> = agent
+        .stages
+        .iter()
+        .filter(|stage| !stage.stand_in_reads.is_empty())
+        .map(|stage| {
+            let names: Vec<String> = stage
+                .stand_in_reads
+                .iter()
+                .map(|mime| words::content_name(mime))
+                .collect();
+            format!(
+                "{} reads {} as text",
+                words::stage_name(&stage.stage),
+                names.join(" and ")
+            )
+        })
+        .collect();
+    (!notes.is_empty()).then(|| notes.join(" · "))
 }
 
 /// The model an agent routes to, in words.
@@ -319,6 +352,9 @@ fn agent_card(ui: &mut Ui, agent: &AgentSummary, agents: &Agents, out: &mut Out<
                 }
                 fact(ui, "Model", &model_words(agent));
                 status_fact(ui, agent);
+                if let Some(note) = stand_in_note(agent) {
+                    quiet_fact(ui, &note);
+                }
             });
         });
     });
@@ -345,6 +381,17 @@ fn status_fact(ui: &mut Ui, agent: &AgentSummary) {
             .circle_filled(dot.center(), 3.5, p.tone_dot(tone));
         let words = p.tone(tone);
         ui.add(egui::Label::new(Text::Callout.color(text, words)).wrap());
+    });
+}
+
+/// A soft note under an agent's facts, in the value column: something to
+/// know, not to fix.
+fn quiet_fact(ui: &mut Ui, note: &str) {
+    let p = colors(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        ui.allocate_exact_size(vec2(FACT_LABEL, 16.0), Sense::hover());
+        ui.add(egui::Label::new(Text::Caption.color(note, p.text_tertiary)).wrap());
     });
 }
 
