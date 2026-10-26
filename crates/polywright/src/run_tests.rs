@@ -2,13 +2,14 @@ use std::cell::RefCell;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::profile::BaseDirs;
 use polywright_core::recents::{MemoryRecentsStore, RecentEntry, RecentsError};
 use polywright_core::setup::KeyOrigin;
 use polywright_core::{Command, ConversationId, Event, Secret};
-use polywright_testkit::{TempProject, tracing_guard};
+use polywright_testkit::{TempProject, tracing_guard, wait_until};
 
 use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, ready_report};
@@ -213,7 +214,28 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
     };
     let tools = FakeTools::default();
     let start = |request: ServiceRequest| seams.service.start(request);
-    let wait = || seams.service.wait();
+    // `chat` and `new --cli` read stdin on a thread, and their prompt waits
+    // on the service until a line arrives. A wait while that thread still
+    // has lines to hand over is spent on it, so the fake service plays its
+    // steps as if the script had been typed ahead, as a pipe has.
+    let reads_lines = list.first() == Some(&"chat") || list.contains(&"--cli");
+    let lines = crate::fakes::typed_lines(seams.stdin).len();
+    let read = Arc::new(AtomicUsize::new(0));
+    let wake: polywright_core::Repaint = {
+        let read = Arc::clone(&read);
+        Arc::new(move || {
+            read.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let wait = || {
+        let reading = reads_lines && read.load(Ordering::SeqCst) < lines;
+        wait_until("stdin read", &mut || {
+            !reading || read.load(Ordering::SeqCst) >= lines
+        });
+        if !reading {
+            seams.service.wait();
+        }
+    };
     let code = run_from(
         args(list),
         Host {
@@ -234,7 +256,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             sandbox_tools: &tools,
             run_service: &start,
             wait: &wait,
-            wake: Arc::new(|| {}),
+            wake,
             spawn_app: &crate::surface_test::tests::fake_spawn,
             panel_validator: &|| (Arc::new(|_, _| pipeui_core::Report::new()), None),
         },
