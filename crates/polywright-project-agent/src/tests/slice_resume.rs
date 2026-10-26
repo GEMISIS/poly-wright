@@ -48,7 +48,7 @@ fn slice_first(mut rig: Rig) -> Rig {
 fn a_piece_that_ended_while_away_is_taken_and_the_build_goes_on() {
     use CreationStep::*;
     let mut record = sliced(&[SaveConfig, Scaffold, SlicePlan, ApproveSlice], SliceBuild);
-    let code = format!("{SLICE_PART}code_0");
+    let code = format!("{SLICE_PART}code");
     record.tasks.insert(code.clone(), TaskId("c".to_string()));
     record
         .tasks

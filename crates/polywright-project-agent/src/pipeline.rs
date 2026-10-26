@@ -337,6 +337,7 @@ impl Service {
         let plan = result
             .filter(|_| *status == TaskStatus::Succeeded)
             .and_then(|result| serde_json::from_str::<PanelsPlanned>(result.summary.trim()).ok())
+            .map(|plan| self.buildable(task, plan))
             .filter(|plan| !plan.panels.is_empty());
         let mut state = self.state();
         let designer = state

@@ -13,9 +13,12 @@
 //!   planner said ([`Jobs::covers`]), for a panel that is there.
 //!
 //! The check is exact, so it needs no model: the judgement is the
-//! planner's, which the gaps go back to once, with the panels it made. What
-//! is still uncovered after that is reported, in the step and the
-//! conversation.
+//! planner's, which the gaps go back to once ([`GAP_TASK`]), asked only for
+//! new panels that close them. The panels there are stay as they are: they
+//! are read-only in the run's scope, and a brief for one is never built, so
+//! only the new panels are. A round that plans no new panel builds nothing
+//! and ends there. What is still uncovered after that is reported, in the
+//! step and the conversation.
 //!
 //! **Updating the panels.** Once the project is set up, a kind or an agent
 //! added since its jobs were worked out ([`Jobs::seen`]) is noticed after
@@ -65,8 +68,20 @@ const TEXT_TYPES: [&str; 6] = [
 const ITEM_SINKS: [&str; 3] = ["item_update", "item_part", "item_create"];
 
 /// What the gap review sends back to the planner starts so.
-pub(crate) const GAPS_BACK: &str = "A review of the panels you made found these gaps. Plan the \
-    panels that close them, adding to the panels there are:";
+pub(crate) const GAPS_BACK: &str = "A review of the panels you made found these gaps. Plan only \
+    new panels that close them: the panels there are stay as they are, so plan none of them \
+    again, and when no new panel would close a gap, plan none:";
+
+/// The panel designer's task when the gaps go back to it.
+pub(crate) const GAP_TASK: &str = "Plan and build only the new panels that close the gaps \
+    `request` lists. The existing panels, in `scope`, stay as they are: plan none of them \
+    again. When no new panel would close a gap, plan no panels.";
+
+/// The panel designer task's title when the gaps go back to it.
+pub(crate) const GAP_TITLE: &str = "Close the panels' gaps";
+
+/// What the Panels step says when the gap round planned no new panel.
+pub(crate) const NO_NEW_PANELS: &str = "No new panels for the gaps";
 
 /// What the GapReview step says when nothing is uncovered.
 pub(crate) const NO_GAPS: &str = "Everything has a place";

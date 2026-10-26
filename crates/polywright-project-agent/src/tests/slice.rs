@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
 use super::designer::{answer, finish, running_in, with_designer};
 use super::support::*;
-use crate::gaps::{GAPS_BACK, NO_GAPS};
+use crate::gaps::{GAP_TASK, GAPS_BACK, NO_GAPS, NO_NEW_PANELS};
 use crate::panels::PANEL_DESIGNER;
 use crate::slice::{APPROVE_PROMPT, FROM_JOBS, JOBS_TASK_TEXT, SLICE_TASK, WAITING_APPROVAL};
-use crate::slice_build::SMOKE_TASK;
+use crate::slice_build::CODE_TASK;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_testkit::wait_until;
 
@@ -227,51 +227,41 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         answer: Answer::Option(0),
     });
 
-    // The items are saved at once; the code starts; the media's agent isn't
-    // there, which is said, and the rest go on.
+    // The items are saved at once; all of the code starts as one task, with
+    // its wiring and the smoke commands; the media's agent isn't there,
+    // which is said, and the rest go on.
     let code = h.task_started();
     let coder = started(&h, &code);
     assert_eq!(coder.specialist, "coder");
-    assert!(
-        coder
-            .instructions
-            .contains("The files it makes: src/level.js.")
+    assert!(coder.instructions.starts_with(CODE_TASK));
+    for part in [
+        "Goal 1: The level and its spawn point.\nThe files it makes: src/level.js.",
+        "Then wire them together: Load the slime's sprite in the level.",
+        "- enemy/slime (sprite): A green slime.",
+    ] {
+        assert!(coder.instructions.contains(part), "{}", coder.instructions);
+    }
+    assert!(coder.instructions.ends_with("node src/level.js"));
+    assert_eq!(
+        coder.acceptance,
+        [
+            "Goal 1 is done: The level and its spawn point. (in src/level.js)",
+            "The goals are wired together: Load the slime's sprite in the level.",
+            "This runs and passes: node src/level.js",
+        ]
     );
     let slime = ItemKey::parse("enemy/slime").unwrap();
     assert!(h.rig.store.inner.load_item(&slime).unwrap().is_some());
-    finish(&h, &code, TaskStatus::Succeeded, "Made the level.");
-    let wire = h.task_started();
-    let wiring = started(&h, &wire);
-    assert!(
-        wiring
-            .instructions
-            .contains("Load the slime's sprite in the level.")
-    );
-    assert!(
-        wiring
-            .instructions
-            .contains("- slice_items: made 1 of 1 items")
-    );
-    assert!(
-        wiring
-            .instructions
-            .contains("couldn't start: there is no agent \"ghost-artist\"")
-    );
-    finish(&h, &wire, TaskStatus::Succeeded, "Wired.");
-    let smoke = h.task_started();
-    let smoking = started(&h, &smoke);
-    assert!(smoking.instructions.starts_with(SMOKE_TASK));
-    assert!(smoking.instructions.ends_with("node src/level.js"));
     finish(
         &h,
-        &smoke,
+        &code,
         TaskStatus::Failed {
             message: "it crashed".to_string(),
         },
         "",
     );
     let built = reached(&mut h, CreationStep::SliceBuild, StepState::Done);
-    assert_eq!(built.detail.as_deref(), Some("5 pieces, 2 didn't finish"));
+    assert_eq!(built.detail.as_deref(), Some("3 pieces, 2 didn't finish"));
 
     // The jobs are worked out from what the slice made, and kept.
     let deriver = h.task_started();
@@ -281,7 +271,7 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
     let built = context(&deriving, "slice");
     assert!(built.starts_with("One level with a slime."), "{built}");
     assert!(
-        built.contains("- slice_smoke: failed: it crashed"),
+        built.contains("- slice_code: failed: it crashed"),
         "{built}"
     );
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
@@ -468,14 +458,32 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         asked.contains("- The job tune-enemy needs a panel and has none."),
         "{asked}"
     );
-    // Still nothing covers them: they are reported, once.
-    finish(
-        &h,
-        &again,
-        TaskStatus::Succeeded,
-        &plan_of("more-notes", &[]),
+    // Only new panels are asked for, with the panel there is read-only.
+    assert_eq!(request.instructions, GAP_TASK);
+    assert!(
+        context(&request, "scope").contains("read-only context: don't change their files: notes."),
+        "{}",
+        context(&request, "scope")
     );
+    // The planner plans the panel there is again, and a new one: only the
+    // new one is built. Still nothing covers the gaps: they are reported,
+    // once.
+    let both = json!({"panels": [
+        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
+        {"id": "more-notes", "title": "more-notes", "brief": "b", "jobs": []}
+    ], "notes": ""});
+    finish(&h, &again, TaskStatus::Succeeded, &both.to_string());
     build(&mut h, &again, "more-notes", &[]);
+    let builder = h
+        .rig
+        .backend
+        .started()
+        .into_iter()
+        .rfind(|request| request.task == again)
+        .unwrap();
+    let briefs = context(&builder, "briefs");
+    assert!(briefs.contains("more-notes"), "{briefs}");
+    assert!(!briefs.contains("\"notes\""), "{briefs}");
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
     assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
     let notice = h.message("the gaps", &|content| {
@@ -488,6 +496,32 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         text.contains("- The kind enemy is edited in no panel."),
         "{text}"
     );
+    assert_eq!(finished(&mut h), home);
+    h.stop();
+}
+
+#[test]
+fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() {
+    let (mut h, home, deriver) = existing();
+    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
+    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    reached(&mut h, CreationStep::GapReview, StepState::Running);
+    let again = h.task_started();
+    // It plans only the panel there is again: no builder starts.
+    finish(&h, &again, TaskStatus::Succeeded, &plan_of("notes", &[]));
+    let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
+    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    let panels = latest(&h.all(), CreationStep::Panels).unwrap();
+    assert_eq!(panels.state, StepState::Done);
+    assert_eq!(panels.detail.as_deref(), Some(NO_NEW_PANELS));
+    let runs = h
+        .rig
+        .backend
+        .started()
+        .iter()
+        .filter(|request| request.task == again)
+        .count();
+    assert_eq!(runs, 1, "only its planner ran");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
