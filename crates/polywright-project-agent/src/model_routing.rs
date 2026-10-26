@@ -93,6 +93,8 @@ impl Service {
         };
         let current = self.state().current.clone();
         let conversation = current.unwrap_or_else(|| self.open_conversation());
+        // The user asks for it: a no they gave it before is over.
+        self.forget_declined(std::slice::from_ref(&need));
         self.raise(
             &conversation,
             FROM_SETTINGS.to_string(),

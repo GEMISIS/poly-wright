@@ -361,6 +361,49 @@ fn stages_get_media_needs_from_their_visible_regions() {
     );
 }
 
+/// The live setup's Sound Designer: its sound stage's prompt is its brief,
+/// and the regions PolyWright added for the spells and levels it consumes
+/// take pictures. Its request asked for a model that reads image/* and
+/// writes sound effects, which no sound model does.
+#[test]
+fn a_media_stage_reads_only_the_regions_its_prompt_is_made_of() {
+    let registry = MimeRegistry::builtin();
+    let pictures = |name: &str| json!({"name": name, "kind": "pinned", "accepts": ["image/*"]});
+    let graph = json!({
+        "layout": {"regions": [
+            {"name": "brief", "kind": "pinned"},
+            {"name": "sound", "kind": "pinned", "accepts": ["audio/*"]},
+            pictures("spell"),
+            pictures("level"),
+        ]},
+        "stages": [
+            {"name": "brief", "tools": ["context_write"]},
+            {"name": "generate", "mode": "output", "tools": ["submit_output"],
+             "prompt_regions": ["brief"], "hide": ["conversation"],
+             "output_routing": {"audio/*": "sound"},
+             "output": {"artifacts": [{"name": "audio", "mime_type": "audio/*"}]}},
+        ]
+    });
+    let declared = [ContentNeed {
+        purpose: None,
+        mime: "image/*".to_string(),
+        direction: Direction::Read,
+        why: "its spells and levels have pictures".to_string(),
+    }];
+    let needs = stage_needs_with(&graph, &registry, &declared);
+    assert_eq!(
+        needs[1],
+        need("generate", &[], &["audio/*"], true),
+        "a sound stage prompted from its brief reads no pictures"
+    );
+    // The planning stage is given every region, so it still reads them.
+    assert_eq!(needs[0].reads, ["audio/*", "image/*"]);
+    // A prompt that names a picture region still reads it.
+    let mut drawn = graph.clone();
+    drawn["stages"][1]["prompt_regions"] = json!(["brief", "spell"]);
+    assert_eq!(stage_needs(&drawn, &registry)[1].reads, ["image/*"]);
+}
+
 #[test]
 fn a_declared_text_read_never_becomes_a_stage_need() {
     let registry = MimeRegistry::builtin();

@@ -3594,3 +3594,48 @@ fn the_creator_s_prompts_pick_models_with_find_models_and_keep_one_purpose_a_sta
         assert!(design.contains(phrase), "{phrase}");
     }
 }
+
+/// Leviath sends a graph's stable regions first, as the head a provider
+/// caches and keys its cache by. The agent creator's design stage runs on
+/// another model than the stages before it, so it reads from cache only
+/// what another run sent that model, and a setup's runs shared none of it:
+/// each began with its own task.
+#[test]
+fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
+    let catalog = catalog();
+    let regions = catalog.agent_creator.graph["layout"]["regions"]
+        .as_array()
+        .expect("regions");
+    let stable: Vec<&str> = regions
+        .iter()
+        .filter(|region| region["volatility"] == "stable")
+        .map(|region| region["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        stable,
+        [
+            "project",
+            "request",
+            "kinds",
+            "project_map",
+            "setup",
+            "models",
+            "resolved_models",
+            "autonomy",
+            "architecture",
+            "tree",
+            "examples",
+        ]
+    );
+    // What one run is for follows the head, ahead of what the run writes.
+    let after: Vec<&str> = regions
+        .iter()
+        .skip(stable.len())
+        .take(4)
+        .map(|region| region["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(after, ["task", "constraints", "acceptance", "findings"]);
+    for region in &regions[stable.len()..stable.len() + 3] {
+        assert_eq!(region["volatility"], "grows", "{region}");
+    }
+}

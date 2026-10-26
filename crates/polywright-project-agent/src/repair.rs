@@ -545,10 +545,21 @@ pub(crate) fn push_new(list: &mut Vec<String>, item: String) {
     }
 }
 
+/// Whether `stage`'s model is given the region `name`: one it does not
+/// hide, and, when its prompt is made of named regions (`prompt_regions`,
+/// as a media stage's is of its brief), one of those. A media model's
+/// prompt is only those regions, so the rest are nothing it reads.
+fn shown(stage: &Value, name: &str) -> bool {
+    let prompted = strings(stage.get("prompt_regions"));
+    !strings(stage.get("hide")).iter().any(|hide| hide == name)
+        && (prompted.is_empty() || prompted.iter().any(|region| region == name))
+}
+
 /// What each stage of `graph` needs its model to handle beyond text: the
-/// media types of the regions it sees (its own layout's or the graph's,
-/// less what it hides, and none of one that takes whatever comes,
-/// [`needs::catch_all`]), and of what it routes and declares as output.
+/// media types of the regions it is given ([`shown`]: its own layout's or
+/// the graph's, less what it hides, only its prompt's when it names them,
+/// and none of one that takes whatever comes, [`needs::catch_all`]), and of
+/// what it routes and declares as output.
 pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNeed> {
     let media = |pattern: &str| needs_a_model(pattern, registry);
     let stages = graph["stages"].as_array().into_iter().flatten();
@@ -558,7 +569,6 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                 true => &stage["layout"],
                 false => &graph["layout"],
             };
-            let hidden = strings(stage.get("hide"));
             let output_targets: Vec<(&str, &str)> = stage["output_routing"]
                 .as_object()
                 .into_iter()
@@ -569,7 +579,7 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
             let seen = layout["regions"].as_array().into_iter().flatten();
             for region in seen.filter(|region| {
                 region["name"].as_str().is_none_or(|name| {
-                    !hidden.iter().any(|hide| hide == name)
+                    shown(stage, name)
                         && !output_targets.iter().any(|(mime, target)| {
                             *target == name
                                 && strings(region.get("accepts"))
@@ -633,7 +643,6 @@ pub(crate) fn stage_needs_with(
             true => &stage["layout"],
             false => &graph["layout"],
         };
-        let hidden = strings(stage.get("hide"));
         let targets = stage["output_routing"]
             .as_object()
             .into_iter()
@@ -652,7 +661,7 @@ pub(crate) fn stage_needs_with(
                     let Some(name) = region["name"].as_str() else {
                         return false;
                     };
-                    !hidden.iter().any(|hide| hide == name)
+                    shown(stage, name)
                         && !targets
                             .iter()
                             .any(|(mime, target)| *target == name && overlaps(mime, &want.mime))

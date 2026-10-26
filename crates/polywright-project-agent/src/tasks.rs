@@ -443,7 +443,7 @@ impl Service {
             resolves: resolving.map(|resolving| resolving.task),
             ambiguous: args.ambiguous,
         };
-        if let Err(error) = self.store.save_task(&record) {
+        if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error));
         }
         self.record_task(part_of(caller.as_ref(), &args.specialist), &task);
@@ -723,13 +723,6 @@ impl Service {
             id: activity,
             detail,
         });
-    }
-
-    /// Save `record`, telling the user when that fails.
-    pub(crate) fn save_task(&self, record: &TaskRecord) {
-        if let Err(error) = self.store.save_task(record) {
-            self.store_failed(&error);
-        }
     }
 
     /// Stop following `task`, which is no longer live.

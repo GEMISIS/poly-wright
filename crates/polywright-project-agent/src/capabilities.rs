@@ -22,6 +22,9 @@
 //! - **Dismiss** ([`Command::DismissCapability`]): the request is dropped,
 //!   and a held dispatch is told it did not run.
 //!
+//! A request the user declined or dismissed does not open again on its own
+//! for the same need until the catalog changes ([`crate::declined`]).
+//!
 //! [`Command::ConnectProvider`]: polywright_core::Command::ConnectProvider
 //! [`Command::AllowWebResearch`]: polywright_core::Command::AllowWebResearch
 //! [`Command::ApproveScript`]: polywright_core::Command::ApproveScript
@@ -51,7 +54,7 @@ use crate::designing::Ready;
 use crate::service::Service;
 use crate::specialists::{MUSE, describe_needs, user_decision};
 use crate::task_tools::started as started_words;
-use crate::tasks::{After, Launch};
+use crate::tasks::{After, Launch, backend_problem};
 use crate::turn::conversation;
 
 /// An open capability request.
@@ -123,6 +126,12 @@ pub(crate) const NO_REQUEST: &str = "That request is no longer open.";
 /// Why ConnectProvider refuses a provider script.
 pub(crate) const REVIEW_FIRST: &str =
     "A provider script connects only after you have read and approved it.";
+
+/// What check_capability adds when the user said no to looking for a model
+/// for the same need, and so was not asked again.
+pub(crate) const DECLINED_BEFORE: &str = "The user said no to looking for a model for this \
+    earlier, so PolyWright did not ask again: carry on without it, and ask only if the user \
+    brings it up.";
 
 /// What ApproveScript is told when no script waits.
 pub(crate) const NO_SCRIPT: &str = "There's no provider script waiting for your review.";
@@ -223,7 +232,9 @@ impl Service {
             return Ok(words);
         }
         let for_what = "The Project Agent".to_string();
-        self.raise(id, for_what, args.needs, status, None);
+        if !self.raise(id, for_what, args.needs, status, None) {
+            return Ok(format!("{words} {DECLINED_BEFORE}"));
+        }
         Ok(words)
     }
 
@@ -315,7 +326,9 @@ impl Service {
 
     /// Open a request and show it. One that holds nothing, for content an
     /// open request already asks a model for, is that request: nothing new
-    /// opens.
+    /// opens. Nor does one that holds nothing for a need the user said no
+    /// to, while the catalog is as it was ([`crate::declined`]). Returns
+    /// whether a request is open for it.
     pub(crate) fn raise(
         &self,
         conversation: &ConversationId,
@@ -323,7 +336,10 @@ impl Service {
         needs: Vec<ContentNeed>,
         status: CapabilityStatus,
         held: Option<Held>,
-    ) {
+    ) -> bool {
+        if held.is_none() && self.was_declined(&needs) {
+            return false;
+        }
         let asked = held.is_none()
             && self
                 .state()
@@ -331,7 +347,7 @@ impl Service {
                 .values()
                 .any(|open| same_needs(&open.needs, &needs));
         if asked {
-            return;
+            return true;
         }
         let request = CapabilityRequestId::generate();
         let known = Request {
@@ -352,6 +368,7 @@ impl Service {
             needs,
             status,
         });
+        true
     }
 
     /// The open request `request`.
@@ -629,20 +646,21 @@ impl Service {
             let message = format!("Couldn't install the web search tools: {}", plain(&error));
             return self.refuse(subject, message);
         }
-        self.emit(Event::ScoutStarted {
-            request: request.clone(),
-        });
-        let started = match self.run_problem() {
+        // The scout needs Leviath, not project state: in a setup interview,
+        // before `.polywright/` exists, its record waits in memory.
+        let started = match backend_problem(&self.probe_backend()) {
             Some(problem) => Err(problem),
             None => self.start_scout(request, known),
         };
-        if let Err(problem) = started {
-            self.emit(Event::ScoutFinished {
+        // Said once it runs: a scout that never started found nothing.
+        match started {
+            Ok(()) => self.emit(Event::ScoutStarted {
                 request: request.clone(),
-                finding: None,
-            });
-            let message = format!("The web search for a model couldn't start: {problem}");
-            self.refuse(subject, message);
+            }),
+            Err(problem) => {
+                let message = format!("The web search for a model couldn't start: {problem}");
+                self.refuse(subject, message);
+            }
         }
     }
 
@@ -845,6 +863,9 @@ impl Service {
     /// Agent in the call's result.
     fn release(self: &Arc<Self>, request: &CapabilityRequestId, why: &str) {
         let closed = self.state().capabilities.remove(request);
+        if let Some(closed) = &closed {
+            self.remember_declined(closed.needs.clone());
+        }
         if let Some((held, needs)) =
             closed.and_then(|closed| closed.held.map(|held| (held, closed.needs)))
         {

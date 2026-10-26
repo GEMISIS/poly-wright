@@ -126,9 +126,6 @@ binds = [{ region = "autonomy" }]
 [graph.layout]
 total_budget_tokens = 0
 regions = [
-    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The agent creator needs a task: what the specialist is for.", volatility = "stable" },
-    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
-    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
@@ -143,6 +140,15 @@ regions = [
     # A built-in specialist's graph, as JSON: the format written out in full.
     # PolyWright fills the literal when it embeds this graph.
     { name = "examples", kind = "pinned", budget = "8%", volatility = "stable", seed = { literal = "" } },
+    # The specialist this run designs. Leviath sends the stable regions first,
+    # as one head every agent creator run of the project shares: a setup
+    # designs its agents at once, and a stage on another model than the one
+    # before it (design) reads only what another run sent that model. These
+    # differ per run, so they are marked `grows` to follow that head; nothing
+    # appends to them.
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The agent creator needs a task: what the specialist is for.", volatility = "grows" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "grows" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "grows" },
     # What the study established about this project. The design is fitted to
     # it, and the edge into the design waits until it holds something.
     { name = "findings", kind = "pinned", budget = "5%", volatility = "grows" },
