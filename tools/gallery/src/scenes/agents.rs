@@ -79,6 +79,7 @@ fn route() -> ModelRoute {
 /// PolyWright's own specialists.
 fn built_in() -> Vec<AgentSummary> {
     let agent = |id: &str, name: &str, description: &str, read_only: bool| AgentSummary {
+        stages: Vec::new(),
         id: id.to_string(),
         name: name.to_string(),
         description: description.to_string(),
@@ -114,6 +115,7 @@ fn built_in() -> Vec<AgentSummary> {
 fn made() -> Vec<AgentSummary> {
     vec![
         AgentSummary {
+            stages: Vec::new(),
             id: "mesh-checker".to_string(),
             name: "Mesh checker".to_string(),
             description: "Checks exported 3D models for holes, flipped faces and stray \
@@ -126,6 +128,7 @@ fn made() -> Vec<AgentSummary> {
             status: Some(CapabilityStatus::Available { route: route() }),
         },
         AgentSummary {
+            stages: Vec::new(),
             id: "thumbnailer".to_string(),
             name: "Thumbnail maker".to_string(),
             description: "Renders preview images for each plan template.".to_string(),
@@ -322,6 +325,7 @@ fn offer() -> ProviderOffer {
         },
         models: vec![model("gpt-4o", "GPT-4o"), model("gpt-4.1", "GPT-4.1")],
         how: ConnectHow::ApiKey {
+            steps: Vec::new(),
             provider: "openai".to_string(),
             get_key_url: Some("https://platform.openai.com/api-keys".to_string()),
         },
@@ -414,8 +418,10 @@ fn scouting(stage: &mut Stage) {
 fn found(stage: &mut Stage) {
     research(stage);
     stage.emit(Event::ScoutFinished {
+        unconnected: None,
         request: request(),
         finding: Some(ScoutFinding {
+            serves: Vec::new(),
             summary: "**OpenRouter** serves several models that take OBJ meshes as input, \
                       through one OpenAI-compatible endpoint. Its `mesh-vision` models handle \
                       files up to 20 MB."
@@ -466,12 +472,15 @@ fn response(raw) {
 fn script(stage: &mut Stage) {
     research(stage);
     stage.emit(Event::ScoutFinished {
+        unconnected: None,
         request: request(),
         finding: Some(ScoutFinding {
+            serves: Vec::new(),
             summary: "Meshwise reads OBJ files natively, but no gateway serves it, so this \
                       script connects its API directly."
                 .to_string(),
             how: ConnectHow::Script {
+                steps: Vec::new(),
                 name: "Meshwise".to_string(),
                 source: SCRIPT.to_string(),
                 base_url: Some("https://api.meshwise.dev".to_string()),
@@ -518,6 +527,7 @@ fn failed(stage: &mut Stage) {
 fn nothing_found(stage: &mut Stage) {
     research(stage);
     stage.emit(Event::ScoutFinished {
+        unconnected: None,
         request: request(),
         finding: None,
     });

@@ -5,14 +5,17 @@
 //! The Agents page ([`show`]) lists the project's own specialists, then the
 //! built-in ones: what each does, whether it changes files, the content it
 //! needs a model for, the model it routes to and whether that model is
-//! ready. A project specialist can be removed, after a confirmation, and
-//! "Make a new agent" opens the drawer to ask the Project Agent for one.
+//! ready. Clicking one opens its own [`page`], which shows how it works. A
+//! project specialist can be removed, after a confirmation, and "Make a new
+//! agent" opens the drawer to ask the Project Agent for one.
 //!
 //! In the conversation, [`cards`] draws the [`proposal`] and
 //! [`capability`] cards that arrived between two messages.
 
 pub(crate) mod capability;
 pub(crate) mod code;
+pub(crate) mod flow;
+pub(crate) mod page;
 pub(crate) mod proposal;
 pub(crate) mod words;
 
@@ -20,13 +23,14 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, Align, Id, Layout, Rect, Sense, Ui, Vec2, vec2};
+use polywright_core::agent_page::AgentPageCommand;
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::specialist::AgentSummary;
 use polywright_core::{CapabilityRequestId, Command};
 
 use super::messages::icon_tile;
 use super::task_card::specialist_icon;
-use super::{Out, UiState};
+use super::{Out, Page, UiState};
 use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::model::agents::Agents;
@@ -54,14 +58,18 @@ pub(crate) const NOT_LOADED: &str = "The agents couldn’t be listed.";
 pub(crate) const REMOVE_NOTE: &str =
     "It’s deleted from this project. You can ask the Project Agent to make it again.";
 
-/// What the agents' cards and page keep between frames: keys being
-/// entered, by request. Each is sent as a `Secret` and cleared at once.
+/// What the agents' cards and pages keep between frames: keys being
+/// entered, by request, each sent as a `Secret` and cleared at once; and
+/// the stage each agent's page shows.
 #[derive(Debug, Default)]
 pub(crate) struct AgentsUi {
     /// API keys being entered to connect a service.
     pub(crate) keys: BTreeMap<CapabilityRequestId, String>,
     /// Brave Search keys being entered for web research.
     pub(crate) brave_keys: BTreeMap<CapabilityRequestId, String>,
+    /// The stage each agent's page shows, by agent, once the user picked
+    /// one.
+    pub(crate) stages: BTreeMap<String, String>,
 }
 
 /// How the conversation's list lays items out: whether one came before and
@@ -193,7 +201,7 @@ pub(crate) fn show(ui: &mut Ui, agents: &Agents, ui_state: &mut UiState, out: &m
                 section_label(ui, "Built in");
                 ui.add_space(space::S8);
                 for agent in built_in {
-                    agent_card(ui, agent, agents, out);
+                    agent_card(ui, agent, agents, ui_state, out);
                     ui.add_space(space::S12);
                 }
             }
@@ -244,7 +252,7 @@ fn made_here(
         });
     }
     for agent in made {
-        agent_card(ui, agent, agents, out);
+        agent_card(ui, agent, agents, ui_state, out);
         ui.add_space(space::S12);
     }
     if make {
@@ -309,16 +317,43 @@ pub(crate) fn model_words(agent: &AgentSummary) -> String {
     route.map_or_else(|| "Your default model".to_string(), words::route_text)
 }
 
-/// One agent's card: its icon, name and what it does, its tags, what it
-/// works with, its model and whether that is ready; and Remove for one
-/// made for this project.
-fn agent_card(ui: &mut Ui, agent: &AgentSummary, agents: &Agents, out: &mut Out<'_>) {
-    card(ui, CardOpts::default(), |ui| {
+/// What screen readers call an agent's card, which opens its page.
+pub(crate) fn open_name(name: &str) -> String {
+    format!("Open {name}")
+}
+
+/// Show the page of the agent `id`, reading it fresh.
+pub(crate) fn open(id: &str, ui_state: &mut UiState, out: &mut Out<'_>) {
+    ui_state.page = Page::Agent(id.to_string());
+    out.outbox
+        .push(Command::AgentPage(AgentPageCommand::Load(id.to_string())));
+}
+
+/// One agent's card, which opens its page: its icon, name and what it
+/// does, its tags, what it works with, its model and whether that is
+/// ready; and Remove for one made for this project.
+fn agent_card(
+    ui: &mut Ui,
+    agent: &AgentSummary,
+    agents: &Agents,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
+    let name = open_name(&agent.name);
+    let opts = CardOpts {
+        interactive: true,
+        name: &name,
+        ..CardOpts::default()
+    };
+    let opened = card(ui, opts, |ui| {
         let p = colors(ui);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::S12;
             icon_tile(ui, specialist_icon(&agent.name), 32.0, Tone::Neutral);
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 22.0), Sense::hover());
+                let mark = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+                icons::paint(ui.painter(), mark, Icon::ChevronRight, p.text_tertiary);
                 if !agent.built_in {
                     remove(ui, agent, agents, out);
                 }
@@ -358,11 +393,14 @@ fn agent_card(ui: &mut Ui, agent: &AgentSummary, agents: &Agents, out: &mut Out<
             });
         });
     });
+    if opened.clicked() {
+        open(&agent.id, ui_state, out);
+    }
 }
 
 /// The fact that says whether an agent's model is ready, with a dot in its
 /// tone.
-fn status_fact(ui: &mut Ui, agent: &AgentSummary) {
+pub(crate) fn status_fact(ui: &mut Ui, agent: &AgentSummary) {
     let p = colors(ui);
     let (text, tone) = status_words(agent);
     ui.horizontal_top(|ui| {
@@ -386,7 +424,7 @@ fn status_fact(ui: &mut Ui, agent: &AgentSummary) {
 
 /// A soft note under an agent's facts, in the value column: something to
 /// know, not to fix.
-fn quiet_fact(ui: &mut Ui, note: &str) {
+pub(crate) fn quiet_fact(ui: &mut Ui, note: &str) {
     let p = colors(ui);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S12;

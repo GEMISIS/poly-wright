@@ -53,6 +53,8 @@ pub(crate) enum Page {
     Decisions,
     /// The specialists the Project Agent hands work to.
     Agents,
+    /// One agent's page, by its id: what it is and how it works.
+    Agent(String),
     /// A generated panel, by its view id.
     Panel(String),
     /// A project file in the editor, by its path from the project root.
@@ -68,6 +70,7 @@ impl Page {
             Self::History => "History",
             Self::Decisions => "Decisions",
             Self::Agents => "Agents",
+            Self::Agent(_) => "Agent",
             Self::Panel(_) => "Panel",
             Self::File(_) => "File",
         }
@@ -81,6 +84,7 @@ impl Page {
             Self::History => "history".to_string(),
             Self::Decisions => "decisions".to_string(),
             Self::Agents => "agents".to_string(),
+            Self::Agent(id) => format!("agent:{id}"),
             Self::Panel(id) => format!("panel:{id}"),
             Self::File(path) => format!("file:{path}"),
         }
@@ -93,11 +97,25 @@ impl Page {
             "history" | "changes" => Self::History,
             "decisions" => Self::Decisions,
             "agents" => Self::Agents,
-            other => match (other.strip_prefix("panel:"), other.strip_prefix("file:")) {
-                (Some(id), _) => Self::Panel(id.to_string()),
-                (None, Some(path)) => Self::File(path.to_string()),
-                (None, None) => Self::ProjectStart,
-            },
+            other => {
+                if let Some(id) = other.strip_prefix("agent:") {
+                    return Self::Agent(id.to_string());
+                }
+                match (other.strip_prefix("panel:"), other.strip_prefix("file:")) {
+                    (Some(id), _) => Self::Panel(id.to_string()),
+                    (None, Some(path)) => Self::File(path.to_string()),
+                    (None, None) => Self::ProjectStart,
+                }
+            }
+        }
+    }
+
+    /// The page the nav shows as current while this one is: an agent's
+    /// page is one of the Agents page's.
+    pub(crate) fn in_nav(&self) -> &Self {
+        match self {
+            Self::Agent(_) => &Self::Agents,
+            other => other,
         }
     }
 }

@@ -252,7 +252,7 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     for (page, icon) in entries {
         let item = NavItem {
             label: "",
-            selected: ctx.ui_state.page == page,
+            selected: *ctx.ui_state.page.in_nav() == page,
             icon: Some(icon),
             ..NavItem::default()
         };
@@ -367,7 +367,7 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
     let item = NavItem {
         label: page.label(),
         badge,
-        selected: ctx.ui_state.page == page,
+        selected: *ctx.ui_state.page.in_nav() == page,
         icon: Some(icon),
         ..NavItem::default()
     };

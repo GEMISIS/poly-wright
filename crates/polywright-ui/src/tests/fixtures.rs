@@ -362,6 +362,64 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
     }
 }
 
+/// A two-stage agent that briefs a video, then makes it: the brief gated
+/// on its region, with a way on when briefing runs out of turns.
+pub(crate) const VIDEO_GRAPH: &str = r#"{
+  "entry": "brief",
+  "tool_permissions": {"read_file": "allow", "write_file": "deny", "shell": "deny"},
+  "edges": [
+    {"name": "to_generate", "from": "brief", "to": "generate",
+     "gate": {"require_regions": ["brief"], "message": "Write the brief first."}},
+    {"name": "on_seed", "from": "brief", "to": "generate", "when": "max_iterations"}
+  ],
+  "stages": [
+    {"name": "brief", "description": "Read the post and write the video brief.",
+     "max_iterations": 30, "max_revisits": 2,
+     "model": {"effort": "medium", "models": [{"model": "muse-spark-1.3"}]},
+     "system_prompt": "You work for PolyWright. Write the brief.",
+     "tools": ["read_file", "read_files", "context_write"]},
+    {"name": "generate", "description": "Make the video from the brief.",
+     "max_iterations": 3, "mode": "output",
+     "model": {"effort": "low", "models": [{"model": "sora-2"}, {"model": "sora-2-pro"}]},
+     "system_prompt": "Make one vertical video from the brief.",
+     "tools": ["submit_output"]}
+  ]
+}"#;
+
+/// The agent [`VIDEO_GRAPH`] runs, made for the project.
+pub(crate) fn video_maker() -> polywright_core::specialist::ProjectSpecialist {
+    polywright_core::specialist::ProjectSpecialist {
+        id: "video-maker".to_string(),
+        name: "Video maker".to_string(),
+        description: "Makes one short vertical video for a post.".to_string(),
+        read_only: true,
+        focus: Some("the campaign's short videos".to_string()),
+        needs: Vec::new(),
+        route: None,
+        model_reason: "Briefing reads the brand references on Muse Spark; the video \
+            needs a video model, so sora-2 first."
+            .to_string(),
+        graph: VIDEO_GRAPH.parse().expect("a JSON graph"),
+        ..mesh_specialist()
+    }
+}
+
+/// The page of `specialist`, made for the project, with nothing checked.
+pub(crate) fn agent_page(
+    specialist: polywright_core::specialist::ProjectSpecialist,
+) -> polywright_core::agent_page::AgentPage {
+    let summary = polywright_core::specialist::AgentSummary {
+        description: specialist.description.clone(),
+        read_only: specialist.read_only,
+        ..agent(&specialist.id, &specialist.name)
+    };
+    polywright_core::agent_page::AgentPage {
+        specialist,
+        built_in: false,
+        summary,
+    }
+}
+
 /// A project specialist as the Agents page lists it, with nothing to
 /// check.
 pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentSummary {

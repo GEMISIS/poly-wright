@@ -7,6 +7,7 @@
 //! freeze a frame.
 
 pub mod activity;
+pub mod agent_page;
 pub mod agents;
 pub mod attachment;
 pub mod capability;

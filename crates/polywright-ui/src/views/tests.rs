@@ -30,9 +30,12 @@ fn pages_are_remembered_by_key() {
         Page::Decisions,
         Page::Agents,
         Page::Panel("roadmap".to_string()),
+        Page::Agent("video-maker".to_string()),
+        Page::File("src/main.rs".to_string()),
     ] {
         assert_eq!(Page::from_key(&page.key()), page);
     }
+    assert_eq!(Page::Agent("a".to_string()).key(), "agent:a");
     assert_eq!(Page::History.key(), "history");
     assert_eq!(
         Page::from_key("changes"),
@@ -41,6 +44,14 @@ fn pages_are_remembered_by_key() {
     );
     assert_eq!(Page::Panel("a".to_string()).key(), "panel:a");
     assert_eq!(Page::from_key("something else"), Page::ProjectStart);
+}
+
+#[test]
+fn an_agent_s_page_shows_as_the_agents_page_in_the_nav() {
+    let agent = Page::Agent("video-maker".to_string());
+    assert_eq!(agent.in_nav(), &Page::Agents);
+    assert_eq!(agent.label(), "Agent");
+    assert_eq!(Page::History.in_nav(), &Page::History);
 }
 
 #[test]

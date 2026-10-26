@@ -272,6 +272,7 @@ fn failed(stage: &mut Stage) {
         ],
     );
     stage.emit(Event::CreationFinished {
+        made: Vec::new(),
         conversation: fixtures::conv(),
     });
     stage.settle();
@@ -317,6 +318,7 @@ fn finished(stage: &mut Stage) {
         ],
     );
     stage.emit(Event::CreationFinished {
+        made: Vec::new(),
         conversation: fixtures::conv(),
     });
     stage.settle();

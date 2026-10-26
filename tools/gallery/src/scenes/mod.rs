@@ -8,6 +8,7 @@
 //! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
 //! | `drawer.rs` | the Project Agent drawer | U3 |
 //! | `landing.rs` | task cards once changes land, the conflict sheet, error banners | landing |
+//! | `agent_page.rs` | an agent's own page: overview, flow, a stage, runs; built in, loading, missing | agent pages |
 //! | `agents.rs` | the Agents page, specialist proposals, model requests | agents UI |
 //! | `settings.rs` | Settings, the setup checklist | U4 |
 //! | `about.rs` | About and the menus | U4 |
@@ -29,9 +30,9 @@
 //! | `animation.rs` | the animation editor: a slime's states, and a blank one | animations |
 //! | `item_editors.rs` | the item editors: an item's sprite, map and cut, with items and without | item editors |
 //! | `levels.rs` | a levels panel: cards in a split, a tool row, a map, empty and open | panel layout |
-//! | `media.rs` | Models & media and Project models: the routing tables, the picker | routing |
 
 mod about;
+mod agent_page;
 mod agents;
 mod animation;
 mod common;
@@ -46,7 +47,6 @@ mod item_editors;
 mod levels;
 mod landing;
 mod live_view;
-mod media;
 mod narrow;
 mod onboarding;
 mod panels;
@@ -146,6 +146,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(drawer::scenes());
     scenes.extend(landing::scenes());
     scenes.extend(agents::scenes());
+    scenes.extend(agent_page::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());
     scenes.extend(report::scenes());
@@ -166,6 +167,5 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(animation::scenes());
     scenes.extend(item_editors::scenes());
     scenes.extend(levels::scenes());
-    scenes.extend(media::scenes());
     scenes
 }
