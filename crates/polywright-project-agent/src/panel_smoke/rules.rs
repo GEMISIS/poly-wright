@@ -41,6 +41,8 @@ pub(crate) enum Rule {
     NeverEnabled,
     /// A text or an editor shows the word null.
     NullShown,
+    /// A template reads a name no item has, which they have under another.
+    NeverThere,
 }
 
 impl Rule {
@@ -65,6 +67,7 @@ impl Rule {
             Self::RawText => "smoke test: raw JSON shown",
             Self::NeverEnabled => "smoke test: never enabled",
             Self::NullShown => "smoke test: shows null",
+            Self::NeverThere => "smoke test: reads what is never there",
         }
     }
 }

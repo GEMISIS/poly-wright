@@ -145,7 +145,7 @@ pub const ITEMS_SOURCE: HostKind = HostKind {
         "value",
         &[pipe_items::ITEMS],
         PortMode::Value,
-        "{\"kind\", \"items\": [{\"key\": \"kind/id\", \"id\", \"fields\", \"parts\": [file refs with slot, sha256 and status], \"refs\": [{\"name\", \"key\"}], \"provenance\"}]}, by id.",
+        "{\"kind\", \"items\": [{\"key\": \"kind/id\", \"id\", \"fields\", \"parts\": [file refs with slot, sha256 and status], \"refs\": [{\"name\", \"key\"}], \"links\": {\"<ref name>\": [\"kind/id\", ...]}, \"provenance\"}]}, by id. links holds refs by name, for reading: a template lists a chapter's characters with {{#links.characters}}{{.}} {{/links.characters}} (refs is a list, so refs.characters is never there); a ref with no links is left out.",
     )],
     category: None,
 };

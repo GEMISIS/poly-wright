@@ -154,6 +154,13 @@ impl World {
             .collect()
     }
 
+    /// The items of `kind` it holds, as their `items` value lists them;
+    /// none for a kind it doesn't hold.
+    pub(crate) fn items_of(&self, kind: &str) -> Vec<Value> {
+        let items = self.items.get(kind).and_then(|value| value.get("items"));
+        items.and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
     /// The project file at `path`, when there is one.
     pub(crate) fn file(&self, path: &str) -> Option<Arc<[u8]>> {
         (self.read)(path)

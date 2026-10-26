@@ -231,3 +231,25 @@ fn a_whole_panel_with_nothing_else_left_is_used_in_every_answer() {
     );
     assert!(ready.ends_with(crate::panel_edit::READY_USED), "{ready}");
 }
+
+/// The status names its agent ("artist: ready"): a live run's look review
+/// called the agent_status block's default label of the agent's name a
+/// duplicate, and its builder dropped the block for a static badge. The
+/// block is its badge alone, after a label only when one is asked for.
+#[test]
+fn an_agent_status_block_names_its_agent_once() {
+    let kinds = kinds();
+    let root = |fields: Value| build(&kinds, &asked(fields)).unwrap().part["ui"].clone();
+    let bare = root(json!({"block": "agent_status", "id": "a", "agent": "artist"}));
+    assert_eq!(
+        bare["children"],
+        json!([{"kind": "badge", "id": "a-badge", "text": "Checking the agent", "level": "unknown"}])
+    );
+    let labelled =
+        root(json!({"block": "agent_status", "id": "a", "agent": "artist", "label": "Art"}));
+    assert_eq!(
+        labelled["children"][0],
+        json!({"kind": "text", "text": "Art"})
+    );
+    assert_eq!(labelled["children"][1]["id"], "a-badge");
+}

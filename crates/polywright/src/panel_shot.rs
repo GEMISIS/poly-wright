@@ -3,6 +3,9 @@
 //! what its smoke test presented, laid out by egui in PolyWright's own
 //! theme and fonts on a page that scrolls as the workspace's does, then
 //! rendered by egui's wgpu renderer into a texture and read back as PNG.
+//! The page is drawn whole: scrolled down a window at a time, each window
+//! rendered, and the windows stitched into one picture as tall as the
+//! page, so what sits below the window's fold is seen too.
 //!
 //! It runs on the service's blocking pool, never the UI thread, on the
 //! window's own GPU device when it shares one, else on a device of its own
@@ -16,9 +19,10 @@ use eframe::egui;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor, wgpu};
 use pipeui_core::compile::Compiled;
 use pipeui_core::engine::Update;
+use pipeui_egui::page::Scrolled;
 use pipeui_egui::{ImageCache, PanelView, Picture, StandaloneHost, Theme};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
-use polywright_project_agent::{PanelCamera, ProjectFiles};
+use polywright_project_agent::{MAX_SHOT_HEIGHT, PanelCamera, ProjectFiles};
 use polywright_ui::theme::{self, Appearance};
 
 /// How many frames a picture is laid out over: egui sizes some things
@@ -75,27 +79,56 @@ impl PanelCamera for OffscreenCamera {
         files: &ProjectFiles,
     ) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
-        let (shapes, textures) = lay_out(compiled, updates, size, files);
-        render(&gpu, &shapes, textures, size).and_then(|rgba| png(size, rgba))
+        let mut page = lay_out(compiled, updates, size, files);
+        let strips: Result<Vec<Vec<u8>>, String> = page
+            .strips
+            .iter()
+            .map(|strip| {
+                let textures = page.textures[..strip.textures].to_vec();
+                render(&gpu, &strip.shapes, textures, size)
+            })
+            .collect();
+        for delta in &mut page.textures {
+            delta.clear();
+        }
+        strips.and_then(|strips| {
+            let (height, rgba) = stitch(size, &page, strips);
+            png([size[0], height], rgba)
+        })
     }
 }
 
-/// What a laid-out picture paints: its shapes, and every texture change
-/// its frames made, in order.
-type Painted = (
-    Vec<egui::epaint::ClippedPrimitive>,
-    Vec<egui::TexturesDelta>,
-);
+/// A panel's page laid out: each window of it drawn, and every texture
+/// change its frames made, in order.
+struct Page {
+    /// Each window of the page, top first.
+    strips: Vec<Strip>,
+    /// Every texture change, in order.
+    textures: Vec<egui::TexturesDelta>,
+    /// The first row of a window that shows the page, in pixels: what is
+    /// above it is the window's own margin.
+    top: u32,
+}
 
-/// Lay `compiled` out at `size` after `updates`, over [`SETTLE_FRAMES`]
-/// frames, in PolyWright's dark theme, the pictures it asks for read
-/// through `files` and decoded between frames, as the window's host does.
-fn lay_out(
-    compiled: &Compiled,
-    updates: &[Update],
-    size: [u32; 2],
-    files: &ProjectFiles,
-) -> Painted {
+/// One window of a page: what it paints, how far down the page is
+/// scrolled in it, and how many of the page's texture changes it needs.
+struct Strip {
+    /// Its shapes.
+    shapes: Vec<egui::epaint::ClippedPrimitive>,
+    /// How far down the page is scrolled, in pixels.
+    offset: u32,
+    /// How many of the page's texture changes come before it.
+    textures: usize,
+}
+
+/// Lay `compiled` out in a window of `size` after `updates`, over
+/// [`SETTLE_FRAMES`] frames, in PolyWright's dark theme, the pictures it
+/// asks for read through `files` and decoded between frames, as the
+/// window's host does; then scroll its page down a viewport at a time,
+/// until all of it has been drawn or the picture would be taller than
+/// [`MAX_SHOT_HEIGHT`]. The window's layout is kept: an editor that sizes
+/// itself to the room the window has is drawn as the window draws it.
+fn lay_out(compiled: &Compiled, updates: &[Update], size: [u32; 2], files: &ProjectFiles) -> Page {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
     let mut view = PanelView::new(compiled);
@@ -107,23 +140,86 @@ fn lay_out(
         ..egui::RawInput::default()
     };
     let mut textures = Vec::new();
-    let mut shapes = Vec::new();
     // One host for every frame, in the theme just installed, so the
     // pictures decoded between frames stay.
     let mut host = StandaloneHost::new(Theme::for_visuals(&ctx.global_style().visuals));
-    for _ in 0..SETTLE_FRAMES {
+    let mut frame = |offset: u32, textures: &mut Vec<egui::TexturesDelta>| {
+        let mut scrolled = Scrolled {
+            content_height: 0.0,
+            viewport: rect,
+        };
         let output = ctx.run_ui(input.clone(), |ui| {
             egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-                pipeui_egui::page::scroll(ui, "polywright-panel-shot", |ui| {
+                let salt = "polywright-panel-shot";
+                let page = pipeui_egui::page::scroll_to(ui, salt, offset as f32, |ui| {
                     view.show(ui, &mut host);
                 });
+                scrolled = page.1;
             });
         });
         textures.push(output.textures_delta);
-        shapes = ctx.tessellate(output.shapes, 1.0);
+        let shapes = ctx.tessellate(output.shapes, 1.0);
         supply(&ctx, &mut host.images, files);
+        (shapes, scrolled)
+    };
+    let mut drawn = frame(0, &mut textures);
+    for _ in 1..SETTLE_FRAMES {
+        drawn = frame(0, &mut textures);
     }
-    (shapes, textures)
+    let (shapes, scrolled) = drawn;
+    let top = scrolled.viewport.top().clamp(0.0, rect.bottom()) as u32;
+    let bottom = scrolled.viewport.bottom().clamp(0.0, rect.bottom()) as u32;
+    let seen = bottom.saturating_sub(top).max(1);
+    let last = (scrolled.content_height.ceil() as u32).saturating_sub(seen);
+    let mut strips = vec![Strip {
+        shapes,
+        offset: 0,
+        textures: textures.len(),
+    }];
+    let mut offset = 0;
+    while offset < last && size[1] + offset < MAX_SHOT_HEIGHT {
+        offset = (offset + seen).min(last);
+        // A frame to scroll, and one to draw what it scrolled to.
+        frame(offset, &mut textures);
+        let (shapes, _) = frame(offset, &mut textures);
+        strips.push(Strip {
+            shapes,
+            offset,
+            textures: textures.len(),
+        });
+    }
+    Page {
+        strips,
+        textures,
+        top,
+    }
+}
+
+/// The page's windows, `strips` (RGBA, each `size`), drawn as one picture
+/// `size`'s width: the first whole, each after it from the top of the
+/// page's viewport down, as far down as it was scrolled. Its height, at
+/// most [`MAX_SHOT_HEIGHT`], and its pixels.
+fn stitch(size: [u32; 2], page: &Page, strips: Vec<Vec<u8>>) -> (u32, Vec<u8>) {
+    let row = size[0] as usize * 4;
+    let scrolled = page.strips.last().map_or(0, |strip| strip.offset);
+    let height = (size[1] + scrolled).min(MAX_SHOT_HEIGHT.max(size[1]));
+    let mut picture = vec![0u8; row * height as usize];
+    for (strip, rgba) in page.strips.iter().zip(&strips) {
+        let from = match strip.offset {
+            0 => 0,
+            _ => page.top,
+        };
+        for y in from..size[1] {
+            let (to, source) = ((y + strip.offset) as usize * row, y as usize * row);
+            if let (Some(to), Some(source)) = (
+                picture.get_mut(to..to + row),
+                rgba.get(source..source + row),
+            ) {
+                to.copy_from_slice(source);
+            }
+        }
+    }
+    (height, picture)
 }
 
 /// Decode every picture `images` was asked for since the last frame: a

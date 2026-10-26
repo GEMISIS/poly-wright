@@ -292,3 +292,37 @@ fn a_canvas_in_an_endless_ui_keeps_the_height_it_asks_for() {
     harness.run_ok();
     assert_eq!(harness.get_by_label("Cut").rect().height(), 300.0);
 }
+
+/// A camera draws a whole page as the window lays it out, one viewport at
+/// a time: scrolled to an offset, the page says how tall its content is
+/// and where its viewport is, and its content starts that far above it.
+#[test]
+fn a_page_scrolled_to_an_offset_says_where_its_content_lies() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..egui::RawInput::default()
+    };
+    let mut seen = Vec::new();
+    for offset in [0.0, 100.0] {
+        // The second frame of each, once the offset has settled.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ui| {
+                let drawn = page::scroll_to(ui, "page", offset, |ui| {
+                    let top = ui.min_rect().top();
+                    ui.allocate_space(egui::vec2(100.0, 1000.0));
+                    top
+                });
+                seen.push(drawn);
+            });
+            output.textures_delta.clear();
+        }
+    }
+    let (top, scrolled) = seen[1];
+    assert!(scrolled.content_height >= 1000.0, "{scrolled:?}");
+    assert_eq!(scrolled.viewport.height(), 200.0, "{scrolled:?}");
+    assert_eq!(top, scrolled.viewport.top());
+    let (top, scrolled) = seen[3];
+    assert_eq!(top, scrolled.viewport.top() - 100.0);
+}

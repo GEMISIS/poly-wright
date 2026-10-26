@@ -21,24 +21,82 @@ pub const FITS_BY: f32 = 0.5;
 /// as [`ScrollArea::id_salt`] does.
 pub fn scroll<R>(ui: &mut Ui, id_salt: impl AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
     let id = ui.make_persistent_id(id_salt);
+    let (mut add, mut drawn) = (Some(add), None);
+    show(ui, id, None, &mut |ui| {
+        drawn = add.take().map(|add| add(ui))
+    });
+    drawn.expect("a scroll area draws its content once")
+}
+
+/// Where a page's content lies, as [`scroll_to`] drew it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scrolled {
+    /// How tall all of its content is, scrolled or not.
+    pub content_height: f32,
+    /// Where on screen it shows its content: what the window shows of the
+    /// page at once.
+    pub viewport: egui::Rect,
+}
+
+/// [`scroll`], scrolled down `offset` points, with no scroll bar, and where
+/// its content lies: what a camera needs to draw a whole page as the
+/// window lays it out, one viewport at a time, each drawn scrolled down
+/// one viewport further.
+pub fn scroll_to<R>(
+    ui: &mut Ui,
+    id_salt: impl AsIdSalt,
+    offset: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, Scrolled) {
+    let id = ui.make_persistent_id(id_salt);
+    let (mut add, mut drawn) = (Some(add), None);
+    let scrolled = show(ui, id, Some(offset), &mut |ui| {
+        drawn = add.take().map(|add| add(ui));
+    });
+    (
+        drawn.expect("a scroll area draws its content once"),
+        scrolled,
+    )
+}
+
+/// The page `id` [`scroll`] draws, scrolled down `offset` points with no
+/// scroll bar when there is one, and where its content lies. Not generic,
+/// so one copy of it serves every page.
+fn show(ui: &mut Ui, id: Id, offset: Option<f32>, add: &mut dyn FnMut(&mut Ui)) -> Scrolled {
     let wide_id = id.with("pipeui-page-wide");
     let wide = is_wide(ui, wide_id);
     let area = match wide {
         true => ScrollArea::both(),
         false => ScrollArea::vertical(),
     };
+    // Scrolled to for a camera, the page has no bar and no fade at its
+    // edges, so its windows join seamlessly; what it holds keeps both.
+    let fade = ui.spacing().scroll.fade;
+    let area = match offset {
+        Some(offset) => {
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+            area.vertical_scroll_offset(offset)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        }
+        None => area,
+    };
     let viewport = ui.available_height();
     let shown = area.id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().scroll.fade = fade;
         note_viewport(ui, viewport);
         add(ui)
     });
+    ui.spacing_mut().scroll.fade = fade;
     let over = shown.content_size.x - shown.inner_rect.width();
     let now = sideways(wide, over);
     if now != wide {
         ui.data_mut(|data| data.insert_temp(wide_id, now));
         ui.ctx().request_repaint();
     }
-    shown.inner
+    Scrolled {
+        content_height: shown.content_size.y,
+        viewport: shown.inner_rect,
+    }
 }
 
 /// Where the page's content starts (on screen, this frame) and how tall

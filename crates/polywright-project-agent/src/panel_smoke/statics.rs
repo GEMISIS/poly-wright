@@ -13,6 +13,7 @@ use pipeui_core::host::AssetReader;
 use pipeui_core::pointer;
 use serde_json::Value;
 
+use super::templates::template_rules;
 use super::{Rule, World, dedupe, layout_rules, problem, read_agents, reader, run_rules};
 
 /// The rules [`super::smoke`] reads from the panel document `doc` alone, without
@@ -100,6 +101,7 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
     }
     layout_rules(compiled, &elements, report);
     run_rules(compiled, world, report);
+    template_rules(compiled, world, report);
     let fed: BTreeSet<&str> = compiled
         .edges
         .iter()
@@ -135,7 +137,7 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
         if element.kind == "badge" && !fed.contains(id) {
             let hint = match id.is_empty() {
                 true => STATIC_BADGE.to_owned(),
-                false => feed_badge(compiled, &badges, id),
+                false => feed_badge(compiled, (&badges, element), world),
             };
             report.error(problem(
                 Rule::StaticBadge,
@@ -162,27 +164,47 @@ const STATIC_BADGE: &str = "Feed it a live status: an agent_status source's stat
     dispatch's state, or a command's state (polywright__panel_block's agent_status and command \
     blocks come fed); or make it plain text if it is a label.";
 
-/// How the badge `id`, which nothing feeds, is fed in `compiled`, as the
-/// calls that do it: made the live status of each agent the panel names
-/// (or of the agent it shows), in its place, with the agent_status block;
-/// fed an agent_status source's status that feeds nothing yet, or a
-/// command's state that no badge shows. Section builders told only that
-/// the blocks "come fed" kept wiring their badges by hand and were refused
-/// for them again; `badges` is the ids of every badge of the panel.
-fn feed_badge(compiled: &Compiled, badges: &BTreeSet<&str>, id: &str) -> String {
+/// How the badge `badge`, one of the panel's `badges` (by id), which
+/// nothing feeds, is fed in `compiled`, as the calls that do it, the
+/// likeliest first. The agent it shows comes first: the one its id or its
+/// words name, of the panel's agents or the project's (`world`), shown
+/// from the panel's agent_status source for it when there is one, else
+/// made its live status in its place with the agent_status block. Then an
+/// agent_status source's status that feeds nothing yet, or a command's
+/// state no badge shows; then, when it names no agent, the panel's other
+/// agents. Plain text, for a label, is always a way, with its call, and
+/// the first when nothing could feed it.
+///
+/// Section builders told only that the blocks "come fed" kept wiring
+/// their badges by hand. A live run's builders were offered the panel's
+/// first three agents by name, never the one their badge showed
+/// (sprite-artist, after audio-composer, background-artist and
+/// game-coder), and rebuilt it by hand until their turns ran out.
+fn feed_badge(
+    compiled: &Compiled,
+    (badges, badge): (&BTreeSet<&str>, &Element),
+    world: &World,
+) -> String {
     let doc = &compiled.doc;
+    let id = badge.id.as_deref().unwrap_or_default();
     let leaving = |node: &str, port: &str| -> Vec<String> {
         let edges = compiled.edges.iter();
         let ends = edges.filter(|e| e.from.node == node && e.from.port == port);
         ends.map(|edge| edge.to.node.clone()).collect()
     };
     let mut agents: BTreeSet<&str> = BTreeSet::new();
+    // The panel's agent_status source for each agent, the first by id.
+    let mut watching: BTreeMap<&str, &str> = BTreeMap::new();
     let mut idle = Vec::new();
     for (source_id, source) in &doc.sources {
         if let Source::Host(host) = source
             && host.kind == "agent_status"
         {
-            agents.extend(host.config.get("agent").and_then(Value::as_str));
+            let agent = host.config.get("agent").and_then(Value::as_str);
+            agents.extend(agent);
+            if let Some(agent) = agent {
+                watching.entry(agent).or_insert(source_id.as_str());
+            }
             if leaving(source_id, "status").is_empty() {
                 idle.push(source_id.as_str());
             }
@@ -195,43 +217,114 @@ fn feed_badge(compiled: &Compiled, badges: &BTreeSet<&str>, id: &str) -> String 
             agents.extend(host.config.get("agent").and_then(Value::as_str));
         }
     }
+    let project = world.agent_names();
+    let everyone = agents
+        .iter()
+        .copied()
+        .chain(project.iter().map(String::as_str));
+    let named = shown_agents(badge, everyone);
     let shown = |command: &&String| {
         let ends = leaving(command, "state");
         !ends.iter().any(|end| badges.contains(end.as_str()))
     };
     let unshown: Vec<&String> = doc.commands.keys().filter(shown).take(2).collect();
-    let named: Vec<&str> = match agents.is_empty() {
-        true => vec!["<the agent it shows>"],
-        false => agents.into_iter().take(3).collect(),
-    };
-    let mut ways: Vec<String> = named
-        .iter()
-        .map(|agent| {
-            format!(
-                "make it {agent}'s live status in its place: polywright__panel_block {{\"block\": \
-                 \"agent_status\", \"replace\": \"{id}\", \"agent\": \"{agent}\"}}"
-            )
-        })
-        .collect();
     let connect = |from: String| {
         format!("polywright__panel_connect {{\"from\": \"{from}\", \"to\": \"{id}.value\"}}")
     };
-    ways.extend(idle.iter().take(2).map(|source| {
+    let block = |agent: &str| {
         format!(
-            "show {source}'s status on it: {}",
-            connect(format!("{source}.status"))
+            "make it {agent}'s live status in its place: polywright__panel_block {{\"block\": \
+             \"agent_status\", \"replace\": \"{id}\", \"agent\": \"{agent}\"}}"
         )
-    }));
+    };
+    let mut ways: Vec<String> = named
+        .iter()
+        .map(|agent| match watching.get(agent) {
+            Some(source) => format!(
+                "show {agent}'s live status on it, from {source}: {}",
+                connect(format!("{source}.status"))
+            ),
+            None => block(agent),
+        })
+        .collect();
+    let told: Vec<&str> = named
+        .iter()
+        .filter_map(|a| watching.get(a).copied())
+        .collect();
+    ways.extend(
+        idle.iter()
+            .filter(|source| !told.contains(source))
+            .take(2)
+            .map(|source| {
+                format!(
+                    "show {source}'s status on it: {}",
+                    connect(format!("{source}.status"))
+                )
+            }),
+    );
     ways.extend(unshown.iter().map(|command| {
         format!(
             "show {command}'s state on it: {}",
             connect(format!("{command}.state"))
         )
     }));
-    format!(
-        "Feed it a live status, one of: {}; or make it plain text if it is a label.",
-        ways.join("; or ")
-    )
+    if named.is_empty() {
+        ways.extend(agents.iter().take(3).map(|agent| block(agent)));
+    }
+    let text = format!(
+        "make it plain text if it is a label: polywright__panel_patch {{\"id\": \"{id}\", \
+         \"set\": {{\"kind\": \"text\", \"level\": null}}}}"
+    );
+    match ways.is_empty() {
+        true => format!(
+            "Nothing in the panel has a status to show on it, and it names none of the \
+             project's agents: {text}; or, if it shows an agent, {}.",
+            block("<the agent it shows>")
+        ),
+        false => format!(
+            "Feed it a live status, one of: {}; or {text}.",
+            ways.join("; or ")
+        ),
+    }
+}
+
+/// Words too common in a badge's id or words to name an agent by.
+const COMMON_WORDS: [&str; 6] = ["agent", "badge", "live", "state", "status", "the"];
+
+/// The agents of `agents` that `badge` shows by its id or its words: those
+/// that share the most words with them (sprite-artist for
+/// `status-sprite-badge`, or for one that says "sprite-artist"), at most
+/// two; none when it names none.
+fn shown_agents<'a>(badge: &Element, agents: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let words = |text: &str| -> BTreeSet<String> {
+        let parts = text.split(|c: char| !c.is_alphanumeric());
+        let parts = parts.map(str::to_lowercase);
+        parts
+            .filter(|word| word.len() > 2 && !COMMON_WORDS.contains(&word.as_str()))
+            .collect()
+    };
+    let said: BTreeSet<String> = [
+        badge.id.as_deref(),
+        badge.props.get("text").and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(&words)
+    .collect();
+    let mut scored: Vec<(usize, &str)> = agents
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .map(|agent| (words(agent).intersection(&said).count(), agent))
+        .filter(|(shared, _)| *shared > 0)
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    let best = scored.first().map(|(shared, _)| *shared);
+    scored
+        .into_iter()
+        .take_while(|(shared, _)| Some(*shared) == best)
+        .take(2)
+        .map(|(_, agent)| agent)
+        .collect()
 }
 
 /// Whether `pointer` names a fixed array index: `/items/0`, `/0/fields`.

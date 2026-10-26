@@ -2,9 +2,13 @@
 //! before it is accepted.
 //!
 //! Once a panel passes its smoke test ([`crate::panel_smoke`]), it is drawn
-//! by the window's own renderer, off screen, at [`SHOT_SIZE`], in the two
-//! states the smoke test left it in: with the project's items and the
-//! first picked, and with none ([`PanelCamera`]). The picture with items is
+//! by the window's own renderer, off screen, in a window of [`SHOT_SIZE`],
+//! whole: as tall as the page scrolls, up to [`MAX_SHOT_HEIGHT`], so the
+//! look sees what is below the window's fold too (a live run's sprite
+//! editor sat below an 800-point picture, and its look never saw the
+//! sprite). It is drawn in the two states the smoke test left it in: with
+//! the project's items and the first picked, and with none
+//! ([`PanelCamera`]). The picture with items is
 //! kept as the panel's preview ([`PREVIEWS_DIR`]). Both go to Muse, with
 //! the panel's brief and a usability rubric ([`RUBRIC`]): layout and
 //! hierarchy, the primary action visible without scrolling, nothing
@@ -46,9 +50,11 @@ use crate::service::{BusyGuard, Service};
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
     /// The panel `compiled`, after `updates` (what its engine presented),
-    /// drawn at `size` (width and height in points) as PNG bytes, or why it
-    /// could not be; the pictures it shows (an image's or a raster's file)
-    /// read through `files`, by project path.
+    /// laid out in a window of `size` (width and height in points) and
+    /// drawn whole, `size`'s width and as tall as its page scrolls (never
+    /// less than `size`'s height, nor more than [`MAX_SHOT_HEIGHT`]), as
+    /// PNG bytes, or why it could not be; the pictures it shows (an
+    /// image's or a raster's file) read through `files`, by project path.
     fn shoot(
         &self,
         compiled: &Compiled,
@@ -67,8 +73,11 @@ pub type ProjectFiles = dyn Fn(&str) -> Option<Arc<[u8]>> + Send + Sync;
 /// budget it spends thinking leaves no answer.
 pub(crate) const LOOK_TOKENS: u32 = 8_000;
 
-/// The size a panel is drawn at: a laptop's workspace.
+/// The window a panel is laid out in: a laptop's workspace.
 pub const SHOT_SIZE: [u32; 2] = [1200, 800];
+
+/// The tallest a panel is drawn: four windows of its page.
+pub const MAX_SHOT_HEIGHT: u32 = 3_200;
 
 /// Where each panel's preview is kept, in the project: `<id>.png` with
 /// items, `<id>-empty.png` without.
@@ -81,12 +90,15 @@ pub(crate) const UNCOMPILED: &str = "it didn't compile, so it couldn't be drawn"
 pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 
 /// What Muse is told to look for.
-pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app, drawn \
-at 1200x800 points: first with the project's items and the first one picked, then with no \
-items. Judge it against its brief and this rubric, as a demanding product designer:
+pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
+1200x800-point window, drawn whole: 1200 points wide and as tall as the panel scrolls, so its \
+top 800 points are what the window shows without scrolling, and the rest is what scrolling \
+shows. First with the project's items and the first one picked, then with no items. Judge it \
+against its brief and this rubric, as a demanding product designer:
 1. Layout and hierarchy: one clear heading and toolbar row at the top; sections grouped in \
 cards; a list beside its detail in a split; nothing important buried.
-2. The primary action is visible without scrolling, and looks primary.
+2. The primary action is visible without scrolling (in the top 800 points), and looks \
+primary.
 3. Nothing is stretched to fill the window (a badge or a row as tall as the panel), clipped, \
 cut off or overlapping.
 4. With no items, the panel says what to do first, and that action is there.

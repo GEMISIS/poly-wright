@@ -69,6 +69,7 @@ mod layout;
 mod rules;
 mod runs;
 mod statics;
+mod templates;
 mod uses;
 mod world;
 

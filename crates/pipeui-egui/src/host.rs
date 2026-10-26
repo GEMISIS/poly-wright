@@ -254,6 +254,48 @@ pub fn surface_note(kind: &str) -> String {
     format!("{kind} (web surface)")
 }
 
+/// What a standalone host's placeholder for `surface` says. A sound or a
+/// clip can't play off screen, so it names what it would play: its file,
+/// from its `src` port's file ref or its `src` prop, and how long it runs
+/// when the ref says (`audio: theme.wav, 0:30`), or that it has nothing
+/// to play yet; anything else says what kind of web surface it is
+/// ([`surface_note`]). A panel's look is judged from a picture its camera
+/// draws with this host, so a sound shows as more than a box.
+pub fn surface_label(surface: &Surface<'_>) -> String {
+    let kind = surface.kind;
+    if !matches!(kind, "audio" | "video") {
+        return surface_note(kind);
+    }
+    let port = match surface.values.get("src") {
+        Some(Signal::Value(payload))
+            if payload.mime.essence() == pipeui_core::wellknown::FILE_REF =>
+        {
+            payload.from_json::<serde_json::Value>().ok()
+        }
+        _ => None,
+    };
+    let path = match &port {
+        Some(file) => file.get("path").and_then(serde_json::Value::as_str),
+        None => surface
+            .element
+            .props
+            .get("src")
+            .and_then(serde_json::Value::as_str),
+    };
+    let Some(path) = path.filter(|path| !path.is_empty()) else {
+        return format!("{kind}: nothing to play yet");
+    };
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let millis = port.as_ref().and_then(|file| file.get("duration_ms"));
+    match millis.and_then(serde_json::Value::as_u64) {
+        Some(ms) => {
+            let seconds = ms.div_ceil(1000);
+            format!("{kind}: {name}, {}:{:02}", seconds / 60, seconds % 60)
+        }
+        None => format!("{kind}: {name}"),
+    }
+}
+
 /// What an unknown element says.
 pub fn unknown_note(kind: &str) -> String {
     format!("Unknown element: {kind}")
@@ -333,13 +375,7 @@ impl RenderHost for StandaloneHost {
 
     fn surface(&mut self, ui: &mut Ui, surface: Surface<'_>) -> Vec<(String, Payload)> {
         let id = egui::Id::unique(("pipeui-surface", surface.key));
-        placeholder(
-            ui,
-            &self.theme,
-            id,
-            surface.rect,
-            &surface_note(surface.kind),
-        );
+        placeholder(ui, &self.theme, id, surface.rect, &surface_label(&surface));
         self.surfaces.insert(surface.key.to_owned(), surface.rect);
         self.surface_inbox
             .entry(surface.key.to_owned())

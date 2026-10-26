@@ -1259,9 +1259,10 @@ fn what_a_section_s_root_held_is_renamed_into_it_when_it_is_declared() {
 
 /// Builders told only that the blocks "come fed" kept wiring their badges
 /// by hand and were refused for them again. A static badge's line in what
-/// is left says the call that fixes it: the agent_status block in its
-/// place, for each agent the panel names, or a pipe from a status or state
-/// nothing shows yet; and that call puts the block where the badge was.
+/// is left says the call that fixes it: plain text first when nothing
+/// could feed it; the live status of the agent it names, from the panel's
+/// source for it; or a pipe from a state nothing shows yet; and the
+/// agent_status block put in its place stands where the badge was.
 #[test]
 fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
     let rig = Rig::new();
@@ -1274,11 +1275,13 @@ fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
         ADD,
         json!({"panel": "p", "role": "element", "id": "bar", "node": bar}),
     );
+    // It says "Artist": the project's agent artist, though the panel
+    // names no agent yet.
     assert!(
         text.contains(
-            "make it <the agent it shows>'s live status in its place: polywright__panel_block \
-             {\"block\": \"agent_status\", \"replace\": \"state\", \"agent\": \"<the agent it \
-             shows>\"}"
+            "Feed it a live status, one of: make it artist's live status in its place: \
+             polywright__panel_block {\"block\": \"agent_status\", \"replace\": \"state\", \
+             \"agent\": \"artist\"}; or make it plain text"
         ),
         "{text}"
     );
@@ -1293,16 +1296,16 @@ fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
         json!({"panel": "p", "role": "command", "id": "make", "node": command}),
     );
     for way in [
-        "make it artist's live status in its place: polywright__panel_block {\"block\": \
-         \"agent_status\", \"replace\": \"state\", \"agent\": \"artist\"}",
-        "or show watch's status on it: polywright__panel_connect {\"from\": \"watch.status\", \
-         \"to\": \"state.value\"}",
+        "Feed it a live status, one of: show artist's live status on it, from watch: \
+         polywright__panel_connect {\"from\": \"watch.status\", \"to\": \"state.value\"}",
         "or show make's state on it: polywright__panel_connect {\"from\": \"make.state\", \"to\": \
          \"state.value\"}",
-        "; or make it plain text if it is a label.",
+        "; or make it plain text if it is a label: polywright__panel_patch {\"id\": \"state\", \
+         \"set\": {\"kind\": \"text\", \"level\": null}}.",
     ] {
         assert!(text.contains(way), "{way:?} in {text}");
     }
+    assert!(!text.contains("show watch's status"), "{text}");
     rig.ok(REMOVE, json!({"panel": "p", "id": "make"}));
     rig.ok(REMOVE, json!({"panel": "p", "id": "watch"}));
     let text = rig.ok(
@@ -1318,7 +1321,7 @@ fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
     let doc = rig.doc("p");
     let row = &doc["ui"]["children"][0]["children"];
     assert_eq!(row[1]["id"], "state", "{row}");
-    assert_eq!(row[1]["children"][1]["id"], "state-badge", "{row}");
+    assert_eq!(row[1]["children"][0]["id"], "state-badge", "{row}");
     assert_eq!(row[2]["text"], "after", "{row}");
     let pipes = doc["pipes"].to_string();
     assert!(
@@ -1335,6 +1338,101 @@ fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
         gone.contains("nothing is no element of the panel"),
         "{gone}"
     );
+}
+
+/// The live run's Workspace failed twice on one static badge: its hints
+/// offered the panel's first three agents by name (audio-composer,
+/// background-artist, game-coder) and never sprite-artist, the agent the
+/// badge showed, so its builders rebuilt the badge by hand until their
+/// turns ran out. The agent a badge names by its id or its words comes
+/// first, from the panel's source for it when there is one, whatever its
+/// name sorts after; and a badge nothing could feed is told plain text
+/// first, with the call that makes it so, which leaves it clean.
+#[test]
+fn a_static_badge_is_told_the_agent_it_shows_first() {
+    let rig = Rig::new();
+    let named = [
+        "audio-composer",
+        "background-artist",
+        "game-coder",
+        "sprite-artist",
+    ];
+    let agents = named.map(|agent| (agent.to_owned(), AgentState::Ready));
+    crate::panel_smoke::write_agents(&rig.site.work, &BTreeMap::from(agents));
+    let badge =
+        |id: &str, text: &str| json!({"kind": "badge", "id": id, "text": text, "level": "unknown"});
+    let add_badge = |panel: &str, id: &str, text: &str| {
+        rig.ok(
+            ADD,
+            json!({"panel": panel, "role": "element", "id": id, "node": badge(id, text)}),
+        )
+    };
+    // A panel of every agent's status but sprite-artist's: a badge of its
+    // is made its live status in its place.
+    for (short, agent) in ["audio", "background", "coder"].iter().zip(named) {
+        rig.ok(
+            BLOCK,
+            json!({"panel": "w", "block": "agent_status", "id": format!("status-{short}"), "agent": agent}),
+        );
+    }
+    let text = add_badge("w", "status-sprite-badge", "Checking the agent");
+    assert!(
+        text.contains(
+            "- bad-value on status-sprite-badge: smoke test: static status: a badge nothing \
+             feeds shows the same words forever (Feed it a live status, one of: make it \
+             sprite-artist's live status in its place: polywright__panel_block {\"block\": \
+             \"agent_status\", \"replace\": \"status-sprite-badge\", \"agent\": \
+             \"sprite-artist\"}; or make it plain text"
+        ),
+        "{text}"
+    );
+    rig.ok(
+        BLOCK,
+        json!({"panel": "w", "block": "agent_status", "replace": "status-sprite-badge", "agent": "sprite-artist"}),
+    );
+    // A second badge that says the agent's name is fed from its source, as
+    // the first build's Agents tab needed; and once the block goes and a
+    // badge by hand takes its place, as the rebuild left it, so is that.
+    let text = add_badge("w", "tab-sprite", "sprite-artist");
+    let from_source = |id: &str| {
+        format!(
+            "(Feed it a live status, one of: show sprite-artist's live status on it, from \
+             status-sprite-badge-agent: polywright__panel_connect {{\"from\": \
+             \"status-sprite-badge-agent.status\", \"to\": \"{id}.value\"}}; or make it plain text"
+        )
+    };
+    assert!(text.contains(&from_source("tab-sprite")), "{text}");
+    assert!(!text.contains("audio-composer's live status"), "{text}");
+    rig.ok(
+        CONNECT,
+        json!({"panel": "w", "from": "status-sprite-badge-agent.status", "to": "tab-sprite.value"}),
+    );
+    rig.ok(REMOVE, json!({"panel": "w", "id": "status-sprite-badge"}));
+    let text = add_badge("w", "status-sprite-badge", "Checking the agent");
+    assert!(text.contains(&from_source("status-sprite-badge")), "{text}");
+    // A badge of words no agent shares, in a panel with nothing to show.
+    let draft = badge("phase", "Draft");
+    let text = rig.ok(
+        ADD,
+        json!({"panel": "plain", "role": "element", "id": "phase", "node": draft}),
+    );
+    assert!(
+        text.contains(
+            "(Nothing in the panel has a status to show on it, and it names none of the \
+             project's agents: make it plain text if it is a label: polywright__panel_patch \
+             {\"id\": \"phase\", \"set\": {\"kind\": \"text\", \"level\": null}}; or, if it \
+             shows an agent, make it <the agent it shows>'s live status in its place: \
+             polywright__panel_block {\"block\": \"agent_status\", \"replace\": \"phase\", \
+             \"agent\": \"<the agent it shows>\"}.)"
+        ),
+        "{text}"
+    );
+    let text = rig.ok(
+        PATCH,
+        json!({"panel": "plain", "id": "phase", "set": {"kind": "text", "level": null}}),
+    );
+    assert!(!text.contains("static status"), "{text}");
+    assert!(!rig.doc("plain").to_string().contains("level"));
 }
 
 /// A whole-panel builder names its item editor's section, and its blocks
