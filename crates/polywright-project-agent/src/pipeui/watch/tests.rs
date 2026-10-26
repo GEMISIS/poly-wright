@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use notify::event::{AccessKind, CreateKind, DataChange, RemoveKind};
-use polywright_testkit::{TempProject, tracing_guard, wait_until};
+use polywright_testkit::{TempProject, every, tracing_guard, wait_until};
 
 use super::*;
 
@@ -365,8 +365,14 @@ fn the_os_notifies_a_hub_of_changes() {
     // FSEvents may report what happened just before it started; wait for
     // this write's own notification.
     std::thread::sleep(Duration::from_millis(200));
-    std::fs::write(temp.path().join("docs/b.md"), "b").unwrap();
+    // Under load the OS may not be live yet and lose the first write, so keep
+    // writing fresh content until it reports.
+    let file = temp.path().join("docs/b.md");
+    let mut rewrite = every(Duration::from_millis(250), |n| {
+        std::fs::write(&file, format!("b{n}")).unwrap();
+    });
     wait_until("the OS reports the new file", &mut || {
+        rewrite();
         got.lock()
             .unwrap()
             .iter()

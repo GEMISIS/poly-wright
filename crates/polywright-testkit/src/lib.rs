@@ -99,6 +99,25 @@ pub fn wait_until(context: &str, ready: &mut dyn FnMut() -> bool) {
     }
 }
 
+/// A step to run while waiting, at most once per `period`, starting with the
+/// first call; it is handed how many times it has run.
+///
+/// Pair it with [`wait_until`] to keep re-making a change (rewriting a file,
+/// say) until an OS notification about it arrives, so an event the OS missed
+/// under load cannot hang a test. Lives here for the same reason as
+/// [`wait_until`]: how often it fires is timing-dependent.
+pub fn every(period: Duration, mut step: impl FnMut(u32)) -> impl FnMut() {
+    let mut runs = 0;
+    let mut last: Option<Instant> = None;
+    move || {
+        if last.is_none_or(|at| at.elapsed() >= period) {
+            last = Some(Instant::now());
+            step(runs);
+            runs += 1;
+        }
+    }
+}
+
 /// A throwaway project folder, deleted when dropped.
 pub struct TempProject {
     _dir: tempfile::TempDir,
