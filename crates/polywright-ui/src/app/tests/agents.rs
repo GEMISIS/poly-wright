@@ -45,6 +45,7 @@ fn offer() -> ProviderOffer {
         how: ConnectHow::ApiKey {
             provider: "openai".to_string(),
             get_key_url: None,
+            steps: Vec::new(),
         },
     }
 }

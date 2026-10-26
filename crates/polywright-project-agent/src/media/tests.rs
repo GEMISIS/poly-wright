@@ -228,6 +228,7 @@ fn a_key_page_comes_from_the_guide_when_the_offer_has_none() {
     let how = ConnectHow::ApiKey {
         provider: "openai".to_string(),
         get_key_url: None,
+        steps: Vec::new(),
     };
     assert_eq!(
         pick_words(&offer(how)),

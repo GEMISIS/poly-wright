@@ -223,6 +223,7 @@ fn the_speech_model_is_not_used_for_music_and_google_is_offered_with_its_key_pag
         ConnectHow::ApiKey {
             provider: "google".to_string(),
             get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+            steps: Vec::new(),
         }
     );
     assert_eq!(offer.models, vec![lyria(false)]);

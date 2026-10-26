@@ -700,6 +700,13 @@ pub struct ScoutReport {
     /// The pages it read, as URLs.
     #[serde(default)]
     pub sources: Vec<String>,
+    /// The exact ids of the models it found, as the provider names them.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// What those models are made for, such as `sound_effect`: only what
+    /// the provider's own pages say they are built to do.
+    #[serde(default)]
+    pub serves: Vec<String>,
 }
 
 /// The stage of the bug filer's graph that the service adds the GitHub
@@ -1073,6 +1080,8 @@ mod tests {
                 summary: "Nothing fits".to_string(),
                 how: None,
                 sources: vec![],
+                models: vec![],
+                serves: vec![],
             }
         );
         let report: ScoutReport = serde_json::from_value(json!({

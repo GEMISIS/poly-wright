@@ -156,7 +156,8 @@ fn with_nothing_made_for_music_set_up_google_is_offered_with_its_key_page() {
         offer.how,
         ConnectHow::ApiKey {
             provider: "google".to_string(),
-            get_key_url: Some("https://aistudio.google.com/apikey".to_string())
+            get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+            steps: Vec::new(),
         }
     );
     let said = reason(&need, &pick);

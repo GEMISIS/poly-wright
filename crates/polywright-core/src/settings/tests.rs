@@ -25,6 +25,10 @@ fn custom() -> UserSettings {
         panel_storage: PanelStorage::Local,
         commit_landed: true,
         routing: Retired::default(),
+        purposes: vec![crate::capability::purposes::Learned {
+            model: "foley-forge-2".to_string(),
+            serves: vec!["sound_effect".to_string()],
+        }],
     }
 }
 
@@ -44,6 +48,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
             routing: Retired::default(),
+            purposes: Vec::new(),
         }
     );
 }

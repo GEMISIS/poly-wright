@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
-use polywright_core::TaskId;
 use polywright_core::pipe_items::key_text;
+use polywright_core::{ConversationId, TaskId};
 
 use super::PanelDispatch;
 use crate::context;
@@ -56,7 +56,7 @@ impl Service {
         }
         let conversation = self.state().current.clone();
         let conversation = conversation.ok_or_else(|| NO_CONVERSATION.to_owned())?;
-        let definition = self.item_agent(&dispatch.agent)?;
+        let definition = self.item_agent(&dispatch.agent, &conversation)?;
         let title = dispatch.title.clone().unwrap_or_else(|| {
             let count = dispatch.request.items.len();
             let plural = if count == 1 { "" } else { "s" };
@@ -100,7 +100,11 @@ impl Service {
     /// The agent `agent` as a task runs it: a built-in one, or the
     /// project's own, routed to a model that handles what it works with, as
     /// the Project Agent's dispatch routes it.
-    fn item_agent(&self, agent: &str) -> Result<SpecialistDefinition, String> {
+    fn item_agent(
+        &self,
+        agent: &str,
+        conversation: &ConversationId,
+    ) -> Result<SpecialistDefinition, String> {
         if let Some(definition) = self.catalog.specialist(agent) {
             return Ok(definition.clone());
         }
@@ -114,10 +118,13 @@ impl Service {
         };
         match self.ready(&specialist)? {
             Ready::Run(definition) => Ok(*definition),
-            Ready::Hold(..) => Err(format!(
-                "No model you set up handles what \"{agent}\" works with yet. Ask the Project \
-                 Agent to connect one, then try again."
-            )),
+            Ready::Hold(waiting) => {
+                self.ask_for_stage(conversation, &specialist, *waiting);
+                Err(format!(
+                    "No model you set up handles what \"{agent}\" works with yet. Connect one \
+                     from the request in the conversation, then try again."
+                ))
+            }
         }
     }
 }

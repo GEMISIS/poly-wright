@@ -433,6 +433,7 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
     let how = ConnectHow::ApiKey {
         provider: "acme".to_string(),
         get_key_url: None,
+        steps: Vec::new(),
     };
     let key = Some(Secret::new("sk-acme".to_string()));
     let graph = serde_json::json!({"entry": "a"});

@@ -76,6 +76,7 @@ pub async fn share(
     let how = ConnectHow::ApiKey {
         provider: provider.to_string(),
         get_key_url: None,
+        steps: Vec::new(),
     };
     catalog::write_provider(admin, &how, Some(key), timeout).await?;
     fill_default(admin, provider, timeout).await

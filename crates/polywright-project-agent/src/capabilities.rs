@@ -16,7 +16,9 @@
 //!   runs the provider scout. A provider or an endpoint it finds becomes an
 //!   offer to connect; a provider script waits for the user to read and
 //!   approve it ([`Command::ApproveScript`], a one-way door: it is code that
-//!   runs on their machine).
+//!   runs on their machine). What the scout says its models are made for
+//!   is learned once they connect ([`Service::learn_purposes`]), so they
+//!   count as made for that purpose from then on.
 //! - **Dismiss** ([`Command::DismissCapability`]): the request is dropped,
 //!   and a held dispatch is told it did not run.
 //!
@@ -31,11 +33,11 @@ use std::time::Duration;
 
 use polywright_backend::BackendError;
 use polywright_backend::tools::{CheckCapabilityArgs, DispatchArgs, ScoutReport};
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
+use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{
     self, CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, Direction, ModelInfo,
-    ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding,
+    ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding, purposes,
 };
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::specialist::ProjectSpecialist;
@@ -72,6 +74,17 @@ pub(crate) struct Request {
     pub(crate) approved: Option<ConnectHow>,
     /// Whether the user is signing in to a provider in their browser.
     pub(crate) signing_in: bool,
+    /// The models the scout found, and what it says they are made for.
+    pub(crate) found: Option<Learned>,
+}
+
+/// What the scout found: its models, and the purposes they serve.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Learned {
+    /// The models, as the provider names them.
+    pub(crate) models: Vec<String>,
+    /// What they are made for.
+    pub(crate) serves: Vec<String>,
 }
 
 /// A dispatch waiting for a model that handles its specialist's content.
@@ -139,7 +152,7 @@ enum Recheck {
     /// It does, and the request is resolved.
     Resolved,
     /// Not yet; this is where it stands.
-    Unmet(CapabilityStatus),
+    Unmet(Box<CapabilityStatus>),
 }
 
 impl Service {
@@ -149,6 +162,7 @@ impl Service {
         let providers = self.runtime.block_on(self.backend.providers());
         match (models, providers) {
             (Ok(models), Ok((providers, order))) => {
+                purposes::learn(&self.user_settings().purposes);
                 let snapshot = (models, providers, order);
                 self.keep_snapshot(&snapshot);
                 self.refresh_mime_rows();
@@ -285,7 +299,23 @@ impl Service {
         self.raise(id, for_what, needs, status, Some(held));
     }
 
-    /// Open a request and show it.
+    /// A stage of `specialist` waits for a model (`waiting`, from
+    /// [`Service::ready`]'s hold): open a request in `conversation` for what
+    /// the stage handles, its purpose with it, so the user is offered a
+    /// provider to connect or the provider scout.
+    pub(crate) fn ask_for_stage(
+        &self,
+        conversation: &ConversationId,
+        specialist: &ProjectSpecialist,
+        (need, status): (StageNeed, CapabilityStatus),
+    ) {
+        let for_what = format!("{} ({} stage)", specialist.name, need.stage);
+        self.raise(conversation, for_what, need.content(), status, None);
+    }
+
+    /// Open a request and show it. One that holds nothing, for content an
+    /// open request already asks a model for, is that request: nothing new
+    /// opens.
     pub(crate) fn raise(
         &self,
         conversation: &ConversationId,
@@ -294,6 +324,15 @@ impl Service {
         status: CapabilityStatus,
         held: Option<Held>,
     ) {
+        let asked = held.is_none()
+            && self
+                .state()
+                .capabilities
+                .values()
+                .any(|open| same_needs(&open.needs, &needs));
+        if asked {
+            return;
+        }
         let request = CapabilityRequestId::generate();
         let known = Request {
             for_what: for_what.clone(),
@@ -304,6 +343,7 @@ impl Service {
             script: None,
             approved: None,
             signing_in: false,
+            found: None,
         };
         self.state().capabilities.insert(request.clone(), known);
         self.emit(Event::CapabilityNeeded {
@@ -377,6 +417,9 @@ impl Service {
                 return self.refuse(subject, message);
             }
         };
+        if let Some(found) = &known.found {
+            self.learn_purposes(found);
+        }
         let record = user_decision(
             Some(&known.conversation),
             format!("Connect {name} for {}", known.for_what),
@@ -390,7 +433,7 @@ impl Service {
             ConnectOutcome::Done => match self.recheck(request, &known.needs) {
                 Ok(Recheck::Resolved) => {}
                 Ok(Recheck::Unmet(status)) => {
-                    self.show_status(request, status);
+                    self.show_status(request, *status);
                     self.refuse(subject, STILL_UNMET.to_string());
                 }
                 Err(problem) => self.refuse(subject, problem),
@@ -419,7 +462,7 @@ impl Service {
                 self.resolve(request, route);
                 Ok(Recheck::Resolved)
             }
-            status => Ok(Recheck::Unmet(status)),
+            status => Ok(Recheck::Unmet(Box::new(status))),
         }
     }
 
@@ -663,6 +706,18 @@ impl Service {
             let subject = Subject::Capability(request.clone());
             return self.refuse(subject, SCOUT_FAILED.to_string());
         };
+        let mut models = report.models;
+        if let Some(
+            ConnectHow::Endpoint { models: listed, .. } | ConnectHow::Script { models: listed, .. },
+        ) = &report.how
+        {
+            models.extend(listed.iter().cloned());
+        }
+        let found = Learned {
+            models,
+            serves: report.serves,
+        };
+        self.update(request, &mut |open| open.found = Some(found.clone()));
         let finding = report.how.map(|how| ScoutFinding {
             summary: report.summary,
             how,
@@ -745,6 +800,36 @@ impl Service {
         }
     }
 
+    /// Keep what the scout found its models are made for in the user's
+    /// settings, and read it alongside the bundled table from now on.
+    pub(crate) fn learn_purposes(&self, found: &Learned) {
+        if found.serves.is_empty() {
+            return;
+        }
+        let learned: Vec<purposes::Learned> = found
+            .models
+            .iter()
+            .map(|model| purposes::Learned {
+                model: bare_id(model).to_string(),
+                serves: found
+                    .serves
+                    .iter()
+                    .map(|word| purposes::normalize(word))
+                    .collect(),
+            })
+            .collect();
+        purposes::learn(&learned);
+        let mut settings = self.user_settings();
+        for entry in learned {
+            if !settings.purposes.contains(&entry) {
+                settings.purposes.push(entry);
+            }
+        }
+        if let Err(error) = self.settings.save(&settings) {
+            self.warn(format!("Could not save your settings: {error}"));
+        }
+    }
+
     /// DismissCapability: close the request.
     pub(crate) fn dismiss_capability(self: &Arc<Self>, request: &CapabilityRequestId) {
         if self.request(request).is_none() {
@@ -813,6 +898,14 @@ pub(crate) fn stage_status(
         StagePick::Connect { offer } => CapabilityStatus::NeedsProvider { offer },
         StagePick::Offload { .. } | StagePick::Unknown { .. } => CapabilityStatus::Unknown,
     }
+}
+
+/// Whether `a` and `b` ask for the same content: each need of one is in
+/// the other, by type, direction and purpose.
+fn same_needs(a: &[ContentNeed], b: &[ContentNeed]) -> bool {
+    let key = |need: &ContentNeed| (need.mime.clone(), need.direction, need.purpose.clone());
+    let (a, b): (Vec<_>, Vec<_>) = (a.iter().map(key).collect(), b.iter().map(key).collect());
+    a.iter().all(|one| b.contains(one)) && b.iter().all(|one| a.contains(one))
 }
 
 /// `status` for `needs`, in words for the Project Agent.

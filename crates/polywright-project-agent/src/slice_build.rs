@@ -503,7 +503,11 @@ impl Service {
             .map_err(|why| format!("couldn't start: {why}"))?
         {
             Ready::Run(definition) => *definition,
-            Ready::Hold(_) => {
+            Ready::Hold(waiting) => {
+                let home = self.creation_record().and_then(|record| record.agent);
+                if let Some(home) = home {
+                    self.ask_for_stage(&home, &agent, *waiting);
+                }
                 return Err(
                     "waits for a model that can make it: connect one, then ask for it \
                             again"

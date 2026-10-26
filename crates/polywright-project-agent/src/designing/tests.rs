@@ -28,6 +28,7 @@ fn offer() -> ProviderOffer {
         how: ConnectHow::ApiKey {
             provider: "google".to_string(),
             get_key_url: None,
+            steps: Vec::new(),
         },
     }
 }

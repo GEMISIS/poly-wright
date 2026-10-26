@@ -300,6 +300,7 @@ fn an_unconfigured_provider_with_a_fitting_model_is_offered() {
                 how: ConnectHow::ApiKey {
                     provider: "acme".to_string(),
                     get_key_url: None,
+                    steps: Vec::new(),
                 },
             },
         }
@@ -340,7 +341,8 @@ fn the_offer_follows_the_same_preferences() {
             "third".to_string(),
             ConnectHow::ApiKey {
                 provider: "third".to_string(),
-                get_key_url: None
+                get_key_url: None,
+                steps: Vec::new(),
             }
         )
     );
@@ -382,6 +384,7 @@ fn a_provider_that_cannot_be_connected_is_not_offered() {
                 how: ConnectHow::ApiKey {
                     provider: "acme".to_string(),
                     get_key_url: None,
+                    steps: Vec::new(),
                 },
             },
         }
@@ -451,6 +454,7 @@ fn the_types_round_trip_through_json() {
             base_url: Some("https://api.acme.dev".to_string()),
             models: vec!["mesh-1".to_string()],
             needs_key: true,
+            steps: Vec::new(),
         },
         sources: vec!["https://acme.dev/docs".to_string()],
     };
@@ -498,7 +502,8 @@ fn the_wire_words_are_snake_case_and_optional_fields_default() {
         finding.how,
         ConnectHow::ApiKey {
             provider: "p".to_string(),
-            get_key_url: None
+            get_key_url: None,
+            steps: Vec::new(),
         }
     );
 }
@@ -538,6 +543,7 @@ fn a_key_page_is_known_for_the_big_providers() {
         Some(ConnectHow::ApiKey {
             provider: "google".to_string(),
             get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+            steps: Vec::new(),
         })
     );
     for guide in PROVIDER_GUIDES {

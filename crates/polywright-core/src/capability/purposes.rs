@@ -11,11 +11,17 @@
 //! - any other is [`Fitness::Unverified`]: it may be used when nothing
 //!   verified is set up, and the user is told.
 //!
+//! Alongside the bundled table, fitness reads what PolyWright [`learn`]ed:
+//! the models the user connected through the provider scout, each with the
+//! purposes the scout found it is made for, kept in the user's settings. A
+//! model learned for a purpose is [`Fitness::Verified`] for it, unless the
+//! bundled table knows its family does not do it.
+//!
 //! The same table says which providers make a purpose's models, so a task
 //! with none set up can offer to connect one ([`offer_for`]), and which words
 //! in a description say what media is for ([`infer`]).
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +77,43 @@ struct Table {
 static PURPOSES: LazyLock<Table> =
     LazyLock::new(|| toml::from_str(TABLE).expect("purposes.toml parses"));
 
+/// A model the user connected, and the purposes it is made for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Learned {
+    /// The model id, as the provider names it.
+    pub model: String,
+    /// The purposes it is made for, such as `sound_effect`.
+    pub serves: Vec<String>,
+}
+
+/// What PolyWright learned, for every project this process opens. Entries
+/// are only ever added, so two projects open at once never take each
+/// other's away.
+static LEARNED: LazyLock<RwLock<Vec<Learned>>> = LazyLock::new(RwLock::default);
+
+/// Add `learned` to what [`fitness`] reads alongside the bundled table.
+pub fn learn(learned: &[Learned]) {
+    let mut known = LEARNED.write().unwrap_or_else(PoisonError::into_inner);
+    for entry in learned {
+        let entry = Learned {
+            model: id_of(&entry.model),
+            serves: entry.serves.iter().map(|word| normalize(word)).collect(),
+        };
+        if !known.contains(&entry) {
+            known.push(entry);
+        }
+    }
+}
+
+/// Whether a model learned as `id` (as [`id_of`] writes it) serves
+/// `purpose` (normalized).
+fn learned_for(id: &str, purpose: &str) -> bool {
+    let known = LEARNED.read().unwrap_or_else(PoisonError::into_inner);
+    known
+        .iter()
+        .any(|entry| entry.model == id && entry.serves.iter().any(|word| word == purpose))
+}
+
 /// `purpose` in the form the table uses: lowercase, words joined by `_`.
 pub fn normalize(purpose: &str) -> String {
     purpose.trim().to_ascii_lowercase().replace(['-', ' '], "_")
@@ -116,6 +159,8 @@ pub fn fitness(model: &str, purpose: &str) -> Fitness {
         Fitness::Verified
     } else if kin.iter().any(|family| listed(&family.avoid)) {
         Fitness::Unfit
+    } else if learned_for(&id, &purpose) {
+        Fitness::Verified
     } else {
         Fitness::Unverified
     }
@@ -217,9 +262,11 @@ pub fn offer_for(purpose: &str, providers: &[ProviderInfo]) -> Option<(ProviderO
             ConnectHow::ApiKey {
                 provider,
                 get_key_url,
+                steps,
             } => ConnectHow::ApiKey {
                 provider,
                 get_key_url: maker.key_url.clone().or(get_key_url),
+                steps,
             },
             other => other,
         };

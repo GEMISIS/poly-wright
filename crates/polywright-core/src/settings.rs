@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::capability::purposes::Learned;
 use crate::capability::routing::Retired;
 use crate::decision::AutonomyLevel;
 use crate::files;
@@ -80,6 +81,11 @@ pub struct UserSettings {
     /// never written back.
     #[serde(default, skip_serializing)]
     pub routing: Retired,
+    /// The models the user connected through the provider scout, with the
+    /// purposes each is made for, which PolyWright reads alongside its
+    /// bundled table ([`crate::capability::purposes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purposes: Vec<Learned>,
 }
 
 fn default_model() -> String {
@@ -103,6 +109,7 @@ impl Default for UserSettings {
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
             routing: Retired::default(),
+            purposes: Vec::new(),
         }
     }
 }

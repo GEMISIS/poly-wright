@@ -590,6 +590,7 @@ fn api_key(provider: &str) -> ConnectHow {
     ConnectHow::ApiKey {
         provider: provider.into(),
         get_key_url: None,
+        steps: Vec::new(),
     }
 }
 
@@ -609,6 +610,7 @@ fn script(base_url: Option<&str>) -> ConnectHow {
         base_url: base_url.map(str::to_string),
         models: vec!["mesh-1".into()],
         needs_key: false,
+        steps: Vec::new(),
     }
 }
 

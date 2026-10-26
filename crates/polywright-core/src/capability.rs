@@ -179,6 +179,11 @@ pub enum ConnectHow {
         /// Where the user gets a key, when PolyWright knows.
         #[serde(default)]
         get_key_url: Option<String>,
+        /// How to get the key, one step each: signing up, picking a plan or
+        /// subscription, where the key is made. Empty when PolyWright has
+        /// none to give.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<String>,
     },
     /// A provider Leviath supports, which takes a browser sign-in.
     SignIn {
@@ -214,6 +219,10 @@ pub enum ConnectHow {
         /// Whether it takes an API key.
         #[serde(default)]
         needs_key: bool,
+        /// How to get what it takes, one step each: signing up, picking a
+        /// plan or subscription, where the key is made.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<String>,
     },
 }
 
@@ -404,6 +413,7 @@ pub(crate) fn connect_how(provider: &ProviderInfo) -> Option<ConnectHow> {
         ProviderAuth::ApiKey => Some(ConnectHow::ApiKey {
             provider: provider.id.clone(),
             get_key_url: guide(&provider.id).map(|guide| guide.key_url.to_string()),
+            steps: Vec::new(),
         }),
         ProviderAuth::SignIn => Some(ConnectHow::SignIn {
             provider: provider.id.clone(),

@@ -55,6 +55,7 @@ fn every_status_reads_as_words() {
             how: ConnectHow::ApiKey {
                 provider: "acme".to_string(),
                 get_key_url: None,
+                steps: Vec::new(),
             },
         },
     };
@@ -103,6 +104,7 @@ fn every_way_to_connect_has_a_name() {
             ConnectHow::ApiKey {
                 provider: "openai".to_string(),
                 get_key_url: None,
+                steps: Vec::new(),
             },
             "openai",
         ),
@@ -128,6 +130,7 @@ fn every_way_to_connect_has_a_name() {
                 base_url: None,
                 models: Vec::new(),
                 needs_key: false,
+                steps: Vec::new(),
             },
             "acme",
         ),
@@ -143,6 +146,7 @@ fn a_known_provider_is_offered_as_the_backend_knows_it() {
     let how = ConnectHow::ApiKey {
         provider: "openai".to_string(),
         get_key_url: Some("https://keys.test".to_string()),
+        steps: Vec::new(),
     };
     let offer = offer_for(how.clone(), std::slice::from_ref(&known), &[]);
     assert_eq!(
@@ -210,6 +214,7 @@ fn a_script_would_be_offered_like_an_endpoint() {
         base_url: None,
         models: vec!["mesh-1".to_string()],
         needs_key: false,
+        steps: Vec::new(),
     };
     let offer = offer_for(how, &[], &[need("model/stl", Direction::Read)]);
     assert_eq!(offer.provider.id, "acme");

@@ -30,6 +30,7 @@ fn api_key() -> ConnectHow {
     ConnectHow::ApiKey {
         provider: "acme".to_string(),
         get_key_url: None,
+        steps: Vec::new(),
     }
 }
 
@@ -44,6 +45,7 @@ fn keyed_script(needs_key: bool) -> ConnectHow {
         base_url: None,
         models: vec!["mesh-1".to_string()],
         needs_key,
+        steps: Vec::new(),
     }
 }
 
@@ -553,6 +555,10 @@ fn checking_for_a_sign_in_stops_when_it_is_dismissed_or_after_a_while() {
     unit.service.handle(with(&request));
     watcher_stopped(&unit);
     assert_eq!(models(), before + 2);
+    // The request is still open; set aside, the same content can be asked
+    // for again.
+    unit.service.dismiss_capability(&request);
+    unit.events();
     // Dismissed before the first look.
     unit.service.sign_in_every_ms.store(500, Ordering::SeqCst);
     let request = opened(&unit);
@@ -870,6 +876,7 @@ fn an_approved_script_that_takes_a_key_connects_when_the_key_comes() {
             base_url: None,
             models: Vec::new(),
             needs_key: true,
+            steps: Vec::new(),
         },
         key: Some(Secret::new("sk-acme".to_string())),
     });
@@ -942,4 +949,275 @@ fn a_declined_script_closes_the_request() {
         "provider-scout"
     );
     h.stop();
+}
+
+// ── A model for sound effects, found, connected and learned ─────────────────
+
+/// What the stage needs: audio made for sound effects.
+fn effects_json() -> serde_json::Value {
+    json!({"mime": "audio/*", "direction": "write", "why": "the game's sound effects", "purpose": "sound_effect"})
+}
+
+/// An audio maker on `provider`, set up.
+fn audio_maker(provider: &str, id: &str) -> polywright_core::capability::ModelInfo {
+    polywright_core::capability::ModelInfo {
+        provider: provider.to_string(),
+        model: id.to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string()],
+        output_types: vec!["audio/*".to_string()],
+        supports_tools: false,
+        context_window: None,
+        configured: true,
+        pricing: None,
+    }
+}
+
+/// A provider set up with a key.
+fn set_up(id: &str) -> polywright_core::capability::ProviderInfo {
+    polywright_core::capability::ProviderInfo {
+        id: id.to_string(),
+        name: id.to_string(),
+        auth: ProviderAuth::ApiKey,
+        configured: true,
+    }
+}
+
+/// The scout's script for Foley Forge, which takes a key.
+fn foley_script() -> ConnectHow {
+    ConnectHow::Script {
+        name: "foley".to_string(),
+        source: "// @provider foley\nfn initialize(config) { #{} }".to_string(),
+        base_url: Some("https://api.foley.test".to_string()),
+        models: vec!["foley-forge-2".to_string()],
+        needs_key: true,
+        steps: vec![
+            "Sign up at https://foley.test".to_string(),
+            "Create a key at https://foley.test/keys".to_string(),
+        ],
+    }
+}
+
+#[test]
+fn a_scripted_sound_effect_model_is_learned_and_verified_once_connected() {
+    use polywright_core::capability::purposes::{self, Fitness};
+    use polywright_core::settings::SettingsStore;
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "k",
+            CHECK_CAPABILITY,
+            json!({"needs": [effects_json()]}),
+        )]),
+        reply("Checked."),
+    ]);
+    // Nothing makes sound effects until Foley Forge connects; then an
+    // unverified audio maker, first in the user's order, is set up too.
+    rig.backend
+        .inner
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(vec![
+            audio_maker("acme", "clip-1"),
+            audio_maker("foley", "foley-forge-2"),
+        ]));
+    rig.backend
+        .inner
+        .on_providers(Ok((Vec::new(), Vec::new())))
+        .on_providers(Ok((Vec::new(), Vec::new())))
+        .on_providers(Ok((
+            vec![set_up("acme"), set_up("foley")],
+            vec!["acme".to_string(), "foley".to_string()],
+        )));
+    let (mut h, request, task) = scouting(rig);
+    let report = json!({
+        "summary": "Foley Forge makes sound effects; a script reaches its API.",
+        "how": foley_script(),
+        "sources": ["https://foley.test/docs"],
+        "serves": ["sound_effect"]
+    });
+    answer(&h, &task, TaskStatus::Succeeded, &report.to_string());
+    let finding = scout_finished(&mut h).expect("a finding");
+    assert_eq!(finding.how, foley_script());
+    assert_eq!(
+        purposes::fitness("foley-forge-2", "sound_effect"),
+        Fitness::Unverified,
+        "nothing is learned before it connects"
+    );
+    h.send(Command::ApproveScript {
+        request: request.clone(),
+        approve: true,
+    });
+    assert_eq!(decision(&mut h).status, DecisionStatus::Accepted);
+    h.send(Command::ConnectProvider {
+        request: request.clone(),
+        how: foley_script(),
+        key: Some(Secret::new("sk-foley".to_string())),
+    });
+    // Learned as made for sound effects, it wins over the unverified maker
+    // the user's order lists first.
+    h.next("the resolution", &|e| {
+        *e == Event::CapabilityResolved {
+            request: request.clone(),
+            route: polywright_core::capability::ModelRoute {
+                provider: "foley".to_string(),
+                model: "foley-forge-2".to_string(),
+            },
+        }
+    });
+    assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
+        how: foley_script(),
+        key: Some(Secret::new("sk-foley".to_string())),
+    }));
+    assert_eq!(
+        purposes::fitness("foley-forge-2", "sound_effect"),
+        Fitness::Verified
+    );
+    let saved = h.rig.settings.inner.load().unwrap().purposes;
+    assert_eq!(
+        saved,
+        vec![purposes::Learned {
+            model: "foley-forge-2".to_string(),
+            serves: vec!["sound_effect".to_string()],
+        }]
+    );
+    h.stop();
+}
+
+#[test]
+fn a_sign_in_the_scout_found_is_watched_until_it_lands_and_learned() {
+    use polywright_core::capability::purposes::{self, Fitness};
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig
+        .backend
+        .inner
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(Vec::new()))
+        .on_models(Ok(vec![audio_maker("chimecloud", "chime-cloud-3")]));
+    unit.rig
+        .backend
+        .inner
+        .on_connect(Ok(ConnectOutcome::OpenInBrowser {
+            url: "https://chime.test/oauth".to_string(),
+        }));
+    unit.service.sign_in_every_ms.store(1, Ordering::SeqCst);
+    let conversation = ConversationId("conv_1".to_string());
+    let needs: Vec<polywright_core::capability::ContentNeed> =
+        vec![serde_json::from_value(effects_json()).unwrap()];
+    unit.service
+        .check_capability(&conversation, CheckCapabilityArgs { needs })
+        .unwrap();
+    let request = match unit.events().pop() {
+        Some(Event::CapabilityNeeded { request, .. }) => request,
+        other => unreachable!("{other:?}"),
+    };
+    let how = ConnectHow::SignIn {
+        provider: "chimecloud".to_string(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = crate::pipeline::tests::record(dir.path(), None);
+    record.status = TaskStatus::Succeeded;
+    let result = polywright_core::task::TaskResult {
+        summary: json!({
+            "summary": "ChimeCloud's chime-cloud-3 makes sound effects; sign in with your account.",
+            "how": how,
+            "models": ["chimecloud/chime-cloud-3"],
+            "serves": ["Sound Effect"]
+        })
+        .to_string(),
+        ..Default::default()
+    };
+    unit.service.scouted(&request, &record, &result);
+    unit.service.handle(Command::ConnectProvider {
+        request: request.clone(),
+        how,
+        key: None,
+    });
+    let mut seen = Vec::new();
+    wait_for(&unit, &mut seen, &|e| {
+        matches!(e, Event::CapabilityResolved { .. })
+    });
+    assert!(seen.contains(&Event::CapabilitySignIn {
+        request: request.clone(),
+        url: "https://chime.test/oauth".to_string(),
+        code: None,
+    }));
+    assert!(seen.contains(&Event::CapabilityResolved {
+        request,
+        route: polywright_core::capability::ModelRoute {
+            provider: "chimecloud".to_string(),
+            model: "chime-cloud-3".to_string(),
+        },
+    }));
+    assert_eq!(
+        purposes::fitness("chime-cloud-3", "sound_effect"),
+        Fitness::Verified
+    );
+    watcher_stopped(&unit);
+}
+
+#[test]
+fn a_held_stage_asks_for_a_model_once_with_its_needs() {
+    let unit = dispatching().unit();
+    let specialist = unit.service.project_specialist("mesh-checker").unwrap();
+    let Ok(crate::designing::Ready::Hold(waiting)) = unit.service.ready(&specialist) else {
+        unreachable!("nothing set up reads meshes")
+    };
+    let (need, status) = *waiting;
+    let conversation = ConversationId("conv_1".to_string());
+    unit.service
+        .ask_for_stage(&conversation, &specialist, (need.clone(), status.clone()));
+    let asked: Vec<Event> = unit
+        .events()
+        .into_iter()
+        .filter(|e| matches!(e, Event::CapabilityNeeded { .. }))
+        .collect();
+    let [
+        Event::CapabilityNeeded {
+            for_what, needs, ..
+        },
+    ] = asked.as_slice()
+    else {
+        unreachable!("{asked:?}")
+    };
+    assert_eq!(
+        for_what,
+        &format!("mesh-checker name ({} stage)", need.stage)
+    );
+    assert_eq!(needs, &need.content());
+    // Asked again, for the same content, it is the same request.
+    unit.service
+        .ask_for_stage(&conversation, &specialist, (need, status));
+    let again = unit
+        .events()
+        .into_iter()
+        .filter(|e| matches!(e, Event::CapabilityNeeded { .. }))
+        .count();
+    assert_eq!(again, 0);
+}
+
+#[test]
+fn what_cannot_be_learned_is_said_and_nothing_is_learned_without_purposes() {
+    use polywright_core::capability::purposes::{self, Fitness};
+    use polywright_core::settings::SettingsStore;
+    let _t = polywright_testkit::tracing_guard();
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.learn_purposes(&crate::capabilities::Learned {
+        models: vec!["quiet-1".to_string()],
+        serves: Vec::new(),
+    });
+    assert!(unit.rig.settings.inner.load().unwrap().purposes.is_empty());
+    unit.rig.settings.fail.set("save");
+    unit.service.learn_purposes(&crate::capabilities::Learned {
+        models: vec!["acme/rumble-4".to_string()],
+        serves: vec!["sound effect".to_string()],
+    });
+    // Learned for this run even so, and the user is told it wasn't kept.
+    assert_eq!(
+        purposes::fitness("rumble-4", "sound_effect"),
+        Fitness::Verified
+    );
+    assert!(unit.events().iter().any(|e| matches!(
+        e,
+        Event::Notice { text, .. } if text.starts_with("Could not save your settings")
+    )));
 }

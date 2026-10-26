@@ -1032,6 +1032,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
             how: polywright_core::capability::ConnectHow::ApiKey {
                 provider: "acme".to_string(),
                 get_key_url: None,
+                steps: Vec::new(),
             },
             key: Some(polywright_core::Secret::new("sk-acme".to_string())),
         });
