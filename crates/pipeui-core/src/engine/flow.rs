@@ -184,6 +184,13 @@ impl Engine {
     /// [`super`]), the loop guard (`min_interval_ms`), then delivery.
     pub(super) fn pass(&mut self, edge: &Edge, signal: Signal) {
         if self.user_only.contains(&edge.to) {
+            // A value the port already has (a replay after a reload) would
+            // be dropped below anyway: nothing tried to act.
+            if let Signal::Value(payload) = &signal
+                && same(self.inputs.get(&edge.to), payload)
+            {
+                return;
+            }
             let unasked = self.unasked.contains(&(edge.from.clone(), edge.to.clone()));
             if unasked || !self.by_user {
                 return self.stop(edge);

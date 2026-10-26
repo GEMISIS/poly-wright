@@ -93,11 +93,53 @@ pub(crate) const REMOVE: HostKind = HostKind {
     category: Some(CommandCategory::Destructive),
 };
 
+/// A test host's sink that starts work (such as an agent), taking only
+/// what the user does.
+pub(crate) const START: HostKind = HostKind {
+    kind: "start",
+    summary: "Starts work on records.",
+    fields: &[opt("title", Ty::Text, "What it starts.")],
+    accepts: &[
+        PortSpec {
+            name: "go",
+            mimes: &["*/*"],
+            mode: PortMode::Event,
+            doc: "Start it.",
+            user_only: false,
+        }
+        .only_by_user(),
+        PortSpec {
+            name: "open",
+            mimes: &["*/*"],
+            mode: PortMode::Value,
+            doc: "The record open in the panel.",
+            user_only: false,
+        },
+    ],
+    emits: &[
+        PortSpec {
+            name: "started",
+            mimes: &["application/json"],
+            mode: PortMode::Event,
+            doc: "What it started.",
+            user_only: false,
+        },
+        PortSpec {
+            name: "state",
+            mimes: &["application/json"],
+            mode: PortMode::Value,
+            doc: "How it stands.",
+            user_only: false,
+        },
+    ],
+    category: None,
+};
+
 /// The baseline with the test host's nodes.
 pub(crate) fn host_catalog() -> Catalog {
     let mut catalog = Catalog::baseline();
     catalog.add_host_sources(&[RECORDS]);
-    catalog.add_host_sinks(&[SAVE, REMOVE]);
+    catalog.add_host_sinks(&[SAVE, REMOVE, START]);
     catalog
 }
 

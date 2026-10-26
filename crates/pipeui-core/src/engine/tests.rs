@@ -13,6 +13,7 @@ use crate::doc;
 use crate::mime::{Mime, MimePattern};
 use crate::payload::{PortMode, StreamEnd};
 
+mod by_user;
 mod commands;
 pub(crate) mod hosted;
 mod lifecycle;

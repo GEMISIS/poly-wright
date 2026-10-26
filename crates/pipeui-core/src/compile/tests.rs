@@ -1,6 +1,7 @@
 //! Tests for the compiler: one per diagnostic code at least, each checking
 //! the exact pointer, plus the shape of the compiled graph.
 
+mod by_user_tests;
 mod check_tests;
 mod graph_tests;
 mod surface_tests;
