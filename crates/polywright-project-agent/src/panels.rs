@@ -59,8 +59,8 @@ pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope
 /// What the summary says after the files it kept out.
 pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
 
-/// What the summary says of a panel the builder's own check rejected.
-pub(crate) const REJECTED: &str = "the builder's check rejected it";
+/// What the summary says of a panel built but not added after all.
+pub(crate) const REJECTED: &str = "built, but not added";
 
 /// The note on a panel designer task whose run failed after it added
 /// panels, before why.
@@ -90,8 +90,6 @@ pub(crate) struct Gathered {
     /// Those of them that landed while their siblings were built: new
     /// panels, which pop in.
     pub(crate) landed: Vec<(String, String)>,
-    /// The panels a later builder built again, in the repair round.
-    pub(crate) repaired: BTreeSet<String>,
     /// The panels PolyWright finished from what their builder left when it
     /// ended without an accepted submission ([`crate::recover`]).
     pub(crate) recovered: BTreeSet<String>,
@@ -102,8 +100,8 @@ pub(crate) struct Gathered {
     pub(crate) bases: std::collections::BTreeMap<String, String>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
-    /// The panels built that the builder's own check rejected
-    /// ([`crate::verdict`]), and why: none of them lands.
+    /// The panels built that may not land after all, and why: a rebuild of
+    /// a panel that changed while it was rebuilt ([`Service::moved_on`]).
     pub(crate) rejected: Vec<(String, String)>,
     /// Those of them that had landed already, and were taken out again.
     pub(crate) taken_out: Vec<String>,
@@ -140,9 +138,19 @@ pub(crate) struct Gathered {
 
 impl Service {
     /// For a panel designer task that ended with `result`: what its builder
-    /// built, read as it worked ([`crate::pipeline`]), less what its own
-    /// check rejected ([`crate::verdict`]), taken out again if it had
-    /// landed, with its workspace fenced. `None` for any other task.
+    /// built, read as it worked ([`crate::pipeline`]), less a rebuild of a
+    /// panel that changed meanwhile ([`Service::moved_on`]), taken out
+    /// again if it had landed, with its workspace fenced. `None` for any
+    /// other task.
+    ///
+    /// Every panel PolyWright accepted lands: it passed PolyWright's whole
+    /// check, its look included, and the builder's check stage only routes
+    /// what PolyWright refused to the repair round ([`crate::verdict`]). A
+    /// line of that stage naming an accepted panel is from before it was
+    /// accepted (a repair builder finished it, or PolyWright read its
+    /// answer just after the stage read what was refused), never a verdict
+    /// on it: taking it out for that once removed two panels the repair
+    /// round had just finished.
     pub(crate) fn gather_panels(
         &self,
         record: &TaskRecord,
@@ -163,16 +171,7 @@ impl Service {
         };
         gathered.plan_notes = plan_notes.unwrap_or_default();
         gathered.explain(&record.workdir, result);
-        // A recovered panel was finished after the check stage judged it
-        // unfinished: what it said of it no longer holds.
-        let judged: Vec<(String, String)> = gathered
-            .added
-            .iter()
-            .filter(|(id, _)| !gathered.recovered.contains(id))
-            .cloned()
-            .collect();
-        let mut rejected = self.verdict(record, &judged, &gathered.repaired, result);
-        rejected.extend(self.moved_on(&gathered, &rejected));
+        let rejected = self.moved_on(&gathered);
         gathered.reject(rejected);
         let landed: Vec<String> = gathered
             .rejected

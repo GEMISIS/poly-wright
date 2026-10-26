@@ -65,8 +65,9 @@
 # to finish from its file, goes in `repairs`,
 # for the repair round: one more fan-out of builders, which ends at the
 # summary, so the graph has no loop. A panel given up on goes in `failed`.
-# PolyWright reads both when the run ends: a panel either names, and no
-# repair builder built again, does not land. Then PolyWright checks each
+# Both only route: every panel PolyWright accepted lands, whatever they
+# say of it, since they copy what it refused before it was accepted. When
+# the run ends, PolyWright checks each
 # planned panel still unfinished from the file its builder left, as a
 # submission is checked, and brings in one that checks clean (its builder
 # fixed it, but had no turn left to submit); the task's summary names the

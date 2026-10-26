@@ -127,11 +127,6 @@ pub(crate) struct Building {
     /// Why the workers' answers could not be read, the last time they
     /// could not.
     pub(crate) unread: Option<String>,
-    /// The first worker to answer for each panel, by the panel's id: a
-    /// panel built by any other was built again, in the repair round.
-    pub(crate) first: BTreeMap<String, String>,
-    /// The panels built again by a later worker than their first.
-    pub(crate) repaired: BTreeSet<String>,
     /// The version each existing panel it rebuilds was at when it started,
     /// by id: its builder built on that one.
     pub(crate) bases: BTreeMap<String, String>,
@@ -187,8 +182,6 @@ impl Building {
             accepted: BTreeMap::new(),
             grace: ACCEPTED_GRACE,
             unread: None,
-            first: BTreeMap::new(),
-            repaired: BTreeSet::new(),
             bases: BTreeMap::new(),
             looking: BTreeSet::new(),
             briefs: Vec::new(),
@@ -257,7 +250,6 @@ impl Building {
         let mut gathered = Gathered {
             added: self.built,
             landed: self.landed,
-            repaired: self.repaired,
             recovered: self.recovered,
             unfinished: self.unfinished,
             bases: self.bases,
@@ -744,8 +736,6 @@ impl Service {
             }
             _ => {}
         }
-        let first = building.first.entry(id.clone());
-        let again = *first.or_insert_with(|| output.run_id.clone()) != output.run_id;
         let mut owned = building.owned.clone();
         let mut assets = None;
         let refusal = match building.scope.refuses(&id, &mut owned) {
@@ -816,13 +806,10 @@ impl Service {
         building.built.push(named.clone());
         building.landed.retain(|(id, _)| *id != named.0);
         building.landed.extend(landed.then_some(named));
-        if again {
-            building.repaired.insert(panel.id.clone());
-        }
         self.preview_panel(root, &panel, smoke);
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
-        tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");
+        tracing::info!(%task, panel = %panel.id, landed, secs, "a panel was built");
         self.tell_check(record, building);
         if output.running {
             // Its panel is in, and it ends its turn on its own: stopping it

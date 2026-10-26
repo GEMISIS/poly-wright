@@ -870,7 +870,7 @@ fn replacing() -> Phase {
 }
 
 #[test]
-fn what_the_builder_s_check_rejects_never_lands() {
+fn every_panel_polywright_accepted_lands_whatever_the_check_stage_routed() {
     let unit = Rig::new(Vec::new()).with_lander().unit();
     let lander = unit.rig.fs_lander.clone().unwrap();
     let root = unit.rig.project.root.clone();
@@ -883,68 +883,71 @@ fn what_the_builder_s_check_rejects_never_lands() {
     live(&unit, record.clone());
     track(&unit, replacing(), false);
     let backend = &unit.rig.backend.inner;
+    // The first builders of both ended without an accepted answer, which
+    // Leviath leaves out; the repair round's builders finished them.
     backend.set_worker_outputs(Ok(vec![
         built("fresh", "Fresh"),
         built("roadmap", "Roadmap v2"),
     ]));
     unit.service.pop_in(&task());
-    // The new panel pops in; the replacement waits for the verdict.
+    // The new panel pops in; the replacement waits for the task to land.
     assert!(root.join(".polywright/panels/fresh.json").exists());
     assert!(root.join(".polywright/panels/fresh/data.json").exists());
     let roadmap = root.join(".polywright/panels/roadmap.json");
     assert_eq!(std::fs::read_to_string(&roadmap).unwrap(), old);
-    let now = known(&unit);
-    assert_eq!(now.built.len(), 2);
-    assert_eq!(now.landed, [("fresh".to_string(), "Fresh".to_string())]);
-    // The check rejected the new one.
+    assert_eq!(
+        known(&unit).landed,
+        [("fresh".to_string(), "Fresh".to_string())]
+    );
+    // The check stage had sent both to the repair round, from before they
+    // were accepted: that never takes a panel out, and is never read.
     backend
-        .on_run_region(Ok(Some("- fresh: shows the wrong file".to_string())))
-        .on_run_region(Ok(None));
-    let mut gathered = unit.service.gather_panels(&record, None).unwrap();
+        .on_run_region(Ok(Some("- fresh: unfinished: never checked".to_string())))
+        .on_run_region(Ok(Some("- roadmap: refused: broken".to_string())));
+    let gathered = unit.service.gather_panels(&record, None).unwrap();
     assert_eq!(
         gathered.added,
-        [("roadmap".to_string(), "Roadmap v2".to_string())]
+        [
+            ("fresh".to_string(), "Fresh".to_string()),
+            ("roadmap".to_string(), "Roadmap v2".to_string())
+        ]
     );
-    assert_eq!(
-        gathered.rejected,
-        [("fresh".to_string(), "shows the wrong file".to_string())]
-    );
-    assert_eq!(gathered.taken_out, ["fresh"]);
+    assert!(gathered.rejected.is_empty(), "{:?}", gathered.rejected);
+    assert!(gathered.taken_out.is_empty());
+    assert!(root.join(".polywright/panels/fresh.json").exists());
+    assert!(root.join(".polywright/panels/fresh/data.json").exists());
+    let read = unit.rig.backend.calls();
     assert!(
-        !root.join(".polywright/panels/fresh.json").exists(),
-        "taken out"
+        !read
+            .iter()
+            .any(|call| matches!(call, FakeBackendCall::RunRegion { .. })),
+        "{read:?}"
     );
-    assert!(!root.join(".polywright/panels/fresh/data.json").exists());
-    assert!(
-        unit.rig
-            .backend
-            .calls()
-            .contains(&FakeBackendCall::RunRegion {
-                run_id: "run_build".to_string(),
-                region: crate::verdict::REPAIRS_REGION.to_string(),
-            })
-    );
-    // The rest lands with the task: the replacement, and nothing of the
-    // rejected panel.
+    // The rest lands with the task: the replacement too.
     lander.land(&workspace, None).unwrap();
     assert!(
         std::fs::read_to_string(&roadmap)
             .unwrap()
             .contains("Roadmap v2")
     );
-    assert!(!root.join(".polywright/panels/fresh.json").exists());
+    let mut result = polywright_core::task::TaskResult::default();
+    gathered.report(&mut result);
+    assert_eq!(result.summary, "Added Fresh and Roadmap v2.");
+}
+
+#[test]
+fn a_panel_built_but_not_added_says_whether_it_was_taken_out_again() {
+    let mut gathered = Gathered {
+        rejected: vec![("fresh".to_string(), "it changed".to_string())],
+        taken_out: vec!["fresh".to_string()],
+        ..Gathered::default()
+    };
     let mut result = polywright_core::task::TaskResult::default();
     gathered.report(&mut result);
     assert!(
-        result.summary.starts_with("Added Roadmap v2."),
-        "{}",
-        result.summary
-    );
-    assert!(
-        result.summary.contains(
-            "- fresh: the builder's check rejected it, so it was taken out again: shows the \
-             wrong file"
-        ),
+        result
+            .summary
+            .contains("- fresh: built, but not added, so it was taken out again: it changed"),
         "{}",
         result.summary
     );
@@ -953,7 +956,7 @@ fn what_the_builder_s_check_rejects_never_lands() {
     assert!(
         result
             .summary
-            .contains("- fresh: the builder's check rejected it: shows the wrong file"),
+            .contains("- fresh: built, but not added: it changed"),
         "{}",
         result.summary
     );
@@ -1010,64 +1013,7 @@ fn a_rejected_panel_that_cannot_be_taken_out_says_so() {
 }
 
 #[test]
-fn the_verdict_falls_back_on_the_summary_and_counts_what_was_built_again() {
-    let unit = Rig::new(Vec::new()).unit();
-    let dir = tempfile::tempdir().unwrap();
-    let record = record(dir.path(), Some("run_build"));
-    let built = vec![
-        ("board".to_string(), "Board".to_string()),
-        ("chart".to_string(), "Chart".to_string()),
-    ];
-    let none = BTreeSet::new();
-    let designed = polywright_core::task::TaskResult {
-        summary: json!({
-            "panels": [],
-            "failed": [{"id": "chart", "why": "empty"}],
-            "notes": ""
-        })
-        .to_string(),
-        ..Default::default()
-    };
-    // Nothing built: nothing is read.
-    assert!(unit.service.verdict(&record, &[], &none, None).is_empty());
-    assert!(unit.rig.backend.calls().is_empty());
-    // Sent back and built again: it stands.
-    unit.rig
-        .backend
-        .inner
-        .on_run_region(Ok(None))
-        .on_run_region(Ok(Some("board: wrong\nchart: wrong".to_string())));
-    let again = BTreeSet::from(["board".to_string()]);
-    assert_eq!(
-        unit.service.verdict(&record, &built, &again, None),
-        [("chart".to_string(), "wrong".to_string())]
-    );
-    // The region can't be read: the summary's list stands in.
-    let unit = Rig::new(Vec::new()).unit();
-    unit.rig
-        .backend
-        .inner
-        .on_run_region(Err(BackendError::Transport("offline".to_string())));
-    assert_eq!(
-        unit.service
-            .verdict(&record, &built, &none, Some(&designed)),
-        [("chart".to_string(), "empty".to_string())]
-    );
-    // No run to read: the same.
-    let unrun = TaskRecord {
-        run_id: None,
-        ..record.clone()
-    };
-    assert_eq!(
-        unit.service
-            .verdict(&unrun, &built, &none, Some(&designed))
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
+fn refusals_are_told_to_the_check_and_a_panel_built_again_is_built() {
     let unit = Rig::new(Vec::new()).unit();
     let dir = tempfile::tempdir().unwrap();
     live(&unit, record(dir.path(), Some("run_build")));
@@ -1091,7 +1037,7 @@ fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
     backend.set_worker_outputs(Ok(vec![refused, repaired]));
     unit.service.pop_in(&task());
     let now = known(&unit);
-    assert!(now.repaired.contains("board"));
+    assert!(now.built.iter().any(|(id, _)| id == "board"));
     assert!(now.refusals().is_empty());
     let none = std::fs::read_to_string(&list).unwrap();
     assert!(
@@ -1212,10 +1158,9 @@ fn a_rebuild_lands_only_on_the_version_it_built_on() {
         ]),
         ..Gathered::default()
     };
-    let already = vec![("chart".to_string(), "broken".to_string())];
-    let moved = unit.service.moved_on(&gathered, &already);
+    let moved = unit.service.moved_on(&gathered);
     let ids: Vec<&str> = moved.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(ids, ["roadmap", "gone"]);
+    assert_eq!(ids, ["roadmap", "chart", "gone"]);
     assert!(
         moved[0]
             .1
@@ -1224,7 +1169,7 @@ fn a_rebuild_lands_only_on_the_version_it_built_on() {
         moved[0].1
     );
     gathered.bases.clear();
-    assert!(unit.service.moved_on(&gathered, &[]).is_empty());
+    assert!(unit.service.moved_on(&gathered).is_empty());
 }
 
 #[test]
