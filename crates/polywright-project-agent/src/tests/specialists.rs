@@ -118,8 +118,15 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
             "kinds",
             "models",
             "resolved_models",
+            "setup",
             "autonomy"
         ]
+    );
+    // A project PolyWright didn't set up says only how its work flows.
+    let setup = &request.context[5].1;
+    assert!(
+        setup.starts_with("How the project's work flows, and which agent does each part:\n"),
+        "{setup}"
     );
     h.message("the assumption", &|c| {
         matches!(c, MessageContent::Assumption { text, .. } if text == "Save the read-only specialist \"Mesh checker\" for this project")
@@ -179,7 +186,9 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     let (proposal, specialist, issues) = proposed(&mut h);
     assert_eq!(issues, Vec::<String>::new());
     assert!(!specialist.read_only);
-    assert_eq!(specialist.needs, vec![obj()]);
+    // No region of its graph takes the meshes it declared it reads, so no
+    // stage needs a model for them: the need is not kept.
+    assert_eq!(specialist.needs, Vec::new());
     // The graph's own declared choices are saved verbatim; a project-wide
     // route is not used to rewrite the individual stages.
     assert_eq!(specialist.route, None);

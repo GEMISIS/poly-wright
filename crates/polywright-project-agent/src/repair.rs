@@ -33,6 +33,12 @@ use serde_json::{Map, Value, json};
 
 use crate::regions::DECLARED_INPUTS;
 
+mod needs;
+mod wiring;
+
+pub(crate) use needs::own_needs;
+pub(crate) use wiring::wiring;
+
 /// The fields a region table takes, beside its kind; anything else written
 /// beside a kind word belongs inside the kind.
 const REGION_FIELDS: [&str; 13] = [
@@ -104,13 +110,18 @@ const SIZE_ALIASES: [&str; 11] = [
     "max_count",
 ];
 
+/// How many items a sliding window written without `max_items` keeps: the
+/// agent creator's own conversation window.
+pub(crate) const WINDOW_ITEMS: u64 = 40;
+
 /// The most fixes made to one region kind table.
 const MOST_FIELD_FIXES: usize = 8;
 
 /// Fix the kind tables of the graph's regions that Leviath would reject for
 /// a field it does not know: a known alias is renamed to the field Leviath
-/// expects (`max` to `max_items`), any other key is dropped. Says what it
-/// changed, one note per change, by the region's name.
+/// expects (`max` to `max_items`), any other key is dropped, and a sliding
+/// window without `max_items` keeps [`WINDOW_ITEMS`]. Says what it changed,
+/// one note per change, by the region's name.
 pub(crate) fn kind_fields(graph: &mut Value) -> Vec<(String, String)> {
     let mut notes = kind_fields_in(graph.get_mut("layout"));
     let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
@@ -148,7 +159,15 @@ fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
         let Err(error) = serde_json::from_value::<RegionKind>(value) else {
             break;
         };
-        let Some(field) = unknown_field(&error.to_string()) else {
+        let error = error.to_string();
+        if error.contains("needs `max_items`") {
+            table.insert("max_items".to_string(), json!(WINDOW_ITEMS));
+            notes.push(format!(
+                "Gave the window `max_items` = {WINDOW_ITEMS}, which it needs and lacked."
+            ));
+            continue;
+        }
+        let Some(field) = unknown_field(&error) else {
             break;
         };
         let size = SIZE_FIELDS
@@ -528,7 +547,8 @@ pub(crate) fn push_new(list: &mut Vec<String>, item: String) {
 
 /// What each stage of `graph` needs its model to handle beyond text: the
 /// media types of the regions it sees (its own layout's or the graph's,
-/// less what it hides), and of what it routes and declares as output.
+/// less what it hides, and none of one that takes whatever comes,
+/// [`needs::catch_all`]), and of what it routes and declares as output.
 pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNeed> {
     let media = |pattern: &str| needs_a_model(pattern, registry);
     let stages = graph["stages"].as_array().into_iter().flatten();
@@ -558,10 +578,8 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                         })
                 })
             }) {
-                for pattern in strings(region.get("accepts")) {
-                    if media(&pattern) {
-                        push_new(&mut reads, pattern);
-                    }
+                for pattern in needs::region_media(region, registry) {
+                    push_new(&mut reads, pattern);
                 }
             }
             let mut writes = Vec::new();
@@ -600,8 +618,9 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
 /// Stage requirements from the blueprint's graph. A declared input need is
 /// attached only to stages whose visible regions accept that type by name
 /// or family; it never becomes an implicit requirement of every tool-using
-/// stage, a region that takes anything (`*/*`) attaches nothing, and one
-/// that `registry` says is text ([`needs_a_model`]) is never attached.
+/// stage, a region that takes whatever comes ([`needs::catch_all`]) attaches
+/// nothing, and one that `registry` says is text ([`needs_a_model`]) is
+/// never attached.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,
@@ -637,9 +656,8 @@ pub(crate) fn stage_needs_with(
                         && !targets
                             .iter()
                             .any(|(mime, target)| *target == name && overlaps(mime, &want.mime))
-                        && strings(region.get("accepts"))
+                        && needs::region_media(region, registry)
                             .iter()
-                            .filter(|accepts| needs_a_model(accepts, registry))
                             .any(|accepts| overlaps(accepts, &want.mime))
                 });
             if visible {
@@ -648,20 +666,6 @@ pub(crate) fn stage_needs_with(
         }
     }
     needs
-}
-
-/// Every need of `stages`, each content type and direction once.
-pub(crate) fn all_content(stages: &[StageNeed]) -> Vec<ContentNeed> {
-    let mut all: Vec<ContentNeed> = Vec::new();
-    for need in stages.iter().flat_map(StageNeed::content) {
-        let known = all
-            .iter()
-            .any(|have| have.mime == need.mime && have.direction == need.direction);
-        if !known {
-            all.push(need);
-        }
-    }
-    all
 }
 
 /// The region a media stage's prompt comes from.

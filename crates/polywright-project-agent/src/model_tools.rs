@@ -17,12 +17,19 @@
 //!   [`REGISTER_WAIT`] for `<n>.answer.json`. The app picks the request
 //!   up, applies it under the user's autonomy setting, and leaves the
 //!   answer.
+//! - `check_design`, the design stage's validator, needs the app's whole
+//!   design check (its kinds, the catalog, Leviath's validation), so it
+//!   hands the submission over the same way, in [`DESIGNS_DIR`], and
+//!   answers with the app's verdict. When the app doesn't answer in time
+//!   the design passes: PolyWright checks it again when the run ends.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use polywright_agents::model_tools::{FIND_MODELS, MODEL_SERVER, REGISTER_MIME_TYPE, tool_specs};
+use polywright_agents::model_tools::{
+    CHECK_DESIGN, FIND_MODELS, MODEL_SERVER, REGISTER_MIME_TYPE, SUBMISSION, tool_specs,
+};
 use polywright_core::capability::lookup::{ModelSnapshot, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,6 +47,9 @@ pub const SNAPSHOT_FILE: &str = "snapshot.json";
 
 /// Where, in the desk, registrations are asked for and answered.
 pub const REQUESTS_DIR: &str = "register";
+
+/// Where, in the desk, designs are sent to be checked and answered.
+pub const DESIGNS_DIR: &str = "design";
 
 /// How long a registration waits for the app's answer: within the two
 /// minutes Leviath gives an MCP call.
@@ -91,6 +101,86 @@ impl ModelDesk {
         self.dir
             .join(REQUESTS_DIR)
             .join(format!("{id}.{suffix}.json"))
+    }
+
+    /// The file for design check `id`, ending `suffix`.
+    fn design_file(&self, id: &str, suffix: &str) -> PathBuf {
+        self.dir
+            .join(DESIGNS_DIR)
+            .join(format!("{id}.{suffix}.json"))
+    }
+}
+
+/// A new request's id: unique to this process and moment, in the order
+/// requests are made.
+fn request_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{nanos:032}-{}", std::process::id())
+}
+
+/// The verdict that lets a design through unchecked.
+fn passed() -> Value {
+    json!({"ok": true})
+}
+
+/// The design checks asked for in `desk` that no answer answers yet: each
+/// one's id and the submission, as text.
+pub(crate) fn design_requests(desk: &ModelDesk) -> Vec<(String, String)> {
+    let entries = std::fs::read_dir(desk.dir.join(DESIGNS_DIR))
+        .into_iter()
+        .flatten();
+    let mut asked: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".request.json")?.to_string();
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            let request: Value = serde_json::from_str(&text).ok()?;
+            let submission = request[SUBMISSION].as_str()?.to_string();
+            let answered = desk.design_file(&id, "answer").exists();
+            (!answered).then_some((id, submission))
+        })
+        .collect();
+    asked.sort_by(|a, b| a.0.cmp(&b.0));
+    asked
+}
+
+/// Leave `verdict` on design check `id` in `desk`. One that can't be
+/// written is only logged: the check then passes at its wait's end.
+pub(crate) fn write_design_answer(desk: &ModelDesk, id: &str, verdict: &Value) {
+    if let Err(error) = std::fs::write(desk.design_file(id, "answer"), verdict.to_string()) {
+        tracing::warn!(check = %id, %error, "a design check's answer could not be written");
+    }
+}
+
+/// The verdict on the design submitted in `args` ([`SUBMISSION`], the
+/// answer as text) for Leviath's validator tool: the app's, waited for up
+/// to `wait` and read every `poll`, `{"ok": true}` or `{"ok": false,
+/// "reason"}`; `{"ok": true}` when the app can't be asked or doesn't
+/// answer, since PolyWright checks the design again when the run ends.
+pub fn check_design(desk: &ModelDesk, args: &Value, wait: Duration, poll: Duration) -> Value {
+    let submission = args[SUBMISSION].as_str().unwrap_or_default();
+    let id = request_id();
+    let request = json!({ SUBMISSION: submission }).to_string();
+    let asked = std::fs::create_dir_all(desk.dir.join(DESIGNS_DIR))
+        .and_then(|()| std::fs::write(desk.design_file(&id, "request"), request));
+    if asked.is_err() {
+        return passed();
+    }
+    let started = Instant::now();
+    loop {
+        let answer = std::fs::read_to_string(desk.design_file(&id, "answer")).ok();
+        let verdict = answer.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if let Some(verdict) = verdict.filter(|verdict| verdict["ok"].is_boolean()) {
+            return verdict;
+        }
+        if started.elapsed() >= wait {
+            return passed();
+        }
+        std::thread::sleep(poll);
     }
 }
 
@@ -161,11 +251,7 @@ pub fn register(
     wait: Duration,
     poll: Duration,
 ) -> Registered {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let id = format!("{nanos:032}-{}", std::process::id());
+    let id = request_id();
     let text = serde_json::to_string_pretty(registration).expect("a registration is JSON");
     let asked = std::fs::create_dir_all(desk.dir.join(REQUESTS_DIR))
         .and_then(|()| std::fs::write(desk.desk_file(&id, "request"), text));
@@ -234,7 +320,7 @@ fn register_mime_type(desk: &ModelDesk, args: &Value, wait: Duration) -> (String
 
 /// Serve the model tools over MCP for `desk`: one JSON-RPC message per
 /// line from `input`, each answer one line to `output`, until `input`
-/// ends. A registration waits up to `wait` for the app.
+/// ends. A registration or a design check waits up to `wait` for the app.
 ///
 /// # Errors
 ///
@@ -281,6 +367,10 @@ fn answer(desk: &ModelDesk, wait: Duration, line: &str) -> Option<Value> {
         }
         "tools/call" if params["name"] == REGISTER_MIME_TYPE => {
             called(register_mime_type(desk, &params["arguments"], wait))
+        }
+        "tools/call" if params["name"] == CHECK_DESIGN => {
+            let verdict = check_design(desk, &params["arguments"], wait, REGISTER_POLL);
+            called((verdict.to_string(), false))
         }
         "tools/call" => Err((-32602, format!("there is no tool {}", params["name"]))),
         method => Err((-32601, format!("there is no method {method:?}"))),

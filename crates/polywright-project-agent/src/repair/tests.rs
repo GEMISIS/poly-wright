@@ -112,6 +112,10 @@ fn unknown_kind_fields_are_renamed_or_dropped_before_leviath_sees_them() {
             note("b", "Dropped the kind's unknown field `junk`."),
             note("c", &renamed("limit", "max_items")),
             note("c", "Dropped the kind's unknown field `max`."),
+            note(
+                "e",
+                "Gave the window `max_items` = 40, which it needs and lacked."
+            ),
             note("g", &renamed("max", "max_entries")),
         ]
     );
@@ -344,7 +348,8 @@ fn stages_get_media_needs_from_their_visible_regions() {
             need("plan", &[], &[], true),
         ]
     );
-    let all = all_content(&[needs[0].clone(), needs[0].clone(), needs[2].clone()]);
+    let stages = [needs[0].clone(), needs[0].clone(), needs[2].clone()];
+    let all = own_needs(&[], &stages, &[]);
     let mimes: Vec<(&str, Direction)> =
         all.iter().map(|n| (n.mime.as_str(), n.direction)).collect();
     assert_eq!(

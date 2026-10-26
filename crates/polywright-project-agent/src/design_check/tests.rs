@@ -1,0 +1,146 @@
+//! Checking each design the agent creator submits, while its run goes on.
+
+use polywright_backend::BackendError;
+use polywright_backend::fake::FakeBackendCall;
+use serde_json::json;
+
+use super::*;
+use crate::tests::routing::{creating, draft};
+use crate::tests::support::*;
+
+fn asked() -> DesignAsk {
+    let args = serde_json::from_value(creating(true, Vec::new())).unwrap();
+    (args, None)
+}
+
+fn validated(rig: &Rig) -> usize {
+    let calls = rig.backend.calls().into_iter();
+    calls
+        .filter(|call| matches!(call, FakeBackendCall::ValidateGraph(_)))
+        .count()
+}
+
+#[test]
+fn a_design_polywright_can_use_passes_after_leviath_validated_it() {
+    let unit = Rig::new(Vec::new()).unit();
+    let verdict = unit
+        .service
+        .check_design(&asked(), &draft("mesh-checker", true, &["read_file"]));
+    assert_eq!(verdict, json!({"ok": true}));
+    assert_eq!(validated(&unit.rig), 1);
+}
+
+#[test]
+fn what_leviath_or_polywright_finds_wrong_is_refused_with_every_problem() {
+    let unit = Rig::new(Vec::new()).unit();
+    let issue = "source.graph: edges[2].gate.require_regions[0]: no region named \"brief\"";
+    unit.rig
+        .backend
+        .inner
+        .on_validate_graph(Ok(vec![issue.to_string()]));
+    let verdict = unit
+        .service
+        .check_design(&asked(), &draft("mesh-checker", true, &["read_file"]));
+    assert_eq!(verdict["ok"], false);
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(reason.starts_with(REFUSED), "{reason}");
+    assert!(reason.contains(&format!("- {issue}")), "{reason}");
+    // One asked to only read that can write is refused for it too.
+    let verdict = unit
+        .service
+        .check_design(&asked(), &draft("mesh-checker", false, &["write_file"]));
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(reason.contains("asked to only read"), "{reason}");
+}
+
+#[test]
+fn an_answer_that_is_not_a_definition_or_has_a_bad_id_is_refused_without_the_retry_advice() {
+    let unit = Rig::new(Vec::new()).unit();
+    let verdict = unit.service.check_design(&asked(), "{\"id\": 3}");
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("is not a specialist definition"),
+        "{reason}"
+    );
+    let verdict = unit
+        .service
+        .check_design(&asked(), &draft("Coder!", true, &["read_file"]));
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(reason.contains("is not kebab-case"), "{reason}");
+    assert!(!reason.contains(RETRY), "{reason}");
+    assert_eq!(validated(&unit.rig), 0);
+}
+
+#[test]
+fn a_design_that_cannot_be_checked_now_passes_for_the_check_after_the_run() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig
+        .backend
+        .inner
+        .on_validate_graph(Err(BackendError::Unavailable("down".to_string())));
+    let verdict = unit
+        .service
+        .check_design(&asked(), &draft("mesh-checker", true, &["read_file"]));
+    assert_eq!(verdict, json!({"ok": true}));
+}
+
+#[test]
+fn each_check_on_the_desk_is_answered_and_refusals_are_counted_up_to_the_most() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let ask = |id: &str, submission: &str| {
+        let request = json!({"submission": submission}).to_string();
+        std::fs::write(folder.join(format!("{id}.request.json")), request).unwrap();
+    };
+    let answer = |id: &str| -> Value {
+        let text = std::fs::read_to_string(folder.join(format!("{id}.answer.json"))).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    ask("1", "not json");
+    ask("2", "not json either");
+    let asked = asked();
+    let refusals = unit.service.answer_designs(&desk, Some(&asked), 1);
+    assert_eq!(refusals, 3);
+    assert_eq!(answer("1")["ok"], false);
+    assert_eq!(answer("2")["ok"], false);
+    // Answered checks are not asked again; past the most refusals, the
+    // next passes for the check after the run.
+    ask("3", "still not json");
+    let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
+    assert_eq!(refusals, MOST_REFUSALS);
+    assert_eq!(answer("3"), json!({"ok": true}));
+    // A run that wasn't asked for a design has each submission pass.
+    ask("4", "not json");
+    assert_eq!(unit.service.answer_designs(&desk, None, 0), 0);
+    assert_eq!(answer("4"), json!({"ok": true}));
+}
+
+#[test]
+fn the_desk_watcher_answers_design_checks_for_the_run_it_was_given() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .model_desk_poll_ms
+        .store(5, std::sync::atomic::Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let request = json!({"submission": "nope"}).to_string();
+    std::fs::write(folder.join("1.request.json"), request).unwrap();
+    let id = polywright_core::ConversationId("c1".to_string());
+    unit.service
+        .watch_model_desk(desk.clone(), id, Some(asked()));
+    polywright_testkit::wait_until("the check's answer", &mut || {
+        folder.join("1.answer.json").exists()
+    });
+    let text = std::fs::read_to_string(folder.join("1.answer.json")).unwrap();
+    let verdict: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(verdict["ok"], false);
+}

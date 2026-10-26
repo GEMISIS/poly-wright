@@ -223,12 +223,24 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             )));
         }
-        let mut draft: SpecialistDraft =
-            serde_json::from_str(result.summary.trim()).map_err(|error| {
-                Unusable::Design(format!(
-                    "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
-                ))
-            })?;
+        self.drafted(args, id, &result.summary)
+    }
+
+    /// The design the agent creator `answer`ed, under the id `id` when one
+    /// was asked for, repaired and checked: the check a finished run's
+    /// design gets, and the one each submission gets while the run goes
+    /// on ([`crate::design_check`]).
+    pub(crate) fn drafted(
+        &self,
+        args: &CreateSpecialistArgs,
+        id: Option<&str>,
+        answer: &str,
+    ) -> Result<Design, Unusable> {
+        let mut draft: SpecialistDraft = serde_json::from_str(answer.trim()).map_err(|error| {
+            Unusable::Design(format!(
+                "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
+            ))
+        })?;
         // The project's panels and workflow name it by the id it was
         // proposed under.
         if let Some(id) = id {
@@ -246,6 +258,9 @@ impl Service {
         let mut graph = draft.graph;
         repair::region_shapes(&mut graph);
         let mut repairs = repair::kind_fields(&mut graph);
+        for note in repair::wiring(&mut graph) {
+            tracing::info!(%note, "repaired the agent creator's graph");
+        }
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
@@ -321,6 +336,10 @@ impl Service {
         issues.splice(0..0, model_issues);
         issues.splice(0..0, mixed);
         let read_only = !changes_things(&graph);
+        let kinds_say: Vec<String> = consumes
+            .iter()
+            .flat_map(|kind| repair::media_types(kind, &kinds, &registry))
+            .collect();
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());
         }
@@ -332,7 +351,7 @@ impl Service {
             read_only,
             focus: chosen_focus(draft.focus.as_deref(), args.focus.as_deref()),
             regions: region_choices,
-            needs: merged(&declared, &repair::all_content(&needs))
+            needs: repair::own_needs(&declared, &needs, &kinds_say)
                 .into_iter()
                 .filter(|need| needs_a_model(&need.mime, &registry))
                 .collect(),

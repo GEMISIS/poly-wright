@@ -2250,6 +2250,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     expected.extend([
         KINDS_INPUT,
         PROJECT_MAP_INPUT,
+        "setup",
         MODELS_INPUT,
         RESOLVED_MODELS_INPUT,
         AUTONOMY_INPUT,
@@ -3491,8 +3492,8 @@ fn a_builder_carries_a_small_core_and_reads_the_rest_on_demand() {
 #[test]
 fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     use crate::model_tools::{
-        FIND_MODELS, MODEL_SERVER, MODEL_STAGES, REGISTER_MIME_TYPE, model_tool_name, tool_specs,
-        with_model_tools,
+        CHECK_DESIGN, DESIGN_STAGE, FIND_MODELS, MODEL_SERVER, MODEL_STAGES, REGISTER_MIME_TYPE,
+        SUBMISSION, model_tool_name, tool_specs, with_model_tools,
     };
     let mut graph = catalog().agent_creator.graph;
     let args = vec![
@@ -3524,6 +3525,22 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     for name in &names {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
+    // Every design the creator submits is checked by PolyWright first.
+    let validator = model_tool_name(CHECK_DESIGN);
+    assert_eq!(graph["tool_permissions"][&validator], "allow");
+    let stages = graph["stages"].as_array().unwrap();
+    let design = stages
+        .iter()
+        .find(|stage| stage["name"] == DESIGN_STAGE)
+        .unwrap();
+    assert_eq!(
+        design["output"]["validator_tool"],
+        json!({"tool": "polywright__check_design", "content_arg": SUBMISSION})
+    );
+    assert_eq!(design["tools"], json!(["submit_output", validator]));
+    for stage in stages.iter().filter(|stage| stage["name"] != DESIGN_STAGE) {
+        assert_eq!(stage["output"].get("validator_tool"), None);
+    }
     assert_eq!(
         graph["mcp_servers"],
         json!([{"name": MODEL_SERVER, "command": "/bin/polywright", "args": args}])
@@ -3534,6 +3551,8 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     let specs: Vec<Value> = tool_specs();
     assert_eq!(specs[0]["name"], FIND_MODELS);
     assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
+    assert_eq!(specs[2]["name"], CHECK_DESIGN);
+    assert_eq!(specs[2]["inputSchema"]["required"], json!([SUBMISSION]));
     assert_eq!(
         specs[1]["inputSchema"]["required"],
         json!(["mime", "family", "is_text", "extensions", "why"])

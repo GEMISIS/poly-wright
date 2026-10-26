@@ -30,6 +30,7 @@ use polywright_core::capability::lookup::ModelSnapshot;
 
 use crate::calls::agent_decision;
 use crate::capabilities::Snapshot;
+use crate::design_check::DesignAsk;
 use crate::model_tools::{self, ModelDesk, Registered, Registration};
 use crate::panel_check::own_program;
 use crate::policy::{self, Verdict};
@@ -135,7 +136,11 @@ impl Service {
             &own_program(),
             &desk.args(),
         );
-        self.watch_model_desk(desk, launch.conversation.clone());
+        let asked = launch.caller.as_ref().and_then(|caller| {
+            let (args, id) = caller.after.design_request()?;
+            Some((args, id.map(str::to_string)))
+        });
+        self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }
 
     /// Whether an agent creator task is running.
@@ -147,15 +152,23 @@ impl Service {
             .any(|live| live.record.specialist == *creator)
     }
 
-    /// Read `desk` for registrations every [`Service::model_desk_poll_ms`],
-    /// answering them for the conversation `id`, on the async runtime, each
-    /// read on a blocking thread; once no agent creator runs (or none was
-    /// seen within [`DESK_GRACE`]), take the desk away.
-    pub(crate) fn watch_model_desk(self: &Arc<Self>, desk: ModelDesk, id: ConversationId) {
+    /// Read `desk` for registrations and design checks every
+    /// [`Service::model_desk_poll_ms`], answering registrations for the
+    /// conversation `id` and checks of the design `asked` for, on the async
+    /// runtime, each read on a blocking thread; once no agent creator runs
+    /// (or none was seen within [`DESK_GRACE`]), take the desk away.
+    pub(crate) fn watch_model_desk(
+        self: &Arc<Self>,
+        desk: ModelDesk,
+        id: ConversationId,
+        asked: Option<DesignAsk>,
+    ) {
         let service = Arc::clone(self);
+        let asked = Arc::new(asked);
         self.runtime.spawn(async move {
             let started = Instant::now();
             let mut seen = false;
+            let mut refusals = 0;
             loop {
                 let every = service.model_desk_poll_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;
@@ -166,9 +179,14 @@ impl Service {
                     break;
                 }
                 let reader = Arc::clone(&service);
-                let (read, asker) = (desk.clone(), id.clone());
-                let answer = move || reader.answer_registrations(&read, &asker);
-                let _ = tokio::task::spawn_blocking(answer).await;
+                let (read, asker, design) = (desk.clone(), id.clone(), Arc::clone(&asked));
+                let answer = move || {
+                    reader.answer_registrations(&read, &asker);
+                    reader.answer_designs(&read, design.as_ref().as_ref(), refusals)
+                };
+                refusals = tokio::task::spawn_blocking(answer)
+                    .await
+                    .unwrap_or(refusals);
             }
         });
     }

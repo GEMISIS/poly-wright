@@ -100,6 +100,12 @@ description = "What PolyWright's explorer found reading the project: its domains
 binds = [{ region = "project_map" }]
 
 [[graph.inputs]]
+name = "setup"
+type = { kind = "text", multiline = true }
+description = "What setting the project up settled: how its work flows and which agent does each part, and the first slice it builds once that is planned."
+binds = [{ region = "setup" }]
+
+[[graph.inputs]]
 name = "models"
 type = { kind = "text", multiline = true }
 description = "The models the user can reach, with what each takes and makes, and the user's provider order."
@@ -127,6 +133,7 @@ regions = [
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "setup", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "resolved_models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -139,8 +146,10 @@ regions = [
     # What the study established about this project. The design is fitted to
     # it, and the edge into the design waits until it holds something.
     { name = "findings", kind = "pinned", budget = "5%", volatility = "grows" },
-    { name = "workflow_plan", kind = "pinned", budget = "6%", volatility = "stable" },
-    { name = "error_report", kind = "pinned", budget = "1%" },
+    # Rewritten in place by plan and review, so it goes after what stays put:
+    # a region marked stable that moves breaks the cached prefix behind it.
+    { name = "workflow_plan", kind = "pinned", budget = "6%", volatility = "rewritten" },
+    { name = "error_report", kind = "pinned", budget = "1%", volatility = "rewritten" },
     { name = "files", kind = "compacting", budget = { percent = "30%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
@@ -152,7 +161,7 @@ name = "study"
 description = "Learn what the specialist will work with in this project"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
-max_iterations = 20
+max_iterations = 12
 allow_blocking_tools = true
 max_revisits = 2
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "files", read_files = "files", list_dir = "files" }, keep_results = true }
@@ -163,9 +172,10 @@ scaffolder) fits: `task` says what it is for, whether it must only read, the
 content its model must read or write, and the project's kinds it consumes
 and produces. `project` is the project's manifest, `request` the user's own
 words, `kinds` the project's kinds (each one's slots, the file types they
-take, its links and where its files are kept) and `models` the models the
-user can reach, with what each takes and makes, and `resolved_models` the
-model PolyWright picked for each media type the project keeps.
+take, its links and where its files are kept), `setup` what setting the
+project up settled, `models` the models the user can reach, with what each
+takes and makes, and `resolved_models` the model PolyWright picked for each
+media type the project keeps.
 
 Asking the user: `autonomy` says how much they want to be consulted.
 Ask only when the answer is not in the inputs, the project's files or
@@ -200,11 +210,14 @@ find_models answered in `findings`.
 
 Before designing anything, learn what the specialist will work with in THIS
 project:
-1. Start from `project_map` (what PolyWright's explorer found: the kind of
-   work, every area, its workflows and tools, and which agents suit that
-   work), then `tree`, `architecture` and `project`: the project's kind,
-   its layout and its workflow (for software, how it is built and tested).
-   Don't re-read what the map already says.
+1. Start from what you already have: `project_map` (what PolyWright's
+   explorer found: the kind of work, every area, its workflows and tools,
+   and which agents suit that work), `setup` (how the project's work flows,
+   which agent does each part, and the slice it builds first), `kinds`,
+   `tree`, `architecture` and `project`. Read files only for what these
+   don't say, and never re-read what they say. A new project's map counts
+   few or no files: there is little to read, so don't list folders that
+   aren't there; record what the inputs say and move on.
 2. Find the files of the kind the task is about (for a mesh checker: where
    the .obj files live, how big they are, what makes them) and read a few.
    When it consumes or produces the project's kinds, read a few of their
@@ -367,9 +380,14 @@ format written out in full.
   it changes whatever else the task needs, properly, and that it says why in
   its report. Use `task`'s focus when it gives one. Leave it out only for an
   agent whose work goes wherever each task leads.
-- needs: the content its model must handle that its kinds do not already
-  say, each {"mime": "model/stl", "direction": "read" or "write", "why": "a
-  few words"}. Leave it empty when consumes and produces say it. A need that
+- needs: only what a stage of the graph really reads or makes beyond text
+  that its kinds do not already say, each {"mime": "model/stl",
+  "direction": "read" or "write", "why": "a few words"}. A read stands only
+  where a region a stage sees takes that type ("accepts"); PolyWright drops
+  any other. Never list a type in case it turns up: no image/*, audio/*,
+  video/* or model/* read because files might be attached, and no read of
+  pictures for an agent that only writes text or JSON. Leave it empty when
+  consumes and produces say it. A need that
   makes media also has "purpose": what the media is for, in one or two
   lowercase words joined by "_", such as "music", "speech", "sound_effect",
   "sprite", "illustration", "texture", "video" or "3d_model". A type alone
@@ -617,12 +635,17 @@ meshes to check. It never changes a file.", "read_only": true, "needs":
 [{"mime": "model/stl", "direction": "read", "why": "it reads the meshes"}],
 "graph": {"title": "Mesh checker", "entry": "inspect", ...}}
 Its graph has the shape of `examples`: an "inspect" stage that reads the
-meshes and appends each problem to findings, then a "report" output stage,
-with the read-only permissions above.
+meshes into a "meshes" region taking ["model/stl"] and appends each problem
+to findings, then a "report" output stage, with the read-only permissions
+above.
 
 Make it the smallest specialist that does the job well, fitted to what
 `findings` says about this project: its layout, its file types and its
 tools.
 
-Call submit_output once. When it is accepted, you are done: end your turn
-with a short reply and no tool call. Never submit the same answer again."""
+PolyWright checks each submission before it is accepted, as it will check
+the saved agent: its repairs, the models and kinds, and Leviath's own
+validation of the graph. A refused submission comes back with every
+problem: fix them all and submit the whole corrected definition again.
+When it is accepted, you are done: end your turn with a short reply and no
+tool call. Never submit an accepted answer again."""
