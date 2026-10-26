@@ -286,6 +286,12 @@ command with `surface` runs the exact argv your brief gives. Never write the
 app's client or any of its code: if your brief says the client is missing,
 build the panel anyway, and its view waits for the app.
 
+A tool's answer is already in your prompt under its heading: read_file and
+read_files under `reading`, polywright__read_guide under `guides_read`.
+"Is in your context under the 'reading' heading" means that heading here:
+never call context_read to see it again. There is no section called
+`context`.
+
 Decide; don't ask. Read only files your brief names."""
 
 [[graph.edges]]
@@ -380,6 +386,12 @@ Add a split or tabs with its children in one panel_add_node, never empty:
 {"kind":"split","children":[{...},{...}]}. A command has no kind: {"title",
 "argv", "category"}.
 
+A tool's answer is already in your prompt under its heading: read_file and
+read_files under `reading`, polywright__read_guide under `guides_read`.
+"Is in your context under the 'reading' heading" means that heading here:
+never call context_read to see it again. There is no section called
+`context`.
+
 When the outline lists no errors in your section, submit {"panel",
 "section", "notes"} with submit_output: PolyWright checks your section
 before it accepts it, and the refusal says what to fix. Once accepted,
@@ -436,7 +448,8 @@ when the project is software.
 
 Your answers to tools are already in your prompt under their headings
 (`reading`, `checks`, `recipes_read`, `guides_read`): never call
-context_read to see them again, and never read a file you just wrote. Read
+context_read to see them again (there is no section called `context`),
+and never read a file you just wrote. Read
 more of the format only when you need it, with polywright__read_guide
 {"topic": ...}: an element by its name (its props and ports), or sources,
 sinks, transforms, commands, items, editors, open-targets,
@@ -544,7 +557,9 @@ from that file. A builder
 reported as cancelled may still have succeeded: PolyWright stops one still
 going a minute after its panel was accepted; if its panel file is in
 `.polywright/panels/`, it succeeded. You can read files and edit them; you
-cannot make or resubmit a panel.
+cannot make or resubmit a panel. What you read is already in your prompt
+under `reading`: never call context_read to see it again (there is no
+section called `context`).
 
 Look only at what may be wrong: a panel refused, failed or missing from
 `panel_reports`, and a file a panel reads that its brief says should hold

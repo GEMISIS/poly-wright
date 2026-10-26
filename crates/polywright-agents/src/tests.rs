@@ -27,6 +27,7 @@ use super::*;
 
 mod caps;
 mod explorer;
+mod panel_builder;
 mod resolver;
 mod setup;
 
