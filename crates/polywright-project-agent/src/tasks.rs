@@ -777,7 +777,7 @@ impl Service {
             true => TaskStatus::Cancelled,
             false => self.media_refusal(
                 (&live.record, live.doing.stage.as_deref()),
-                with_model_hint(status),
+                with_model_hint(crate::refusals::plain(status)),
             ),
         };
         let (mut record, result) = self.collect(live.record, status, result);

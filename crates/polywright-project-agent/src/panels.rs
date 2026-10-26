@@ -131,6 +131,11 @@ pub(crate) struct Gathered {
     /// What the planner said the user should know about its plan, such as a
     /// step a panel needs before it shows anything.
     pub(crate) plan_notes: String,
+    /// What the builder of each panel that ended without an accepted
+    /// submission did, after "its builder", by the panel's id
+    /// ([`crate::refusals::explain`]): it stands in for Leviath's words
+    /// for a worker that ended without its output.
+    pub(crate) explained: std::collections::BTreeMap<String, String>,
 }
 
 impl Service {
@@ -157,6 +162,7 @@ impl Service {
             _ => Gathered::default(),
         };
         gathered.plan_notes = plan_notes.unwrap_or_default();
+        gathered.explain(&record.workdir, result);
         // A recovered panel was finished after the check stage judged it
         // unfinished: what it said of it no longer holds.
         let judged: Vec<(String, String)> = gathered
@@ -607,6 +613,31 @@ impl Gathered {
         }
     }
 
+    /// Keep what the builder of each panel that may have ended without an
+    /// accepted submission did, from the workspace at `work`: those
+    /// unfinished, and those the designer's answer, `result`, says failed.
+    pub(crate) fn explain(&mut self, work: &Path, result: Option<&TaskResult>) {
+        let designed = result
+            .and_then(|result| serde_json::from_str::<PanelsDesigned>(result.summary.trim()).ok())
+            .unwrap_or_default();
+        let unfinished = self.unfinished.iter().map(|(id, _)| id.clone());
+        let failed = designed.failed.into_iter().map(|failed| failed.id);
+        for id in unfinished.chain(failed) {
+            let did = crate::refusals::explain(work, &id);
+            self.explained.insert(id, did);
+        }
+    }
+
+    /// Why the designer says `failed` failed, with Leviath's words for a
+    /// builder that ended without its output replaced by what it did.
+    fn why_failed(&self, failed: &polywright_backend::tools::PanelFailed) -> String {
+        let did = self
+            .explained
+            .get(&failed.id)
+            .map_or(crate::refusals::NEVER_SUBMITTED, String::as_str);
+        crate::refusals::reword(&failed.why, &format!("its builder {did}"))
+    }
+
     /// Say in the task's summary what was added and what was not, after
     /// what the designer said: its answer, when it is a `PanelsDesigned`
     /// (or a plan, for a task that ended before it built), becomes readable
@@ -649,7 +680,10 @@ impl Gathered {
         missing.extend(
             self.unfinished
                 .iter()
-                .map(|(id, why)| format!("- {id}: {UNFINISHED}: {why}")),
+                .map(|(id, why)| match self.explained.get(id) {
+                    Some(did) => format!("- {id}: {UNFINISHED}: {why}; its builder {did}"),
+                    None => format!("- {id}: {UNFINISHED}: {why}"),
+                }),
         );
         // Each panel is said once: what PolyWright found comes first.
         let said: BTreeSet<&str> = self
@@ -675,7 +709,7 @@ impl Gathered {
                 failed
                     .into_iter()
                     .filter(|failed| !said.contains(failed.id.as_str()))
-                    .map(|failed| format!("- {}: {}", failed.id, failed.why)),
+                    .map(|failed| format!("- {}: {}", failed.id, self.why_failed(failed))),
             );
         }
         if !missing.is_empty() {

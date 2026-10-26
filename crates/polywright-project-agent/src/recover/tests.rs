@@ -305,15 +305,25 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     track(&unit, Phase::Building(Box::new(building)), false);
     unit.rig.backend.inner.set_worker_outputs(Ok(Vec::new()));
 
+    // The level editor's builder submitted three times, all refused.
+    for reason in ["first", "second", "the list has no items"] {
+        crate::refusals::record(&dir, "level-forge", None, reason);
+    }
     // While they work, the check stage is told what is unfinished, with
-    // what the check last said of each, beside what PolyWright refused.
+    // what its builder did and what the check last said of each, beside
+    // what PolyWright refused.
     unit.service.pop_in(&task());
     let list = dir.join(CHECK_DIR).join(REFUSED_FILE);
     let told = std::fs::read_to_string(&list).unwrap();
     assert!(told.contains("\n## board\n\nnot a panel\n"), "{told}");
+    let refused =
+        "Its builder submitted 3 times, all refused; last refusal: the list has no items.";
+    let ran_out = format!("Its builder {}.", crate::refusals::NEVER_SUBMITTED);
     let unfinished = format!(
-        "\n{UNFINISHED_HEAD}\n## level-forge (unfinished)\n\n{said}\n\n\
-         ## notes (unfinished)\n\n{NEVER_CHECKED}\n\n## missing (unfinished)\n\n{NO_FILE_SAID}\n"
+        "\n{UNFINISHED_HEAD}\n## level-forge (unfinished)\n\n{refused}\n\n{}\n\n\
+         ## notes (unfinished)\n\n{ran_out}\n\n{NEVER_CHECKED}\n\n\
+         ## missing (unfinished)\n\n{ran_out}\n\n{NO_FILE_SAID}\n",
+        said.trim()
     );
     assert!(told.ends_with(&unfinished), "{told}");
     // Told again as it was, the list is left alone.
@@ -359,7 +369,9 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     // The summary says which were finished from what was left, and which
     // were not, with why.
     let mut result = TaskResult::default();
-    now.gathered().report(&mut result);
+    let mut gathered = now.gathered();
+    gathered.explain(&dir, None);
+    gathered.report(&mut result);
     assert!(
         result
             .summary
@@ -370,7 +382,12 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     for line in [
         "- board: refused: not a panel".to_string(),
         format!("- level-forge: {UNFINISHED}: {STILL_WRONG}its panel doesn't check:\n"),
-        format!("- missing: {UNFINISHED}: {NO_FILE}"),
+        format!(
+            "- missing: {UNFINISHED}: {NO_FILE}; its builder {}",
+            crate::refusals::NEVER_SUBMITTED
+        ),
+        "its builder submitted 3 times, all refused; last refusal: the list has no items"
+            .to_string(),
     ] {
         assert!(result.summary.contains(&line), "{line}: {}", result.summary);
     }

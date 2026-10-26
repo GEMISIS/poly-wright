@@ -420,9 +420,18 @@ pub fn validate(
         "title": answer["title"],
         "description": answer["description"],
     });
+    // Each refusal is counted, so a builder refused every time is told
+    // plainly when it ends ([`crate::refusals`]).
+    let id = answer["id"].as_str().unwrap_or_default();
     match check(validate, runner, site, &asked) {
-        (_, false) => json!({"ok": true}),
-        (report, true) => json!({"ok": false, "reason": report}),
+        (_, false) => {
+            crate::refusals::clear(&site.work, id, None);
+            json!({"ok": true})
+        }
+        (report, true) => {
+            crate::refusals::record(&site.work, id, None, &report);
+            json!({"ok": false, "reason": report})
+        }
     }
 }
 

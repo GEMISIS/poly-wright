@@ -63,10 +63,13 @@ pub(crate) const NONE_REFUSED: &str = "# Panels PolyWright refused\n\nNone: Poly
 
 /// What [`REFUSED_FILE`] says before the panels no builder finished.
 pub(crate) const UNFINISHED_HEAD: &str = "# Panels not finished\n\nNo submission of these was \
-    accepted: each one's builder ended (out of turns, or failed) before its panel checked clean. \
-    Its panel file is in the workspace as its builder left it, and below is what the check last \
-    said of it (also in last/<id>.md beside this file). Send each to `repairs`, as \"unfinished:\" \
-    and its first error, to be finished from its file, never started over.\n";
+    accepted. Each says first what its builder did: submitted so many times, all refused, with \
+    the last refusal (whole in refusals/<id>.md beside this file), or ran out of replies before \
+    submitting. That is what happened, whatever a failure in `panel_reports` says (\"never called \
+    submit_output\", \"finished without the final output\"). Its panel file is in the workspace as \
+    its builder left it, and below is what the check last said of it (also in last/<id>.md beside \
+    this file). Send each to `repairs`, as \"unfinished:\" and its first error, to be finished \
+    from its file, never started over.\n";
 
 /// The panels among `built` (id and title) that the verifier's `failed`
 /// region names, or its `repairs` region names and no later builder

@@ -380,6 +380,15 @@ fn a_submission_is_judged_by_the_check() {
     assert_eq!(refused["ok"], false);
     let reason = refused["reason"].as_str().unwrap();
     assert!(reason.starts_with("nothing: Not clean yet"), "{reason}");
+    // Each refusal is counted, with the last one whole; an acceptance
+    // clears the count.
+    let missing = json!({"id": "nothing", "title": "Nothing"});
+    super::validate(&validate, None, &site, &submission(missing));
+    let counted = crate::refusals::read(&site.work, "nothing", None).expect("counted");
+    assert_eq!((counted.count, counted.last.as_str()), (2, reason.trim()));
+    crate::refusals::record(&site.work, "board", None, "an earlier refusal");
+    super::validate(&validate, None, &site, &submission(args.clone()));
+    assert_eq!(crate::refusals::read(&site.work, "board", None), None);
     // And one that isn't an object at all.
     for not_one in [
         json!({SUBMISSION: "[1]"}),

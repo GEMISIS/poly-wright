@@ -555,6 +555,12 @@ fn a_section_that_isn_t_done_is_sent_back_and_joining_says_what_is_left() {
         "{verdict}"
     );
     assert!(verdict.contains("on b-t"), "{verdict}");
+    // Each section's refusals are counted apart.
+    let work = &rig.site.work;
+    let counted = |section: &str| crate::refusals::read(work, "p", Some(section)).map(|r| r.count);
+    assert_eq!((counted("a"), counted("b")), (Some(1), Some(1)));
+    judged(json!({"panel": "p", "section": "b"}));
+    assert_eq!(counted("b"), Some(2));
     let (verdict, _) = judged(json!({"oops": 1}));
     assert_eq!(
         verdict,

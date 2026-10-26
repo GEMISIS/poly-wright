@@ -70,8 +70,10 @@ impl Building {
     }
 
     /// What the check stage is told of each [`Building::unaccepted`] panel,
-    /// in the workspace at `work`: what the check last said of its file,
-    /// or that there is none.
+    /// in the workspace at `work`: what its builder did (how often its
+    /// submissions were refused, or that it never submitted:
+    /// [`crate::refusals::explain`]), then what the check last said of its
+    /// file, or that there is none.
     pub(crate) fn unfinished_in(&self, work: &Path) -> Vec<(String, String)> {
         let at = PanelAt::own(work, self.storage);
         self.unaccepted()
@@ -82,7 +84,8 @@ impl Building {
                     (Some(_), Some(last)) => last,
                     (Some(_), None) => NEVER_CHECKED.to_string(),
                 };
-                (id, said)
+                let did = crate::refusals::explain(work, &id);
+                (id, format!("Its builder {did}.\n\n{}", said.trim()))
             })
             .collect()
     }
