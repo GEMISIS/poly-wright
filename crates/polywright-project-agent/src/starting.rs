@@ -74,10 +74,11 @@ pub(crate) const BEING_SET_UP: &str = "being set up";
 
 /// What the Project Creator is told when nothing known handles some
 /// content.
-pub(crate) const NOTHING_CAN: &str = "Tell the user which kind and step that affects, and ask \
-    with ask_user (category \"environment\", door \"one_way\") whether to set the project up \
-    without that agent for now, keeping the kind for files they add, or to connect a provider \
-    first. Propose the rest either way.";
+pub(crate) const NOTHING_CAN: &str = "PolyWright has opened a request to find a model that can, \
+    with a provider to connect: its provider scout researches one and offers it to the user, \
+    who connects it. Tell the user plainly which kind and step that affects, and propose the \
+    agent anyway, with that step's purpose: it waits for the model once the project is set up, \
+    and runs once one is connected. Never ask whether to leave it out.";
 
 /// The designer's `workflow` input for a project with no workflow of its
 /// own and no agents.
@@ -294,7 +295,9 @@ impl Service {
                     format!("- {what}: nothing PolyWright knows of can.")
                 }
             });
-            if let CapabilityStatus::NeedsProvider { .. } = status {
+            // Unknown too: the request is what sends the provider scout
+            // to find a model and a provider for it.
+            if !matches!(status, CapabilityStatus::Available { .. }) {
                 let for_what = "The new project's agents".to_string();
                 self.raise(id, for_what, vec![need], status, None);
             }
