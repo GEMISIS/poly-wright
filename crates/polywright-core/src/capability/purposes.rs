@@ -17,7 +17,7 @@
 
 use std::sync::LazyLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ConnectHow, ProviderInfo, ProviderOffer, connect_how, overlaps};
 
@@ -25,7 +25,8 @@ use super::{ConnectHow, ProviderInfo, ProviderOffer, connect_how, overlaps};
 const TABLE: &str = include_str!("purposes.toml");
 
 /// How well a model suits a purpose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Fitness {
     /// Its family is made for the purpose.
     Verified,

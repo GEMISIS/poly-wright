@@ -533,6 +533,7 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
 }
 
 pub mod clarity;
+pub mod lookup;
 pub mod purposes;
 pub mod resolve;
 pub mod routing;
