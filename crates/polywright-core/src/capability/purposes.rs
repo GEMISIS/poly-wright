@@ -186,14 +186,21 @@ fn mentions(text: &str, keyword: &str) -> bool {
 
 /// The purpose `text` (the words that describe a stage, or an agent or its
 /// kinds) says the media `mime` is for, when a keyword in the table is in it
-/// as a word.
+/// as a word: the first of [`infer_all`].
 pub fn infer(mime: &str, text: &str) -> Option<String> {
+    infer_all(mime, text).into_iter().next()
+}
+
+/// Every purpose `text` says the media `mime` is for, in the table's order:
+/// a stage that "makes music and sound effects" says two.
+pub fn infer_all(mime: &str, text: &str) -> Vec<String> {
     PURPOSES
         .infer
         .iter()
         .filter(|entry| overlaps(&entry.mime, mime))
-        .find(|entry| entry.keywords.iter().any(|word| mentions(text, word)))
+        .filter(|entry| entry.keywords.iter().any(|word| mentions(text, word)))
         .map(|entry| entry.purpose.clone())
+        .collect()
 }
 
 /// An offer to connect the first provider that makes `purpose`'s models that

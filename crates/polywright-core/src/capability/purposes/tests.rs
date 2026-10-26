@@ -142,6 +142,20 @@ fn a_family_without_a_key_page_falls_back_to_the_providers_guide() {
 }
 
 #[test]
+fn every_purpose_a_description_says_is_collected_and_sound_alone_says_none() {
+    assert_eq!(
+        infer_all("audio/*", "Makes the music and sound effects"),
+        vec!["music".to_string(), "sound_effect".to_string()]
+    );
+    assert_eq!(
+        infer_all("audio/wav", "foley and SFX"),
+        vec!["sound_effect".to_string()]
+    );
+    assert!(infer_all("audio/*", "plays a sound when it is done").is_empty());
+    assert!(infer_all("image/*", "music").is_empty());
+}
+
+#[test]
 fn keywords_match_whole_words_with_ordinary_endings() {
     // A word that merely starts with a keyword is another word.
     assert_eq!(infer("audio/*", "keeps a scoreboard"), None);
