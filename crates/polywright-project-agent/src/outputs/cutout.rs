@@ -10,8 +10,14 @@
 //!
 //! A flat background in a strong color (magenta, a green screen) is a
 //! chroma key: no subject is drawn in it, so it is removed wherever it is,
-//! the pockets between an arm and a body too, and the pixels the model
-//! blended into it at the subject's edge with it ([`keyed`]).
+//! the pockets between an arm and a body too ([`keyed`]). The model blends
+//! the key into the subject's edge over a few pixels, and a blend with a
+//! dark outline is far from the key in every channel, so it isn't cleared
+//! with it; once scaled down, such a pixel is a magenta fringe. So the
+//! pixels near what was cleared are unmixed, as a keyer decontaminates an
+//! edge ([`decontaminate`]): how much of the key each holds is read from
+//! how far its key channels stand above the others, and that much is taken
+//! out of its color and its opacity.
 
 use image::imageops::FilterType;
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -32,9 +38,23 @@ const MIN_SHARE: usize = 12;
 /// background are for it to be a chroma key.
 const KEY_CHROMA: i32 = 128;
 
-/// How far, per channel, a pixel next to a cleared one may be from a chroma
-/// key and still be its fringe: the key blended into the subject's edge.
-const FRINGE: i32 = 2 * TOLERANCE;
+/// The fewest pixels from a cleared one a pixel may be and still hold the
+/// key blended in: a model blends over two or three.
+const MIN_BAND: u32 = 3;
+
+/// A picture's longer side over this is how far from a cleared pixel the
+/// key may be blended in, when that is more than [`MIN_BAND`]: four
+/// pixels of a 1600 pixel picture.
+const BAND_SHARE: u32 = 400;
+
+/// The least share of the key (from 0 to 1) a pixel near a cleared one
+/// holds for it to be unmixed: below it, a subject's own color near the
+/// key's (a purple robe, a pink cheek beside magenta) is left as drawn.
+const MIN_SPILL: f32 = 0.3;
+
+/// The share of the key past which nothing of the subject is left to read,
+/// and the pixel is cleared.
+const ALL_KEY: f32 = 0.98;
 
 /// The alpha at or above which a pixel is solid.
 const SOLID: u8 = 128;
@@ -150,35 +170,103 @@ fn keyed(color: [i32; 3]) -> bool {
 }
 
 /// Clear every pixel of `pixels` within [`TOLERANCE`] of the chroma `key`,
-/// wherever it is, then each one next to a cleared pixel within
-/// [`FRINGE`] of it.
+/// wherever it is, then unmix the key from the pixels near them
+/// ([`decontaminate`]).
 fn clear_key(pixels: &mut RgbaImage, key: [i32; 3]) {
-    let near = |pixel: &Rgba<u8>, within: i32| {
-        (0..3).all(|channel| (i32::from(pixel[channel]) - key[channel]).abs() <= within)
-    };
     for pixel in pixels.pixels_mut() {
-        if near(pixel, TOLERANCE) {
+        let near =
+            (0..3).all(|channel| (i32::from(pixel[channel]) - key[channel]).abs() <= TOLERANCE);
+        if near {
             *pixel = Rgba([0, 0, 0, 0]);
         }
     }
+    decontaminate(pixels, key);
+}
+
+/// How far each pixel of `pixels` is from a clear one, stepping across
+/// sides and corners alike (a blend runs as wide on a diagonal edge), up
+/// to `band`; farther is `u32::MAX`.
+fn distances(pixels: &RgbaImage, band: u32) -> Vec<u32> {
     let (width, height) = pixels.dimensions();
-    let clear = |pixels: &RgbaImage, x: i64, y: i64| {
-        let inside = x >= 0 && y >= 0 && x < i64::from(width) && y < i64::from(height);
-        inside && pixels.get_pixel(x as u32, y as u32)[3] == 0
-    };
-    let fringe: Vec<(u32, u32)> = pixels
-        .enumerate_pixels()
-        .filter(|(x, y, pixel)| {
-            let (x, y) = (i64::from(*x), i64::from(*y));
-            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                .iter()
-                .any(|(dx, dy)| clear(pixels, x + dx, y + dy));
-            pixel[3] > 0 && beside && near(pixel, FRINGE)
-        })
-        .map(|(x, y, _)| (x, y))
-        .collect();
-    for (x, y) in fringe {
-        pixels.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+    let at = |x: u32, y: u32| (y * width + x) as usize;
+    let mut far = vec![u32::MAX; (width * height) as usize];
+    let mut queue = std::collections::VecDeque::new();
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        if pixel[3] == 0 {
+            far[at(x, y)] = 0;
+            queue.push_back((x, y));
+        }
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        let next = far[at(x, y)] + 1;
+        if next > band {
+            continue;
+        }
+        let around = (-1..=1_i64).flat_map(|dy| (-1..=1_i64).map(move |dx| (dx, dy)));
+        for (dx, dy) in around {
+            let (x, y) = ((i64::from(x) + dx) as u32, (i64::from(y) + dy) as u32);
+            if x < width && y < height && far[at(x, y)] == u32::MAX {
+                far[at(x, y)] = next;
+                queue.push_back((x, y));
+            }
+        }
+    }
+    far
+}
+
+/// How much of the chroma `key` `pixel` holds, from 0 to 1: how far its key
+/// channels (those the key is strong in) stand above its others, against
+/// how far the key's own do.
+fn key_share(pixel: &Rgba<u8>, key: [i32; 3]) -> f32 {
+    let strongest = key.iter().max().copied().unwrap_or_default();
+    let weakest = key.iter().min().copied().unwrap_or_default();
+    let middle = (strongest + weakest) / 2;
+    let (mut low, mut high) = (i32::MAX, i32::MIN);
+    let (mut key_low, mut key_high) = (i32::MAX, i32::MIN);
+    for channel in 0..3 {
+        let value = i32::from(pixel[channel]);
+        match key[channel] > middle {
+            true => {
+                low = low.min(value);
+                key_low = key_low.min(key[channel]);
+            }
+            false => {
+                high = high.max(value);
+                key_high = key_high.max(key[channel]);
+            }
+        }
+    }
+    let contrast = (key_low - key_high).max(1) as f32;
+    ((low - high) as f32 / contrast).clamp(0.0, 1.0)
+}
+
+/// Take the chroma `key` blended into the subject's edge out of `pixels`:
+/// each pixel within a few of a clear one ([`MIN_BAND`], [`BAND_SHARE`])
+/// that holds at least [`MIN_SPILL`] of the key has that share taken out of
+/// its opacity, and its color unmixed from the key's, so what is left is
+/// the subject's own color, partly see-through.
+fn decontaminate(pixels: &mut RgbaImage, key: [i32; 3]) {
+    let (width, height) = pixels.dimensions();
+    let band = MIN_BAND.max(width.max(height) / BAND_SHARE);
+    let far = distances(pixels, band);
+    for (index, pixel) in pixels.pixels_mut().enumerate() {
+        if far[index] == 0 || far[index] > band {
+            continue;
+        }
+        let share = key_share(pixel, key);
+        if share < MIN_SPILL {
+            continue;
+        }
+        if share >= ALL_KEY {
+            *pixel = Rgba([0, 0, 0, 0]);
+            continue;
+        }
+        let left = 1.0 - share;
+        for channel in 0..3 {
+            let mixed = f32::from(pixel[channel]) - share * key[channel] as f32;
+            pixel[channel] = (mixed / left).round().clamp(0.0, 255.0) as u8;
+        }
+        pixel[3] = (f32::from(pixel[3]) * left).round() as u8;
     }
 }
 
