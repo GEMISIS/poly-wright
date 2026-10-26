@@ -89,23 +89,35 @@ and every provider it knows, set up or not. Find the best way for this user
 to reach a model that handles the content. The user already agreed to this
 search: never ask them anything; decide, and say what you decided.
 
+When `task` says what the content is for (`for sound_effect`, `for
+music`), the model must be made for that purpose, not merely able to output
+the type: a music model is not a sound-effect model, and a speech model
+makes neither. Read what the provider says each model is built to do.
+
 Look in this order, and stop at the first that works well:
-1. A provider in `catalog`. Leviath's record of what a model takes can lag
-   behind the provider, so check the provider's own documentation for a
-   model that handles the content. If one does, that is the answer:
-   connecting the provider, with a key or a sign-in, is all it takes.
+1. A provider in `catalog`: Leviath already supports it, so prefer it over
+   anything else. Leviath's record of what a model takes can lag behind the
+   provider, so check the provider's own documentation for a model that
+   handles the content. If one does, that is the answer: connecting the
+   provider, with a key or a sign-in, is all it takes.
 2. An OpenAI-compatible endpoint that serves such a model: a gateway such as
    OpenRouter, or the vendor's own OpenAI-compatible API. Note its base URL,
    the exact model ids, and whether it takes an API key.
 3. Only when neither exists: an HTTP API a Leviath provider script could
    call. Read its API reference: the request and response shapes, how it
-   authenticates, and the model ids.
+   authenticates, the model ids, and how it hands back what it makes (the
+   bytes inline, base64, or a URL to fetch).
+
+For the one you pick, also find what the user must do to get access: where
+to sign up, which plan or subscription includes API access (the cheapest
+that does), and the page where an API key is made or the sign-in starts.
 
 Use web_search to find candidates and web_fetch to read the primary source:
 the provider's own documentation, model pages and API reference. A roundup,
 a blog post or a forum thread is a lead, never the evidence. Record each
 candidate as you confirm it (context_append to `findings`): what it handles,
-how it connects, and the URL that says so. Prefer what is generally
+what it is made for, how it connects, the sign-up steps, and the URL that
+says so. Prefer what is generally
 available over a preview, and a model that takes tool calls over one that
 does not, since specialists use tools.
 
@@ -151,18 +163,30 @@ as one JSON object (submit_output):
   model, and what connecting it takes. When nothing fits: what you looked at,
   and why it falls short.
 - sources: the URLs that back it, primary sources first.
+- models: the exact ids of the models you found, as the provider names them.
+- serves: what those models are made for, in PolyWright's words: music,
+  speech, sound_effect, sprite, illustration, video, 3d_model. Name a
+  purpose only when the provider's own pages say the model is built for it:
+  "sound_effect" only for a model made for sound effects, never for a music
+  or speech model that can also output audio. Leave it empty when unsure.
 - how: one of these, or leave it out when nothing fits.
   - A provider in `catalog`: {"kind": "api_key", "provider": "<its id in
-    catalog>", "get_key_url": "<the page where the user makes a key>"}, or
-    {"kind": "sign_in", "provider": "<its id>"} for one the user signs in to
-    in the browser.
+    catalog>", "get_key_url": "<the page where the user makes a key>",
+    "steps": [...]}, or {"kind": "sign_in", "provider": "<its id>"} for one
+    the user signs in to in the browser.
   - An OpenAI-compatible endpoint: {"kind": "endpoint", "name": "<a short
     kebab-case name>", "base_url": "<as documented>", "models": ["<the exact
     model ids>"], "needs_key": true or false}.
   - A provider script, the last resort: {"kind": "script", "name": "<kebab-
     case; also the script's file name>", "source": "<the full Rhai source>",
     "base_url": "<as documented>", "models": ["<the exact model ids>"],
-    "needs_key": true or false}.
+    "needs_key": true or false, "steps": [...]}.
+  - steps, for api_key and script: what the user does to get the key, one
+    short plain step each, in order, such as "Sign up at
+    https://elevenlabs.io", "Pick a plan that includes API access (Starter
+    or above)", "Open https://elevenlabs.io/app/settings/api-keys and create
+    a key", "Paste the key into PolyWright". Name real pages from sources;
+    leave steps out when the documentation gives none.
 
 The user reads a script whole before it runs on their machine, so keep it
 minimal and readable, with a short comment wherever something is not
@@ -170,7 +194,8 @@ obvious:
 - Header comments: // @provider <name>, // @description <one line>,
   // @max_context_tokens and // @max_output_tokens from the documentation,
   and // @input_types and // @output_types listing the types its models
-  handle, such as: text/*, model/obj
+  handle, such as: text/*, audio/mpeg. A type Leviath's registry may not
+  know gets a // @mime_type <type> family=<image|audio|video|model> row.
 - fn initialize(config): runs offline, with no HTTP. Return a map with
   base_url (config.base_url, defaulting to the documented one) and api_key
   (config.api_key), and throw #{ message: "...", transient: false } when a
@@ -178,8 +203,10 @@ obvious:
 - fn inference(state, request): build the request body as a map, send it with
   http_post(url, to_json(body), headers) to the documented endpoint and
   nowhere else, read the reply with parse_json, and return
-  #{ content, tool_calls, tokens_used, finish_reason }. Map only what the API
-  needs.
+  #{ content, tool_calls, tokens_used, finish_reason }. A model that makes
+  media hands it back in `parts`: [#{ data: <base64>, mime_type: "audio/mpeg",
+  name: "<file name>" }] (fetch a returned URL with http_get first). Map only
+  what the API needs, and throw #{ message, transient } for an error reply.
 - Nothing else: no other hosts, no env_var, no keys written into the source,
   no files, no clever tricks.
 If you cannot write a script you trust from the documentation you read,

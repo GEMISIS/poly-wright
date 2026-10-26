@@ -19,7 +19,7 @@ use polywright_testkit::tracing_guard;
 use super::Rig;
 use super::conversation::rig_with;
 use crate::tests::fixtures::{obj_need, text};
-use crate::views::agents::capability::{FINISH_SIGN_IN, KEY_PROMISE, SIGN_IN_NOTE};
+use crate::views::agents::capability::{FINISH_SIGN_IN, KEY_PROMISE, SIGN_IN_NOTE, STEPS_TITLE};
 
 fn cap() -> CapabilityRequestId {
     CapabilityRequestId("cap_1".to_string())
@@ -63,6 +63,7 @@ fn api_key(url: Option<&str>) -> ConnectHow {
     ConnectHow::ApiKey {
         provider: "openai".to_string(),
         get_key_url: url.map(str::to_string),
+        steps: Vec::new(),
     }
 }
 
@@ -463,6 +464,7 @@ fn script(needs_key: bool, base_url: Option<&str>, models: &[&str]) -> ConnectHo
         base_url: base_url.map(str::to_string),
         models: models.iter().map(|id| id.to_string()).collect(),
         needs_key,
+        steps: Vec::new(),
     }
 }
 
@@ -534,6 +536,59 @@ fn a_script_without_a_key_is_approved_alone_or_declined() {
         }]
     );
     assert!(rig.has_label("You declined the script. Nothing was installed."));
+}
+
+#[test]
+fn the_steps_to_get_access_show_as_a_numbered_list() {
+    let _trace = tracing_guard();
+    let steps = vec![
+        "Sign up at https://foley.test".to_string(),
+        "Pick a plan that includes API access".to_string(),
+        "Create a key under Settings, API keys".to_string(),
+    ];
+    let keyed = ConnectHow::ApiKey {
+        provider: "openai".to_string(),
+        get_key_url: None,
+        steps: steps.clone(),
+    };
+    let rig = needing(CapabilityStatus::NeedsProvider {
+        offer: offer(keyed, vec![model("gpt-4o")]),
+    });
+    assert!(rig.has_label(&STEPS_TITLE.to_uppercase()));
+    for (number, step) in ["1.", "2.", "3."].iter().zip(&steps) {
+        assert!(rig.has_label(number), "{number}");
+        assert!(rig.has_label(step), "{step}");
+    }
+    // A script's steps come before its key, under the source.
+    let mut rig = needing(CapabilityStatus::Unknown);
+    let ConnectHow::Script {
+        name,
+        source,
+        base_url,
+        models,
+        needs_key,
+        ..
+    } = script(true, None, &["foley-forge-2"])
+    else {
+        unreachable!()
+    };
+    let how = ConnectHow::Script {
+        name,
+        source,
+        base_url,
+        models,
+        needs_key,
+        steps: vec!["Subscribe to the Creator plan".to_string()],
+    };
+    found(&mut rig, how, &[]);
+    assert!(rig.has_label(&STEPS_TITLE.to_uppercase()));
+    assert!(rig.has_label("1."));
+    assert!(rig.has_label("Subscribe to the Creator plan"));
+    // No steps, no list.
+    let rig = needing(CapabilityStatus::NeedsProvider {
+        offer: offer(api_key(None), Vec::new()),
+    });
+    assert!(!rig.has_label(&STEPS_TITLE.to_uppercase()));
 }
 
 #[test]

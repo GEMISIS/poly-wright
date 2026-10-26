@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use chrono::Utc;
 use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
 use polywright_core::capability::resolve::Scope;
-use polywright_core::capability::routing::{RouteRule, RoutingLevel, RuleSource};
 use polywright_core::capability::{CapabilityStatus, Direction};
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
@@ -168,16 +167,14 @@ fn the_sprite_artist_s_broken_draft_keeps_its_authored_models_and_is_saved_under
         needs,
         [("image/*", Direction::Read), ("image/*", Direction::Write)]
     );
-    // The choice is recorded in the project's routing table for the user.
-    let table =
-        polywright_core::capability::routing::load(&h.rig.project.root.join(MARKER_DIR)).unwrap();
-    assert_eq!(table.rules.len(), 2, "{table:?}");
-    let made = table
-        .find("image/*", Direction::Write, Scope::Agent)
-        .unwrap();
-    assert_eq!(
-        (made.models.clone(), made.source),
-        (vec!["muse-image-1.0".to_string()], RuleSource::Auto)
+    // Nothing is recorded: Leviath holds the models.
+    assert!(
+        !h.rig
+            .project
+            .root
+            .join(MARKER_DIR)
+            .join("models.toml")
+            .exists()
     );
     // The creator heard the picks it had to use.
     let request = &h.rig.backend.started()[0];
@@ -458,175 +455,241 @@ fn every_file_a_task_writes_lands_whatever_its_folder_or_type() {
     assert!(!warned, "nothing is said to be held back");
 }
 
-fn video_rule(models: &[&str], scope: Scope) -> RouteRule {
-    RouteRule {
+/// An old settings file's rule: `audio/*` made by Lyria, as the demo wrote.
+fn lyria_rule() -> polywright_core::capability::routing::RetiredRule {
+    polywright_core::capability::routing::RetiredRule {
+        mime: "audio/*".to_string(),
+        models: vec!["google/lyria-002".to_string()],
         purpose: None,
-        mime: " video/* ".to_string(),
-        direction: Direction::Write,
-        scope,
-        models: models.iter().map(|m| m.to_string()).collect(),
-        source: RuleSource::Auto,
-        reason: "set in a test".to_string(),
-        decided_at: Utc::now(),
     }
 }
 
-fn routing(h: &mut Harness) -> polywright_core::capability::routing::RoutingView {
-    match h.next("the routing", &|e| matches!(e, Event::Routing(_))) {
-        Event::Routing(view) => *view,
-        other => unreachable!("{other:?}"),
-    }
+/// Lyria and another audio maker, both set up, the other first in order.
+fn audio_snapshot() -> crate::capabilities::Snapshot {
+    use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
+    let maker = |provider: &str, id: &str| ModelInfo {
+        provider: provider.to_string(),
+        model: id.to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string()],
+        output_types: vec!["audio/*".to_string()],
+        supports_tools: false,
+        context_window: None,
+        configured: true,
+        pricing: None,
+    };
+    let provider = |id: &str| ProviderInfo {
+        id: id.to_string(),
+        name: id.to_string(),
+        auth: ProviderAuth::ApiKey,
+        configured: true,
+    };
+    (
+        vec![maker("google", "lyria-002"), maker("acme", "clip-1")],
+        vec![provider("google"), provider("acme")],
+        vec!["acme".to_string(), "google".to_string()],
+    )
 }
 
 #[test]
-fn the_routing_settings_connect_a_provider_leviath_supports() {
-    use polywright_core::Secret;
-    use polywright_core::capability::{ConnectHow, ConnectOutcome};
-    use polywright_core::decision::Door;
-    let rig = game(json!({}), AutonomyLevel::Balanced);
-    rig.backend
+fn an_old_audio_rule_no_longer_routes_and_its_notice_shows_once() {
+    use polywright_core::capability::routing::{self, Retired, UnfitModel};
+    let rig = Rig::new(Vec::new());
+    rig.settings
         .inner
-        .on_connect(Ok(ConnectOutcome::Done))
-        .on_connect(Ok(ConnectOutcome::OpenInBrowser {
-            url: "https://example.com/sign-in".to_string(),
-        }))
-        .on_connect(Err(polywright_backend::BackendError::Rejected(
-            "That key was not accepted.".to_string(),
-        )));
+        .save(&UserSettings {
+            routing: Retired {
+                rules: vec![lyria_rule()],
+                unfit: vec![UnfitModel {
+                    model: "lyria-002".to_string(),
+                    purpose: "speech".to_string(),
+                    reason: "it sings".to_string(),
+                    decided_at: Utc::now(),
+                }],
+            },
+            ..UserSettings::default()
+        })
+        .unwrap();
+    let marker = rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(
+        marker.join(routing::RETIRED_FILE),
+        "[[rules]]\nmime = \"image/*\"\nmodels = [\"gpt-image-2\"]\nsource = \"auto\"\n\n\
+         [[unfit]]\nmodel = \"tunesmith-1\"\npurpose = \"music\"\nreason = \"400\"\n\
+         decided_at = \"2027-01-15T08:00:00Z\"\n",
+    )
+    .unwrap();
     let mut h = rig.start();
-    let connected = |h: &mut Harness| match h.next("the connection", &|e| {
-        matches!(e, Event::ProviderConnected(_))
+    h.send(Command::LoadSetup);
+    let said = match h.next("the notice", &|e| {
+        matches!(e, Event::Notice { text, .. } if text.starts_with(crate::model_routing::RETIRED))
     }) {
-        Event::ProviderConnected(outcome) => outcome,
+        Event::Notice { text, .. } => text,
         other => unreachable!("{other:?}"),
     };
-    h.send(Command::ConnectRouteProvider {
-        how: ConnectHow::ApiKey {
-            provider: "google".to_string(),
-            get_key_url: None,
-        },
-        key: Some(Secret::new("g-key".to_string())),
-    });
-    let recorded = match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
-        Event::DecisionRecorded(record) => record,
-        other => unreachable!("{other:?}"),
-    };
-    assert_eq!(recorded.door, Door::OneWay);
-    assert_eq!(connected(&mut h), ConnectOutcome::Done);
-    h.send(Command::ConnectRouteProvider {
-        how: ConnectHow::SignIn {
-            provider: "openai".to_string(),
-        },
-        key: None,
-    });
-    assert_eq!(
-        connected(&mut h),
-        ConnectOutcome::OpenInBrowser {
-            url: "https://example.com/sign-in".to_string()
-        }
+    assert!(
+        said.contains("audio/* -> google/lyria-002 (yours)"),
+        "{said}"
     );
-    h.send(Command::ConnectRouteProvider {
-        how: ConnectHow::SignIn {
-            provider: "openai".to_string(),
-        },
-        key: None,
-    });
-    let refused = h.refused(&Subject::Settings);
-    assert_eq!(
-        refused,
-        "Couldn't connect openai: That key was not accepted."
+    assert!(
+        said.contains("image/* -> gpt-image-2 (this project's)"),
+        "{said}"
     );
-    // An endpoint or a script is never connected from Settings.
-    h.send(Command::ConnectRouteProvider {
-        how: ConnectHow::Endpoint {
-            name: "gateway".to_string(),
-            base_url: "https://example.com/v1".to_string(),
-            models: Vec::new(),
-            needs_key: false,
-        },
-        key: None,
-    });
-    assert_eq!(
-        h.refused(&Subject::Settings),
-        crate::model_routing::ONLY_KNOWN
-    );
-    h.stop();
+    assert!(said.ends_with(crate::model_routing::RETIRED_NEXT), "{said}");
+    // The rules are gone from both places; the marks moved to their own file.
+    assert!(h.rig.settings.inner.load().unwrap().routing.is_empty());
+    assert!(!marker.join(routing::RETIRED_FILE).exists());
+    let marks = routing::load(&marker).unwrap();
+    assert!(marks.is_unfit("tunesmith-1", "music"));
+    assert!(marks.is_unfit("lyria-002", "speech"));
+    // A second look finds nothing to say.
+    let unit = h.stop().unit();
+    unit.service.retire_routing();
+    let again = unit
+        .events()
+        .into_iter()
+        .any(|e| matches!(e, Event::Notice { text, .. } if text.starts_with(crate::model_routing::RETIRED)));
+    assert!(!again);
 }
 
 #[test]
-fn the_routing_tables_are_read_set_and_cleared_at_both_levels() {
+fn an_old_rule_does_not_change_what_a_stage_runs_on() {
+    let rig = Rig::new(Vec::new());
+    rig.settings
+        .inner
+        .save(&UserSettings {
+            routing: polywright_core::capability::routing::Retired {
+                rules: vec![lyria_rule()],
+                unfit: Vec::new(),
+            },
+            ..UserSettings::default()
+        })
+        .unwrap();
+    let unit = rig.unit();
+    let score = polywright_core::capability::resolve::StageNeed {
+        stage: "score".to_string(),
+        writes: vec!["audio/*".to_string()],
+        ..Default::default()
+    };
+    let routed = unit
+        .service
+        .route_stages(&[score], Scope::Agent, &audio_snapshot());
+    assert_eq!(routed[0].pick.name().as_deref(), Some("clip-1"));
+    // Nothing is recorded for the project either.
+    let marker = unit.rig.project.root.join(MARKER_DIR);
+    assert!(!marker.join("models.toml").exists());
+}
+
+#[test]
+fn retiring_tables_that_cannot_be_read_or_moved_is_warned_about() {
+    use polywright_core::capability::routing;
+    // A project table that doesn't read stays, with a warning.
+    let rig = Rig::new(Vec::new());
+    let marker = rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(marker.join(routing::RETIRED_FILE), "rules = 1").unwrap();
+    let unit = rig.unit();
+    unit.service.retire_routing();
+    assert!(marker.join(routing::RETIRED_FILE).exists());
+    let warned = |events: &[Event], words: &str| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Notice { text, .. } if text.contains(words)))
+    };
+    assert!(warned(&unit.events(), "is not a routing table"));
+    // Marks that can't be moved keep the old file; settings that can't be
+    // saved are warned about.
+    std::fs::write(
+        marker.join(routing::RETIRED_FILE),
+        "[[rules]]\nmime = \"a/b\"\n",
+    )
+    .unwrap();
+    std::fs::write(marker.join(routing::UNFIT_FILE), "unfit = 3").unwrap();
+    unit.rig
+        .settings
+        .inner
+        .save(&UserSettings {
+            routing: polywright_core::capability::routing::Retired {
+                rules: vec![lyria_rule()],
+                unfit: vec![polywright_core::capability::routing::UnfitModel {
+                    model: "lyria-002".to_string(),
+                    purpose: "speech".to_string(),
+                    reason: "it sings".to_string(),
+                    decided_at: Utc::now(),
+                }],
+            },
+            ..UserSettings::default()
+        })
+        .unwrap();
+    unit.rig.settings.fail.set("save");
+    unit.service.retire_routing();
+    let events = unit.events();
+    assert!(warned(&events, "Could not save your settings"));
+    assert!(warned(&events, "is not a list of unfit models"));
+    assert!(marker.join(routing::RETIRED_FILE).exists());
+    // Without project state, nothing in the folder is touched.
+    let rig = Rig::new(Vec::new()).without_state();
+    let marker = rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(
+        marker.join(routing::RETIRED_FILE),
+        "[[rules]]\nmime = \"a/b\"\n",
+    )
+    .unwrap();
+    let unit = rig.unit();
+    unit.service.retire_routing();
+    assert!(marker.join(routing::RETIRED_FILE).exists());
+    assert_eq!(unit.service.unfit_marks(), routing::UnfitMarks::default());
+    assert_eq!(
+        unit.service.change_unfit(&mut |_| {}),
+        Err(crate::calls::NO_STATE.to_string())
+    );
+}
+
+#[test]
+fn find_a_model_from_settings_opens_a_capability_request() {
+    use polywright_core::capability::ContentNeed;
     let rig = game(json!({}), AutonomyLevel::Balanced);
     let mut h = rig.start();
-    h.send(Command::LoadRouting);
-    assert_eq!(routing(&mut h), Default::default());
-    h.send(Command::SetRouteRule {
-        level: RoutingLevel::Project,
-        rule: video_rule(&["google/veo-3.1-fast", " "], Scope::Agent),
-    });
-    let view = routing(&mut h);
-    let rule = &view.project.rules[0];
-    assert_eq!(
-        (rule.mime.as_str(), rule.source, rule.models.clone()),
-        (
-            "video/*",
-            RuleSource::User,
-            vec!["google/veo-3.1-fast".to_string()]
-        )
-    );
-    assert_eq!(view.effective[0].level, RoutingLevel::Project);
-    // PolyWright's own work names Muse models only.
-    h.send(Command::SetRouteRule {
-        level: RoutingLevel::User,
-        rule: video_rule(&["google/veo-3.1-fast"], Scope::InApp),
-    });
-    let refused = h.refused(&Subject::Settings);
-    assert!(refused.contains("Meta's Muse models only"), "{refused}");
-    h.send(Command::SetRouteRule {
-        level: RoutingLevel::User,
-        rule: video_rule(&["muse-spark-1.3"], Scope::InApp),
-    });
-    let view = routing(&mut h);
-    assert_eq!(view.user.rules.len(), 1);
-    assert_eq!(h.rig.settings.inner.load().unwrap().routing, view.user);
-    h.send(Command::ClearRouteRule {
-        level: RoutingLevel::Project,
-        mime: "video/*".to_string(),
+    let need = ContentNeed {
+        mime: "audio/*".to_string(),
         direction: Direction::Write,
-        scope: Scope::Agent,
-    });
-    assert!(routing(&mut h).project.rules.is_empty());
-    h.send(Command::ListRouteCandidates {
-        mime: "image/png".to_string(),
-        direction: Direction::Write,
-        scope: Scope::Agent,
-    });
-    match h.next("the candidates", &|e| {
-        matches!(e, Event::RouteCandidates { .. })
+        why: String::new(),
+        purpose: Some("sound_effect".to_string()),
+    };
+    h.send(Command::FindModel(need.clone()));
+    match h.next("the request", &|e| {
+        matches!(e, Event::CapabilityNeeded { .. })
     }) {
-        Event::RouteCandidates {
-            models, providers, ..
+        Event::CapabilityNeeded {
+            for_what,
+            needs,
+            status,
+            ..
         } => {
-            let ids: Vec<&str> = models.iter().map(|m| m.model.as_str()).collect();
-            assert_eq!(ids, ["muse-image-1.0"]);
-            assert_eq!(providers.len(), 1);
-            assert_eq!(providers[0].id, "meta");
+            assert_eq!(for_what, crate::model_routing::FROM_SETTINGS);
+            assert_eq!(needs, vec![need.clone()]);
+            assert_eq!(status, CapabilityStatus::Unknown);
         }
         other => unreachable!("{other:?}"),
     }
-    // A user table that can't be saved, and a catalog that can't be read,
-    // are refused.
-    h.rig.settings.fail.set("save");
-    h.send(Command::ClearRouteRule {
-        level: RoutingLevel::User,
+    // Video, which Google makes, offers Google.
+    let video = ContentNeed {
         mime: "video/*".to_string(),
-        direction: Direction::Write,
-        scope: Scope::InApp,
-    });
-    assert!(
-        h.refused(&Subject::Settings)
-            .starts_with("Could not save your settings")
-    );
-    // The queued answer is used once more before the failure.
+        purpose: None,
+        ..need.clone()
+    };
+    h.send(Command::FindModel(video));
+    match h.next("the offer", &|e| {
+        matches!(e, Event::CapabilityNeeded { .. })
+    }) {
+        Event::CapabilityNeeded { status, .. } => assert!(
+            matches!(&status, CapabilityStatus::NeedsProvider { offer } if offer.provider.id == "google"),
+            "{status:?}"
+        ),
+        other => unreachable!("{other:?}"),
+    }
+    // A catalog that can't be read is refused.
     h.rig
         .backend
         .inner
@@ -634,37 +697,13 @@ fn the_routing_tables_are_read_set_and_cleared_at_both_levels() {
             "reset".into(),
         )));
     for _ in 0..2 {
-        h.send(Command::ListRouteCandidates {
-            mime: "image/png".to_string(),
-            direction: Direction::Write,
-            scope: Scope::Agent,
-        });
+        h.send(Command::FindModel(need.clone()));
     }
     assert!(
         h.refused(&Subject::Settings)
             .starts_with("Could not read which models")
     );
     h.stop();
-}
-
-#[test]
-fn a_project_table_needs_project_state_and_a_readable_file() {
-    let rig = Rig::new(Vec::new()).without_state();
-    let mut h = rig.start();
-    h.send(Command::SetRouteRule {
-        level: RoutingLevel::Project,
-        rule: video_rule(&["google/veo-3.1-fast"], Scope::Agent),
-    });
-    assert_eq!(h.refused(&Subject::Settings), crate::calls::NO_STATE);
-    h.stop();
-    let rig = Rig::new(Vec::new());
-    let marker = rig.project.root.join(MARKER_DIR);
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join("models.toml"), "rules = 1").unwrap();
-    let unit = rig.unit();
-    let (project, _) = unit.service.routing_tables();
-    assert!(project.rules.is_empty());
-    assert!(unit.events().iter().any(|event| matches!(event, Event::Notice { text, .. } if text.contains("is not a routing table"))));
 }
 
 #[test]
@@ -993,6 +1032,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
             how: polywright_core::capability::ConnectHow::ApiKey {
                 provider: "acme".to_string(),
                 get_key_url: None,
+                steps: Vec::new(),
             },
             key: Some(polywright_core::Secret::new("sk-acme".to_string())),
         });
@@ -1050,7 +1090,7 @@ fn a_write_fence_still_holds_with_no_result() {
 }
 
 #[test]
-fn the_creator_hears_the_user_s_rules_and_a_broken_table_is_warned_about() {
+fn the_creator_hears_the_media_section_and_a_broken_unfit_file_is_warned_about() {
     let rig = Rig::new(Vec::new());
     for kind in game_kind_defs() {
         rig.store.inner.save_kind(&kind).unwrap();
@@ -1058,34 +1098,21 @@ fn the_creator_hears_the_user_s_rules_and_a_broken_table_is_warned_about() {
     let (models, providers, order) = snapshot();
     rig.backend.inner.on_models(Ok(models));
     rig.backend.inner.on_providers(Ok((providers, order)));
-    let mut rule = video_rule(&["muse-image-1.0"], Scope::Agent);
-    rule.mime = "image/*".to_string();
-    rule.source = RuleSource::User;
-    rig.settings
-        .inner
-        .save(&UserSettings {
-            routing: polywright_core::capability::routing::MediaRouting {
-                rules: vec![rule],
-                unfit: Vec::new(),
-            },
-            ..UserSettings::default()
-        })
-        .unwrap();
     // Two agents make sprites' pictures; they are named once.
     let artist = agent("sprite-artist", &[], &["sprite", "spell"], "muse-image-1.0");
     rig.store.inner.save_specialist(&artist).unwrap();
     let unit = rig.unit();
     let text = unit.service.resolved_models();
-    assert!(
-        text.contains("- a stage that makes image/* runs on muse-image-1.0 (the user chose it)"),
-        "{text}"
-    );
     assert!(text.contains("Made by sprite-artist."), "{text}");
-    // A project table that doesn't read is warned about, and a fresh pick is
-    // not recorded over it.
+    assert!(!text.contains("Routing rules"), "{text}");
+    // Unfit marks that don't read are warned about, and routing goes on.
     let marker = unit.rig.project.root.join(MARKER_DIR);
     std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join("models.toml"), "rules = 1").unwrap();
+    std::fs::write(
+        marker.join(polywright_core::capability::routing::UNFIT_FILE),
+        "unfit = 1",
+    )
+    .unwrap();
     let render = polywright_core::capability::resolve::StageNeed {
         stage: "render".to_string(),
         reads: vec!["video/*".to_string()],
@@ -1096,12 +1123,10 @@ fn the_creator_hears_the_user_s_rules_and_a_broken_table_is_warned_about() {
         .service
         .route_stages(&[render.clone(), render], Scope::Agent, &snapshot);
     assert_eq!(routed.len(), 2);
-    assert!(routed[0].record.is_some(), "{routed:?}");
-    assert!(unit.service.store.exists());
     let warnings = unit
         .events()
         .into_iter()
-        .filter(|event| matches!(event, Event::Notice { text, .. } if text.contains("is not a routing table")))
+        .filter(|event| matches!(event, Event::Notice { text, .. } if text.contains("is not a list of unfit models")))
         .count();
     assert!(warnings >= 1);
     // A project whose kinds can't be read names no agents.

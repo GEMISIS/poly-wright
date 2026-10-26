@@ -2091,6 +2091,7 @@ fn every_way_to_connect_fits_the_scouts_schema() {
         ConnectHow::ApiKey {
             provider: "openai".to_string(),
             get_key_url: Some("https://platform.openai.com/api-keys".to_string()),
+            steps: vec!["Sign up at platform.openai.com".to_string()],
         },
         ConnectHow::SignIn {
             provider: "codex".to_string(),
@@ -2107,6 +2108,7 @@ fn every_way_to_connect_fits_the_scouts_schema() {
             base_url: Some("https://api.acme.test".to_string()),
             models: vec!["mesh-1".to_string()],
             needs_key: false,
+            steps: vec!["Pick the Creator plan".to_string()],
         },
     ];
     let mut kinds = Vec::new();

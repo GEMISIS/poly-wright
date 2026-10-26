@@ -107,6 +107,7 @@ fn an_offer_names_the_provider_that_makes_the_purpose_and_its_key_page() {
         ConnectHow::ApiKey {
             provider: "google".to_string(),
             get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+            steps: Vec::new(),
         }
     );
 }
@@ -137,6 +138,7 @@ fn a_family_without_a_key_page_falls_back_to_the_providers_guide() {
         ConnectHow::ApiKey {
             provider: "meta".to_string(),
             get_key_url: None,
+            steps: Vec::new(),
         }
     );
 }
@@ -239,4 +241,29 @@ fn the_words_of_a_text_stage_say_whether_it_writes_code_or_prose() {
     assert_eq!(infer("text/plain", "ponder the weather"), None);
     // Text words never say what media is for.
     assert_eq!(infer("image/png", "implement the change"), None);
+}
+
+#[test]
+fn a_model_learned_for_a_purpose_is_verified_unless_its_family_avoids_it() {
+    // Ids no other test uses: what is learned stays for the whole process.
+    assert_eq!(
+        fitness("chimewright-7", "sound_effect"),
+        Fitness::Unverified
+    );
+    let learned = [
+        Learned {
+            model: "acme/Chimewright-7".to_string(),
+            serves: vec!["Sound Effect".to_string()],
+        },
+        Learned {
+            model: "lyria-002".to_string(),
+            serves: vec!["sound_effect".to_string()],
+        },
+    ];
+    learn(&learned);
+    learn(&learned);
+    assert_eq!(fitness("chimewright-7", "sound_effect"), Fitness::Verified);
+    assert_eq!(fitness("chimewright-7", "music"), Fitness::Unverified);
+    // The bundled table knows Lyria makes music, not sound effects.
+    assert_eq!(fitness("lyria-002", "sound_effect"), Fitness::Unfit);
 }

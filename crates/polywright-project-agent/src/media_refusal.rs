@@ -6,7 +6,8 @@
 //! makes media for a purpose fails that way, PolyWright learns from it:
 //!
 //! - the model that stage ran on is marked unfit for that purpose in the
-//!   project's `models.toml`, with the provider's words as the reason;
+//!   project's `.polywright/unfit.toml`, with the provider's words as the
+//!   reason;
 //! - the stage is routed again, so the next choice is a model that can, and
 //!   when nothing set up can, the user is offered the provider to connect
 //!   (the same card a dispatch holds on);
@@ -133,8 +134,8 @@ impl Service {
         let said: String = message.chars().take(REASON_CHARS).collect();
         let reason = format!("the provider refused its request for {purpose}: {said}");
         // The agent was read from the project's state, so there is a table.
-        let marked = self.change_project_table(&mut |table| {
-            table.mark_unfit(model, &purpose, &reason);
+        let marked = self.change_unfit(&mut |marks| {
+            marks.mark_unfit(model, &purpose, &reason);
         });
         if let Err(problem) = marked {
             self.warn(problem);
@@ -143,7 +144,7 @@ impl Service {
         let lead = format!(
             "{name} can't make {purpose}: its provider refused the request. PolyWright won't \
              use it for {purpose} again (see {} in your project's .polywright folder).",
-            routing::ROUTING_FILE
+            routing::UNFIT_FILE
         );
         let Ok(snapshot) = self.snapshot() else {
             return failed(format!("{lead} Run the task again."));

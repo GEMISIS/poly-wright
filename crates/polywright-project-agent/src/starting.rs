@@ -44,7 +44,7 @@ use polywright_backend::tools::{
     ProposedSlot, StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
-use polywright_core::capability::routing::MediaRouting;
+use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::kind::animation::DEFAULT_FPS;
@@ -246,10 +246,10 @@ impl Service {
         let Ok(snapshot) = self.snapshot() else {
             return Vec::new();
         };
-        let (project, user) = self.routing_tables();
+        let unfit = self.unfit_marks();
         needs
             .into_iter()
-            .filter_map(|(agent, needs)| reach(agent, &needs, &snapshot, (&project, &user)))
+            .filter_map(|(agent, needs)| reach(agent, &needs, &snapshot, &unfit))
             .collect()
     }
 
@@ -274,11 +274,11 @@ impl Service {
     ) -> String {
         let mut lines = Vec::new();
         let mut unknown = false;
-        let (project, user) = self.routing_tables();
+        let unfit = self.unfit_marks();
         for need in needs {
             let one = std::slice::from_ref(&need);
             let what = describe_needs(one);
-            let status = stage_status(one, snapshot, (&project, &user));
+            let status = stage_status(one, snapshot, &unfit);
             lines.push(match &status {
                 CapabilityStatus::Available { route } => format!(
                     "- {what}: {}/{}, which the user has set up, can, so an agent can do it.",
@@ -912,13 +912,13 @@ fn reach(
     agent: &ProposedAgent,
     needs: &[ContentNeed],
     snapshot: &Snapshot,
-    tables: (&MediaRouting, &MediaRouting),
+    unfit: &UnfitMarks,
 ) -> Option<String> {
     let mut missing = Vec::new();
     let mut could = Vec::new();
     for need in needs {
         let need = std::slice::from_ref(need);
-        match stage_status(need, snapshot, tables) {
+        match stage_status(need, snapshot, unfit) {
             CapabilityStatus::Available { .. } => continue,
             CapabilityStatus::NeedsProvider { offer } => could.push(format!(
                 "{} has a model that can, once you connect it",

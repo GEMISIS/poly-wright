@@ -1,215 +1,167 @@
-//! The routing tables in the worker: reading and changing them for the
-//! settings screens, and choosing each stage's model under them
-//! ([`polywright_core::capability::routing`]).
+//! Choosing each stage's model in the worker
+//! ([`polywright_core::capability::routing`]), the models runs showed
+//! unfit for a purpose, Settings' "Find a model for…", and the routing
+//! tables PolyWright no longer keeps.
 //!
-//! The user's own table is kept in their settings, the project's in
-//! `.polywright/models.toml`. Every automatic choice made for an agent's
-//! stage, or for PolyWright's own work, is recorded in the project's table,
-//! so the user can see it and change it.
+//! Leviath holds every model and provider. PolyWright records no choice of
+//! its own: a stage runs on what its blueprint declares, or on the
+//! resolver's pick over Leviath's catalog. When nothing fits, the user is
+//! offered a provider to connect in Leviath, or the provider scout.
 
-use chrono::Utc;
+use std::sync::Arc;
+
 use polywright_core::MARKER_DIR;
-use polywright_core::Secret;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed};
-use polywright_core::capability::routing::{
-    self, MediaRouting, RouteRule, Routed, RoutingLevel, RoutingView, RuleSource,
-};
-use polywright_core::capability::{ConnectHow, Direction, ModelInfo};
-use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::capability::routing::{self, RetiredRule, Routed, UnfitMarks};
+use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
-use crate::capabilities::{Snapshot, plain};
+use crate::capabilities::Snapshot;
 use crate::service::Service;
-use crate::specialists::user_decision;
 
-/// Why the routing settings refuse to connect something: only a provider
-/// Leviath already supports, by key or sign-in, is set up from there.
-pub(crate) const ONLY_KNOWN: &str =
-    "Only a provider the task runner already supports can be set up from Settings.";
+/// What a request raised from Settings is for.
+pub(crate) const FROM_SETTINGS: &str = "Settings";
+
+/// What the one notice about the retired routing tables says before the
+/// rules it dropped.
+pub(crate) const RETIRED: &str = "PolyWright no longer keeps routing rules of its own: Leviath \
+    holds your models and providers, and each agent's blueprint names the models its stages use. \
+    These rules were dropped:";
+
+/// What the notice says after the rules.
+pub(crate) const RETIRED_NEXT: &str = "To use a model for some content, connect its provider in \
+    Leviath, or use Find a model in Settings, Models & media.";
 
 impl Service {
-    /// The project's table and the user's own. The project's is empty
-    /// without project state, or (with a warning) when it can't be read.
-    pub(crate) fn routing_tables(&self) -> (MediaRouting, MediaRouting) {
-        let user = self.user_settings().routing;
+    /// The models runs showed cannot do a purpose: none without project
+    /// state, or (with a warning) when they can't be read.
+    pub(crate) fn unfit_marks(&self) -> UnfitMarks {
         if !self.store.exists() {
-            return (MediaRouting::default(), user);
+            return UnfitMarks::default();
         }
-        let project =
-            routing::load(&self.project.root.join(MARKER_DIR)).unwrap_or_else(|problem| {
-                self.warn(problem);
-                MediaRouting::default()
-            });
-        (project, user)
+        routing::load(&self.project.root.join(MARKER_DIR)).unwrap_or_else(|problem| {
+            self.warn(problem);
+            UnfitMarks::default()
+        })
     }
 
-    /// LoadRouting: both tables and what is in effect.
-    pub(crate) fn load_routing(&self) {
-        let (project, user) = self.routing_tables();
-        self.emit(Event::Routing(Box::new(RoutingView::of(project, user))));
-    }
-
-    /// SetRouteRule: check `rule`, keep it as the user's own in `level`'s
-    /// table, and show the tables.
-    pub(crate) fn set_route_rule(&self, level: RoutingLevel, rule: RouteRule) {
-        if let Err(problem) = routing::validate(&rule) {
-            return self.refuse_with(NoticeLevel::Warning, Subject::Settings, problem);
-        }
-        let rule = RouteRule {
-            mime: rule.mime.trim().to_string(),
-            models: rule
-                .models
-                .iter()
-                .map(|model| model.trim().to_string())
-                .filter(|model| !model.is_empty())
-                .collect(),
-            source: RuleSource::User,
-            decided_at: Utc::now(),
-            ..rule
-        };
-        self.change_table(level, &mut |table| table.set(rule.clone()));
-    }
-
-    /// ClearRouteRule: take a rule out of `level`'s table.
-    pub(crate) fn clear_route_rule(
+    /// Change the unfit marks with `change` and save them.
+    pub(crate) fn change_unfit(
         &self,
-        level: RoutingLevel,
-        (mime, direction, scope): (&str, Direction, Scope),
-    ) {
-        self.change_table(level, &mut |table| {
-            table.clear(mime, direction, scope);
-        });
-    }
-
-    /// Change `level`'s table with `change`, save it, and show the tables;
-    /// a table that can't be saved is refused.
-    fn change_table(&self, level: RoutingLevel, change: &mut dyn FnMut(&mut MediaRouting)) {
-        let saved = match level {
-            RoutingLevel::User => {
-                let mut settings = self.user_settings();
-                change(&mut settings.routing);
-                self.settings
-                    .save(&settings)
-                    .map_err(|error| format!("Could not save your settings: {error}"))
-            }
-            RoutingLevel::Project => self.change_project_table(change),
-        };
-        match saved {
-            Ok(()) => self.load_routing(),
-            Err(problem) => self.refuse_with(NoticeLevel::Error, Subject::Settings, problem),
-        }
-    }
-
-    /// Change the project's table with `change` and save it.
-    pub(crate) fn change_project_table(
-        &self,
-        change: &mut dyn FnMut(&mut MediaRouting),
+        change: &mut dyn FnMut(&mut UnfitMarks),
     ) -> Result<(), String> {
         if !self.store.exists() {
             return Err(crate::calls::NO_STATE.to_string());
         }
         let marker = self.project.root.join(MARKER_DIR);
-        let mut table = routing::load(&marker)?;
-        change(&mut table);
-        routing::save(&marker, &table)
+        let mut marks = routing::load(&marker)?;
+        change(&mut marks);
+        routing::save(&marker, &marks)
     }
 
-    /// ListRouteCandidates: every model Leviath knows that could handle
-    /// `mime` in `direction`, for `scope`.
-    pub(crate) fn list_route_candidates(
-        &self,
-        (mime, direction, scope): (String, Direction, Scope),
-    ) {
-        let (models, providers) = match self.snapshot() {
-            Ok((models, providers, order)) => {
-                let catalog = Catalog {
-                    models: &models,
-                    providers: &providers,
-                    order: &order,
-                };
-                let found: Vec<ModelInfo> = routing::candidates(&mime, direction, scope, &catalog);
-                let used: Vec<_> = providers
-                    .iter()
-                    .filter(|provider| found.iter().any(|model| model.provider == provider.id))
-                    .cloned()
-                    .collect();
-                (found, used)
-            }
-            Err(problem) => {
-                return self.refuse_with(NoticeLevel::Warning, Subject::Settings, problem);
-            }
-        };
-        self.emit(Event::RouteCandidates {
-            mime,
-            direction,
-            scope,
-            models,
-            providers,
-        });
-    }
-
-    /// ConnectRouteProvider: connect a provider Leviath supports, for the
-    /// routing settings, and say so; connecting it is the user's one-way
-    /// door, recorded as their decision.
-    pub(crate) fn connect_route_provider(&self, how: ConnectHow, key: Option<Secret>) {
-        let provider = match &how {
-            ConnectHow::ApiKey { provider, .. } | ConnectHow::SignIn { provider } => {
-                provider.clone()
-            }
-            ConnectHow::Endpoint { .. } | ConnectHow::Script { .. } => {
-                let problem = ONLY_KNOWN.to_string();
-                return self.refuse_with(NoticeLevel::Warning, Subject::Settings, problem);
-            }
-        };
-        let outcome = match self.runtime.block_on(self.backend.connect(how, key)) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let problem = format!("Couldn't connect {provider}: {}", plain(&error));
-                return self.refuse_with(NoticeLevel::Error, Subject::Settings, problem);
-            }
-        };
-        let record = user_decision(
-            None,
-            format!("Connect {provider} for the models it offers"),
-            format!("Connect {provider}"),
-            (Door::OneWay, DecisionCategory::Environment, Impact::High),
-            DecisionStatus::Accepted,
-            None,
-        );
-        self.record_decision(&mut self.state(), record);
-        self.emit(Event::ProviderConnected(outcome));
-    }
-
-    /// The model each of `needs` runs on in `scope`, under the routing
-    /// tables, as `snapshot` says. A fresh automatic choice is recorded in
-    /// the project's table.
+    /// The model each of `needs` runs on in `scope`, as `snapshot` says,
+    /// never one a run showed cannot do its purpose. Nothing is recorded.
     pub(crate) fn route_stages(
         &self,
         needs: &[StageNeed],
         scope: Scope,
         (models, providers, order): &Snapshot,
     ) -> Vec<Routed> {
-        let (project, user) = self.routing_tables();
+        let unfit = self.unfit_marks();
         let catalog = Catalog {
             models,
             providers,
             order,
         };
-        let routed: Vec<Routed> = needs
+        needs
             .iter()
-            .map(|need| routing::resolve_routed(need, &catalog, scope, (&project, &user)))
-            .collect();
-        let fresh: Vec<RouteRule> = routed.iter().filter_map(|r| r.record.clone()).collect();
-        if !fresh.is_empty() && self.store.exists() {
-            let saved = self.change_project_table(&mut |table| {
-                for rule in &fresh {
-                    table.record(rule.clone());
-                }
-            });
-            if let Err(problem) = saved {
-                self.warn(problem);
+            .map(|need| routing::resolve_routed(need, &catalog, scope, &unfit))
+            .collect()
+    }
+
+    /// FindModel: open a capability request for `need`. A provider Leviath
+    /// knows that has a model for it is offered; otherwise the request
+    /// offers the provider scout, even when a model set up handles it, since
+    /// the user asked for one.
+    pub(crate) fn find_model(self: &Arc<Self>, need: ContentNeed) {
+        let status = match self.capability_status(std::slice::from_ref(&need)) {
+            Ok(status @ CapabilityStatus::NeedsProvider { .. }) => status,
+            Ok(_) => CapabilityStatus::Unknown,
+            Err(problem) => {
+                return self.refuse_with(NoticeLevel::Warning, Subject::Settings, problem);
+            }
+        };
+        let current = self.state().current.clone();
+        let conversation = current.unwrap_or_else(|| self.open_conversation());
+        self.raise(
+            &conversation,
+            FROM_SETTINGS.to_string(),
+            vec![need],
+            status,
+            None,
+        );
+    }
+
+    /// Stop using the routing tables PolyWright once kept: the user's rules
+    /// leave their settings, the project's `.polywright/models.toml` goes,
+    /// its unfit marks moving to their own file, and one notice lists the
+    /// rules dropped. Once they are gone there is nothing to say again.
+    pub(crate) fn retire_routing(&self) {
+        let mut dropped: Vec<(RetiredRule, &str)> = Vec::new();
+        let mut unfit = Vec::new();
+        if let Ok(mut settings) = self.settings.load()
+            && !settings.routing.is_empty()
+        {
+            let retired = std::mem::take(&mut settings.routing);
+            dropped.extend(retired.rules.into_iter().map(|rule| (rule, "yours")));
+            unfit.extend(retired.unfit);
+            if let Err(error) = self.settings.save(&settings) {
+                self.warn(format!("Could not save your settings: {error}"));
             }
         }
-        routed
+        let marker = self.project.root.join(MARKER_DIR);
+        let mut retire_file = false;
+        match routing::load_retired(&marker) {
+            Ok(Some(retired)) if self.store.exists() => {
+                dropped.extend(
+                    retired
+                        .rules
+                        .into_iter()
+                        .map(|rule| (rule, "this project's")),
+                );
+                unfit.extend(retired.unfit);
+                retire_file = true;
+            }
+            Ok(_) => {}
+            Err(problem) => self.warn(problem),
+        }
+        // The marks move first: the old file goes only once they are safe.
+        let moved = match unfit.is_empty() || !self.store.exists() {
+            true => Ok(()),
+            false => self.change_unfit(&mut |marks| {
+                for mark in &unfit {
+                    marks.mark_unfit(&mark.model, &mark.purpose, &mark.reason);
+                }
+            }),
+        };
+        let removed = moved.and_then(|()| match retire_file {
+            true => std::fs::remove_file(marker.join(routing::RETIRED_FILE))
+                .map_err(|error| format!("Couldn't remove {}: {error}", routing::RETIRED_FILE)),
+            false => Ok(()),
+        });
+        if let Err(problem) = removed {
+            self.warn(problem);
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        let listed: Vec<String> = dropped
+            .iter()
+            .map(|(rule, whose)| format!("{} ({whose})", rule.describe()))
+            .collect();
+        self.emit(Event::Notice {
+            level: NoticeLevel::Info,
+            text: format!("{RETIRED} {}. {RETIRED_NEXT}", listed.join("; ")),
+        });
     }
 }

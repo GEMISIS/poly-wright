@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use polywright_core::capability::resolve::META;
-use polywright_core::capability::routing::MediaRouting;
+use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::kind::{KindCatalog, KindId};
 use polywright_core::specialist::SPECIALIST_SCHEMA;
@@ -167,8 +167,8 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
             users: Vec::new(),
         },
     ];
-    let none = MediaRouting::default();
-    let text = section(&uses, &snapshot(), (&none, &none));
+    let none = UnfitMarks::default();
+    let text = section(&uses, &snapshot(), &none);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[1],
@@ -201,8 +201,8 @@ fn a_provider_that_makes_the_purpose_is_named_without_a_model_and_with_its_key_p
         makers: Vec::new(),
         users: Vec::new(),
     }];
-    let none = MediaRouting::default();
-    let text = section(&uses, &snapshot(), (&none, &none));
+    let none = UnfitMarks::default();
+    let text = section(&uses, &snapshot(), &none);
     assert!(
         text.contains(
             "agents make it once Google is connected, key from https://aistudio.google.com/apikey"
@@ -228,6 +228,7 @@ fn a_key_page_comes_from_the_guide_when_the_offer_has_none() {
     let how = ConnectHow::ApiKey {
         provider: "openai".to_string(),
         get_key_url: None,
+        steps: Vec::new(),
     };
     assert_eq!(
         pick_words(&offer(how)),

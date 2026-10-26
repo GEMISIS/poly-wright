@@ -176,6 +176,7 @@ fn every_stage_gets_the_model_the_rules_say() {
             how: ConnectHow::ApiKey {
                 provider: "google".to_string(),
                 get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+                steps: Vec::new(),
             },
         },
     };

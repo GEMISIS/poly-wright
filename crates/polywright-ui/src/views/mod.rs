@@ -204,8 +204,7 @@ pub(crate) struct UiState {
     /// What the Settings sections remember: fields being saved, the key
     /// form.
     pub(crate) settings: settings_view::SettingsUi,
-    /// What Models & media and Project models remember: the rule open,
-    /// the picker, a rule being added, a provider being set up.
+    /// What Models & media's Find a model form remembers.
     pub(crate) media: settings_view::media::MediaUi,
     /// What the nav's file browser keeps between frames: the folders open,
     /// the selection, the filter, a name being written.

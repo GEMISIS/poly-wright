@@ -1109,7 +1109,12 @@ pub(crate) fn scout_report() -> Value {
                     "base_url": text,
                     "models": { "type": "array", "items": text },
                     "needs_key": { "type": "boolean" },
-                    "source": text
+                    "source": text,
+                    "steps": {
+                        "type": "array",
+                        "items": text,
+                        "description": "How the user gets what it takes, one step each: signing up, picking a plan or subscription, where to make the key."
+                    }
                 },
                 "required": ["kind"],
                 "additionalProperties": false
@@ -1118,6 +1123,16 @@ pub(crate) fn scout_report() -> Value {
                 "type": "array",
                 "items": text,
                 "description": "The URLs that back it, primary sources first."
+            },
+            "models": {
+                "type": "array",
+                "items": text,
+                "description": "The exact ids of the models found, as the provider names them."
+            },
+            "serves": {
+                "type": "array",
+                "items": text,
+                "description": "What the models are made for, such as music, speech or sound_effect: only what the provider's own pages say."
             }
         },
         "required": ["summary"],

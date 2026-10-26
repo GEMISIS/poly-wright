@@ -360,9 +360,7 @@ impl ProjectScreen {
         open::opens(ui.ctx(), &mut ctx);
         ctx.pipes.visibility(ui.ctx(), ctx.now, ctx.outbox);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
-        let mut urls = ctx.model.agents.take_urls();
-        urls.extend(ctx.model.routing.take_urls());
-        for url in urls {
+        for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }

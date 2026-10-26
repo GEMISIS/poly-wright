@@ -51,6 +51,9 @@ pub(crate) const KEY_PROMISE: &str =
 /// The most models a card lists by name before "+N more".
 const MODELS_SHOWN: usize = 4;
 
+/// What heads the steps to get a key or a subscription.
+pub(crate) const STEPS_TITLE: &str = "How to get access";
+
 /// Draw the card for `request`.
 pub(crate) fn show(
     ui: &mut Ui,
@@ -405,7 +408,10 @@ fn connect(
 ) {
     let busy = request.sent.is_some();
     match how {
-        ConnectHow::ApiKey { get_key_url, .. } => {
+        ConnectHow::ApiKey {
+            get_key_url, steps, ..
+        } => {
+            guide(ui, steps);
             key_row(ui, request, how, service, ui_state, out);
             ui.add_space(space::S4);
             ui.horizontal_wrapped(|ui| {
@@ -465,6 +471,7 @@ fn connect(
             base_url,
             models,
             needs_key,
+            steps,
             ..
         } => {
             let script = Script {
@@ -473,6 +480,7 @@ fn connect(
                 base_url: base_url.as_deref(),
                 models,
                 needs_key: *needs_key,
+                steps,
                 service,
             };
             review(ui, request, &script, ui_state, out);
@@ -482,6 +490,25 @@ fn connect(
         ui.add_space(space::S8);
         checking(ui, service);
     }
+}
+
+/// The steps to get a key or a subscription, numbered, under a quiet
+/// title; nothing when there are none.
+fn guide(ui: &mut Ui, steps: &[String]) {
+    if steps.is_empty() {
+        return;
+    }
+    let p = colors(ui);
+    ui.label(Text::Label.color(STEPS_TITLE, p.text_tertiary));
+    ui.add_space(space::S4);
+    for (i, step) in steps.iter().enumerate() {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            ui.label(Text::Callout.color(format!("{}.", i + 1), p.text_tertiary));
+            ui.add(egui::Label::new(Text::Callout.color(step, p.text)).wrap());
+        });
+    }
+    ui.add_space(space::S8);
 }
 
 /// "Connecting OpenAI and checking its models…", with a spinner.
@@ -773,6 +800,8 @@ struct Script<'a> {
     models: &'a [String],
     /// Whether it takes a key.
     needs_key: bool,
+    /// How to get what it takes, one step each.
+    steps: &'a [String],
     /// The service's name.
     service: &'a str,
 }
@@ -793,6 +822,7 @@ fn review(
         base_url,
         models,
         needs_key,
+        steps,
         service,
     } = *script;
     let p = colors(ui);
@@ -821,6 +851,7 @@ fn review(
     code_view(ui, source, &request.id.0);
     ui.add_space(space::S4);
     more(ui, request);
+    guide(ui, steps);
     if needs_key {
         ui.add_enabled_ui(request.sent.is_none(), |ui| {
             key_field(ui, request, service, ui_state);

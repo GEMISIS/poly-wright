@@ -380,6 +380,7 @@ impl Service {
             Command::Cancel(id) => self.cancel(id),
             Command::LoadSetup => {
                 self.retry_follows();
+                self.spawn(Box::new(|service| service.retire_routing()));
                 self.load_setup();
             }
             Command::InitProjectState => self.init_project_state(),
@@ -486,34 +487,15 @@ impl Service {
             Command::StartCreator(mode) => self.start_creator(mode),
             Command::LoadAgents => self.load_agents(),
             Command::RemoveSpecialist(id) => self.remove_specialist(id),
-            Command::LoadRouting => self.spawn(Box::new(|service| service.load_routing())),
-            Command::SetRouteRule { level, rule } => {
-                self.spawn(Box::new(move |service| service.set_route_rule(level, rule)));
+            Command::FindModel(need) => {
+                self.spawn(Box::new(move |service| service.find_model(need)))
             }
-            Command::ClearRouteRule {
-                level,
-                mime,
-                direction,
-                scope,
-            } => self.spawn(Box::new(move |service| {
-                service.clear_route_rule(level, (&mime, direction, scope));
-            })),
-            Command::ListRouteCandidates {
-                mime,
-                direction,
-                scope,
-            } => self.spawn(Box::new(move |service| {
-                service.list_route_candidates((mime, direction, scope));
-            })),
             Command::AcceptSpecialist(proposal) => {
                 self.spawn(Box::new(move |service| {
                     service.accept_specialist(&proposal);
                 }));
             }
             Command::DeclineSpecialist(proposal) => self.decline_specialist(&proposal),
-            Command::ConnectRouteProvider { how, key } => self.spawn(Box::new(move |service| {
-                service.connect_route_provider(how, key);
-            })),
             Command::ConnectProvider { request, how, key } => {
                 self.connect_provider(request, how, key);
             }

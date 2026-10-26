@@ -32,6 +32,7 @@ fn api_key() -> ConnectHow {
     ConnectHow::ApiKey {
         provider: "openai".into(),
         get_key_url: None,
+        steps: Vec::new(),
     }
 }
 

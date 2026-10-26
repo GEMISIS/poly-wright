@@ -223,6 +223,7 @@ fn the_speech_model_is_not_used_for_music_and_google_is_offered_with_its_key_pag
         ConnectHow::ApiKey {
             provider: "google".to_string(),
             get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+            steps: Vec::new(),
         }
     );
     assert_eq!(offer.models, vec![lyria(false)]);
@@ -567,11 +568,11 @@ fn a_project_whose_kinds_cannot_be_read_is_not_learned_from() {
 }
 
 #[test]
-fn a_models_table_that_cannot_be_saved_is_warned_about_and_the_refusal_still_told() {
+fn unfit_marks_that_cannot_be_saved_are_warned_about_and_the_refusal_still_told() {
     let (unit, record) = refusing();
     let marker = unit.rig.project.root.join(MARKER_DIR);
     std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join(routing::ROUTING_FILE), "not [ toml").unwrap();
+    std::fs::write(marker.join(routing::UNFIT_FILE), "not [ toml").unwrap();
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
@@ -580,7 +581,7 @@ fn a_models_table_that_cannot_be_saved_is_warned_about_and_the_refusal_still_tol
     };
     assert!(message.contains("can't make music"), "{message}");
     // The broken file is left as the user has it.
-    let kept = std::fs::read_to_string(marker.join(routing::ROUTING_FILE)).unwrap();
+    let kept = std::fs::read_to_string(marker.join(routing::UNFIT_FILE)).unwrap();
     assert_eq!(kept, "not [ toml");
 }
 

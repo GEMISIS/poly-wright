@@ -24,19 +24,11 @@ fn custom() -> UserSettings {
         run_without_asking: true,
         panel_storage: PanelStorage::Local,
         commit_landed: true,
-        routing: MediaRouting {
-            unfit: Vec::new(),
-            rules: vec![crate::capability::routing::RouteRule {
-                purpose: None,
-                mime: "video/*".to_string(),
-                direction: crate::capability::Direction::Write,
-                scope: crate::capability::resolve::Scope::Agent,
-                models: vec!["google/veo-3.1-fast".to_string()],
-                source: crate::capability::routing::RuleSource::User,
-                reason: String::new(),
-                decided_at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
-            }],
-        },
+        routing: Retired::default(),
+        purposes: vec![crate::capability::purposes::Learned {
+            model: "foley-forge-2".to_string(),
+            serves: vec!["sound_effect".to_string()],
+        }],
     }
 }
 
@@ -55,7 +47,8 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
-            routing: MediaRouting::default(),
+            routing: Retired::default(),
+            purposes: Vec::new(),
         }
     );
 }
@@ -267,4 +260,27 @@ fn memory_settings_survive_a_poisoned_lock() {
     assert_eq!(store.load().unwrap(), custom());
     store.save(&UserSettings::default()).unwrap();
     assert_eq!(store.load().unwrap(), UserSettings::default());
+}
+
+#[test]
+fn old_routing_rules_are_read_but_never_written_back() {
+    let text = r#"
+autonomy = "autonomous"
+
+[[routing.rules]]
+mime = "audio/*"
+direction = "write"
+use = "agent"
+models = ["google/lyria-002"]
+source = "user"
+decided_at = "2027-01-15T08:00:00Z"
+"#;
+    let settings: UserSettings = toml::from_str(text).unwrap();
+    assert_eq!(settings.routing.rules.len(), 1);
+    assert_eq!(
+        settings.routing.rules[0].describe(),
+        "audio/* -> google/lyria-002"
+    );
+    let written = toml::to_string(&settings).unwrap();
+    assert!(!written.contains("routing"), "{written}");
 }

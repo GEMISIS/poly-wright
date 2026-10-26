@@ -2,7 +2,7 @@
 //!
 //! **The models and media section** ([`Service::media_text`]): for each
 //! media type the project's kinds keep, which model makes it and which
-//! reads it (the resolver's pick under the routing tables, or the provider
+//! reads it (the resolver's pick over Leviath's catalog, or the provider
 //! to connect, or nothing), and which of the project's agents make and use
 //! it, with the rule that media is never written as text or code. It is
 //! built from Leviath's catalog in code, small and stable, and given to
@@ -13,13 +13,13 @@
 //! Nothing here gates landing: every file a task creates or changes lands,
 //! whatever its path, folder or type. Fake media is prevented upstream, by
 //! this section, [`MEDIA_RULE`] in every agent's instructions, the Project
-//! Agent's routing rule and its dispatch to the agents that make media.
+//! Agent's instructions and its dispatch to the agents that make media.
 
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
-use polywright_core::capability::routing::{self, RuleSource};
+use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction, guide, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
@@ -149,12 +149,9 @@ fn pick_words(pick: &StagePick) -> String {
     }
 }
 
-/// The section's text for `uses`, as `snapshot` and the routing tables say.
-pub(crate) fn section(
-    uses: &[MediaUse],
-    snapshot: &Snapshot,
-    tables: (&routing::MediaRouting, &routing::MediaRouting),
-) -> String {
+/// The section's text for `uses`, as `snapshot` says, passing over what
+/// `unfit` marks.
+pub(crate) fn section(uses: &[MediaUse], snapshot: &Snapshot, unfit: &UnfitMarks) -> String {
     let (models, providers, order) = snapshot;
     let catalog = Catalog {
         models,
@@ -184,8 +181,8 @@ pub(crate) fn section(
             tools: false,
             clarity: Default::default(),
         };
-        let made = routing::resolve_routed(&need(Direction::Write), &catalog, Scope::Agent, tables);
-        let read = routing::resolve_routed(&need(Direction::Read), &catalog, Scope::InApp, tables);
+        let made = routing::resolve_routed(&need(Direction::Write), &catalog, Scope::Agent, unfit);
+        let read = routing::resolve_routed(&need(Direction::Read), &catalog, Scope::InApp, unfit);
         let reader = match &read.pick {
             StagePick::Model { .. } => format!("PolyWright reads it {}", pick_words(&read.pick)),
             _ => "PolyWright can't read it itself; an agent does".to_string(),
@@ -269,42 +266,18 @@ impl Service {
         if uses.is_empty() {
             return None;
         }
-        let (project, user) = self.routing_tables();
         Some(match self.snapshot() {
-            Ok(snapshot) => section(&uses, &snapshot, (&project, &user)),
+            Ok(snapshot) => section(&uses, &snapshot, &self.unfit_marks()),
             Err(problem) => format!("{problem}\n{MEDIA_RULE}"),
         })
     }
 
-    /// The agent creator's `resolved_models` input: the section, then every
-    /// routing rule in effect with who chose it, which its design uses as
-    /// they are.
+    /// The agent creator's `resolved_models` input: the section, which its
+    /// design uses as evidence for each stage's model choices.
     pub(crate) fn resolved_models(&self) -> String {
-        let mut text = self.media_text().unwrap_or_else(|| {
+        self.media_text().unwrap_or_else(|| {
             "This project's kinds keep no media: every stage runs on Muse Spark.".to_string()
-        });
-        let (project, user) = self.routing_tables();
-        let rules = routing::effective(&project, &user);
-        if !rules.is_empty() {
-            text.push_str("\nRouting rules in effect (PolyWright applies them to your design):");
-        }
-        for rule in rules {
-            let who = match rule.rule.source {
-                RuleSource::User => "the user chose",
-                RuleSource::Auto => "PolyWright chose",
-            };
-            let way = match rule.rule.direction {
-                Direction::Read => "reads",
-                Direction::Write => "makes",
-            };
-            let _ = write!(
-                text,
-                "\n- a stage that {way} {} runs on {} ({who} it)",
-                rule.rule.mime,
-                rule.rule.models.join(", then ")
-            );
-        }
-        text
+        })
     }
 }
 
