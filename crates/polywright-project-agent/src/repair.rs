@@ -24,6 +24,7 @@
 //!   the stage's words, else the agent's.
 
 use leviath_core::mime::MimeRegistry;
+use leviath_runtime::spec::graph::RegionKind;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{ContentNeed, Direction, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
@@ -79,6 +80,101 @@ pub(crate) fn region_shapes(graph: &mut Value) {
     for stage in stages.into_iter().flatten() {
         shape_layout(stage.get_mut("layout"));
     }
+}
+
+/// The field that sizes each kind that has one.
+const SIZE_FIELDS: [(&str, &str); 3] = [
+    ("sliding_window", "max_items"),
+    ("keyed", "max_entries"),
+    ("compacting", "threshold_tokens"),
+];
+
+/// The other names a model gives a kind's size setting.
+const SIZE_ALIASES: [&str; 11] = [
+    "max",
+    "limit",
+    "size",
+    "count",
+    "capacity",
+    "window",
+    "max_size",
+    "threshold",
+    "tokens",
+    "max_tokens",
+    "max_count",
+];
+
+/// The most fixes made to one region kind table.
+const MOST_FIELD_FIXES: usize = 8;
+
+/// Fix the kind tables of the graph's regions that Leviath would reject for
+/// a field it does not know: a known alias is renamed to the field Leviath
+/// expects (`max` to `max_items`), any other key is dropped. Says what it
+/// changed, one note per change, by the region's name.
+pub(crate) fn kind_fields(graph: &mut Value) -> Vec<(String, String)> {
+    let mut notes = kind_fields_in(graph.get_mut("layout"));
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for stage in stages.into_iter().flatten() {
+        notes.extend(kind_fields_in(stage.get_mut("layout")));
+    }
+    notes
+}
+
+/// [`kind_fields`] for one layout.
+fn kind_fields_in(layout: Option<&mut Value>) -> Vec<(String, String)> {
+    let regions = layout
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut);
+    let mut notes = Vec::new();
+    for region in regions.into_iter().flatten() {
+        let name = region
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("unnamed")
+            .to_string();
+        let table = region.get_mut("kind").and_then(Value::as_object_mut);
+        for note in table.map(fix_kind_fields).into_iter().flatten() {
+            notes.push((name.clone(), note));
+        }
+    }
+    notes
+}
+
+/// [`kind_fields`] for one region's kind `table`.
+fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
+    let mut notes = Vec::new();
+    for _ in 0..MOST_FIELD_FIXES {
+        let value = Value::Object(table.clone());
+        let Err(error) = serde_json::from_value::<RegionKind>(value) else {
+            break;
+        };
+        let Some(field) = unknown_field(&error.to_string()) else {
+            break;
+        };
+        let size = SIZE_FIELDS
+            .iter()
+            .find(|(word, _)| table.get("kind").and_then(Value::as_str) == Some(*word))
+            .map(|(_, size)| *size);
+        let renamed = size
+            .filter(|size| SIZE_ALIASES.contains(&field.as_str()) && !table.contains_key(*size));
+        let Some(value) = table.remove(&field) else {
+            break;
+        };
+        notes.push(match renamed {
+            Some(target) => {
+                table.insert(target.to_string(), value);
+                format!("Renamed the kind's `{field}` to `{target}`, the field Leviath reads.")
+            }
+            None => format!("Dropped the kind's unknown field `{field}`."),
+        });
+    }
+    notes
+}
+
+/// The field, from serde's "unknown field `x`, expected one of ...".
+fn unknown_field(error: &str) -> Option<String> {
+    let rest = error.split_once("unknown field `")?.1;
+    rest.split_once('`').map(|(field, _)| field.to_string())
 }
 
 /// What is missing from regions that cannot be defaulted, each told by its

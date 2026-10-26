@@ -39,9 +39,10 @@ notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 # Mime types and part references, for the items a task works from and makes.
 leviath-core = { workspace = true }
+# Leviath's region kinds, so a design's kind tables are read as it reads them.
+leviath-runtime = { workspace = true }
 
 [dev-dependencies]
-leviath-runtime = { workspace = true }
 pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.
