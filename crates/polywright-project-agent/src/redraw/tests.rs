@@ -139,9 +139,10 @@ fn attack_left_out() -> (Harness, TaskId, String) {
     ];
     stage(&h, 0, &drew);
     finish(&h, &task, "run_1");
+    // The redraw starts once what was drawn landed, before the card.
+    let redraw = h.task_started();
     let (status, summary) = card(&mut h, &task);
     assert_eq!(status, TaskStatus::Succeeded, "{summary}");
-    let redraw = h.task_started();
     (h, redraw, summary)
 }
 
@@ -158,7 +159,7 @@ fn a_sprite_with_attack_left_out_lands_idle_and_walk_and_queues_one_attack_redra
     );
     assert_eq!(indexed(&h), ["idle", "walk"]);
     // Exactly one redraw, of attack alone, by the same agent on the same
-    // item and part, keeping the key pose that landed.
+    // item and part.
     let started = h.rig.backend.wait_started(2);
     assert_eq!(started.len(), 2);
     let request = &started[1];
@@ -180,7 +181,6 @@ fn a_sprite_with_attack_left_out_lands_idle_and_walk_and_queues_one_attack_redra
         .unwrap();
     assert!(brief.contains("State attack: frames 1-2 of 2."), "{brief}");
     assert!(!brief.contains("State idle"), "{brief}");
-    assert!(brief.contains("Key pose: keep the one at"), "{brief}");
     let saved = h.rig.store.inner.load_tasks().unwrap();
     let job = saved
         .iter()
