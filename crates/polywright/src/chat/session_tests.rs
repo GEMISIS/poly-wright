@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
 
@@ -20,6 +21,11 @@ fn turn() -> TurnId {
 /// A service that sets up, opens an empty conversation, replies "Hi there"
 /// in two deltas, and lists no tasks.
 fn chatty() -> FakeService {
+    chatty_then(Vec::new())
+}
+
+/// [`chatty`], playing `steps` once it has nothing to answer.
+fn chatty_then(steps: Vec<Step>) -> FakeService {
     FakeService::new(
         |command| match command {
             Command::LoadSetup => vec![Event::Setup(ready_report())],
@@ -59,7 +65,7 @@ fn chatty() -> FakeService {
             Command::LoadTasks => vec![Event::Tasks(Vec::new())],
             _ => Vec::new(),
         },
-        Vec::new(),
+        steps,
     )
 }
 
@@ -137,6 +143,70 @@ fn what_arrives_while_the_user_types_is_shown_before_the_prompt() {
     assert!(String::from_utf8(out).unwrap().ends_with(&format!(
         "(conversations and task records are git-ignored).\n{PROMPT}"
     )),);
+}
+
+/// A keyboard on which nothing is typed for the first `nones` looks, and
+/// then `lines`, as a user who reads the output before typing.
+struct Later {
+    nones: usize,
+    lines: VecDeque<Typed>,
+}
+
+impl Keyboard for Later {
+    fn next(&mut self) -> Option<Typed> {
+        if self.nones > 0 {
+            self.nones -= 1;
+            return None;
+        }
+        Some(self.lines.pop_front().unwrap_or(Typed::End))
+    }
+
+    fn typed(&mut self) -> Option<Typed> {
+        None
+    }
+}
+
+/// Run a session on `chatty` playing `steps` while the prompt waits, typing
+/// `/quit` after `nones` looks find nothing.
+fn idle_chat(steps: Vec<Step>, nones: usize) -> String {
+    let service = chatty_then(steps);
+    let link = service.link();
+    let mut keys = Later {
+        nones,
+        lines: VecDeque::from([line("/quit")]),
+    };
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+/// What the session prints for [`Event::ProjectStateReady`].
+fn news_text() -> String {
+    ChatState::default().apply(Event::ProjectStateReady)
+}
+
+#[test]
+fn news_while_the_prompt_waits_is_printed_at_once_with_the_prompt_again() {
+    // The service speaks while nobody types: a scout that finished, say.
+    // It shows up without a keypress, on a line of its own, and the prompt
+    // follows, so a scripted user sees it and knows it is their turn.
+    let news = vec![
+        Event::TurnStarted {
+            conversation: conversation(),
+            turn: turn(),
+        },
+        Event::ProjectStateReady,
+    ];
+    let out = idle_chat(vec![Step::Emit(news.clone()), Step::Emit(Vec::new())], 3);
+    let ready = news_text();
+    assert_eq!(out, format!("{}{PROMPT}\n{ready}{PROMPT}", opening()));
+
+    // A line typed just after the news needs no second prompt.
+    let out = idle_chat(vec![Step::Emit(news)], 2);
+    assert_eq!(out, format!("{}{PROMPT}\n{ready}", opening()));
 }
 
 #[test]
