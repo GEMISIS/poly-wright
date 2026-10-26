@@ -186,19 +186,21 @@ fn a_panel_with_no_sections_never_fans_out_section_builders() {
     }
 }
 
-/// Builders were refused for badges nothing fed, and never ran the check
-/// that says so: they are shown how a badge is fed, with an example, that
-/// each answer lists what is left, and the finisher checks at once.
+/// Builders were refused for badges nothing fed, and for other wiring they
+/// made by hand, and never ran the check that says so: they are shown the
+/// blocks that come wired (a badge among them, with an example), that each
+/// answer lists what is left, and the finisher checks at once.
 #[test]
-fn the_builders_are_shown_how_a_badge_is_fed_and_check_early() {
+fn the_builders_are_shown_the_blocks_that_come_wired_and_check_early() {
     for name in ["build_section", PANEL_BUILDER_STAGE] {
         let stage = builder_stage(name);
         let words = prompt(&stage);
         for phrase in [
             "Every badge and progress bar is fed, or the check refuses it as static",
-            "\"kind\": \"agent_status\", \"agent\": \"<agent>\"",
-            ".status\", \"to\": \"",
-            "{\"from\": \"<command>.state\", \"to\": \"",
+            "polywright__panel_block {\"block\": \"agent_status\"",
+            "\"agent\": \"<agent>\"",
+            "a command's button and badge is the command block",
+            "panel_block for a common part",
             "A label that never changes is a text, not a badge",
             "ends with what is left before you submit",
         ] {

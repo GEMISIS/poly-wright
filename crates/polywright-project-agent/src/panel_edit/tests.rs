@@ -63,6 +63,7 @@ fn an_asset_that_can_t_be_put_back_is_logged() {
     let site = Site {
         check: &check,
         validate: &validate,
+        runner: None,
     };
     // A file that was never there and isn't now can't be taken away.
     site.put_back("p", vec![(temp.path().join("gone.js"), None)]);

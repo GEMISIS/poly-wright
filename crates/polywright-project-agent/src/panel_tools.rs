@@ -3,7 +3,9 @@
 //!
 //! A builder never writes a panel's JSON by hand. It makes the panel from
 //! a recipe with values ([`FROM_RECIPE`]), or an item kind's editor in one
-//! call ([`ITEM_EDITOR`]), and changes it by id: adds and removes nodes,
+//! call ([`ITEM_EDITOR`]), adds the common parts as blocks built by code
+//! ([`BLOCK`]: an agent's status, a command's button, Generate and
+//! Regenerate, a media preview, an Open button), and changes it by id: adds and removes nodes,
 //! pipes and unpipes ports by `node.port`, and sets props ([`ADD`],
 //! [`REMOVE`], [`CONNECT`], [`DISCONNECT`], [`PATCH`]). A panel too big
 //! for one builder is split into sections ([`SECTIONS`]), each built by a
@@ -19,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::PanelValidator;
 use crate::json_error;
+use crate::panel_blocks;
 use crate::panel_check::CheckSite;
 use crate::panel_doc::{self, Addition};
 use crate::panel_edit;
@@ -45,6 +48,8 @@ pub const PATCH: &str = "panel_patch";
 pub const FROM_RECIPE: &str = "panel_from_recipe";
 /// Build an item kind's editor.
 pub const ITEM_EDITOR: &str = "panel_item_editor";
+/// Add a common part, built and wired by code.
+pub const BLOCK: &str = "panel_block";
 /// Split the panel into sections.
 pub const SECTIONS: &str = "panel_sections";
 /// Join the sections.
@@ -56,7 +61,7 @@ pub const VALIDATE_SECTION: &str = "validate_section";
 pub const EDITING: [&str; 7] = [OUTLINE, NODE, ADD, REMOVE, CONNECT, DISCONNECT, PATCH];
 
 /// Every tool served here.
-pub const TOOLS: [&str; 12] = [
+pub const TOOLS: [&str; 13] = [
     OUTLINE,
     NODE,
     ADD,
@@ -66,6 +71,7 @@ pub const TOOLS: [&str; 12] = [
     PATCH,
     FROM_RECIPE,
     ITEM_EDITOR,
+    BLOCK,
     SECTIONS,
     ASSEMBLE,
     VALIDATE_SECTION,
@@ -215,6 +221,25 @@ pub fn specs() -> Vec<Value> {
             &["kind", "section", "editors"],
         ),
         spec(
+            BLOCK,
+            "Add a common part of a panel, built and wired by PolyWright so it passes the check and works when used: prefer one to wiring the same by hand. agent_status: an agent's status badge (agent). command: a button that runs a command, busy while it runs, with a badge of its state (command; log for its output). generate: Generate new for the agent that makes a kind, and Regenerate on the open item with open (kind, agent, open). media_preview: the picture, sound or clip in a part of the open item (kind, open, slot). open: a button that opens a project file (path) or another panel (to_panel). Its id names everything it adds.",
+            json!({
+                "block": {"enum": panel_blocks::BLOCKS},
+                "id": port("Its id: its element's, and the prefix of what it adds (in a section, <section>-...)."),
+                "label": port("Its button's or heading's words."),
+                "agent": port("The agent, by id."),
+                "kind": port("The kind, by id."),
+                "open": port("The selection that keeps which item is open, by id: <section>-open from panel_item_editor."),
+                "slot": port("media_preview: the part slot (the kind's first picture, sound or clip by default)."),
+                "command": {"type": "object", "description": "command: {\"title\", \"argv\", \"category\", ...}, the argv your brief gives."},
+                "log": {"type": "boolean", "description": "command: show its output in a log."},
+                "path": port("open: the project file, by path."),
+                "to_panel": port("open: the panel it opens, by id."),
+                "parent": port("The element it goes in (the root when left out).")
+            }),
+            &["block", "id"],
+        ),
+        spec(
             SECTIONS,
             "Split the panel into sections for builders of their own, each with its purpose and interface; answers with the fan-out items to build them. Declare two to five.",
             json!({
@@ -250,10 +275,15 @@ pub fn specs() -> Vec<Value> {
 pub fn call(
     validate: &PanelValidator,
     check: &CheckSite,
+    runner: Option<&dyn pipeui_core::host::TransformRunner>,
     name: &str,
     args: &Value,
 ) -> Option<(String, bool)> {
-    let site = Site { check, validate };
+    let site = Site {
+        check,
+        validate,
+        runner,
+    };
     let panel = args["panel"].as_str().unwrap_or_default();
     let section = args["section"].as_str();
     let answered = match name {
@@ -275,6 +305,7 @@ pub fn call(
         }),
         FROM_RECIPE => from_recipe(&site, panel, section, args),
         ITEM_EDITOR => item_editor(&site, panel, args),
+        BLOCK => block(&site, panel, section, args),
         SECTIONS => sections(&site, panel, args),
         ASSEMBLE => assemble(&site, panel),
         VALIDATE_SECTION => return Some((validate_section(&site, args).to_string(), false)),
@@ -534,6 +565,47 @@ fn item_editor(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, Str
     })
 }
 
+/// Add the block `args` asks for to `panel`, within `section`.
+fn block(
+    site: &Site<'_>,
+    panel: &str,
+    section: Option<&str>,
+    args: &Value,
+) -> Result<String, String> {
+    let asked: panel_blocks::Asked =
+        serde_json::from_value(args.clone()).map_err(|error| format!("{BLOCK}: {error}"))?;
+    let store = FsStateStore::new(&site.check.project);
+    let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
+    let made = panel_blocks::build(&kinds, &asked)?;
+    let id = asked.id.as_str();
+    let parent = args["parent"].as_str();
+    site.edit(panel, section, Allow::default(), &mut |doc, editing| {
+        if let Some(scope) = editing.scope {
+            let mut ids = panel_doc::element_ids(&made.part["ui"]);
+            ids.push(id.to_string());
+            scope.may_add_element(&ids, parent)?;
+        }
+        panel_blocks::opened_by(doc, asked.open.as_deref())?;
+        let mut assets = Vec::new();
+        for (path, content) in &made.assets {
+            match site.asset(panel, path) {
+                Some(kept) if kept != *content => {
+                    return Err(format!(
+                        "{path} is in the panel's folder already with other content: rename or remove it first"
+                    ));
+                }
+                _ => assets.push((path.clone(), content.clone())),
+            }
+        }
+        panel_recipe::merge(doc, &made.part, id, parent)?;
+        Ok(Change {
+            said: format!("added the {} block {id}", asked.block),
+            assets,
+            ..Change::default()
+        })
+    })
+}
+
 /// The scope a tool that names everything it adds by `section` works in:
 /// that section while the panel's sections are being built, the whole
 /// panel otherwise (the section is then only a name).
@@ -724,17 +796,17 @@ pub fn with_panel_tools(graph: &mut Value, server: &str) {
             PLAN_STAGE => EDITING
                 .iter()
                 .copied()
-                .chain([FROM_RECIPE, ITEM_EDITOR, SECTIONS])
+                .chain([FROM_RECIPE, ITEM_EDITOR, BLOCK, SECTIONS])
                 .collect(),
             SECTION_STAGE => EDITING
                 .iter()
                 .copied()
-                .chain([FROM_RECIPE, ITEM_EDITOR, VALIDATE_SECTION])
+                .chain([FROM_RECIPE, ITEM_EDITOR, BLOCK, VALIDATE_SECTION])
                 .collect(),
             stage_name if stage_name == builder => EDITING
                 .iter()
                 .copied()
-                .chain([ITEM_EDITOR, ASSEMBLE])
+                .chain([ITEM_EDITOR, BLOCK, ASSEMBLE])
                 .collect(),
             _ => continue,
         };
@@ -761,4 +833,4 @@ pub fn with_panel_tools(graph: &mut Value, server: &str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

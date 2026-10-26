@@ -378,6 +378,16 @@ starting points to adapt, never templates to copy, and the ones suiting
 this kind of project come first. Compose a panel from the catalog in
 `guide` when none does, and then say in its plan entry why none did.
 
+Builders put panels together from building blocks PolyWright builds and
+wires itself, which pass its checks as they are: an item list with its
+editors (form, raster, tile_grid, lanes, animation), Generate new and
+Regenerate on the open item, a media preview of the open item's picture,
+sound or clip, an agent's status badge, a command's button with its state
+and log, and an Open button for a file or another panel. Plan each panel
+as those blocks first, each with what it needs (the kind, the agent, the
+part, the command's argv, the file or panel it opens), and only what no
+block covers as elements and pipes of its own.
+
 For each panel decide, in a few lines:
 - its id (lowercase letters, digits and dashes; it names the panel's file),
   its title in a word or two, and its purpose in a sentence;
@@ -400,7 +410,8 @@ For each panel decide, in a few lines:
     empty; every status is bound to a live source (agent_status, a
     dispatch's state or error, a command's state), never static text;
 - its recipe, or none and why;
-- the elements it shows, from the catalog in `guide`;
+- its blocks, each with what it needs, then the elements it shows that no
+  block covers, from the catalog in `guide`;
 - every file it reads and every file it writes, with its exact path and what
   it holds; for a JSON file, its JSON Schema or shape, which the panel
   declares in `schemas`. Prose and diagrams go in Markdown under docs/; a

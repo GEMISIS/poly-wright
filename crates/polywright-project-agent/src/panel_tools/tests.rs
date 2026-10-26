@@ -33,14 +33,14 @@ fn real() -> PanelValidator {
 
 /// A workspace and project in a temporary folder, the project with the
 /// kinds of [`crate::panel_item_editor`]'s tests and its agent ready.
-struct Rig {
+pub(crate) struct Rig {
     _temp: tempfile::TempDir,
-    site: CheckSite,
+    pub(crate) site: CheckSite,
     validate: PanelValidator,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let site = CheckSite {
             work: temp.path().join("work"),
@@ -69,28 +69,38 @@ impl Rig {
 
     /// The answer to the tool `name` with `args`.
     fn call(&self, name: &str, args: Value) -> (String, bool) {
-        call(&self.validate, &self.site, name, &args).unwrap()
+        call(&self.validate, &self.site, None, name, &args).unwrap()
+    }
+
+    /// The answer to the tool `name` with `args`, a whole panel with
+    /// nothing else left used as the smoke test uses it.
+    pub(crate) fn using(&self, name: &str, args: Value) -> String {
+        let runner: &dyn pipeui_core::host::TransformRunner = runner();
+        let (text, error) = call(&self.validate, &self.site, Some(runner), name, &args).unwrap();
+        assert!(!error, "{name}: {text}");
+        text
     }
 
     /// The answer, which must not be an error.
-    fn ok(&self, name: &str, args: Value) -> String {
+    pub(crate) fn ok(&self, name: &str, args: Value) -> String {
         let (text, error) = self.call(name, args);
         assert!(!error, "{name}: {text}");
         text
     }
 
     /// The answer, which must be an error.
-    fn refused(&self, name: &str, args: Value) -> String {
+    pub(crate) fn refused(&self, name: &str, args: Value) -> String {
         let (text, error) = self.call(name, args);
         assert!(error, "{name}: {text}");
         text
     }
 
     /// The panel `panel`'s document.
-    fn doc(&self, panel: &str) -> Value {
+    pub(crate) fn doc(&self, panel: &str) -> Value {
         let site = Site {
             check: &self.site,
             validate: &self.validate,
+            runner: None,
         };
         site.read(panel).unwrap().unwrap()
     }
@@ -100,6 +110,7 @@ impl Rig {
         let site = Site {
             check: &self.site,
             validate: &self.validate,
+            runner: None,
         };
         let doc = self.doc(panel);
         let report = site.report(panel, &doc);
@@ -111,7 +122,7 @@ impl Rig {
     }
 
     /// PolyWright's whole check of `panel`, smoke test included.
-    fn checked(&self, panel: &str, title: &str) -> (String, bool) {
+    pub(crate) fn checked(&self, panel: &str, title: &str) -> (String, bool) {
         let asked = json!({"id": panel, "title": title, "description": "A panel."});
         crate::panel_check::check(&self.validate, Some(runner()), &self.site, &asked)
     }
@@ -679,7 +690,7 @@ fn the_tools_are_listed_and_given_to_the_stages_that_build() {
     assert!(!serves("check_panel"));
     let rig = Rig::new();
     assert_eq!(
-        call(&rig.validate, &rig.site, "check_panel", &json!({})),
+        call(&rig.validate, &rig.site, None, "check_panel", &json!({})),
         None
     );
     assert_eq!(tool_names("s")[0], "s__panel_outline");
