@@ -29,7 +29,7 @@ use crate::icons::{self, Icon};
 use crate::prefs::Prefs;
 use crate::screens::creator::frame;
 use crate::theme::{Appearance, Text, colors, shell, space};
-use crate::widgets::{Button, Size};
+use crate::widgets::{Button, Size, progress_dots};
 
 /// How wide the step's column grows.
 pub(crate) const COLUMN: f32 = 760.0;
@@ -420,37 +420,9 @@ fn header(ui: &mut Ui, step: Step) {
             let note = format!("Step {} of {total}", at + 1);
             ui.label(Text::Mono.color(note, p.text_tertiary));
             ui.add_space(space::S16);
-            progress(ui, at, total);
+            progress_dots(ui, at, total);
         });
     });
-}
-
-/// The progress: a short bar per step, the current one longer, those done
-/// in the accent.
-fn progress(ui: &mut Ui, at: usize, total: usize) {
-    let p = colors(ui);
-    let (dot, wide, gap) = (6.0, 22.0, 5.0);
-    let width = wide + (total - 1) as f32 * (dot + gap);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, dot), egui::Sense::hover());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::accesskit::Role::ProgressIndicator,
-            true,
-            format!("Step {} of {total}", at + 1),
-        )
-    });
-    let mut x = rect.left();
-    for index in 0..total {
-        let w = if index == at { wide } else { dot };
-        let color = if index <= at {
-            p.accent
-        } else {
-            p.border_strong
-        };
-        let bar = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, dot));
-        ui.painter().rect_filled(bar, dot / 2.0, color);
-        x += w + gap;
-    }
 }
 
 /// The foot: Back on the left; the hint and the primary action on the

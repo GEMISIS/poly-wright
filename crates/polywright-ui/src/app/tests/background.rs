@@ -135,6 +135,7 @@ fn leaving_while_setting_up_keeps_it_going_and_says_so() {
         ProjectMode::Creating(_)
     ));
     assert!(rig.has_label("Building todo-web’s workspace"));
+    rig.click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Generate the workspace panels: running"));
 }
 
@@ -320,6 +321,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             }
         }
         assert!(rig.has_label("Building todo-web’s workspace"));
+        rig.click(crate::screens::creator::generation::DETAILS);
         assert!(rig.has_label("Save project configuration: done"));
     }
 }
@@ -529,6 +531,7 @@ fn progress_rows_say_as_much_as_the_user_watches() {
             },
         });
         rig.harness.run();
+        rig.click(crate::screens::creator::generation::DETAILS);
         let row = rig.harness.get_by_label("Set up the project: running");
         assert_eq!(row.value().as_deref(), Some(words), "{view:?}");
     }

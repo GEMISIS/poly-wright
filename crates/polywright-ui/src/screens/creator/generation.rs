@@ -1,6 +1,8 @@
-//! The last step, "Generate workspace": a progress row for each step of
-//! setting the project up, driven by `CreationProgress`, each saying what
-//! is happening while it runs; then the way into the project.
+//! The last step, "Generate workspace": three phases (design, first slice,
+//! workspace), one bar and one line saying what is happening now, driven
+//! by `CreationProgress`; then the way into the project. Every step still
+//! has its row behind "All steps", and a step that failed or waits for the
+//! user's OK shows its row at once.
 //!
 //! A failed row says what happened in plain words, keeps the technical
 //! detail behind "Details", and offers Retry where trying again can help:
@@ -16,13 +18,14 @@ use super::{FlowKind, FlowOutcome, row_state};
 use polywright_core::task::TaskRecord;
 
 use crate::doing::step_words;
-use crate::model::creation::{Creation, step_label};
+use crate::model::creation::{Creation, PhaseState, phase_label, step_label};
 use crate::model::tasks::Tasks;
 use crate::screens::project::Ctx;
 use crate::screens::project::permission::PermissionUi;
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{
-    Button, CardOpts, ProgressRow, ProgressState, Size, card, disclosure, divider, progress_row,
+    Button, CardOpts, ProgressRow, ProgressState, Size, card, disclosure, divider, progress_bar,
+    progress_row,
 };
 
 /// What the subtitle says while a new project is set up.
@@ -40,6 +43,20 @@ pub(crate) const READY: &str = "Everything the interview settled is saved with t
 /// What the subtitle says when some steps failed.
 pub(crate) const SOME_FAILED: &str = "Some steps didn’t finish. The project still opens, and the \
     Project Agent can pick them up from there.";
+
+/// What opens the steps behind the phases. Not "Details", which a failed
+/// step already has for its technical text.
+pub(crate) const DETAILS: &str = "All steps";
+
+/// How a phase shows as a progress row.
+fn phase_row_state(state: PhaseState) -> ProgressState {
+    match state {
+        PhaseState::Waiting => ProgressState::Pending,
+        PhaseState::Running => ProgressState::Running,
+        PhaseState::Done => ProgressState::Done,
+        PhaseState::Failed => ProgressState::Failed,
+    }
+}
 
 /// What the way into the project says while its panels are still coming.
 pub(crate) const OPEN_EARLY: &str = "Open the project";
@@ -213,21 +230,62 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     let view = ctx.prefs.agents;
     let permission = &mut ctx.ui_state.permission;
     card(ui, opts, |ui| {
-        for (index, progress) in rows.iter().enumerate() {
-            if index > 0 {
-                divider(ui);
+        for phase in creation.phases() {
+            let state = phase_row_state(creation.phase_state(phase));
+            let said = (state == ProgressState::Failed).then_some("failed");
+            progress_row(ui, phase_label(phase), state, said);
+        }
+        ui.add_space(space::S12);
+        progress_bar(ui, creation.fraction(), "Setting up");
+        let p = colors(ui);
+        let (inline, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|progress| {
+            matches!(progress.state, StepState::Failed(_)) || waiting_on(progress, tasks).is_some()
+        });
+        let running = |progress: &CreationProgress| {
+            if says_waiting(progress) {
+                return ANSWERED.to_string();
             }
-            let waiting = waiting_on(progress, tasks);
-            let running = step_words(
+            step_words(
                 view,
                 progress.detail.as_deref(),
                 creation.doing_in(progress.step),
                 doing(progress.step),
-            );
-            if let Some(again) = row(ui, progress, (finished, &running), waiting, permission) {
+            )
+        };
+        let now = creation.current().and_then(|step| {
+            rows.iter()
+                .find(|progress| progress.step == step && progress.state == StepState::Running)
+        });
+        if let Some(progress) = now.filter(|progress| !inline.contains(progress)) {
+            ui.add_space(space::S8);
+            ui.label(Text::Callout.color(running(progress), p.text_secondary));
+        }
+        for progress in inline {
+            divider(ui);
+            let waiting = waiting_on(progress, tasks);
+            if let Some(again) = row(
+                ui,
+                progress,
+                (finished, &running(progress)),
+                waiting,
+                permission,
+            ) {
                 chosen = Some(again);
             }
         }
+        divider(ui);
+        disclosure(ui, DETAILS, |ui| {
+            for progress in rest {
+                // Nothing behind All steps failed, so nothing here retries.
+                row(
+                    ui,
+                    progress,
+                    (finished, &running(progress)),
+                    None,
+                    permission,
+                );
+            }
+        });
     });
     match chosen {
         Some(Retry::Interview) => ctx.model.creation = Creation::default(),
@@ -316,7 +374,6 @@ fn row(
     }
     let detail = match (&progress.state, progress.detail.as_deref()) {
         (StepState::Failed(_), _) => Some("failed"),
-        (StepState::Running, Some(_)) if says_waiting(progress) => Some(ANSWERED),
         (StepState::Running, _) => Some(running),
         (_, detail) => detail,
     };

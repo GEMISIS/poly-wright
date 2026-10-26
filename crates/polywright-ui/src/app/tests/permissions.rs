@@ -664,11 +664,11 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
     rig.click("Allow");
     assert_eq!(rig.commands(), [answer("t1", true, None)]);
     rig.click(CLOSE);
-    assert_eq!(
-        row_value(&rig, "Set up the project: running"),
-        ANSWERED,
-        "until the step reports again"
+    assert!(
+        rig.has_label(ANSWERED),
+        "until the step reports again, on the line of what is happening now"
     );
+    assert!(!rig.has_label("Set up the project: waiting for you"));
 }
 
 #[test]
@@ -692,6 +692,7 @@ fn the_scaffolder_s_own_request_holds_the_scaffold_whatever_it_says() {
         Door::OneWay,
     );
     rig.click(CLOSE);
+    rig.click(crate::screens::creator::generation::DETAILS);
     assert!(
         rig.has_label("Set up the project: running"),
         "another agent's request is not the scaffold's"

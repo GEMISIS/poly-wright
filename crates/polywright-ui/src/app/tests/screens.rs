@@ -265,6 +265,14 @@ fn a_new_project_generates_then_opens() {
     assert!(rig.has_label("Building todo-web’s workspace"));
     assert!(rig.has_label("Project Creator · generating"));
     assert!(rig.has_label("Step 3: Generate workspace (current)"));
+    assert!(rig.has_label("Design: running"));
+    assert!(rig.has_label("Workspace: pending"));
+    assert!(!rig.has_label("First slice: pending"), "not slice first");
+    assert!(
+        !rig.has_label("Save project configuration: done"),
+        "behind All steps"
+    );
+    rig.click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Save project configuration: done"));
     assert!(
         !rig.has_label("Set up version control: skipped"),
@@ -578,6 +586,7 @@ fn setting_up_shows_only_the_steps_it_needs() {
     rig.emit(progress(CreationStep::SaveConfig, StepState::Running, None));
     rig.emit(progress(CreationStep::Scaffold, StepState::Skipped, None));
     rig.harness.run();
+    rig.click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Save project configuration: running"));
     assert!(!rig.has_label("Set up the project: skipped"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
@@ -614,6 +623,7 @@ fn the_interview_s_configuration_does_not_cut_generation_short() {
         rig.project_screen().mode,
         ProjectMode::SettingUp(_)
     ));
+    rig.click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Save project configuration: done"));
 }
 
@@ -658,6 +668,7 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
     ));
     rig.harness.run();
     assert!(rig.has_label(EARLY_NOTE));
+    rig.click(crate::screens::creator::generation::DETAILS);
     let row = rig
         .harness
         .get_by_label("Generate the workspace panels: running");
@@ -694,4 +705,43 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
         detail: None,
     });
     assert!(open_early(&sliced));
+}
+
+#[test]
+fn a_slice_first_setup_shows_three_phases_one_line_and_the_failed_step_at_once() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(
+        CreationStep::SlicePlan,
+        StepState::Running,
+        Some("Sketching the slice"),
+    ));
+    rig.emit(progress(CreationStep::Panels, StepState::Pending, None));
+    rig.harness.run();
+    assert!(rig.has_label("Design: done"));
+    assert!(rig.has_label("First slice: running"));
+    assert!(rig.has_label("Workspace: pending"));
+    assert!(rig.has_label_containing("Setting up: "), "the bar");
+    assert!(rig.has_label("Sketching the slice"), "the line for now");
+    assert!(!rig.has_label("Plan a working slice: running"));
+
+    rig.emit(progress(
+        CreationStep::SlicePlan,
+        StepState::Failed("The plan didn't come together.".to_string()),
+        None,
+    ));
+    rig.harness.run();
+    assert!(rig.has_label("First slice: failed"));
+    assert!(rig.has_label("Plan a working slice: failed"));
+    assert!(rig.has_label("The plan didn't come together."));
+    assert!(!rig.has_label("Sketching the slice"));
+    rig.click(crate::screens::creator::generation::DETAILS);
+    assert_eq!(
+        rig.label_count("Plan a working slice: failed"),
+        1,
+        "shown once, not again behind All steps"
+    );
+    assert!(rig.has_label("Save project configuration: done"));
 }
