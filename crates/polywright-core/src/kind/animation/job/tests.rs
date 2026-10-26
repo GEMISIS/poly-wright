@@ -96,6 +96,29 @@ fn a_whole_animation_draws_every_state_from_a_new_key_pose() {
 }
 
 #[test]
+fn a_redraw_is_planned_by_polywright_alone_and_kept_on_its_job() {
+    // A dispatch can't say it is a redraw: the field never reads from JSON.
+    let said: AnimationAsk =
+        serde_json::from_str(r#"{"state": "walk", "redraw": {"of": "task_1"}}"#).unwrap();
+    assert_eq!(said.redraw, None);
+    let redraw = Redraw {
+        of: crate::TaskId("task_1".to_owned()),
+        then: vec!["wave".to_owned()],
+    };
+    let ask = AnimationAsk {
+        redraw: Some(redraw.clone()),
+        ..said
+    };
+    let job = plan(&ask, Some(&index(2, true))).unwrap();
+    assert_eq!(job.redraw.as_ref(), Some(&redraw));
+    // The job keeps it across a restart; one that isn't a redraw says none.
+    let json = serde_json::to_string(&job).unwrap();
+    assert_eq!(serde_json::from_str::<AnimationJob>(&json).unwrap(), job);
+    let plain = plan(&AnimationAsk::default(), None).unwrap();
+    assert!(!serde_json::to_string(&plain).unwrap().contains("redraw"));
+}
+
+#[test]
 fn one_state_keeps_the_key_pose_it_has() {
     let ask = AnimationAsk {
         state: Some("walk".to_owned()),
@@ -138,6 +161,7 @@ fn one_frame_is_redrawn_between_its_neighbours() {
         state: Some("walk".to_owned()),
         frame: Some(2),
         budget: Budget::Cheap,
+        redraw: None,
     };
     // The state has 5 frames now, more than it declares.
     let job = plan(&ask, Some(&index(5, true))).unwrap();
@@ -158,6 +182,7 @@ fn an_ask_that_names_nothing_there_is_refused() {
         state: Some(state.to_owned()),
         frame,
         budget: Budget::Full,
+        redraw: None,
     };
     assert_eq!(
         plan(&named("fly", None), None).unwrap_err(),
@@ -220,6 +245,7 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
         state: Some("walk".to_owned()),
         frame,
         budget: Budget::Full,
+        redraw: None,
     };
     let seeded = |frame| {
         let job = plan(&ask(frame), Some(&index(3, true))).unwrap();

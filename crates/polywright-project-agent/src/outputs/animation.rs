@@ -10,9 +10,11 @@
 //! place: a state drawn whole takes the frame count drawn, keeping its old
 //! frame wherever a new one is missing; a frame drawn alone replaces that
 //! one; a state none of whose frames came back keeps all it had. Each
-//! missing frame is a note, and a planned state with no frame at all fails
-//! the task ([`Landed::short`]): a run whose worker drew another state's
-//! frames in its place, or that left a state out, said it succeeded. The animation is then written as the part
+//! missing frame is a note. A planned state with no frame at all (a worker
+//! drew another state's frames in its place, or left the state out, and
+//! the run said it succeeded) is left out of the index, said so plainly,
+//! and redrawn on its own, once ([`Landed::undrawn`], [`crate::redraw`]).
+//! The animation is then written as the part
 //! keeps it, with its index ([`files::write`]), on the item the dispatch
 //! named (or the single handed one of the kind), else a new one. The
 //! staging folder is removed, so only the part's files land; a task that
@@ -124,9 +126,11 @@ fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<Stri
 pub(crate) struct Landed {
     /// What the frames were kept as, in a line.
     pub(crate) line: String,
-    /// Why the task fails though frames landed: the planned states that
-    /// got no frame at all.
-    pub(crate) short: Option<String>,
+    /// The item they were kept on.
+    pub(crate) key: ItemKey,
+    /// The planned states that got no frame at all, which the index leaves
+    /// out (or keeps as they were).
+    pub(crate) undrawn: Vec<String>,
 }
 
 /// Put what was `drawn` in `animation` as `job` planned it; a note on
@@ -253,23 +257,36 @@ impl crate::service::Service {
             true => " It had no key pose, so a new one was drawn first.",
             false => "",
         };
-        let short = (!undrawn.is_empty()).then(|| {
-            format!(
-                "{key}'s {} got no frame of the {} state{} it planned: {}. The run said it \
-                 succeeded, so a worker drew another state or left one out; draw {} again.",
-                job.slot,
-                undrawn.len(),
-                if undrawn.len() == 1 { "" } else { "s" },
-                undrawn.join(", "),
-                if undrawn.len() == 1 { "it" } else { "them" },
-            )
-        });
+        let left_out = left_out(job, &undrawn);
         record(landing, key.clone(), item, notes).then(|| Landed {
             line: format!(
-                "Kept as {key}: {placed} of the {planned} frames planned, with the index.{new_key}"
+                "Kept as {key}: {placed} of the {planned} frames planned, with the \
+                 index.{new_key}{left_out}"
             ),
-            short,
+            key,
+            undrawn,
         })
+    }
+}
+
+/// What a kept animation's line says of the states of `job` that got no
+/// frame (`undrawn`): that the index leaves them out and each is redrawn
+/// on its own, once; or, for a redraw, that its state stays missing.
+fn left_out(job: &AnimationJob, undrawn: &[String]) -> String {
+    let (one, states) = (undrawn.len() == 1, undrawn.join(", "));
+    match (undrawn.is_empty(), job.redraw.is_some()) {
+        (true, _) => String::new(),
+        (false, false) => format!(
+            " No frame of {states} came back, so the index leaves {} out; {} being \
+             redrawn on {} own, once.",
+            if one { "it" } else { "them" },
+            if one { "it is" } else { "each is" },
+            if one { "its" } else { "their" },
+        ),
+        (false, true) => format!(
+            " No frame of {states} came back on its one redraw either, so it stays \
+             missing."
+        ),
     }
 }
 

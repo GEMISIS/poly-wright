@@ -16,6 +16,9 @@
 //! (from 1). A frame redrawn alone is drawn from the frame before it,
 //! which PolyWright puts there as `previous.png`, beside the key pose it
 //! keeps.
+//!
+//! A planned state a run hands back no frame of is redrawn on its own,
+//! once, by PolyWright ([`Redraw`]): a redraw is never redrawn again.
 
 use std::fmt::Write as _;
 
@@ -23,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use super::AnimationSpec;
 use super::files::{Animation, Index, encode};
+use crate::TaskId;
 use crate::kind::KindId;
 
 /// The folder of its copy of the project a run hands its pictures back in.
@@ -77,6 +81,24 @@ pub struct AnimationAsk {
     /// How much it spends.
     #[serde(default)]
     pub budget: Budget,
+    /// Set by PolyWright alone, never by a dispatch: this asks for a state
+    /// another task's run left out, drawn again once.
+    #[serde(skip)]
+    pub redraw: Option<Redraw>,
+}
+
+/// A state another task's run handed back no frame of, drawn again on its
+/// own, once. A redraw that hands back none either leaves the state
+/// missing: it is never redrawn again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Redraw {
+    /// The task whose run left the state out.
+    pub of: TaskId,
+    /// The states it left out still to redraw after this one, each in a
+    /// task of its own, in turn: two redraws at once would both rewrite
+    /// the part's sheet and index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<String>,
 }
 
 /// Whether the key pose is drawn, or the part's own is kept.
@@ -137,6 +159,10 @@ pub struct AnimationJob {
     /// so it draws a new one first, which its result says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key_missing: bool,
+    /// Whether it redraws a state another task left out, once
+    /// ([`Redraw`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redraw: Option<Redraw>,
 }
 
 /// The poses of the common states, in order through their motion.
@@ -323,6 +349,7 @@ impl AnimationJob {
             budget: ask.budget,
             rules: String::new(),
             key_missing: ask.state.is_some() && !kept,
+            redraw: ask.redraw.clone(),
         })
     }
 

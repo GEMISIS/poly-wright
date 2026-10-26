@@ -1486,6 +1486,7 @@ mod tests {
                 state: Some("walk".to_string()),
                 frame: Some(2),
                 budget: polywright_core::kind::animation::job::Budget::Cheap,
+                redraw: None,
             }),
             slot: Some("frame".to_string()),
         };

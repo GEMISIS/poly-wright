@@ -628,10 +628,27 @@ impl Service {
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it
-    /// went.
+    /// went. A piece another task plays now, a redraw of the states it
+    /// left out ([`crate::redraw`]), is over when that one is; and it made
+    /// its item, so it is done, whatever its redraw came to (a state that
+    /// stays missing is held on its own).
     pub(crate) fn piece_ended(&self, part: &str, task: &TaskRecord) {
+        let playing = self
+            .creation_record()
+            .and_then(|record| record.task(part).cloned());
+        if playing.is_some_and(|playing| playing != task.id) {
+            return;
+        }
+        let plan = task
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.items.as_ref());
+        let redraw = plan
+            .and_then(|plan| plan.animation.as_ref())
+            .is_some_and(|job| job.redraw.is_some());
         let words = match task.status {
             TaskStatus::Succeeded => DONE.to_string(),
+            _ if redraw => DONE.to_string(),
             _ => crate::context::status_label(&task.status),
         };
         let part = part.to_string();

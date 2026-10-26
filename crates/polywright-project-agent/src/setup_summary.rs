@@ -68,7 +68,8 @@ impl Service {
     /// that landed on their items, each slot once, with how many files it
     /// holds when more than one (two tasks may fill one slot that holds
     /// many); and the rest, with why. A piece that failed is held, though
-    /// its slot holds another piece's file.
+    /// its slot holds another piece's file; so is each state of an
+    /// animation that stays missing.
     fn slice_media(&self, record: &CreationRecord) -> (Vec<String>, Vec<String>) {
         let plan = record
             .slice
@@ -91,9 +92,17 @@ impl Service {
             let failed = said.filter(|said| *said != DONE);
             match (failed, files) {
                 (None, 0) => held.push(format!("{what} ({NOTHING_LANDED})")),
-                (None, 1) => landed.push(what),
+                (None, 1) => landed.push(what.clone()),
                 (None, files) => landed.push(format!("{what} ({files} files)")),
                 (Some(why), _) => held.push(format!("{what} ({why})")),
+            }
+            // An animation's states that stay missing, though the rest
+            // landed ([`crate::redraw`]).
+            let states = format!("{SLICE_PART}media_{at}/");
+            for (key, why) in &record.slice_done {
+                if let Some(state) = key.strip_prefix(&states) {
+                    held.push(format!("{what}'s {state} ({why})"));
+                }
             }
         }
         let mut seen = Vec::new();

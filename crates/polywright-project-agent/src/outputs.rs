@@ -61,6 +61,7 @@ use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskSta
 use polywright_core::{ItemId, files};
 use serde_json::Value;
 
+use crate::redraw::Undrawn;
 use crate::service::Service;
 
 mod animation;
@@ -99,10 +100,11 @@ impl Service {
     /// workspace. Anything that goes wrong is a note on `result`.
     ///
     /// What is missing, when the plan's graph makes media and no file of
-    /// it landed, or an animation's planned state got no frame: such a task
-    /// did not do its job, whatever its run said, and fails with this. And
-    /// a line for each item its files were kept as, which the task's
-    /// summary says only once the task has succeeded ([`Kept::say`]).
+    /// it landed: such a task did not do its job, whatever its run said,
+    /// and fails with this. A line for each item its files were kept as,
+    /// which the task's summary says only once the task has succeeded
+    /// ([`Kept::say`]). And an animation's planned states that got no frame:
+    /// what was drawn lands, and those are redrawn ([`crate::redraw`]).
     pub(crate) fn keep_outputs(
         &self,
         record: &TaskRecord,
@@ -152,20 +154,33 @@ impl Service {
         };
         let outputs = result.outputs.clone();
         let (mut kept, mut landed) = self.land_outputs(&landing, &outputs, &mut result.notes);
-        let mut short = None;
+        let mut undrawn = None;
         if let Some(job) = &plan.animation {
             let drawn = self.land_animation(&landing, job, &mut result.notes);
             landed += usize::from(drawn.is_some());
-            short = drawn.as_ref().and_then(|drawn| drawn.short.clone());
+            // A state with no frame is left out and redrawn on its own; an
+            // animation none of whose frames landed left out every state.
+            undrawn = Some(match &drawn {
+                Some(drawn) => Undrawn {
+                    item: Some(drawn.key.clone()),
+                    states: drawn.undrawn.clone(),
+                },
+                None => Undrawn {
+                    item: plan.target.clone(),
+                    states: job.states.iter().map(|plan| plan.name.clone()).collect(),
+                },
+            });
             kept.extend(drawn.map(|drawn| drawn.line));
         }
-        let missing = match landed == 0 && !plan.makes.is_empty() {
-            true => Some(nothing_landed(plan, &outputs)),
-            false => short,
-        };
+        let redraw = plan.animation.as_ref().filter(|job| job.redraw.is_some());
+        let missing = (landed == 0 && !plan.makes.is_empty()).then(|| match redraw {
+            Some(job) => crate::redraw::stays_missing(job, plan.target.as_ref()),
+            None => nothing_landed(plan, &outputs),
+        });
         Kept {
             missing,
             lines: kept,
+            undrawn,
         }
     }
 
@@ -382,11 +397,13 @@ impl Service {
 /// What landing a task's outputs kept, and what it owed and didn't make.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
-    /// Why the task did not do its job: the media it makes didn't land, or
-    /// a state of its animation got no frame.
+    /// Why the task did not do its job: the media it makes didn't land.
     pub(crate) missing: Option<String>,
     /// A line for each item its files were kept as.
     pub(crate) lines: Vec<String>,
+    /// For an animation: the planned states that got no frame, which are
+    /// redrawn on their own ([`crate::redraw`]).
+    pub(crate) undrawn: Option<Undrawn>,
 }
 
 impl Kept {

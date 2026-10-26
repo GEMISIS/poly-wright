@@ -104,6 +104,7 @@ mod pipeui;
 pub mod policy;
 mod record;
 mod recover;
+mod redraw;
 mod refusals;
 mod regions;
 mod repair;
