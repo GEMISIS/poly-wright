@@ -221,7 +221,10 @@ impl Service {
             .transpose()?;
         let guide = plan
             .as_ref()
-            .and_then(|plan| self.drawing_guide(&plan.produces))
+            .and_then(|plan| {
+                let target = plan.target.as_ref().map(|key| &key.kind);
+                self.drawing_guide(crate::outputs::aimed(&plan.produces, target))
+            })
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
         let animation = job.map(|job| (crate::animate::ANIMATION.to_string(), job.brief()));
@@ -315,17 +318,21 @@ impl Service {
             None => None,
         };
         let at = (self.project.root.as_path(), copy);
-        plan.animation =
-            crate::animate::prepare(specialist, args, (&catalog, target.as_ref()), at)?;
+        plan.animation = crate::animate::prepare(
+            specialist,
+            args,
+            (&catalog, plan.target.as_ref(), target.as_ref()),
+            at,
+        )?;
         Ok(plan)
     }
 
-    /// How to draw what `produces` keeps in slots that set rules for their
-    /// pictures (a sprite's size, a transparent background); `None` when no
-    /// slot does. An image model can't make a transparent picture or a size
+    /// How to draw what `produces` (the kinds the task fills) keeps in
+    /// slots that set rules for their pictures (a sprite's size, a
+    /// transparent background); `None` when no slot does. An image model can't make a transparent picture or a size
     /// of its own, so it draws on a plain background and PolyWright cuts the
     /// subject out and scales it when it lands.
-    fn drawing_guide(&self, produces: &[KindRef]) -> Option<String> {
+    fn drawing_guide(&self, produces: Vec<&KindRef>) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
         for named in produces {

@@ -521,8 +521,24 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
         ),
         "{kinds}"
     );
+    // A task for a kind without rules is told none of another's, though
+    // its agent makes both.
+    let mut both = spriter.clone();
+    both.produces.push(KindRef {
+        kind: kind("location"),
+        slot: None,
+    });
+    unit.rig.store.inner.save_specialist(&both).unwrap();
+    let args = handing("spriter", &[], Some("location/harbor"));
+    let root = &unit.rig.project.root;
+    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
+    assert_eq!(handed.guide, None);
     unit.rig.store.fail.set("load_kinds");
-    assert_eq!(unit.service.drawing_guide(&spriter.produces), None);
+    assert_eq!(
+        unit.service
+            .drawing_guide(spriter.produces.iter().collect()),
+        None
+    );
 }
 
 #[test]

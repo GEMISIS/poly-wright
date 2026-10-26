@@ -3,7 +3,9 @@
 //! When a task whose agent produces kinds succeeds ([`ItemPlan`]), each file
 //! its run handed back whose type a produced kind's slot takes becomes a
 //! part of an item of that kind: the item the dispatch named as its target,
-//! or one new item of the kind, named after the task. The file's bytes are
+//! or one new item of the kind, named after the task. A task with a target
+//! of a kind its agent makes fills only that kind ([`aimed`]): matching a
+//! file's type across kinds is for a task with none. The file's bytes are
 //! fetched from the backend and written into the task's workspace as a
 //! normal project file, where the kind keeps its files
 //! ([`Layout::path_for`]; a kind with no layout keeps them in a folder named
@@ -357,7 +359,7 @@ fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
 pub(crate) const STILL_FORMATS: [&str; 2] = ["image/png", "image/jpeg"];
 
 /// The produced kind, its slot and the type `output` is kept as, when one
-/// of the kinds `landing`'s plan produces takes it: as it is, or for a
+/// of the kinds `landing`'s plan fills ([`aimed`]) takes it: as it is, or for a
 /// picture, redrawn in one of [`STILL_FORMATS`]. A model picks its own
 /// format (Meta's image model answers WebP), and a kind may keep only PNG.
 fn place<'a>(
@@ -365,16 +367,10 @@ fn place<'a>(
     output: &RunOutput,
 ) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
-    // The kind of the item the dispatch named is the first a file fills.
     let target = landing.plan.target.as_ref().map(|key| &key.kind);
-    let produces = || {
-        let all = landing.plan.produces.iter();
-        let (named, rest) = (all.clone(), all);
-        let named = named.filter(move |kind| Some(&kind.kind) == target);
-        named.chain(rest.filter(move |kind| Some(&kind.kind) != target))
-    };
+    let produces = aimed(&landing.plan.produces, target);
     let fits = |mime: &MimeType| {
-        produces().find_map(|kind| {
+        produces.iter().copied().find_map(|kind| {
             kind.slot_for(&landing.catalog, mime)
                 .map(|slot| (kind, slot, mime.clone()))
         })
@@ -392,6 +388,23 @@ fn place<'a>(
             redrawn().or(found)
         }
         other => other,
+    }
+}
+
+/// The kinds of `produces` a task whose dispatch named an item of `target`
+/// fills: only the target's, when the agent makes that kind, so the item
+/// the task is for decides where its output lands, never a type another
+/// kind also takes (an illustrator of levels and spells drawing a level's
+/// background makes no spell); every one, matched by type, when the task
+/// has no target the agent makes.
+pub(crate) fn aimed<'a>(produces: &'a [KindRef], target: Option<&KindId>) -> Vec<&'a KindRef> {
+    let own: Vec<&KindRef> = produces
+        .iter()
+        .filter(|kind| Some(&kind.kind) == target)
+        .collect();
+    match own.is_empty() {
+        true => produces.iter().collect(),
+        false => own,
     }
 }
 

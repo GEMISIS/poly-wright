@@ -71,7 +71,7 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     let job = prepare(
         &animator("hero"),
         &asking(Some(ask)),
-        (&catalog(), Some(&knight)),
+        (&catalog(), Some(&knight.key()), Some(&knight)),
         at,
     )
     .unwrap()
@@ -86,21 +86,26 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     let whole = prepare(
         &animator("hero"),
         &asking(None),
-        (&catalog(), Some(&other)),
+        (&catalog(), Some(&other.key()), Some(&other)),
         at,
     )
     .unwrap()
     .unwrap();
     assert_eq!((whole.key, whole.budget), (KeyPose::Draw, Budget::Full));
     // A kind with no picture rules says none.
-    let slime = prepare(&animator("slime"), &asking(None), (&catalog(), None), at)
-        .unwrap()
-        .unwrap();
+    let slime = prepare(
+        &animator("slime"),
+        &asking(None),
+        (&catalog(), None, None),
+        at,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(slime.rules, "");
     // An agent that makes nothing animated has no job, and a wrong ask is
     // refused.
     assert_eq!(
-        prepare(&artist(), &asking(None), (&catalog(), None), at),
+        prepare(&artist(), &asking(None), (&catalog(), None, None), at),
         Ok(None)
     );
     let mut wrong = walk();
@@ -109,11 +114,42 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
         prepare(
             &animator("hero"),
             &asking(Some(wrong)),
-            (&catalog(), None),
+            (&catalog(), None, None),
             at
         )
         .is_err()
     );
+}
+
+/// An agent that makes both `kinds`, in that order, as one illustrator
+/// draws a level's background and a spell's effect.
+fn of_two(kinds: [&str; 2]) -> ProjectSpecialist {
+    let mut agent = animator(kinds[0]);
+    agent.produces.extend(animator(kinds[1]).produces);
+    agent
+}
+
+#[test]
+fn a_task_aimed_at_one_kind_animates_only_that_kind() {
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = (root.path(), copy.path());
+    let mut kinds = animated_kinds();
+    kinds.extend(story_kinds());
+    let catalog = KindCatalog::with_project(kinds).0;
+    // A shot's frame is still: a task for one draws no hero's animation,
+    // though its agent animates heroes too.
+    let agent = of_two(["shot", "hero"]);
+    let shot = key("shot/opening");
+    let aimed = (&catalog, Some(&shot), None);
+    assert_eq!(prepare(&agent, &asking(None), aimed, at), Ok(None));
+    // With no target, the agent's animated kind is the job's.
+    let job = prepare(&agent, &asking(None), (&catalog, None, None), at);
+    assert_eq!(job.unwrap().unwrap().kind, kind("hero"));
+    // Aimed at the second of two animated kinds, that one is drawn.
+    let agent = of_two(["slime", "hero"]);
+    let knight = key("hero/knight");
+    let job = prepare(&agent, &asking(None), (&catalog, Some(&knight), None), at);
+    assert_eq!(job.unwrap().unwrap().kind, kind("hero"));
 }
 
 fn job(key: KeyPose) -> AnimationJob {
@@ -328,7 +364,7 @@ fn a_key_pose_whose_file_is_gone_is_drawn_anew() {
     let job = prepare(
         &animator("hero"),
         &asking(Some(walk())),
-        (&catalog(), Some(&knight)),
+        (&catalog(), Some(&knight.key()), Some(&knight)),
         at,
     )
     .unwrap()
