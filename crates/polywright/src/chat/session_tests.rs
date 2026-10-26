@@ -553,6 +553,7 @@ fn setting_up() -> FakeService {
                 progress(StepState::Done),
                 Event::CreationFinished {
                     conversation: conversation(),
+                    made: Vec::new(),
                 },
             ]),
         ],

@@ -263,8 +263,8 @@ fn a_media_task_whose_run_handed_back_no_file_fails_saying_what_is_missing() {
         record.status,
         TaskStatus::Failed {
             message: "Nothing landed: the run handed back no file, so \
-                      sound/whispering-gate-theme got no audio/*. Its media stage made \
-                      nothing, or the run kept what it made."
+                      sound/whispering-gate-theme got no audio/*. Its workflow made \
+                      none, or the run kept what it made."
                 .to_string()
         }
     );

@@ -313,6 +313,7 @@ fn a_new_project_generates_then_opens() {
     ));
     rig.emit(Event::CreationFinished {
         conversation: conv(),
+        made: Vec::new(),
     });
     rig.emit(Event::Workspace(WorkspaceManifest::default()));
     rig.harness.run();
@@ -408,6 +409,7 @@ fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
         assert!(!rig.has_label(&name), "not before setting up is over");
         rig.emit(Event::CreationFinished {
             conversation: conv(),
+            made: Vec::new(),
         });
         rig.harness.run();
         assert!(rig.has_label("ready, with gaps"));
@@ -467,6 +469,7 @@ fn going_back_once_it_is_ready_asks_nothing() {
     let mut rig = creating_with(vec![text(Role::User, "A planning app.")]);
     rig.emit(Event::CreationFinished {
         conversation: conv(),
+        made: Vec::new(),
     });
     rig.harness.run();
     rig.click("Back to projects");

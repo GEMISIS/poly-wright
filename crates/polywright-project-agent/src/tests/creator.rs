@@ -95,7 +95,7 @@ pub(crate) fn finished(h: &mut Harness) -> ConversationId {
     match h.next("setting up to finish", &|e| {
         matches!(e, Event::CreationFinished { .. })
     }) {
-        Event::CreationFinished { conversation } => conversation,
+        Event::CreationFinished { conversation, .. } => conversation,
         other => unreachable!("{other:?}"),
     }
 }

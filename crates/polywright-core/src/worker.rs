@@ -531,6 +531,9 @@ pub enum Event {
     CreationFinished {
         /// The Project Agent's conversation.
         conversation: ConversationId,
+        /// What setting up made, a line each: its agents, its panels, the
+        /// media that landed or is held, and the requests still open.
+        made: Vec<String>,
     },
     /// A message was added to a conversation.
     MessageAdded {
@@ -1392,13 +1395,17 @@ mod tests {
         }
         endpoint.emit(Event::CreationFinished {
             conversation: conversation.clone(),
+            made: vec!["Agents: Artist".to_string()],
         });
         let mut expected: Vec<Event> = progress
             .iter()
             .cloned()
             .map(Event::CreationProgress)
             .collect();
-        expected.push(Event::CreationFinished { conversation });
+        expected.push(Event::CreationFinished {
+            conversation,
+            made: vec!["Agents: Artist".to_string()],
+        });
         assert_eq!(link.drain(), expected);
 
         let doing = Doing {

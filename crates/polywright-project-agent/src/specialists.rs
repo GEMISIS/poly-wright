@@ -119,6 +119,7 @@ impl Service {
             focus: None,
             ambiguous: false,
             animation: None,
+            slot: None,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)

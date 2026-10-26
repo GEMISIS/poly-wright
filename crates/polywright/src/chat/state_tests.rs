@@ -1244,10 +1244,17 @@ fn setting_up_prints_its_progress_and_holds_the_wait_until_it_is_over() {
     let home = ConversationId("agent_1".to_string());
     let summary = state.apply(Event::CreationFinished {
         conversation: home.clone(),
+        made: vec![
+            "Agents: Artist".to_string(),
+            "Open requests: none".to_string(),
+        ],
     });
     assert_eq!(
         summary,
-        format!("Setup finished:\n  Save the configuration: done\n{SET_UP}")
+        format!(
+            "Setup finished:\n  Save the configuration: done\nWhat it made:\n  Agents: \
+             Artist\n  Open requests: none\n{SET_UP}"
+        )
     );
     assert!(state.done());
     assert!(!state.creator);
@@ -1259,6 +1266,7 @@ fn setting_up_prints_its_progress_and_holds_the_wait_until_it_is_over() {
     state.apply(opened(Vec::new(), true));
     state.apply(Event::CreationFinished {
         conversation: home.clone(),
+        made: Vec::new(),
     });
     assert_eq!(
         state.plan(Input::Tasks).clone(),
@@ -1292,6 +1300,7 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
     assert!(state.setting_up());
     let text = state.apply(Event::CreationFinished {
         conversation: conversation(),
+        made: Vec::new(),
     });
     assert_eq!(text, "Setup finished:\n  Jobs: running\n");
     assert_eq!(state.plan(Input::Empty), Plan::Say(String::new()));

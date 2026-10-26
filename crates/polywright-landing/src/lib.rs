@@ -36,7 +36,9 @@
 //! # Landing
 //!
 //! A file only the task changed is copied over; a text file both changed is
-//! merged line by line ([`merge::reconcile`]); anything else is a conflict
+//! merged line by line ([`merge::reconcile`]), and an item's record by what
+//! it holds, so two tasks filling different slots of one item both land
+//! ([`merge::reconcile_at`]); anything else is a conflict
 //! and nothing is written for it. Each file is written atomically, through
 //! a temporary file beside it. What landed becomes the workspace's new
 //! base, so a later landing (a panel landing as its builder finishes, then

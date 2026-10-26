@@ -114,6 +114,7 @@ mod selector;
 mod self_check;
 mod service;
 mod setup;
+mod setup_summary;
 mod shell_command;
 mod slice;
 mod slice_build;

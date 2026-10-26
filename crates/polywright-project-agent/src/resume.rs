@@ -122,6 +122,7 @@ impl Service {
             self.change_record(&mut |record| record.finished = true);
             return self.emit(Event::CreationFinished {
                 conversation: agent,
+                made: self.setup_made(),
             });
         }
         let designer = match (record.task(PANELS_TASK), &record.panels_request) {

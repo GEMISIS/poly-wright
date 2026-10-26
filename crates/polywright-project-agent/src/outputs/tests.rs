@@ -50,6 +50,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
             .collect(),
         from: vec![key("character/mira")],
         target: target.map(key),
+        slot: None,
         prompt: "Draw it".to_string(),
         animation: None,
         makes: Vec::new(),
@@ -215,7 +216,7 @@ fn the_summary_says_what_the_project_keeps_after_what_the_run_made() {
 }
 
 #[test]
-fn an_item_that_breaks_its_kind_lands_its_files_but_no_record() {
+fn a_slot_that_keeps_one_file_keeps_the_first_the_run_made_and_its_item_is_recorded() {
     let (unit, dir) = rig();
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     let record = record(plan(&[("shot", None)], Some("shot/new")));
@@ -230,13 +231,69 @@ fn an_item_that_breaks_its_kind_lands_its_files_but_no_record() {
     assert_eq!(
         notes,
         vec![
-            "shot/new wasn't recorded as an item, though its files landed: its part \"frame\" \
-              holds 2 files but takes one."
+            "\"two\" wasn't kept: shot/new's frame keeps one file, and an earlier one of this \
+             run fills it."
                 .to_string()
         ]
     );
     assert!(dir.join("art/shots/new-frame.png").exists());
-    assert_eq!(saved(&dir, "shot/new"), None);
+    let new = saved(&dir, "shot/new").unwrap();
+    let slots: Vec<&str> = new.parts.iter().map(|part| part.slot.as_str()).collect();
+    assert_eq!(slots, ["frame"]);
+}
+
+#[test]
+fn a_targeted_still_attaches_to_its_item_s_slot_and_another_kind_s_picture_stays_out() {
+    // One painter makes a location's plate and a still's frame, and its run
+    // hands back both, each named for its slot, whichever the task is for:
+    // the task aimed at the location keeps the plate, attached to it.
+    let (unit, dir) = still_rig("image/*");
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let both = [("location", Some("plate")), ("still", Some("frame"))];
+    let made = vec![
+        output("plate", "image-1.png", "image/png"),
+        output("frame", "image-1.png", "image/png"),
+    ];
+    let aimed = record(plan(&both, Some("location/dock")));
+    assert_eq!(keep(&unit, &aimed, made.clone()), Vec::<String>::new());
+    let dock = saved(&dir, "location/dock").unwrap();
+    let parts: Vec<(&str, &str)> = dock
+        .parts
+        .iter()
+        .map(|part| (part.slot.as_str(), part.path.as_str()))
+        .collect();
+    assert_eq!(parts, [("plate", "location/dock-plate.png")]);
+    assert!(saved(&dir, "still/frame").is_none());
+    // A dispatch that names the slot it fills keeps that slot's file
+    // alone, even before one the run named for no slot.
+    let mut named = plan(&both, Some("still/gate"));
+    named.slot = Some("frame".to_string());
+    let made = vec![
+        output("plate", "a.png", "image/png"),
+        output("image-2", "b.png", "image/png"),
+    ];
+    assert_eq!(keep(&unit, &record(named), made), Vec::<String>::new());
+    let gate = saved(&dir, "still/gate").unwrap();
+    assert_eq!(gate.parts.len(), 1);
+    assert_eq!(gate.parts[0].slot, "frame");
+}
+
+#[test]
+fn what_a_plan_expects_is_its_slot_s_media_or_its_target_s_named_slots() {
+    let (unit, _dir) = rig();
+    let (catalog, registry) = unit.service.kinds().unwrap();
+    let expects = |plan: &ItemPlan| expected(plan, &catalog, &registry);
+    // No target: nothing, whatever it makes.
+    assert!(expects(&plan(&[("shot", Some("frame"))], None)).is_empty());
+    // A target its agent names a slot of: what that slot takes.
+    let both = [("location", Some("plate")), ("shot", None)];
+    assert_eq!(expects(&plan(&both, Some("location/dock"))), ["image/*"]);
+    // Its kind named without a slot: it may write only text.
+    assert!(expects(&plan(&both, Some("shot/opening"))).is_empty());
+    // The slot the dispatch named, whatever the agent says.
+    let mut one = plan(&both, Some("shot/opening"));
+    one.slot = Some("frame".to_string());
+    assert_eq!(expects(&one), ["image/*"]);
 }
 
 #[test]

@@ -693,6 +693,7 @@ impl Service {
                 focus: None,
                 ambiguous: false,
                 animation: None,
+                slot: None,
             },
             definition: scout,
             conversation: known.conversation.clone(),

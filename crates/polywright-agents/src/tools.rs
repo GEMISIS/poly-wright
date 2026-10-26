@@ -382,6 +382,10 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "type": "string",
                     "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item. Leave it out to make one new item of each kind, named after the task's title."
                 },
+                "slot": {
+                    "type": "string",
+                    "description": "With target: the one part of it the task fills, by its slot name, such as \"icon\". Its output lands there alone, and only that part is drawn or animated. Leave it out to fill whichever of the target's parts its output's type fits."
+                },
                 "new_panels": {
                     "type": "array",
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },

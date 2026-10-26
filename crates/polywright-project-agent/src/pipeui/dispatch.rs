@@ -75,6 +75,7 @@ impl Service {
             focus: None,
             ambiguous: false,
             animation: dispatch.request.animation.clone(),
+            slot: None,
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);
