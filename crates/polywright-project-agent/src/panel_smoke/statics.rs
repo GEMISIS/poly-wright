@@ -113,7 +113,8 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
                 at,
                 "a badge nothing feeds shows the same words forever".to_owned(),
                 "Feed it a live status: an agent_status source's status, a dispatch's state, or a \
-                 command's state; or make it plain text if it is a label.",
+                 command's state (polywright__panel_block's agent_status and command blocks come \
+                 fed); or make it plain text if it is a label.",
             ));
         }
         if element.kind == "progress" && !fed.contains(id) {

@@ -271,16 +271,24 @@ panel's skeleton, then hand it on:
   agent that makes the kind. It
   wires the selection, the list, each editor bound to the open item, and
   Generate new and Regenerate on the open item: never wire those by hand.
-- Small changes after either: polywright__panel_add_node, panel_patch,
-  panel_connect and the rest, by id.
+- A common part: polywright__panel_block, one call each, several in one
+  reply: an agent's status badge (agent_status), a command's button with
+  its state and log (command), Generate new and Regenerate on the open
+  item (generate, with the item editor's <section>-open as `open`), a
+  media preview of the open item's picture, sound or clip
+  (media_preview), and a button that opens a file or another panel
+  (open). Each comes built and wired the one way that passes the check:
+  never wire one of these by hand.
+- Small changes after these, and what no block covers:
+  polywright__panel_add_node, panel_patch, panel_connect and the rest, by
+  id.
 Then take the `finish` edge.
 
 You have a few replies: the skeleton, not the finished panel. A tool's
 answer is the panel's outline, so never inspect what a recipe or item
 editor made with panel_node. Read guide topics only for an element you are
-about to add, all of them in one reply. A badge you add is fed in the same
-reply, from an agent_status source's status or a command's state, or left
-out.
+about to add, all of them in one reply. An agent's or a command's badge is
+a block, never one you feed by hand.
 
 A panel too big for one builder (several editors, a toolbar, a list, a
 preview that each take real work) is split into sections instead: lay out
@@ -404,8 +412,13 @@ take, what you use of other sections) and the panel as it stands.
 
 Build it with PolyWright's tools, passing "panel" and "section" every time:
 polywright__panel_item_editor or panel_from_recipe for a whole part,
-panel_add_node (elements under your section's element), panel_connect,
-panel_patch, panel_remove_node and panel_disconnect. Each change is checked
+panel_block for a common part (an agent's status, a command's button and
+state, Generate and Regenerate, a media preview of the open item, an Open
+button; its id <section>-..., its parent your section's element), and only
+for what no block covers panel_add_node (elements under your section's
+element), panel_connect, panel_patch, panel_remove_node and
+panel_disconnect. Make several calls in one reply: each reply is one of
+your few turns. Each change is checked
 before it is written and answered with your section's outline and its
 problems: read those, never the panel's file. Name everything you add
 <section>-... . A transform's script goes in the panel's folder
@@ -420,14 +433,11 @@ Add a split or tabs with its children in one panel_add_node, never empty:
 {"kind":"split","children":[{...},{...}]}. A command has no kind: {"title",
 "argv", "category"}.
 
-Every badge and progress bar is fed, or the check refuses it as static: an
-agent's badge reads its agent_status source, added and piped in one reply:
-panel_add_node {"role": "source", "id": "<section>-agent", "node": {"kind":
-"agent_status", "agent": "<agent>"}}, then panel_connect {"from":
-"<section>-agent.status", "to": "<section>-badge.value"}; a command's badge
-reads the command's state ({"from": "<command>.state", "to":
-"<section>-badge.value"}). A label that never changes is a text, not a
-badge.
+Every badge and progress bar is fed, or the check refuses it as static:
+an agent's badge is polywright__panel_block {"block": "agent_status", "id":
+"<section>-agent", "agent": "<agent>", "parent": "<section>"}, and a
+command's button and badge is the command block, both fed as they come. A
+label that never changes is a text, not a badge.
 
 Each answer ends with what is left before you submit: your section's
 errors, the interface it has not joined yet, and what the check refuses
@@ -511,6 +521,11 @@ however many tools it calls; they run in order), so batch:
    is left to fix, by id; the check says at once what it would refuse.
 2. Fix it with PolyWright's tools, never by writing the panel's file (its
    own .json is edited only through the panel tools, never with write_file):
+   panel_block for a common part (an agent's status, a command's button
+   and state, Generate and Regenerate, a media preview of the open item,
+   an Open button), which comes wired the one way that passes the check:
+   use it in place of wiring one by hand, and replace a hand-wired one
+   that the check refuses with it. For what no block covers:
    panel_add_node, panel_remove_node, panel_connect, panel_disconnect,
    panel_patch (props by id), panel_item_editor, and panel_node to see one
    node whole. Add a split or tabs with its children in one panel_add_node:
@@ -544,18 +559,17 @@ commands with the brief's exact argv and category, run by its buttons; a
 native element before a web page, a builtin transform before a script.
 Every id is lowercase letters, digits, "-" and "_", used once. New works
 with no items; each button does one thing; an agent's buttons are busy
-while it works, with a dispatch's error in a caption. Pipe what opens
-something to an `open` sink. Never route an action through chat. Making a
+while it works, with a dispatch's error in a caption. A button that opens
+a file or another panel is the open block; a table's, tree's or graph's
+open pipes straight to an `open` sink. Never route an action through chat. Making a
 picture or clip, or making one again, is a dispatch to the agent `media`
 names, with the open item as its target, never media written as text.
 
-Every badge and progress bar is fed, or the check refuses it as static: an
-agent's badge reads its agent_status source, added and piped in one reply:
-panel_add_node {"role": "source", "id": "agent-state", "node": {"kind":
-"agent_status", "agent": "<agent>"}}, then panel_connect {"from":
-"agent-state.status", "to": "<badge>.value"}; a command's badge reads the
-command's state ({"from": "<command>.state", "to": "<badge>.value"}). A
-label that never changes is a text, not a badge.
+Every badge and progress bar is fed, or the check refuses it as static:
+an agent's badge is polywright__panel_block {"block": "agent_status", "id":
+"agent-state", "agent": "<agent>"}, and a command's button and badge is
+the command block, both fed as they come. A label that never changes is a
+text, not a badge.
 
 Items: which item is open is the selection builtin's, never a script's, and
 every editor of an item is bound to its subject: panel_item_editor wires

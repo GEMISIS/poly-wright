@@ -13,7 +13,10 @@
 //! ([`crate::panel_doc::outline`]) and its problems, never the whole file
 //! (a pipe or a prop with its problems alone), then what is left before it
 //! is submitted, as the check would refuse it: a section's interface not
-//! yet joined, a badge nothing feeds ([`Site::left`]).
+//! yet joined, a badge nothing feeds ([`Site::left`]). A whole panel with
+//! nothing else left is used as the smoke test uses it ([`Site::used`]), so
+//! a button that never fires or sends a value its sink can't take is told
+//! in the same answer, not first when its builder submits.
 //!
 //! Every read and write of a panel, and of its sections' plan, holds the
 //! panel's lock, and every file is replaced whole (written aside, then
@@ -22,6 +25,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use pipeui_core::host::TransformRunner;
 use pipeui_core::{Code, Diagnostic, Report};
 use polywright_core::files::write_atomic;
 use polywright_core::panel::valid_panel_id;
@@ -102,6 +106,9 @@ pub(crate) struct Site<'a> {
     pub(crate) check: &'a CheckSite,
     /// PolyWright's panel check.
     pub(crate) validate: &'a PanelValidator,
+    /// The transform runner the smoke test uses a panel with; none skips
+    /// using it ([`Site::used`]).
+    pub(crate) runner: Option<&'a dyn TransformRunner>,
 }
 
 /// How an edit may go.
@@ -176,6 +183,21 @@ impl Site<'_> {
         left
     }
 
+    /// What the smoke test finds using `doc`, the panel `panel`, as it
+    /// uses a panel that lands, in words: nothing without a runner.
+    pub(crate) fn used(&self, panel: &str, doc: &Value) -> Vec<String> {
+        let Some(runner) = self.runner else {
+            return Vec::new();
+        };
+        let site = self.check;
+        let assets = LandingAssets::new(&site.work, &site.project, site.storage, panel, None);
+        let smoke = panel_smoke::smoke_document(doc, &assets, runner, &site.world());
+        let found = smoke.report.errors.iter();
+        found
+            .map(|d| said(doc, d).trim_start_matches("- ").to_string())
+            .collect()
+    }
+
     /// Edit the panel `panel` with `edit`, within `section` when one is
     /// given, as [the module](self) says; what it did, the outline and the
     /// problems, or why it was refused.
@@ -215,12 +237,22 @@ impl Site<'_> {
             true => problems(&changed, &after, section),
             false => answer(&changed, &after, section),
         };
-        let left = self.left(panel, &changed, scope);
-        Ok(format!(
-            "Done: {}.\n{}",
-            change.said,
-            with_left(said, (&changed, &after), &left, section)
-        ))
+        let mut left = self.left(panel, &changed, scope);
+        // A whole panel the document shows nothing left in is used, as
+        // the check would use it.
+        let clean = !after
+            .errors
+            .iter()
+            .any(|d| in_section(&changed, d, section));
+        let using = scope.is_none() && clean && left.is_empty() && self.runner.is_some();
+        if using {
+            left = self.used(panel, &changed);
+        }
+        let told = match using && left.is_empty() {
+            true => format!("{said}\n{READY_USED}"),
+            false => with_left(said, (&changed, &after), &left, section),
+        };
+        Ok(format!("Done: {}.\n{told}", change.said))
     }
 
     /// Check `changed` against `doc`, and write it and what `change` keeps
@@ -479,6 +511,11 @@ pub(crate) fn with_left(
 
 /// What a section's answer ends with when nothing is left in it.
 pub(crate) const READY_SECTION: &str = "Nothing left before you submit.";
+
+/// What a whole panel's answer ends with when nothing is left, used as
+/// the check uses it: its look is judged when it is submitted.
+pub(crate) const READY_USED: &str = "Nothing left: it checks and works when used as the check \
+    uses it. Submit it: its look is judged then.";
 
 /// What a whole panel's answer ends with when its document shows nothing
 /// left: the check still uses it.

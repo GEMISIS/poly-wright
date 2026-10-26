@@ -69,7 +69,16 @@ impl Rig {
 
     /// The answer to the tool `name` with `args`.
     fn call(&self, name: &str, args: Value) -> (String, bool) {
-        call(&self.validate, &self.site, name, &args).unwrap()
+        call(&self.validate, &self.site, None, name, &args).unwrap()
+    }
+
+    /// The answer to the tool `name` with `args`, a whole panel with
+    /// nothing else left used as the smoke test uses it.
+    pub(crate) fn using(&self, name: &str, args: Value) -> String {
+        let runner: &dyn pipeui_core::host::TransformRunner = runner();
+        let (text, error) = call(&self.validate, &self.site, Some(runner), name, &args).unwrap();
+        assert!(!error, "{name}: {text}");
+        text
     }
 
     /// The answer, which must not be an error.
@@ -91,6 +100,7 @@ impl Rig {
         let site = Site {
             check: &self.site,
             validate: &self.validate,
+            runner: None,
         };
         site.read(panel).unwrap().unwrap()
     }
@@ -100,6 +110,7 @@ impl Rig {
         let site = Site {
             check: &self.site,
             validate: &self.validate,
+            runner: None,
         };
         let doc = self.doc(panel);
         let report = site.report(panel, &doc);
@@ -679,7 +690,7 @@ fn the_tools_are_listed_and_given_to_the_stages_that_build() {
     assert!(!serves("check_panel"));
     let rig = Rig::new();
     assert_eq!(
-        call(&rig.validate, &rig.site, "check_panel", &json!({})),
+        call(&rig.validate, &rig.site, None, "check_panel", &json!({})),
         None
     );
     assert_eq!(tool_names("s")[0], "s__panel_outline");

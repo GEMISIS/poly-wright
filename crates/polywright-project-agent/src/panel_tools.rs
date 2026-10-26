@@ -275,10 +275,15 @@ pub fn specs() -> Vec<Value> {
 pub fn call(
     validate: &PanelValidator,
     check: &CheckSite,
+    runner: Option<&dyn pipeui_core::host::TransformRunner>,
     name: &str,
     args: &Value,
 ) -> Option<(String, bool)> {
-    let site = Site { check, validate };
+    let site = Site {
+        check,
+        validate,
+        runner,
+    };
     let panel = args["panel"].as_str().unwrap_or_default();
     let section = args["section"].as_str();
     let answered = match name {

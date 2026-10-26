@@ -202,3 +202,32 @@ fn a_block_missing_what_it_needs_says_what() {
     assert!(made.part["ui"].to_string().contains(r#""label":"Run""#));
     assert!(opened_by(&json!({}), None).is_ok());
 }
+
+#[test]
+fn a_whole_panel_with_nothing_else_left_is_used_in_every_answer() {
+    let rig = rig();
+    // A New button piped straight to the sink sends its click, which the
+    // sink can't take: only using it shows that, and the answer says so.
+    rig.using(
+        crate::panel_tools::ADD,
+        json!({"panel": "p", "role": "sink", "id": "make", "node": {"kind": "item_create", "of": "character"}}),
+    );
+    rig.using(
+        crate::panel_tools::ADD,
+        json!({"panel": "p", "role": "element", "id": "new", "node": {"kind": "button", "label": "New"}}),
+    );
+    let wired = rig.using(
+        crate::panel_tools::CONNECT,
+        json!({"panel": "p", "from": "new.click", "to": "make.create"}),
+    );
+    assert!(
+        wired.contains("Left before you submit") && wired.contains("wrong value"),
+        "{wired}"
+    );
+    // A panel of blocks is ready to submit as it is.
+    let ready = rig.using(
+        BLOCK,
+        json!({"panel": "fine", "block": "agent_status", "id": "artist-state", "agent": "artist"}),
+    );
+    assert!(ready.ends_with(crate::panel_edit::READY_USED), "{ready}");
+}

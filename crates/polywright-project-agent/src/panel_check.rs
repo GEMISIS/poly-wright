@@ -201,7 +201,7 @@ impl CheckSite {
     /// The project as a smoke run's world: its kinds and items as its store
     /// holds them, the agents PolyWright left in the workspace (none called
     /// missing when it left none), and files from the workspace first.
-    fn world(&self) -> World {
+    pub(crate) fn world(&self) -> World {
         let store = FsStateStore::new(&self.project);
         let kinds = store.load_kinds().unwrap_or_default();
         let kinds = KindCatalog::with_project(kinds).0;
@@ -725,7 +725,8 @@ fn answer(
         }
         "tools/call" if crate::panel_tools::serves(params["name"].as_str().unwrap_or_default()) => {
             let name = params["name"].as_str().unwrap_or_default();
-            let called = crate::panel_tools::call(checker, site, name, &params["arguments"]);
+            let arguments = &params["arguments"];
+            let called = crate::panel_tools::call(checker, site, runner, name, arguments);
             let (text, error) = called.unwrap_or_default();
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
         }
