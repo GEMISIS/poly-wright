@@ -83,6 +83,7 @@ pub mod model_tools;
 mod outputs;
 mod panel_assets;
 mod panel_bindings;
+mod panel_blocks;
 pub mod panel_check;
 mod panel_doc;
 mod panel_edit;

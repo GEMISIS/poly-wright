@@ -88,17 +88,17 @@ impl Built {
     }
 
     /// Pipe `from` to `to`.
-    fn pipe(&mut self, from: String, to: String) {
+    pub(crate) fn pipe(&mut self, from: String, to: String) {
         self.pipes.push((from, to, Vec::new()));
     }
 
     /// Add the node `id` of `role`.
-    fn node(&mut self, role: &'static str, id: String, node: Value) {
+    pub(crate) fn node(&mut self, role: &'static str, id: String, node: Value) {
         self.nodes.push((role, id, node));
     }
 
     /// Add the asset `path` of PolyWright's recipe `recipe`.
-    fn asset(&mut self, recipe: &str, path: &'static str) {
+    pub(crate) fn asset(&mut self, recipe: &str, path: &'static str) {
         let found = polywright_core::pipe_recipes::get(recipe)
             .into_iter()
             .flat_map(|recipe| recipe.assets)
@@ -194,8 +194,16 @@ pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result
         editors.push(block);
     }
     let mut bar = vec![json!({"kind": "text", "text": kind.name, "style": "heading"})];
+    let open = format!("{s}-open");
+    let status = format!("{s}-status");
+    let area = format!("{s}-raster.selection");
+    let on = On {
+        open: Some(&open),
+        status: &status,
+        area: picture.is_some().then_some(area.as_str()),
+    };
     match &asked.agent {
-        Some(agent) => bar.extend(actions(&mut built, s, &name, agent, picture.is_some())),
+        Some(agent) => bar.extend(actions(&mut built, s, on, &name, agent)),
         None => bar.push(new_item(&mut built, s, kind)),
     }
     built
@@ -542,10 +550,30 @@ fn new_item(built: &mut Built, s: &str, kind: &KindDef) -> Value {
     json!({"kind": "button", "id": format!("{s}-new"), "label": format!("New {}", kind.name.to_lowercase()), "style": "primary"})
 }
 
-/// Generate new and Regenerate, bound to the agent `agent` and the open
-/// item: the toolbar's controls.
-fn actions(built: &mut Built, s: &str, name: &str, agent: &str, area: bool) -> Vec<Value> {
+/// What Generate new and Regenerate are bound to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct On<'a> {
+    /// The selection that keeps which item is open, by id: Regenerate asks
+    /// for it again. None has no Regenerate.
+    pub(crate) open: Option<&'a str>,
+    /// The caption that says what was started, or why not, by id.
+    pub(crate) status: &'a str,
+    /// The port of the open picture's selected area, which Regenerate sends
+    /// along, when it has one.
+    pub(crate) area: Option<&'a str>,
+}
+
+/// Generate new and Regenerate, bound to the agent `agent` and the item
+/// `on` keeps open, each named after `s`: the toolbar's controls.
+pub(crate) fn actions(
+    built: &mut Built,
+    s: &str,
+    on: On<'_>,
+    name: &str,
+    agent: &str,
+) -> Vec<Value> {
     let id = |what: &str| format!("{s}-{what}");
+    let status = format!("{}.value", on.status);
     built.node(
         "source",
         id("agent"),
@@ -557,29 +585,33 @@ fn actions(built: &mut Built, s: &str, name: &str, agent: &str, area: bool) -> V
         json!({"kind": "dispatch", "agent": agent,
         "title": format!("Make a new {name}"), "prompt": format!("Make one new {name}.")}),
     );
-    built.node("sink", id("make-again"), json!({"kind": "dispatch", "agent": agent,
-        "title": format!("Make the {name} again"),
-        "prompt": format!("Make this {name} again, keeping what it is, its style and what it links to.")}));
+    if on.open.is_some() {
+        built.node("sink", id("make-again"), json!({"kind": "dispatch", "agent": agent,
+            "title": format!("Make the {name} again"),
+            "prompt": format!("Make this {name} again, keeping what it is, its style and what it links to.")}));
+    }
     let optional = |mime: &str| json!({"mime": mime, "optional": true});
     let click = json!({"mime": "application/vnd.pipeui.event+json", "mode": "event"});
     let request = json!({"request": {"mime": "application/json", "mode": "event"}});
     built.node("transform", id("fresh"), json!({"kind": "js", "src": "transforms/fresh.js",
         "in": {"click": click, "typed": optional("text/plain")}, "out": request, "fire": ["click"]}));
-    built.node(
-        "transform",
-        id("again"),
-        json!({"kind": "js", "src": "transforms/again.js",
-        "in": {"click": click, "item": optional("application/json"),
-               "selection": optional("application/json"), "typed": optional("text/plain")},
-        "out": request, "fire": ["click"]}),
-    );
-    built.node(
-        "transform",
-        id("ready"),
-        json!({"kind": "js", "src": "transforms/ready.js",
-        "in": {"blocked": optional("application/json"), "item": optional("application/json")},
-        "out": {"disabled": "application/json"}}),
-    );
+    if on.open.is_some() {
+        built.node(
+            "transform",
+            id("again"),
+            json!({"kind": "js", "src": "transforms/again.js",
+            "in": {"click": click, "item": optional("application/json"),
+                   "selection": optional("application/json"), "typed": optional("text/plain")},
+            "out": request, "fire": ["click"]}),
+        );
+        built.node(
+            "transform",
+            id("ready"),
+            json!({"kind": "js", "src": "transforms/ready.js",
+            "in": {"blocked": optional("application/json"), "item": optional("application/json")},
+            "out": {"disabled": "application/json"}}),
+        );
+    }
     built.node(
         "transform",
         id("started"),
@@ -587,50 +619,72 @@ fn actions(built: &mut Built, s: &str, name: &str, agent: &str, area: bool) -> V
         "in": {"in": "application/json"}, "out": {"out": "text/plain"},
         "config": {"template": "Started {{title}}: it shows here when it lands"}}),
     );
-    for path in [
-        "transforms/fresh.js",
-        "transforms/again.js",
-        "transforms/ready.js",
-    ] {
-        built.asset("item-sprite-editor", path);
+    built.asset("item-sprite-editor", "transforms/fresh.js");
+    if on.open.is_some() {
+        built.asset("item-sprite-editor", "transforms/again.js");
+        built.asset("item-sprite-editor", "transforms/ready.js");
     }
-    for (from, to) in [
-        ("generate.click", "fresh.click"),
-        ("describe.draft", "fresh.typed"),
-        ("fresh.request", "make-new.dispatch"),
-        ("regenerate.click", "again.click"),
-        ("open.item", "again.item"),
-        ("describe.draft", "again.typed"),
-        ("again.request", "make-again.dispatch"),
-        ("agent.disabled", "ready.blocked"),
-        ("open.item", "ready.item"),
-        ("ready.disabled", "regenerate.disabled"),
-        ("agent.status", "agent-state.value"),
-        ("agent.busy", "generate.busy"),
-        ("agent.busy", "regenerate.busy"),
-        ("agent.disabled", "generate.disabled"),
-        ("make-new.error", "status.value"),
-        ("make-again.error", "status.value"),
-    ] {
-        built.pipe(id(from), id(to));
+    let mut pipes = vec![
+        (id("generate.click"), id("fresh.click")),
+        (id("describe.draft"), id("fresh.typed")),
+        (id("fresh.request"), id("make-new.dispatch")),
+    ];
+    if let Some(open) = on.open {
+        pipes.extend([
+            (id("regenerate.click"), id("again.click")),
+            (format!("{open}.item"), id("again.item")),
+            (id("describe.draft"), id("again.typed")),
+            (id("again.request"), id("make-again.dispatch")),
+            (id("agent.disabled"), id("ready.blocked")),
+            (format!("{open}.item"), id("ready.item")),
+            (id("ready.disabled"), id("regenerate.disabled")),
+        ]);
     }
-    if area {
-        built.pipe(id("raster.selection"), id("again.selection"));
+    pipes.extend([
+        (id("agent.status"), id("agent-state.value")),
+        (id("agent.busy"), id("generate.busy")),
+    ]);
+    if on.open.is_some() {
+        pipes.push((id("agent.busy"), id("regenerate.busy")));
     }
-    for sink in ["make-new", "make-again"] {
+    pipes.extend([
+        (id("agent.disabled"), id("generate.disabled")),
+        (id("make-new.error"), status.clone()),
+    ]);
+    if on.open.is_some() {
+        pipes.push((id("make-again.error"), status.clone()));
+    }
+    for (from, to) in pipes {
+        built.pipe(from, to);
+    }
+    if let Some(area) = on.area.filter(|_| on.open.is_some()) {
+        built.pipe(area.to_string(), id("again.selection"));
+    }
+    let sinks = match on.open {
+        Some(_) => vec!["make-new", "make-again"],
+        None => vec!["make-new"],
+    };
+    for sink in sinks {
         built.pipes.push((
             format!("{}.started", id(sink)),
-            id("status.value"),
+            status.clone(),
             vec![id("started")],
         ));
     }
-    vec![
+    let mut controls = vec![
         json!({"kind": "button", "id": id("generate"), "label": "Generate new", "style": "primary"}),
-        json!({"kind": "button", "id": id("regenerate"), "label": "Regenerate", "disabled": true}),
+    ];
+    if on.open.is_some() {
+        controls.push(
+            json!({"kind": "button", "id": id("regenerate"), "label": "Regenerate", "disabled": true}),
+        );
+    }
+    controls.extend([
         json!({"kind": "text_input", "id": id("describe"), "label": "Describe it",
                "placeholder": format!("What should the {name} be? Leave it empty to let the agent choose.")}),
         json!({"kind": "badge", "id": id("agent-state"), "text": "Checking the agent", "level": "unknown"}),
-    ]
+    ]);
+    controls
 }
 
 #[cfg(test)]
