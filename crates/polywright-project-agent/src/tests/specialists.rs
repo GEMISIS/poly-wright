@@ -584,7 +584,7 @@ fn the_agents_list_has_routes_and_statuses() {
         stages,
         [
             ("inspect", &[][..]),
-            ("report", &["application/x-mesh".to_string()][..])
+            ("report", &["model/x-mesh".to_string()][..])
         ]
     );
     assert_eq!(list[3].blocked(), None);
