@@ -469,6 +469,7 @@ accepts = ["application/zip"]
     );
 }
 
+mod areas;
 mod effects;
 mod parts;
 mod rough;

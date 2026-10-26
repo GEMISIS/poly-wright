@@ -58,7 +58,8 @@ impl Service {
         let root = self.project.root.clone();
         let read = reader(work.map(Path::to_path_buf), root.clone());
         let store: &dyn ItemStore = self.store.as_ref();
-        World::of_project(store, &root, &kinds, Some(self.known_agents()), read)
+        let dirs: Vec<&Path> = work.into_iter().chain([root.as_path()]).collect();
+        World::of_project(store, &root, &kinds, Some(self.known_agents()), read).with_docs(&dirs)
     }
 
     /// Use `panel`, built in the workspace at `work`, its assets read

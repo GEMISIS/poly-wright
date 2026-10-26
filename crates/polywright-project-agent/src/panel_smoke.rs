@@ -57,12 +57,17 @@
 //! - a button that starts disabled is enabled by something, or no one can
 //!   ever press it;
 //! - with the first item picked, no text or editor shows the word null or
-//!   undefined (a value that never arrived, turned into words).
+//!   undefined (a value that never arrived, turned into words);
+//! - every container holds something: a scroll, card, column, row, grid or
+//!   tab with nothing in it is an empty area;
+//! - a Markdown view fed from a file shows one the project has, and its
+//!   fix names the docs it does have.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
 //! check.
 
+mod areas;
 mod blame;
 mod host;
 mod layout;
@@ -201,7 +206,7 @@ pub fn project_panel_states(
     let store = FsStateStore::new(root);
     let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
     let read = reader(None, root.to_path_buf());
-    let world = World::of_project(&store, root, &kinds, None, read);
+    let world = World::of_project(&store, root, &kinds, None, read).with_docs(&[root]);
     states_in(doc, assets, runner, &world)
 }
 

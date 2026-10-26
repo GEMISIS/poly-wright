@@ -207,6 +207,7 @@ impl CheckSite {
         let kinds = KindCatalog::with_project(kinds).0;
         let read = reader(Some(self.work.clone()), self.project.clone());
         World::of_project(&store, &self.project, &kinds, read_agents(&self.work), read)
+            .with_docs(&[&self.work, &self.project])
     }
 }
 

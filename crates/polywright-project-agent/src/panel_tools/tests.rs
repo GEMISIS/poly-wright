@@ -943,6 +943,13 @@ fn a_panel_is_split_again_while_none_of_its_sections_is_built_or_once_joined() {
         rig.call(VALIDATE_SECTION, json!({"submission": submission}))
             .0
     };
+    // A section that shows nothing is not done.
+    let held = judged("a");
+    assert!(
+        held.contains("smoke test: an empty area: the column a holds nothing"),
+        "{held}"
+    );
+    rig.ok(ADD, json!({"panel": "p", "section": "a", "role": "element", "id": "a-t", "parent": "a", "node": {"kind": "text", "text": "x"}}));
     assert_eq!(judged("a"), json!({"ok": true}).to_string());
     rig.ok(ASSEMBLE, json!({"panel": "p"}));
     rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
@@ -963,6 +970,7 @@ fn a_recipe_made_whole_replaces_a_plan_none_of_whose_sections_is_built() {
     assert!(plan.sections.is_empty() && !plan.building());
     // With a section built, it stays.
     rig.ok(SECTIONS, json!({"panel": "q", "sections": two}));
+    rig.ok(ADD, json!({"panel": "q", "section": "a", "role": "element", "id": "a-t", "parent": "a", "node": {"kind": "text", "text": "x"}}));
     let submission = json!({"panel": "q", "section": "a"}).to_string();
     rig.call(VALIDATE_SECTION, json!({"submission": submission}));
     std::fs::remove_file(rig.site.work.join(".polywright/panels/q.json")).unwrap();
@@ -1525,4 +1533,22 @@ fn a_panel_of_two_kinds_is_two_item_editors_in_tabs() {
     assert_eq!(doc["ui"]["children"][0]["children"][1]["id"], "maps");
     let (report, error) = rig.checked("stats", "Stats");
     assert!(!error, "{report}");
+}
+
+#[test]
+fn sections_not_built_yet_are_their_builders_to_fill_not_left_of_the_panel() {
+    let rig = Rig::new();
+    let two = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
+    let whole = rig.ok(OUTLINE, json!({"panel": "p"}));
+    assert!(!whole.contains("an empty area"), "{whole}");
+    // Each section's builder is told its own is empty, and only its own.
+    let own = rig.ok(OUTLINE, json!({"panel": "p", "section": "a"}));
+    assert!(own.contains("the column a holds nothing"), "{own}");
+    assert!(!own.contains("the column b holds"), "{own}");
+    // Once joined, an empty one is the panel's to fix.
+    rig.ok(ADD, json!({"panel": "p", "section": "a", "role": "element", "id": "a-t", "parent": "a", "node": {"kind": "text", "text": "x"}}));
+    rig.ok(ASSEMBLE, json!({"panel": "p"}));
+    let whole = rig.ok(OUTLINE, json!({"panel": "p"}));
+    assert!(whole.contains("the column b holds nothing"), "{whole}");
 }
