@@ -156,6 +156,30 @@ fn an_editor_is_its_list_its_editors_and_their_pipes() {
     );
 }
 
+/// The live run's Characters & Spells listed its sprite as it listed a
+/// field, with no slot, and the column was empty: a column that names a
+/// part, not a field, says whether the part is made.
+#[test]
+fn a_column_that_names_a_part_shows_whether_it_is_made() {
+    let mut ask = asked("character", &["form"]);
+    ask.columns = Some(json!([
+        {"key": "name", "label": "Name"},
+        {"key": "sprite", "label": "Sprite made?"},
+        {"key": "map", "label": "Map", "slot": "map"},
+        "odd"
+    ]));
+    let built = build(&kinds(), &no_ids, &ask).unwrap();
+    assert_eq!(
+        built.nodes[1].2["config"]["columns"],
+        json!([
+            {"key": "name", "label": "Name"},
+            {"key": "sprite", "label": "Sprite made?", "slot": "sprite"},
+            {"key": "map", "label": "Map", "slot": "map"},
+            "odd"
+        ])
+    );
+}
+
 #[test]
 fn a_document_editor_reads_and_saves_its_own_part() {
     let mut ask = asked("character", &["tile_grid", "lanes"]);

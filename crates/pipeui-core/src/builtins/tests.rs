@@ -933,6 +933,60 @@ fn selection_takes_keys_and_never_an_index() {
     );
 }
 
+/// An animated slot holds its JSON index, its key frame and its sheet:
+/// a preview of it is the key frame, never the index (the live run's Art
+/// Review said "The image format could not be determined").
+#[test]
+fn selection_s_part_is_the_picture_of_an_animated_slot() {
+    let part = |path: &str, mime: &str| json!({"path": path, "mime": mime, "slot": "sprite"});
+    let hero = |parts: Value| {
+        input(
+            "items",
+            json!([{"key": "hero/a", "fields": {}, "parts": parts}]),
+        )
+    };
+    let config = json!({"slot": "sprite", "columns": [{"key": "sprite", "slot": "sprite"}]});
+    let mut selection = prepare("selection", &spec("selection", config)).unwrap();
+    let animated = json!([
+        {"path": "art/a.ogg", "mime": "audio/ogg", "slot": "voice"},
+        part("art/a-sprite.json", "application/json"),
+        part("art/a-sprite-key.png", "image/png"),
+        part("art/a-sprite.png", "image/png")
+    ]);
+    let said = by_port(&run(&mut selection, vec![hero(animated)]).unwrap());
+    assert_eq!(said["part"]["path"], "art/a-sprite-key.png");
+    assert_eq!(said["rows"]["rows"][0]["sprite"], "made");
+    // A column that lists the part as a field shows it made too, and a
+    // field of that name, or no part, is never taken for one.
+    let config = json!({"columns": [{"key": "sprite"}, {"key": "voice"}, {"key": "gone"}]});
+    let mut listed = prepare("selection", &spec("selection", config)).unwrap();
+    let parts = json!([part("art/a-sprite.png", "image/png"), {"path": "v.ogg", "slot": "voice"}]);
+    let record = json!([{"key": "hero/a", "fields": {"voice": "low"}, "parts": parts}]);
+    let said = by_port(&run(&mut listed, vec![input("items", record)]).unwrap());
+    assert_eq!(
+        said["rows"]["rows"][0],
+        json!({"$key": "hero/a", "$selected": true, "sprite": "made", "voice": "low", "gone": null})
+    );
+    // With no key frame, the sheet; with no picture, its first file.
+    let sheet = json!([
+        part("art/a-sprite.json", "application/json"),
+        part("art/a-sprite.png", "image/png")
+    ]);
+    let said = by_port(&run(&mut selection, vec![hero(sheet)]).unwrap());
+    assert_eq!(said["part"]["path"], "art/a-sprite.png");
+    let index = json!([part("art/a-sprite.json", "application/json")]);
+    let said = by_port(&run(&mut selection, vec![hero(index)]).unwrap());
+    assert_eq!(said["part"]["path"], "art/a-sprite.json");
+    // With no slot, the record's first picture, sound or clip.
+    let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
+    let mixed = json!([
+        part("art/a.json", "application/json"),
+        part("art/a.png", "image/png")
+    ]);
+    let said = by_port(&run(&mut selection, vec![hero(mixed)]).unwrap());
+    assert_eq!(said["part"]["path"], "art/a.png");
+}
+
 #[test]
 fn selection_waits_for_a_record_just_made() {
     let mut selection = prepare("selection", &spec("selection", Value::Null)).unwrap();
