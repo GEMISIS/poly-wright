@@ -48,6 +48,7 @@ use crate::live_view;
 use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::record::part_of;
+use crate::redraw::Undrawn;
 use crate::resolve::Resolving;
 use crate::service::{Service, Target};
 pub(crate) use crate::task_report::{plural, task_report};
@@ -773,7 +774,7 @@ impl Service {
                 with_model_hint(crate::refusals::plain(status)),
             ),
         };
-        let (mut record, result) = self.collect(live.record, status, result);
+        let (mut record, result, undrawn) = self.collect(live.record, status, result);
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {
                 id: live.activity,
@@ -782,6 +783,10 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        // The states its animation left out are redrawn once what it drew
+        // is in the project, before setting up hears it ended: a redraw of
+        // a slice's piece plays its part, so setting up waits for it.
+        self.redraw_left_out(&mut record, undrawn);
         // Landing keeps only what reached the project among its changed
         // files.
         let result = record.result.clone().unwrap_or(result);
@@ -880,13 +885,13 @@ impl Service {
 
     /// Gather the task's result, with the files its workspace changed as
     /// the lander sees them, not as the specialist says. Saves and shows the
-    /// record.
+    /// record. And the states its animation left out, to redraw.
     fn collect(
         &self,
         mut record: TaskRecord,
         status: TaskStatus,
         result: Option<TaskResult>,
-    ) -> (TaskRecord, TaskResult) {
+    ) -> (TaskRecord, TaskResult, Option<Undrawn>) {
         // The panel designer's panels are in its workspace already, and it
         // is fenced.
         let panels = self.gather_panels(&record, result.as_ref());
@@ -920,6 +925,7 @@ impl Service {
             None => status,
         };
         // What its files were kept as is said only of a task that succeeded.
+        let undrawn = kept.undrawn.clone();
         kept.say(&status, &mut result);
         match changed {
             Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),
@@ -934,7 +940,7 @@ impl Service {
         record.result = Some(result.clone());
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        (record, result)
+        (record, result, undrawn)
     }
 
     /// StopTask, CancelTask, or Cancel of a task's activity (`subject` says

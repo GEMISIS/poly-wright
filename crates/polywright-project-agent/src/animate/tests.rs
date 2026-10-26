@@ -24,6 +24,7 @@ fn walk() -> AnimationAsk {
         state: Some("walk".to_owned()),
         frame: None,
         budget: Budget::Cheap,
+        redraw: None,
     }
 }
 

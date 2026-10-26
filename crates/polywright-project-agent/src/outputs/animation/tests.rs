@@ -237,7 +237,7 @@ fn staged_frames_the_run_hands_back_are_the_animation_s_never_a_part_of_their_ow
 }
 
 #[test]
-fn a_planned_state_a_worker_drew_none_of_fails_the_task() {
+fn a_planned_state_a_worker_drew_none_of_lands_the_rest_and_is_owed() {
     // The walk worker drew another state's frames instead (jump, which
     // the job didn't plan), so walk got none, and the fan-out still said
     // every worker succeeded.
@@ -256,13 +256,32 @@ fn a_planned_state_a_worker_drew_none_of_fails_the_task() {
     let kept = unit
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
-    let missing = kept.missing.expect("a state got no frame");
-    assert!(
-        missing.starts_with("hero/knight's sprite got no frame of the 1 state it planned: walk."),
-        "{missing}"
+    // The task did its job with what was drawn: idle lands, the index
+    // leaves walk out, and walk is owed a redraw.
+    assert_eq!(kept.missing, None);
+    assert_eq!(
+        kept.undrawn,
+        Some(crate::redraw::Undrawn {
+            item: Some(key("hero/knight")),
+            states: vec!["walk".to_string()],
+        })
     );
-    // What was drawn still waits in the workspace, for the user to land.
-    assert_eq!(kept.lines.len(), 1, "{:?}", kept.lines);
+    assert_eq!(
+        kept.lines,
+        [
+            "Kept as hero/knight: 2 of the 5 frames planned, with the index. No frame of walk \
+          came back, so the index leaves it out; it is being redrawn on its own, once."
+        ]
+    );
+    let index = std::fs::read_to_string(dir.join("art/heroes/knight/sprite.json")).unwrap();
+    let index: serde_json::Value = serde_json::from_str(&index).unwrap();
+    let states: Vec<&str> = index["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| state["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["idle"]);
     // With every state drawn, it owes nothing.
     stage(
         &dir,
@@ -279,6 +298,7 @@ fn a_planned_state_a_worker_drew_none_of_fails_the_task() {
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert_eq!(kept.undrawn.unwrap().states, Vec::<String>::new());
 }
 
 #[test]
@@ -321,17 +341,20 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let second = frames();
     assert_eq!(second.states[0].frames[1], first.states[0].frames[1]);
     assert_eq!(second.key, first.key);
-    // Nothing of the state came back: it keeps every frame, and the task
-    // owes it.
+    // Nothing of the state came back: it keeps every frame, and is owed a
+    // redraw.
     stage(&dir, &[("key.png", drawn(8))]);
-    let notes = land(&unit, job("slime", &AnimationAsk::default())).notes;
+    let landed = land(&unit, job("slime", &AnimationAsk::default()));
     assert_eq!(
-        notes,
-        [
-            "No wiggle frame was drawn, so the state keeps the frames it had.",
-            "slime/blob's body got no frame of the 1 state it planned: wiggle. The run said \
-             it succeeded, so a worker drew another state or left one out; draw it again."
-        ]
+        landed.notes,
+        ["No wiggle frame was drawn, so the state keeps the frames it had."]
+    );
+    assert!(
+        landed
+            .summary
+            .ends_with("it is being redrawn on its own, once."),
+        "{}",
+        landed.summary
     );
     assert_eq!(frames().states, second.states);
     // One frame redrawn on its kept key pose: the key PolyWright staged is
@@ -340,6 +363,7 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
         state: Some("wiggle".to_string()),
         frame: Some(2),
         budget: Budget::Full,
+        redraw: None,
     };
     let mut alone = job("slime", &ask);
     alone.key = KeyPose::Keep;

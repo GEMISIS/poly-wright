@@ -199,6 +199,7 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
         state: Some("walk".to_owned()),
         frame: Some(1),
         budget: Budget::Cheap,
+        redraw: None,
     });
     let handed = unit
         .service
@@ -223,6 +224,7 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
         state: Some("fly".to_owned()),
         frame: None,
         budget: Budget::Full,
+        redraw: None,
     });
     assert!(
         unit.service
