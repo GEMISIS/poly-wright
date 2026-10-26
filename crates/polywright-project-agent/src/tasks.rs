@@ -905,8 +905,12 @@ impl Service {
         crate::focus::read_beyond(&record, &mut result);
         // What its run handed back joins the workspace's changes as items,
         // and so do the files the starting setup made in a kind's folder.
-        self.keep_outputs(&record, &status, &mut result);
+        let missing = self.keep_outputs(&record, &status, &mut result);
         self.keep_scaffold_items(&record, &status, &mut result);
+        // A run that ended is not a task that did its job: a project agent
+        // whose own check failed, or that landed none of the media its
+        // graph makes, failed.
+        let status = self.judged(&record, status, &result, missing);
         let changed = self
             .lander
             .find(&record.id)

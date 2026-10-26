@@ -4,7 +4,10 @@ use polywright_core::AnswerChoice;
 use serde_json::json;
 
 use super::*;
-use crate::ops::{Artifact, Artifacts, Cost, FinalOutput, StageName, ToolCallData};
+use crate::ops::{
+    Artifact, Artifacts, Cost, FinalOutput, ResultData, StageName, StoredPart, StoredParts,
+    ToolCallData,
+};
 
 fn task() -> TaskId {
     TaskId("task_1".into())
@@ -198,6 +201,7 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
                 size: Some(12),
             }],
         },
+        made: StoredParts::default(),
         cost: Cost {
             cost_usd: Some("0.25".into()),
             cost_priced_usd: None,
@@ -221,7 +225,8 @@ fn results_carry_summary_artifacts_and_cost() {
                 path: "out/notes.md".into(),
                 mime: "text/markdown".into(),
                 sha256: Some("ab".repeat(32)),
-                size: Some(12)
+                size: Some(12),
+                part: false,
             }],
             areas: Vec::new(),
             beyond_focus: None,
@@ -234,6 +239,66 @@ fn results_carry_summary_artifacts_and_cost() {
     assert_eq!(
         task_result(&result(RunStatus::Error, None, None)).summary,
         ""
+    );
+}
+
+/// A composer's run as Leviath answered [`crate::ops::RESULT`] for it,
+/// trimmed: its report stage's answer is text naming no file, and the music
+/// its compose stage made is a part the run holds in PolyWright's region.
+const COMPOSED: &str = r###"{ "run": {
+    "id": "Music-Composer-1793005905-57702a5df581", "status": "COMPLETE", "error": null,
+    "finalOutput": { "content": "## Composed\nWhispering Gate forest music loop." },
+    "artifacts": { "results": [] },
+    "made": { "results": [
+        { "name": "audio-1.mp3", "sha256": "c917a8f7a4de", "mimeType": "audio/mpeg", "size": 744583 }
+    ] },
+    "cost": { "costUsd": "0.189083" }
+} }"###;
+
+#[test]
+fn the_parts_a_media_stage_made_are_the_runs_outputs_when_its_answer_names_none() {
+    let data: ResultData = serde_json::from_str(COMPOSED).expect("result");
+    let result = task_result(&data.run.expect("run"));
+    assert_eq!(
+        result.outputs,
+        vec![RunOutput {
+            name: "audio-1.mp3".into(),
+            path: "audio-1.mp3".into(),
+            mime: "audio/mpeg".into(),
+            sha256: Some("c917a8f7a4de".into()),
+            size: Some(744_583),
+            part: true,
+        }]
+    );
+    assert_eq!(result.artifacts, Vec::<String>::new());
+    assert_eq!(result.cost_micros, Some(189_083));
+}
+
+#[test]
+fn a_made_part_the_answer_handed_back_is_one_output_and_an_unnamed_one_goes_by_its_hash() {
+    let mut run = result(RunStatus::Complete, Some("Drew it"), None);
+    run.made.results = vec![
+        StoredPart {
+            name: Some("image-1.png".into()),
+            sha256: "ab".repeat(32),
+            mime_type: "image/png".into(),
+            size: Some(12),
+        },
+        StoredPart {
+            name: None,
+            sha256: "cd".repeat(32),
+            mime_type: "image/webp".into(),
+            size: None,
+        },
+    ];
+    let outputs = task_result(&run).outputs;
+    let named: Vec<(String, bool)> = outputs
+        .iter()
+        .map(|output| (output.name.clone(), output.part))
+        .collect();
+    assert_eq!(
+        named,
+        [("notes".to_string(), false), ("cd".repeat(32), true)]
     );
 }
 

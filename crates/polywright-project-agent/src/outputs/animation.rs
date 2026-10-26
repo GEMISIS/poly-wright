@@ -212,6 +212,7 @@ impl crate::service::Service {
             mime: String::new(),
             sha256: None,
             size: None,
+            part: false,
         };
         let key: ItemKey = item_key(landing, &job.kind, &output, &[]);
         let mut item = match landing.store.load_item(&key) {

@@ -235,7 +235,17 @@ pub struct RunOutput {
     /// Its size in bytes, when the backend knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Whether it is a part the run made and holds rather than a file it
+    /// handed back: what a stage's model made into [`MADE_REGION`]. Its
+    /// bytes are fetched by `sha256`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part: bool,
 }
+
+/// The region a project agent's media stages route what their models make
+/// to. A run's answer may name no file (its report is text); what the run
+/// holds here is what it made.
+pub const MADE_REGION: &str = "made";
 
 /// What a task makes of the files its run hands back, when its agent
 /// produces items of the project's kinds.
@@ -258,6 +268,10 @@ pub struct ItemPlan {
     /// The frames it draws, for an agent that makes an animated part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<crate::kind::animation::job::AnimationJob>,
+    /// The media types its graph's stages make, by family (`audio/*`): a
+    /// run of it that lands none of them did not do its job.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub makes: Vec<String>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -764,6 +778,7 @@ mod tests {
             mime: "image/png".to_string(),
             sha256: Some("ab".repeat(32)),
             size: Some(1024),
+            part: true,
         }];
         let key = |text: &str| ItemKey::parse(text).unwrap();
         record.landing = Some(TaskLanding {
@@ -777,6 +792,7 @@ mod tests {
                 target: Some(key("shot/opening")),
                 prompt: "Draw the opening shot".to_string(),
                 animation: None,
+                makes: vec!["image/*".to_string()],
             }),
             ..TaskLanding::default()
         });
@@ -786,8 +802,8 @@ mod tests {
         assert_eq!(bare.outputs, vec![]);
         let plan: ItemPlan = serde_json::from_str(r#"{"agent":"a","produces":[]}"#).unwrap();
         assert_eq!(
-            (plan.from, plan.target, plan.prompt),
-            (vec![], None, String::new())
+            (plan.from, plan.target, plan.prompt, plan.makes),
+            (vec![], None, String::new(), vec![])
         );
         let output: RunOutput =
             serde_json::from_str(r#"{"name":"n","path":"p","mime":"text/plain"}"#).unwrap();

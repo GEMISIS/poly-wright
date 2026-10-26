@@ -111,6 +111,13 @@ pub(crate) fn enforce(graph: &mut Value, facts: &Facts) -> Reasons {
     reasons
 }
 
+/// Hold the budgets of `graph`'s layouts to the window, at launch, after
+/// PolyWright added a region to a saved agent's design.
+pub(crate) fn fit_budgets(graph: &mut Value) {
+    let mut reasons = Reasons::new();
+    each_layout(graph, |layout| budgets(layout, &mut reasons));
+}
+
 /// Make the conversation of a saved agent's `graph` a sliding window, at
 /// launch: an agent saved before the rule still runs as a dialogue.
 pub(crate) fn keep_dialogue(graph: &mut Value) {

@@ -88,12 +88,16 @@ impl Service {
     /// says, in its workspace, before the workspace's changes are read.
     /// Nothing happens unless the task succeeded with a plan, a run and a
     /// workspace. Anything that goes wrong is a note on `result`.
+    ///
+    /// What is missing, when the plan's graph makes media and no file of
+    /// it landed: such a task did not do its job, whatever its run said, and
+    /// fails with this.
     pub(crate) fn keep_outputs(
         &self,
         record: &TaskRecord,
         status: &TaskStatus,
         result: &mut TaskResult,
-    ) {
+    ) -> Option<String> {
         let plan = record
             .landing
             .as_ref()
@@ -108,17 +112,21 @@ impl Service {
             if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
                 animation::clear(&workspace.dir);
             }
-            return;
+            return None;
         };
         let (catalog, registry) = match self.kinds() {
             Ok(kinds) => kinds,
-            Err(problem) => return result.notes.push(problem),
+            Err(problem) => {
+                result.notes.push(problem);
+                return None;
+            }
         };
         let added = match self.lander.changes(workspace) {
             Ok(changes) => added(&changes),
             Err(error) => {
                 let problem = format!("PolyWright couldn't read what the task added: {error}");
-                return result.notes.push(problem);
+                result.notes.push(problem);
+                return None;
             }
         };
         let landing = Landing {
@@ -132,9 +140,11 @@ impl Service {
             registry,
         };
         let outputs = result.outputs.clone();
-        let mut kept = self.land_outputs(&landing, &outputs, &mut result.notes);
+        let (mut kept, mut landed) = self.land_outputs(&landing, &outputs, &mut result.notes);
         if let Some(job) = &plan.animation {
-            kept.extend(self.land_animation(&landing, job, &mut result.notes));
+            let drawn = self.land_animation(&landing, job, &mut result.notes);
+            landed += usize::from(drawn.is_some());
+            kept.extend(drawn);
         }
         // What the run said of its files is what the model made; what the
         // project keeps (redrawn, cut to size) is said after it.
@@ -146,16 +156,19 @@ impl Service {
                 false => format!("{said}\n\n{kept}"),
             };
         }
+        (landed == 0 && !plan.makes.is_empty()).then(|| nothing_landed(plan, &outputs))
     }
 
     /// Land each of `outputs` a produced kind takes, then record the items
-    /// they made; a line for each item recorded, saying its files.
+    /// they made; a line for each item recorded, saying its files, and how
+    /// many files landed.
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
         notes: &mut Vec<String>,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, usize) {
+        let mut landed = 0;
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
@@ -203,6 +216,7 @@ impl Service {
                         filled.insert((key.clone(), slot.clone()));
                     }
                     item.parts.push(part);
+                    landed += 1;
                 }
                 Err(problem) => notes.push(format!("\"{}\" wasn't kept: {problem}", output.name)),
             }
@@ -214,7 +228,7 @@ impl Service {
                 kept.push(format!("Kept as {key}: {files}."));
             }
         }
-        kept
+        (kept, landed)
     }
 
     /// Fetch `output`'s bytes and write them where `key`'s kind keeps the
@@ -237,7 +251,12 @@ impl Service {
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
         let path = layout.path_for(&key.id.0, slot, n, ext)?;
-        let file = RunFile::Artifact(output.name.clone());
+        // A part the run holds is fetched by its hash; a file it handed
+        // back, by its name.
+        let file = match (&output.sha256, output.part) {
+            (Some(sha256), true) => RunFile::Blob(sha256.clone()),
+            _ => RunFile::Artifact(output.name.clone()),
+        };
         let fetched = self.backend.run_file(landing.run.to_string(), file);
         let mut bytes = self
             .runtime
@@ -273,6 +292,32 @@ impl Service {
     }
 }
 
+/// Why a task whose `plan` makes media failed when none of it landed, from
+/// the files its run handed back (`outputs`).
+fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
+    let made = plan.makes.join(" or ");
+    let into = match &plan.target {
+        Some(key) => key.to_string(),
+        None => {
+            let kinds = plan.produces.iter().map(|kind| match &kind.slot {
+                Some(slot) => format!("a {}'s {slot}", kind.kind),
+                None => format!("a {}", kind.kind),
+            });
+            kinds.collect::<Vec<_>>().join(", ")
+        }
+    };
+    match outputs.len() {
+        0 => format!(
+            "Nothing landed: the run handed back no file, so {into} got no {made}. Its media \
+             stage made nothing, or the run kept what it made."
+        ),
+        n => format!(
+            "Nothing landed: none of the {n} files the run handed back was kept for {into}, \
+             which takes {made}. The task's notes say why."
+        ),
+    }
+}
+
 /// The picture formats a picture is redrawn in when the slot its kind keeps
 /// it in takes none of its own, best first.
 pub(crate) const STILL_FORMATS: [&str; 2] = ["image/png", "image/jpeg"];
@@ -286,8 +331,16 @@ fn place<'a>(
     output: &RunOutput,
 ) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
+    // The kind of the item the dispatch named is the first a file fills.
+    let target = landing.plan.target.as_ref().map(|key| &key.kind);
+    let produces = || {
+        let all = landing.plan.produces.iter();
+        let (named, rest) = (all.clone(), all);
+        let named = named.filter(move |kind| Some(&kind.kind) == target);
+        named.chain(rest.filter(move |kind| Some(&kind.kind) != target))
+    };
     let fits = |mime: &MimeType| {
-        landing.plan.produces.iter().find_map(|kind| {
+        produces().find_map(|kind| {
             kind.slot_for(&landing.catalog, mime)
                 .map(|slot| (kind, slot, mime.clone()))
         })

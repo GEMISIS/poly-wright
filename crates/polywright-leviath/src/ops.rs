@@ -59,12 +59,17 @@ pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
   below: runs(filter: $below, first: 200) { total results { id } }
 }";
 
-/// A finished run's answer, artifacts and cost.
+/// A finished run's answer, artifacts and cost, and the parts its media
+/// stages made into PolyWright's region for them
+/// ([`MADE_REGION`](polywright_core::task::MADE_REGION)).
 pub const RESULT: &str = "query PolywrightResult($id: ID!) {
   run(id: $id) {
     id status error
     finalOutput { content }
     artifacts { results { name path mimeType sha256 size } }
+    made: blobs(filter: { regions: { has: \"made\" } }, first: 100) {
+      results { name sha256 mimeType size }
+    }
     cost { costUsd }
   }
 }";
@@ -339,6 +344,29 @@ pub struct Artifacts {
     pub results: Vec<Artifact>,
 }
 
+/// A part a run's context holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredPart {
+    /// The name its context gave it, when it has one.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Its SHA-256, which is how its bytes are fetched.
+    pub sha256: String,
+    /// Its mime type.
+    pub mime_type: String,
+    /// Its size in bytes.
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+/// A page of stored parts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct StoredParts {
+    /// The parts.
+    pub results: Vec<StoredPart>,
+}
+
 /// What a run cost.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -403,6 +431,11 @@ pub struct RunResult {
     pub final_output: Option<FinalOutput>,
     /// The files it handed back.
     pub artifacts: Artifacts,
+    /// The parts its media stages made into
+    /// [`MADE_REGION`](polywright_core::task::MADE_REGION); none from an
+    /// answer without them.
+    #[serde(default)]
+    pub made: StoredParts,
     /// What it cost.
     pub cost: Cost,
 }

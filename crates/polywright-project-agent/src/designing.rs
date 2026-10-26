@@ -29,11 +29,12 @@ use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, needs_a_model, stage_models,
 };
-use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::task::{MADE_REGION, TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
 
 use crate::capabilities::Snapshot;
 use crate::context;
+use crate::made;
 use crate::regions;
 use crate::repair;
 use crate::service::Service;
@@ -250,6 +251,13 @@ impl Service {
         repairs.extend(repair::kind_regions(
             &mut graph, &consumes, &kinds, &registry,
         ));
+        let wanted = made::wanted(&produces, &kinds, &registry);
+        for stage in made::route(&mut graph, &snapshot.0, &wanted) {
+            let why = format!(
+                "PolyWright routed what the {stage} stage makes here, so the run hands it back."
+            );
+            repairs.push((MADE_REGION.to_string(), why));
+        }
         family_artifacts(&mut graph);
         let facts = regions::Facts {
             read_only: !changes_things(&graph),
@@ -257,6 +265,7 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
+        crate::self_check::ask(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
@@ -393,7 +402,18 @@ impl Service {
             &kinds,
             &registry,
         );
+        // A saved agent whose media stage routes nothing makes its files
+        // where the run hands them back; the models it declares say which
+        // stage that is.
+        let wanted = made::wanted(&specialist.produces, &kinds, &registry);
+        let snapshot = (!wanted.is_empty()).then(|| self.snapshot());
+        if let Some(Ok((models, _, _))) = &snapshot
+            && !made::route(&mut definition.graph, models, &wanted).is_empty()
+        {
+            regions::fit_budgets(&mut definition.graph);
+        }
         repair::media_stages(&mut definition.graph, &registry);
+        crate::self_check::ask(&mut definition.graph);
         let expects_output = definition.graph["stages"]
             .as_array()
             .into_iter()
@@ -420,7 +440,10 @@ impl Service {
         if media.is_empty() {
             return Ok(Ready::Run(Box::new(definition)));
         }
-        let snapshot = self.snapshot()?;
+        let snapshot = match snapshot {
+            Some(read) => read?,
+            None => self.snapshot()?,
+        };
         let unfit = self.unfit_marks();
         // A stage runs on a model it declares: one that handles its content,
         // or the best of them, what it reads that the model doesn't take

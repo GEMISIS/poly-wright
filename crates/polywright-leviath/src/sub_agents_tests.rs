@@ -50,6 +50,7 @@ fn finished_ok() -> TaskEvent {
                 mime: "text/markdown".into(),
                 sha256: None,
                 size: None,
+                part: false,
             }],
             areas: Vec::new(),
             beyond_focus: None,

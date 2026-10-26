@@ -132,6 +132,7 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
                     mime: "image/png".to_string(),
                     sha256: None,
                     size: None,
+                    part: false,
                 }],
                 ..TaskResult::default()
             }),
@@ -200,6 +201,7 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
                     mime: "image/png".to_string(),
                     sha256: None,
                     size: None,
+                    part: false,
                 }],
                 ..TaskResult::default()
             }),

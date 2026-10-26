@@ -217,7 +217,7 @@ impl Service {
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
-            .map(|specialist| self.item_plan(&specialist, args, copy))
+            .map(|specialist| self.item_plan(&specialist, args, (graph, copy)))
             .transpose()?;
         let guide = plan
             .as_ref()
@@ -297,17 +297,19 @@ impl Service {
         })
     }
 
-    /// The plan for `specialist`'s task on `args`, with what it draws when
-    /// it makes an animated part, whose seeds go in the task's copy at
-    /// `copy`.
+    /// The plan for `specialist`'s task on `args`, with the media `graph`
+    /// (what it runs) makes and what it draws when it makes an animated
+    /// part, whose seeds go in the task's copy at `copy`.
     fn item_plan(
         &self,
         specialist: &ProjectSpecialist,
         args: &DispatchArgs,
-        copy: &Path,
+        (graph, copy): (&Value, &Path),
     ) -> Result<ItemPlan, String> {
         let mut plan = plan(specialist, args)?;
-        let (catalog, _) = self.kinds()?;
+        let (catalog, registry) = self.kinds()?;
+        // What the graph it runs makes, which a run that lands nothing owes.
+        plan.makes = crate::made::makes(graph, &registry);
         let target = match &plan.target {
             Some(key) => self.item(key)?,
             None => None,
@@ -475,6 +477,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         target,
         prompt: args.task.clone(),
         animation: None,
+        makes: Vec::new(),
     })
 }
 

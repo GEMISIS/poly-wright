@@ -154,7 +154,10 @@ pub fn cap(text: &str, max: usize) -> String {
 }
 
 /// What a finished run produced. The changed files are left for PolyWright
-/// to read from git.
+/// to read from git. Its outputs are the files its answer handed back, then
+/// each part its media stages made that the answer did not name: a report
+/// stage's answer is text, and what the model before it made is still the
+/// run's to hand back.
 pub fn task_result(result: &RunResult) -> TaskResult {
     let summary = match (&result.final_output, &result.error) {
         (Some(output), _) => output.content.clone(),
@@ -181,12 +184,38 @@ pub fn task_result(result: &RunResult) -> TaskResult {
                 mime: artifact.mime_type.clone(),
                 sha256: artifact.sha256.clone(),
                 size: artifact.size,
+                part: false,
             })
+            .chain(made(result))
             .collect(),
         cost_micros: result.cost.cost_usd.as_deref().and_then(cost_micros),
         areas: Vec::new(),
         beyond_focus: None,
     }
+}
+
+/// The parts `result`'s media stages made that its answer did not hand
+/// back, each once, named as its context names it (else by its hash).
+fn made(result: &RunResult) -> impl Iterator<Item = RunOutput> + '_ {
+    let mut seen: BTreeSet<&str> = result
+        .artifacts
+        .results
+        .iter()
+        .filter_map(|artifact| artifact.sha256.as_deref())
+        .collect();
+    let parts = result.made.results.iter();
+    let new = parts.filter(move |part| seen.insert(part.sha256.as_str()));
+    new.map(|part| {
+        let name = part.name.clone().unwrap_or_else(|| part.sha256.clone());
+        RunOutput {
+            path: name.clone(),
+            name,
+            mime: part.mime_type.clone(),
+            sha256: Some(part.sha256.clone()),
+            size: part.size,
+            part: true,
+        }
+    })
 }
 
 /// Millionths of a dollar from a decimal string such as `0.25`.

@@ -54,6 +54,15 @@ fn every_document_is_valid_against_leviath_s_schema() {
 }
 
 #[test]
+fn the_result_reads_the_parts_in_the_region_polywright_routes_media_to() {
+    let made = format!(
+        "regions: {{ has: \"{}\" }}",
+        polywright_core::task::MADE_REGION
+    );
+    assert!(RESULT.contains(&made), "{RESULT}");
+}
+
+#[test]
 fn the_event_types_and_capabilities_are_the_schema_s_words() {
     // A Windows checkout may end the fixture's lines with CRLF.
     let sdl = SDL.replace("\r\n", "\n");
