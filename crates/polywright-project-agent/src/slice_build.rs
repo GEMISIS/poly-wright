@@ -529,6 +529,7 @@ impl Service {
         );
         args.constraints.push(CHEAP.to_string());
         args.target = Some(media.item.clone());
+        args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
         if !media.slot.trim().is_empty() {
             args.task.push_str(&format!(
                 "\n\nIt fills the item's {} part.",

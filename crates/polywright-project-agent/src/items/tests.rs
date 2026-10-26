@@ -95,6 +95,26 @@ fn items_are_attached_and_described_with_what_they_link_to() {
 }
 
 #[test]
+fn a_task_for_a_media_slot_owes_its_media_though_its_graph_makes_none() {
+    // An agent designed with text stages alone (its graph, here, makes
+    // nothing) still owes the picture its task's slot keeps: the plan says
+    // so, so a run that lands none fails.
+    let unit = rig().unit();
+    let mut args = handing("storyboard-artist", &[], Some("shot/opening"));
+    args.slot = Some("frame".to_string());
+    let root = &unit.rig.project.root;
+    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
+    let plan = handed.plan.unwrap();
+    assert_eq!(plan.slot.as_deref(), Some("frame"));
+    assert_eq!(plan.makes, ["image/*"]);
+    // A slot with no target names nothing.
+    args.target = None;
+    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
+    let plan = handed.plan.unwrap();
+    assert_eq!((plan.slot, plan.makes), (None, Vec::<String>::new()));
+}
+
+#[test]
 fn a_dispatch_without_items_hands_only_its_plan() {
     let unit = rig().unit();
     let handed = unit
@@ -536,7 +556,7 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(
         unit.service
-            .drawing_guide(spriter.produces.iter().collect()),
+            .drawing_guide(spriter.produces.iter().collect(), None),
         None
     );
 }

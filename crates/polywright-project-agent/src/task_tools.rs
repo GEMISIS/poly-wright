@@ -138,6 +138,7 @@ impl Service {
             // A follow-up on an ambiguous task is still part of that work.
             ambiguous: earlier.ambiguous,
             animation: None,
+            slot: None,
         };
         self.dispatch(id, call, dispatch)
     }

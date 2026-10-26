@@ -45,6 +45,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         produces: Vec::new(),
         from: Vec::new(),
         target: target.map(key),
+        slot: None,
         prompt: "Animate a knight".to_string(),
         animation: Some(job),
         makes: Vec::new(),
@@ -181,6 +182,53 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
         "cut out"
     );
     assert!(read.key.is_some());
+}
+
+#[test]
+fn staged_frames_the_run_hands_back_are_the_animation_s_never_a_part_of_their_own() {
+    // The run hands its staged frames back as outputs too: they are
+    // assembled into the sheet, never kept one by one in a slot that takes
+    // their type, which would move them out from under the sheet.
+    let (unit, dir) = rig();
+    let frames = [
+        ("key.png", drawn(16)),
+        ("idle-1.png", drawn(16)),
+        ("idle-2.png", drawn(16)),
+        ("walk-1.png", drawn(16)),
+        ("walk-2.png", drawn(16)),
+        ("walk-3.png", drawn(16)),
+    ];
+    stage(&dir, &frames);
+    let mut record = record(job("hero", &whole()), Some("hero/knight"));
+    let plan = record.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.produces = vec![polywright_core::kind::KindRef {
+        kind: kind("hero"),
+        slot: None,
+    }];
+    let outputs = frames
+        .iter()
+        .map(|(name, _)| polywright_core::task::RunOutput {
+            name: (*name).to_string(),
+            path: format!("{STAGING}/{name}"),
+            mime: "image/png".to_string(),
+            sha256: None,
+            size: None,
+            part: false,
+        })
+        .collect();
+    let mut result = TaskResult {
+        outputs,
+        ..TaskResult::default()
+    };
+    let missing = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert_eq!(missing, None);
+    assert_eq!(result.notes, Vec::<String>::new());
+    assert_eq!(
+        result.summary,
+        "Kept as hero/knight: 5 of the 5 frames planned, with the index."
+    );
 }
 
 #[test]

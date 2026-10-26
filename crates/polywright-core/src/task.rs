@@ -262,6 +262,11 @@ pub struct ItemPlan {
     /// each output becomes an item of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<ItemKey>,
+    /// The one slot of the target its output fills, when the dispatch
+    /// named one: nothing else of it is filled or animated, and a run that
+    /// lands nothing there did not do its job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
     /// What it was asked for.
     #[serde(default)]
     pub prompt: String,
@@ -790,6 +795,7 @@ mod tests {
                 }],
                 from: vec![key("character/mira")],
                 target: Some(key("shot/opening")),
+                slot: Some("frame".to_string()),
                 prompt: "Draw the opening shot".to_string(),
                 animation: None,
                 makes: vec!["image/*".to_string()],

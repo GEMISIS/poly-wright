@@ -67,7 +67,9 @@ const OWN_REGIONS: [&str; 8] = [
 /// ([`aimed`] at `aim`, the item the dispatch named), planned against
 /// `target`'s part there (that item's record) in the project at `root`;
 /// its seeds are put in the task's copy at `copy`. A task aimed at a kind
-/// with no animated slot has no job, whatever else its agent animates. A
+/// with no animated slot has no job, whatever else its agent animates, and
+/// so has one that fills a slot of its target (`args.slot`) that isn't
+/// animated. A
 /// seed that can't be written is left out: the worker then draws from the
 /// key pose alone.
 pub(crate) fn prepare(
@@ -77,10 +79,13 @@ pub(crate) fn prepare(
     (root, copy): (&Path, &Path),
 ) -> Result<Option<AnimationJob>, String> {
     let fills = aimed(&specialist.produces, aim.map(|key| &key.kind));
+    // A task that fills one slot of its target animates that slot or none.
+    let only = args.slot.as_deref().filter(|_| aim.is_some());
     let found = fills.into_iter().find_map(|named| {
         named
             .slots(catalog)
             .into_iter()
+            .filter(|slot| only.is_none_or(|only| only == slot.name))
             .find_map(|slot| slot.animation.as_ref().map(|spec| (named, slot, spec)))
     });
     let Some((named, slot, spec)) = found else {

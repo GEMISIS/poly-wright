@@ -223,7 +223,8 @@ impl Service {
             .as_ref()
             .and_then(|plan| {
                 let target = plan.target.as_ref().map(|key| &key.kind);
-                self.drawing_guide(crate::outputs::aimed(&plan.produces, target))
+                let aimed = crate::outputs::aimed(&plan.produces, target);
+                self.drawing_guide(aimed, plan.slot.as_deref())
             })
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
@@ -313,6 +314,11 @@ impl Service {
         let (catalog, registry) = self.kinds()?;
         // What the graph it runs makes, which a run that lands nothing owes.
         plan.makes = crate::made::makes(graph, &registry);
+        // And what its own target's slot takes, whatever the graph claims:
+        // an agent designed with no media stage still owes it.
+        for family in crate::outputs::expected(&plan, &catalog, &registry) {
+            crate::repair::push_new(&mut plan.makes, family);
+        }
         let target = match &plan.target {
             Some(key) => self.item(key)?,
             None => None,
@@ -329,14 +335,16 @@ impl Service {
 
     /// How to draw what `produces` (the kinds the task fills) keeps in
     /// slots that set rules for their pictures (a sprite's size, a
-    /// transparent background); `None` when no slot does. An image model can't make a transparent picture or a size
+    /// transparent background), only in `only` when the task fills that one
+    /// alone; `None` when no slot does. An image model can't make a transparent picture or a size
     /// of its own, so it draws on a plain background and PolyWright cuts the
     /// subject out and scales it when it lands.
-    fn drawing_guide(&self, produces: Vec<&KindRef>) -> Option<String> {
+    fn drawing_guide(&self, produces: Vec<&KindRef>, only: Option<&str>) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
         for named in produces {
-            for slot in named.slots(&catalog) {
+            let slots = named.slots(&catalog).into_iter();
+            for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
                 let Some(image) = &slot.image else { continue };
                 let _ = writeln!(
                     text,
@@ -477,11 +485,14 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
             _ => None,
         }
     });
+    // A slot names a part of the target: with no target, it names nothing.
+    let slot = args.slot.clone().filter(|_| target.is_some());
     Ok(ItemPlan {
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),
         from,
         target,
+        slot,
         prompt: args.task.clone(),
         animation: None,
         makes: Vec::new(),

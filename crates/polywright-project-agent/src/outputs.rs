@@ -47,6 +47,7 @@ use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use polywright_backend::RunFile;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
+use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -177,6 +178,12 @@ impl Service {
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
         for output in outputs {
+            // An animation's staged frames and key pose are its own to
+            // assemble ([`Service::land_animation`]), never parts of their own.
+            let staged = output.path.starts_with(&format!("{STAGING}/"));
+            if staged && landing.plan.animation.is_some() {
+                continue;
+            }
             let Some((kind, slot, mime)) = place(landing, output) else {
                 continue;
             };
@@ -193,7 +200,19 @@ impl Service {
                     key
                 }
             };
+            let one = !slot.many;
             let slot = slot.name.clone();
+            // A slot that keeps one file keeps the first the run made for
+            // it: a second would leave the item's record malformed, and
+            // unrecorded.
+            if one && filled.contains(&(key.clone(), slot.clone())) {
+                notes.push(format!(
+                    "\"{}\" wasn't kept: {key}'s {slot} keeps one file, and an earlier one \
+                     of this run fills it.",
+                    output.name
+                ));
+                continue;
+            }
             if !made.contains_key(&key) {
                 match landing.store.load_item(&key) {
                     Ok(found) => {
@@ -344,8 +363,8 @@ fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
     };
     match outputs.len() {
         0 => format!(
-            "Nothing landed: the run handed back no file, so {into} got no {made}. Its media \
-             stage made nothing, or the run kept what it made."
+            "Nothing landed: the run handed back no file, so {into} got no {made}. Its workflow \
+             made none, or the run kept what it made."
         ),
         n => format!(
             "Nothing landed: none of the {n} files the run handed back was kept for {into}, \
@@ -367,13 +386,12 @@ fn place<'a>(
     output: &RunOutput,
 ) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
-    let target = landing.plan.target.as_ref().map(|key| &key.kind);
-    let produces = aimed(&landing.plan.produces, target);
+    let slots = filled(landing.plan, &landing.catalog, &output.name);
     let fits = |mime: &MimeType| {
-        produces.iter().copied().find_map(|kind| {
-            kind.slot_for(&landing.catalog, mime)
-                .map(|slot| (kind, slot, mime.clone()))
-        })
+        slots
+            .iter()
+            .find(|(_, slot)| mime.matches_any(&slot.accepts))
+            .map(|(kind, slot)| (*kind, *slot, mime.clone()))
     };
     let redrawn = || {
         STILL_FORMATS
@@ -389,6 +407,71 @@ fn place<'a>(
         }
         other => other,
     }
+}
+
+/// The slots a file the run called `name` may fill, of the kinds `plan`
+/// fills ([`aimed`]), in order: only the plan's own slot when the dispatch
+/// named one; else, when `name` (less its extension) names a slot of a kind
+/// the agent makes, only that slot, so a run that made a level's
+/// background and a chapter's illustration fills each with its own, and a
+/// task aimed at the level keeps no illustration; else every one. A file
+/// named for a slot other than the plan's fills nothing.
+fn filled<'a>(
+    plan: &'a ItemPlan,
+    catalog: &'a KindCatalog,
+    name: &str,
+) -> Vec<(&'a KindRef, &'a PartSlot)> {
+    let all = |kinds: Vec<&'a KindRef>| -> Vec<(&'a KindRef, &'a PartSlot)> {
+        let pairs = kinds.into_iter().flat_map(|kind| {
+            let slots = kind.slots(catalog).into_iter();
+            slots.map(move |slot| (kind, slot))
+        });
+        pairs.collect()
+    };
+    let target = plan.target.as_ref().map(|key| &key.kind);
+    let slots = all(aimed(&plan.produces, target));
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.trim().to_lowercase();
+    let made = all(plan.produces.iter().collect());
+    let by_name = made
+        .iter()
+        .any(|(_, slot)| slot.name == stem)
+        .then_some(stem);
+    let named = match (&plan.slot, by_name) {
+        // A file named for another slot is not what this task fills.
+        (Some(slot), Some(other)) if *slot != other => return Vec::new(),
+        (Some(slot), _) => slot.clone(),
+        (None, Some(other)) => other,
+        (None, None) => return slots,
+    };
+    slots
+        .into_iter()
+        .filter(|(_, slot)| slot.name == named)
+        .collect()
+}
+
+/// The media families `plan` itself says the task makes, whatever its
+/// graph does: what the slot it fills takes, or with no slot named, what
+/// the slots its agent names of the target's kind take. A task with no
+/// target, or whose agent names its target's kind without a slot, expects
+/// nothing here: it may well write only text.
+pub(crate) fn expected(
+    plan: &ItemPlan,
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<String> {
+    let Some(target) = &plan.target else {
+        return Vec::new();
+    };
+    let own = plan.produces.iter().filter(|kind| kind.kind == target.kind);
+    let slots: Vec<KindRef> = match &plan.slot {
+        Some(slot) => vec![KindRef {
+            kind: target.kind.clone(),
+            slot: Some(slot.clone()),
+        }],
+        None => own.filter(|kind| kind.slot.is_some()).cloned().collect(),
+    };
+    crate::made::wanted(&slots, catalog, registry)
 }
 
 /// The kinds of `produces` a task whose dispatch named an item of `target`

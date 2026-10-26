@@ -152,6 +152,33 @@ fn a_task_aimed_at_one_kind_animates_only_that_kind() {
     assert_eq!(job.unwrap().unwrap().kind, kind("hero"));
 }
 
+#[test]
+fn a_task_that_fills_a_still_slot_of_its_target_animates_nothing() {
+    // A spell keeps a still icon and an animated effect: the icon's task
+    // draws one picture, and only the effect's draws frames.
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = (root.path(), copy.path());
+    let spell: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"spell\"\nname = \"Spell\"\n[[parts]]\nname = \"icon\"\naccepts = [\"image/*\"]\n\
+         [[parts]]\nname = \"effect\"\naccepts = [\"image/*\"]\n[parts.animation]\n\
+         frame_size = \"4x4\"\nstates = [{ name = \"cast\", frames = 2 }]\n",
+    )
+    .unwrap();
+    let catalog = KindCatalog::with_project(vec![spell]).0;
+    let agent = animator("spell");
+    let ember = key("spell/ember");
+    let mut args = handing("spell-animator", &[], Some("spell/ember"));
+    args.slot = Some("icon".to_owned());
+    let aimed = (&catalog, Some(&ember), None);
+    assert_eq!(prepare(&agent, &args, aimed, at), Ok(None));
+    args.slot = Some("effect".to_owned());
+    let job = prepare(&agent, &args, aimed, at).unwrap().unwrap();
+    assert_eq!(job.slot, "effect");
+    // With no target, a slot names nothing: the animated one is drawn.
+    let job = prepare(&agent, &args, (&catalog, None, None), at);
+    assert_eq!(job.unwrap().unwrap().slot, "effect");
+}
+
 fn job(key: KeyPose) -> AnimationJob {
     let catalog = catalog();
     let spec = catalog

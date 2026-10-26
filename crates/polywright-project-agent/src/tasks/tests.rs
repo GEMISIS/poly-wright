@@ -306,6 +306,7 @@ fn guide_me_asks_before_running_a_specialist() {
         focus: None,
         ambiguous: false,
         animation: None,
+        slot: None,
     };
     let question = dispatch_question(&args);
     assert_eq!(

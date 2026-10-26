@@ -166,6 +166,7 @@ impl Service {
             focus: None,
             ambiguous: false,
             animation: None,
+            slot: None,
         };
         let started = match self.run_problem() {
             Some(_) => false,

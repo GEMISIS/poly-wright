@@ -207,6 +207,12 @@ pub struct DispatchArgs {
     /// draws a few frames a state); all of it, in full, when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<polywright_core::kind::animation::job::AnimationAsk>,
+    /// With a `target`: the one part of it the task fills, by its slot
+    /// (`icon`). Its output lands there alone, and only that part is drawn
+    /// or animated; left out, the output fills whichever of the target's
+    /// parts its type fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1220,6 +1226,7 @@ mod tests {
                 focus: None,
                 ambiguous: false,
                 animation: None,
+                slot: None,
             }
         );
     }
@@ -1480,6 +1487,7 @@ mod tests {
                 frame: Some(2),
                 budget: polywright_core::kind::animation::job::Budget::Cheap,
             }),
+            slot: Some("frame".to_string()),
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();
