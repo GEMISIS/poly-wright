@@ -17,6 +17,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
+use polywright_core::agent_versions::AgentChange;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::NoticeTone;
@@ -210,6 +211,7 @@ impl Service {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
             }
+            self.keep_version(&specialist, AgentChange::Designed, "");
             let name = &specialist.name;
             let (kind, impact) = match changes {
                 true => ("", Impact::High),
@@ -268,6 +270,7 @@ impl Service {
             let message = format!("Couldn't save the specialist: {error}");
             return self.refuse_with(NoticeLevel::Error, subject, message);
         }
+        self.keep_version(&specialist, AgentChange::Designed, "");
         self.state().proposals.remove(proposal);
         let id = &self.design_home(&self.state(), &proposed.caller);
         self.answered_proposal(id, &specialist, DecisionStatus::Accepted);

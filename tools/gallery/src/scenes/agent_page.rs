@@ -69,7 +69,7 @@ fn kind(kind: &str, slot: Option<&str>) -> KindRef {
 }
 
 /// The video agent, made for the project.
-fn video_maker() -> ProjectSpecialist {
+pub(super) fn video_maker() -> ProjectSpecialist {
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
         id: "campaign-video-maker".to_string(),
@@ -99,7 +99,7 @@ fn video_maker() -> ProjectSpecialist {
 }
 
 /// The video agent as the Agents page lists it: ready on sora-2.
-fn listed() -> AgentSummary {
+pub(super) fn listed() -> AgentSummary {
     let agent = video_maker();
     AgentSummary {
         id: agent.id,
@@ -115,7 +115,7 @@ fn listed() -> AgentSummary {
 }
 
 /// Open the project on the Agents page, listing the video agent.
-fn agents_page(stage: &mut Stage) {
+pub(super) fn agents_page(stage: &mut Stage) {
     common::answer(
         stage,
         Startup {
@@ -131,7 +131,7 @@ fn agents_page(stage: &mut Stage) {
 }
 
 /// Two of the agent's runs: one done that cost $1.84, one still working.
-fn runs() -> Vec<polywright_core::task::TaskRecord> {
+pub(super) fn runs() -> Vec<polywright_core::task::TaskRecord> {
     let mut done = fixtures::task(
         "t1",
         "Make the Maui deal video",
@@ -161,6 +161,8 @@ fn page(stage: &mut Stage) {
         specialist: video_maker(),
         built_in: false,
         summary: listed(),
+        stages: Vec::new(),
+        versions: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -222,6 +224,8 @@ fn built_in(stage: &mut Stage) {
         specialist: coder,
         built_in: true,
         summary,
+        stages: Vec::new(),
+        versions: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();

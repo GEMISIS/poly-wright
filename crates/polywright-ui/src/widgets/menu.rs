@@ -33,6 +33,22 @@ pub fn more_menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) -> Response
     response
 }
 
+/// `button`, which opens a menu of `options` to pick one, such as "Add a
+/// model". Returns the option picked this frame, by its place.
+pub fn pick_menu(ui: &mut Ui, button: Button, options: &[String]) -> Option<usize> {
+    let response = button.show(ui);
+    let mut picked = None;
+    eframe::egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(response.rect.width().max(200.0));
+        for (at, option) in options.iter().enumerate() {
+            if super::menu_item(ui, None, option, false).clicked() {
+                picked = Some(at);
+            }
+        }
+    });
+    picked
+}
+
 /// The menu a right click on `response` opens, with `add`'s items.
 pub fn context_menu(response: &Response, add: impl FnOnce(&mut Ui)) {
     response.context_menu(|ui| {

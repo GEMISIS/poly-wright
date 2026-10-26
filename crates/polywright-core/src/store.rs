@@ -19,6 +19,8 @@
 //!   local/creation.json   setting the project up, while it runs
 //!   local/jobs.json       the jobs that recur in the project (crate::jobs)
 //!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
+//!   local/agent-versions/ the last versions of each project agent
+//!                         (crate::agent_versions)
 //! ```
 //!
 //! [`StateStore`] keeps what PolyWright itself runs on; [`ItemStore`] keeps
