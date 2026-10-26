@@ -131,6 +131,7 @@ fn a_panel_whose_very_file_looked_wrong_is_refused_with_what_to_change() {
         hash,
         judged: Judged::Repair,
         problems: vec!["The text is clipped.".to_owned()],
+        polish: Vec::new(),
         summary: "Cramped.".to_owned(),
     };
     write_verdict(dir.path(), "cards", &verdict(panel_hash(&text)));

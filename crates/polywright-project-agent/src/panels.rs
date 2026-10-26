@@ -78,6 +78,11 @@ pub(crate) const FIX_THEM: &str = "Not added (ask the panel designer again for e
 pub(crate) const RECOVERED: &str = "Finished from what their builder left when it ran out of \
     turns:";
 
+/// What the summary says before what would polish the panels added: each
+/// works, and these are left for a later pass or the user.
+pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWright's look of \
+    its screenshot noted these, and they didn't hold it back):";
+
 /// What the summary says of a panel no builder finished.
 pub(crate) const UNFINISHED: &str = "not finished";
 
@@ -96,6 +101,9 @@ pub(crate) struct Gathered {
     /// The planned panels no builder finished, nor PolyWright from what
     /// they left, each with why.
     pub(crate) unfinished: Vec<(String, String)>,
+    /// What the look found would only polish each panel accepted, by id
+    /// ([`crate::panel_look`]): said in the summary, for a later pass.
+    pub(crate) polish: std::collections::BTreeMap<String, Vec<String>>,
     /// The version each existing panel it rebuilt was at when it started.
     pub(crate) bases: std::collections::BTreeMap<String, String>,
     /// Where the run's panels are kept.
@@ -662,6 +670,15 @@ impl Gathered {
             .collect();
         if !recovered.is_empty() {
             parts.push(format!("{RECOVERED} {}.", join(&recovered)));
+        }
+        let polish: Vec<String> = self
+            .added
+            .iter()
+            .filter_map(|(id, _)| Some((id, self.polish.get(id)?)))
+            .flat_map(|(id, notes)| notes.iter().map(move |note| format!("- {id}: {note}")))
+            .collect();
+        if !polish.is_empty() {
+            parts.push(format!("{POLISH}\n{}", polish.join("\n")));
         }
         let mut missing: Vec<String> = self
             .refused

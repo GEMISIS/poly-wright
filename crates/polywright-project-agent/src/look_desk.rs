@@ -15,9 +15,13 @@
 //!    leaves the verdict, `<id>.verdict.json`, for that hash
 //!    ([`write_verdict`]). Without a camera it says at once that the look
 //!    can't be judged.
-//! 3. The check answers with the verdict: a panel whose look needs work is
-//!    refused, and its builder fixes it in the same turn, with its context,
-//!    and submits again.
+//! 3. The check answers with the verdict: a panel whose look has a blocking
+//!    finding is refused, and its builder fixes it in the same turn, with
+//!    its context, and submits again. Polish alone never refuses one: it is
+//!    kept with the panel once it lands ([`LookVerdict::polish_notes`]).
+//!    A check of the same file later says the same, without asking again
+//!    ([`verdict_on`]), so what the check last said of it keeps the
+//!    findings for whoever finishes it.
 //!
 //! Each panel is judged once per build: a check of a panel already judged
 //! (under any hash) asks nothing more, so a repair costs one more check and
@@ -77,9 +81,14 @@ pub(crate) struct LookVerdict {
     pub(crate) hash: String,
     /// What came of it.
     pub(crate) judged: Judged,
-    /// What to change, each in a sentence.
+    /// What blocks it, each in a sentence with what to change: a verdict
+    /// with any is a repair.
     #[serde(default)]
     pub(crate) problems: Vec<String>,
+    /// What would only polish it, each in a sentence with what to change:
+    /// never a reason to refuse it, kept with it for a later pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) polish: Vec<String>,
     /// In a sentence.
     #[serde(default)]
     pub(crate) summary: String,
@@ -92,26 +101,59 @@ impl LookVerdict {
             hash: hash.to_string(),
             judged: Judged::Unjudged,
             problems: Vec::new(),
+            polish: Vec::new(),
             summary: why.to_string(),
         }
     }
 
     /// What the check tells the builder about a panel `id` whose look
-    /// needs work: `None` when it doesn't.
+    /// needs work: what blocks it, then what would polish it, which is
+    /// never required. `None` when nothing blocks it.
     pub(crate) fn repair_text(&self, id: &str) -> Option<String> {
         if self.judged != Judged::Repair {
             return None;
         }
         let problems: Vec<String> = self.problems.iter().map(|p| format!("- {p}")).collect();
+        let polish = match self.polish.is_empty() {
+            true => String::new(),
+            false => format!("\n{POLISH_TOO}\n{}", listed(&self.polish)),
+        };
         Some(format!(
             "{id}: Not clean yet: it works, but PolyWright drew it and its screenshot needs \
-             work: {}\n{}\nFix the look, keeping what works, then check it again. Its \
-             screenshots are .polywright/local/panel-previews/{id}.png (with items) and \
-             {id}-empty.png (empty), in the project.",
+             work: {}\n{}{polish}\nFix what blocks it, keeping what works, then check it \
+             again. Its screenshots are .polywright/local/panel-previews/{id}.png (with \
+             items) and {id}-empty.png (empty), in the project.",
             self.summary.trim(),
             problems.join("\n")
         ))
     }
+
+    /// What would polish the panel it judged, when nothing blocks it: what
+    /// is kept with the panel once it is accepted.
+    pub(crate) fn polish_notes(&self) -> &[String] {
+        match self.judged {
+            Judged::Good => &self.polish,
+            Judged::Repair | Judged::Unjudged => &[],
+        }
+    }
+}
+
+/// What a repair says before the polish it may also do.
+pub(crate) const POLISH_TOO: &str = "Polish, which doesn't hold it back (do it only if it \
+    costs nothing more):";
+
+/// `notes`, one per line, each after "- ".
+fn listed(notes: &[String]) -> String {
+    let lines: Vec<String> = notes.iter().map(|note| format!("- {note}")).collect();
+    lines.join("\n")
+}
+
+/// The verdict left on the panel `id` in the workspace at `work` for the
+/// file whose text is `text`, if one was: what the check says again of
+/// that very file, without asking for another look.
+pub(crate) fn verdict_on(work: &Path, id: &str, text: &str) -> Option<LookVerdict> {
+    let hash = panel_hash(text);
+    read_verdict(work, id).filter(|known| known.hash == hash)
 }
 
 /// What a waiting check learned about its panel's look.

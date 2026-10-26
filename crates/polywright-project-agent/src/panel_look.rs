@@ -15,6 +15,15 @@
 //! stretched, clipped or overlapping, guidance when empty, clear labels,
 //! and the native editor the brief asks for.
 //!
+//! Muse sorts what it finds by category, and the categories by severity
+//! ([`BLOCKING`]): content missing or wrong, an empty or broken area,
+//! something unreadable or overlapping, a control missing, or a table where
+//! an editor belongs sends the panel back; a duplicate heading, emphasis,
+//! spacing, alignment or naming is polish. A panel with only polish is
+//! accepted, and its polish is kept with it, in its task's summary, for a
+//! later pass or the user: a working panel was once thrown away, twice
+//! refused for a repeated heading and a button that didn't look primary.
+//!
 //! The look is part of the builder's own check, never something that may
 //! or may not arrive in time: the check asks for it through the look desk
 //! ([`crate::look_desk`]) and waits for its verdict, within a time budget,
@@ -93,25 +102,49 @@ pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
 1200x800-point window, drawn whole: 1200 points wide and as tall as the panel scrolls, so its \
 top 800 points are what the window shows without scrolling, and the rest is what scrolling \
-shows. First with the project's items and the first one picked, then with no items. Judge it \
-against its brief and this rubric, as a demanding product designer:
-1. Layout and hierarchy: one clear heading and toolbar row at the top; sections grouped in \
-cards; a list beside its detail in a split; nothing important buried.
-2. The primary action is visible without scrolling (in the top 800 points), and looks \
-primary.
-3. Nothing is stretched to fill the window (a badge or a row as tall as the panel), clipped, \
-cut off or overlapping.
-4. With no items, the panel says what to do first, and that action is there.
-5. Labels and status read clearly, in the project's words; no status is stuck on a static \
-placeholder.
-6. Where the brief asks for an editor (pixel art, a tile map, a timeline), the panel uses that \
-editor, not a table or a form of numbers.
-Answer with one JSON object and nothing else: {\"verdict\": \"good\" or \"repair\", \
-\"problems\": [each problem in a sentence, with what to change], \"summary\": one sentence}. \
-Each problem names the element it is about by its id, in backticks, from the list of elements \
-you are given (or says \"the whole panel\"), and says which prop to change and to what: \
-\"`status` is as tall as the panel: put it in the toolbar row, not as a split pane\". \
-Say repair only for problems a user would notice; say good otherwise.";
+shows. First with the project's items and the first one picked, then with no items. The panel \
+already passed PolyWright's checks of its format, its files and its use: judge what it looks \
+like, against its brief, as a demanding product designer, and sort every finding by what it \
+is about. Each finding takes one category:
+Blocking (the panel is sent back for these alone):
+- missing: content, data or a section the brief asks for is not there.
+- wrong: it shows wrong data or content, or a status stuck on a static placeholder.
+- empty: an area shows nothing (a blank pane, tab or card) and no message says why; or, with \
+no items, nothing says what to do first.
+- broken: something is drawn broken, or shows an error.
+- unreadable: text can't be read: clipped, cut off, too faint or too small.
+- overlapping: elements overlap, or one is stretched to fill the window (a badge or a row as \
+tall as the panel).
+- controls: a control the brief asks for is not there, or the primary action is not visible \
+without scrolling (in the top 800 points).
+- editor: the brief asks for an editor (pixel art, a tile map, a timeline) and the panel shows \
+a table or a form of numbers instead.
+Polish (kept with the panel for a later pass; it is accepted with them):
+- heading: a duplicate or a missing heading or title.
+- emphasis: an action that should look primary doesn't, or the wrong one stands out.
+- spacing, alignment: uneven gaps, ragged edges, cramped or loose layout.
+- layout: grouping, order, or a list not beside its detail.
+- naming: labels or words that could be clearer or closer to the project's own.
+A finding that fits no blocking category is polish. Answer with one JSON object and nothing \
+else: {\"findings\": [{\"category\": one of the categories above, \"problem\": the finding in a \
+sentence, with what to change}], \"summary\": one sentence}. Each problem names the element it \
+is about by its id, in backticks, from the list of elements you are given (or says \"the whole \
+panel\"), and says which prop to change and to what: \"`status` is as tall as the panel: put \
+it in the toolbar row, not as a split pane\". List only what a user would notice; no findings \
+when there is nothing.";
+
+/// The categories of a finding that keeps a panel from being used or
+/// trusted ([`RUBRIC`]): only these send it back.
+pub(crate) const BLOCKING: [&str; 8] = [
+    "missing",
+    "wrong",
+    "empty",
+    "broken",
+    "unreadable",
+    "overlapping",
+    "controls",
+    "editor",
+];
 
 /// The most elements the look is told of.
 const OUTLINE_CAP: usize = 80;
@@ -142,10 +175,14 @@ pub(crate) fn outline(ui: &serde_json::Value) -> String {
 /// Muse's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct Critique {
-    /// `good` or `repair`.
+    /// What it found, each with its category ([`RUBRIC`]).
+    #[serde(default)]
+    pub(crate) findings: Vec<Finding>,
+    /// `good` or `repair`, in the answer's older shape.
     #[serde(default)]
     pub(crate) verdict: String,
-    /// What to change.
+    /// What to change, in the answer's older shape: blocking when its
+    /// verdict asks for a repair, polish otherwise.
     #[serde(default)]
     pub(crate) problems: Vec<String>,
     /// In a sentence.
@@ -153,21 +190,84 @@ pub(crate) struct Critique {
     pub(crate) summary: String,
 }
 
-impl Critique {
-    /// Whether it asks for a repair.
-    pub(crate) fn repair(&self) -> bool {
-        self.verdict.trim().eq_ignore_ascii_case("repair")
+/// One thing a look found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Finding {
+    /// A finding with its category, as [`RUBRIC`] asks.
+    Sorted {
+        /// One of [`RUBRIC`]'s categories.
+        #[serde(default)]
+        category: String,
+        /// The finding, with what to change.
+        #[serde(default)]
+        problem: String,
+    },
+    /// A finding with no category: polish.
+    Plain(String),
+}
+
+impl Finding {
+    /// Whether it keeps the panel from being used or trusted: its category
+    /// is one of [`BLOCKING`].
+    fn blocking(&self) -> bool {
+        match self {
+            Self::Sorted { category, .. } => {
+                let category = category.trim().to_lowercase();
+                BLOCKING.contains(&category.as_str())
+            }
+            Self::Plain(_) => false,
+        }
     }
 
-    /// It as the verdict on the panel file `hash`.
+    /// What it says, with its category first when it has one; nothing when
+    /// it says nothing.
+    fn said(&self) -> String {
+        let (category, problem) = match self {
+            Self::Sorted { category, problem } => (category.trim().to_lowercase(), problem.trim()),
+            Self::Plain(problem) => (String::new(), problem.trim()),
+        };
+        match (category.is_empty(), problem.is_empty()) {
+            (_, true) => String::new(),
+            (true, false) => problem.to_string(),
+            (false, false) => format!("{category}: {problem}"),
+        }
+    }
+}
+
+impl Critique {
+    /// What keeps the panel from being used or trusted, and what would
+    /// only polish it, each with what to change.
+    pub(crate) fn sorted(&self) -> (Vec<String>, Vec<String>) {
+        let (blocking, polish): (Vec<&Finding>, Vec<&Finding>) =
+            self.findings.iter().partition(|finding| finding.blocking());
+        let mut blocking: Vec<String> = blocking.into_iter().map(Finding::said).collect();
+        let mut polish: Vec<String> = polish.into_iter().map(Finding::said).collect();
+        let older = self
+            .problems
+            .iter()
+            .map(|problem| problem.trim().to_string());
+        match self.verdict.trim().eq_ignore_ascii_case("repair") {
+            true => blocking.extend(older),
+            false => polish.extend(older),
+        }
+        blocking.retain(|finding| !finding.is_empty());
+        polish.retain(|finding| !finding.is_empty());
+        (blocking, polish)
+    }
+
+    /// It as the verdict on the panel file `hash`: a repair for what is
+    /// blocking, the polish kept beside it either way.
     fn verdict(self, hash: &str) -> LookVerdict {
+        let (problems, polish) = self.sorted();
         LookVerdict {
             hash: hash.to_string(),
-            judged: match self.repair() {
-                true => Judged::Repair,
-                false => Judged::Good,
+            judged: match problems.is_empty() {
+                true => Judged::Good,
+                false => Judged::Repair,
             },
-            problems: self.problems,
+            problems,
+            polish,
             summary: self.summary,
         }
     }
@@ -362,9 +462,13 @@ impl Look {
                 return Err("Muse didn't judge it in time".to_string());
             }
         };
-        match critique.repair() {
-            true => tracing::info!(panel = %id, "a built panel's look needs a repair"),
-            false => tracing::info!(panel = %id, "a built panel looks right"),
+        let (blocking, polish) = critique.sorted();
+        let (blocking, polish) = (blocking.len(), polish.len());
+        match blocking {
+            0 => tracing::info!(panel = %id, polish, "a built panel looks right"),
+            _ => {
+                tracing::info!(panel = %id, blocking, polish, "a built panel's look needs a repair")
+            }
         }
         Ok(critique.verdict(hash))
     }

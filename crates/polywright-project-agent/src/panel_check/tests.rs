@@ -432,6 +432,7 @@ fn a_submission_that_works_is_not_accepted_until_its_look_is() {
         hash: hash.clone(),
         judged,
         problems: vec!["The text is clipped.".to_owned()],
+        polish: Vec::new(),
         summary: "Cramped.".to_owned(),
     };
     look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Repair));
@@ -441,10 +442,22 @@ fn a_submission_that_works_is_not_accepted_until_its_look_is() {
     assert_eq!(refused["ok"], false);
     assert!(text.starts_with("board: Not clean yet: it works"), "{text}");
     assert!(text.contains("- The text is clipped."));
-    // A check as the builder works never asks for a look, nor waits on one.
+    // A check as the builder works never asks for a look, nor waits on
+    // one, but says again what blocks this very file: what it last said
+    // keeps the findings, for whoever finishes the panel.
+    let (text, error) = check(&validate, Some(runner), &site, &asked);
+    assert!(error, "{text}");
+    assert!(text.starts_with("board: Not clean yet: it works"), "{text}");
+    assert!(text.contains("- The text is clipped."), "{text}");
+    let last = std::fs::read_to_string(site.work.join(super::last_file("board"))).unwrap();
+    assert_eq!(last, text);
+    // Once the file changes, the check doesn't know its look.
+    let changed = json!({"pipeui": 1, "ui": {"kind": "text", "id": "t", "text": "Hello"}});
+    put(&site.work, &file, &changed.to_string());
     let (text, error) = check(&validate, Some(runner), &site, &asked);
     assert!(!error, "{text}");
     assert!(text.starts_with("board: Clean"), "{text}");
+    put(&site.work, &file, &doc.to_string());
     // Without a runner the panel isn't used, so its look isn't asked.
     assert_eq!(
         super::validate(&validate, None, &site, &submit())["ok"],
@@ -452,6 +465,15 @@ fn a_submission_that_works_is_not_accepted_until_its_look_is() {
     );
     // Looked at and found right, it is accepted.
     look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    let accepted = super::validate(&validate, Some(runner), &site, &submit());
+    assert_eq!(accepted, json!({"ok": true}));
+    // Found only in need of polish, it is accepted too.
+    let polished = look_desk::LookVerdict {
+        problems: Vec::new(),
+        polish: vec!["heading: `t` repeats the title.".to_owned()],
+        ..verdict(look_desk::Judged::Good)
+    };
+    look_desk::write_verdict(&site.work, "board", &polished);
     let accepted = super::validate(&validate, Some(runner), &site, &submit());
     assert_eq!(accepted, json!({"ok": true}));
 }

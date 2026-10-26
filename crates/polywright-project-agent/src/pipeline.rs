@@ -142,6 +142,9 @@ pub(crate) struct Building {
     /// The planned panels no builder finished, nor PolyWright from what
     /// they left, each with why.
     pub(crate) unfinished: Vec<(String, String)>,
+    /// What the look found would only polish each panel it accepted, by
+    /// id: kept with the panel, in the task's summary, for a later pass.
+    pub(crate) polish: BTreeMap<String, Vec<String>>,
 }
 
 /// What came of one worker's answer.
@@ -187,6 +190,7 @@ impl Building {
             briefs: Vec::new(),
             recovered: BTreeSet::new(),
             unfinished: Vec::new(),
+            polish: BTreeMap::new(),
         }
     }
 
@@ -252,6 +256,7 @@ impl Building {
             landed: self.landed,
             recovered: self.recovered,
             unfinished: self.unfinished,
+            polish: self.polish,
             bases: self.bases,
             storage: self.storage,
             owned: self.owned,
@@ -738,6 +743,7 @@ impl Service {
         }
         let mut owned = building.owned.clone();
         let mut assets = None;
+        let mut polish = Vec::new();
         let refusal = match building.scope.refuses(&id, &mut owned) {
             Some(why) => Err((id, why, true)),
             None => {
@@ -750,7 +756,10 @@ impl Service {
                 let landing =
                     |id: &str| LandingAssets::new(root, project, storage, id, assets.as_ref());
                 looked_right(root, &at, &id)
-                    .and_then(|()| checked(&self.validate_panel, &output.content, at, landing))
+                    .and_then(|notes| {
+                        polish = notes;
+                        checked(&self.validate_panel, &output.content, at, landing)
+                    })
                     .and_then(|panel| self.kinds_fit(panel))
                     .and_then(|panel| {
                         let smoke = self.smoke_fit(&panel, &landing(&panel.id), root)?;
@@ -806,6 +815,10 @@ impl Service {
         building.built.push(named.clone());
         building.landed.retain(|(id, _)| *id != named.0);
         building.landed.extend(landed.then_some(named));
+        match polish.is_empty() {
+            true => building.polish.remove(&panel.id),
+            false => building.polish.insert(panel.id.clone(), polish),
+        };
         self.preview_panel(root, &panel, smoke);
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
@@ -1042,16 +1055,20 @@ struct Landing<'a> {
 
 /// Whether the panel `id`'s file `at`, in the builder's workspace at
 /// `work`, may be accepted for its look: refused, with what to change, when
-/// PolyWright judged this very file and its look needs work. A builder's
-/// submission is judged before Leviath records it, so this holds only a
+/// PolyWright judged this very file and something blocks it; otherwise
+/// what the look found would only polish it, to keep with it. A builder's
+/// submission is judged before Leviath records it, so this refuses only a
 /// panel that reached PolyWright another way.
-fn looked_right(work: &Path, at: &PanelAt<'_>, id: &str) -> Result<(), (String, String)> {
-    let hash = at.text(id).map(|text| crate::look_desk::panel_hash(&text));
-    let verdict =
-        crate::look_desk::read_verdict(work, id).filter(|known| Some(&known.hash) == hash.as_ref());
-    match verdict.and_then(|verdict| verdict.repair_text(id)) {
+fn looked_right(work: &Path, at: &PanelAt<'_>, id: &str) -> Result<Vec<String>, (String, String)> {
+    let verdict = at
+        .text(id)
+        .and_then(|text| crate::look_desk::verdict_on(work, id, &text));
+    let Some(verdict) = verdict else {
+        return Ok(Vec::new());
+    };
+    match verdict.repair_text(id) {
         Some(wrong) => Err((id.to_string(), wrong)),
-        None => Ok(()),
+        None => Ok(verdict.polish_notes().to_vec()),
     }
 }
 
