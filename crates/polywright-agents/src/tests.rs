@@ -2250,6 +2250,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     expected.extend([
         KINDS_INPUT,
         PROJECT_MAP_INPUT,
+        "setup",
         MODELS_INPUT,
         RESOLVED_MODELS_INPUT,
         AUTONOMY_INPUT,

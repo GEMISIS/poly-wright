@@ -1096,26 +1096,31 @@ fn types(needs: &[ContentNeed], direction: Direction) -> Vec<String> {
         .collect()
 }
 
-/// The backend's catalog in words, for the scout.
+/// The backend's catalog in words, for the scout and the agent creator:
+/// the models set up, those that take and make the same and call tools
+/// alike on one line (a catalog of hundreds is otherwise most of every
+/// prompt it is in), then the providers and their order.
 pub(crate) fn catalog_text((models, providers, order): &Snapshot) -> String {
     let mut text = "Configured models:\n".to_string();
-    let configured: Vec<&ModelInfo> = models.iter().filter(|model| model.configured).collect();
-    if configured.is_empty() {
+    let mut alike: Vec<(String, Vec<String>)> = Vec::new();
+    for model in models.iter().filter(|model| model.configured) {
+        let tools = match model.supports_tools {
+            true => "tool calls",
+            false => "no tool calls",
+        };
+        let (takes, makes) = (listed(&model.input_types), listed(&model.output_types));
+        let does = format!("takes {takes}; produces {makes}; {tools}");
+        let name = format!("{}/{}", model.provider, model.model);
+        match alike.iter_mut().find(|(known, _)| *known == does) {
+            Some((_, names)) => names.push(name),
+            None => alike.push((does, vec![name])),
+        }
+    }
+    if alike.is_empty() {
         text.push_str("- none\n");
     }
-    for model in configured {
-        let tools = if model.supports_tools {
-            "tool calls"
-        } else {
-            "no tool calls"
-        };
-        text.push_str(&format!(
-            "- {}/{}: takes {}; produces {}; {tools}\n",
-            model.provider,
-            model.model,
-            listed(&model.input_types),
-            listed(&model.output_types)
-        ));
+    for (does, names) in alike {
+        text.push_str(&format!("- {}: {does}\n", names.join(", ")));
     }
     text.push_str("Providers it knows:\n");
     if providers.is_empty() {

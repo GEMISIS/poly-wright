@@ -118,8 +118,15 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
             "kinds",
             "models",
             "resolved_models",
+            "setup",
             "autonomy"
         ]
+    );
+    // A project PolyWright didn't set up says only how its work flows.
+    let setup = &request.context[5].1;
+    assert!(
+        setup.starts_with("How the project's work flows, and which agent does each part:\n"),
+        "{setup}"
     );
     h.message("the assumption", &|c| {
         matches!(c, MessageContent::Assumption { text, .. } if text == "Save the read-only specialist \"Mesh checker\" for this project")

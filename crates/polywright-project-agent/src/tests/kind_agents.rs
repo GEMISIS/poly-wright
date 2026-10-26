@@ -530,6 +530,7 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
             "kinds",
             "models",
             "resolved_models",
+            "setup",
             "autonomy"
         ]
     );

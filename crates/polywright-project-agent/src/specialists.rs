@@ -85,6 +85,10 @@ pub(crate) const MODELS: &str = "models";
 /// project's media, which it uses as evidence.
 pub(crate) const RESOLVED_MODELS: &str = "resolved_models";
 
+/// The agent creator's input of what setting the project up settled
+/// ([`Service::setup_digest`]).
+pub(crate) const SETUP: &str = "setup";
+
 impl Service {
     /// create_specialist: run the agent creator as a task. Its design comes
     /// back to [`Service::designed`], and the call waits until the user has
@@ -139,7 +143,34 @@ impl Service {
             (KINDS.to_string(), self.kinds_text()),
             (MODELS.to_string(), models),
             (RESOLVED_MODELS.to_string(), self.resolved_models()),
+            (SETUP.to_string(), self.setup_digest()),
         ]);
+    }
+
+    /// What the agent creator is told setting the project up settled, so
+    /// its study reads files only for what this and `project_map` lack: how
+    /// the project's work flows and which agent does each part
+    /// ([`Service::workflow_input`]), and the slice it builds first once
+    /// that is planned.
+    pub(crate) fn setup_digest(&self) -> String {
+        let mut parts = vec![format!(
+            "How the project's work flows, and which agent does each part:\n{}",
+            self.workflow_input().trim()
+        )];
+        let slice = self.creation_record().and_then(|record| record.slice);
+        let said = |key: &str| {
+            let text = slice.as_ref().and_then(|slice| slice[key].as_str());
+            text.map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        if let Some(summary) = said("summary") {
+            parts.push(format!("The first slice the project builds: {summary}"));
+        }
+        if let Some(wire) = said("wire") {
+            parts.push(format!("How that slice comes together: {wire}"));
+        }
+        parts.join("\n\n")
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.

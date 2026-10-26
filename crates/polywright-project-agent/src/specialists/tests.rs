@@ -262,3 +262,37 @@ fn a_users_decision_is_recorded_as_theirs() {
     );
     assert_eq!(record.revert, None);
 }
+
+#[test]
+fn the_creator_hears_what_setting_the_project_up_settled() {
+    use polywright_core::conversation::CreatorMode;
+    use polywright_core::creation::CreationRecord;
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let mut record = CreationRecord::started(
+        CreatorMode::NewProject,
+        "Mage Platformer",
+        &ConversationId("c".to_string()),
+        "p",
+    );
+    record.workflow = Some("- Compose music: level -> sound, by the agent composer".to_string());
+    unit.service.begin_record(record);
+    let flow = "How the project's work flows, and which agent does each part:\n\
+                - Compose music: level -> sound, by the agent composer";
+    assert_eq!(unit.service.setup_digest(), flow);
+    // Once the slice is planned, it is said too; what it leaves out isn't.
+    unit.service.change_record(&mut |record| {
+        record.slice = Some(json!({"summary": " One playable level. ", "wire": ""}));
+    });
+    assert_eq!(
+        unit.service.setup_digest(),
+        format!("{flow}\n\nThe first slice the project builds: One playable level.")
+    );
+    unit.service.change_record(&mut |record| {
+        record.slice = Some(json!({"summary": "One level.", "wire": "Art, then the level."}));
+    });
+    assert!(
+        unit.service
+            .setup_digest()
+            .ends_with("How that slice comes together: Art, then the level.")
+    );
+}

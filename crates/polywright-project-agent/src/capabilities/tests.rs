@@ -250,6 +250,9 @@ fn the_catalog_reads_as_lines_for_the_scout() {
             model("acme", "mesh-1", true, true),
             model("plain", "text-1", true, false),
             model("off", "gone-1", false, true),
+            // Models that take and make the same share a line.
+            model("acme", "mesh-2", true, true),
+            model("other", "mesh-3", true, true),
         ],
         vec![
             provider("acme", ProviderAuth::ApiKey, true),
@@ -262,7 +265,7 @@ fn the_catalog_reads_as_lines_for_the_scout() {
     assert_eq!(
         catalog_text(&snapshot),
         "Configured models:\n\
-         - acme/mesh-1: takes text/*, model/stl; produces text/*; tool calls\n\
+         - acme/mesh-1, acme/mesh-2, other/mesh-3: takes text/*, model/stl; produces text/*; tool calls\n\
          - plain/text-1: takes text/*, model/stl; produces text/*; no tool calls\n\
          Providers it knows:\n\
          - acme (acme name): connects with an API key; set up\n\
