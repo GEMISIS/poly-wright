@@ -646,12 +646,17 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
     h.sync();
     assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 2);
     assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 4);
+    // Besides the refusals, only what opening and syncing say: the
+    // conversation, and the workspace with its pipeui panels and surfaces
+    // (which come when they come).
     assert_eq!(
         h.count(&|e| !matches!(
             e,
             Event::Notice { .. }
                 | Event::Refused { .. }
                 | Event::Workspace(_)
+                | Event::PipeSurfaces(_)
+                | Event::PipePanels(_)
                 | Event::ConversationOpened { .. }
         )),
         0

@@ -1,8 +1,8 @@
 //! File change notifications for pipeui: one recursive watch on the
 //! project root ([`Hub`]), through `notify`, debounced to [`DEBOUNCE`] with
 //! renames stitched into one event (so attached state follows its file),
-//! falling back to polling stamps every [`POLL_EVERY`] where the OS gives
-//! no notifications.
+//! falling back to polling the project's stamps every [`POLL_EVERY`] where
+//! the OS gives no notifications.
 //!
 //! Each batch of changes goes three ways: to the panels' watches whose
 //! globs match ([`Watcher`]); as the project files that changed, for web
@@ -30,7 +30,7 @@ use polywright_core::panel::{self, PanelStorage, valid_panel_id};
 use polywright_core::project_file::{self, Stamp};
 use polywright_core::store::ITEMS_DIR;
 
-use super::ports::{host_owned, matching};
+use super::ports::host_owned;
 
 /// How long changes settle before they are delivered.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(50);
@@ -339,19 +339,15 @@ impl Hub {
     }
 }
 
-/// Every file polling looks at: the files the panels watch, the panels'
-/// own files and folders, and items' records.
+/// Every file polling looks at: the project's files (as the OS's
+/// notifications would name them: the ones panels watch, and the pictures
+/// and web files the window cares about), the panels' own files and
+/// folders, and items' records.
 fn polled(shared: &Shared) -> BTreeMap<String, Stamp> {
     let root = &shared.root;
-    let globs: Vec<String> = shared
-        .subs()
-        .values()
-        .flat_map(|sub| sub.globs.clone())
-        .collect();
-    let mut paths: Vec<String> = matching(root, &globs)
-        .into_iter()
-        .map(|file| file.path)
-        .collect();
+    let mut files = Vec::new();
+    super::ports::walk(root, "", &mut files);
+    let mut paths: Vec<String> = files.into_iter().map(|file| file.path).collect();
     let panels = [PanelStorage::Committed, PanelStorage::Local]
         .map(|storage| panel::panels_dir(Path::new(""), storage));
     let items = Path::new(polywright_core::MARKER_DIR).join(ITEMS_DIR);

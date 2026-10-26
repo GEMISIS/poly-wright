@@ -355,6 +355,24 @@ fn a_polling_hub_sees_watched_files_and_panels_until_it_stops() {
 }
 
 #[test]
+fn a_polling_hub_sees_project_files_no_panel_watches() {
+    let _trace = tracing_guard();
+    let temp = TempProject::named("t").with_file("art/logo.png", "png");
+    let (on_seen, seens) = recorder();
+    let hub = Hub::start(temp.path(), on_seen, Some(Duration::from_millis(20)));
+    std::fs::write(temp.path().join("art/logo.png"), "a new png").unwrap();
+    std::fs::create_dir_all(temp.path().join("site")).unwrap();
+    std::fs::write(temp.path().join("site/index.html"), "<p>").unwrap();
+    wait_until("the picture and the page are polled", &mut || {
+        let seens = seens.lock().unwrap();
+        let files: Vec<&String> = seens.iter().flat_map(|seen| &seen.files).collect();
+        files.contains(&&"art/logo.png".to_owned())
+            && files.contains(&&"site/index.html".to_owned())
+    });
+    hub.stop();
+}
+
+#[test]
 fn the_os_notifies_a_hub_of_changes() {
     let _trace = tracing_guard();
     let temp = TempProject::named("t").with_file("docs/a.md", "a");

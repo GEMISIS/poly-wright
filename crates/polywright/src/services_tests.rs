@@ -138,6 +138,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         surroundings: Default::default(),
         live_gpu: None,
         panel_camera: None,
+        watch_poll: None,
         project,
     };
     let threads = ServiceThreads::default();

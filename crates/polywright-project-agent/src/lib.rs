@@ -174,6 +174,12 @@ pub struct ServiceParts {
     /// Draws built panels off screen for their visual check and preview;
     /// `None` skips both.
     pub panel_camera: Option<Arc<dyn PanelCamera>>,
+    /// How often pipeui's watch looks at the panels' files itself, instead
+    /// of hearing from the OS; `None` (the app) hears from the OS, polling
+    /// only where it can't. Tests poll: the OS's notifications are best
+    /// effort, and a busy machine's (macOS's `fseventsd` behind a full test
+    /// suite) can arrive tens of seconds late.
+    pub watch_poll: Option<std::time::Duration>,
 }
 
 /// Checks a pipeui panel document, reading its assets (transform sources,
