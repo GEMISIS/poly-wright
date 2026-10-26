@@ -537,3 +537,42 @@ fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
     assert_eq!(started, vec![Work::Code]);
     assert_eq!(step(&all, &record, &|_: &Piece| true), Step::Wait);
 }
+
+#[test]
+fn a_live_view_waiting_for_the_slice_is_one_more_goal_of_its_code_task() {
+    let mut record = approved(json!({"summary": "s", "code": [{"what": "the game loop"}]}));
+    record.live_view = Some("the game, playable".to_string());
+    let unit = unit(Rig::new(Vec::new()), Some(record.clone()));
+    // The scaffold landed: the client's own coder would change the same
+    // files as the slice's, so it waits.
+    unit.service.start_live_view(&home());
+    assert!(unit.rig.backend.started().is_empty());
+    built(&unit, &record);
+    let started = unit.rig.backend.started();
+    assert_eq!(started.len(), 1, "one coder, not two");
+    let code = &started[0];
+    assert_eq!(code.title, "Slice: code");
+    let goal = "Last, the live view: The user approved a live view of this project's app";
+    assert!(code.instructions.contains(goal), "{}", code.instructions);
+    let protocol = |(name, _): &(String, String)| name == "live_view_protocol";
+    assert!(code.context.iter().any(protocol));
+    let check = |line: &String| line.starts_with("`surface-test");
+    assert!(code.acceptance.iter().any(check));
+    assert_eq!(unit.service.creation_record().unwrap().live_view, None);
+}
+
+#[test]
+fn a_live_view_waiting_for_a_slice_without_code_starts_once_it_is_built() {
+    let mut record = approved(json!({"summary": "s"}));
+    record.live_view = Some("the game, playable".to_string());
+    let unit = unit(Rig::new(Vec::new()), Some(record.clone()));
+    unit.service.start_live_view(&home());
+    assert!(unit.rig.backend.started().is_empty());
+    unit.service.build_slice(&record);
+    polywright_testkit::wait_until("the client's coder to start", &mut || {
+        unit.rig.backend.started().len() == 1
+    });
+    let started = unit.rig.backend.started();
+    assert_eq!(started[0].title, "Add the live view client");
+    assert_eq!(unit.service.creation_record().unwrap().live_view, None);
+}

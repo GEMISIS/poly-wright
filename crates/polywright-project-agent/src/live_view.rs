@@ -11,12 +11,22 @@
 //!
 //! The text starts with how to run its check, `surface-test`, naming this
 //! PolyWright's own program: the app a user opened is rarely on `PATH`.
+//!
+//! A live view the user approved while setting up a new project waits for
+//! its slice: two coders in one project at once change the same files
+//! (the app's entry point, its build file), and their changes collide. The
+//! slice's code task adds the client as one more goal ([`Service::fold_live_view`]);
+//! a slice with no code, or none at all, starts the client's own coder
+//! once it is built ([`Service::start_live_view`]).
 
 use std::path::Path;
 use std::sync::Arc;
 
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::ConversationId;
+use polywright_core::conversation::CreatorMode;
+use polywright_core::creation::CreationRecord;
+use polywright_core::worker::CreationStep;
 
 use crate::service::Service;
 
@@ -31,6 +41,25 @@ pub(crate) const LIVE_VIEW_CALL: &str = "live_view";
 /// and panel planner declare it, and a project agent's graph gets it
 /// declared when a task sends it.
 pub(crate) const LIVE_VIEW_PROTOCOL: &str = "live_view_protocol";
+
+/// What the client's coder must keep: normal runs, and the project's
+/// dependencies.
+const CLIENT_CONSTRAINTS: [&str; 2] = [
+    "The client only runs when `PIPEUI_VIEW` is set, so normal runs are unchanged.",
+    "No new dependency.",
+];
+
+/// What shows the client works.
+const CLIENT_ACCEPTANCE: &str = "`surface-test -- <the app's run command>` passes, and the \
+    project's own tests still pass.";
+
+/// The client's task, for the live view the user approved, `wanted`.
+fn client_task(wanted: &str) -> String {
+    format!(
+        "The user approved a live view of this project's app in a panel: {wanted}. Add the \
+         app's small client, in its own language, from the live view protocol."
+    )
+}
 
 /// The protocol, after how to run its check with `program`, PolyWright's
 /// own program when it is known.
@@ -69,7 +98,18 @@ impl Service {
     /// never gets. The coder is an ordinary task: it works in its own
     /// copy, lands like the rest with undo, and its report reaches the
     /// Project Agent, which builds the panel from it.
+    ///
+    /// While the project's slice is still to be built it waits, and the
+    /// request is kept: the slice's code task takes it up
+    /// ([`Service::fold_live_view`]), or setting up starts it once the
+    /// slice is built.
     pub(crate) fn start_live_view(self: &Arc<Self>, agent: &ConversationId) {
+        if self
+            .creation_record()
+            .is_some_and(|record| self.slice_to_build(&record))
+        {
+            return;
+        }
         let mut wanted = None;
         self.change_record(&mut |record| wanted = record.live_view.take());
         let Some(wanted) = wanted else {
@@ -78,20 +118,9 @@ impl Service {
         let args = DispatchArgs {
             specialist: CODER.to_string(),
             title: "Add the live view client".to_string(),
-            task: format!(
-                "The user approved a live view of this project's app in a panel: {wanted}. Add \
-                 the app's small client, in its own language, from the live view protocol."
-            ),
-            constraints: vec![
-                "The client only runs when `PIPEUI_VIEW` is set, so normal runs are unchanged."
-                    .to_string(),
-                "No new dependency.".to_string(),
-            ],
-            acceptance: vec![
-                "`surface-test -- <the app's run command>` passes, and the project's own tests \
-                 still pass."
-                    .to_string(),
-            ],
+            task: client_task(&wanted),
+            constraints: CLIENT_CONSTRAINTS.map(str::to_string).to_vec(),
+            acceptance: vec![CLIENT_ACCEPTANCE.to_string()],
             live_view: true,
             items: Vec::new(),
             target: None,
@@ -110,6 +139,35 @@ impl Service {
                  add it when you're ready."
             ));
         }
+    }
+
+    /// Whether setting up as `record` says has a slice still to build: a
+    /// new project's, set up slice first.
+    pub(crate) fn slice_to_build(&self, record: &CreationRecord) -> bool {
+        record.slice_first
+            && self.slices()
+            && record.mode == CreatorMode::NewProject
+            && !record.settled(CreationStep::SliceBuild)
+    }
+
+    /// Add the live view the user approved, when it still waits, to `args`,
+    /// the slice's code task, as its last goal, with the protocol: one coder
+    /// writes the app and its client, so nothing collides. The request is
+    /// taken: no coder of its own follows.
+    pub(crate) fn fold_live_view(&self, args: &mut DispatchArgs) {
+        let mut wanted = None;
+        self.change_record(&mut |record| wanted = record.live_view.take());
+        let Some(wanted) = wanted else {
+            return;
+        };
+        args.task.push_str(&format!(
+            "\n\nLast, the live view: {}",
+            client_task(&wanted)
+        ));
+        args.constraints
+            .extend(CLIENT_CONSTRAINTS.map(str::to_string));
+        args.acceptance.push(CLIENT_ACCEPTANCE.to_string());
+        args.live_view = true;
     }
 }
 

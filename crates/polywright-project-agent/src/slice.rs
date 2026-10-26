@@ -214,6 +214,13 @@ impl Service {
         let Some((home, record)) = found.filter(|(_, record)| !record.finished) else {
             return;
         };
+        // A live view that waited for the slice starts once it is built.
+        let built = self.slices()
+            && record.mode == CreatorMode::NewProject
+            && record.settled(CreationStep::SliceBuild);
+        if built && record.live_view.is_some() {
+            self.start_live_view(&home);
+        }
         match next(&record, self.slices()) {
             Next::PlanSlice => self.plan_slice(&record),
             Next::Approve => self.approve_slice(&home, &record),

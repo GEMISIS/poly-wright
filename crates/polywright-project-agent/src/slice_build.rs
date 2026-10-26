@@ -418,8 +418,8 @@ impl Service {
         let started = match piece.work {
             Work::Items => Err(self.save_slice_items(plan)),
             Work::Code => {
-                let (task, acceptance) = code_brief(plan, commands);
-                self.start_coder(&piece.part, "Slice: code", task, acceptance, plan)
+                let brief = code_brief(plan, commands);
+                self.start_coder((&piece.part, true), "Slice: code", brief, plan)
             }
             Work::Media(at) => self.start_media(&piece.part, &plan.media[at]),
             Work::Wire => {
@@ -428,11 +428,13 @@ impl Service {
                     plan.wire.trim(),
                     done_lines(record)
                 );
-                self.start_coder(&piece.part, "Slice: wire it up", task, Vec::new(), plan)
+                let part = (piece.part.as_str(), false);
+                self.start_coder(part, "Slice: wire it up", (task, Vec::new()), plan)
             }
             Work::Smoke => {
                 let task = format!("{SMOKE_TASK}\n\n{}", commands.join("\n"));
-                self.start_coder(&piece.part, "Slice: smoke run", task, Vec::new(), plan)
+                let part = (piece.part.as_str(), false);
+                self.start_coder(part, "Slice: smoke run", (task, Vec::new()), plan)
             }
         };
         let Err(outcome) = started else {
@@ -461,14 +463,14 @@ impl Service {
         words
     }
 
-    /// Start a coder task of the slice, as `part`, held to `acceptance`.
-    /// Err says why it could not start.
+    /// Start a coder task of the slice, as `part`, held to `acceptance`;
+    /// the slice's code task (`code`) also adds the live view client that
+    /// waits for it. Err says why it could not start.
     fn start_coder(
         self: &Arc<Self>,
-        part: &str,
+        (part, code): (&str, bool),
         title: &str,
-        task: String,
-        acceptance: Vec<String>,
+        (task, acceptance): (String, Vec<String>),
         plan: &SlicePlanned,
     ) -> Result<(), String> {
         let definition = self.catalog.specialist(CODER).cloned();
@@ -477,8 +479,13 @@ impl Service {
         let mut args = setup_args(CODER, title, task);
         args.constraints.push(SLICE_SCOPE.to_string());
         args.acceptance = acceptance;
-        let request = vec![("request".to_string(), plan.summary.clone())];
-        self.launch_part(part, args, definition, request)
+        if code {
+            self.fold_live_view(&mut args);
+        }
+        let mut context = vec![("request".to_string(), plan.summary.clone())];
+        let program = std::env::current_exe().ok();
+        context.extend(crate::live_view::give(&args, program.as_deref()));
+        self.launch_part(part, args, definition, context)
             .map(drop)
             .map_err(|why| format!("couldn't start: {why}"))
     }
