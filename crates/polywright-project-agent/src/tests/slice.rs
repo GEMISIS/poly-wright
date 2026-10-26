@@ -444,14 +444,16 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
     let review = reached(&mut h, CreationStep::GapReview, StepState::Running);
     assert_eq!(
         review.detail.as_deref(),
-        Some("Sending 2 gaps back to the panel planner")
+        Some("Sending 1 gap back to the panel planner")
     );
     let again = h.task_started();
     let request = started(&h, &again);
     let asked = context(&request, "request");
     assert!(asked.contains(GAPS_BACK), "{asked}");
+    // Only the job no panel was planned for goes back; the rest is
+    // reported.
     assert!(
-        asked.contains("- The kind enemy is edited in no panel."),
+        !asked.contains("- The kind enemy is edited in no panel."),
         "{asked}"
     );
     assert!(
@@ -496,6 +498,47 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         text.contains("- The kind enemy is edited in no panel."),
         "{text}"
     );
+    assert_eq!(finished(&mut h), home);
+    h.stop();
+}
+
+#[test]
+fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
+    let (mut h, home, deriver) = existing();
+    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
+    // Two panels are planned, one for the job; only the other is built.
+    let plan = json!({"panels": [
+        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
+        {"id": "enemies", "title": "enemies", "brief": "b", "jobs": ["tune-enemy"]}
+    ], "notes": ""});
+    let designer = h.task_started();
+    assert_eq!(started(&h, &designer).specialist, PANEL_DESIGNER);
+    finish(&h, &designer, TaskStatus::Succeeded, &plan.to_string());
+    build(&mut h, &designer, "notes", &[]);
+    // No job is left that no panel was planned for: no gap round.
+    let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
+    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    let notice = h.message("the gaps", &|content| {
+        matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
+    });
+    let MessageContent::Notice { text, .. } = notice.content else {
+        unreachable!()
+    };
+    assert!(
+        text.contains(
+            "- The job tune-enemy has no panel: enemies was planned for it, but not added."
+        ),
+        "{text}"
+    );
+    let designers: std::collections::BTreeSet<TaskId> = h
+        .rig
+        .backend
+        .started()
+        .into_iter()
+        .filter(|request| request.specialist == PANEL_DESIGNER)
+        .map(|request| request.task)
+        .collect();
+    assert_eq!(designers.len(), 1, "only the starting panels' designer ran");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
