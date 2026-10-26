@@ -41,6 +41,45 @@ fn the_check_stage_routes_what_polywright_decided_on_spark() {
     }
 }
 
+/// The repair round builds again only what PolyWright refused or no
+/// builder finished, each from the files its builder left.
+#[test]
+fn the_repair_round_resumes_only_refused_or_unfinished_panels() {
+    let catalog = catalog();
+    let graph = &catalog.panel_builder.graph;
+    let stage = |name: &str| {
+        stages(graph)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .expect("a stage")
+            .clone()
+    };
+    let check = prompt(&stage("check"));
+    assert!(
+        check.contains("under \"Lines for `repairs`\": append them as they are"),
+        "{check}"
+    );
+    let repair = stage("repair");
+    let split = repair["mode"]["fan_out"]["split_prompt"]
+        .as_str()
+        .expect("a split prompt");
+    let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "one item per panel `repairs` names and no other",
+        "each one PolyWright refused or no builder finished; never a panel that was added",
+        "Your earlier files are in the workspace",
+        ".polywright/local/panel-check/refusals/<id>.md",
+        "Start from them",
+    ] {
+        assert!(split.contains(phrase), "the repair round says {phrase:?}");
+    }
+    // Its builders start at the finisher, from the panel's file.
+    assert_eq!(
+        repair["mode"]["fan_out"]["workers_available"][0]["stage"],
+        PANEL_BUILDER_STAGE
+    );
+}
+
 /// Builders called context_read with a section named `context`, which no
 /// stage has: Leviath's pointer to a routed answer says it "is in your
 /// context under the 'reading' heading". Every builder that may call it

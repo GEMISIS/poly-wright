@@ -21,7 +21,7 @@ use crate::pipeline::Phase;
 use crate::pipeline::tests::{known, live, record, task, track};
 use crate::tests::designer::put;
 use crate::tests::support::Rig;
-use crate::verdict::{CHECK_DIR, REFUSED_FILE, UNFINISHED_HEAD};
+use crate::verdict::{CHECK_DIR, REFUSED_FILE, REPAIRS_HEAD, UNFINISHED_HEAD};
 
 /// The fixtures: panel files real builders left, each in a folder named for
 /// what went wrong.
@@ -322,7 +322,9 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     let unfinished = format!(
         "\n{UNFINISHED_HEAD}\n## level-forge (unfinished)\n\n{refused}\n\n{}\n\n\
          ## notes (unfinished)\n\n{ran_out}\n\n{NEVER_CHECKED}\n\n\
-         ## missing (unfinished)\n\n{ran_out}\n\n{NO_FILE_SAID}\n",
+         ## missing (unfinished)\n\n{ran_out}\n\n{NO_FILE_SAID}\n\n{REPAIRS_HEAD}\n\
+         - board: refused: not a panel\n- level-forge: unfinished: {refused}\n\
+         - notes: unfinished: {ran_out}\n- missing: unfinished: {ran_out}\n",
         said.trim()
     );
     assert!(told.ends_with(&unfinished), "{told}");

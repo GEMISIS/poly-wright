@@ -175,11 +175,35 @@ pub(crate) fn write_refusals(
     for (id, said) in unfinished {
         text.push_str(&format!("\n## {id} (unfinished)\n\n{}\n", said.trim()));
     }
+    text.push_str(&repair_lines(refused, unfinished));
     let text = text.trim_start().to_string();
     if std::fs::read_to_string(&list).is_ok_and(|was| was == text) {
         return Ok(());
     }
     std::fs::write(list, text)
+}
+
+/// What [`REFUSED_FILE`] says before the lines for `repairs`.
+pub(crate) const REPAIRS_HEAD: &str = "# Lines for `repairs`\n\nOne per panel above, and only \
+    those: every other planned panel was added. Append each to `repairs` as it is, to be finished \
+    from the files its builder left (or to `failed` only when building it again can't fix it).\n";
+
+/// The lines the check stage copies into `repairs`, one per panel
+/// PolyWright refused or no builder finished: its id, then "refused:" or
+/// "unfinished:" and the first line of why. Nothing when there are none.
+fn repair_lines(refused: &[(String, String, String)], unfinished: &[(String, String)]) -> String {
+    let first = |text: &str| text.trim().lines().next().unwrap_or_default().to_string();
+    let refused = refused
+        .iter()
+        .map(|(id, why, _)| format!("- {id}: refused: {}", first(why)));
+    let unfinished = unfinished
+        .iter()
+        .map(|(id, said)| format!("- {id}: unfinished: {}", first(said)));
+    let lines: Vec<String> = refused.chain(unfinished).collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("\n{REPAIRS_HEAD}\n{}\n", lines.join("\n")),
+    }
 }
 
 impl Service {

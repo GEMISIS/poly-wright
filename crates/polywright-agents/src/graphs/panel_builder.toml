@@ -563,7 +563,9 @@ panel. What you read is already in your prompt under `reading`: never call
 context_read to see it again (there is no section called `context`).
 
 For each panel refused.md lists, and no other, record it once
-(context_append), with its id first, then why:
+(context_append), with its id first, then why. refused.md ends with these
+lines ready made, under "Lines for `repairs`": append them as they are.
+Each panel goes in one of two regions:
 - in `repairs`, to have it built again in the repair round, from the files
   its builder left: a refused panel (say "refused:" and what refused.md
   says) or an unfinished one (say "unfinished:" and its first error);
@@ -618,15 +620,17 @@ max_items = 6
 on_worker_failure = "continue"
 max_attempts = 3
 split_prompt = """
-Call fan_out once, with one item per panel `repairs` names and no other:
-its id, and its inputs exactly as that panel's item in `briefs` gives them,
+Call fan_out once, with one item per panel `repairs` names and no other
+(each one PolyWright refused or no builder finished; never a panel that was
+added): its id, and its inputs exactly as that panel's item in `briefs` gives them,
 as a JSON array of objects (never a string), with this added at the end of
 its task, filled
 in from `repairs`: "An earlier build of this panel was not added: <what
 `repairs` says about it>. Your earlier files are in the workspace, the
 panel's file among them, and what the check last said of it is in
 .polywright/local/panel-check/last/<id>.md; a submission PolyWright refused
-is in .polywright/local/panel-check/<id>.json. In your first reply, read
+is in .polywright/local/panel-check/<id>.json, and how often it was refused
+in .polywright/local/panel-check/refusals/<id>.md. In your first reply, read
 your brief, the panel's file and that last check at once, with read_files;
 explore nothing else. Start from them, fix what is wrong in the panel's
 file, all of it at once, check it with polywright__check_panel until it is
