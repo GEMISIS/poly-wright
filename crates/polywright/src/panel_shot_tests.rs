@@ -312,3 +312,35 @@ fn a_panel_is_drawn_with_the_sprite_sheet_its_item_landed_with() {
     let picture = image::load_from_memory(&png).unwrap().to_rgba8();
     assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
 }
+
+/// The live run's Art Review previewed a sprite as its JSON index ("The
+/// image format could not be determined"): a picture of an animated part
+/// is its key frame.
+#[test]
+fn a_preview_of_an_animated_part_is_drawn_as_its_key_frame() {
+    let root = tempfile::tempdir().unwrap();
+    sprite_project(root.path());
+    let doc = json!({
+        "pipeui": 1, "id": "art", "title": "Art",
+        "ui": {"kind": "image", "id": "view", "height": 240, "fit": "contain", "alt": "Sprite"},
+        "sources": {"heroes": {"kind": "items", "of": "hero"}},
+        "transforms": {"open": {"kind": "builtin", "name": "selection",
+                                "config": {"slot": "sprite", "first": true}}},
+        "pipes": [
+            {"from": "heroes.value", "to": "open.items"},
+            {"from": "open.part", "to": "view.src"}
+        ]
+    });
+    let runner = pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let states =
+        polywright_project_agent::project_panel_states(&doc, &NoAssets, &runner, root.path());
+    let compiled = states.compiled.expect("the panel compiles");
+    let project = root.path().to_path_buf();
+    let files = move |path: &str| std::fs::read(project.join(path)).ok().map(Into::into);
+    let png = OffscreenCamera::new(None)
+        .shoot(&compiled, &states.populated, SHOT_SIZE, &files)
+        .unwrap();
+    std::fs::write(shots().join("sprite-preview.png"), &png).unwrap();
+    let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
+}
