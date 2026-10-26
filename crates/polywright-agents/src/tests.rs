@@ -865,7 +865,7 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "# The project's items",
         "set `target` to the item its output fills",
         "not a generic generator",
-        "model/obj",
+        "model/stl",
         "If they declined",
         "if they dismiss it",
         "land in the project on their own",

@@ -600,7 +600,8 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
 /// Stage requirements from the blueprint's graph. A declared input need is
 /// attached only to stages whose visible regions accept that type by name
 /// or family; it never becomes an implicit requirement of every tool-using
-/// stage, and a region that takes anything (`*/*`) attaches nothing.
+/// stage, a region that takes anything (`*/*`) attaches nothing, and one
+/// that `registry` says is text ([`needs_a_model`]) is never attached.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,

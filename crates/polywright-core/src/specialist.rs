@@ -120,15 +120,21 @@ pub struct ProjectSpecialist {
 impl ProjectSpecialist {
     /// What its models have to read and write: its own `needs`, then what
     /// reading the kinds it consumes and writing the kinds it produces
-    /// takes in `catalog`. A slot's types count unless `registry` says they
-    /// are text, which every model reads and writes, or the slot takes
-    /// anything (`*/*`), which names no type. Each need is listed once.
+    /// takes in `catalog`. A type counts, declared or a slot's, unless
+    /// `registry` says it is text, which every model reads and writes, or it
+    /// is anything (`*/*`), which names no type ([`needs_a_model`]). Each
+    /// need is listed once.
     pub fn content_needs(
         &self,
         catalog: &KindCatalog,
         registry: &MimeRegistry,
     ) -> Vec<ContentNeed> {
-        let mut needs = self.needs.clone();
+        let mut needs: Vec<ContentNeed> = self
+            .needs
+            .iter()
+            .filter(|need| needs_a_model(&need.mime, registry))
+            .cloned()
+            .collect();
         let sides = [
             (&self.consumes, Direction::Read, "it reads"),
             (&self.produces, Direction::Write, "it makes"),
@@ -429,6 +435,8 @@ accepts = ["*/*", "text/*"]
         let mut agent = specialist();
         agent.consumes = ["character", "scene", "note"].map(kind_ref).to_vec();
         agent.produces = ["shot.frame", "shot", "nope"].map(kind_ref).to_vec();
+        // OBJ meshes are text, which every model reads; STL ones are not.
+        agent.needs[0].mime = "model/stl".to_string();
         let registry = MimeRegistry::builtin();
         let listed: Vec<(String, Direction, String)> = agent
             .content_needs(&story(), &registry)
@@ -439,7 +447,7 @@ accepts = ["*/*", "text/*"]
         assert_eq!(
             listed,
             vec![
-                row("model/obj", Direction::Read, "it reads the meshes"),
+                row("model/stl", Direction::Read, "it reads the meshes"),
                 row("image/*", Direction::Read, "it reads a character's sheet"),
                 row("image/png", Direction::Write, "it makes a shot's frame"),
                 row("image/*", Direction::Write, "it makes a shot's frame"),
@@ -451,6 +459,33 @@ accepts = ["*/*", "text/*"]
         agent.produces = vec![kind_ref("scene")];
         assert_eq!(agent.content_needs(&story(), &registry), vec![]);
         assert!(!needs_a_model("not a type", &registry));
+    }
+
+    #[test]
+    fn a_declared_text_need_takes_no_model() {
+        let registry = MimeRegistry::builtin();
+        let need = |mime: &str, direction| ContentNeed {
+            mime: mime.to_string(),
+            direction,
+            why: "it reads its settings".to_string(),
+            purpose: None,
+        };
+        let mut agent = specialist();
+        agent.name = "Game Coder".to_string();
+        agent.consumes.clear();
+        agent.produces.clear();
+        agent.needs = vec![
+            need("application/toml", Direction::Read),
+            need("application/vnd.foo+json", Direction::Read),
+            need("text/markdown", Direction::Write),
+            need("*/*", Direction::Read),
+        ];
+        assert_eq!(agent.content_needs(&story(), &registry), vec![]);
+        agent.needs.push(need("audio/wav", Direction::Read));
+        assert_eq!(
+            agent.content_needs(&story(), &registry),
+            vec![need("audio/wav", Direction::Read)]
+        );
     }
 
     #[test]

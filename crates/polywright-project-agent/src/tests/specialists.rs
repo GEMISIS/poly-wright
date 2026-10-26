@@ -364,11 +364,11 @@ fn an_assumed_design_that_cannot_be_saved_is_an_error() {
 #[test]
 fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadable() {
     let mut mesh_need = obj_json();
-    mesh_need["mime"] = json!("application/x-mesh");
+    mesh_need["mime"] = json!("model/x-mesh");
     let mut blueprint: serde_json::Value =
         serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).expect("draft is JSON");
     blueprint["graph"]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["application/x-mesh"]}]);
+        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
     blueprint["graph"]["stages"][0]["layout"]["regions"] =
         blueprint["graph"]["layout"]["regions"].clone();
     let mut h = designed(
@@ -532,12 +532,12 @@ fn a_stop_while_checking_starts_no_creator() {
 fn the_agents_list_has_routes_and_statuses() {
     let rig = Rig::new(Vec::new());
     let mut mesh_need = obj();
-    mesh_need.mime = "application/x-mesh".to_string();
+    mesh_need.mime = "model/x-mesh".to_string();
     let mut mesh_checker = mine("mesh-checker", vec![mesh_need], true);
     mesh_checker.graph["stages"][0]["model"]["models"] =
         json!([{"provider": "acme", "model": "mesh-1"}]);
     mesh_checker.graph["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["application/x-mesh"]}]);
+        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
     mesh_checker.graph["stages"][0]["layout"]["regions"] =
         mesh_checker.graph["layout"]["regions"].clone();
     let mut tidy = mine("tidy", Vec::new(), false);
@@ -545,9 +545,7 @@ fn the_agents_list_has_routes_and_statuses() {
     rig.store.inner.save_specialist(&mesh_checker).unwrap();
     rig.store.inner.save_specialist(&tidy).unwrap();
     let mut mesh_model = mesh_model(true);
-    mesh_model
-        .input_types
-        .push("application/x-mesh".to_string());
+    mesh_model.input_types.push("model/x-mesh".to_string());
     rig.backend
         .inner
         .on_models(Ok(vec![mesh_model, muse()]))

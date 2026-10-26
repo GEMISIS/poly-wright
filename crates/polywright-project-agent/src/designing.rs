@@ -27,7 +27,7 @@ use polywright_core::capability::routing::{self, MediaRouting};
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
-    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, stage_models,
+    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, needs_a_model, stage_models,
 };
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
@@ -321,7 +321,10 @@ impl Service {
             read_only,
             focus: chosen_focus(draft.focus.as_deref(), args.focus.as_deref()),
             regions: region_choices,
-            needs: merged(&declared, &repair::all_content(&needs)),
+            needs: merged(&declared, &repair::all_content(&needs))
+                .into_iter()
+                .filter(|need| needs_a_model(&need.mime, &registry))
+                .collect(),
             route: None,
             model_reason: draft.model_reason,
             graph,

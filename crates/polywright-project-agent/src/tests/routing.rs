@@ -18,7 +18,7 @@ use super::support::*;
 pub(crate) fn obj() -> ContentNeed {
     ContentNeed {
         purpose: None,
-        mime: "model/obj".to_string(),
+        mime: "model/stl".to_string(),
         direction: Direction::Read,
         why: "it reads the meshes".to_string(),
     }
@@ -26,7 +26,7 @@ pub(crate) fn obj() -> ContentNeed {
 
 /// [`obj`] as the model writes it.
 pub(crate) fn obj_json() -> Value {
-    json!({"mime": "model/obj", "direction": "read", "why": "it reads the meshes"})
+    json!({"mime": "model/stl", "direction": "read", "why": "it reads the meshes"})
 }
 
 /// A model that reads meshes and takes tools, on `acme`.

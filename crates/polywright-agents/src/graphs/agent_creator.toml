@@ -340,7 +340,7 @@ format written out in full.
   its report. Use `task`'s focus when it gives one. Leave it out only for an
   agent whose work goes wherever each task leads.
 - needs: the content its model must handle that its kinds do not already
-  say, each {"mime": "model/obj", "direction": "read" or "write", "why": "a
+  say, each {"mime": "model/stl", "direction": "read" or "write", "why": "a
   few words"}. Leave it empty when consumes and produces say it. A need that
   makes media also has "purpose": what the media is for, in one or two
   lowercase words joined by "_", such as "music", "speech", "sound_effect",
@@ -566,12 +566,12 @@ never touch .polywright/; do not commit, push or switch branches.
 
 # An example
 For "check the game's 3D meshes for holes and flipped normals", which reads
-model/obj and changes nothing:
+model/stl and changes nothing:
 {"id": "mesh-checker", "name": "Mesh checker", "description": "Checks the
-project's 3D meshes (.obj) for holes, flipped normals and stray vertices, by
+project's 3D meshes (.stl) for holes, flipped normals and stray vertices, by
 reading them, and reports each problem with its file and face. Give it the
 meshes to check. It never changes a file.", "read_only": true, "needs":
-[{"mime": "model/obj", "direction": "read", "why": "it reads the meshes"}],
+[{"mime": "model/stl", "direction": "read", "why": "it reads the meshes"}],
 "graph": {"title": "Mesh checker", "entry": "inspect", ...}}
 Its graph has the shape of `examples`: an "inspect" stage that reads the
 meshes and appends each problem to findings, then a "report" output stage,
