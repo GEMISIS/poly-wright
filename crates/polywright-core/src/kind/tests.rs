@@ -522,6 +522,46 @@ extensions = ["level"]
 }
 
 #[test]
+fn leviath_s_mime_rows_layer_over_the_built_in_ones() {
+    use leviath_core::mime::TokenRule;
+    use leviath_core::mime::registry::MimeRow;
+
+    let level = MimeRow {
+        family: Some("document".to_string()),
+        text: Some(true),
+        tokens: Some(TokenRule::PerByte(0.25)),
+        extensions: Some(vec!["level".to_string()]),
+        ..MimeRow::default()
+    };
+    let wav = MimeRow {
+        text: Some(false),
+        ..MimeRow::default()
+    };
+    let rows = BTreeMap::from([
+        ("application/x-level".to_string(), level),
+        ("audio/wav".to_string(), wav),
+    ]);
+    let registry = leviath_registry(&rows).unwrap();
+    let found = registry.from_extension("level").unwrap();
+    assert_eq!(found.as_str(), "application/x-level");
+    let info = registry.info(&found);
+    assert_eq!(
+        (info.family.as_str(), info.source.as_str()),
+        ("document", LEVIATH_MIME_SOURCE)
+    );
+    // A row Leviath doesn't list keeps the built-in one.
+    let png = registry.info(&MimeType::parse("image/png").unwrap());
+    assert!(!png.text);
+    assert_eq!(png.source, "builtin");
+    let project: toml::Table = toml::from_str("[\"audio/wav\"]\nfamily = \"speech\"\n").unwrap();
+    let layered = project_registry(&registry, &project).unwrap();
+    let wav = layered.info(&MimeType::parse("audio/wav").unwrap());
+    assert_eq!((wav.family.as_str(), wav.text), ("speech", false));
+    let bad = BTreeMap::from([("png".to_string(), MimeRow::default())]);
+    assert!(leviath_registry(&bad).is_err());
+}
+
+#[test]
 fn a_kind_ref_names_its_kind_s_slots_and_the_one_a_file_fills() {
     let shot = kind(
         r#"

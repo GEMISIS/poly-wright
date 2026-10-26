@@ -272,6 +272,169 @@ fn servers(cursor: Option<&str>, rows: Value) -> Reply {
     data(json!({ "mcpServers": { "cursor": cursor, "results": rows } }))
 }
 
+fn mime_page(cursor: Option<&str>, rows: Value) -> Reply {
+    data(json!({ "mimeRows": { "cursor": cursor, "results": rows } }))
+}
+
+fn mime_shape(mime_type: &str, text: bool, tokens: Value) -> Value {
+    json!({
+        "mimeType": mime_type, "family": if text { "text" } else { "image" },
+        "isText": text, "extensions": [], "magic": null, "standIn": null,
+        "tokens": tokens,
+    })
+}
+
+#[tokio::test]
+async fn mime_rows_are_read_page_by_page_with_every_token_rule() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightMimeRows",
+        mime_page(
+            Some("c1"),
+            json!([
+                mime_shape("text/x-a", true, json!({ "__typename": "PerByteOutput", "tokensPerByte": 0.25 })),
+                mime_shape("image/x-b", false, json!({ "__typename": "PerPixelOutput", "pixelsPerToken": 750, "max": 1600 })),
+                mime_shape("audio/x-c", false, json!({ "__typename": "PerSecondOutput", "tokensPerSecond": 32 })),
+            ]),
+        ),
+    )
+    .on(
+        "PolywrightMimeRows",
+        mime_page(
+            None,
+            json!([
+                mime_shape("application/x-d", false, json!({ "__typename": "PerPageOutput", "tokensPerPage": 258 })),
+                mime_shape("application/x-e", false, json!({ "__typename": "FixedOutput", "tokens": 85 })),
+                { "mimeType": "image/png", "extensions": ["png"], "magic": "89504E47" },
+            ]),
+        ),
+    );
+    let rows = mime_rows(&client, T).await.expect("rows");
+    let tokens: Vec<(&str, Option<TokenRule>)> = rows
+        .iter()
+        .map(|(key, row)| (key.as_str(), row.tokens))
+        .collect();
+    assert_eq!(
+        tokens,
+        [
+            ("application/x-d", Some(TokenRule::PerPage(258))),
+            ("application/x-e", Some(TokenRule::Fixed(85))),
+            ("audio/x-c", Some(TokenRule::PerSecond(32))),
+            ("image/png", None),
+            (
+                "image/x-b",
+                Some(TokenRule::PerPixel {
+                    divisor: 750,
+                    max: 1600
+                })
+            ),
+            ("text/x-a", Some(TokenRule::PerByte(0.25))),
+        ]
+    );
+    let png = &rows["image/png"];
+    assert_eq!(
+        (png.text, png.magic.as_deref(), png.extensions.clone()),
+        (None, Some("89504E47"), Some(vec!["png".to_string()]))
+    );
+    assert_eq!(rows["text/x-a"].text, Some(true));
+    assert_eq!(rows["text/x-a"].check, None);
+    let pages = mock.requests("PolywrightMimeRows");
+    assert_eq!(pages[1].variables["after"], "c1");
+}
+
+#[tokio::test]
+async fn mime_rows_stop_at_the_page_cap_and_report_a_failure() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightMimeRows", mime_page(Some("again"), json!([])));
+    assert_eq!(mime_rows(&client, T).await, Ok(MimeRows::new()));
+    assert_eq!(mock.requests("PolywrightMimeRows").len(), MAX_MIME_PAGES);
+    let (refusing, client) = self::mock().await;
+    refusing.on("PolywrightMimeRows", gql_error("FORBIDDEN", "not allowed"));
+    assert!(mime_rows(&client, T).await.is_err());
+}
+
+#[tokio::test]
+async fn a_mime_row_write_sends_only_what_it_sets_and_reads_the_row_back() {
+    let (mock, client) = mock().await;
+    let back = mime_shape(
+        "application/x-thing",
+        true,
+        json!({ "__typename": "PerByteOutput", "tokensPerByte": 0.25 }),
+    );
+    mock.on(
+        "PolywrightUpsertMimeRow",
+        data(json!({ "upsertMimeRow": { "mimeRow": back } })),
+    );
+    let bare = MimeRow {
+        text: Some(true),
+        ..MimeRow::default()
+    };
+    let written = upsert_mime_row(&client, "application/x-thing", &bare, T)
+        .await
+        .expect("written");
+    assert_eq!(written.family.as_deref(), Some("text"));
+    let full = MimeRow {
+        family: Some("model".into()),
+        text: Some(false),
+        tokens: Some(TokenRule::PerByte(0.5)),
+        extensions: Some(vec!["thing".into()]),
+        magic: Some("CAFE".into()),
+        stand_in: Some("[a thing]".into()),
+        check: Some("never_sent".into()),
+    };
+    upsert_mime_row(&client, "model/x-thing", &full, T)
+        .await
+        .expect("written");
+    let rules = [
+        TokenRule::PerPixel {
+            divisor: 750,
+            max: 1600,
+        },
+        TokenRule::PerSecond(32),
+        TokenRule::PerPage(258),
+        TokenRule::Fixed(85),
+    ];
+    for rule in rules {
+        let row = MimeRow {
+            tokens: Some(rule),
+            ..MimeRow::default()
+        };
+        upsert_mime_row(&client, "model/x-thing", &row, T)
+            .await
+            .expect("written");
+    }
+    let sent: Vec<Value> = mock
+        .requests("PolywrightUpsertMimeRow")
+        .into_iter()
+        .map(|request| request.variables["request"]["row"].clone())
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            json!({ "mimeType": "application/x-thing", "isText": true }),
+            json!({
+                "mimeType": "model/x-thing", "family": "model", "isText": false,
+                "extensions": ["thing"], "magic": "CAFE", "standIn": "[a thing]",
+                "tokens": { "perByte": 0.5 },
+            }),
+            json!({ "mimeType": "model/x-thing", "tokens": { "perPixel": { "pixelsPerToken": 750, "max": 1600 } } }),
+            json!({ "mimeType": "model/x-thing", "tokens": { "perSecond": 32 } }),
+            json!({ "mimeType": "model/x-thing", "tokens": { "perPage": 258 } }),
+            json!({ "mimeType": "model/x-thing", "tokens": { "fixed": 85 } }),
+        ]
+    );
+    let (refusing, client) = self::mock().await;
+    refusing.on(
+        "PolywrightUpsertMimeRow",
+        gql_error("FORBIDDEN", "admin only"),
+    );
+    assert!(
+        upsert_mime_row(&client, "model/x-thing", &bare, T)
+            .await
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn mcp_servers_are_read_page_by_page_without_the_broken_ones() {
     let (mock, client) = mock().await;

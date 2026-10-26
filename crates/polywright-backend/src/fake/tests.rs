@@ -807,3 +807,41 @@ fn recorded_calls_never_show_a_key() {
     let shown = format!("{:?}", credentials.stored());
     assert!(!shown.contains("sk-secret"), "{shown}");
 }
+
+#[tokio::test]
+async fn mime_rows_and_row_writes_play_in_order_and_are_recorded() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let toml = MimeRow {
+        text: Some(true),
+        ..MimeRow::default()
+    };
+    assert_eq!(backend.mime_rows().await, Ok(MimeRows::new()));
+    let key = || "application/x-thing".to_string();
+    assert_eq!(
+        backend.upsert_mime_row(key(), toml.clone()).await,
+        Ok(toml.clone())
+    );
+    let down = BackendError::Unavailable("lev is not running".to_string());
+    let rows = MimeRows::from([(key(), toml.clone())]);
+    backend
+        .on_mime_rows(Err(down.clone()))
+        .on_mime_rows(Ok(rows.clone()))
+        .on_upsert_mime_row(Err(down.clone()));
+    assert_eq!(backend.mime_rows().await, Err(down.clone()));
+    assert_eq!(backend.mime_rows().await, Ok(rows.clone()));
+    assert_eq!(backend.mime_rows().await, Ok(rows));
+    assert_eq!(
+        backend.upsert_mime_row(key(), MimeRow::default()).await,
+        Err(down)
+    );
+    let calls = backend.calls();
+    assert_eq!(calls[0], FakeBackendCall::MimeRows);
+    assert_eq!(
+        calls[1],
+        FakeBackendCall::UpsertMimeRow {
+            mime_type: key(),
+            row: toml,
+        }
+    );
+    assert_eq!(calls.len(), 6);
+}

@@ -26,7 +26,6 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use leviath_core::mime::MimeRegistry;
 use polywright_backend::{InteractionAnswer, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::project_map::{self, ProjectMap};
 use polywright_core::task::{TaskResult, TaskStatus};
@@ -114,7 +113,7 @@ impl Service {
             return map;
         }
         let scan = project_map::scan(&self.project.root);
-        let map = ProjectMap::scanned(&scan, &MimeRegistry::builtin());
+        let map = ProjectMap::scanned(&scan, &self.kept_registry());
         self.state().scanned = Some((Instant::now(), map.clone()));
         map
     }

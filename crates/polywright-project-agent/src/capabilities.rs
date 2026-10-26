@@ -151,6 +151,7 @@ impl Service {
             (Ok(models), Ok((providers, order))) => {
                 let snapshot = (models, providers, order);
                 self.keep_snapshot(&snapshot);
+                self.refresh_mime_rows();
                 Ok(snapshot)
             }
             (Err(error), _) | (_, Err(error)) => Err(format!(

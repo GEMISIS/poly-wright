@@ -25,7 +25,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use leviath_core::mime::registry::RegistryError;
+use leviath_core::mime::registry::{MimeRow, RegistryError};
 use leviath_core::mime::{MimeRegistry, MimeType, parse_pattern};
 use pipeui_core::path::{ProjectPath, is_node_id};
 use pipeui_core::schema;
@@ -67,6 +67,10 @@ pub const CORE_KINDS: [&str; 8] = [
 /// The source name a project's own mime rows are layered under, as a
 /// blueprint's are layered under `blueprint`.
 pub const PROJECT_MIME_SOURCE: &str = "project";
+
+/// The source name Leviath's own mime rows are layered under
+/// ([`leviath_registry`]).
+pub const LEVIATH_MIME_SOURCE: &str = "leviath";
 
 /// The file pattern a [`Layout`] uses when it names none: the item's id,
 /// the slot and the file's extension, such as `mira-sheet.png`.
@@ -999,6 +1003,18 @@ pub fn project_registry(
     rows: &toml::Table,
 ) -> Result<MimeRegistry, RegistryError> {
     base.layered(rows, PROJECT_MIME_SOURCE)
+}
+
+/// The built-in registry with Leviath's own rows on top, under
+/// [`LEVIATH_MIME_SOURCE`]: the rows `mimeRows` lists, each as it resolves
+/// in Leviath, including the ones the user or an agent added to its
+/// `mime_types.toml`. A row Leviath's registry would refuse refuses them
+/// all.
+pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry, RegistryError> {
+    // Every field of a row is a plain value, so writing it as TOML cannot
+    // fail.
+    let table = toml::Table::try_from(rows).unwrap_or_default();
+    MimeRegistry::builtin().layered(&table, LEVIATH_MIME_SOURCE)
 }
 
 pub mod adopt;

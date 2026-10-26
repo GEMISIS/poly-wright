@@ -39,7 +39,6 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::Utc;
-use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedSlot, StepBy, WorkflowStep,
@@ -234,7 +233,7 @@ impl Service {
     /// catalog can't be read.
     fn unreached(&self, args: &ProposeProjectArgs) -> Vec<String> {
         let (catalog, _) = KindCatalog::with_project(kind_defs(&args.kinds).0);
-        let registry = MimeRegistry::builtin();
+        let registry = self.base_registry();
         let needs: Vec<(&ProposedAgent, Vec<ContentNeed>)> = args
             .agents
             .iter()

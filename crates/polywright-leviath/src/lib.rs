@@ -18,9 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
-    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, MimeRows,
+    Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
@@ -720,6 +721,21 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             catalog::mcp_servers(&live.client, self.sidecar.timings().request).await
         })
+    }
+
+    fn mime_rows(&self) -> BoxFuture<'_, Result<MimeRows, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::mime_rows(&live.client, self.sidecar.timings().request).await
+        })
+    }
+
+    fn upsert_mime_row(
+        &self,
+        mime_type: String,
+        row: MimeRow,
+    ) -> BoxFuture<'_, Result<MimeRow, BackendError>> {
+        Box::pin(async move { self.write_mime_row(&mime_type, &row).await })
     }
 
     fn worker_outputs(
