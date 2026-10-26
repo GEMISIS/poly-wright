@@ -2904,7 +2904,8 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         pairs(&[
             ("build_sections", "llm_choice"),
             (PANEL_BUILDER_STAGE, "llm_choice"),
-            (PANEL_BUILDER_STAGE, "error")
+            (PANEL_BUILDER_STAGE, "error"),
+            (PANEL_BUILDER_STAGE, "max_iterations")
         ])
     );
     let into_sections = edges
@@ -3003,7 +3004,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         assert_eq!(region.expect(name)["kind"], "clearable", "{name}");
     }
     // Only the builders carry the panel format; the summary starts afresh.
-    for name in ["build", "build_sections", "check", "repair"] {
+    for name in ["build", "check", "repair"] {
         assert_eq!(
             designer_stage(graph, name)["hide"],
             json!(["guide"]),
