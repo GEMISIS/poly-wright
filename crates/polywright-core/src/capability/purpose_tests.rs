@@ -1,11 +1,7 @@
 //! Models are chosen by what the media is for, not only by its type.
 
-use chrono::DateTime;
-
-use super::resolve::{
-    Catalog, META, Scope, StageNeed, StagePick, reason, reason_in, resolve, stand_ins,
-};
-use super::routing::{MediaRouting, RouteRule, RuleSource, resolve_routed};
+use super::resolve::{Catalog, Scope, StageNeed, StagePick, reason, reason_in, resolve, stand_ins};
+use super::routing::{UnfitMarks, resolve_routed};
 use super::*;
 
 fn model(provider: &str, id: &str, outputs: &[&str], configured: bool) -> ModelInfo {
@@ -71,23 +67,6 @@ fn catalog<'a>(models: &'a [ModelInfo], providers: &'a [ProviderInfo]) -> Catalo
         providers,
         order: &[],
     }
-}
-
-fn old_rule(models: &[&str], purpose: Option<&str>) -> RouteRule {
-    RouteRule {
-        mime: "audio/*".to_string(),
-        direction: Direction::Write,
-        scope: Scope::Agent,
-        models: models.iter().map(|s| s.to_string()).collect(),
-        source: RuleSource::Auto,
-        reason: "chosen before".to_string(),
-        decided_at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
-        purpose: purpose.map(str::to_string),
-    }
-}
-
-fn tables(project: MediaRouting) -> (MediaRouting, MediaRouting) {
-    (project, MediaRouting::default())
 }
 
 #[test]
@@ -159,16 +138,7 @@ fn a_tts_model_is_not_picked_for_sound_effects_even_when_it_is_the_only_audio_ma
     };
 
     assert_eq!(resolve(&effect, &catalog, Scope::Agent), expected);
-    let stale = MediaRouting {
-        rules: vec![old_rule(&["gpt-4o-mini-tts"], Some("sound_effect"))],
-        unfit: Vec::new(),
-    };
-    let routed = resolve_routed(
-        &effect,
-        &catalog,
-        Scope::Agent,
-        (&stale, &MediaRouting::default()),
-    );
+    let routed = resolve_routed(&effect, &catalog, Scope::Agent, &UnfitMarks::default());
     assert_eq!(routed.pick, expected);
 }
 
@@ -274,81 +244,19 @@ fn a_provider_the_catalog_does_not_list_is_not_offered() {
 }
 
 #[test]
-fn a_stale_rule_for_a_speech_model_is_replaced_when_the_rules_are_read() {
-    let models = [speech_chat(), lyria(true)];
-    let providers = [provider("openai", true), provider("google", true)];
-    let cat = catalog(&models, &providers);
-    let stale = old_rule(&["gpt-audio-mini"], None);
-    let mut project = MediaRouting {
-        rules: vec![stale],
-        unfit: Vec::new(),
-    };
-    let (user, _) = tables(MediaRouting::default());
-    let routed = resolve_routed(&music("render"), &cat, Scope::Agent, (&project, &user));
-    assert_eq!(routed.pick.route().unwrap().model, "lyria-3-pro-preview");
-    let fresh = routed.record.unwrap();
-    assert_eq!(fresh.purpose.as_deref(), Some("music"));
-    // Recording it takes the stale purpose-less rule out.
-    assert!(project.record(fresh));
-    assert_eq!(project.rules.len(), 1);
-    assert_eq!(project.rules[0].models, vec!["google/lyria-3-pro-preview"]);
-    // The same choice kept next time.
-    let again = resolve_routed(&music("render"), &cat, Scope::Agent, (&project, &user));
-    assert_eq!(again.pick, routed.pick);
-    assert_eq!(again.record, None);
-    // And a speech need for the same type still uses the speech model.
-    let speech = StageNeed {
-        purpose: Some("speech".to_string()),
-        ..music("narrate")
-    };
-    let narrated = resolve_routed(&speech, &cat, Scope::Agent, (&project, &user));
-    assert_eq!(narrated.pick.route().unwrap().model, "gpt-audio-mini");
-}
-
-#[test]
-fn a_kept_rule_for_an_unverified_model_gives_way_to_a_verified_one() {
-    let providers = [provider("acme", true), provider("google", true)];
-    let kept = MediaRouting {
-        rules: vec![old_rule(&["tunesmith-1"], Some("music"))],
-        unfit: Vec::new(),
-    };
-    let user = MediaRouting::default();
-    let only = [mystery()];
-    let routed = resolve_routed(
-        &music("render"),
-        &catalog(&only, &providers),
-        Scope::Agent,
-        (&kept, &user),
-    );
-    assert_eq!(routed.pick.route().unwrap().model, "tunesmith-1");
-    assert_eq!(routed.record, None);
-    let both = [mystery(), lyria(true)];
-    let routed = resolve_routed(
-        &music("render"),
-        &catalog(&both, &providers),
-        Scope::Agent,
-        (&kept, &user),
-    );
-    assert_eq!(routed.pick.route().unwrap().model, "lyria-3-pro-preview");
-    assert!(routed.record.is_some());
-}
-
-#[test]
 fn a_model_a_run_showed_cannot_do_it_is_no_longer_chosen() {
     let models = [mystery()];
     let providers = [provider("acme", true), provider("google", false)];
-    let mut project = MediaRouting::default();
+    let mut project = UnfitMarks::default();
     assert!(project.mark_unfit("acme/tunesmith-1", "Music", "400 unsupported request"));
     assert!(!project.mark_unfit("tunesmith-1", "music", "again"));
     assert!(project.is_unfit("tunesmith-1", "music"));
     assert!(!project.is_unfit("tunesmith-1", "speech"));
-    assert!(!project.is_empty());
-    let user = MediaRouting::default();
     let routed = resolve_routed(
         &music("render"),
         &catalog(&models, &providers),
         Scope::Agent,
-        (&project, &user),
+        &project,
     );
     let StagePick::Connect { offer } = routed.pick else {
         panic!("not an offer");
@@ -363,62 +271,9 @@ fn a_model_a_run_showed_cannot_do_it_is_no_longer_chosen() {
         &plain,
         &catalog(&models, &providers),
         Scope::Agent,
-        (&project, &user),
+        &project,
     );
     assert_eq!(routed.pick.route().unwrap().model, "tunesmith-1");
-}
-
-#[test]
-fn rules_for_different_purposes_sit_side_by_side_and_the_users_governs_all() {
-    let mut table = MediaRouting::default();
-    let music_rule = old_rule(&["lyria-3-pro-preview"], Some("music"));
-    let speech_rule = old_rule(&["gpt-audio-mini"], Some("speech"));
-    assert!(table.record(music_rule.clone()));
-    assert!(table.record(speech_rule));
-    assert_eq!(table.rules.len(), 2);
-    // Nothing new to record.
-    assert!(!table.record(music_rule));
-    // A purpose-less automatic rule whose model suits the purpose stays.
-    let fine = old_rule(&["lyria-3-pro-preview"], None);
-    table.set(fine);
-    assert!(table.record(old_rule(&["lyria-3-pro-preview", "x"], Some("music"))));
-    assert_eq!(table.rules.len(), 3);
-    // One a run showed cannot do it goes.
-    table.set(old_rule(&["tunesmith-1"], None));
-    table.mark_unfit("tunesmith-1", "music", "no");
-    assert!(table.record(old_rule(&["google/lyria-3-pro-preview"], Some("music"))));
-    assert!(
-        table
-            .rules
-            .iter()
-            .all(|rule| rule.models != ["tunesmith-1"])
-    );
-    // The user's rule has no purpose and governs every need of its type.
-    let mut user = old_rule(&["muse-audio-1"], None);
-    user.source = RuleSource::User;
-    let models = [model(META, "muse-audio-1", &["audio/*"], true), lyria(true)];
-    let providers = [provider("google", true), provider(META, true)];
-    let none = MediaRouting::default();
-    let routed = resolve_routed(
-        &music("render"),
-        &catalog(&models, &providers),
-        Scope::Agent,
-        (
-            &MediaRouting::default(),
-            &MediaRouting {
-                rules: vec![user.clone()],
-                unfit: Vec::new(),
-            },
-        ),
-    );
-    assert_eq!(routed.pick.route().unwrap().model, "muse-audio-1");
-    // And hides an automatic rule of the same type in what is in effect.
-    let both = MediaRouting {
-        rules: vec![user, old_rule(&["lyria-3-pro-preview"], Some("music"))],
-        unfit: Vec::new(),
-    };
-    assert_eq!(super::routing::effective(&both, &none).len(), 1);
-    assert_eq!(super::routing::effective(&table, &none).len(), 2);
 }
 
 #[test]
@@ -474,69 +329,4 @@ fn the_providers_unverified_models_ride_along_in_the_offer_the_table_makes() {
     };
     assert_eq!(offer.provider.id, "google");
     assert_eq!(offer.models, vec![other]);
-}
-
-fn user_rule(models: &[&str], purpose: Option<&str>) -> RouteRule {
-    RouteRule {
-        source: RuleSource::User,
-        ..old_rule(models, purpose)
-    }
-}
-
-fn effect() -> StageNeed {
-    StageNeed {
-        stage: "render_effect".to_string(),
-        writes: vec!["audio/*".to_string()],
-        purpose: Some("sound_effect".to_string()),
-        ..StageNeed::default()
-    }
-}
-
-fn routed_model(need: &StageNeed, rules: Vec<RouteRule>, models: &[ModelInfo]) -> Option<String> {
-    let providers = [provider("google", true), provider("acme", true)];
-    let user = MediaRouting {
-        rules,
-        unfit: Vec::new(),
-    };
-    let routed = resolve_routed(
-        need,
-        &catalog(models, &providers),
-        Scope::Agent,
-        (&MediaRouting::default(), &user),
-    );
-    routed.pick.route().map(|route| route.model.clone())
-}
-
-#[test]
-fn a_purposeless_rule_for_a_music_model_does_not_take_sound_effects() {
-    let models = [lyria(true), mystery()];
-    let rule = user_rule(&["lyria-3-pro-preview"], None);
-    assert_eq!(
-        routed_model(&effect(), vec![rule.clone()], &models),
-        Some("tunesmith-1".to_string())
-    );
-    assert_eq!(
-        routed_model(&music("render"), vec![rule], &models),
-        Some("lyria-3-pro-preview".to_string())
-    );
-}
-
-#[test]
-fn a_purposeless_rule_that_only_names_unfit_models_yields_to_the_next_rule() {
-    let models = [lyria(true), mystery()];
-    let rules = vec![
-        user_rule(&["lyria-3-pro-preview"], None),
-        user_rule(&["tunesmith-1"], None),
-    ];
-    assert_eq!(
-        routed_model(&effect(), rules, &models),
-        Some("tunesmith-1".to_string())
-    );
-}
-
-#[test]
-fn a_rule_for_a_purpose_never_picks_a_model_unfit_for_it() {
-    let models = [lyria(true)];
-    let rule = user_rule(&["lyria-3-pro-preview"], Some("sound_effect"));
-    assert_eq!(routed_model(&effect(), vec![rule], &models), None);
 }

@@ -54,7 +54,7 @@ fn a_stage_waits_for_a_provider_or_for_anything_at_all() {
 #[test]
 fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
     let snapshot = snapshot();
-    let tables = (&MediaRouting::default(), &MediaRouting::default());
+    let tables = &UnfitMarks::default();
     let render = StageNeed {
         purpose: None,
         stage: "render".to_string(),
@@ -111,7 +111,7 @@ fn a_stage_is_covered_by_a_model_it_names_that_is_set_up_and_fits() {
 #[test]
 fn a_browsing_stage_is_not_covered_by_a_model_without_tools_or_room() {
     let (mut models, providers, order) = snapshot();
-    let tables = (&MediaRouting::default(), &MediaRouting::default());
+    let tables = &UnfitMarks::default();
     let browse = StageNeed {
         stage: "explore".to_string(),
         tools: true,
@@ -187,7 +187,7 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
             models: vec![name.to_string()],
         }]
     };
-    let none = MediaRouting::default();
+    let none = UnfitMarks::default();
     let (models, providers, order) = snapshot();
     let with = |extra: &[ModelInfo]| {
         let mut all = models.clone();
@@ -201,20 +201,10 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
 
     // An unknown model covers the stage while nothing made for music is set up.
     let alone = with(std::slice::from_ref(&mystery));
-    assert!(covered(
-        &music,
-        &pinned("tunesmith-1"),
-        &alone,
-        (&none, &none)
-    ));
+    assert!(covered(&music, &pinned("tunesmith-1"), &alone, &none));
     // A speech model is known not to make music.
     let speechy = with(std::slice::from_ref(&speech));
-    assert!(!covered(
-        &music,
-        &pinned("gpt-audio-mini"),
-        &speechy,
-        (&none, &none)
-    ));
+    assert!(!covered(&music, &pinned("gpt-audio-mini"), &speechy, &none));
     let tts_only = with(std::slice::from_ref(&speech_tts));
     let effect = StageNeed {
         purpose: Some("sound_effect".to_string()),
@@ -224,22 +214,17 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
         &effect,
         &pinned("gpt-4o-mini-tts"),
         &tts_only,
-        (&none, &none)
+        &none
     ));
-    // A run showed the model can't: either table's mark uncovers it.
-    let mut marked = MediaRouting::default();
+    // A run showed the model can't: its mark uncovers it.
+    let mut marked = UnfitMarks::default();
     marked.mark_unfit("tunesmith-1", "music", "refused");
-    assert!(!covered(
-        &music,
-        &pinned("tunesmith-1"),
-        &alone,
-        (&marked, &none)
-    ));
+    assert!(!covered(&music, &pinned("tunesmith-1"), &alone, &marked));
     assert!(!covered(
         &music,
         &pinned("acme/tunesmith-1"),
         &alone,
-        (&none, &marked)
+        &marked
     ));
     // A mark for another purpose changes nothing.
     assert!(covered(
@@ -249,20 +234,15 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
         },
         &pinned("tunesmith-1"),
         &alone,
-        (&marked, &none)
+        &marked
     ));
     // Once a model made for music is set up, the unknown one gives way.
     let both = with(&[mystery, lyria]);
-    assert!(!covered(
-        &music,
-        &pinned("tunesmith-1"),
-        &both,
-        (&none, &none)
-    ));
+    assert!(!covered(&music, &pinned("tunesmith-1"), &both, &none));
     assert!(covered(
         &music,
         &pinned("lyria-3-pro-preview"),
         &both,
-        (&none, &none)
+        &none
     ));
 }

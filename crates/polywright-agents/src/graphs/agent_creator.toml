@@ -30,7 +30,7 @@
 # of some and produces items of others. `kinds` lists the project's kinds,
 # `models` the models the user can reach, and `resolved_models` the best
 # capability match PolyWright finds for each media type the kinds keep, read
-# and made, with the routing rules in effect. Use it as evidence when
+# and made. Use it as evidence when
 # selecting the stage models; it does not rewrite the graph. A design that makes pictures, video, sound or
 # 3D models puts each on an output stage (`mode = "output"`,
 # `output_routing`, declared artifacts). The definition itself specifies each
@@ -108,7 +108,7 @@ binds = [{ region = "models" }]
 [[graph.inputs]]
 name = "resolved_models"
 type = { kind = "text", multiline = true }
-description = "The models PolyWright chose for the project's media, read and made, and the routing rules in effect: what each stage that handles media runs on."
+description = "The models PolyWright finds for the project's media, read and made: evidence for what each stage that handles media declares."
 binds = [{ region = "resolved_models" }]
 
 [[graph.inputs]]

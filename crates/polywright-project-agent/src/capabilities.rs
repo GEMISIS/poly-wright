@@ -32,7 +32,7 @@ use std::time::Duration;
 use polywright_backend::BackendError;
 use polywright_backend::tools::{CheckCapabilityArgs, DispatchArgs, ScoutReport};
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
-use polywright_core::capability::routing::{self, MediaRouting};
+use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{
     self, CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, Direction, ModelInfo,
     ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding,
@@ -169,15 +169,14 @@ impl Service {
         Ok(self.status_for(needs, &snapshot))
     }
 
-    /// Where `needs`, one agent stage's, stand as the resolver picks under
-    /// the routing tables ([`stage_status`]).
+    /// Where `needs`, one agent stage's, stand as the resolver picks
+    /// ([`stage_status`]).
     pub(crate) fn status_for(
         &self,
         needs: &[ContentNeed],
         snapshot: &Snapshot,
     ) -> CapabilityStatus {
-        let (project, user) = self.routing_tables();
-        stage_status(needs, snapshot, (&project, &user))
+        stage_status(needs, snapshot, &self.unfit_marks())
     }
 
     /// check_capability: the status in words, led by whether Meta's Muse
@@ -781,13 +780,13 @@ impl Service {
     }
 }
 
-/// Where `needs`, one agent stage's, stand as the resolver picks them
-/// under `tables`: the model to route to, a provider to connect, or
-/// nothing known.
+/// Where `needs`, one agent stage's, stand as the resolver picks them,
+/// passing over what `unfit` marks: the model to route to, a provider to
+/// connect, or nothing known.
 pub(crate) fn stage_status(
     needs: &[ContentNeed],
     (models, providers, order): &Snapshot,
-    tables: (&MediaRouting, &MediaRouting),
+    unfit: &UnfitMarks,
 ) -> CapabilityStatus {
     let side = |direction: Direction| {
         needs
@@ -809,7 +808,7 @@ pub(crate) fn stage_status(
         providers,
         order,
     };
-    match routing::resolve_routed(&need, &catalog, Scope::Agent, tables).pick {
+    match routing::resolve_routed(&need, &catalog, Scope::Agent, unfit).pick {
         StagePick::Model { route, .. } => CapabilityStatus::Available { route },
         StagePick::Connect { offer } => CapabilityStatus::NeedsProvider { offer },
         StagePick::Offload { .. } | StagePick::Unknown { .. } => CapabilityStatus::Unknown,

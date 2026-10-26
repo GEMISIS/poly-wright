@@ -81,9 +81,8 @@ pub(crate) const KINDS: &str = "kinds";
 /// The agent creator's input of the models the user can reach.
 pub(crate) const MODELS: &str = "models";
 
-/// The agent creator's input of the models PolyWright picked for the
-/// project's media, and the routing rules in effect, which it uses as they
-/// are.
+/// The agent creator's input of the models PolyWright finds for the
+/// project's media, which it uses as evidence.
 pub(crate) const RESOLVED_MODELS: &str = "resolved_models";
 
 impl Service {
@@ -377,7 +376,7 @@ impl Service {
             .any(|(_, stages)| !stages.is_empty())
             .then(|| self.snapshot().ok())
             .flatten();
-        let tables = snapshot.as_ref().map(|_| self.routing_tables());
+        let unfit = snapshot.as_ref().map(|_| self.unfit_marks());
         list.extend(specialists.into_iter().map(|(specialist, stages)| {
             let needs = match &kinds {
                 Some((catalog, registry)) => specialist.content_needs(catalog, registry),
@@ -386,13 +385,11 @@ impl Service {
             let named = stage_models(&specialist.graph);
             let stages: Vec<StageStatus> = snapshot
                 .as_ref()
-                .zip(tables.as_ref())
-                .map(|(snapshot, (project, user))| {
+                .zip(unfit.as_ref())
+                .map(|(snapshot, unfit)| {
                     stages
                         .iter()
-                        .map(|stage| {
-                            stage_status_declared(stage, &named, snapshot, (project, user))
-                        })
+                        .map(|stage| stage_status_declared(stage, &named, snapshot, unfit))
                         .collect()
                 })
                 .unwrap_or_default();

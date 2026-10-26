@@ -21,7 +21,6 @@ pub const SETTINGS_SECTIONS: &[&str] = &[
     "model",
     "media",
     "project",
-    "project-media",
     "workspace",
     "decisions",
     "setup",

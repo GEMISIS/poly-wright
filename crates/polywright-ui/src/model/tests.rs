@@ -628,75 +628,23 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
 }
 
 #[test]
-fn the_routing_tables_and_candidates_are_kept_for_the_settings_screens() {
-    use polywright_core::capability::Direction;
-    use polywright_core::capability::resolve::Scope;
-    use polywright_core::capability::routing::{RoutingLevel, RoutingView};
+fn finding_a_model_tries_a_settings_refusal_again() {
+    use polywright_core::capability::{ContentNeed, Direction};
     let mut model = Model::default();
-    let view = RoutingView::default();
-    model.apply(Event::Routing(Box::new(view.clone())), 0.0);
-    assert_eq!(model.routing.view.as_deref(), Some(&view));
-    model.apply(
-        Event::RouteCandidates {
-            mime: "video/*".to_string(),
-            direction: Direction::Write,
-            scope: Scope::Agent,
-            models: Vec::new(),
-            providers: Vec::new(),
-        },
-        0.0,
-    );
-    let listed = model.routing.candidates.as_ref().expect("kept");
-    assert_eq!(
-        (listed.mime.as_str(), listed.direction, listed.scope),
-        ("video/*", Direction::Write, Scope::Agent)
-    );
-    assert!(listed.models.is_empty() && listed.providers.is_empty());
-    // A rule change tries a settings refusal again; reading shows nothing
-    // pending.
     model.apply(
         Event::Refused {
             subject: Subject::Settings,
-            message: "Not a content type.".to_string(),
+            message: "Could not read which models.".to_string(),
         },
         0.0,
     );
     assert!(model.setup.refusal.is_some());
-    let clear = Command::ClearRouteRule {
-        level: RoutingLevel::Project,
-        mime: "video/*".to_string(),
+    model.sent(&Command::FindModel(ContentNeed {
+        mime: "audio/*".to_string(),
         direction: Direction::Write,
-        scope: Scope::Agent,
-    };
-    model.sent(&clear);
-    assert_eq!(model.setup.refusal, None);
-    model.sent(&Command::LoadRouting);
-    model.sent(&Command::ListRouteCandidates {
-        mime: "video/*".to_string(),
-        direction: Direction::Write,
-        scope: Scope::Agent,
-    });
-    model.apply(
-        Event::Refused {
-            subject: Subject::Settings,
-            message: "Again.".to_string(),
-        },
-        0.0,
-    );
-    let rule = polywright_core::capability::routing::RouteRule {
+        why: String::new(),
         purpose: None,
-        mime: "video/*".to_string(),
-        direction: Direction::Write,
-        scope: Scope::Agent,
-        models: vec!["google/veo-3.1-fast".to_string()],
-        source: polywright_core::capability::routing::RuleSource::User,
-        reason: String::new(),
-        decided_at: chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("time"),
-    };
-    model.sent(&Command::SetRouteRule {
-        level: RoutingLevel::User,
-        rule,
-    });
+    }));
     assert_eq!(model.setup.refusal, None);
 }
 

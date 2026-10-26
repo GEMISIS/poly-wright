@@ -36,14 +36,11 @@ pub enum SettingsSection {
     Notifications,
     /// The model and its key.
     Model,
-    /// Which models read and make each kind of content, for every project:
-    /// the user's own routing table.
+    /// Finding a model for some content: a request the provider scout
+    /// answers, connecting what it finds in Leviath.
     Media,
     /// This project's own configuration: name, description, kind, tools.
     Project,
-    /// Which models read and make each kind of content in this project:
-    /// its routing table, with the automatic choices made for it.
-    ProjectMedia,
     /// Where generated panels' files are kept.
     Workspace,
     /// The user's default autonomy.
@@ -57,13 +54,12 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// Every section, in the order the list shows them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Notifications,
         Self::Model,
         Self::Media,
         Self::Project,
-        Self::ProjectMedia,
         Self::Workspace,
         Self::Decisions,
         Self::Setup,
@@ -87,7 +83,6 @@ impl SettingsSection {
             Self::Model => "Model",
             Self::Media => "Models & media",
             Self::Project => "This project",
-            Self::ProjectMedia => "Project models",
             Self::Workspace => "Workspace",
             Self::Decisions => "Decisions & autonomy",
             Self::Setup => "Setup",
@@ -104,7 +99,6 @@ impl SettingsSection {
             Self::Model => "model",
             Self::Media => "media",
             Self::Project => "project",
-            Self::ProjectMedia => "project-media",
             Self::Workspace => "workspace",
             Self::Decisions => "decisions",
             Self::Setup => "setup",
@@ -125,7 +119,6 @@ impl SettingsSection {
             Self::Model => Icon::Chat,
             Self::Media => Icon::Picture,
             Self::Project => Icon::Folder,
-            Self::ProjectMedia => Icon::Cube,
             Self::Workspace => Icon::Panel,
             Self::Decisions => Icon::Book,
             Self::Setup => Icon::Check,

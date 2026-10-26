@@ -9,9 +9,8 @@
 //! | General | appearance, the background chime, the projects folder |
 //! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
 //! | Model | the API key, where it is kept, the model |
-//! | Models & media | which models read and make each kind of content, for every project |
+//! | Models & media | find a model for some content: the provider scout looks, and what it finds is connected in Leviath |
 //! | This project | name, description, kind, tools and the project's own autonomy |
-//! | Project models | the same, for this project, with the automatic choices made for it |
 //! | Workspace | where panel files are kept: in the project, or on this Mac only; in a project that uses git, whether each landed task is committed |
 //! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |
@@ -32,7 +31,6 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Margin, Ui, vec2};
 use polywright_audio::Cue;
-use polywright_core::capability::routing::RoutingLevel;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::worker::split_details;
@@ -40,8 +38,6 @@ use polywright_core::worker::split_details;
 use super::{Out, UiState, setup_checklist};
 use crate::frame_stats::FrameStats;
 use crate::icons::{self, Icon};
-use crate::model::agents::Agents;
-use crate::model::routing::Routing;
 use crate::model::setup::SetupState;
 use crate::prefs::Prefs;
 use crate::screens::settings::SettingsSection;
@@ -234,10 +230,6 @@ pub(crate) struct ProjectCtx<'a, 'o> {
     pub(crate) setup: &'a SetupState,
     /// The project's own configuration, once read; `None` when it has none.
     pub(crate) config: Option<&'a ProjectManifest>,
-    /// The routing tables, for Models & media and Project models.
-    pub(crate) routing: &'a Routing,
-    /// The project's agents, to say which use each rule.
-    pub(crate) agents: &'a Agents,
     /// What the window remembers.
     pub(crate) ui_state: &'a mut UiState,
     /// Commands for the project's service.
@@ -269,9 +261,8 @@ pub(crate) fn project_section(
         SettingsSection::Notifications => notifications::show(ui, user),
         SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
         SettingsSection::Model => model::show(ui, project, now),
-        SettingsSection::Media => media::show(ui, project, RoutingLevel::User, now),
+        SettingsSection::Media => media::show(ui, project),
         SettingsSection::Project => project::show(ui, project, now),
-        SettingsSection::ProjectMedia => media::show(ui, project, RoutingLevel::Project, now),
         SettingsSection::Workspace => workspace::show(ui, project, now),
         SettingsSection::Decisions => autonomy::show(ui, project, now),
         SettingsSection::Setup => {

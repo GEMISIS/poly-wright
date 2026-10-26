@@ -23,7 +23,7 @@ use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDr
 use polywright_core::capability::resolve::{
     Catalog, Scope, StageNeed, StagePick, bare_id, resolve, stand_ins,
 };
-use polywright_core::capability::routing::{self, MediaRouting};
+use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
@@ -271,7 +271,7 @@ impl Service {
         let mixed = repair::mixed_purposes(&needs, &graph);
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
-        let (project, user) = self.routing_tables();
+        let unfit = self.unfit_marks();
         let mut model_issues = Vec::new();
         for (need, routed) in needs.iter().zip(&routed) {
             if need.text_only() {
@@ -284,12 +284,12 @@ impl Service {
             // A declared model that runs it, what it reads that the model
             // doesn't take standing in as text, is the author's choice.
             let runs = matches!(
-                stage_status_declared(need, &named, &snapshot, (&project, &user)).status,
+                stage_status_declared(need, &named, &snapshot, &unfit).status,
                 CapabilityStatus::Available { .. }
             );
             if has_declared_models
                 && !runs
-                && !declared_supports(need, &named, &snapshot, (&project, &user))
+                && !declared_supports(need, &named, &snapshot, &unfit)
                 && let Some(name) = routed.pick.name()
             {
                 model_issues.push(format!(
@@ -421,14 +421,14 @@ impl Service {
             return Ok(Ready::Run(Box::new(definition)));
         }
         let snapshot = self.snapshot()?;
-        let (project, user) = self.routing_tables();
+        let unfit = self.unfit_marks();
         // A stage runs on a model it declares: one that handles its content,
         // or the best of them, what it reads that the model doesn't take
         // reaching it as text standing in.
         let uncovered: Vec<StageNeed> = media
             .into_iter()
             .filter(|need| {
-                let declared = stage_status_declared(need, &named, &snapshot, (&project, &user));
+                let declared = stage_status_declared(need, &named, &snapshot, &unfit);
                 declared_names(need, &named).is_empty()
                     || !matches!(declared.status, CapabilityStatus::Available { .. })
             })
@@ -473,7 +473,7 @@ pub(crate) fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
 }
 
 /// Where `need`'s stage stands on the models it declares in `named`, as
-/// `snapshot` and the routing `tables` say, without recording anything:
+/// `snapshot` says, passing over what `unfit` marks:
 ///
 /// - a declared model set up now that handles its content runs it;
 /// - one that would, with its provider still to connect, waits ([`waits`]);
@@ -486,18 +486,18 @@ pub(crate) fn stage_status_declared(
     need: &StageNeed,
     named: &[StageModels],
     snapshot: &Snapshot,
-    (project, user): (&MediaRouting, &MediaRouting),
+    unfit: &UnfitMarks,
 ) -> StageStatus {
     let (models, providers, order) = snapshot;
     let names = declared_names(need, named);
-    let unfit = |model: &ModelInfo| {
-        need.purpose.as_deref().is_some_and(|purpose| {
-            project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)
-        })
+    let marked = |model: &ModelInfo| {
+        need.purpose
+            .as_deref()
+            .is_some_and(|purpose| unfit.is_unfit(&model.model, purpose))
     };
     let declared: Vec<ModelInfo> = models
         .iter()
-        .filter(|model| !unfit(model) && names.iter().any(|name| is_named(model, name)))
+        .filter(|model| !marked(model) && names.iter().any(|name| is_named(model, name)))
         .cloned()
         .collect();
     let all = Catalog {
@@ -516,13 +516,12 @@ pub(crate) fn stage_status_declared(
         status,
         stand_in_reads,
     };
-    let tables = (project, user);
     if names.is_empty() {
-        let pick = routing::resolve_routed(need, &all, Scope::Agent, tables).pick;
+        let pick = routing::resolve_routed(need, &all, Scope::Agent, unfit).pick;
         let missed = stand_ins(need, &pick, &all);
         return status(as_status(&pick), missed);
     }
-    if covered(need, named, snapshot, tables) {
+    if covered(need, named, snapshot, unfit) {
         let route = names.iter().find_map(|name| {
             declared.iter().find(|model| {
                 model.configured && is_named(model, name) && need.runs_on(model, &content)
@@ -538,7 +537,7 @@ pub(crate) fn stage_status_declared(
         );
     }
     let pick = resolve(need, &catalog, Scope::Agent);
-    if declared_supports(need, named, snapshot, tables)
+    if declared_supports(need, named, snapshot, unfit)
         && let Some(waiting) = waits(&pick)
     {
         return status(waiting, Vec::new());
@@ -570,13 +569,13 @@ fn declared_names<'a>(need: &StageNeed, named: &'a [StageModels]) -> &'a [String
 }
 
 /// Whether a model `need`'s stage names, set up now, handles its content
-/// and is still a choice: neither table marks it unfit for the purpose, and
+/// and is still a choice: it is not marked unfit for the purpose, and
 /// when it is not known to be made for it, no model that is is set up.
 fn covered(
     need: &StageNeed,
     named: &[StageModels],
     (models, _, _): &Snapshot,
-    (project, user): (&MediaRouting, &MediaRouting),
+    unfit: &UnfitMarks,
 ) -> bool {
     let names = declared_names(need, named);
     let content = need.content();
@@ -585,8 +584,7 @@ fn covered(
         .filter(|model| model.configured && need.runs_on(model, &content))
         .filter(|model| {
             !need.purpose.as_deref().is_some_and(|purpose| {
-                project.is_unfit(&model.model, purpose)
-                    || user.is_unfit(&model.model, purpose)
+                unfit.is_unfit(&model.model, purpose)
                     || suits_all(model, &content) == Fitness::Unfit
             })
         })
@@ -609,7 +607,7 @@ fn declared_supports(
     need: &StageNeed,
     named: &[StageModels],
     (models, _, _): &Snapshot,
-    (project, user): (&MediaRouting, &MediaRouting),
+    unfit: &UnfitMarks,
 ) -> bool {
     let names = declared_names(need, named);
     let content = need.content();
@@ -618,8 +616,7 @@ fn declared_supports(
         .filter(|model| need.runs_on(model, &content))
         .filter(|model| {
             !need.purpose.as_deref().is_some_and(|purpose| {
-                project.is_unfit(&model.model, purpose)
-                    || user.is_unfit(&model.model, purpose)
+                unfit.is_unfit(&model.model, purpose)
                     || suits_all(model, &content) == Fitness::Unfit
             })
         })

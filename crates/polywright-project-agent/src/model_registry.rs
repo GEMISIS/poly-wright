@@ -103,8 +103,8 @@ fn described(registration: &Registration, row: &MimeRow) -> String {
 
 impl Service {
     /// Give the agent creator's `launch` the model tools: a desk with a
-    /// snapshot of `catalog` (empty when it couldn't be read), the routing
-    /// tables' unfit marks and the project's mime registry, the server on
+    /// snapshot of `catalog` (empty when it couldn't be read), the unfit
+    /// marks and the project's mime registry, the server on
     /// its graph, and a watch on the desk for registrations. A desk that
     /// can't be written leaves the graph as it is.
     pub(crate) fn model_tools_for(
@@ -113,9 +113,7 @@ impl Service {
         catalog: Option<&Snapshot>,
     ) {
         let (models, providers, order) = catalog.cloned().unwrap_or_default();
-        let (project, user) = self.routing_tables();
-        let mut unfit = project.unfit;
-        unfit.extend(user.unfit);
+        let unfit = self.unfit_marks().unfit;
         let registry = match self.kinds() {
             Ok((_, registry)) => registry,
             Err(_) => self.base_registry(),

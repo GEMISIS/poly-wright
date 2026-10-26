@@ -198,9 +198,9 @@ pub const KINDS_INPUT: &str = "kinds";
 /// the model of a stage that makes a file.
 pub const MODELS_INPUT: &str = "models";
 
-/// One more input of the agent creator: the model PolyWright picked for
-/// each media type the project's kinds keep, read and made, and the routing
-/// rules in effect, which its design uses as they are.
+/// One more input of the agent creator: the model PolyWright finds for
+/// each media type the project's kinds keep, read and made, which its design
+/// uses as evidence.
 pub const RESOLVED_MODELS_INPUT: &str = "resolved_models";
 
 /// One more input of the coder, the investigator, the scaffolder and the

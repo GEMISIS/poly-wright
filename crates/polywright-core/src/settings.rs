@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::capability::routing::MediaRouting;
+use crate::capability::routing::Retired;
 use crate::decision::AutonomyLevel;
 use crate::files;
 use crate::panel::PanelStorage;
@@ -74,10 +74,12 @@ pub struct UserSettings {
     /// it PolyWright never touches a project's `.git`.
     #[serde(default)]
     pub commit_landed: bool,
-    /// The user's own routing rules, for every project: which models
-    /// handle which content ([`crate::capability::routing`]).
-    #[serde(default, skip_serializing_if = "MediaRouting::is_empty")]
-    pub routing: MediaRouting,
+    /// The routing rules PolyWright once kept for the user
+    /// ([`crate::capability::routing`]). They are no longer applied: they
+    /// are read only so the notice that drops them can list them, and are
+    /// never written back.
+    #[serde(default, skip_serializing)]
+    pub routing: Retired,
 }
 
 fn default_model() -> String {
@@ -100,7 +102,7 @@ impl Default for UserSettings {
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
-            routing: MediaRouting::default(),
+            routing: Retired::default(),
         }
     }
 }
