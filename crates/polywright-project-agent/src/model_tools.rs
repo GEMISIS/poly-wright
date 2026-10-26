@@ -22,6 +22,9 @@
 //!   hands the submission over the same way, in [`DESIGNS_DIR`], and
 //!   answers with the app's verdict. When the app doesn't answer in time
 //!   the design passes: PolyWright checks it again when the run ends.
+//!
+//! Every file on the desk is written whole ([`write_atomic`]): the other
+//! side polls for it, and must never read half of one.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +34,7 @@ use polywright_agents::model_tools::{
     CHECK_DESIGN, FIND_MODELS, MODEL_SERVER, REGISTER_MIME_TYPE, SUBMISSION, tool_specs,
 };
 use polywright_core::capability::lookup::{ModelSnapshot, Query};
+use polywright_core::files::write_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -91,9 +95,8 @@ impl ModelDesk {
 
     /// Write `snapshot` for the server to read.
     pub fn write_snapshot(&self, snapshot: &ModelSnapshot) -> io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
         let text = serde_json::to_string_pretty(snapshot).expect("a snapshot is JSON");
-        std::fs::write(self.snapshot_file(), text)
+        write_atomic(&self.snapshot_file(), text.as_bytes())
     }
 
     /// The file for request `id`, ending `suffix`.
@@ -151,7 +154,8 @@ pub(crate) fn design_requests(desk: &ModelDesk) -> Vec<(String, String)> {
 /// Leave `verdict` on design check `id` in `desk`. One that can't be
 /// written is only logged: the check then passes at its wait's end.
 pub(crate) fn write_design_answer(desk: &ModelDesk, id: &str, verdict: &Value) {
-    if let Err(error) = std::fs::write(desk.design_file(id, "answer"), verdict.to_string()) {
+    let text = verdict.to_string();
+    if let Err(error) = write_atomic(&desk.design_file(id, "answer"), text.as_bytes()) {
         tracing::warn!(check = %id, %error, "a design check's answer could not be written");
     }
 }
@@ -165,9 +169,7 @@ pub fn check_design(desk: &ModelDesk, args: &Value, wait: Duration, poll: Durati
     let submission = args[SUBMISSION].as_str().unwrap_or_default();
     let id = request_id();
     let request = json!({ SUBMISSION: submission }).to_string();
-    let asked = std::fs::create_dir_all(desk.dir.join(DESIGNS_DIR))
-        .and_then(|()| std::fs::write(desk.design_file(&id, "request"), request));
-    if asked.is_err() {
+    if write_atomic(&desk.design_file(&id, "request"), request.as_bytes()).is_err() {
         return passed();
     }
     let started = Instant::now();
@@ -238,7 +240,7 @@ pub(crate) fn requests(desk: &ModelDesk) -> Vec<(String, Registration)> {
 /// only logged: the request then stops waiting at [`REGISTER_WAIT`].
 pub(crate) fn write_answer(desk: &ModelDesk, id: &str, answer: &Registered) {
     let text = serde_json::to_string_pretty(answer).expect("an answer is JSON");
-    if let Err(error) = std::fs::write(desk.desk_file(id, "answer"), text) {
+    if let Err(error) = write_atomic(&desk.desk_file(id, "answer"), text.as_bytes()) {
         tracing::warn!(request = %id, %error, "a mime type registration's answer could not be written");
     }
 }
@@ -253,9 +255,7 @@ pub fn register(
 ) -> Registered {
     let id = request_id();
     let text = serde_json::to_string_pretty(registration).expect("a registration is JSON");
-    let asked = std::fs::create_dir_all(desk.dir.join(REQUESTS_DIR))
-        .and_then(|()| std::fs::write(desk.desk_file(&id, "request"), text));
-    if let Err(error) = asked {
+    if let Err(error) = write_atomic(&desk.desk_file(&id, "request"), text.as_bytes()) {
         return Registered {
             text: format!("PolyWright couldn't be asked to register it ({error})."),
             error: true,
