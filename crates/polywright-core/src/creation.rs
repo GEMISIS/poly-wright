@@ -92,7 +92,8 @@ pub const SLICE_PLAN_TASK: &str = "slice_plan";
 pub const JOBS_TASK: &str = "jobs";
 
 /// How the parts of building the slice start, in [`CreationRecord::tasks`]:
-/// `slice_code_0`, `slice_media_1`, `slice_wire`, `slice_smoke`.
+/// `slice_code`, `slice_media_1`, and, with no code, `slice_wire` and
+/// `slice_smoke`.
 pub const SLICE_PART: &str = "slice_";
 
 /// The second panel designer's part, which the gap review sends back with

@@ -24,23 +24,27 @@ fn parts(pieces: &[Piece]) -> Vec<&str> {
 #[test]
 fn a_slice_is_built_in_waves_of_small_pieces() {
     let all = pieces(&plan(), true);
-    assert_eq!(
-        parts(&all),
-        [
-            "slice_items",
-            "slice_code_0",
-            "slice_code_1",
-            "slice_media_0",
-            "slice_wire",
-            "slice_smoke"
-        ]
-    );
+    // All of its code, with its wiring and smoke run, is one piece.
+    assert_eq!(parts(&all), ["slice_items", "slice_code", "slice_media_0"]);
     let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
-    assert_eq!(waves, [0, 1, 1, 1, 2, 3]);
-    assert_eq!(all[3].work, Work::Media(0));
-    assert_eq!(all[5].work, Work::Smoke);
+    assert_eq!(waves, [0, 1, 1]);
+    assert_eq!(all[1].work, Work::Code);
+    assert_eq!(all[2].work, Work::Media(0));
     let bare = pieces(&SlicePlanned::default(), false);
     assert!(bare.is_empty());
+    // With no code, the wiring and the smoke run are pieces of their own.
+    let media_only = SlicePlanned {
+        code: Vec::new(),
+        ..plan()
+    };
+    let all = pieces(&media_only, true);
+    assert_eq!(
+        parts(&all),
+        ["slice_items", "slice_media_0", "slice_wire", "slice_smoke"]
+    );
+    let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
+    assert_eq!(waves, [0, 1, 2, 3]);
+    assert_eq!(all[3].work, Work::Smoke);
 
     let mut record = CreationRecord::default();
     let Step::Start(first) = step(&all, &record, &|_: &Piece| false) else {
@@ -53,36 +57,96 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
     let Step::Start(second) = step(&all, &record, &|_: &Piece| false) else {
         unreachable!()
     };
-    assert_eq!(
-        parts(&second),
-        ["slice_code_0", "slice_code_1", "slice_media_0"]
-    );
+    assert_eq!(parts(&second), ["slice_media_0"]);
     // Started, not over: the wave waits.
-    for part in parts(&second) {
-        record
-            .tasks
-            .insert(part.to_string(), TaskId(part.to_string()));
-    }
+    record
+        .tasks
+        .insert("slice_media_0".to_string(), TaskId("m".to_string()));
     assert_eq!(step(&all, &record, &|_: &Piece| false), Step::Wait);
-    assert_eq!(left_words(&all, &record), "1 of 6 pieces done");
-    for part in [
-        "slice_code_0",
-        "slice_code_1",
-        "slice_media_0",
-        "slice_wire",
-    ] {
+    assert_eq!(left_words(&all, &record), "1 of 4 pieces done");
+    for part in ["slice_media_0", "slice_wire"] {
         record.slice_done.insert(part.to_string(), DONE.to_string());
     }
     record
         .slice_done
         .insert("slice_smoke".to_string(), "failed: no".to_string());
     assert_eq!(step(&all, &record, &|_: &Piece| false), Step::Done);
-    assert_eq!(built_words(&all, &record), "6 pieces, 1 didn't finish");
+    assert_eq!(built_words(&all, &record), "4 pieces, 1 didn't finish");
     record
         .slice_done
         .insert("slice_smoke".to_string(), DONE.to_string());
-    assert_eq!(built_words(&all, &record), "6 pieces");
-    assert!(done_lines(&record).starts_with("- slice_code_0: done\n"));
+    assert_eq!(built_words(&all, &record), "4 pieces");
+    assert!(done_lines(&record).starts_with("- slice_items: made 1 of 1 items\n"));
+}
+
+#[test]
+fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
+    let code = |what: &str, files: &[&str]| SliceCode {
+        what: what.to_string(),
+        files: files.iter().map(|file| file.to_string()).collect(),
+    };
+    let three = SlicePlanned {
+        code: vec![
+            code("The level.", &["src/level.js"]),
+            code(" The player. ", &["src/player.js", "src/input.js"]),
+            code("The score.", &[]),
+        ],
+        media: vec![
+            SliceMedia {
+                item: "enemy/slime".to_string(),
+                slot: "sprite".to_string(),
+                what: "A slime.".to_string(),
+                ..SliceMedia::default()
+            },
+            SliceMedia {
+                item: "track/loop".to_string(),
+                what: "A loop.".to_string(),
+                ..SliceMedia::default()
+            },
+        ],
+        ..plan()
+    };
+    let all = pieces(&three, true);
+    assert_eq!(
+        parts(&all),
+        [
+            "slice_items",
+            "slice_code",
+            "slice_media_0",
+            "slice_media_1"
+        ]
+    );
+    let commands = vec!["npm test".to_string(), "node src/level.js".to_string()];
+    let (task, acceptance) = code_brief(&three, &commands);
+    assert!(task.starts_with(CODE_TASK), "{task}");
+    for part in [
+        "Goal 1: The level.\nThe files it makes: src/level.js.",
+        "Goal 2: The player.\nThe files it makes: src/player.js, src/input.js.",
+        "Goal 3: The score.\n\nThen wire them together: Join them.",
+        "- enemy/slime (sprite): A slime.\n- track/loop: A loop.",
+        "fix that gets it running:\nnpm test\nnode src/level.js",
+    ] {
+        assert!(task.contains(part), "{part}\n{task}");
+    }
+    assert_eq!(
+        acceptance,
+        [
+            "Goal 1 is done: The level. (in src/level.js)",
+            "Goal 2 is done: The player. (in src/player.js, src/input.js)",
+            "Goal 3 is done: The score.",
+            "The goals are wired together: Join them.",
+            "This runs and passes: npm test",
+            "This runs and passes: node src/level.js",
+        ]
+    );
+    // Nothing to wire, no media and no commands: only the goals.
+    let alone = SlicePlanned {
+        code: vec![code("The level.", &[])],
+        ..SlicePlanned::default()
+    };
+    let (task, acceptance) = code_brief(&alone, &[]);
+    assert_eq!(task, format!("{CODE_TASK}\n\nGoal 1: The level."));
+    assert_eq!(acceptance, ["Goal 1 is done: The level."]);
 }
 
 #[test]
@@ -176,7 +240,7 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
     let worked = cost(2, &media, &models);
     // Two coder tasks at Muse Spark's price, the configured one, and four
     // pictures; the song's model is priced by tokens, not by the clip.
-    let coder = (1.25 * 400_000.0 + 4.25 * 40_000.0) / 1_000_000.0;
+    let coder = (1.25 * 600_000.0 + 4.25 * 60_000.0) / 1_000_000.0;
     assert!((worked.dollars - (2.0 * coder + 0.16)).abs() < 1e-9);
     assert_eq!(worked.unknown, ["track/loop by composer"]);
     assert_eq!(

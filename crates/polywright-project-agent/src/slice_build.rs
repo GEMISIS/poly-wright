@@ -3,14 +3,18 @@
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
-//! 2. At once: each piece of code or files (a coder task each), and each
-//!    piece of media, made by the project's own agent for that kind, with
-//!    its target item, at cheap quality ([`CHEAP`]): media is never made as
-//!    code.
-//! 3. The wiring that joins them up (a coder task), once they are all in.
-//! 4. A smoke run of the project's build, run and test commands, from its
-//!    map, and the slice's own checks (a coder task that runs each once and
-//!    fixes only what stops it running).
+//! 2. At once: all of its code and files, with the wiring that joins them
+//!    up, as one coder task ([`code_brief`]): each piece of code is a goal
+//!    of its own with its own acceptance, and the smoke commands are in its
+//!    acceptance, so the coder's own verify stage runs them. The first slice
+//!    is one small codebase, so one task reads and reviews it once. And
+//!    each piece of media, made by the project's own agent for that kind,
+//!    with its target item, at cheap quality ([`CHEAP`]): media is never
+//!    made as code.
+//! 3. With no code to make, the wiring (a coder task), once the media is in,
+//!    and then a smoke run of the project's build, run and test commands,
+//!    from its map, and the slice's own checks (a coder task that runs each
+//!    once and fixes only what stops it running).
 //!
 //! Each piece plays a part of its own in the creation record
 //! ([`SLICE_PART`]), and is marked over in [`CreationRecord::slice_done`]
@@ -50,8 +54,15 @@ pub(crate) const SMOKE_TASK: &str = "Smoke-run the project's slice: run each com
     once and say whether it passed, with the output that shows it. When one fails, make the \
     smallest fix that gets it running and run it again; change nothing else.";
 
-/// The tokens a coder task of the slice is estimated to read and write.
-pub(crate) const CODER_TOKENS: (f64, f64) = (400_000.0, 40_000.0);
+/// The tokens a coder task of the slice is estimated to read and write:
+/// the one task that makes all of its code runs the whole coder graph once,
+/// over every piece.
+pub(crate) const CODER_TOKENS: (f64, f64) = (600_000.0, 60_000.0);
+
+/// What the slice's one code task is asked to do, before its goals.
+pub(crate) const CODE_TASK: &str = "Build the code of the project's first working slice, \
+    in one go: make each goal below, in order, then wire them together. Each goal's own \
+    acceptance is in the acceptance list.";
 
 /// The stages of the project's map whose commands the smoke run runs.
 pub(crate) const SMOKE_STAGES: [&str; 3] = ["build", "run", "test"];
@@ -67,8 +78,8 @@ pub(crate) const ITEMS_PIECE: &str = "slice_items";
 pub(crate) enum Work {
     /// Save its items.
     Items,
-    /// Make its code piece at this place in the plan.
-    Code(usize),
+    /// Make all of its code, and wire it up.
+    Code,
     /// Make its media piece at this place in the plan.
     Media(usize),
     /// Join the pieces up.
@@ -107,19 +118,74 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
     if !plan.items.is_empty() {
         pieces.push(piece(ITEMS_PIECE.to_string(), 0, Work::Items));
     }
-    for at in 0..plan.code.len() {
-        pieces.push(piece(format!("{SLICE_PART}code_{at}"), 1, Work::Code(at)));
+    let code = !plan.code.is_empty();
+    if code {
+        pieces.push(piece(format!("{SLICE_PART}code"), 1, Work::Code));
     }
     for at in 0..plan.media.len() {
         pieces.push(piece(format!("{SLICE_PART}media_{at}"), 1, Work::Media(at)));
     }
-    if !plan.wire.trim().is_empty() {
+    if !code && !plan.wire.trim().is_empty() {
         pieces.push(piece(format!("{SLICE_PART}wire"), 2, Work::Wire));
     }
-    if smoke {
+    if !code && smoke {
         pieces.push(piece(format!("{SLICE_PART}smoke"), 3, Work::Smoke));
     }
     pieces
+}
+
+/// The slice's one code task for `plan`: its task, with each piece of code
+/// a goal (and the files it makes), the wiring, and the media made beside
+/// it; and its acceptance, a line for each goal, the wiring, and each of the
+/// smoke `commands`.
+pub(crate) fn code_brief(plan: &SlicePlanned, commands: &[String]) -> (String, Vec<String>) {
+    let mut task = CODE_TASK.to_string();
+    let mut acceptance = Vec::new();
+    for (at, code) in plan.code.iter().enumerate() {
+        let goal = at + 1;
+        let what = code.what.trim();
+        task.push_str(&format!("\n\nGoal {goal}: {what}"));
+        let mut done = format!("Goal {goal} is done: {what}");
+        if !code.files.is_empty() {
+            let files = code.files.join(", ");
+            task.push_str(&format!("\nThe files it makes: {files}."));
+            done.push_str(&format!(" (in {files})"));
+        }
+        acceptance.push(done);
+    }
+    let wire = plan.wire.trim();
+    if !wire.is_empty() {
+        task.push_str(&format!("\n\nThen wire them together: {wire}"));
+        acceptance.push(format!("The goals are wired together: {wire}"));
+    }
+    if !plan.media.is_empty() {
+        let media: Vec<String> = plan
+            .media
+            .iter()
+            .map(|media| match media.slot.trim() {
+                "" => format!("- {}: {}", media.item, media.what.trim()),
+                slot => format!("- {} ({slot}): {}", media.item, media.what.trim()),
+            })
+            .collect();
+        task.push_str(&format!(
+            "\n\nMade beside this task by other agents, so it may not be there yet: load \
+             each from its item, and keep running without it:\n{}",
+            media.join("\n")
+        ));
+    }
+    if !commands.is_empty() {
+        task.push_str(&format!(
+            "\n\nIn verifying it, run each of these once; when one fails, make the smallest \
+             fix that gets it running:\n{}",
+            commands.join("\n")
+        ));
+    }
+    acceptance.extend(
+        commands
+            .iter()
+            .map(|command| format!("This runs and passes: {command}")),
+    );
+    (task, acceptance)
 }
 
 /// What building the slice does next, by `record`: the first wave with a
@@ -258,8 +324,10 @@ impl Service {
             .map(|(models, _, _)| models)
             .unwrap_or_default();
         let smoke = !self.smoke_commands(plan).is_empty();
-        let coders =
-            plan.code.len() + usize::from(!plan.wire.trim().is_empty()) + usize::from(smoke);
+        let coders = match plan.code.is_empty() {
+            false => 1,
+            true => usize::from(!plan.wire.trim().is_empty()) + usize::from(smoke),
+        };
         let media: Vec<(&SliceMedia, Option<ModelRoute>)> = plan
             .media
             .iter()
@@ -349,16 +417,9 @@ impl Service {
     ) -> bool {
         let started = match piece.work {
             Work::Items => Err(self.save_slice_items(plan)),
-            Work::Code(at) => {
-                let code = &plan.code[at];
-                let mut task = code.what.trim().to_string();
-                if !code.files.is_empty() {
-                    task.push_str(&format!(
-                        "\n\nThe files it makes: {}.",
-                        code.files.join(", ")
-                    ));
-                }
-                self.start_coder(&piece.part, "Slice: code", task, plan)
+            Work::Code => {
+                let (task, acceptance) = code_brief(plan, commands);
+                self.start_coder(&piece.part, "Slice: code", task, acceptance, plan)
             }
             Work::Media(at) => self.start_media(&piece.part, &plan.media[at]),
             Work::Wire => {
@@ -367,11 +428,11 @@ impl Service {
                     plan.wire.trim(),
                     done_lines(record)
                 );
-                self.start_coder(&piece.part, "Slice: wire it up", task, plan)
+                self.start_coder(&piece.part, "Slice: wire it up", task, Vec::new(), plan)
             }
             Work::Smoke => {
                 let task = format!("{SMOKE_TASK}\n\n{}", commands.join("\n"));
-                self.start_coder(&piece.part, "Slice: smoke run", task, plan)
+                self.start_coder(&piece.part, "Slice: smoke run", task, Vec::new(), plan)
             }
         };
         let Err(outcome) = started else {
@@ -400,13 +461,14 @@ impl Service {
         words
     }
 
-    /// Start a coder task of the slice, as `part`. Err says why it could
-    /// not start.
+    /// Start a coder task of the slice, as `part`, held to `acceptance`.
+    /// Err says why it could not start.
     fn start_coder(
         self: &Arc<Self>,
         part: &str,
         title: &str,
         task: String,
+        acceptance: Vec<String>,
         plan: &SlicePlanned,
     ) -> Result<(), String> {
         let definition = self.catalog.specialist(CODER).cloned();
@@ -414,6 +476,7 @@ impl Service {
             definition.ok_or_else(|| "couldn't start: there is no coder".to_string())?;
         let mut args = setup_args(CODER, title, task);
         args.constraints.push(SLICE_SCOPE.to_string());
+        args.acceptance = acceptance;
         let request = vec![("request".to_string(), plan.summary.clone())];
         self.launch_part(part, args, definition, request)
             .map(drop)

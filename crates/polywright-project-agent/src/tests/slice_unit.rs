@@ -278,7 +278,7 @@ fn pieces_that_cannot_be_made_say_why_and_the_rest_go_on() {
         "{found:?}"
     );
     assert_eq!(
-        found[&format!("{SLICE_PART}code_0")],
+        found[&format!("{SLICE_PART}code")],
         "couldn't start: there is no coder"
     );
     assert!(
@@ -323,7 +323,7 @@ fn a_media_piece_whose_agent_can_t_be_readied_or_started_says_why() {
         "{done:?}"
     );
     assert!(
-        done["slice_code_0"].starts_with("couldn't start: "),
+        done["slice_code"].starts_with("couldn't start: "),
         "{done:?}"
     );
 }
@@ -352,7 +352,7 @@ fn a_slice_never_approved_is_skipped_and_the_smoke_run_uses_the_map() {
 fn the_slice_s_words_name_the_files_its_tasks_changed() {
     let unit = unit(Rig::new(Vec::new()), None);
     let mut record = approved(json!({"summary": "One level."}));
-    let part = format!("{SLICE_PART}code_0");
+    let part = format!("{SLICE_PART}code");
     record.tasks.insert(part.clone(), TaskId("c".to_string()));
     record
         .tasks
@@ -515,6 +515,6 @@ fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
         Step::Start(start) => start.iter().map(|piece| piece.work).collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    assert_eq!(started, vec![Work::Code(0)]);
+    assert_eq!(started, vec![Work::Code]);
     assert_eq!(step(&all, &record, &|_: &Piece| true), Step::Wait);
 }
