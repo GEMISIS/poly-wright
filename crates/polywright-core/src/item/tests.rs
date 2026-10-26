@@ -417,3 +417,31 @@ fn a_part_records_what_its_bytes_are() {
     assert_eq!(part.blob.mime_type.as_str(), "text/plain");
     assert_eq!(part.blob.size, 2);
 }
+
+#[test]
+fn an_unknown_type_is_text_but_binary_bytes_and_media_stay_binary() {
+    let registry = MimeRegistry::builtin();
+    let text = |name: &str| registry.info(&mime(name)).text;
+    for name in [
+        "application/toml",
+        "application/yaml",
+        "application/vnd.foo+json",
+        "application/x-never-heard-of",
+    ] {
+        assert!(text(name), "{name}");
+    }
+    for name in [
+        "image/png",
+        "audio/wav",
+        "video/mp4",
+        "model/gltf-binary",
+        "font/woff2",
+        "application/octet-stream",
+    ] {
+        assert!(!text(name), "{name}");
+    }
+    // Bytes that aren't text, under a name nothing knows, are still binary.
+    let found = detect_mime(&[0xff, 0xfe, 0x00, 0x80], "data/blob.weird", &registry);
+    assert_eq!(found.as_str(), "application/octet-stream");
+    assert!(!registry.info(&found).text);
+}

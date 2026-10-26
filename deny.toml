@@ -85,6 +85,9 @@ allow = [
     # doctest-file and recvmsg (interprocess, pipeui-surface's named pipes on
     # Windows). Zero-clause BSD: no conditions at all, looser than MIT.
     "0BSD",
+    # borrow-or-share (fluent-uri -> referencing -> jsonschema, under Leviath's
+    # tools). MIT with the attribution condition removed, looser than MIT.
+    "MIT-0",
 ]
 confidence-threshold = 0.9
 
