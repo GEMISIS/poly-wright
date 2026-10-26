@@ -33,6 +33,10 @@ use serde_json::{Map, Value, json};
 
 use crate::regions::DECLARED_INPUTS;
 
+mod wiring;
+
+pub(crate) use wiring::wiring;
+
 /// The fields a region table takes, beside its kind; anything else written
 /// beside a kind word belongs inside the kind.
 const REGION_FIELDS: [&str; 13] = [
@@ -104,13 +108,18 @@ const SIZE_ALIASES: [&str; 11] = [
     "max_count",
 ];
 
+/// How many items a sliding window written without `max_items` keeps: the
+/// agent creator's own conversation window.
+pub(crate) const WINDOW_ITEMS: u64 = 40;
+
 /// The most fixes made to one region kind table.
 const MOST_FIELD_FIXES: usize = 8;
 
 /// Fix the kind tables of the graph's regions that Leviath would reject for
 /// a field it does not know: a known alias is renamed to the field Leviath
-/// expects (`max` to `max_items`), any other key is dropped. Says what it
-/// changed, one note per change, by the region's name.
+/// expects (`max` to `max_items`), any other key is dropped, and a sliding
+/// window without `max_items` keeps [`WINDOW_ITEMS`]. Says what it changed,
+/// one note per change, by the region's name.
 pub(crate) fn kind_fields(graph: &mut Value) -> Vec<(String, String)> {
     let mut notes = kind_fields_in(graph.get_mut("layout"));
     let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
@@ -148,7 +157,15 @@ fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
         let Err(error) = serde_json::from_value::<RegionKind>(value) else {
             break;
         };
-        let Some(field) = unknown_field(&error.to_string()) else {
+        let error = error.to_string();
+        if error.contains("needs `max_items`") {
+            table.insert("max_items".to_string(), json!(WINDOW_ITEMS));
+            notes.push(format!(
+                "Gave the window `max_items` = {WINDOW_ITEMS}, which it needs and lacked."
+            ));
+            continue;
+        }
+        let Some(field) = unknown_field(&error) else {
             break;
         };
         let size = SIZE_FIELDS

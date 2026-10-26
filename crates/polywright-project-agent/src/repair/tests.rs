@@ -112,6 +112,10 @@ fn unknown_kind_fields_are_renamed_or_dropped_before_leviath_sees_them() {
             note("b", "Dropped the kind's unknown field `junk`."),
             note("c", &renamed("limit", "max_items")),
             note("c", "Dropped the kind's unknown field `max`."),
+            note(
+                "e",
+                "Gave the window `max_items` = 40, which it needs and lacked."
+            ),
             note("g", &renamed("max", "max_entries")),
         ]
     );

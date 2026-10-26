@@ -246,6 +246,9 @@ impl Service {
         let mut graph = draft.graph;
         repair::region_shapes(&mut graph);
         let mut repairs = repair::kind_fields(&mut graph);
+        for note in repair::wiring(&mut graph) {
+            tracing::info!(%note, "repaired the agent creator's graph");
+        }
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
