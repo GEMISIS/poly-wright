@@ -153,6 +153,10 @@ fn accepted_story() -> (Harness, String) {
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "Short films, made here");
+    // Nothing known makes video, so the scout is asked to find a provider;
+    // Acme AI makes the audio, so it is offered.
+    let (_, status) = needed(&mut h);
+    assert!(matches!(status, CapabilityStatus::Unknown));
     let (_, status) = needed(&mut h);
     assert!(matches!(status, CapabilityStatus::NeedsProvider { .. }));
     let question = h.question();
