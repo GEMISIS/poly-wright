@@ -49,10 +49,32 @@ fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
             "The kind spell is edited in no panel.",
             "The agent mapper can be started from no panel.",
             "The file art/other.png is editable in no panel.",
-            "The job lay-out-level needs a panel and has none.",
+            "The job lay-out-level has no panel: gone was planned for it, but not added.",
         ]
     );
     assert!(gaps(&Subjects::default(), &[], &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn only_a_job_no_panel_was_planned_for_goes_back_to_the_planner() {
+    // One job has a panel, one a panel planned that wasn't added: neither
+    // goes back, so there is no round.
+    let mut covers = BTreeMap::from([
+        ("enemies".to_string(), vec!["tune-enemy".to_string()]),
+        ("gone".to_string(), vec!["lay-out-level".to_string()]),
+    ]);
+    assert!(unplanned(&subjects(), &covers).is_empty());
+    covers.remove("gone");
+    assert_eq!(
+        unplanned(&subjects(), &covers),
+        ["The job lay-out-level needs a panel and has none."]
+    );
+    // The gap says the same either way.
+    let docs = vec![json!({"id": "enemies"})];
+    assert!(
+        gaps(&subjects(), &docs, &covers)
+            .contains(&"The job lay-out-level needs a panel and has none.".to_string())
+    );
 }
 
 #[test]

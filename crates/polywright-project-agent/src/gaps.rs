@@ -14,11 +14,16 @@
 //!
 //! The check is exact, so it needs no model: the judgement is the
 //! planner's, which the gaps go back to once ([`GAP_TASK`]), asked only for
-//! new panels that close them. The panels there are stay as they are: they
-//! are read-only in the run's scope, and a brief for one is never built, so
-//! only the new panels are. A round that plans no new panel builds nothing
-//! and ends there. What is still uncovered after that is reported, in the
-//! step and the conversation.
+//! new panels that close them. Only a job no panel was planned for goes
+//! back ([`unplanned`]): a job whose planned panel was not added (its
+//! builder couldn't finish it) already had its builders and repair round,
+//! and planning it again was a second whole panel round that spent the
+//! setup's budget; it is reported, for the user to ask for again. With no
+//! such job, there is no round. The panels there are stay as they are:
+//! they are read-only in the run's scope, and a brief for one is never
+//! built, so only the new panels are. A round that plans no new panel
+//! builds nothing and ends there. What is still uncovered after that is
+//! reported, in the step and the conversation.
 //!
 //! **Updating the panels.** Once the project is set up, a kind or an agent
 //! added since its jobs were worked out ([`Jobs::seen`]) is noticed after
@@ -161,14 +166,43 @@ pub(crate) fn gaps(
         }
     }
     for (job, _) in &subjects.jobs {
-        let covered = covers
+        let planned: Vec<&str> = covers
             .iter()
-            .any(|(panel, jobs)| ids.contains(panel.as_str()) && jobs.contains(job));
-        if !covered {
-            lines.push(format!("The job {job} needs a panel and has none."));
+            .filter(|(_, jobs)| jobs.contains(job))
+            .map(|(panel, _)| panel.as_str())
+            .collect();
+        if planned.iter().any(|panel| ids.contains(panel)) {
+            continue;
         }
+        lines.push(match planned.as_slice() {
+            [] => no_panel(job),
+            panels => format!(
+                "The job {job} has no panel: {} was planned for it, but not added.",
+                crate::panels::join(panels)
+            ),
+        });
     }
     lines
+}
+
+/// The gap of `job`, which needs a panel and was planned none.
+fn no_panel(job: &str) -> String {
+    format!("The job {job} needs a panel and has none.")
+}
+
+/// The gaps the planner is asked again for: each job of `subjects` that
+/// needs a panel and that no panel was planned for, by `covers`. A job
+/// whose planned panel was not added is left out: it is reported instead.
+pub(crate) fn unplanned(
+    subjects: &Subjects,
+    covers: &BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    subjects
+        .jobs
+        .iter()
+        .filter(|(job, _)| !covers.values().any(|jobs| jobs.contains(job)))
+        .map(|(job, _)| no_panel(job))
+        .collect()
 }
 
 /// Whether PolyWright's editor edits the file at `path` as text.
@@ -257,6 +291,13 @@ impl Service {
     /// What the project's panels leave uncovered, with `covers` the jobs
     /// each covers.
     pub(crate) fn panel_gaps(&self, record: Option<&CreationRecord>) -> Vec<String> {
+        self.reviewed(record).0
+    }
+
+    /// What the project's panels leave uncovered, and of that what goes
+    /// back to the planner: the jobs no panel was planned for
+    /// ([`unplanned`]).
+    fn reviewed(&self, record: Option<&CreationRecord>) -> (Vec<String>, Vec<String>) {
         let covers = self
             .store
             .load_jobs()
@@ -268,7 +309,11 @@ impl Service {
             .into_iter()
             .filter_map(|(_, read)| read.ok().map(|panel| panel.doc))
             .collect();
-        gaps(&self.subjects(record), &docs, &covers)
+        let subjects = self.subjects(record);
+        (
+            gaps(&subjects, &docs, &covers),
+            unplanned(&subjects, &covers),
+        )
     }
 
     /// Keep which jobs each of `briefs`' panels covers with the project's
@@ -283,8 +328,8 @@ impl Service {
         }
     }
 
-    /// Review what the panels leave uncovered: send it back to their
-    /// planner once, then report what is left.
+    /// Review what the panels leave uncovered: send the jobs no panel was
+    /// planned for back to their planner once, then report what is left.
     pub(crate) fn review_gaps(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
         let panels_failed = matches!(
             record.step(CreationStep::Panels).map(|known| &known.state),
@@ -294,23 +339,23 @@ impl Service {
             self.progress(CreationStep::GapReview, StepState::Skipped, None);
             return self.spawn(Box::new(|service| service.advance_setup()));
         }
-        let found = self.panel_gaps(Some(record));
+        let (found, back) = self.reviewed(Some(record));
         if found.is_empty() {
             let detail = Some(NO_GAPS.to_string());
             self.progress(CreationStep::GapReview, StepState::Done, detail);
             return self.spawn(Box::new(|service| service.advance_setup()));
         }
-        if record.gap_rounds == 0 {
+        if record.gap_rounds == 0 && !back.is_empty() {
             self.change_record(&mut |record| record.gap_rounds = 1);
             let detail = format!(
                 "Sending {} back to the panel planner",
-                plural_gaps(found.len())
+                plural_gaps(back.len())
             );
             self.progress(CreationStep::GapReview, StepState::Running, Some(detail));
             let request = format!(
                 "{}\n\n{GAPS_BACK}\n- {}",
                 panels_request(record),
-                found.join("\n- ")
+                back.join("\n- ")
             );
             {
                 let mut state = self.state();
