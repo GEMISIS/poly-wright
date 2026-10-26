@@ -189,8 +189,10 @@ pub enum Plan {
     Say(String),
     /// Send this.
     Send(Request),
-    /// Send these, in order, then wait as `wait` says.
+    /// Print `said`, send these, in order, then wait as `wait` says.
     SendAll {
+        /// The line confirming what is sent.
+        said: String,
         /// The commands.
         commands: Vec<Command>,
         /// What to wait for after the last.
@@ -859,7 +861,8 @@ impl ChatState {
     fn act(&mut self, act: Act) -> Plan {
         match act {
             Act::Say(text) => Plan::Say(text),
-            Act::Send(commands) => Plan::SendAll {
+            Act::Send(commands, said) => Plan::SendAll {
+                said,
                 commands,
                 wait: Wait::Settle,
             },

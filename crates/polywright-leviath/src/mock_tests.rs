@@ -41,6 +41,7 @@ pub fn fast() -> Timings {
         ready: Duration::from_secs(5),
         grace: Duration::from_secs(2),
         request: Duration::from_secs(5),
+        identify: Duration::from_millis(200),
         spawn: Duration::from_secs(5),
         ws: Duration::from_secs(5),
         ping: Duration::from_secs(600),

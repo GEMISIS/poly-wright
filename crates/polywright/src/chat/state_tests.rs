@@ -1347,6 +1347,7 @@ fn allow_and_dismiss_send_their_commands_and_wait_for_the_service() {
     assert_eq!(
         plan,
         Plan::SendAll {
+            said: "model request 1: web search allowed.\n".to_string(),
             commands: vec![Command::AllowWebResearch {
                 request: cap("cap_1"),
                 allow: true,
@@ -1386,6 +1387,7 @@ fn allow_and_dismiss_send_their_commands_and_wait_for_the_service() {
     assert_eq!(
         state.plan(Input::Dismiss(None)),
         Plan::SendAll {
+            said: "model request 1 dismissed.\n".to_string(),
             commands: vec![Command::DismissCapability(cap("cap_1"))],
             wait: Wait::Settle,
         }
@@ -1398,6 +1400,7 @@ fn allow_and_dismiss_send_their_commands_and_wait_for_the_service() {
     assert_eq!(
         state.plan(Input::Decline(Some(2))),
         Plan::SendAll {
+            said: "model request 2: web search declined; the request is closed.\n".to_string(),
             commands: vec![Command::AllowWebResearch {
                 request: cap("cap_2"),
                 allow: false,
@@ -1449,6 +1452,7 @@ fn a_key_is_read_from_the_line_after_the_command() {
     assert_eq!(
         state.plan(Input::Message("sk-123".to_string())),
         Plan::SendAll {
+            said: "model request 1: connecting elevenlabs, with its key.\n".to_string(),
             commands: vec![Command::ConnectProvider {
                 request: cap("cap_1"),
                 how: offer.how.clone(),

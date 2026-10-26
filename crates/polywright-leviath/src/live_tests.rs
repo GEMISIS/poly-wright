@@ -121,7 +121,11 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         subscriptions: false,
     };
     let client = Client::new(endpoint.clone());
-    let subscriptions = check(&client, t).await;
+    let timings = crate::Timings {
+        request: t,
+        ..crate::Timings::default()
+    };
+    let subscriptions = check(&client, &timings).await;
     println!("probe: subscriptions = {subscriptions:?}");
     assert_eq!(subscriptions, Ok(true));
 

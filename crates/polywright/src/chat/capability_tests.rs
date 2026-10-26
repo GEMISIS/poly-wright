@@ -211,11 +211,14 @@ fn research_is_sent_then_the_search_runs_and_finds_nothing() {
     let mut requests = researching(1);
     assert_eq!(
         requests.research(None, false, false),
-        Act::Send(vec![Command::AllowWebResearch {
-            request: id("1"),
-            allow: true,
-            brave_key: None,
-        }])
+        Act::Send(
+            vec![Command::AllowWebResearch {
+                request: id("1"),
+                allow: true,
+                brave_key: None,
+            }],
+            "model request 1: web search allowed.\n".to_string()
+        )
     );
     assert!(requests.busy());
     assert!(!requests.need_user());
@@ -260,11 +263,14 @@ fn a_brave_key_is_read_from_the_next_line_but_never_the_terminal() {
     );
     assert_eq!(
         requests.keyed(key_for.clone(), Secret::new("brave".to_string())),
-        Act::Send(vec![Command::AllowWebResearch {
-            request: id("1"),
-            allow: true,
-            brave_key: Some(Secret::new("brave".to_string())),
-        }])
+        Act::Send(
+            vec![Command::AllowWebResearch {
+                request: id("1"),
+                allow: true,
+                brave_key: Some(Secret::new("brave".to_string())),
+            }],
+            "model request 1: web search allowed, with your Brave Search key.\n".to_string()
+        )
     );
     // A key for a request that has since closed sends nothing.
     requests.dismiss(Some(1));
@@ -303,11 +309,14 @@ fn a_found_provider_waits_for_its_offer_and_a_refusal_goes_back() {
     assert_eq!(requests.connect(None, true), say(KEY_FROM_TERMINAL));
     assert_eq!(
         requests.keyed(key_for, Secret::new("sk".to_string())),
-        Act::Send(vec![Command::ConnectProvider {
-            request: id("1"),
-            how: endpoint(true),
-            key: Some(Secret::new("sk".to_string())),
-        }])
+        Act::Send(
+            vec![Command::ConnectProvider {
+                request: id("1"),
+                how: endpoint(true),
+                key: Some(Secret::new("sk".to_string())),
+            }],
+            "model request 1: connecting router, with its key.\n".to_string()
+        )
     );
     assert!(requests.busy());
     // Refused: it asks again.
@@ -326,11 +335,14 @@ fn a_sign_in_prints_the_page_and_holds_until_it_lands() {
     requests.needed(id("1"), String::new(), mesh(), offer(sign_in()));
     assert_eq!(
         requests.connect(Some(1), false),
-        Act::Send(vec![Command::ConnectProvider {
-            request: id("1"),
-            how: sign_in(),
-            key: None,
-        }])
+        Act::Send(
+            vec![Command::ConnectProvider {
+                request: id("1"),
+                how: sign_in(),
+                key: None,
+            }],
+            "model request 1: connecting ElevenLabs.\n".to_string()
+        )
     );
     assert_eq!(
         requests.connect(Some(1), false),
@@ -377,17 +389,20 @@ fn a_script_is_shown_whole_and_approved_with_its_key() {
     assert!(ask.starts_with("Give the acme key"), "{ask}");
     assert_eq!(
         requests.keyed(key_for, Secret::new("sk".to_string())),
-        Act::Send(vec![
-            Command::ApproveScript {
-                request: id("1"),
-                approve: true,
-            },
-            Command::ConnectProvider {
-                request: id("1"),
-                how: script(true),
-                key: Some(Secret::new("sk".to_string())),
-            },
-        ])
+        Act::Send(
+            vec![
+                Command::ApproveScript {
+                    request: id("1"),
+                    approve: true,
+                },
+                Command::ConnectProvider {
+                    request: id("1"),
+                    how: script(true),
+                    key: Some(Secret::new("sk".to_string())),
+                },
+            ],
+            "model request 1: script acme approved, connecting it with its key.\n".to_string()
+        )
     );
     assert_eq!(
         requests.script(Some(1), true, false),
@@ -409,18 +424,24 @@ fn a_script_without_a_key_is_approved_or_declined_outright() {
     found(&mut requests, "2");
     assert_eq!(
         requests.script(Some(1), true, false),
-        Act::Send(vec![Command::ApproveScript {
-            request: id("1"),
-            approve: true,
-        }])
+        Act::Send(
+            vec![Command::ApproveScript {
+                request: id("1"),
+                approve: true,
+            }],
+            "model request 1: script acme approved.\n".to_string()
+        )
     );
     assert!(requests.busy());
     assert_eq!(
         requests.script(None, false, false),
-        Act::Send(vec![Command::ApproveScript {
-            request: id("2"),
-            approve: false,
-        }])
+        Act::Send(
+            vec![Command::ApproveScript {
+                request: id("2"),
+                approve: false,
+            }],
+            "model request 2: script acme declined; the request is closed.\n".to_string()
+        )
     );
     assert_eq!(
         requests.script(None, false, false),
@@ -439,22 +460,31 @@ fn decline_says_no_to_whatever_is_asked_and_dismiss_drops_anything() {
     // The latest that asks something: 3, the script.
     assert_eq!(
         requests.decline(None),
-        Act::Send(vec![Command::ApproveScript {
-            request: id("3"),
-            approve: false,
-        }])
+        Act::Send(
+            vec![Command::ApproveScript {
+                request: id("3"),
+                approve: false,
+            }],
+            "model request 3: script acme declined; the request is closed.\n".to_string()
+        )
     );
     assert_eq!(
         requests.decline(Some(2)),
-        Act::Send(vec![Command::DismissCapability(id("2"))])
+        Act::Send(
+            vec![Command::DismissCapability(id("2"))],
+            "model request 2: ElevenLabs declined; the request is closed.\n".to_string()
+        )
     );
     assert_eq!(
         requests.decline(Some(1)),
-        Act::Send(vec![Command::AllowWebResearch {
-            request: id("1"),
-            allow: false,
-            brave_key: None,
-        }])
+        Act::Send(
+            vec![Command::AllowWebResearch {
+                request: id("1"),
+                allow: false,
+                brave_key: None,
+            }],
+            "model request 1: web search declined; the request is closed.\n".to_string()
+        )
     );
     // 4's answer is under way: nothing to decline.
     assert_eq!(
@@ -472,7 +502,10 @@ fn decline_says_no_to_whatever_is_asked_and_dismiss_drops_anything() {
     // Dismiss takes it whatever it waits for.
     assert_eq!(
         requests.dismiss(None),
-        Act::Send(vec![Command::DismissCapability(id("4"))])
+        Act::Send(
+            vec![Command::DismissCapability(id("4"))],
+            "model request 4 dismissed.\n".to_string()
+        )
     );
     assert_eq!(
         requests.dismiss(None),
@@ -540,21 +573,27 @@ fn without_a_number_each_command_skips_requests_it_does_not_fit() {
     // The latest for /research is 3, past the offer in 4.
     assert_eq!(
         requests.research(None, false, false),
-        Act::Send(vec![Command::AllowWebResearch {
-            request: id("3"),
-            allow: true,
-            brave_key: None,
-        }])
+        Act::Send(
+            vec![Command::AllowWebResearch {
+                request: id("3"),
+                allow: true,
+                brave_key: None,
+            }],
+            "model request 3: web search allowed.\n".to_string()
+        )
     );
     requests.dismiss(Some(4));
     requests.needed(id("5"), String::new(), mesh(), CapabilityStatus::Unknown);
     // The latest for /connect is 2, past the searches in 5 and 3.
     assert_eq!(
         requests.connect(None, false),
-        Act::Send(vec![Command::ConnectProvider {
-            request: id("2"),
-            how: sign_in(),
-            key: None,
-        }])
+        Act::Send(
+            vec![Command::ConnectProvider {
+                request: id("2"),
+                how: sign_in(),
+                key: None,
+            }],
+            "model request 2: connecting ElevenLabs.\n".to_string()
+        )
     );
 }

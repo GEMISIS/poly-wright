@@ -150,7 +150,7 @@ impl AdminSession {
             token: Secret::new(token),
             subscriptions: false,
         });
-        if let Err(status) = check(&session.client, timings.request).await {
+        if let Err(status) = check(&session.client, timings).await {
             session.close().await;
             return Err(unready(status));
         }

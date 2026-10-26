@@ -102,6 +102,9 @@ pub struct Timings {
     pub grace: Duration,
     /// One GraphQL query or mutation, other than a spawn.
     pub request: Duration,
+    /// How long a probe is asked again, while `lev serve` has not yet heard
+    /// who its daemon is, before what it lacks is believed.
+    pub identify: Duration,
     /// A spawn: past Leviath's own 330 s spawn deadline.
     pub spawn: Duration,
     /// Opening a subscription.
@@ -143,6 +146,7 @@ impl Default for Timings {
             ready: Duration::from_secs(120),
             grace: Duration::from_secs(2),
             request: Duration::from_secs(30),
+            identify: Duration::from_secs(5),
             spawn: Duration::from_secs(340),
             ws: Duration::from_secs(10),
             ping: Duration::from_secs(20),

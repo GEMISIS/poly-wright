@@ -361,6 +361,81 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
     );
 }
 
+/// A probe answer from a server that has not heard who its daemon is yet:
+/// no build, and so no `spawn.idempotency`.
+fn unidentified() -> crate::mock_tests::Reply {
+    let mut answer = serde_json::json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql", "graphql.subscriptions"] } },
+        "daemon": { "reachable": true, "version": null, "build": null, "restartAdvised": null },
+    });
+    served_types(&mut answer);
+    data(answer)
+}
+
+#[test]
+fn only_a_missing_idempotency_from_a_daemon_not_yet_heard_from_is_pending() {
+    let mut early = probe(&["graphql"], true, None);
+    early
+        .config
+        .server
+        .capabilities
+        .retain(|c| c != "spawn.idempotency");
+    assert!(identity_pending(&early));
+    // A daemon the server cannot reach has not said who it is either.
+    let mut unreachable = early.clone();
+    unreachable.daemon.build = Some("b".into());
+    unreachable.daemon.reachable = false;
+    assert!(identity_pending(&unreachable));
+    // One that has said, and keeps no keys, is old.
+    let mut heard = unreachable.clone();
+    heard.daemon.reachable = true;
+    assert!(!identity_pending(&heard));
+    // A server missing anything else is old whatever its daemon said.
+    let mut old = early.clone();
+    old.types.insert("ModelPricingOutput".into(), None);
+    assert!(!identity_pending(&old));
+    let mut bare = early.clone();
+    bare.config.server.capabilities.clear();
+    assert!(!identity_pending(&bare));
+    // Nothing missing: nothing pending.
+    assert!(!identity_pending(&probe(&["graphql"], true, None)));
+}
+
+#[tokio::test]
+async fn a_probe_before_the_daemon_said_who_it_is_is_asked_again() {
+    let rig = Rig::new(true).await;
+    let mock = Mock::start().await;
+    mock.on("PolywrightProbe", unidentified())
+        .on("PolywrightProbe", unidentified())
+        .on("PolywrightProbe", probe_reply(true));
+    let rig = Rig {
+        mock,
+        spawner: rig.spawner,
+    };
+    let _handle = rig.serve();
+    let sidecar = Sidecar::new(rig.ctx(fast()));
+    let live = sidecar.ensure().await.map_err(|s| format!("{s:?}"));
+    assert!(live.expect("up").client.endpoint().subscriptions);
+    assert_eq!(rig.mock.requests("PolywrightProbe").len(), 3);
+    sidecar.stop();
+}
+
+#[tokio::test]
+async fn a_daemon_that_never_says_who_it_is_is_called_outdated_in_the_end() {
+    let rig = Rig::new(true).await;
+    let mock = Mock::start().await;
+    mock.on("PolywrightProbe", unidentified());
+    let rig = Rig {
+        mock,
+        spawner: rig.spawner,
+    };
+    let handle = rig.serve();
+    let status = Sidecar::new(rig.ctx(fast())).ensure().await.err();
+    assert_eq!(status, Some(outdated("its API lacks spawn.idempotency")));
+    assert!(rig.mock.requests("PolywrightProbe").len() > 1);
+    assert!(handle.child.killed());
+}
+
 /// A probe answer whose daemon is `reachable`, and advises a restart when
 /// `advised`.
 fn daemon_says(reachable: bool, advised: Option<&str>) -> crate::mock_tests::Reply {

@@ -613,6 +613,29 @@ fn outputs_for_a_slot_that_holds_one_make_items_of_their_own() {
     );
 }
 
+#[test]
+fn an_agent_that_makes_two_kinds_fills_its_target_s_kind_not_whichever_takes_the_type() {
+    // One illustrator paints a still's frame (PNG only) and locations'
+    // plates (any picture); the run answers WebP, which a plate takes as
+    // it is and a still only redrawn.
+    let (unit, dir) = still_rig("image/png");
+    let webp = picture(image::ImageFormat::WebP);
+    unit.rig.backend.inner.on_run_file(Ok(webp.clone()));
+    let both = [("location", Some("plate")), ("still", None)];
+    let aimed = record(plan(&both, Some("still/sealed-gate")));
+    let made = vec![output("dawn-ruins", "image-1.webp", "image/webp")];
+    assert_eq!(keep(&unit, &aimed, made.clone()), Vec::<String>::new());
+    let gate = saved(&dir, "still/sealed-gate").unwrap();
+    assert_eq!(gate.parts[0].slot, "frame");
+    assert_eq!(gate.parts[0].blob.mime_type.as_str(), "image/png");
+    assert!(saved(&dir, "location/dawn-ruins").is_none());
+    // With no target, the type decides: the plate takes it as it is.
+    unit.rig.backend.inner.on_run_file(Ok(webp));
+    let open = record(plan(&both, None));
+    assert_eq!(keep(&unit, &open, made), Vec::<String>::new());
+    assert!(saved(&dir, "location/dawn-ruins").is_some());
+}
+
 /// A slot of `sprite` items that keeps pictures as `image`.
 fn sprite_rig(accepts: &str, image: &str) -> (Unit, PathBuf) {
     let (unit, dir) = rig();

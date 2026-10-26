@@ -36,7 +36,7 @@ use std::path::Path;
 
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::files::write_atomic;
-use polywright_core::item::ItemRecord;
+use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files;
 use polywright_core::kind::animation::job::{
@@ -44,6 +44,8 @@ use polywright_core::kind::animation::job::{
 };
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
+
+use crate::outputs::aimed;
 
 /// The input the job is described in.
 pub(crate) const ANIMATION: &str = "animation";
@@ -60,19 +62,22 @@ const OWN_REGIONS: [&str; 8] = [
     "conversation",
 ];
 
-/// The job for `args` on `specialist`, when the agent makes an animated
-/// part: the produced kind's first animated slot in `catalog`, planned
-/// against `target`'s part there (the item its output fills) in the
-/// project at `root`; its seeds are put in the task's copy at `copy`. A
+/// The job for `args` on `specialist`, when the task makes an animated
+/// part: the first animated slot in `catalog` of the kinds it fills
+/// ([`aimed`] at `aim`, the item the dispatch named), planned against
+/// `target`'s part there (that item's record) in the project at `root`;
+/// its seeds are put in the task's copy at `copy`. A task aimed at a kind
+/// with no animated slot has no job, whatever else its agent animates. A
 /// seed that can't be written is left out: the worker then draws from the
 /// key pose alone.
 pub(crate) fn prepare(
     specialist: &ProjectSpecialist,
     args: &DispatchArgs,
-    (catalog, target): (&KindCatalog, Option<&ItemRecord>),
+    (catalog, aim, target): (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
     (root, copy): (&Path, &Path),
 ) -> Result<Option<AnimationJob>, String> {
-    let found = specialist.produces.iter().find_map(|named| {
+    let fills = aimed(&specialist.produces, aim.map(|key| &key.kind));
+    let found = fills.into_iter().find_map(|named| {
         named
             .slots(catalog)
             .into_iter()
