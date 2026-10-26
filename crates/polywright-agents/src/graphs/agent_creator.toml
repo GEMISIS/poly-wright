@@ -607,7 +607,11 @@ same. Build it as Leviath runs media:
 - Its model: declare the ordered candidates and effort explicitly in the
   stage's `model` block. Use `resolved_models` as evidence about which models
   can make or read the type and purpose, then name a deliberate first choice
-  and any fallback. Do not assume a text-only stage has to use Spark. Never
+  and any fallback. For a stage that makes media, when find_models lists a
+  connected maker from another provider, put one after your first choice:
+  a provider that stops serving its models must not stop the stage.
+  PolyWright appends them itself when every model you name is one
+  provider's. Do not assume a text-only stage has to use Spark. Never
   declare a model find_models marked unfit (`findings` and `workflow_plan`
   say what it answered): no text-to-speech model for sound effects, no music
   model for sound effects. When nothing connected fits, declare the best

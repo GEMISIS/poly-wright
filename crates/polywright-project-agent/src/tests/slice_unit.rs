@@ -828,3 +828,52 @@ fn setting_up_ends_saying_what_it_made() {
         ]
     );
 }
+
+#[test]
+fn media_started_again_because_its_models_were_gone_says_so() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let retried = "sora-2 is no longer served by OpenAI; retried with grok-imagine-video-1.5.";
+    for (n, notes) in [
+        (1, vec![retried]),
+        (2, vec!["another note", retried]),
+        (3, vec![]),
+    ] {
+        let mut task = super::records::task(n, TaskStatus::Succeeded, &[]);
+        task.result.get_or_insert_with(TaskResult::default).notes =
+            notes.into_iter().map(String::from).collect();
+        rig.store.inner.save_task(&task).unwrap();
+    }
+    let media = |item: &str, slot: &str| json!({"item": item, "slot": slot, "agent": "storyboard-artist", "what": "x"});
+    let mut over = approved(json!({"summary": "s", "media": [
+        media("character/mira", "sheet"),
+        media("shot/opening", "frame"),
+        media("shot/opening", "boards"),
+    ]}));
+    for (at, how) in ["done", "failed: it failed again", "done"]
+        .iter()
+        .enumerate()
+    {
+        let part = format!("{SLICE_PART}media_{at}");
+        over.slice_done.insert(part.clone(), how.to_string());
+        over.tasks.insert(part, TaskId(format!("task_{}", at + 1)));
+    }
+    let unit = unit(rig, Some(over));
+    let made = unit.service.setup_made();
+    let media: Vec<&String> = made
+        .iter()
+        .filter(|line| line.starts_with("Media"))
+        .collect();
+    let said = "sora-2 is no longer served by OpenAI; retried with grok-imagine-video-1.5";
+    let media: Vec<String> = media.into_iter().cloned().collect();
+    assert_eq!(
+        media,
+        [
+            format!("Media landed: character/mira sheet ({said})"),
+            format!(
+                "Media held: shot/opening frame (failed: it failed again; {said}); \
+                 shot/opening boards (nothing landed)"
+            ),
+        ]
+    );
+}
