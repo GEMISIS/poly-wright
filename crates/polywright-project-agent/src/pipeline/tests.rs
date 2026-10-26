@@ -271,6 +271,7 @@ pub(crate) fn live(unit: &Unit, record: TaskRecord) {
             stopping: false,
             doing: Default::default(),
             accepts: None,
+            retry: crate::retired::Retry::Never,
         },
     );
 }

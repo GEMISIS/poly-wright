@@ -335,6 +335,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             stopping: false,
             doing: Default::default(),
             accepts: None,
+            retry: crate::retired::Retry::Never,
         },
     );
     unit.service.resume_tasks();
@@ -360,6 +361,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             stopping: false,
             doing: Default::default(),
             accepts: None,
+            retry: crate::retired::Retry::Never,
         },
     );
     // Its conversation is not open: nothing to say there.

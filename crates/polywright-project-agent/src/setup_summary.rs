@@ -10,6 +10,7 @@ use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::item::ItemKey;
 use polywright_core::panel;
 
+use crate::retired::RETRIED_WITH;
 use crate::service::Service;
 use crate::slice_build::DONE;
 use crate::specialists::describe_needs;
@@ -88,13 +89,24 @@ impl Service {
                     .count()
             });
             let what = format!("{} {slot}", media.item).trim_end().to_string();
-            let said = record.slice_done.get(&format!("{SLICE_PART}media_{at}"));
+            let part = format!("{SLICE_PART}media_{at}");
+            let said = record.slice_done.get(&part);
             let failed = said.filter(|said| *said != DONE);
+            // A piece started again because its models were gone says so.
+            let retried = self.retried(record, &part);
+            let also = |text: String| {
+                let open = text.strip_suffix(')').map(str::to_string);
+                match (&retried, open) {
+                    (Some(note), Some(open)) => format!("{open}; {note})"),
+                    (Some(note), None) => format!("{text} ({note})"),
+                    (None, _) => text,
+                }
+            };
             match (failed, files) {
-                (None, 0) => held.push(format!("{what} ({NOTHING_LANDED})")),
-                (None, 1) => landed.push(what.clone()),
-                (None, files) => landed.push(format!("{what} ({files} files)")),
-                (Some(why), _) => held.push(format!("{what} ({why})")),
+                (None, 0) => held.push(also(format!("{what} ({NOTHING_LANDED})"))),
+                (None, 1) => landed.push(also(what.clone())),
+                (None, files) => landed.push(also(format!("{what} ({files} files)"))),
+                (Some(why), _) => held.push(also(format!("{what} ({why})"))),
             }
             // An animation's states that stay missing, though the rest
             // landed ([`crate::redraw`]).
@@ -112,6 +124,18 @@ impl Service {
             new
         });
         (landed, held)
+    }
+
+    /// What happened to the first try of the task playing `part` in
+    /// `record`, when it was started again because its models were gone
+    /// ([`crate::retired`]).
+    fn retried(&self, record: &CreationRecord, part: &str) -> Option<String> {
+        let result = self.task_record(record.task(part)?)?.result?;
+        let note = result
+            .notes
+            .into_iter()
+            .find(|note| note.contains(RETRIED_WITH))?;
+        Some(note.trim_end_matches('.').to_string())
     }
 }
 

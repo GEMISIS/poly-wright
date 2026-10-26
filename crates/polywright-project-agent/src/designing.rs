@@ -3,9 +3,11 @@
 //!
 //! **Design.** The creator's JSON is parsed, then PolyWright repairs graph
 //! integration contracts such as region shapes, consumed media regions, and
-//! input/output bindings. Model choices remain exactly as declared in the
-//! blueprint. PolyWright checks model capability and reports gaps; it does
-//! not rewrite the graph to fix them.
+//! input/output bindings. Model choices remain as declared in the
+//! blueprint, in order; a media stage whose models all come from one
+//! provider gets another provider's appended as fallbacks
+//! ([`crate::fallbacks`]). PolyWright checks model capability and reports
+//! gaps; it does not rewrite the graph to fix them.
 //!
 //! **Problems** the code can't fix go back to the agent creator with the
 //! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
@@ -34,6 +36,7 @@ use serde_json::Value;
 
 use crate::capabilities::Snapshot;
 use crate::context;
+use crate::fallbacks;
 use crate::made;
 use crate::regions;
 use crate::repair;
@@ -293,9 +296,23 @@ impl Service {
         );
         repair::assign_purposes(&mut needs, &graph, &known, &hints);
         let mixed = repair::mixed_purposes(&needs, &graph);
+        let unfit = self.unfit_marks();
+        let catalog = Catalog {
+            models: &snapshot.0,
+            providers: &snapshot.1,
+            order: &snapshot.2,
+        };
+        let added = fallbacks::media_fallbacks(&mut graph, &needs, &catalog, &unfit, &registry);
+        let mut model_reason = draft.model_reason;
+        for (stage, models) in added {
+            let said = format!(
+                "PolyWright added {} to the {stage} stage as fallbacks from another provider.",
+                models.join(", ")
+            );
+            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
+        }
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
-        let unfit = self.unfit_marks();
         let mut model_issues = Vec::new();
         for (need, routed) in needs.iter().zip(&routed) {
             if need.text_only() {
@@ -356,7 +373,7 @@ impl Service {
                 .filter(|need| needs_a_model(&need.mime, &registry))
                 .collect(),
             route: None,
-            model_reason: draft.model_reason,
+            model_reason,
             graph,
             created_at: Utc::now(),
             consumes,
@@ -454,7 +471,6 @@ impl Service {
             }
         }
         let needs = repair::stage_needs_for(specialist, &definition.graph, &kinds, &registry);
-        let named = stage_models(&definition.graph);
         let media: Vec<StageNeed> = needs.into_iter().filter(|need| !need.text_only()).collect();
         if media.is_empty() {
             return Ok(Ready::Run(Box::new(definition)));
@@ -464,6 +480,18 @@ impl Service {
             None => self.snapshot()?,
         };
         let unfit = self.unfit_marks();
+        // A saved agent whose media stage names one provider's models gets
+        // another's as fallbacks, and runs without those a run showed
+        // can't do its purpose; the saved agent is left as it is.
+        let catalog = Catalog {
+            models: &snapshot.0,
+            providers: &snapshot.1,
+            order: &snapshot.2,
+        };
+        let graph = &mut definition.graph;
+        fallbacks::media_fallbacks(graph, &media, &catalog, &unfit, &registry);
+        fallbacks::dropped_unfit(graph, &media, &unfit);
+        let named = stage_models(&definition.graph);
         // A stage runs on a model it declares: one that handles its content,
         // or the best of them, what it reads that the model doesn't take
         // reaching it as text standing in.

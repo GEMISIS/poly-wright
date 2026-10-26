@@ -193,6 +193,7 @@ impl Service {
                 doing: Doing::default(),
                 stopping: false,
                 accepts: None,
+                retry: crate::retired::Retry::Never,
             },
         );
     }

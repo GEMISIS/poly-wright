@@ -355,6 +355,7 @@ fn live(record: &TaskRecord) -> crate::tasks::LiveTask {
         doing: Default::default(),
         stopping: false,
         accepts: None,
+        retry: crate::retired::Retry::Never,
     }
 }
 

@@ -390,18 +390,31 @@ fn a_dispatch_keeps_declared_models_and_refuses_an_incompatible_media_choice() {
     );
     let ready = readied(Ok(vec![muse(), brush()]), &artist()).unwrap();
     assert_eq!(runs_on(ready, 1), json!([{"model": "brush-1"}]));
-    // A stage whose declared model is gone is refused with an actionable
-    // suggestion, while the saved blueprint remains unchanged.
+    // A stage whose declared model is gone runs on another maker's,
+    // appended as a fallback, while the saved blueprint remains unchanged.
     let mut elsewhere = artist();
     elsewhere.graph["stages"][1]["model"]["models"][0]["model"] = json!("pencil-2");
-    let problem = readied(Ok(vec![muse(), brush()]), &elsewhere).unwrap_err();
+    let ready = readied(Ok(vec![muse(), brush()]), &elsewhere).unwrap();
+    assert_eq!(
+        runs_on(ready, 1),
+        json!([{"model": "pencil-2"}, {"model": "brush-1"}])
+    );
+    assert_eq!(
+        elsewhere.graph["stages"][1]["model"]["models"],
+        json!([{"model": "pencil-2"}])
+    );
+    // One whose declared models span two makers, neither of which draws,
+    // is refused with an actionable suggestion.
+    let mut writers = artist();
+    writers.graph["stages"][1]["model"]["models"] =
+        json!([{"model": "muse-spark-1.3"}, {"model": "quill-1"}]);
+    let mut quill = muse();
+    quill.provider = "inkwell".to_string();
+    quill.model = "quill-1".to_string();
+    let problem = readied(Ok(vec![muse(), quill, brush()]), &writers).unwrap_err();
     assert!(
         problem.contains("declares models that cannot handle its media"),
         "{problem}"
-    );
-    assert_eq!(
-        elsewhere.graph["stages"][1]["model"]["models"][0]["model"],
-        "pencil-2"
     );
     // One only a provider the user hasn't set up has waits for it.
     let mut offered = brush();
