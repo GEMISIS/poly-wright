@@ -1,0 +1,126 @@
+use super::*;
+
+/// The ember spark's record before either task: its fields and a link.
+const BASE: &str = r#"id = "ember-spark"
+kind = "spell"
+created = "2026-10-26T13:53:29Z"
+updated = "2026-10-26T13:53:29Z"
+
+[fields]
+title = "Ember Spark"
+
+[[refs]]
+name = "levels"
+kind = "level"
+id = "emberwood-gate"
+"#;
+
+/// A part in `slot`, as a task records it.
+fn part(slot: &str, sha: char) -> String {
+    format!(
+        "\n[[parts]]\nslot = \"{slot}\"\npath = \"art/spells/ember-spark-{slot}.png\"\n\
+         sha256 = \"{}\"\nmime_type = \"image/png\"\nsize = 10\n",
+        sha.to_string().repeat(64)
+    )
+}
+
+/// `BASE` with `parts`, last changed at `minute` past the hour, by `task`.
+fn with(parts: &[String], minute: u32, task: &str) -> String {
+    let base = BASE.replace(
+        "updated = \"2026-10-26T13:53:29Z\"",
+        &format!("updated = \"2026-10-26T14:{minute:02}:00Z\""),
+    );
+    let made = format!("\n[provenance]\nagent = \"sprite-artist\"\ntask = \"{task}\"\n");
+    format!("{base}{}{made}", parts.concat())
+}
+
+fn record(bytes: &[u8]) -> ItemRecord {
+    toml::from_str(std::str::from_utf8(bytes).unwrap()).unwrap()
+}
+
+fn slots(item: &ItemRecord) -> Vec<&str> {
+    item.parts.iter().map(|part| part.slot.as_str()).collect()
+}
+
+#[test]
+fn only_an_item_s_record_is_one() {
+    assert!(is_record(".polywright/items/spell/ember-spark.toml"));
+    for path in [
+        ".polywright/items/spell.toml",
+        ".polywright/items/spell/ember-spark.json",
+        ".polywright/items//ember-spark.toml",
+        ".polywright/items/spell/.toml",
+        ".polywright/kinds/spell/ember-spark.toml",
+        "items/spell/ember-spark.toml",
+        "x/.polywright/items/spell/ember-spark.toml",
+    ] {
+        assert!(!is_record(path), "{path}");
+    }
+}
+
+#[test]
+fn two_tasks_filling_different_slots_of_one_item_both_keep_theirs() {
+    let icon = with(&[part("icon", 'a')], 1, "task_icon");
+    let effect = with(&[part("effect", 'b')], 2, "task_effect");
+    let both = merged(Some(BASE.as_bytes()), icon.as_bytes(), effect.as_bytes()).unwrap();
+    let item = record(&both);
+    assert_eq!(slots(&item), ["icon", "effect"]);
+    assert_eq!(item.fields["title"], "Ember Spark");
+    assert_eq!(item.refs.len(), 1);
+    // Made when first made, changed when last changed, by the later task.
+    assert_eq!(item.created, record(BASE.as_bytes()).created);
+    assert_eq!(item.updated, record(effect.as_bytes()).updated);
+    let made = item.provenance.unwrap();
+    assert_eq!(made.task.unwrap().0, "task_effect");
+}
+
+#[test]
+fn a_field_one_side_changed_and_a_part_the_other_added_both_land() {
+    let renamed = BASE.replace("\"Ember Spark\"", "\"Ember Bolt\"");
+    let added = BASE
+        .replace("[fields]\n", "[fields]\nmana = 3\n")
+        .replace("[[refs]]", &format!("{}\n[[refs]]", part("icon", 'a')));
+    let both = merged(Some(BASE.as_bytes()), renamed.as_bytes(), added.as_bytes()).unwrap();
+    let item = record(&both);
+    assert_eq!(item.fields["title"], "Ember Bolt");
+    assert_eq!(item.fields["mana"], 3);
+    assert_eq!(slots(&item), ["icon"]);
+    // A field one side removed stays removed.
+    let removed = BASE.replace("title = \"Ember Spark\"\n", "");
+    let both = merged(Some(BASE.as_bytes()), removed.as_bytes(), added.as_bytes()).unwrap();
+    let item = record(&both);
+    assert!(!item.fields.contains_key("title"));
+    assert_eq!(item.fields["mana"], 3);
+}
+
+#[test]
+fn a_record_both_sides_added_merges_against_an_empty_one() {
+    let icon = with(&[part("icon", 'a')], 1, "task_icon");
+    let effect = with(&[part("effect", 'b')], 2, "task_effect");
+    let both = merged(None, icon.as_bytes(), effect.as_bytes()).unwrap();
+    assert_eq!(slots(&record(&both)), ["icon", "effect"]);
+}
+
+#[test]
+fn what_both_changed_differently_or_isn_t_one_item_does_not_merge() {
+    let one = with(&[part("icon", 'a')], 1, "task_1");
+    let other = with(&[part("icon", 'b')], 2, "task_2");
+    let base = Some(BASE.as_bytes());
+    assert_eq!(merged(base, one.as_bytes(), other.as_bytes()), None);
+    // The same part on both sides is that part.
+    let same = merged(base, one.as_bytes(), one.as_bytes()).unwrap();
+    assert_eq!(slots(&record(&same)), ["icon"]);
+    // Another item, or what reads as no record, is no merge.
+    let elsewhere = other.replace("id = \"ember-spark\"", "id = \"frost\"");
+    assert_eq!(merged(base, one.as_bytes(), elsewhere.as_bytes()), None);
+    assert_eq!(merged(base, b"not = [toml", other.as_bytes()), None);
+    assert_eq!(merged(base, one.as_bytes(), &[0xff, 0xfe]), None);
+    assert_eq!(
+        merged(Some(b"id = 3"), one.as_bytes(), other.as_bytes()),
+        None
+    );
+    // Both changing one field differently is no merge either.
+    let a = BASE.replace("\"Ember Spark\"", "\"A\"");
+    let b = BASE.replace("\"Ember Spark\"", "\"B\"");
+    assert_eq!(merged(base, a.as_bytes(), b.as_bytes()), None);
+}

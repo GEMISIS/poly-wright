@@ -8,6 +8,8 @@
 use polywright_core::landing::Conflict;
 use sha2::{Digest, Sha256};
 
+mod items;
+
 /// How far into a file a NUL byte marks it as binary, as git looks.
 const BINARY_SNIFF: usize = 8000;
 
@@ -66,6 +68,25 @@ pub fn reconcile(base: Option<&[u8]>, ours: Option<&[u8]>, theirs: Option<&[u8]>
             marked: None,
             binary,
         },
+    }
+}
+
+/// [`reconcile`] for the file at `path`: an item's record that both sides
+/// changed is merged by what it holds (its slots, links and fields) when
+/// that merges, whatever a line merge made of it.
+pub fn reconcile_at(
+    path: &str,
+    base: Option<&[u8]>,
+    ours: Option<&[u8]>,
+    theirs: Option<&[u8]>,
+) -> Outcome {
+    let outcome = reconcile(base, ours, theirs);
+    let both = matches!(outcome, Outcome::Merged(_) | Outcome::Conflict { .. });
+    match (ours, theirs) {
+        (Some(ours), Some(theirs)) if both && items::is_record(path) => {
+            items::merged(base, ours, theirs).map_or(outcome, Outcome::Merged)
+        }
+        _ => outcome,
     }
 }
 

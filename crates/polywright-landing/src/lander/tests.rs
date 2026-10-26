@@ -410,6 +410,40 @@ fn changes_that_overlap_are_a_conflict_and_nothing_is_written() {
 }
 
 #[test]
+fn two_tasks_filling_different_slots_of_one_item_both_land_its_record() {
+    // The icon's task and the effect's each add their part to the spell's
+    // record; as lines both land at its end, as a record they merge.
+    let record = ".polywright/items/spell/ember-spark.toml";
+    let base = "id = \"ember-spark\"\nkind = \"spell\"\n\n[fields]\ntitle = \"Ember Spark\"\n";
+    let part = |slot: &str, sha: &str| {
+        format!(
+            "\n[[parts]]\nslot = \"{slot}\"\npath = \"art/spells/ember-spark-{slot}.png\"\n\
+             sha256 = \"{}\"\nmime_type = \"image/png\"\nsize = 10\n",
+            sha.repeat(64)
+        )
+    };
+    let rig = Rig::new(TempProject::new().with_file(record, base));
+    let (icon, effect) = (rig.open("icon"), rig.open("effect"));
+    rig.task_writes(&icon, record, &format!("{base}{}", part("icon", "a")));
+    rig.task_writes(&effect, record, &format!("{base}{}", part("effect", "b")));
+    assert_eq!(rig.lander.land(&icon, None).unwrap().landed, [record]);
+    let landing = rig.lander.land(&effect, None).unwrap();
+    assert_eq!(landing.conflicts, []);
+    assert_eq!(landing.merged, [record]);
+    let landed = rig.project_file(record).unwrap();
+    let item: polywright_core::item::ItemRecord = toml::from_str(&landed).unwrap();
+    let slots: Vec<&str> = item.parts.iter().map(|part| part.slot.as_str()).collect();
+    assert_eq!(slots, ["icon", "effect"]);
+    // Any other file both changed that way is still a conflict.
+    let rig = app();
+    let workspace = rig.open("t1");
+    rig.task_writes(&workspace, "src/app.js", "one\ntwo\nthree\ntheirs\n");
+    rig.user_writes("src/app.js", "one\ntwo\nthree\nmine\n");
+    let landing = rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(landing.conflicts.len(), 1);
+}
+
+#[test]
 fn a_binary_file_both_changed_carries_its_versions_in_base64() {
     let project = TempProject::new();
     fs::write(project.path().join("logo.png"), b"\x89PNG\0base").unwrap();

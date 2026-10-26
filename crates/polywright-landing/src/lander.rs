@@ -149,34 +149,35 @@ impl FsLander {
             .and_then(|()| tree::plain(&self.project, path))
             .and_then(|()| tree::plain(&folders.0, path))
             .and_then(|()| self.versions(folders, path))?;
-        let written = match merge::reconcile(base.as_deref(), ours.as_deref(), theirs.as_deref()) {
-            Outcome::Unchanged => {
-                landing.merged.push(path.to_string());
-                Ok(())
-            }
-            Outcome::Take(bytes) => {
-                landing.landed.push(path.to_string());
-                let like = folders.0.join(path);
-                self.put(record, path, ours.as_deref(), bytes.as_deref(), &like)
-            }
-            Outcome::Merged(bytes) => {
-                landing.merged.push(path.to_string());
-                let like = self.project.join(path);
-                self.put(record, path, ours.as_deref(), Some(&bytes), &like)
-            }
-            Outcome::Conflict { marked, binary } => {
-                let conflict = merge::conflict(
-                    path,
-                    base.as_deref(),
-                    ours.as_deref(),
-                    theirs.as_deref(),
-                    marked,
-                    binary,
-                );
-                landing.conflicts.push(conflict);
-                return Ok(());
-            }
-        };
+        let written =
+            match merge::reconcile_at(path, base.as_deref(), ours.as_deref(), theirs.as_deref()) {
+                Outcome::Unchanged => {
+                    landing.merged.push(path.to_string());
+                    Ok(())
+                }
+                Outcome::Take(bytes) => {
+                    landing.landed.push(path.to_string());
+                    let like = folders.0.join(path);
+                    self.put(record, path, ours.as_deref(), bytes.as_deref(), &like)
+                }
+                Outcome::Merged(bytes) => {
+                    landing.merged.push(path.to_string());
+                    let like = self.project.join(path);
+                    self.put(record, path, ours.as_deref(), Some(&bytes), &like)
+                }
+                Outcome::Conflict { marked, binary } => {
+                    let conflict = merge::conflict(
+                        path,
+                        base.as_deref(),
+                        ours.as_deref(),
+                        theirs.as_deref(),
+                        marked,
+                        binary,
+                    );
+                    landing.conflicts.push(conflict);
+                    return Ok(());
+                }
+            };
         written.and_then(|()| settle(folders, path))
     }
 
@@ -191,7 +192,7 @@ impl FsLander {
             .and_then(|()| tree::plain(&self.project, path))
             .and_then(|()| tree::read(&file, path))?;
         let mode = tree::permissions(&file);
-        match merge::reconcile(after.as_deref(), ours.as_deref(), before.as_deref()) {
+        match merge::reconcile_at(path, after.as_deref(), ours.as_deref(), before.as_deref()) {
             Outcome::Unchanged => {
                 landing.landed.push(path.to_string());
                 Ok(())
