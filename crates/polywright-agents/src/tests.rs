@@ -1356,7 +1356,7 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
             ["resolve", "resolve_file", "review", "error_recovery"].contains(&name)
         }
         INVESTIGATOR_ID => name == "investigate",
-        PANEL_BUILDER_ID => ["plan_panel", "check"].contains(&name),
+        PANEL_BUILDER_ID => name == "plan_panel",
         PANEL_DESIGNER_ID => ["survey", "plan"].contains(&name),
         PROJECT_EXPLORER_ID => name == "explore",
         PROVIDER_SCOUT_ID => name == "research",
@@ -3048,7 +3048,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     // A builder stopped a minute after its panel was in may have succeeded.
     let check = prompt_words(designer_stage(graph, "check"));
     assert!(check.contains("A builder reported as cancelled may still have succeeded"));
-    assert!(check.contains("if its panel file is in `.polywright/panels/`, it succeeded"));
+    assert!(check.contains("if refused.md doesn't list its panel, it succeeded"));
     // It reads what PolyWright refused, and sends back what to build again.
     for phrase in [
         ".polywright/local/panel-check/refused.md",

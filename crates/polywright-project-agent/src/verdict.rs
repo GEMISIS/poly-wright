@@ -2,9 +2,8 @@
 //! its check stage.
 //!
 //! PolyWright checks each builder's panel as it comes in ([`crate::pipeline`]),
-//! but the builder's `check` stage, its verifier, reads them against their
-//! briefs afterwards, and may still find one wrong. It records each panel it
-//! gives up on in its `failed` region, and each it sends back to be built
+//! and the builder's `check` stage routes what it refused: it records each
+//! panel it gives up on in its `failed` region, and each it sends back to be built
 //! again in `repairs`, for the run's repair round. When the run ends,
 //! PolyWright reads both: a panel either names, and that no later builder
 //! built again, does not land. A replacement for an existing panel never

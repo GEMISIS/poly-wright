@@ -10,6 +10,37 @@ fn prompt(stage: &Value) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The check stage only routes what PolyWright's refused.md says, so it is
+/// Spark at low effort, in a few replies, and can't edit or re-judge.
+#[test]
+fn the_check_stage_routes_what_polywright_decided_on_spark() {
+    let catalog = catalog();
+    let graph = &catalog.panel_builder.graph;
+    let check = stages(graph)
+        .iter()
+        .find(|stage| stage["name"] == "check")
+        .expect("a check stage");
+    assert_eq!(
+        check["model"],
+        json!({"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false, "effort": "low"})
+    );
+    assert_eq!(check["max_iterations"].as_u64(), Some(6));
+    assert_eq!(
+        tools_of(check),
+        ["read_file", "read_files", "context_append", "context_read"]
+    );
+    let words = prompt(check);
+    for phrase in [
+        "You don't judge panels; you route what PolyWright decided",
+        "Read .polywright/local/panel-check/refused.md first",
+        "A panel refused.md doesn't list was added: never send it back",
+        "For each panel refused.md lists, and no other",
+        "from the files its builder left",
+    ] {
+        assert!(words.contains(phrase), "the check says {phrase:?}: {words}");
+    }
+}
+
 /// Builders called context_read with a section named `context`, which no
 /// stage has: Leviath's pointer to a routed answer says it "is in your
 /// context under the 'reading' heading". Every builder that may call it

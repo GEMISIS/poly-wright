@@ -325,7 +325,9 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
     assert_eq!(graph["stages"][1]["tools"][1], tool);
-    assert_eq!(graph["stages"][2]["tools"][1], tool);
+    // The check stage routes what PolyWright judged: it isn't given the check.
+    assert_eq!(graph["stages"][2]["tools"], json!(["read_file"]));
+    assert!(graph["stages"][2].get("tool_routing").is_none());
     assert!(graph["stages"][3].get("tools").is_none());
     assert_eq!(graph["stages"][4]["tools"], json!(["submit_output"]));
     assert!(graph["stages"][0].get("tools").is_none());
@@ -343,11 +345,7 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     let guide = guide_tool_name(server);
     assert_eq!(
         graph["stages"][1]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", guide.clone(): "guides_read", validator.clone(): "checks"})
-    );
-    assert_eq!(
-        graph["stages"][2]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read"})
+        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read", validator.clone(): "checks"})
     );
     // Its prompts name its tools as it serves them.
     assert_eq!(

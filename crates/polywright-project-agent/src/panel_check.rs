@@ -761,8 +761,8 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// `graph`, a panel builder's, with the check: its server, started from
-/// the program `program` for `site`, its tool on the stages that build or
-/// check panels, and allowed there without asking. A builder's every
+/// the program `program` for `site`, its tool on the stage that finishes
+/// panels, and allowed there without asking. A builder's every
 /// submission is judged by the same check before Leviath records it
 /// ([`VALIDATE_TOOL`] as its output's `validator_tool`), so a panel that
 /// doesn't check, or whose look needs work, is never accepted: its builder
@@ -790,30 +790,30 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
     for name in names.iter().chain([&validator]) {
         graph["tool_permissions"][name] = json!("allow");
     }
+    // Only the builders check panels: the check stage after them routes
+    // what PolyWright already judged, and has no use for the check.
+    let builder = polywright_backend::tools::PANEL_BUILDER_STAGE;
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
-        let builds = stage["name"] == polywright_backend::tools::PANEL_BUILDER_STAGE;
+    for stage in stages.filter(|stage| stage["name"] == builder) {
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
             tools.extend(names.iter().map(|name| json!(name)));
             // Leviath calls only a tool the stage is given.
-            tools.extend(builds.then_some(json!(validator)));
+            tools.push(json!(validator));
         }
         // Their answers land in regions of their own, not the conversation.
-        let mut routed = vec![
+        let routed = [
             (&names[0], CHECKS_REGION),
             (&names[1], RECIPES_REGION),
             (&names[2], GUIDES_REGION),
+            (&validator, CHECKS_REGION),
         ];
-        routed.extend(builds.then_some((&validator, CHECKS_REGION)));
         for (tool, region) in routed {
             stage["tool_routing"]["tool_regions"][tool] = json!(region);
         }
-        if builds {
-            stage["output"]["validator_tool"] = json!({
-                "tool": validator,
-                "content_arg": SUBMISSION,
-            });
-        }
+        stage["output"]["validator_tool"] = json!({
+            "tool": validator,
+            "content_arg": SUBMISSION,
+        });
     }
     crate::panel_tools::with_panel_tools(graph, server);
 }
@@ -840,12 +840,6 @@ const RECIPES_REGION: &str = "recipes_read";
 /// The region a guide topic read whole goes to: its own, so reading recipes
 /// never evicts it and it is never evicted with them.
 pub(crate) const GUIDES_REGION: &str = "guides_read";
-
-/// The panel builder's stages that are given the check.
-const CHECKING_STAGES: [Option<&str>; 2] = [
-    Some(polywright_backend::tools::PANEL_BUILDER_STAGE),
-    Some("check"),
-];
 
 mod explain;
 #[cfg(test)]
