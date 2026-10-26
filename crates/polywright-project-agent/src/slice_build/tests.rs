@@ -43,14 +43,14 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
     assert!(bare.is_empty());
 
     let mut record = CreationRecord::default();
-    let Step::Start(first) = step(&all, &record) else {
+    let Step::Start(first) = step(&all, &record, &|_: &Piece| false) else {
         unreachable!()
     };
     assert_eq!(parts(&first), ["slice_items"]);
     record
         .slice_done
         .insert("slice_items".to_string(), "made 1 of 1 items".to_string());
-    let Step::Start(second) = step(&all, &record) else {
+    let Step::Start(second) = step(&all, &record, &|_: &Piece| false) else {
         unreachable!()
     };
     assert_eq!(
@@ -63,7 +63,7 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
             .tasks
             .insert(part.to_string(), TaskId(part.to_string()));
     }
-    assert_eq!(step(&all, &record), Step::Wait);
+    assert_eq!(step(&all, &record, &|_: &Piece| false), Step::Wait);
     assert_eq!(left_words(&all, &record), "1 of 6 pieces done");
     for part in [
         "slice_code_0",
@@ -76,7 +76,7 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
     record
         .slice_done
         .insert("slice_smoke".to_string(), "failed: no".to_string());
-    assert_eq!(step(&all, &record), Step::Done);
+    assert_eq!(step(&all, &record, &|_: &Piece| false), Step::Done);
     assert_eq!(built_words(&all, &record), "6 pieces, 1 didn't finish");
     record
         .slice_done

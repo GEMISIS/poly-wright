@@ -123,8 +123,14 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
 }
 
 /// What building the slice does next, by `record`: the first wave with a
-/// piece not over starts its pieces not yet started, or waits.
-pub(crate) fn step(pieces: &[Piece], record: &CreationRecord) -> Step {
+/// piece not over starts its pieces not yet started, or waits. A piece
+/// `held` is not started yet, such as media whose agent is still being
+/// designed.
+pub(crate) fn step(
+    pieces: &[Piece],
+    record: &CreationRecord,
+    held: &dyn Fn(&Piece) -> bool,
+) -> Step {
     let open: Vec<&Piece> = pieces
         .iter()
         .filter(|piece| !record.slice_done.contains_key(&piece.part))
@@ -134,7 +140,7 @@ pub(crate) fn step(pieces: &[Piece], record: &CreationRecord) -> Step {
     };
     let start: Vec<Piece> = open
         .into_iter()
-        .filter(|piece| piece.wave == wave && record.task(&piece.part).is_none())
+        .filter(|piece| piece.wave == wave && record.task(&piece.part).is_none() && !held(piece))
         .cloned()
         .collect();
     match start.is_empty() {
@@ -307,7 +313,11 @@ impl Service {
         };
         let commands = self.smoke_commands(&plan);
         let pieces = pieces(&plan, !commands.is_empty());
-        match step(&pieces, record) {
+        let held = |piece: &Piece| match piece.work {
+            Work::Media(at) => self.agent_starting(&plan.media[at].agent),
+            _ => false,
+        };
+        match step(&pieces, record, &held) {
             Step::Done => {
                 let detail = Some(built_words(&pieces, record));
                 self.progress(CreationStep::SliceBuild, StepState::Done, detail);
@@ -410,12 +420,21 @@ impl Service {
             .map_err(|why| format!("couldn't start: {why}"))
     }
 
+    /// Why the agent `id` is not there: its design failed, with the reason,
+    /// or it was never made.
+    fn no_agent(&self, id: &str) -> String {
+        match self.state().failed_agents.get(id) {
+            Some((name, why)) => format!("no agent: the {name} agent couldn't be set up: {why}"),
+            None => format!("couldn't start: there is no agent {id:?}"),
+        }
+    }
+
     /// Start the agent that makes `media`, cheaply, on its item, as
     /// `part`. Err says why it could not start.
     fn start_media(self: &Arc<Self>, part: &str, media: &SliceMedia) -> Result<(), String> {
         let agent = self
             .project_specialist(&media.agent)
-            .ok_or_else(|| format!("couldn't start: there is no agent {:?}", media.agent))?;
+            .ok_or_else(|| self.no_agent(&media.agent))?;
         let definition = match self
             .ready(&agent)
             .map_err(|why| format!("couldn't start: {why}"))?
