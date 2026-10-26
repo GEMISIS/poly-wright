@@ -39,20 +39,21 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::Utc;
+use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedSlot, StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
 use polywright_core::capability::routing::UnfitMarks;
-use polywright_core::capability::{CapabilityStatus, ContentNeed};
+use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::kind::animation::DEFAULT_FPS;
 use polywright_core::kind::{
     AnimationSpec, AnimationState, AnimationStorage, DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog,
     KindDef, KindId, KindRef, Layout, PartSlot, RefDef, adopt, lint,
 };
-use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_model};
 use polywright_core::store::StoreError;
 use serde_json::{Map, Value, json};
 
@@ -333,6 +334,16 @@ impl Service {
         Ok(())
     }
 
+    /// The agent creator's task for `agent` ([`starting_task`]), with the
+    /// media the project's kinds say it makes; none when they can't be read.
+    pub(crate) fn starting_brief(&self, agent: &ProposedAgent) -> String {
+        let needs = self
+            .kinds()
+            .map(|(catalog, registry)| made_needs(agent, &catalog, &registry))
+            .unwrap_or_default();
+        starting_task(agent, &needs)
+    }
+
     /// Have the agent creator design each of `agents` on its own task, for
     /// the proposal `call` in the conversation `id`. One that can't start
     /// is warned about, and the rest go on.
@@ -347,7 +358,7 @@ impl Service {
             let args = DispatchArgs {
                 specialist: creator.id.clone(),
                 title: format!("Design the {} agent", agent.name),
-                task: starting_task(agent),
+                task: self.starting_brief(agent),
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
                 live_view: false,
@@ -878,14 +889,52 @@ pub(crate) fn kind_advice(kinds: &[ProposedKind]) -> Vec<String> {
 
 /// The agent creator's task for `agent`: its brief, and the id and name
 /// the project's panels and workflow know it by.
-pub(crate) fn starting_task(agent: &ProposedAgent) -> String {
+/// `needs` are what its kinds say its model makes ([`made_needs`]): the
+/// creator hears each, whether or not a model the user can reach makes it
+/// yet, so a step whose model is there gets its media stage even when a
+/// sibling step's provider was declined.
+pub(crate) fn starting_task(agent: &ProposedAgent, needs: &[ContentNeed]) -> String {
+    let mut args = agent.create_args();
+    args.needs = needs.to_vec();
     format!(
         "{}\n\nIt is one of the agents a new project starts with. Give it the id \"{}\" and the \
          name \"{}\": the project's panels and workflow name it so.",
-        creator_task(&agent.create_args()),
+        creator_task(&args),
         agent.id,
         agent.name
     )
+}
+
+/// The media `agent` makes, as the slots of the kinds it produces take it
+/// in `catalog`: each type once, saying every slot it fills, with the
+/// purpose a slot gives it. Text, which any model writes, is not a need.
+pub(crate) fn made_needs(
+    agent: &ProposedAgent,
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<ContentNeed> {
+    let mut needs: Vec<ContentNeed> = Vec::new();
+    for kind in &agent.produces {
+        for slot in kind.slots(catalog) {
+            let what = format!("a {}'s {}", kind.kind, slot.name);
+            let media = slot.accepts.iter().filter(|p| needs_a_model(p, registry));
+            for pattern in media {
+                match needs.iter_mut().find(|need| need.mime == *pattern) {
+                    Some(need) => {
+                        let _ = write!(need.why, " and {what}");
+                        need.purpose = need.purpose.take().or_else(|| slot.purpose.clone());
+                    }
+                    None => needs.push(ContentNeed {
+                        mime: pattern.clone(),
+                        direction: Direction::Write,
+                        why: format!("it makes {what}"),
+                        purpose: slot.purpose.clone(),
+                    }),
+                }
+            }
+        }
+    }
+    needs
 }
 
 /// `agent` as a project specialist, enough to say what its kinds need.

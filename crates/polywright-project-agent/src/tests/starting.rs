@@ -264,6 +264,27 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
         );
     }
     assert!(input(artist, "kinds").contains("- shot (Shot): One framed moment."));
+    // Each hears the media its kinds say it makes, whether or not a model
+    // the user has set up makes it yet: a brief that says "nothing beyond
+    // text" designs an agent with no media stage.
+    assert!(
+        artist
+            .instructions
+            .contains("Content its model must handle: write image/* (it makes a shot's frame)."),
+        "{}",
+        artist.instructions
+    );
+    let narrator = creators
+        .iter()
+        .find(|request| request.title == "Design the Narrator agent")
+        .unwrap();
+    assert!(
+        narrator
+            .instructions
+            .contains("Content its model must handle: write audio/wav (it makes a line's audio)."),
+        "{}",
+        narrator.instructions
+    );
 
     // The panel designer plans from the kinds, the agents being set up and
     // the workflow, with room for an editor per stage.

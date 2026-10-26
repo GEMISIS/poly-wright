@@ -42,7 +42,6 @@ use crate::specialists::{
     NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
     keep_asking, kind_issues, merged, merged_kinds, open_ends,
 };
-use crate::starting::starting_task;
 use crate::tasks::{After, Caller};
 
 /// How many times a design with problems goes back to the agent creator.
@@ -140,7 +139,7 @@ impl Service {
         round: u32,
     ) -> bool {
         let brief = match &caller.after {
-            After::Starting(agent) => starting_task(agent),
+            After::Starting(agent) => self.starting_brief(agent),
             _ => creator_task(args),
         };
         let listed: Vec<String> = problems
