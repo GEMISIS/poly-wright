@@ -160,6 +160,13 @@ impl Service {
         });
     }
 
+    /// Whether the panel designer is in the gap review's round: setting up
+    /// slice first, its gaps sent back.
+    fn gap_round(&self) -> bool {
+        self.creation_record()
+            .is_some_and(|record| record.slice_first && !record.finished && record.gap_rounds > 0)
+    }
+
     /// The panel designer could not make the starting panels, for `problem`:
     /// say so in the conversation and on the Panels step, and finish setting
     /// up. The Project Agent never makes panels itself.
@@ -267,11 +274,16 @@ impl Service {
         let detail = Some(PLANNING.to_string());
         self.progress(CreationStep::Panels, StepState::Running, detail);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
+        // The gaps' round asks only for new panels.
+        let (title, task) = match request.contains(crate::gaps::GAPS_BACK) {
+            true => (crate::gaps::GAP_TITLE, crate::gaps::GAP_TASK),
+            false => (DESIGN_TITLE, DESIGN_TASK),
+        };
         self.launch(Launch {
             args: DispatchArgs {
                 specialist: PANEL_DESIGNER.to_string(),
-                title: DESIGN_TITLE.to_string(),
-                task: DESIGN_TASK.to_string(),
+                title: title.to_string(),
+                task: task.to_string(),
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
                 live_view: false,
@@ -341,6 +353,13 @@ impl Service {
         let Some((id, added)) = found else {
             return;
         };
+        if added.is_empty() && self.gap_round() {
+            // The gaps' round planned no new panel: it is skipped, and the
+            // review reports what is left.
+            conversation(&mut self.state(), &id).generation = None;
+            let detail = Some(crate::gaps::NO_NEW_PANELS.to_string());
+            return self.finish_generation(&id, StepState::Done, detail);
+        }
         if added.is_empty() {
             return self.designer_failed(&id, NO_PANELS_MADE);
         }
@@ -348,7 +367,14 @@ impl Service {
         let ids: Vec<String> = added.iter().map(|(id, _)| id.clone()).collect();
         if waiting.is_none() {
             self.load_workspace();
-            self.change_record(&mut |record| record.panels.clone_from(&ids));
+            // The gaps' round adds to the panels the first made.
+            self.change_record(&mut |record| {
+                for id in &ids {
+                    if !record.panels.contains(id) {
+                        record.panels.push(id.clone());
+                    }
+                }
+            });
         }
         let titles: Vec<&str> = added.iter().map(|(_, title)| title.as_str()).collect();
         let text = added_card(&titles, waiting.as_deref());

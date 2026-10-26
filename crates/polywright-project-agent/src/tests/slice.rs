@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
 use super::designer::{answer, finish, running_in, with_designer};
 use super::support::*;
-use crate::gaps::{GAPS_BACK, NO_GAPS};
+use crate::gaps::{GAP_TASK, GAPS_BACK, NO_GAPS, NO_NEW_PANELS};
 use crate::panels::PANEL_DESIGNER;
 use crate::slice::{APPROVE_PROMPT, FROM_JOBS, JOBS_TASK_TEXT, SLICE_TASK, WAITING_APPROVAL};
 use crate::slice_build::CODE_TASK;
@@ -458,14 +458,32 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         asked.contains("- The job tune-enemy needs a panel and has none."),
         "{asked}"
     );
-    // Still nothing covers them: they are reported, once.
-    finish(
-        &h,
-        &again,
-        TaskStatus::Succeeded,
-        &plan_of("more-notes", &[]),
+    // Only new panels are asked for, with the panel there is read-only.
+    assert_eq!(request.instructions, GAP_TASK);
+    assert!(
+        context(&request, "scope").contains("read-only context: don't change their files: notes."),
+        "{}",
+        context(&request, "scope")
     );
+    // The planner plans the panel there is again, and a new one: only the
+    // new one is built. Still nothing covers the gaps: they are reported,
+    // once.
+    let both = json!({"panels": [
+        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
+        {"id": "more-notes", "title": "more-notes", "brief": "b", "jobs": []}
+    ], "notes": ""});
+    finish(&h, &again, TaskStatus::Succeeded, &both.to_string());
     build(&mut h, &again, "more-notes", &[]);
+    let builder = h
+        .rig
+        .backend
+        .started()
+        .into_iter()
+        .rfind(|request| request.task == again)
+        .unwrap();
+    let briefs = context(&builder, "briefs");
+    assert!(briefs.contains("more-notes"), "{briefs}");
+    assert!(!briefs.contains("\"notes\""), "{briefs}");
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
     assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
     let notice = h.message("the gaps", &|content| {
@@ -478,6 +496,32 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         text.contains("- The kind enemy is edited in no panel."),
         "{text}"
     );
+    assert_eq!(finished(&mut h), home);
+    h.stop();
+}
+
+#[test]
+fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() {
+    let (mut h, home, deriver) = existing();
+    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
+    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    reached(&mut h, CreationStep::GapReview, StepState::Running);
+    let again = h.task_started();
+    // It plans only the panel there is again: no builder starts.
+    finish(&h, &again, TaskStatus::Succeeded, &plan_of("notes", &[]));
+    let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
+    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    let panels = latest(&h.all(), CreationStep::Panels).unwrap();
+    assert_eq!(panels.state, StepState::Done);
+    assert_eq!(panels.detail.as_deref(), Some(NO_NEW_PANELS));
+    let runs = h
+        .rig
+        .backend
+        .started()
+        .iter()
+        .filter(|request| request.task == again)
+        .count();
+    assert_eq!(runs, 1, "only its planner ran");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }

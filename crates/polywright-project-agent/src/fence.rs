@@ -34,9 +34,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use polywright_backend::tools::PanelsPlanned;
+use polywright_core::TaskId;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 
+use crate::gaps::GAP_TASK;
 use crate::generate::{DESIGN_TASK, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
@@ -121,6 +124,11 @@ impl Scope {
         )
     }
 
+    /// Whether `id` is an existing panel the run may only read.
+    pub(crate) fn read_only(&self, id: &str) -> bool {
+        self.existing.contains(id) && !self.panels.contains(id)
+    }
+
     /// Why a builder's panel `id` is outside the scope, or `None` when it
     /// may be built: then it is in `owned`, which holds the panels the run
     /// may own so far.
@@ -128,7 +136,7 @@ impl Scope {
         if !panel::valid_panel_id(id) || owned.contains(id) {
             return None;
         }
-        if self.existing.contains(id) {
+        if self.read_only(id) {
             return Some(format!(
                 "it is an existing panel this run may not change; name {id} in the task to \
                  change it"
@@ -233,13 +241,15 @@ impl Service {
 
     /// The scope of a panel designer task asked for in `texts`, its title,
     /// task and constraints: a new project's starting panels when its task
-    /// is PolyWright's own [`DESIGN_TASK`], even after a restart, otherwise
+    /// is PolyWright's own [`DESIGN_TASK`], even after a restart, and as
+    /// many new panels and no existing one for the gap review's
+    /// [`GAP_TASK`], otherwise
     /// the existing panels `texts` name by id, and as many new panels as
     /// its [`NEW_PANELS_LINE`] names ([`NEW_PANELS`] when it names none, at
     /// most [`MAX_NEW_PANELS`]).
     pub(crate) fn designer_scope(&self, texts: &[&str]) -> Scope {
         let existing = self.existing_panels();
-        if texts.contains(&DESIGN_TASK) {
+        if texts.contains(&DESIGN_TASK) || texts.contains(&GAP_TASK) {
             return Scope {
                 panels: BTreeSet::new(),
                 new: STARTING_PANELS,
@@ -262,6 +272,17 @@ impl Service {
             new: new.clamp(NEW_PANELS, MAX_NEW_PANELS),
             existing,
         }
+    }
+
+    /// `plan` without the briefs for panels panel designer task `task` may
+    /// only read: a builder for one would only be refused, so none starts.
+    pub(crate) fn buildable(&self, task: &TaskId, mut plan: PanelsPlanned) -> PanelsPlanned {
+        let record = self.state().tasks.get(task).map(|live| live.record.clone());
+        if let Some(record) = record {
+            let scope = self.scope_of(&record);
+            plan.panels.retain(|brief| !scope.read_only(&brief.id));
+        }
+        plan
     }
 
     /// Every panel the project has, by id: its panel files, committed or
