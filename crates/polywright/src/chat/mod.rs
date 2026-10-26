@@ -176,7 +176,14 @@ impl<'a> Session<'a> {
             Plan::Quit => self.quit = true,
             Plan::Say(text) => headless::write_text(self.out, &text)?,
             Plan::Send(request) => self.perform(request)?,
-            Plan::SendAll { commands, wait } => self.perform_all(commands, wait)?,
+            Plan::SendAll {
+                said,
+                commands,
+                wait,
+            } => {
+                headless::write_text(self.out, &said)?;
+                self.perform_all(commands, wait)?;
+            }
         }
         Ok(())
     }

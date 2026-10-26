@@ -703,3 +703,55 @@ fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up
     let outcome = chat(&service, b"");
     assert_eq!(outcome.result.unwrap_err().to_string(), SERVICE_STOPPED);
 }
+
+#[test]
+fn a_declined_script_and_a_dismissed_request_each_say_so() {
+    use polywright_core::CapabilityRequestId;
+    use polywright_core::capability::{CapabilityStatus, ConnectHow, ScoutFinding};
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => {
+                let mut events = vec![Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                }];
+                for n in ["cap_1", "cap_2"] {
+                    let request = CapabilityRequestId(n.to_string());
+                    events.push(Event::CapabilityNeeded {
+                        request: request.clone(),
+                        for_what: String::new(),
+                        needs: Vec::new(),
+                        status: CapabilityStatus::Unknown,
+                    });
+                    let how = ConnectHow::Script {
+                        name: "acme".to_string(),
+                        source: "x".to_string(),
+                        base_url: None,
+                        models: Vec::new(),
+                        needs_key: false,
+                        steps: Vec::new(),
+                    };
+                    events.push(Event::ScoutFinished {
+                        request,
+                        finding: Some(ScoutFinding {
+                            summary: "A script.".to_string(),
+                            how,
+                            sources: Vec::new(),
+                            serves: Vec::new(),
+                        }),
+                    });
+                }
+                events
+            }
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let outcome = chat(&service, b"/script decline 1\n/dismiss 2\n");
+    outcome.result.unwrap();
+    let declined = "model request 1: script acme declined; the request is closed.\n";
+    assert!(outcome.out.contains(declined), "{}", outcome.out);
+    assert!(outcome.out.contains("model request 2 dismissed.\n"));
+}

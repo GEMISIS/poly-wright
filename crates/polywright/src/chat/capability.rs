@@ -18,6 +18,10 @@
 //! - `/decline [N]` says no to what the request asks; `/dismiss [N]` drops
 //!   it. Either way, a dispatch it held does not run.
 //!
+//! Every command that sends an answer says so on one line, before what
+//! the service makes of it ([`Act::Send`]): a decline or a dismissal is
+//! otherwise silent.
+//!
 //! A key is only ever read from piped input, never the terminal, where it
 //! would be echoed; it is wrapped in a [`Secret`] at once, so it is never
 //! printed or logged.
@@ -109,8 +113,9 @@ enum KeyUse {
 pub enum Act {
     /// Print this, and send nothing.
     Say(String),
-    /// Send these, in order.
-    Send(Vec<Command>),
+    /// Print the line, a confirmation of the answer, and send these, in
+    /// order.
+    Send(Vec<Command>, String),
     /// Print this, and read a key from the next line.
     Key(KeyFor, String),
 }
@@ -315,11 +320,13 @@ impl Requests {
             }
             (Step::Research { .. }, None) => {
                 open.before = Some(open.step.clone());
-                Act::Send(vec![Command::AllowWebResearch {
+                let said = said(open.number, "web search allowed");
+                let command = Command::AllowWebResearch {
                     request: open.id.clone(),
                     allow: true,
                     brave_key: None,
-                }])
+                };
+                Act::Send(vec![command], said)
             }
             _ => not_waiting(open, "/research"),
         }
@@ -339,11 +346,13 @@ impl Requests {
             }
             (Step::Connect(offer), None) => {
                 open.before = Some(open.step.clone());
-                Act::Send(vec![Command::ConnectProvider {
+                let said = said(open.number, &format!("connecting {}", offer.provider.name));
+                let command = Command::ConnectProvider {
                     request: open.id.clone(),
                     how: offer.how,
                     key: None,
-                }])
+                };
+                Act::Send(vec![command], said)
             }
             _ => not_waiting(open, "/connect"),
         }
@@ -358,24 +367,28 @@ impl Requests {
         };
         let request = open.id.clone();
         match (open.step.clone(), &open.before) {
-            (Step::Script(_), None) if !approve => {
+            (Step::Script(how), None) if !approve => {
                 let number = open.number;
                 self.open.remove(&number);
-                Act::Send(vec![Command::ApproveScript {
+                let said = closed(number, &format!("script {} declined", how_name(&how)));
+                let command = Command::ApproveScript {
                     request,
                     approve: false,
-                }])
+                };
+                Act::Send(vec![command], said)
             }
             (Step::Script(how), None) if takes_key(&how) => {
                 let name = how_name(&how).to_string();
                 key(open, KeyUse::Script(how), &name, terminal)
             }
-            (Step::Script(_), None) => {
+            (Step::Script(how), None) => {
                 open.before = Some(open.step.clone());
-                Act::Send(vec![Command::ApproveScript {
+                let said = said(open.number, &format!("script {} approved", how_name(&how)));
+                let command = Command::ApproveScript {
                     request,
                     approve: true,
-                }])
+                };
+                Act::Send(vec![command], said)
             }
             _ => not_waiting(open, "/script"),
         }
@@ -390,22 +403,31 @@ impl Requests {
             Err(why) => return Act::Say(why),
         };
         let request = open.id.clone();
-        let command = match (&open.step, &open.before) {
-            (Step::Research { .. }, None) => Command::AllowWebResearch {
-                request,
-                allow: false,
-                brave_key: None,
-            },
-            (Step::Script(_), None) => Command::ApproveScript {
-                request,
-                approve: false,
-            },
-            (Step::Connect(_), None) => Command::DismissCapability(request),
+        let (command, what) = match (&open.step, &open.before) {
+            (Step::Research { .. }, None) => (
+                Command::AllowWebResearch {
+                    request,
+                    allow: false,
+                    brave_key: None,
+                },
+                "web search declined".to_string(),
+            ),
+            (Step::Script(how), None) => (
+                Command::ApproveScript {
+                    request,
+                    approve: false,
+                },
+                format!("script {} declined", how_name(how)),
+            ),
+            (Step::Connect(offer), None) => (
+                Command::DismissCapability(request),
+                format!("{} declined", offer.provider.name),
+            ),
             _ => return not_waiting(open, "/decline"),
         };
         let number = open.number;
         self.open.remove(&number);
-        Act::Send(vec![command])
+        Act::Send(vec![command], closed(number, &what))
     }
 
     /// `/dismiss [N]`: drop the request, whatever it waits for.
@@ -416,7 +438,8 @@ impl Requests {
         };
         let (number, request) = (open.number, open.id.clone());
         self.open.remove(&number);
-        Act::Send(vec![Command::DismissCapability(request)])
+        let said = format!("model request {number} dismissed.\n");
+        Act::Send(vec![Command::DismissCapability(request)], said)
     }
 
     /// The key read for `key_for`: the commands that use it.
@@ -425,36 +448,60 @@ impl Requests {
             return Act::Say(NOT_OPEN.to_string());
         };
         open.before = Some(open.step.clone());
-        let request = open.id.clone();
-        Act::Send(match key_for.use_for {
-            KeyUse::Brave => vec![Command::AllowWebResearch {
-                request,
-                allow: true,
-                brave_key: Some(key),
-            }],
-            KeyUse::Connect(how) => vec![Command::ConnectProvider {
-                request,
-                how,
-                key: Some(key),
-            }],
-            KeyUse::Script(how) => vec![
-                Command::ApproveScript {
-                    request: request.clone(),
-                    approve: true,
-                },
-                Command::ConnectProvider {
+        let (number, request) = (open.number, open.id.clone());
+        match key_for.use_for {
+            KeyUse::Brave => Act::Send(
+                vec![Command::AllowWebResearch {
+                    request,
+                    allow: true,
+                    brave_key: Some(key),
+                }],
+                said(number, "web search allowed, with your Brave Search key"),
+            ),
+            KeyUse::Connect(how) => {
+                let what = format!("connecting {}, with its key", how_name(&how));
+                let command = Command::ConnectProvider {
                     request,
                     how,
                     key: Some(key),
-                },
-            ],
-        })
+                };
+                Act::Send(vec![command], said(number, &what))
+            }
+            KeyUse::Script(how) => {
+                let what = format!(
+                    "script {} approved, connecting it with its key",
+                    how_name(&how)
+                );
+                let commands = vec![
+                    Command::ApproveScript {
+                        request: request.clone(),
+                        approve: true,
+                    },
+                    Command::ConnectProvider {
+                        request,
+                        how,
+                        key: Some(key),
+                    },
+                ];
+                Act::Send(commands, said(number, &what))
+            }
+        }
     }
 }
 
 /// Whether no answer to `open` is under way.
 fn idle(open: &Open) -> bool {
     open.before.is_none()
+}
+
+/// The line confirming an answer to request `number`: `what` it does.
+fn said(number: usize, what: &str) -> String {
+    format!("model request {number}: {what}.\n")
+}
+
+/// The line confirming an answer that closes request `number`.
+fn closed(number: usize, what: &str) -> String {
+    format!("model request {number}: {what}; the request is closed.\n")
 }
 
 /// What a command says about a request that is not waiting for it.
