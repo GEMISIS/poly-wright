@@ -408,7 +408,7 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
         text,
         "Could not read which models the task runner can use (could not reach the backend: reset)."
     );
-    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1);
     h.stop();
 }
 

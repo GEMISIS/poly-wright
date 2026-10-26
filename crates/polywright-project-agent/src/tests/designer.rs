@@ -1128,7 +1128,7 @@ fn a_builder_that_cannot_start_ends_its_task() {
         panic!("{status:?}");
     };
     assert!(message.starts_with(NO_BUILDER), "{message}");
-    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1);
     h.stop();
 }
 
