@@ -47,6 +47,8 @@ pub(crate) enum Rule {
     EmptyArea,
     /// A Markdown view shows a file the project doesn't have.
     MissingFile,
+    /// Something the user didn't do tried to start work or change things.
+    OnItsOwn,
 }
 
 impl Rule {
@@ -74,6 +76,7 @@ impl Rule {
             Self::NeverThere => "smoke test: reads what is never there",
             Self::EmptyArea => "smoke test: an empty area",
             Self::MissingFile => "smoke test: shows a missing file",
+            Self::OnItsOwn => "smoke test: acts on its own",
         }
     }
 }

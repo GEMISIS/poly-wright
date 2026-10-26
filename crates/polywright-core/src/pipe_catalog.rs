@@ -345,6 +345,17 @@ pub const HOST_SOURCES: [HostKind; 2] = [ITEMS_SOURCE, AGENT_STATUS];
 /// The sinks PolyWright adds.
 pub const HOST_SINKS: [HostKind; 5] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, ITEM_PART, DISPATCH];
 
+/// Whether the port `port` of PolyWright's sink kind `kind` takes only what
+/// the user does ([`PortSpec::user_only`]): it starts an agent or changes
+/// the project's items.
+pub fn user_only(kind: &str, port: &str) -> bool {
+    HOST_SINKS
+        .iter()
+        .filter(|sink| sink.kind == kind)
+        .flat_map(|sink| sink.accepts)
+        .any(|accepted| accepted.name == port && accepted.user_only)
+}
+
 /// The baseline catalog, opening [`OPEN_TARGETS`], with the project's
 /// items as sources and sinks.
 pub fn catalog() -> Catalog {
@@ -400,6 +411,35 @@ mod tests {
         // The table helper builds what it says, at run time too.
         let built = port("updated", ONE_ITEM, PortMode::Event, "The item as saved.");
         assert_eq!(built, ITEM_UPDATE.emits[0]);
+    }
+
+    #[test]
+    fn what_starts_work_or_changes_items_takes_only_what_the_user_does() {
+        let only: Vec<(&str, &str)> = HOST_SINKS
+            .iter()
+            .flat_map(|sink| sink.accepts.iter().map(|port| (sink.kind, port.name)))
+            .filter(|(kind, port)| user_only(kind, port))
+            .collect();
+        assert_eq!(
+            only,
+            [
+                ("item_update", "update"),
+                ("item_create", "create"),
+                ("item_delete", "delete"),
+                ("item_part", "write"),
+                ("dispatch", "dispatch"),
+            ]
+        );
+        // What a sink is bound to (the open item, a part to read) binds.
+        assert!(!user_only("item_update", "subject"));
+        assert!(!user_only("item_part", "target"));
+        assert!(!user_only("items", "value"));
+        // The dispatch sink no longer invites a value that follows a refresh.
+        assert!(
+            !DISPATCH.accepts[0]
+                .doc
+                .contains("an items value or one item fits too")
+        );
     }
 
     #[test]

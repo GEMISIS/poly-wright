@@ -160,3 +160,15 @@ fn warnings_are_named_too() {
     by_id(&mut report, &document());
     assert_eq!(report.warnings[0].pointer, "element \"save\" (button)");
 }
+
+#[test]
+fn a_pipe_that_would_start_work_on_its_own_is_told_to_go() {
+    let (at, hint) = said(Code::NotByUser, "/pipes/1", Some("pipe a button's click"));
+    assert_eq!(at, "pipe \"save.click\" -> \"run.run\"");
+    let hint = hint.unwrap();
+    assert!(
+        hint.starts_with("pipe a button's click. Patch: remove this pipe"),
+        "{hint}"
+    );
+    assert!(hint.contains("{\"block\": \"generate\"}"), "{hint}");
+}

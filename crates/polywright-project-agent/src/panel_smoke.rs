@@ -61,12 +61,15 @@
 //! - every container holds something: a scroll, card, column, row, grid or
 //!   tab with nothing in it is an empty area;
 //! - a Markdown view fed from a file shows one the project has, and its
-//!   fix names the docs it does have.
+//!   fix names the docs it does have;
+//! - nothing but the user starts work or changes things, even as the
+//!   items refresh with nothing pressed ([`alone`]).
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
 //! check.
 
+mod alone;
 mod areas;
 mod blame;
 mod host;
@@ -83,7 +86,7 @@ use std::sync::Arc;
 
 use pipeui_core::builtins;
 use pipeui_core::compile::{Compiled, NodeKind};
-use pipeui_core::diag::Report;
+use pipeui_core::diag::{Code, Report};
 use pipeui_core::doc::{Sink, TransformEngine};
 use pipeui_core::engine::{Effect, ElementEvent, Engine, Input, Update};
 use pipeui_core::host::{
@@ -94,10 +97,11 @@ use pipeui_core::payload::{ContentHash, Payload};
 use pipeui_core::wellknown::{EVENT, Event as UiEvent, Subject};
 use polywright_core::kind::KindCatalog;
 use polywright_core::pipe_items::{self, ITEMS, ItemNew, ItemPatch};
-use polywright_core::pipe_status::{AgentState, AgentStatus};
+use polywright_core::pipe_status::AgentStatus;
 use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Value, json};
 
+use alone::alone;
 pub(crate) use host::reader;
 use layout::layout_rules;
 pub(crate) use rules::{Rule, problem};
@@ -105,7 +109,7 @@ use runs::run_rules;
 pub(crate) use statics::static_problems;
 use statics::statics;
 use uses::{edited, null_texts, raw_cells};
-pub(crate) use world::World;
+pub(crate) use world::{World, read_agents, write_agents};
 
 /// The most effects one smoke run carries out: a panel that loops past it
 /// fails the test.
@@ -234,31 +238,6 @@ pub(crate) fn refusal(report: &Report) -> String {
          found:\n{}",
         report.grouped()
     )
-}
-
-/// Where, in a panel builder's workspace, PolyWright leaves the project's
-/// agents and how each stands, for the check to tell a missing one.
-pub(crate) const AGENTS_FILE: &str = ".polywright/local/panel-check/agents.json";
-
-/// Leave `agents` in the workspace at `work` ([`AGENTS_FILE`]); one that
-/// can't be written is only logged, and the check then calls no agent
-/// missing.
-pub(crate) fn write_agents(work: &std::path::Path, agents: &BTreeMap<String, AgentState>) {
-    let file = work.join(AGENTS_FILE);
-    let text = serde_json::to_string_pretty(agents).unwrap_or_default();
-    let written = file
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&file, text));
-    if let Err(error) = written {
-        tracing::warn!(%error, "the panel check has no list of the project's agents");
-    }
-}
-
-/// The agents left in the workspace at `work`, when they were.
-pub(crate) fn read_agents(work: &std::path::Path) -> Option<BTreeMap<String, AgentState>> {
-    let text = std::fs::read_to_string(work.join(AGENTS_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
 }
 
 /// Keep each error once: a problem seen in both runs is said once.
@@ -472,6 +451,9 @@ struct Run<'a> {
     timer: Option<u64>,
     /// What the input being handled set off.
     fired: Fired,
+    /// What the engine stopped because the user didn't do it: where, and
+    /// what it said.
+    alone: Vec<(String, String)>,
     /// Effects carried out so far.
     effects: usize,
     /// The most it carries out: [`MAX_EFFECTS`].
@@ -497,6 +479,7 @@ impl<'a> Run<'a> {
             shown: BTreeMap::new(),
             timer: None,
             fired: Fired::default(),
+            alone: Vec::new(),
             effects: 0,
             limit: MAX_EFFECTS,
         };
@@ -522,6 +505,7 @@ impl<'a> Run<'a> {
     /// selection's last row picked: moving the first item earlier rightly
     /// does nothing.
     fn populated(mut self, graph: &Graph, report: &mut Report) -> Vec<Update> {
+        self.refresh();
         let opened = std::mem::take(&mut self.fired);
         engine_errors(&opened, "opening the panel", report);
         let elements = self.elements();
@@ -589,6 +573,7 @@ impl<'a> Run<'a> {
             }
         }
         duplicates(&asked, report);
+        alone(&self.alone, report);
         raw_cells(&self.shown, graph, report);
         null_texts(self.compiled, &self.updates, report);
         let mut updates = self.updates;
@@ -621,6 +606,7 @@ impl<'a> Run<'a> {
             engine_errors(&fired, &doing, report);
             acted |= !fired.acts.is_empty();
         }
+        alone(&self.alone, report);
         if reaching && !acted {
             report.error(problem(
                 Rule::NoFirstAction,
@@ -869,6 +855,10 @@ impl<'a> Run<'a> {
                 self.present(updates);
                 Vec::new()
             }
+            Effect::Diagnostic(diagnostic) if diagnostic.code == Code::NotByUser => {
+                self.alone.push((diagnostic.pointer, diagnostic.message));
+                Vec::new()
+            }
             Effect::Diagnostic(diagnostic) => {
                 self.fired
                     .errors
@@ -890,6 +880,10 @@ impl<'a> Run<'a> {
                         self.shown.insert((node.clone(), port.clone()), value);
                     }
                 }
+                // Said once, as what acted on its own.
+                Update::Issue {
+                    issue: Some(issue), ..
+                } if issue.code == Code::NotByUser => {}
                 Update::Issue {
                     node,
                     issue: Some(issue),

@@ -1,0 +1,674 @@
+{
+  "description": "Produce, preview, review and mark-posted each social post.",
+  "edits": [
+    "social_post"
+  ],
+  "id": "social-posts",
+  "pipes": [
+    {
+      "from": "header-open-deals-go.request",
+      "to": "header-open-deals-sink.open"
+    },
+    {
+      "from": "header-open-brand-go.request",
+      "to": "header-open-brand-sink.open"
+    },
+    {
+      "from": "posts-items.value",
+      "to": "posts-open.items"
+    },
+    {
+      "from": "posts-list.select",
+      "to": "posts-open.select"
+    },
+    {
+      "from": "posts-open.rows",
+      "to": "posts-list.value"
+    },
+    {
+      "from": "posts-open.subject",
+      "to": "posts-form.subject"
+    },
+    {
+      "from": "posts-form.submit",
+      "to": "posts-update.update"
+    },
+    {
+      "from": "posts-open.subject",
+      "to": "posts-update.subject"
+    },
+    {
+      "from": "posts-blank.create",
+      "to": "posts-create.create"
+    },
+    {
+      "from": "posts-create.created",
+      "to": "posts-open.key"
+    },
+    {
+      "from": "posts-open.item",
+      "to": "posts-status.value",
+      "via": [
+        "posts-editing"
+      ]
+    },
+    {
+      "from": "posts-media-preview-items.value",
+      "to": "posts-media-preview-open.items"
+    },
+    {
+      "from": "posts-open.key",
+      "to": "posts-media-preview-open.key"
+    },
+    {
+      "from": "posts-media-preview-open.part",
+      "to": "posts-media-preview-view.src"
+    },
+    {
+      "from": "posts-items.value",
+      "to": "posts-video-select.items"
+    },
+    {
+      "from": "posts-open.key",
+      "to": "posts-video-select.key"
+    },
+    {
+      "from": "posts-video-select.part",
+      "to": "posts-video.src"
+    },
+    {
+      "from": "posts-play.click",
+      "to": "posts-video.play"
+    },
+    {
+      "from": "posts-pause.click",
+      "to": "posts-video.pause"
+    },
+    {
+      "from": "posts-open.item",
+      "to": "posts-linked-deal.item"
+    },
+    {
+      "from": "posts-deals.value",
+      "to": "posts-linked-deal.deals"
+    },
+    {
+      "from": "posts-linked-deal.out",
+      "to": "posts-deal-view.value"
+    },
+    {
+      "from": "posts-checklist-file.value",
+      "to": "posts-checklist.value"
+    },
+    {
+      "from": "posts-open.item",
+      "to": "posts-gen-image.dispatch"
+    },
+    {
+      "from": "posts-open.item",
+      "to": "posts-gen-video.dispatch"
+    },
+    {
+      "from": "posts-gen-image-button.click",
+      "to": "posts-gen-image.dispatch"
+    },
+    {
+      "from": "posts-gen-video-button.click",
+      "to": "posts-gen-video.dispatch"
+    },
+    {
+      "from": "posts-image-status.busy",
+      "to": "posts-gen-image-button.busy"
+    },
+    {
+      "from": "posts-image-status.disabled",
+      "to": "posts-gen-image-button.disabled"
+    },
+    {
+      "from": "posts-video-status.busy",
+      "to": "posts-gen-video-button.busy"
+    },
+    {
+      "from": "posts-video-status.disabled",
+      "to": "posts-gen-video-button.disabled"
+    },
+    {
+      "from": "header-image-status-agent.status",
+      "to": "header-image-status-badge.value"
+    },
+    {
+      "from": "header-video-status-agent.status",
+      "to": "header-video-status-badge.value"
+    },
+    {
+      "from": "posts-gen-image.error",
+      "to": "header-errors.a"
+    },
+    {
+      "from": "posts-gen-video.error",
+      "to": "header-errors.b"
+    },
+    {
+      "from": "header-errors.out",
+      "to": "header-gen-error.value"
+    },
+    {
+      "from": "posts-gen-image.state",
+      "to": "header-image-state.value"
+    },
+    {
+      "from": "posts-gen-video.state",
+      "to": "header-video-state.value"
+    }
+  ],
+  "pipeui": 1,
+  "schemas": {
+    "posts-fields": {
+      "properties": {
+        "caption": {
+          "description": "Full caption/copy, including call to action and hashtags.",
+          "format": "textarea",
+          "type": "string"
+        },
+        "format": {
+          "description": "Main format of the post.",
+          "enum": [
+            "image",
+            "carousel",
+            "video"
+          ],
+          "type": "string"
+        },
+        "platforms": {
+          "description": "Platforms this post is made for.",
+          "items": {
+            "enum": [
+              "instagram",
+              "tiktok",
+              "facebook"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "status": {
+          "default": "draft",
+          "description": "Where the post is in review and manual posting.",
+          "enum": [
+            "draft",
+            "review",
+            "approved",
+            "posted"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "description": "Post title/hook name.",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-order": [
+        "title",
+        "format",
+        "status",
+        "caption",
+        "platforms"
+      ]
+    }
+  },
+  "sinks": {
+    "header-open-brand-sink": {
+      "kind": "open"
+    },
+    "header-open-deals-sink": {
+      "kind": "open"
+    },
+    "posts-create": {
+      "kind": "item_create",
+      "of": "social_post"
+    },
+    "posts-gen-image": {
+      "agent": "campaign-image-maker",
+      "kind": "dispatch",
+      "prompt": "Generate the image visuals for the selected social post.",
+      "title": "Generate post image"
+    },
+    "posts-gen-video": {
+      "agent": "campaign-video-maker",
+      "kind": "dispatch",
+      "prompt": "Generate the video for the selected social post. If a previous run failed due to the provider outage, try again.",
+      "title": "Generate post video"
+    },
+    "posts-update": {
+      "kind": "item_update",
+      "of": "social_post"
+    }
+  },
+  "sources": {
+    "header-image-status-agent": {
+      "agent": "campaign-image-maker",
+      "kind": "agent_status"
+    },
+    "header-video-status-agent": {
+      "agent": "campaign-video-maker",
+      "kind": "agent_status"
+    },
+    "posts-checklist-file": {
+      "kind": "file",
+      "mime": "text/markdown",
+      "path": "docs/posting-checklist.md"
+    },
+    "posts-deals": {
+      "kind": "items",
+      "of": "flight_deal"
+    },
+    "posts-image-status": {
+      "agent": "campaign-image-maker",
+      "kind": "agent_status"
+    },
+    "posts-items": {
+      "kind": "items",
+      "of": "social_post"
+    },
+    "posts-media-preview-items": {
+      "kind": "items",
+      "of": "social_post"
+    },
+    "posts-video-status": {
+      "agent": "campaign-video-maker",
+      "kind": "agent_status"
+    }
+  },
+  "title": "Social Posts",
+  "transforms": {
+    "header-errors": {
+      "in": {
+        "a": "text/plain",
+        "b": "text/plain"
+      },
+      "kind": "builtin",
+      "name": "merge",
+      "out": {
+        "out": "text/plain"
+      }
+    },
+    "header-open-brand-go": {
+      "fire": [
+        "click"
+      ],
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "request": {
+          "mime": "application/vnd.pipeui.open+json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/header-open-brand.js",
+      "tests": [
+        {
+          "expect": {
+            "request": {
+              "json": {
+                "id": "brand-assets",
+                "target": "panel"
+              }
+            }
+          },
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "name": "a press opens it"
+        }
+      ]
+    },
+    "header-open-deals-go": {
+      "fire": [
+        "click"
+      ],
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "request": {
+          "mime": "application/vnd.pipeui.open+json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/header-open-deals.js",
+      "tests": [
+        {
+          "expect": {
+            "request": {
+              "json": {
+                "id": "flight-deals",
+                "target": "panel"
+              }
+            }
+          },
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            }
+          },
+          "name": "a press opens it"
+        }
+      ]
+    },
+    "posts-blank": {
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "create": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/blank.js"
+    },
+    "posts-editing": {
+      "config": {
+        "template": "Editing {{key}}"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      }
+    },
+    "posts-linked-deal": {
+      "in": {
+        "deals": {
+          "mime": "application/vnd.polywright.items+json",
+          "mode": "value"
+        },
+        "item": {
+          "mime": "application/json",
+          "mode": "value"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "out": "text/markdown"
+      },
+      "src": "transforms/linked-deal.js"
+    },
+    "posts-media-preview-open": {
+      "config": {
+        "first": true,
+        "slot": "visuals"
+      },
+      "kind": "builtin",
+      "name": "selection"
+    },
+    "posts-open": {
+      "config": {
+        "first": true
+      },
+      "kind": "builtin",
+      "name": "selection"
+    },
+    "posts-video-select": {
+      "config": {
+        "first": true,
+        "slot": "video"
+      },
+      "kind": "builtin",
+      "name": "selection"
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "kind": "text",
+                "style": "heading",
+                "text": "Social Posts"
+              },
+              {
+                "id": "header-image-status-badge",
+                "kind": "badge",
+                "level": "unknown",
+                "text": "Checking the agent"
+              },
+              {
+                "id": "header-video-status-badge",
+                "kind": "badge",
+                "level": "unknown",
+                "text": "Checking the agent"
+              },
+              {
+                "id": "header-open-deals-button",
+                "kind": "button",
+                "label": "Flight Deals"
+              },
+              {
+                "id": "header-open-brand-button",
+                "kind": "button",
+                "label": "Brand Assets"
+              }
+            ],
+            "gap": 8,
+            "id": "header-toolbar",
+            "kind": "row"
+          },
+          {
+            "children": [
+              {
+                "id": "header-image-state",
+                "kind": "badge",
+                "level": "unknown",
+                "text": "Image idle"
+              },
+              {
+                "id": "header-video-state",
+                "kind": "badge",
+                "level": "unknown",
+                "text": "Video idle"
+              },
+              {
+                "id": "header-gen-error",
+                "kind": "text",
+                "text": ""
+              }
+            ],
+            "gap": 8,
+            "id": "header-status",
+            "kind": "row"
+          }
+        ],
+        "gap": 8,
+        "id": "header",
+        "kind": "column"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "kind": "text",
+                "style": "heading",
+                "text": "Social Post"
+              }
+            ],
+            "gap": 8,
+            "kind": "row"
+          },
+          {
+            "id": "posts-status",
+            "kind": "text",
+            "style": "caption",
+            "text": "No post selected — pick a social post to preview and edit it."
+          },
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "empty": "No social posts yet — use New Post, or draft one from a Flight Deal in Flight Deals",
+                    "id": "posts-list",
+                    "kind": "table"
+                  }
+                ],
+                "kind": "card",
+                "title": "Social Post"
+              },
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "id": "posts-form",
+                        "kind": "form",
+                        "schema": "posts-fields",
+                        "submit_label": "Save"
+                      }
+                    ],
+                    "kind": "card",
+                    "title": "Details"
+                  }
+                ],
+                "gap": 8,
+                "kind": "column"
+              }
+            ],
+            "kind": "split",
+            "ratio": 0.3
+          },
+          {
+            "children": [
+              {
+                "kind": "text",
+                "style": "caption",
+                "text": "The social post's visuals"
+              },
+              {
+                "alt": "The social post's visuals",
+                "fit": "contain",
+                "height": 240,
+                "id": "posts-media-preview-view",
+                "kind": "image"
+              }
+            ],
+            "gap": 4,
+            "id": "posts-media-preview",
+            "kind": "column"
+          },
+          {
+            "children": [
+              {
+                "height": 320,
+                "id": "posts-video",
+                "kind": "video"
+              },
+              {
+                "children": [
+                  {
+                    "id": "posts-play",
+                    "kind": "button",
+                    "label": "Play"
+                  },
+                  {
+                    "id": "posts-pause",
+                    "kind": "button",
+                    "label": "Pause"
+                  }
+                ],
+                "gap": 8,
+                "kind": "row"
+              },
+              {
+                "id": "posts-video-empty",
+                "kind": "text",
+                "style": "caption",
+                "text": "No video yet — use Generate video below"
+              }
+            ],
+            "id": "posts-preview",
+            "kind": "card",
+            "title": "Preview"
+          },
+          {
+            "children": [
+              {
+                "id": "posts-deal-view",
+                "kind": "markdown",
+                "text": "No deal linked yet"
+              }
+            ],
+            "id": "posts-deal-card",
+            "kind": "card",
+            "title": "Linked deal"
+          },
+          {
+            "children": [
+              {
+                "id": "posts-gen-image-button",
+                "kind": "button",
+                "label": "Generate image"
+              },
+              {
+                "id": "posts-gen-video-button",
+                "kind": "button",
+                "label": "Generate video"
+              }
+            ],
+            "id": "posts-generate",
+            "kind": "card",
+            "title": "Generate"
+          },
+          {
+            "children": [
+              {
+                "id": "posts-checklist",
+                "kind": "markdown",
+                "text": "Posting checklist"
+              },
+              {
+                "id": "posts-review-guide",
+                "kind": "text",
+                "text": "Approve only after all checks pass. Mark posted only after manually posting to Instagram/TikTok/Facebook. Change status via the form + Save. There is deliberately no publish button."
+              }
+            ],
+            "id": "posts-review",
+            "kind": "card",
+            "title": "Review & posting"
+          }
+        ],
+        "gap": 8,
+        "id": "posts",
+        "kind": "column"
+      }
+    ],
+    "gap": 12,
+    "kind": "column"
+  }
+}

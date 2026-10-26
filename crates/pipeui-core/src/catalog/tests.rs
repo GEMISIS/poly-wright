@@ -392,7 +392,7 @@ fn a_host_adds_sources_and_sinks_and_the_generated_outputs_list_them() {
     let sinks = schema["$defs"]["sink"]["oneOf"].as_array().unwrap();
     assert_eq!(
         sinks.last().unwrap()["properties"]["kind"],
-        serde_json::json!({"const": "remove"})
+        serde_json::json!({"const": "start"})
     );
     assert_eq!(crate::schema::validate(&schema, &hosted_doc()), vec![]);
     let mut unknown = hosted_doc();

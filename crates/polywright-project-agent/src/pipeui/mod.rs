@@ -45,6 +45,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
+use pipeui_core::diag::Code;
 use pipeui_core::doc::AgentMode;
 use pipeui_core::driver::{Driver, DriverEvent, DriverSink, Ports};
 use pipeui_core::engine::RunId;
@@ -534,16 +535,23 @@ impl Service {
 
     /// What the driver reported: to the UI, and an `agent` sink's message
     /// to the Project Agent. A `notify` sink's message goes to the UI only
-    /// as the driver's event, which the UI shows once.
+    /// as the driver's event, which the UI shows once. What a panel tried
+    /// to start on its own, and the engine stopped, is logged too.
     fn pipe_event(self: &Arc<Self>, event: DriverEvent) {
-        if let DriverEvent::Agent {
-            panel,
-            node,
-            mode,
-            message,
-        } = &event
-        {
-            self.sink_to_agent(panel, node, message, *mode);
+        match &event {
+            DriverEvent::Agent {
+                panel,
+                node,
+                mode,
+                message,
+            } => self.sink_to_agent(panel, node, message, *mode),
+            DriverEvent::Diagnostics { panel, report } => {
+                let stopped = report.errors.iter();
+                for stopped in stopped.filter(|error| error.code == Code::NotByUser) {
+                    tracing::warn!(%panel, at = %stopped.pointer, "{}", stopped.message);
+                }
+            }
+            _ => {}
         }
         self.emit(Event::Pipe(event));
     }

@@ -84,6 +84,11 @@ fn pipe_patch(diagnostic: &Diagnostic, field: &str) -> Option<String> {
              these types in full (a builtin, when the hint names one)"
                 .to_owned(),
         ),
+        (Code::NotByUser, _) => Some(
+            "Patch: remove this pipe, and start it from a button's click: polywright__panel_block \
+             {\"block\": \"generate\"} builds Generate and Regenerate wired that way"
+                .to_owned(),
+        ),
         _ => None,
     }
 }

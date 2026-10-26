@@ -126,7 +126,7 @@ fn call(kind: &str, config: Value) -> HostCall {
         kind: kind.to_owned(),
         config: config.as_object().cloned().unwrap(),
         bound: Vec::new(),
-        by_user: false,
+        by_user: true,
     }
 }
 
@@ -473,6 +473,50 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
     assert!(no_agent.is_err());
     let bad = setup.items.send(&sink, &input(json!({"items": 1})));
     assert!(bad.is_err());
+}
+
+#[test]
+fn a_sink_refuses_to_start_work_the_user_did_not_ask_for() {
+    let setup = setup();
+    let unasked = |kind: &str, config: Value| HostCall {
+        by_user: false,
+        ..call(kind, config)
+    };
+    let named = |port: &str, value: Value| Named {
+        port: port.to_owned(),
+        payload: Payload::json(&value),
+    };
+    let dispatch = named("dispatch", json!({"items": ["card/a"]}));
+    let refused = setup
+        .items
+        .send(
+            &unasked("dispatch", json!({"agent": "painter", "title": "Paint it"})),
+            &dispatch,
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, PortErrorKind::Denied);
+    assert_eq!(
+        refused.message,
+        "This panel tried to set off Paint it on its own; PolyWright stopped it."
+    );
+    let untitled = setup
+        .items
+        .send(
+            &unasked("item_create", json!({"of": "card"})),
+            &named("create", json!({})),
+        )
+        .unwrap_err();
+    assert_eq!(
+        untitled.message,
+        "This panel tried to set off n on its own; PolyWright stopped it."
+    );
+    assert!(setup.host.0.lock().unwrap().is_empty());
+    // What only binds the sink still reaches it.
+    let bound = setup.items.send(
+        &unasked("item_update", json!({})),
+        &named("subject", json!({"key": "card/a"})),
+    );
+    assert_eq!(bound.unwrap(), Vec::new());
 }
 
 #[test]
