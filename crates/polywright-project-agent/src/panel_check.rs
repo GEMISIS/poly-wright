@@ -177,7 +177,7 @@ pub struct CheckSite {
     pub project: PathBuf,
     /// Where the run keeps its panels.
     pub storage: PanelStorage,
-    /// How long a check of a panel that works waits for PolyWright to
+    /// How long the check of a submitted panel that works waits for PolyWright to
     /// judge its screenshot (up to [`crate::LOOK_WAIT`]); zero asks for no look.
     pub look_wait: Duration,
 }
@@ -236,11 +236,26 @@ struct Asked {
 /// With `runner`, a panel that checks is also used, headless, as
 /// PolyWright's smoke test uses it when it lands,
 /// with the project's items and agents, and what doesn't work is an error.
+///
+/// Its screenshot is not judged here: only a submission's is ([`validate`]),
+/// so a builder checking as it works never waits for a look.
 pub fn check(
     validate: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
     args: &Value,
+) -> (String, bool) {
+    checked(validate, runner, site, args, false)
+}
+
+/// The report [`check`] gives on the panel `args` names; with `look`, a
+/// panel that works has its screenshot judged too ([`looked_wrong`]).
+fn checked(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    args: &Value,
+    look: bool,
 ) -> (String, bool) {
     let asked: Asked = match serde_json::from_value(args.clone()) {
         Ok(asked) => asked,
@@ -264,7 +279,7 @@ pub fn check(
         storage: site.storage,
         path,
     };
-    let judged = judge(validate, runner, site, at, id.clone(), &asked);
+    let judged = judge(validate, runner, site, (at, look), id.clone(), &asked);
     if path.is_none() {
         remember(&site.work, &id, &judged.0);
     }
@@ -272,12 +287,13 @@ pub fn check(
 }
 
 /// The report on the panel `id` in its file `at` in `site`, as [`check`]
-/// gives it, with the title and description `asked` gives.
+/// gives it, with the title and description `asked` gives; its look judged
+/// too with `look`.
 fn judge(
     validate: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
-    at: PanelAt<'_>,
+    (at, look): (PanelAt<'_>, bool),
     id: String,
     asked: &Asked,
 ) -> (String, bool) {
@@ -314,9 +330,10 @@ fn judge(
     );
     match checked {
         Ok((panel, report, notes)) => {
-            // A panel that works has its screenshot judged before it is
-            // called clean, so its builder fixes the look in the same turn.
-            if let Some(wrong) = runner.and_then(|_| looked_wrong(site, at, &panel)) {
+            // A submitted panel that works has its screenshot judged before
+            // it is accepted, so its builder fixes the look in the same turn.
+            let judged = runner.filter(|_| look);
+            if let Some(wrong) = judged.and_then(|_| looked_wrong(site, at, &panel)) {
                 return (
                     with_notes(with_notes(wrong, &notes, false), &fixed, true),
                     true,
@@ -420,9 +437,18 @@ pub fn validate(
         "title": answer["title"],
         "description": answer["description"],
     });
-    match check(validate, runner, site, &asked) {
-        (_, false) => json!({"ok": true}),
-        (report, true) => json!({"ok": false, "reason": report}),
+    // Each refusal is counted, so a builder refused every time is told
+    // plainly when it ends ([`crate::refusals`]).
+    let id = answer["id"].as_str().unwrap_or_default();
+    match checked(validate, runner, site, &asked, true) {
+        (_, false) => {
+            crate::refusals::clear(&site.work, id, None);
+            json!({"ok": true})
+        }
+        (report, true) => {
+            crate::refusals::record(&site.work, id, None, &report);
+            json!({"ok": false, "reason": report})
+        }
     }
 }
 
@@ -626,7 +652,8 @@ pub fn tool_spec() -> Value {
         "description": "Check your panel's file as PolyWright will check it when it lands: \
             the document you wrote to .polywright/panels/<id>.json (or \
             .polywright/local/panels/<id>.json) against the panel format and the assets you \
-            wrote, running each transform's inline tests. Pass the panel's id, and the title \
+            wrote, running each transform's inline tests, and using it as a user would. Its \
+            screenshot is judged when you submit. Pass the panel's id, and the title \
             and description you will submit. Answers that it is clean, or where its JSON goes \
             wrong, or every error, warning and hint at its JSON pointer.",
         "inputSchema": {
@@ -734,8 +761,8 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// `graph`, a panel builder's, with the check: its server, started from
-/// the program `program` for `site`, its tool on the stages that build or
-/// check panels, and allowed there without asking. A builder's every
+/// the program `program` for `site`, its tool on the stage that finishes
+/// panels, and allowed there without asking. A builder's every
 /// submission is judged by the same check before Leviath records it
 /// ([`VALIDATE_TOOL`] as its output's `validator_tool`), so a panel that
 /// doesn't check, or whose look needs work, is never accepted: its builder
@@ -763,30 +790,30 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
     for name in names.iter().chain([&validator]) {
         graph["tool_permissions"][name] = json!("allow");
     }
+    // Only the builders check panels: the check stage after them routes
+    // what PolyWright already judged, and has no use for the check.
+    let builder = polywright_backend::tools::PANEL_BUILDER_STAGE;
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
-        let builds = stage["name"] == polywright_backend::tools::PANEL_BUILDER_STAGE;
+    for stage in stages.filter(|stage| stage["name"] == builder) {
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
             tools.extend(names.iter().map(|name| json!(name)));
             // Leviath calls only a tool the stage is given.
-            tools.extend(builds.then_some(json!(validator)));
+            tools.push(json!(validator));
         }
         // Their answers land in regions of their own, not the conversation.
-        let mut routed = vec![
+        let routed = [
             (&names[0], CHECKS_REGION),
             (&names[1], RECIPES_REGION),
             (&names[2], GUIDES_REGION),
+            (&validator, CHECKS_REGION),
         ];
-        routed.extend(builds.then_some((&validator, CHECKS_REGION)));
         for (tool, region) in routed {
             stage["tool_routing"]["tool_regions"][tool] = json!(region);
         }
-        if builds {
-            stage["output"]["validator_tool"] = json!({
-                "tool": validator,
-                "content_arg": SUBMISSION,
-            });
-        }
+        stage["output"]["validator_tool"] = json!({
+            "tool": validator,
+            "content_arg": SUBMISSION,
+        });
     }
     crate::panel_tools::with_panel_tools(graph, server);
 }
@@ -813,12 +840,6 @@ const RECIPES_REGION: &str = "recipes_read";
 /// The region a guide topic read whole goes to: its own, so reading recipes
 /// never evicts it and it is never evicted with them.
 pub(crate) const GUIDES_REGION: &str = "guides_read";
-
-/// The panel builder's stages that are given the check.
-const CHECKING_STAGES: [Option<&str>; 2] = [
-    Some(polywright_backend::tools::PANEL_BUILDER_STAGE),
-    Some("check"),
-];
 
 mod explain;
 #[cfg(test)]

@@ -666,9 +666,18 @@ fn validate_section(site: &Site<'_>, args: &Value) -> Value {
             .for_each(|s| s.done = true);
         panel_sections::save(&site.check.work, panel, &plan).map_err(|error| error.to_string())
     })();
+    // Each refusal is counted, so a builder refused every time is told
+    // plainly when it ends ([`crate::refusals`]).
+    let work = &site.check.work;
     match judged {
-        Ok(()) => json!({"ok": true}),
-        Err(reason) => json!({"ok": false, "reason": reason}),
+        Ok(()) => {
+            crate::refusals::clear(work, panel, Some(section));
+            json!({"ok": true})
+        }
+        Err(reason) => {
+            crate::refusals::record(work, panel, Some(section), &reason);
+            json!({"ok": false, "reason": reason})
+        }
     }
 }
 

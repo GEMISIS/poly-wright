@@ -325,7 +325,9 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
     assert_eq!(graph["stages"][1]["tools"][1], tool);
-    assert_eq!(graph["stages"][2]["tools"][1], tool);
+    // The check stage routes what PolyWright judged: it isn't given the check.
+    assert_eq!(graph["stages"][2]["tools"], json!(["read_file"]));
+    assert!(graph["stages"][2].get("tool_routing").is_none());
     assert!(graph["stages"][3].get("tools").is_none());
     assert_eq!(graph["stages"][4]["tools"], json!(["submit_output"]));
     assert!(graph["stages"][0].get("tools").is_none());
@@ -343,11 +345,7 @@ fn a_builder_graph_gets_the_check_on_its_building_stages() {
     let guide = guide_tool_name(server);
     assert_eq!(
         graph["stages"][1]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe.clone(): "recipes_read", guide.clone(): "guides_read", validator.clone(): "checks"})
-    );
-    assert_eq!(
-        graph["stages"][2]["tool_routing"]["tool_regions"],
-        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read"})
+        json!({tool.clone(): "checks", recipe: "recipes_read", guide: "guides_read", validator.clone(): "checks"})
     );
     // Its prompts name its tools as it serves them.
     assert_eq!(
@@ -380,6 +378,15 @@ fn a_submission_is_judged_by_the_check() {
     assert_eq!(refused["ok"], false);
     let reason = refused["reason"].as_str().unwrap();
     assert!(reason.starts_with("nothing: Not clean yet"), "{reason}");
+    // Each refusal is counted, with the last one whole; an acceptance
+    // clears the count.
+    let missing = json!({"id": "nothing", "title": "Nothing"});
+    super::validate(&validate, None, &site, &submission(missing));
+    let counted = crate::refusals::read(&site.work, "nothing", None).expect("counted");
+    assert_eq!((counted.count, counted.last.as_str()), (2, reason.trim()));
+    crate::refusals::record(&site.work, "board", None, "an earlier refusal");
+    super::validate(&validate, None, &site, &submission(args.clone()));
+    assert_eq!(crate::refusals::read(&site.work, "board", None), None);
     // And one that isn't an object at all.
     for not_one in [
         json!({SUBMISSION: "[1]"}),
@@ -409,7 +416,7 @@ fn a_submission_is_judged_by_the_check() {
 }
 
 #[test]
-fn a_panel_that_works_is_not_clean_until_its_look_is() {
+fn a_submission_that_works_is_not_accepted_until_its_look_is() {
     let temp = tempfile::tempdir().unwrap();
     let mut site = site(temp.path(), PanelStorage::Committed);
     site.look_wait = Duration::from_secs(30);
@@ -428,17 +435,44 @@ fn a_panel_that_works_is_not_clean_until_its_look_is() {
         summary: "Cramped.".to_owned(),
     };
     look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Repair));
-    let (text, error) = check(&validate, Some(runner), &site, &asked);
-    assert!(error);
+    let submit = || json!({SUBMISSION: asked.to_string()});
+    let refused = super::validate(&validate, Some(runner), &site, &submit());
+    let text = refused["reason"].as_str().unwrap_or_default();
+    assert_eq!(refused["ok"], false);
     assert!(text.starts_with("board: Not clean yet: it works"), "{text}");
     assert!(text.contains("- The text is clipped."));
-    // Without a runner the panel isn't used, so its look isn't asked.
-    assert!(!check(&validate, None, &site, &asked).1);
-    // Looked at and found right, it is clean.
-    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    // A check as the builder works never asks for a look, nor waits on one.
     let (text, error) = check(&validate, Some(runner), &site, &asked);
     assert!(!error, "{text}");
     assert!(text.starts_with("board: Clean"), "{text}");
+    // Without a runner the panel isn't used, so its look isn't asked.
+    assert_eq!(
+        super::validate(&validate, None, &site, &submit())["ok"],
+        true
+    );
+    // Looked at and found right, it is accepted.
+    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    let accepted = super::validate(&validate, Some(runner), &site, &submit());
+    assert_eq!(accepted, json!({"ok": true}));
+}
+
+#[test]
+fn a_check_as_the_builder_works_asks_for_no_look() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut site = site(temp.path(), PanelStorage::Committed);
+    site.look_wait = Duration::from_secs(30);
+    let runner = &pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let doc = json!({"pipeui": 1, "ui": {"kind": "text", "id": "t", "text": "Hi"}});
+    let file = crate::pipeline::panel_file(site.storage, "board");
+    put(&site.work, &file, &doc.to_string());
+    let asked = json!({"id": "board", "title": "Board", "description": "Hi."});
+    let (text, error) = check(&validator(), Some(runner), &site, &asked);
+    assert!(!error, "{text}");
+    let request = site
+        .work
+        .join(look_desk::LOOK_DIR)
+        .join("board.request.json");
+    assert!(!request.exists(), "no look was asked for");
 }
 
 #[test]

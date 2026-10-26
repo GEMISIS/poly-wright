@@ -2,9 +2,8 @@
 //! its check stage.
 //!
 //! PolyWright checks each builder's panel as it comes in ([`crate::pipeline`]),
-//! but the builder's `check` stage, its verifier, reads them against their
-//! briefs afterwards, and may still find one wrong. It records each panel it
-//! gives up on in its `failed` region, and each it sends back to be built
+//! and the builder's `check` stage routes what it refused: it records each
+//! panel it gives up on in its `failed` region, and each it sends back to be built
 //! again in `repairs`, for the run's repair round. When the run ends,
 //! PolyWright reads both: a panel either names, and that no later builder
 //! built again, does not land. A replacement for an existing panel never
@@ -63,10 +62,13 @@ pub(crate) const NONE_REFUSED: &str = "# Panels PolyWright refused\n\nNone: Poly
 
 /// What [`REFUSED_FILE`] says before the panels no builder finished.
 pub(crate) const UNFINISHED_HEAD: &str = "# Panels not finished\n\nNo submission of these was \
-    accepted: each one's builder ended (out of turns, or failed) before its panel checked clean. \
-    Its panel file is in the workspace as its builder left it, and below is what the check last \
-    said of it (also in last/<id>.md beside this file). Send each to `repairs`, as \"unfinished:\" \
-    and its first error, to be finished from its file, never started over.\n";
+    accepted. Each says first what its builder did: submitted so many times, all refused, with \
+    the last refusal (whole in refusals/<id>.md beside this file), or ran out of replies before \
+    submitting. That is what happened, whatever a failure in `panel_reports` says (\"never called \
+    submit_output\", \"finished without the final output\"). Its panel file is in the workspace as \
+    its builder left it, and below is what the check last said of it (also in last/<id>.md beside \
+    this file). Send each to `repairs`, as \"unfinished:\" and its first error, to be finished \
+    from its file, never started over.\n";
 
 /// The panels among `built` (id and title) that the verifier's `failed`
 /// region names, or its `repairs` region names and no later builder
@@ -173,11 +175,35 @@ pub(crate) fn write_refusals(
     for (id, said) in unfinished {
         text.push_str(&format!("\n## {id} (unfinished)\n\n{}\n", said.trim()));
     }
+    text.push_str(&repair_lines(refused, unfinished));
     let text = text.trim_start().to_string();
     if std::fs::read_to_string(&list).is_ok_and(|was| was == text) {
         return Ok(());
     }
     std::fs::write(list, text)
+}
+
+/// What [`REFUSED_FILE`] says before the lines for `repairs`.
+pub(crate) const REPAIRS_HEAD: &str = "# Lines for `repairs`\n\nOne per panel above, and only \
+    those: every other planned panel was added. Append each to `repairs` as it is, to be finished \
+    from the files its builder left (or to `failed` only when building it again can't fix it).\n";
+
+/// The lines the check stage copies into `repairs`, one per panel
+/// PolyWright refused or no builder finished: its id, then "refused:" or
+/// "unfinished:" and the first line of why. Nothing when there are none.
+fn repair_lines(refused: &[(String, String, String)], unfinished: &[(String, String)]) -> String {
+    let first = |text: &str| text.trim().lines().next().unwrap_or_default().to_string();
+    let refused = refused
+        .iter()
+        .map(|(id, why, _)| format!("- {id}: refused: {}", first(why)));
+    let unfinished = unfinished
+        .iter()
+        .map(|(id, said)| format!("- {id}: unfinished: {}", first(said)));
+    let lines: Vec<String> = refused.chain(unfinished).collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("\n{REPAIRS_HEAD}\n{}\n", lines.join("\n")),
+    }
 }
 
 impl Service {

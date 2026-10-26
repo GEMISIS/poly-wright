@@ -120,6 +120,28 @@ fn the_check_stage_is_told_what_was_refused_in_the_workspace() {
         "{list}"
     );
     assert!(list.contains("\n## a panel\n\nnot a panel\n"), "{list}");
+    // It ends with the lines for `repairs`: one per panel it lists, and
+    // only those, for the check stage to copy.
+    assert!(
+        list.ends_with(&format!(
+            "\n{REPAIRS_HEAD}\n- board: refused: its panel doesn't check\n\
+             - a panel: refused: not a panel\n"
+        )),
+        "{list}"
+    );
+    let unfinished = [(
+        "chart".to_string(),
+        "Its builder ran out of replies before submitting.\n\nNo file.".to_string(),
+    )];
+    write_refusals(work.path(), &[], &unfinished).unwrap();
+    let list = std::fs::read_to_string(dir.join(REFUSED_FILE)).unwrap();
+    assert!(
+        list.ends_with(
+            "\n- chart: unfinished: Its builder ran out of replies before submitting.\n"
+        ),
+        "{list}"
+    );
+    assert_eq!(list.matches("unfinished: ").count(), 1, "{list}");
     assert_eq!(
         std::fs::read_to_string(dir.join("board.json")).unwrap(),
         "{\"id\":\"board\"}"
