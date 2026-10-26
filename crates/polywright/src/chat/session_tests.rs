@@ -754,4 +754,25 @@ fn a_declined_script_and_a_dismissed_request_each_say_so() {
     let declined = "model request 1: script acme declined; the request is closed.\n";
     assert!(outcome.out.contains(declined), "{}", outcome.out);
     assert!(outcome.out.contains("model request 2 dismissed.\n"));
+    // The output is closed: the confirmation cannot be shown, and nothing
+    // is sent.
+    let link = service.link();
+    let mut keys = Keys::typing(b"/dismiss 2\n");
+    let mut out = FailOn {
+        needle: "dismissed",
+        written: Vec::new(),
+    };
+    let wait = || service.wait();
+    let sent = service.commands.borrow().len();
+    let result = Session::new(&link, &mut keys, false, &mut out, &wait).run();
+    assert_eq!(
+        format!("{:#}", result.unwrap_err()),
+        "could not write the output: broken pipe"
+    );
+    let commands = service.commands.borrow();
+    assert!(
+        !commands[sent..].contains(&Command::DismissCapability(CapabilityRequestId(
+            "cap_2".to_string()
+        )))
+    );
 }

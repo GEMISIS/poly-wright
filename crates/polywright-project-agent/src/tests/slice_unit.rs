@@ -548,7 +548,11 @@ fn a_live_view_waiting_for_the_slice_is_one_more_goal_of_its_code_task() {
     unit.service.start_live_view(&home());
     assert!(unit.rig.backend.started().is_empty());
     built(&unit, &record);
-    let started = unit.rig.backend.started();
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the slice's coder to start", &mut || {
+        !backend.started().is_empty()
+    });
+    let started = backend.started();
     assert_eq!(started.len(), 1, "one coder, not two");
     let code = &started[0];
     assert_eq!(code.title, "Slice: code");
@@ -569,10 +573,42 @@ fn a_live_view_waiting_for_a_slice_without_code_starts_once_it_is_built() {
     unit.service.start_live_view(&home());
     assert!(unit.rig.backend.started().is_empty());
     unit.service.build_slice(&record);
-    polywright_testkit::wait_until("the client's coder to start", &mut || {
-        unit.rig.backend.started().len() == 1
-    });
-    let started = unit.rig.backend.started();
-    assert_eq!(started[0].title, "Add the live view client");
+    // Setting up carries on to its jobs beside it.
+    let client = || {
+        let started = unit.rig.backend.started();
+        let titles = started.iter().map(|task| task.title.as_str());
+        titles
+            .filter(|title| *title == "Add the live view client")
+            .count()
+    };
+    polywright_testkit::wait_until("the client's coder to start", &mut || client() > 0);
+    assert_eq!(client(), 1);
     assert_eq!(unit.service.creation_record().unwrap().live_view, None);
+}
+
+#[test]
+fn a_slice_without_code_is_wired_then_smoke_run_and_neither_takes_the_live_view() {
+    let mut record = approved(json!({"summary": "s", "wire": "load the level"}));
+    record.live_view = Some("the game, playable".to_string());
+    let unit = unit(Rig::new(Vec::new()), Some(record.clone()));
+    unit.service.state().project_map = Some(ProjectMap {
+        workflows: vec![WorkflowCommand {
+            stage: "test".to_string(),
+            command: "npm test".to_string(),
+            source: "package.json".to_string(),
+        }],
+        ..ProjectMap::default()
+    });
+    unit.service.build_slice(&record);
+    record
+        .slice_done
+        .insert(format!("{SLICE_PART}wire"), "done".to_string());
+    unit.service.build_slice(&record);
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("both to start", &mut || backend.started().len() == 2);
+    let started = backend.started();
+    let titles: Vec<&str> = started.iter().map(|task| task.title.as_str()).collect();
+    assert_eq!(titles, ["Slice: wire it up", "Slice: smoke run"]);
+    let record = unit.service.creation_record().unwrap();
+    assert_eq!(record.live_view.as_deref(), Some("the game, playable"));
 }
