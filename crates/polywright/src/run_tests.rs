@@ -1015,6 +1015,35 @@ fn new_cli_runs_the_creator_interview_and_prints_its_messages() {
 }
 
 #[test]
+fn new_cli_fails_plainly_when_its_folder_or_output_fails() {
+    // The folder can't be made: a file stands in its way.
+    let temp = TempProject::new().with_file("file", "");
+    let blocked = temp.path().join("file").join("app");
+    let outcome = run(&["new", path_arg(&blocked), "--cli"]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(
+        outcome
+            .err
+            .starts_with(&format!("error: could not create {}: ", blocked.display())),
+        "{}",
+        outcome.err
+    );
+    // Output that can't be written ends it.
+    let dir = temp.path().join("fresh");
+    let closed = run_seams(
+        &["new", path_arg(&dir), "--cli"],
+        &FakeEnv::default(),
+        &Seams::default(),
+        &mut ClosedPipe,
+    );
+    assert_eq!(closed.code, EXIT_FAILURE);
+    assert_eq!(
+        closed.err,
+        "error: could not write the output: broken pipe\n"
+    );
+}
+
+#[test]
 fn new_fails_when_the_folder_cannot_be_created() {
     let temp = TempProject::new().with_file("file", "");
     let dir = temp.path().join("file").join("app");

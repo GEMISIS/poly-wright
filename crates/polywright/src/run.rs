@@ -537,9 +537,10 @@ fn run_new_chat(
     typing: Typing,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&args.dir)
-        .with_context(|| format!("could not create {}", args.dir.display()))?;
-    let (project, link) = services.start(Some(args.dir), env)?;
+    // One way out for both: a folder that can be made opens as a project.
+    let (project, link) = std::fs::create_dir_all(&args.dir)
+        .with_context(|| format!("could not create {}", args.dir.display()))
+        .and_then(|()| services.start(Some(args.dir.clone()), env))?;
     headless::write_text(
         out,
         &format!(
