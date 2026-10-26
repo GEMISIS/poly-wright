@@ -367,9 +367,14 @@ format written out in full.
   it changes whatever else the task needs, properly, and that it says why in
   its report. Use `task`'s focus when it gives one. Leave it out only for an
   agent whose work goes wherever each task leads.
-- needs: the content its model must handle that its kinds do not already
-  say, each {"mime": "model/stl", "direction": "read" or "write", "why": "a
-  few words"}. Leave it empty when consumes and produces say it. A need that
+- needs: only what a stage of the graph really reads or makes beyond text
+  that its kinds do not already say, each {"mime": "model/stl",
+  "direction": "read" or "write", "why": "a few words"}. A read stands only
+  where a region a stage sees takes that type ("accepts"); PolyWright drops
+  any other. Never list a type in case it turns up: no image/*, audio/*,
+  video/* or model/* read because files might be attached, and no read of
+  pictures for an agent that only writes text or JSON. Leave it empty when
+  consumes and produces say it. A need that
   makes media also has "purpose": what the media is for, in one or two
   lowercase words joined by "_", such as "music", "speech", "sound_effect",
   "sprite", "illustration", "texture", "video" or "3d_model". A type alone
@@ -617,8 +622,9 @@ meshes to check. It never changes a file.", "read_only": true, "needs":
 [{"mime": "model/stl", "direction": "read", "why": "it reads the meshes"}],
 "graph": {"title": "Mesh checker", "entry": "inspect", ...}}
 Its graph has the shape of `examples`: an "inspect" stage that reads the
-meshes and appends each problem to findings, then a "report" output stage,
-with the read-only permissions above.
+meshes into a "meshes" region taking ["model/stl"] and appends each problem
+to findings, then a "report" output stage, with the read-only permissions
+above.
 
 Make it the smallest specialist that does the job well, fitted to what
 `findings` says about this project: its layout, its file types and its

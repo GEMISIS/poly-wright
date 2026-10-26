@@ -348,7 +348,8 @@ fn stages_get_media_needs_from_their_visible_regions() {
             need("plan", &[], &[], true),
         ]
     );
-    let all = all_content(&[needs[0].clone(), needs[0].clone(), needs[2].clone()]);
+    let stages = [needs[0].clone(), needs[0].clone(), needs[2].clone()];
+    let all = own_needs(&[], &stages, &[]);
     let mimes: Vec<(&str, Direction)> =
         all.iter().map(|n| (n.mime.as_str(), n.direction)).collect();
     assert_eq!(

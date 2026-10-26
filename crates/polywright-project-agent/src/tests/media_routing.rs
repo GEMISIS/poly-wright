@@ -163,10 +163,9 @@ fn the_sprite_artist_s_broken_draft_keeps_its_authored_models_and_is_saved_under
         .iter()
         .map(|need| (need.mime.as_str(), need.direction))
         .collect();
-    assert_eq!(
-        needs,
-        [("image/*", Direction::Read), ("image/*", Direction::Write)]
-    );
+    // The sprites it reads are the consumed kind's to say: only what it
+    // makes is its own need.
+    assert_eq!(needs, [("image/*", Direction::Write)]);
     // Nothing is recorded: Leviath holds the models.
     assert!(
         !h.rig

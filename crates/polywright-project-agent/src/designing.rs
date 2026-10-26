@@ -324,6 +324,10 @@ impl Service {
         issues.splice(0..0, model_issues);
         issues.splice(0..0, mixed);
         let read_only = !changes_things(&graph);
+        let kinds_say: Vec<String> = consumes
+            .iter()
+            .flat_map(|kind| repair::media_types(kind, &kinds, &registry))
+            .collect();
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());
         }
@@ -335,7 +339,7 @@ impl Service {
             read_only,
             focus: chosen_focus(draft.focus.as_deref(), args.focus.as_deref()),
             regions: region_choices,
-            needs: merged(&declared, &repair::all_content(&needs))
+            needs: repair::own_needs(&declared, &needs, &kinds_say)
                 .into_iter()
                 .filter(|need| needs_a_model(&need.mime, &registry))
                 .collect(),

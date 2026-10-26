@@ -33,8 +33,10 @@ use serde_json::{Map, Value, json};
 
 use crate::regions::DECLARED_INPUTS;
 
+mod needs;
 mod wiring;
 
+pub(crate) use needs::own_needs;
 pub(crate) use wiring::wiring;
 
 /// The fields a region table takes, beside its kind; anything else written
@@ -545,7 +547,8 @@ pub(crate) fn push_new(list: &mut Vec<String>, item: String) {
 
 /// What each stage of `graph` needs its model to handle beyond text: the
 /// media types of the regions it sees (its own layout's or the graph's,
-/// less what it hides), and of what it routes and declares as output.
+/// less what it hides, and none of one that takes whatever comes,
+/// [`needs::catch_all`]), and of what it routes and declares as output.
 pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNeed> {
     let media = |pattern: &str| needs_a_model(pattern, registry);
     let stages = graph["stages"].as_array().into_iter().flatten();
@@ -575,10 +578,8 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                         })
                 })
             }) {
-                for pattern in strings(region.get("accepts")) {
-                    if media(&pattern) {
-                        push_new(&mut reads, pattern);
-                    }
+                for pattern in needs::region_media(region, registry) {
+                    push_new(&mut reads, pattern);
                 }
             }
             let mut writes = Vec::new();
@@ -617,8 +618,9 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
 /// Stage requirements from the blueprint's graph. A declared input need is
 /// attached only to stages whose visible regions accept that type by name
 /// or family; it never becomes an implicit requirement of every tool-using
-/// stage, a region that takes anything (`*/*`) attaches nothing, and one
-/// that `registry` says is text ([`needs_a_model`]) is never attached.
+/// stage, a region that takes whatever comes ([`needs::catch_all`]) attaches
+/// nothing, and one that `registry` says is text ([`needs_a_model`]) is
+/// never attached.
 pub(crate) fn stage_needs_with(
     graph: &Value,
     registry: &MimeRegistry,
@@ -654,9 +656,8 @@ pub(crate) fn stage_needs_with(
                         && !targets
                             .iter()
                             .any(|(mime, target)| *target == name && overlaps(mime, &want.mime))
-                        && strings(region.get("accepts"))
+                        && needs::region_media(region, registry)
                             .iter()
-                            .filter(|accepts| needs_a_model(accepts, registry))
                             .any(|accepts| overlaps(accepts, &want.mime))
                 });
             if visible {
@@ -665,20 +666,6 @@ pub(crate) fn stage_needs_with(
         }
     }
     needs
-}
-
-/// Every need of `stages`, each content type and direction once.
-pub(crate) fn all_content(stages: &[StageNeed]) -> Vec<ContentNeed> {
-    let mut all: Vec<ContentNeed> = Vec::new();
-    for need in stages.iter().flat_map(StageNeed::content) {
-        let known = all
-            .iter()
-            .any(|have| have.mime == need.mime && have.direction == need.direction);
-        if !known {
-            all.push(need);
-        }
-    }
-    all
 }
 
 /// The region a media stage's prompt comes from.

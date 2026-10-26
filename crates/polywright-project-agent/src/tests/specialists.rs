@@ -179,7 +179,9 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     let (proposal, specialist, issues) = proposed(&mut h);
     assert_eq!(issues, Vec::<String>::new());
     assert!(!specialist.read_only);
-    assert_eq!(specialist.needs, vec![obj()]);
+    // No region of its graph takes the meshes it declared it reads, so no
+    // stage needs a model for them: the need is not kept.
+    assert_eq!(specialist.needs, Vec::new());
     // The graph's own declared choices are saved verbatim; a project-wide
     // route is not used to rewrite the individual stages.
     assert_eq!(specialist.route, None);
