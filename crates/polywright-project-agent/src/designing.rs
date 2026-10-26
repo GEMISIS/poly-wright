@@ -20,12 +20,14 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
-use polywright_core::capability::resolve::{Scope, StageNeed, StagePick, bare_id};
-use polywright_core::capability::routing::MediaRouting;
-use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, suits_all};
+use polywright_core::capability::resolve::{
+    Catalog, Scope, StageNeed, StagePick, bare_id, resolve, stand_ins,
+};
+use polywright_core::capability::routing::{self, MediaRouting};
+use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
-    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
+    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, stage_models,
 };
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
@@ -278,7 +280,14 @@ impl Service {
                 .iter()
                 .find(|stage| stage.stage == need.stage)
                 .is_some_and(|stage| !stage.models.is_empty());
+            // A declared model that runs it, what it reads that the model
+            // doesn't take standing in as text, is the author's choice.
+            let runs = matches!(
+                stage_status_declared(need, &named, &snapshot, (&project, &user)).status,
+                CapabilityStatus::Available { .. }
+            );
             if has_declared_models
+                && !runs
                 && !declared_supports(need, &named, &snapshot, (&project, &user))
                 && let Some(name) = routed.pick.name()
             {
@@ -408,9 +417,16 @@ impl Service {
         }
         let snapshot = self.snapshot()?;
         let (project, user) = self.routing_tables();
+        // A stage runs on a model it declares: one that handles its content,
+        // or the best of them, what it reads that the model doesn't take
+        // reaching it as text standing in.
         let uncovered: Vec<StageNeed> = media
             .into_iter()
-            .filter(|need| !covered(need, &named, &snapshot, (&project, &user)))
+            .filter(|need| {
+                let declared = stage_status_declared(need, &named, &snapshot, (&project, &user));
+                declared_names(need, &named).is_empty()
+                    || !matches!(declared.status, CapabilityStatus::Available { .. })
+            })
             .collect();
         let routed = self.route_stages(&uncovered, Scope::Agent, &snapshot);
         if let Some((need, routed)) = uncovered.iter().zip(routed).next() {
@@ -451,6 +467,103 @@ pub(crate) fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
     }
 }
 
+/// Where `need`'s stage stands on the models it declares in `named`, as
+/// `snapshot` and the routing `tables` say, without recording anything:
+///
+/// - a declared model set up now that handles its content runs it;
+/// - one that would, with its provider still to connect, waits ([`waits`]);
+/// - otherwise the best of its declared models, what it reads that the
+///   model doesn't take reaching it as text standing in, or what it takes
+///   to get one.
+///
+/// Only a stage that declares no models is routed over the whole catalog.
+pub(crate) fn stage_status_declared(
+    need: &StageNeed,
+    named: &[StageModels],
+    snapshot: &Snapshot,
+    (project, user): (&MediaRouting, &MediaRouting),
+) -> StageStatus {
+    let (models, providers, order) = snapshot;
+    let names = declared_names(need, named);
+    let unfit = |model: &ModelInfo| {
+        need.purpose.as_deref().is_some_and(|purpose| {
+            project.is_unfit(&model.model, purpose) || user.is_unfit(&model.model, purpose)
+        })
+    };
+    let declared: Vec<ModelInfo> = models
+        .iter()
+        .filter(|model| !unfit(model) && names.iter().any(|name| is_named(model, name)))
+        .cloned()
+        .collect();
+    let all = Catalog {
+        models,
+        providers,
+        order,
+    };
+    let catalog = Catalog {
+        models: &declared,
+        ..all
+    };
+    let content = need.content();
+    let status = |status: CapabilityStatus, stand_in_reads: Vec<String>| StageStatus {
+        stage: need.stage.clone(),
+        needs: content.clone(),
+        status,
+        stand_in_reads,
+    };
+    let tables = (project, user);
+    if names.is_empty() {
+        let pick = routing::resolve_routed(need, &all, Scope::Agent, tables).pick;
+        let missed = stand_ins(need, &pick, &all);
+        return status(as_status(&pick), missed);
+    }
+    if covered(need, named, snapshot, tables) {
+        let route = names.iter().find_map(|name| {
+            declared.iter().find(|model| {
+                model.configured && is_named(model, name) && need.runs_on(model, &content)
+            })
+        });
+        let route = route.map(|model| ModelRoute {
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+        });
+        return status(
+            route.map_or(CapabilityStatus::Unknown, available),
+            Vec::new(),
+        );
+    }
+    let pick = resolve(need, &catalog, Scope::Agent);
+    if declared_supports(need, named, snapshot, tables)
+        && let Some(waiting) = waits(&pick)
+    {
+        return status(waiting, Vec::new());
+    }
+    let missed = stand_ins(need, &pick, &catalog);
+    status(as_status(&pick), missed)
+}
+
+/// `route` as a status: a model to run on now.
+fn available(route: ModelRoute) -> CapabilityStatus {
+    CapabilityStatus::Available { route }
+}
+
+/// Where a stage on `pick` stands: its model, or what it waits for.
+fn as_status(pick: &StagePick) -> CapabilityStatus {
+    match pick.route() {
+        Some(route) => available(route.clone()),
+        None => waits(pick).unwrap_or(CapabilityStatus::Unknown),
+    }
+}
+
+/// The models `need`'s stage names in `named`, in order.
+fn declared_names<'a>(need: &StageNeed, named: &'a [StageModels]) -> &'a [String] {
+    named
+        .iter()
+        .find(|stage| stage.stage == need.stage)
+        .map(|stage| stage.models.as_slice())
+        .unwrap_or_default()
+}
+
 /// Whether a model `need`'s stage names, set up now, handles its content
 /// and is still a choice: neither table marks it unfit for the purpose, and
 /// when it is not known to be made for it, no model that is is set up.
@@ -460,11 +573,7 @@ fn covered(
     (models, _, _): &Snapshot,
     (project, user): (&MediaRouting, &MediaRouting),
 ) -> bool {
-    let names = named
-        .iter()
-        .find(|stage| stage.stage == need.stage)
-        .map(|stage| stage.models.as_slice())
-        .unwrap_or_default();
+    let names = declared_names(need, named);
     let content = need.content();
     let usable: Vec<&ModelInfo> = models
         .iter()
@@ -497,11 +606,7 @@ fn declared_supports(
     (models, _, _): &Snapshot,
     (project, user): (&MediaRouting, &MediaRouting),
 ) -> bool {
-    let names = named
-        .iter()
-        .find(|stage| stage.stage == need.stage)
-        .map(|stage| stage.models.as_slice())
-        .unwrap_or_default();
+    let names = declared_names(need, named);
     let content = need.content();
     models
         .iter()

@@ -232,8 +232,45 @@ pub struct AgentSummary {
     /// The model it routes to first, when it names one.
     pub route: Option<ModelRoute>,
     /// Whether its needs can be met now; `None` when it has none, or they
-    /// were not checked.
+    /// were not checked. For a project agent, its worst stage's
+    /// ([`AgentSummary::blocked`]).
     pub status: Option<CapabilityStatus>,
+    /// Each stage that handles content beyond text, with where it stands;
+    /// empty when they were not checked.
+    pub stages: Vec<StageStatus>,
+}
+
+impl AgentSummary {
+    /// The stage that stands worst: the first that has nothing known to
+    /// run on, else the first that waits for a provider; `None` when every
+    /// stage can run now.
+    pub fn blocked(&self) -> Option<&StageStatus> {
+        let rank = |stage: &&StageStatus| match stage.status {
+            CapabilityStatus::Available { .. } => 0,
+            CapabilityStatus::NeedsProvider { .. } => 1,
+            CapabilityStatus::Unknown => 2,
+        };
+        let worst = self.stages.iter().map(|stage| rank(&stage)).max()?;
+        if worst == 0 {
+            return None;
+        }
+        self.stages.iter().find(|stage| rank(stage) == worst)
+    }
+}
+
+/// Where one stage of a project agent stands: what it needs its model to
+/// handle, whether a model can, and what reaches it as text standing in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageStatus {
+    /// The stage's name.
+    pub stage: String,
+    /// What it needs its model to handle beyond text.
+    pub needs: Vec<ContentNeed>,
+    /// Whether that can be met now.
+    pub status: CapabilityStatus,
+    /// The types it reads that its model doesn't take: Leviath hands them
+    /// over as text standing in, so the stage still runs.
+    pub stand_in_reads: Vec<String>,
 }
 
 #[cfg(test)]
@@ -480,8 +517,60 @@ purpose = "music"
             needs: specialist.needs.clone(),
             route: specialist.route.clone(),
             status: Some(CapabilityStatus::Unknown),
+            stages: Vec::new(),
         };
         assert_eq!(summary.clone(), summary);
         assert!(format!("{summary:?}").contains("mesh-checker"));
+    }
+
+    #[test]
+    fn the_blocked_stage_is_the_worst_one() {
+        let route = ModelRoute {
+            provider: "acme".to_string(),
+            model: "mesh-1".to_string(),
+        };
+        let offer = crate::capability::ProviderOffer {
+            provider: crate::capability::ProviderInfo {
+                id: "acme".to_string(),
+                name: "Acme".to_string(),
+                auth: crate::capability::ProviderAuth::ApiKey,
+                configured: false,
+            },
+            models: Vec::new(),
+            how: crate::capability::ConnectHow::SignIn {
+                provider: "acme".to_string(),
+            },
+        };
+        let stage = |name: &str, status: CapabilityStatus| StageStatus {
+            stage: name.to_string(),
+            needs: Vec::new(),
+            status,
+            stand_in_reads: Vec::new(),
+        };
+        let mut summary = AgentSummary {
+            id: "a".to_string(),
+            name: "A".to_string(),
+            description: String::new(),
+            built_in: false,
+            read_only: true,
+            needs: Vec::new(),
+            route: None,
+            status: None,
+            stages: Vec::new(),
+        };
+        assert_eq!(summary.blocked(), None);
+        summary.stages = vec![stage("plan", CapabilityStatus::Available { route })];
+        assert_eq!(summary.blocked(), None);
+        summary
+            .stages
+            .push(stage("connect", CapabilityStatus::NeedsProvider { offer }));
+        assert_eq!(summary.blocked().unwrap().stage, "connect");
+        summary
+            .stages
+            .push(stage("make", CapabilityStatus::Unknown));
+        summary
+            .stages
+            .push(stage("again", CapabilityStatus::Unknown));
+        assert_eq!(summary.blocked().unwrap().stage, "make");
     }
 }

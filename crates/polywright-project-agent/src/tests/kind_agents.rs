@@ -904,3 +904,148 @@ fn a_stage_that_already_ends_at_its_limit_gets_no_second_edge() {
     assert_eq!(give_up.get("gate"), None);
     assert!(request.context.iter().any(|(name, _)| name == "brief"));
 }
+
+/// A sound designer: it plans in text over the items it is shown (a region
+/// that takes anything), then makes sound effects on `sfx-1`. It names
+/// reads of every family, as the agent creator wrote it.
+fn sound_designer() -> polywright_core::specialist::ProjectSpecialist {
+    let read = |mime: &str| ContentNeed {
+        purpose: None,
+        mime: mime.to_string(),
+        direction: Direction::Read,
+        why: "it is shown the items".to_string(),
+    };
+    let mut needs: Vec<ContentNeed> = ["image/*", "audio/*", "video/*", "application/*", "model/*"]
+        .into_iter()
+        .map(read)
+        .collect();
+    needs.push(ContentNeed {
+        purpose: Some("sound_effect".to_string()),
+        mime: "audio/*".to_string(),
+        direction: Direction::Write,
+        why: "it makes the sound effects".to_string(),
+    });
+    polywright_core::specialist::ProjectSpecialist {
+        id: "sound-designer".to_string(),
+        name: "Sound Designer".to_string(),
+        description: "Makes the game's sound effects".to_string(),
+        needs,
+        consumes: Vec::new(),
+        produces: Vec::new(),
+        graph: json!({
+            "entry": "plan",
+            "layout": {"regions": [
+                {"name": "task", "kind": "pinned"},
+                {"name": "items", "kind": "pinned", "accepts": ["*/*"]},
+                {"name": "sounds", "kind": "pinned", "accepts": ["audio/*"]}
+            ]},
+            "stages": [
+                {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["context_write"],
+                 "layout": {"regions": [{"name": "task"}, {"name": "items", "accepts": ["*/*"]}]}},
+                {"name": "generate", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
+                 "layout": {"regions": [{"name": "task"}]},
+                 "model": {"models": [{"provider": "acme", "model": "sfx-1"}]},
+                 "output_routing": {"audio/*": "sounds"},
+                 "output": {"artifacts": [{"name": "sound", "mime_type": "audio/*", "required": true}]}}
+            ],
+            "edges": [{"name": "generate", "from": "plan", "to": "generate"}]
+        }),
+        ..artist()
+    }
+}
+
+/// A model on `acme` that makes sound effects from text.
+fn sfx() -> polywright_core::capability::ModelInfo {
+    polywright_core::capability::ModelInfo {
+        model: "sfx-1".to_string(),
+        input_types: vec!["text/*".to_string()],
+        output_types: vec!["audio/*".to_string()],
+        ..brush()
+    }
+}
+
+#[test]
+fn a_sound_designer_whose_declared_model_makes_its_sounds_is_ready() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_specialist(&sound_designer()).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), sfx()]));
+    let unit = rig.unit();
+    let summaries = unit.service.agent_summaries();
+    let listed = summaries.last().unwrap();
+    // The planner sees a region that takes anything: it reads nothing for
+    // it, so only the stage that makes sound is checked, on its own model.
+    let stages: Vec<(&str, &[ContentNeed])> = listed
+        .stages
+        .iter()
+        .map(|stage| (stage.stage.as_str(), stage.needs.as_slice()))
+        .collect();
+    let makes = ContentNeed {
+        purpose: Some("sound_effect".to_string()),
+        mime: "audio/*".to_string(),
+        direction: Direction::Write,
+        why: "its generate stage makes it".to_string(),
+    };
+    assert_eq!(stages, [("generate", &[makes][..])]);
+    let route = polywright_core::capability::ModelRoute {
+        provider: "acme".to_string(),
+        model: "sfx-1".to_string(),
+    };
+    assert_eq!(
+        listed.status,
+        Some(polywright_core::capability::CapabilityStatus::Available {
+            route: route.clone()
+        })
+    );
+    assert_eq!(listed.route, Some(route));
+    assert_eq!(listed.blocked(), None);
+}
+
+#[test]
+fn a_read_no_model_takes_stands_in_as_text_and_a_blocked_stage_keeps_its_own_needs() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let mut designer = sound_designer();
+    // The planner hears reference clips Muse Spark can't take.
+    designer.graph["stages"][0]["layout"]["regions"] = json!([
+        {"name": "task"},
+        {"name": "clips", "accepts": ["audio/*"]}
+    ]);
+    rig.store.inner.save_specialist(&designer).unwrap();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![muse(), sfx()]))
+        .on_models(Ok(vec![muse()]));
+    let unit = rig.unit();
+    let summaries = unit.service.agent_summaries();
+    let listed = summaries.last().unwrap();
+    let plan = &listed.stages[0];
+    assert_eq!(plan.stage, "plan");
+    assert_eq!(plan.stand_in_reads, ["audio/*"]);
+    assert_eq!(
+        plan.status,
+        polywright_core::capability::CapabilityStatus::Available {
+            route: polywright_core::capability::ModelRoute {
+                provider: "meta".to_string(),
+                model: "muse-spark-1.3".to_string(),
+            }
+        }
+    );
+    assert_eq!(listed.blocked(), None);
+    // Without the model it declares, the generate stage is the one that
+    // can't run, and it says only what it needs.
+    let summaries = unit.service.agent_summaries();
+    let listed = summaries.last().unwrap();
+    let blocked = listed.blocked().unwrap();
+    assert_eq!(blocked.stage, "generate");
+    let mimes: Vec<(&str, Direction)> = blocked
+        .needs
+        .iter()
+        .map(|need| (need.mime.as_str(), need.direction))
+        .collect();
+    assert_eq!(mimes, [("audio/*", Direction::Write)]);
+    assert_eq!(
+        listed.status,
+        Some(polywright_core::capability::CapabilityStatus::Unknown)
+    );
+}

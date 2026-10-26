@@ -7,7 +7,7 @@ use polywright_core::capability::{
 };
 use polywright_core::conversation::{ConversationKind, Role as Who};
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::specialist::AgentSummary;
+use polywright_core::specialist::{AgentSummary, StageStatus};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event, SpecialistProposalId, Subject};
 use polywright_testkit::tracing_guard;
@@ -124,6 +124,67 @@ fn each_agent_says_what_it_does_what_it_needs_and_whether_its_model_is_ready() {
     assert!(rig.label_count("changes files") >= 2);
     assert!(rig.has_label("Remove Mesh checker"));
     assert!(!rig.has_label("Remove Coder"), "built-in agents stay");
+}
+
+#[test]
+fn a_blocked_stage_is_named_with_only_its_own_needs_and_stand_ins_are_a_soft_note() {
+    let _trace = tracing_guard();
+    let need = |mime: &str, direction: Direction, purpose: Option<&str>| ContentNeed {
+        purpose: purpose.map(str::to_string),
+        mime: mime.to_string(),
+        direction,
+        why: String::new(),
+    };
+    let sound = need("audio/*", Direction::Write, Some("sound_effect"));
+    let images = need("image/*", Direction::Read, None);
+    let stage = |name: &str, needs: Vec<ContentNeed>, status, stand_ins: &[&str]| StageStatus {
+        stage: name.to_string(),
+        needs,
+        status,
+        stand_in_reads: stand_ins.iter().map(|mime| mime.to_string()).collect(),
+    };
+    let plan = stage(
+        "plan",
+        vec![images.clone()],
+        CapabilityStatus::Available { route: route() },
+        &["audio/*", "video/*"],
+    );
+    let designer = AgentSummary {
+        needs: vec![images.clone(), sound.clone()],
+        status: Some(CapabilityStatus::Unknown),
+        stages: vec![
+            plan.clone(),
+            stage(
+                "generate",
+                vec![sound.clone()],
+                CapabilityStatus::Unknown,
+                &[],
+            ),
+        ],
+        ..agent("sound-designer", "Sound Designer")
+    };
+    let waiting = AgentSummary {
+        needs: vec![sound.clone()],
+        status: Some(CapabilityStatus::NeedsProvider { offer: offer() }),
+        stages: vec![stage(
+            "voice_over",
+            vec![sound],
+            CapabilityStatus::NeedsProvider { offer: offer() },
+            &[],
+        )],
+        ..agent("narrator", "Narrator")
+    };
+    let mut rig = on_agents_page();
+    rig.emit(Event::Agents(vec![designer, waiting]));
+    rig.harness.run();
+    // The worst stage speaks: never what the planner reads.
+    assert!(rig.has_label("Generate stage: no model you have can make audio for sound effect"));
+    assert!(!rig.has_label("No model you have can read images and make audio for sound effect"));
+    assert!(rig.has_label("Voice over stage: needs OpenAI connected"));
+    // What reaches a stage as text is a note, not a warning.
+    assert!(rig.has_label("Plan stage reads audio and video as text"));
+    // "Works with" is still everything the agent handles.
+    assert!(rig.has_label("Reads images · Makes audio"));
 }
 
 #[test]

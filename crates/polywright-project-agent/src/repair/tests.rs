@@ -294,12 +294,20 @@ fn stages_get_media_needs_from_their_visible_regions() {
     let graph = json!({
         "layout": {"regions": [{"name": "mesh", "accepts": ["model/obj"]}]},
         "stages": [
-            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "mesh", "accepts": ["model/obj"]}]}},
+            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "mesh", "accepts": ["model/*"]}]}},
             {"name": "quiet", "layout": {"regions": []}},
-            {"name": "report", "mode": "output", "tools": ["submit_output"], "layout": {"regions": []}}
+            {"name": "report", "mode": "output", "tools": ["submit_output"], "layout": {"regions": []}},
+            {"name": "plan", "tools": ["context_write"], "layout": {"regions": [{"name": "anything", "accepts": ["*/*"]}]}}
         ]
     });
     let declared = [
+        ContentNeed {
+            purpose: None,
+            mime: "model/gltf-binary".to_string(),
+            direction: Direction::Read,
+            why: "it reads the meshes".to_string(),
+        },
+        // Text the registry knows (an .obj is lines of text) needs no model.
         ContentNeed {
             purpose: None,
             mime: "model/obj".to_string(),
@@ -329,15 +337,23 @@ fn stages_get_media_needs_from_their_visible_regions() {
     assert_eq!(
         needs,
         [
-            need("inspect", &["model/obj"], &[], true),
+            need("inspect", &["model/*", "model/gltf-binary"], &[], true),
             need("quiet", &[], &[], false),
             need("report", &[], &[], true),
+            // A region that takes anything attaches no reads.
+            need("plan", &[], &[], true),
         ]
     );
     let all = all_content(&[needs[0].clone(), needs[0].clone(), needs[2].clone()]);
     let mimes: Vec<(&str, Direction)> =
         all.iter().map(|n| (n.mime.as_str(), n.direction)).collect();
-    assert_eq!(mimes, [("model/obj", Direction::Read)]);
+    assert_eq!(
+        mimes,
+        [
+            ("model/*", Direction::Read),
+            ("model/gltf-binary", Direction::Read)
+        ]
+    );
 }
 
 #[test]

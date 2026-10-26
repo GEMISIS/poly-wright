@@ -374,6 +374,7 @@ pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentS
         needs: Vec::new(),
         route: None,
         status: None,
+        stages: Vec::new(),
     }
 }
 

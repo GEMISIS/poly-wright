@@ -550,7 +550,7 @@ fn the_agents_list_has_routes_and_statuses() {
         .push("application/x-mesh".to_string());
     rig.backend
         .inner
-        .on_models(Ok(vec![mesh_model]))
+        .on_models(Ok(vec![mesh_model, muse()]))
         .on_models(Err(BackendError::Transport("reset".to_string())));
     let mut h = rig.start();
     h.send(Command::LoadAgents);
@@ -575,6 +575,21 @@ fn the_agents_list_has_routes_and_statuses() {
         })
     );
     assert_eq!(list[3].route, Some(mesh_route()));
+    // Each stage stands on the models it declares: the report stage sees
+    // the meshes too, and its Muse Spark reads them as text standing in.
+    let stages: Vec<(&str, &[String])> = list[3]
+        .stages
+        .iter()
+        .map(|stage| (stage.stage.as_str(), stage.stand_in_reads.as_slice()))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("inspect", &[][..]),
+            ("report", &["application/x-mesh".to_string()][..])
+        ]
+    );
+    assert_eq!(list[3].blocked(), None);
     assert_eq!(
         (list[4].status.clone(), list[4].route.clone()),
         (None, None)
