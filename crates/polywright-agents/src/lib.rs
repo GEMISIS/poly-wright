@@ -81,6 +81,7 @@ mod explorer;
 mod guide;
 mod guide_topics;
 mod instructions;
+pub mod model_tools;
 mod panels;
 mod setup;
 mod specialists;
