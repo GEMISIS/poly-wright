@@ -301,9 +301,14 @@ when = "dead_end"
 name = "plan"
 description = "Plan workflow inputs, outputs, panel actions and model fit"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
-tools = ["context_write", "context_read"]
+# Every tool the study offers but asking the user, so the study's calls in
+# the conversation are ones this stage has too. A call in the history to a
+# tool a stage lacks makes Leviath write a note naming them into the
+# request's instructions, ahead of the stable head, and each run's study
+# calls its own set: no two runs then share a cached prefix.
+tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 8
-tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan", read_file = "files", read_files = "files", list_dir = "files" } }
 system_prompt = """
 Write a concise workflow plan in `workflow_plan` using context_write. Name
 agent inputs and outputs. For every stage specify inputs, output MIME types,
@@ -327,9 +332,14 @@ say so plainly: PolyWright offers the user to connect it.
 name = "review"
 description = "Adversarially review and correct the workflow plan"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
-tools = ["context_write", "context_read"]
+# Every tool the study offers but asking the user, so the study's calls in
+# the conversation are ones this stage has too. A call in the history to a
+# tool a stage lacks makes Leviath write a note naming them into the
+# request's instructions, ahead of the stable head, and each run's study
+# calls its own set: no two runs then share a cached prefix.
+tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 8
-tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan" } }
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "workflow_plan", context_read = "workflow_plan", read_file = "files", read_files = "files", list_dir = "files" } }
 system_prompt = """
 Challenge `workflow_plan` against the task, acceptance, findings, kinds,
 models and resolved_models. Check input delivery, output compatibility,
@@ -352,6 +362,12 @@ description = "Design the specialist and hand back its definition"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
+# The design reads the regions its prompt names, never the conversation:
+# entered empty, its history holds only its own submissions, so Leviath adds
+# no note of the earlier stages' tools ahead of the stable head (it differed
+# per run, and the design shared no cache with any other run), and the
+# earlier stages' turns are not sent again.
+reset = ["conversation"]
 max_iterations = 8
 allow_complete = true
 require_output = true

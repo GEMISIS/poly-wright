@@ -3634,6 +3634,42 @@ fn the_creator_s_prompts_pick_models_with_find_models_and_keep_one_purpose_a_sta
     }
 }
 
+/// The tools `stage` of the agent creator offers.
+fn creator_tools(graph: &Value, stage: &str) -> Vec<String> {
+    let stages = graph["stages"].as_array().expect("stages");
+    let stage = stages
+        .iter()
+        .find(|s| s["name"] == stage)
+        .expect("the stage");
+    let tools = stage["tools"].as_array().expect("tools");
+    tools
+        .iter()
+        .map(|tool| tool.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A run's design shared no cache with any other run's, and its plan and
+/// review little: Leviath writes a note into a request's instructions,
+/// ahead of the stable head, naming each tool the history called that the
+/// stage lacks, and each run's study called its own set. So no stage after
+/// the study lacks a tool the study offers (asking the user aside, which
+/// only the study may), and the design starts with no history at all.
+#[test]
+fn no_agent_creator_stage_lacks_a_tool_its_history_called() {
+    let graph = catalog().agent_creator.graph;
+    let study = creator_tools(&graph, "study");
+    for stage in ["plan", "review"] {
+        let offered = creator_tools(&graph, stage);
+        for tool in study.iter().filter(|tool| !tool.starts_with("ask_user")) {
+            assert!(offered.contains(tool), "{stage} lacks {tool}");
+        }
+    }
+    let stages = graph["stages"].as_array().expect("stages");
+    let design = stages.iter().find(|s| s["name"] == "design").unwrap();
+    assert_eq!(design["reset"], json!(["conversation"]));
+    assert_eq!(creator_tools(&graph, "design"), ["submit_output"]);
+}
+
 /// Leviath sends a graph's stable regions first, as the head a provider
 /// caches and keys its cache by. The agent creator's design stage runs on
 /// another model than the stages before it, so it reads from cache only
