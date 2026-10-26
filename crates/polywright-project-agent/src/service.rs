@@ -253,6 +253,7 @@ impl Service {
             runtime.clone(),
         );
         pipeui.live_gpu = parts.live_gpu;
+        pipeui.poll = Mutex::new(parts.watch_poll);
         let browser = Browser::new(&parts.project.root, events.clone());
         let actions = Actions::new(
             events.clone(),

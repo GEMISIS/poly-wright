@@ -3,12 +3,11 @@
 //! UI state, and images.
 
 use std::io::Cursor;
-use std::time::Duration;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use pipeui_core::recipes;
 use polywright_core::worker::ImageSource;
-use polywright_testkit::{every, wait_until};
+use polywright_testkit::wait_until;
 
 use super::*;
 
@@ -55,15 +54,8 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
             "value",
         )
     });
-    // Under load the OS can lose a write, so keep making fresh ones.
-    let mut rewrite = every(Duration::from_millis(250), |n| {
-        std::fs::write(
-            &file,
-            format!(r#"{{"title": "Edited {n}", "per_page": 90}}"#),
-        )
-        .unwrap();
-    });
-    harness.until_while("the outside edit reaches the form", &mut rewrite, &|seen| {
+    std::fs::write(&file, r#"{"title": "Edited", "per_page": 90}"#).unwrap();
+    harness.until("the outside edit reaches the form", &|seen| {
         let values = seen
             .iter()
             .filter(|event| {
@@ -81,10 +73,8 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
     // form's file, which no web surface serves, never does.
     std::fs::create_dir_all(root.join("art")).unwrap();
     let logo = root.join("art/logo.png");
-    let mut rewrite = every(Duration::from_millis(250), |n| {
-        std::fs::write(&logo, format!("png{n}")).unwrap();
-    });
-    harness.until_while("the picture's change reaches the window", &mut rewrite, &|seen| {
+    std::fs::write(&logo, "png").unwrap();
+    harness.until("the picture's change reaches the window", &|seen| {
         seen.iter().any(|event| {
             matches!(event, Event::PipeFilesChanged { paths } if paths.contains(&"art/logo.png".to_owned()))
         })
