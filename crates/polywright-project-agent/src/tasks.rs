@@ -900,6 +900,8 @@ impl Service {
         // and so do the files the starting setup made in a kind's folder.
         let missing = self.keep_outputs(&record, &status, &mut result);
         self.keep_scaffold_items(&record, &status, &mut result);
+        // And a file any task wrote where an item keeps a slot's.
+        self.keep_laid_out_files(&record, &status, &mut result);
         // A run that ended is not a task that did its job: a project agent
         // whose own check failed, or that landed none of the media its
         // graph makes, failed.

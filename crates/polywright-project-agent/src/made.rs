@@ -12,6 +12,13 @@
 //! declares them as its artifacts too, so Leviath hands them back as its
 //! answer without a `submit_output` call.
 //!
+//! Such a stage calls no tool but `submit_output`: its model is a media
+//! generator, which takes no tool definitions (Lyria answers a stage that
+//! names any with the text `<instrumental>` and no audio, since a stage
+//! that routes nothing asks for no audio), so every other tool it names is
+//! dropped, with its routing. A stage that already routes what it makes
+//! has its tools dropped the same way.
+//!
 //! It runs on the creator's design and again on each dispatch, so an agent
 //! saved before the rule makes its files the same way. Routing also makes
 //! the stage a media stage for every later repair: prompted from its brief
@@ -59,19 +66,21 @@ pub(crate) fn makes(graph: &Value, registry: &MimeRegistry) -> Vec<String> {
 }
 
 /// Route what each stage of `graph` that makes one of `wanted` (as its
-/// first declared model in `models` does) to [`MADE_REGION`], when it calls
-/// no tool and routes nothing yet; the stages routed.
+/// first declared model in `models` does) to [`MADE_REGION`], when it routes
+/// nothing yet, dropping every tool it names but `submit_output`
+/// ([`drop_tools`]); the stages routed.
 pub(crate) fn route(graph: &mut Value, models: &[ModelInfo], wanted: &[String]) -> Vec<String> {
     let mut routed = Vec::new();
     let mut made: Vec<String> = Vec::new();
     let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
     for stage in stages.into_iter().flatten() {
-        let routes = stage.get("output_routing").and_then(Value::as_object);
-        if routes.is_some_and(|routes| !routes.is_empty()) || calls_tools(stage) {
-            continue;
-        }
         let families = made_by(stage, models, wanted);
         if families.is_empty() {
+            continue;
+        }
+        drop_tools(stage);
+        let routes = stage.get("output_routing").and_then(Value::as_object);
+        if routes.is_some_and(|routes| !routes.is_empty()) {
             continue;
         }
         let table: Map<String, Value> = families
@@ -97,11 +106,23 @@ pub(crate) fn route(graph: &mut Value, models: &[ModelInfo], wanted: &[String]) 
     routed
 }
 
-/// Whether `stage` names a tool besides `submit_output`: a model that makes
-/// media calls none.
-fn calls_tools(stage: &Value) -> bool {
-    let tools = stage["tools"].as_array().into_iter().flatten();
-    tools.filter_map(Value::as_str).any(|tool| tool != SUBMIT)
+/// Drop every tool `stage` names but `submit_output`, with the routing of
+/// their results and leave to block on them: a model that makes media calls
+/// none, and Leviath sends a stage that names any as a tool call rather than
+/// a request for the media.
+fn drop_tools(stage: &mut Value) {
+    let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let before = tools.len();
+    tools.retain(|tool| tool == SUBMIT);
+    if tools.len() == before {
+        return;
+    }
+    if let Some(stage) = stage.as_object_mut() {
+        stage.remove("tool_routing");
+        stage.remove("allow_blocking_tools");
+    }
 }
 
 /// Which of `wanted` the first model `stage` declares that `models` knows

@@ -835,3 +835,69 @@ fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
     assert_eq!(titled_already.fields["name"], "Mine");
     assert_eq!(titled(""), "");
 }
+
+#[test]
+fn the_one_file_a_named_slot_takes_lands_there_whatever_the_run_called_it() {
+    // The frost-shard icon task: the dispatch named the icon slot, and the
+    // run's one picture was named `sprite`, another kind's slot.
+    let (unit, dir) = still_rig("image/*");
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let both = [("location", Some("plate")), ("still", Some("frame"))];
+    let mut named = plan(&both, Some("still/gate"));
+    named.slot = Some("frame".to_string());
+    let made = vec![
+        output("notes", "notes.md", "text/markdown"),
+        output("plate", "a.png", "image/png"),
+    ];
+    assert_eq!(
+        keep(&unit, &record(named.clone()), made),
+        Vec::<String>::new()
+    );
+    let gate = saved(&dir, "still/gate").unwrap();
+    assert_eq!(gate.parts.len(), 1);
+    assert_eq!(gate.parts[0].slot, "frame");
+    // A run that kept nothing says why, file by file, as its failure says
+    // the notes do.
+    let mut expects = named;
+    expects.makes = vec!["image/*".to_string()];
+    let mut result = result(vec![
+        output("plate", "a.png", "image/png"),
+        output("plate", "b.png", "image/png"),
+        output("clip", "c.webm", "video/webm"),
+    ]);
+    let failed = unit
+        .service
+        .keep_outputs(&record(expects), &TaskStatus::Succeeded, &mut result);
+    assert!(failed.unwrap().contains("The task's notes say why"));
+    assert_eq!(
+        result.notes,
+        [
+            "\"plate\" wasn't kept: it is named for the plate slot, and this task fills \
+             still/gate's frame.",
+            "\"plate\" wasn't kept: it is named for the plate slot, and this task fills \
+             still/gate's frame.",
+            "\"clip\" wasn't kept: it is video/webm, and nothing this task fills \
+             (still/gate's frame) takes that.",
+        ]
+    );
+    // Aimed at an item with no slot named, or at none, it says so too.
+    let mut result = result_of(vec![output("clip", "c.webm", "video/webm")]);
+    let mut loose = plan(&both, Some("still/gate"));
+    loose.makes = vec!["image/*".to_string()];
+    unit.service
+        .keep_outputs(&record(loose.clone()), &TaskStatus::Succeeded, &mut result);
+    assert!(result.notes[0].ends_with("nothing this task fills (still/gate) takes that."));
+    loose.target = None;
+    let mut result = result_of(vec![output("clip", "c.webm", "video/webm")]);
+    unit.service
+        .keep_outputs(&record(loose), &TaskStatus::Succeeded, &mut result);
+    assert!(
+        result.notes[0].contains("(the kinds this agent makes)"),
+        "{:?}",
+        result.notes
+    );
+}
+
+fn result_of(outputs: Vec<RunOutput>) -> TaskResult {
+    result(outputs)
+}

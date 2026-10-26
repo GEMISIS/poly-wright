@@ -765,9 +765,22 @@ fn a_scout_that_finds_nothing_or_fails_says_so() {
         &h,
         &task,
         TaskStatus::Succeeded,
-        &json!({"summary": "No API reads .obj yet."}).to_string(),
+        &json!({"summary": " No API reads .obj yet. "}).to_string(),
     );
-    assert_eq!(scout_finished(&mut h), None);
+    // What it found, and why it couldn't connect it, is said with nothing.
+    let said = h.next("the scout's finding", &|e| {
+        matches!(e, Event::ScoutFinished { .. })
+    });
+    let Event::ScoutFinished {
+        finding,
+        unconnected,
+        ..
+    } = said
+    else {
+        unreachable!()
+    };
+    assert_eq!(finding, None);
+    assert_eq!(unconnected.as_deref(), Some("No API reads .obj yet."));
     h.sync();
     assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 0);
     h.stop();

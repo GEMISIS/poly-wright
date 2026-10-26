@@ -2293,6 +2293,9 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "not a generic generator",
         "\"output_routing\": {\"image/*\": \"<region>\"}",
         "\"tools\": [\"submit_output\"] (an output stage is granted",
+        // A media model takes no tools, and its prompt is the brief.
+        "A stage that makes media names no tools: \"tools\": [], or [\"submit_output\"]",
+        "\"prompt_regions\" naming the regions its brief is written into",
         "\"required\": true",
         "with \"accepts\" set to that slot's types",
         "Use `resolved_models` as evidence about which models can make or read the type and purpose",
@@ -2372,6 +2375,9 @@ fn the_scout_searches_the_web_and_prefers_what_already_exists() {
         "fn inference(state, request)",
         "no env_var",
         "Never invent a model id",
+        // An API that answers with raw audio is scripted, not given up on.
+        "http_post_bytes(url, to_json(body), headers)",
+        "A reply of raw bytes is never a reason to leave `how` out.",
     ] {
         assert!(report.contains(phrase), "says {phrase:?}");
     }

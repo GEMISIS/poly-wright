@@ -371,6 +371,7 @@ fn the_search_shows_how_long_it_has_run_and_what_it_reads() {
 fn found(rig: &mut Rig, how: ConnectHow, sources: &[&str]) {
     rig.emit(Event::ScoutFinished {
         request: cap(),
+        unconnected: None,
         finding: Some(ScoutFinding {
             summary: "**OpenRouter** serves models that read OBJ.".to_string(),
             how,
@@ -607,6 +608,7 @@ fn a_search_that_found_nothing_can_search_again() {
     let mut rig = needing(CapabilityStatus::Unknown);
     rig.emit(Event::ScoutFinished {
         request: cap(),
+        unconnected: None,
         finding: None,
     });
     rig.harness.run();

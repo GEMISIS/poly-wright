@@ -107,3 +107,44 @@ fn only_the_colors_most_of_the_border_has_count_as_background() {
     assert!(!is_background(&Rgba([0, 0, 255, 255]), &colors));
     assert!(is_background(&Rgba([0, 0, 255, 0]), &colors));
 }
+
+#[test]
+fn a_chroma_key_is_removed_wherever_it_is_and_its_fringe_with_it() {
+    // An imp drawn on magenta: a dark ring holds a pocket of the key between
+    // its arm and body, and the ring's outer edge is blended into the key.
+    const KEY: [u8; 4] = [255, 0, 255, 255];
+    let mut pixels = RgbaImage::from_pixel(60, 60, Rgba(KEY));
+    for y in 10..50 {
+        for x in 10..50 {
+            pixels.put_pixel(x, y, Rgba([40, 90, 40, 255]));
+        }
+    }
+    for y in 20..40 {
+        for x in 20..40 {
+            pixels.put_pixel(x, y, Rgba(KEY));
+        }
+    }
+    // A blended edge pixel, and a solid one of the subject beside the pocket.
+    pixels.put_pixel(9, 30, Rgba([215, 35, 220, 255]));
+    pixels.put_pixel(19, 30, Rgba([200, 60, 120, 255]));
+    let fitted = fit(&DynamicImage::ImageRgba8(pixels), &spec(None, true, false))
+        .unwrap()
+        .to_rgba8();
+    // Trimmed to the ring: (10, 10) is now (0, 0).
+    assert_eq!(fitted.dimensions(), (40, 40));
+    assert_eq!(fitted.get_pixel(20, 20)[3], 0, "the pocket is cleared");
+    assert_eq!(fitted.get_pixel(5, 5)[3], 255, "the subject stays");
+    assert_eq!(
+        fitted.get_pixel(9, 20)[3],
+        255,
+        "a color unlike the key stays"
+    );
+    let magenta = fitted
+        .pixels()
+        .filter(|pixel| pixel[3] > 0 && pixel[0] > 150 && pixel[2] > 150 && pixel[1] < 110)
+        .count();
+    assert_eq!(magenta, 0);
+    // A pale background is no key: an inner patch of it stays.
+    assert!(!keyed([250, 250, 250]));
+    assert!(keyed([0, 255, 0]));
+}

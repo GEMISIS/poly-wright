@@ -605,6 +605,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
                 },
                 Event::ScoutFinished {
                     request: found.clone(),
+                    unconnected: None,
                     finding: Some(ScoutFinding {
                         summary: "A script.".to_string(),
                         how: how.clone(),
@@ -736,6 +737,7 @@ fn a_declined_script_and_a_dismissed_request_each_say_so() {
                     };
                     events.push(Event::ScoutFinished {
                         request,
+                        unconnected: None,
                         finding: Some(ScoutFinding {
                             summary: "A script.".to_string(),
                             how,

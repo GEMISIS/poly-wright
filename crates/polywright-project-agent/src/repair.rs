@@ -696,11 +696,13 @@ fn visible_regions(graph: &Value, stage: &Value) -> Vec<String> {
 /// Hold every stage that makes media to its brief. Whether anything
 /// changed.
 ///
-/// - Its model's prompt is `prompt_regions: ["brief"]` when the stage sees a
-///   `brief` region and names none: without it Leviath joins every visible
-///   region into the prompt, and what PolyWright declares on every agent
-///   (`items`, `media`, `drawing`) turns each picture into the same generic
-///   one.
+/// - Its model's prompt is made of the regions that carry its brief
+///   ([`brief_regions`]: `brief` when it sees one, else what the stages
+///   that lead into it write) when it names none it sees: without it
+///   Leviath joins every visible region into the prompt, and what
+///   PolyWright declares on every agent (`items`, `media`, `drawing`) turns
+///   each picture into the same generic one. Prompt regions none of which
+///   it sees are replaced the same way.
 /// - Each input PolyWright declares that it sees is added to its `hide`.
 /// - Every edge into it that follows a planning stage's failure (`error`
 ///   or `dead_end`) is dropped, and the plain edge into it, when it has no
@@ -717,10 +719,11 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
         .filter(|(_, need)| !need.writes.is_empty())
         .map(|(at, _)| at)
         .collect();
+    let carriers: Vec<Vec<String>> = makers.iter().map(|&at| brief_regions(graph, at)).collect();
     let mut changed = false;
     let mut briefed: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for &at in &makers {
+    for (&at, carried) in makers.iter().zip(carriers) {
         let present = visible_regions(graph, &graph["stages"][at]);
         let stage = &mut graph["stages"][at];
         let name = stage["name"].as_str().unwrap_or_default().to_string();
@@ -737,11 +740,19 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
             stage["hide"] = json!(all);
             changed = true;
         }
-        if present.iter().any(|seen| seen == BRIEF) {
-            if stage.get("prompt_regions").is_none() {
-                stage["prompt_regions"] = json!([BRIEF]);
-                changed = true;
+        let named = strings(stage.get("prompt_regions"));
+        let prompt = match named.iter().any(|region| present.contains(region)) {
+            true => named.clone(),
+            false => carried,
+        };
+        if prompt != named {
+            match (prompt.is_empty(), stage.as_object_mut()) {
+                (true, Some(table)) => drop(table.remove("prompt_regions")),
+                _ => stage["prompt_regions"] = json!(prompt),
             }
+            changed = true;
+        }
+        if present.iter().any(|seen| seen == BRIEF) {
             briefed.push(name.clone());
         }
         names.push(name);
@@ -749,6 +760,46 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
     changed |= gate_edges(graph, &names, &briefed);
     let gated = crate::brief::gated(graph);
     changed | crate::brief::fall_back(graph, &gated)
+}
+
+/// The regions that carry the brief of the stage at `at` in `graph`, of
+/// those it sees, in its layout's order: `brief` when it sees one; else the
+/// regions the stages with an edge into it write (`context_write` and
+/// `context_append` route there) and the regions those edges' gates wait
+/// for, never one PolyWright declares on every agent nor the one made media
+/// lands in.
+fn brief_regions(graph: &Value, at: usize) -> Vec<String> {
+    let stage = &graph["stages"][at];
+    let present = visible_regions(graph, stage);
+    if present.iter().any(|seen| seen == BRIEF) {
+        return vec![BRIEF.to_string()];
+    }
+    let name = &stage["name"];
+    let edges = graph["edges"].as_array().into_iter().flatten();
+    let into: Vec<&Value> = edges
+        .filter(|edge| edge["to"] == *name && edge["from"] != *name)
+        .collect();
+    let mut written: Vec<String> = Vec::new();
+    for edge in &into {
+        let gate = &edge["gate"];
+        let updated = gate["require_region_updated"].as_str().map(str::to_string);
+        written.extend(updated);
+        written.extend(strings(gate.get("require_regions")));
+        let stages = graph["stages"].as_array().into_iter().flatten();
+        let from = stages.filter(|other| other["name"] == edge["from"]);
+        for other in from {
+            let routes = &other["tool_routing"]["tool_regions"];
+            for tool in ["context_write", "context_append"] {
+                written.extend(routes[tool].as_str().map(str::to_string));
+            }
+        }
+    }
+    present
+        .into_iter()
+        .filter(|region| written.contains(region))
+        .filter(|region| !DECLARED_INPUTS.contains(&region.as_str()))
+        .filter(|region| region != polywright_core::task::MADE_REGION)
+        .collect()
 }
 
 /// The outcomes an edge into a media stage may not follow: a planning stage

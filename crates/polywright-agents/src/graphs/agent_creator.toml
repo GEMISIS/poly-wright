@@ -569,10 +569,16 @@ same. Build it as Leviath runs media:
   hands the files back with no submit_output call. A stage that makes
   media before a stage that checks or reports routes nothing itself:
   PolyWright routes what its model makes to its "made" region, where the
-  run hands it back, so never name a region "made". Give it
-  "prompt_regions": ["brief"], so the prompt for the model is the brief and
-  nothing else (PolyWright adds it, and hides the inputs it declares, if you
-  forget). "hide" every other region it must not see beyond the brief and
+  run hands it back, so never name a region "made". A stage that makes
+  media names no tools: "tools": [], or ["submit_output"] when it is the
+  output stage. Its model takes no tool definitions, and a stage that names
+  any (even context_read) is sent as a tool call, not a request for the
+  media: a music model answers it with text and no audio. Give it
+  "prompt_regions" naming the regions its brief is written into, such as
+  ["brief"] (or the region the planning stage's context_write routes to),
+  so the prompt for the model is the brief and nothing else (PolyWright
+  drops its tools, adds its prompt regions, and hides the inputs it
+  declares, if you forget). "hide" every other region it must not see beyond the brief and
   the references, and "reset": ["conversation"], so its prompt is just what
   to make. Give a video or 3D
   stage "request_timeout_secs": 900 in its "model", and the model's own

@@ -7,6 +7,11 @@
 //! background is found from the picture's border (a flat color, or a
 //! checkerboard of two or three), and only the part of it connected to the
 //! border is removed, so an eye or a window inside the subject stays.
+//!
+//! A flat background in a strong color (magenta, a green screen) is a
+//! chroma key: no subject is drawn in it, so it is removed wherever it is,
+//! the pockets between an arm and a body too, and the pixels the model
+//! blended into it at the subject's edge with it ([`keyed`]).
 
 use image::imageops::FilterType;
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -22,6 +27,14 @@ const BUCKET: i32 = 32;
 /// The share of the border, in percent, a color needs to count as
 /// background.
 const MIN_SHARE: usize = 12;
+
+/// How far apart, at least, the strongest and weakest channels of a flat
+/// background are for it to be a chroma key.
+const KEY_CHROMA: i32 = 128;
+
+/// How far, per channel, a pixel next to a cleared one may be from a chroma
+/// key and still be its fringe: the key blended into the subject's edge.
+const FRINGE: i32 = 2 * TOLERANCE;
 
 /// The alpha at or above which a pixel is solid.
 const SOLID: u8 = 128;
@@ -120,6 +133,52 @@ fn clear_background(pixels: &mut RgbaImage) {
         if y + 1 < height {
             queue.push((x, y + 1));
         }
+    }
+    if let [key] = colors.as_slice()
+        && keyed(*key)
+    {
+        clear_key(pixels, *key);
+    }
+}
+
+/// Whether a flat background of `color` is a chroma key: a strong color no
+/// subject is drawn in.
+fn keyed(color: [i32; 3]) -> bool {
+    let strongest = color.iter().max().copied().unwrap_or_default();
+    let weakest = color.iter().min().copied().unwrap_or_default();
+    strongest - weakest >= KEY_CHROMA
+}
+
+/// Clear every pixel of `pixels` within [`TOLERANCE`] of the chroma `key`,
+/// wherever it is, then each one next to a cleared pixel within
+/// [`FRINGE`] of it.
+fn clear_key(pixels: &mut RgbaImage, key: [i32; 3]) {
+    let near = |pixel: &Rgba<u8>, within: i32| {
+        (0..3).all(|channel| (i32::from(pixel[channel]) - key[channel]).abs() <= within)
+    };
+    for pixel in pixels.pixels_mut() {
+        if near(pixel, TOLERANCE) {
+            *pixel = Rgba([0, 0, 0, 0]);
+        }
+    }
+    let (width, height) = pixels.dimensions();
+    let clear = |pixels: &RgbaImage, x: i64, y: i64| {
+        let inside = x >= 0 && y >= 0 && x < i64::from(width) && y < i64::from(height);
+        inside && pixels.get_pixel(x as u32, y as u32)[3] == 0
+    };
+    let fringe: Vec<(u32, u32)> = pixels
+        .enumerate_pixels()
+        .filter(|(x, y, pixel)| {
+            let (x, y) = (i64::from(*x), i64::from(*y));
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|(dx, dy)| clear(pixels, x + dx, y + dy));
+            pixel[3] > 0 && beside && near(pixel, FRINGE)
+        })
+        .map(|(x, y, _)| (x, y))
+        .collect();
+    for (x, y) in fringe {
+        pixels.put_pixel(x, y, Rgba([0, 0, 0, 0]));
     }
 }
 
