@@ -12,11 +12,11 @@
 //!   starts, and answers from it alone
 //!   ([`polywright_core::capability::lookup`]);
 //! - `register_mime_type` changes Leviath, which this process can't do, so
-//!   it hands the request to the app the way the look desk does
-//!   ([`crate::look_desk`]): it leaves `<n>.request.json` in [`REQUESTS_DIR`]
-//!   and waits up to [`REGISTER_WAIT`] for `<n>.answer.json`. The app picks
-//!   the request up ([`requests`]), applies it under the user's autonomy
-//!   setting, and leaves the answer ([`write_answer`]).
+//!   it hands the request to the app the way the look desk does: it
+//!   leaves `<n>.request.json` in [`REQUESTS_DIR`] and waits up to
+//!   [`REGISTER_WAIT`] for `<n>.answer.json`. The app picks the request
+//!   up, applies it under the user's autonomy setting, and leaves the
+//!   answer.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};

@@ -3484,3 +3484,55 @@ fn a_builder_carries_a_small_core_and_reads_the_rest_on_demand() {
     assert!(error.contains("The topics are: example, elements"));
     assert!(error.contains("button"));
 }
+
+#[test]
+fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
+    use crate::model_tools::{
+        FIND_MODELS, MODEL_SERVER, MODEL_STAGES, REGISTER_MIME_TYPE, model_tool_name, tool_specs,
+        with_model_tools,
+    };
+    let mut graph = catalog().agent_creator.graph;
+    let args = vec![
+        "models-mcp".to_string(),
+        "--desk".to_string(),
+        "/d".to_string(),
+    ];
+    with_model_tools(&mut graph, std::path::Path::new("/bin/polywright"), &args);
+    let names = [
+        model_tool_name(FIND_MODELS),
+        model_tool_name(REGISTER_MIME_TYPE),
+    ];
+    assert_eq!(
+        names,
+        ["polywright__find_models", "polywright__register_mime_type"]
+    );
+    for stage in graph["stages"].as_array().unwrap() {
+        let tools: Vec<&str> = stage["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool.as_str().unwrap())
+            .collect();
+        let given = MODEL_STAGES.iter().any(|name| stage["name"] == *name);
+        for name in &names {
+            assert_eq!(tools.contains(&name.as_str()), given, "{}", stage["name"]);
+        }
+    }
+    for name in &names {
+        assert_eq!(graph["tool_permissions"][name], "allow");
+    }
+    assert_eq!(
+        graph["mcp_servers"],
+        json!([{"name": MODEL_SERVER, "command": "/bin/polywright", "args": args}])
+    );
+    // A server already declared stays beside it.
+    with_model_tools(&mut graph, std::path::Path::new("/bin/other"), &[]);
+    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    let specs: Vec<Value> = tool_specs();
+    assert_eq!(specs[0]["name"], FIND_MODELS);
+    assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
+    assert_eq!(
+        specs[1]["inputSchema"]["required"],
+        json!(["mime", "family", "is_text", "extensions", "why"])
+    );
+}

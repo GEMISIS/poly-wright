@@ -90,7 +90,14 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     let request = &h.rig.backend.started()[0];
     assert_eq!(request.specialist, "agent-creator");
     assert!(!request.unattended);
-    assert_eq!(request.graph, catalog().agent_creator.graph);
+    // Its graph as the catalog has it, with the model tools' server added.
+    let mut graph = request.graph.clone();
+    let args: Vec<String> =
+        serde_json::from_value(graph["mcp_servers"][0]["args"].clone()).unwrap();
+    assert_eq!(args[0], crate::model_tools::COMMAND);
+    graph.as_object_mut().unwrap().remove("mcp_servers");
+    graph.as_object_mut().unwrap().remove("tool_permissions");
+    assert_eq!(graph, catalog().agent_creator.graph);
     assert!(
         request
             .instructions

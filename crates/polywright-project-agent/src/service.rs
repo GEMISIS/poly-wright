@@ -203,6 +203,9 @@ pub(crate) struct Service {
     /// How long one look at a panel may take, drawing and asking Muse, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
+    /// How often an agent creator run's model desk is read for
+    /// registrations, in milliseconds ([`crate::model_registry`]).
+    pub(crate) model_desk_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
     /// land the same panel.
     pub(crate) popping: Mutex<()>,
@@ -283,6 +286,7 @@ impl Service {
             browser,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
+            model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
             popping: Mutex::new(()),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),

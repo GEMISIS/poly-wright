@@ -3,10 +3,12 @@
 //!
 //! Leviath runs a run's tools itself, so the tools reach the agent creator
 //! as an MCP server its graph declares: PolyWright's own program, started
-//! by Leviath with the arguments the service gives it (`models-mcp --desk
-//! <dir>`), speaking MCP over stdio. [`with_model_tools`] declares it and
+//! by Leviath with the arguments the service gives it
+//! (`models-mcp --desk <dir>`), speaking MCP over stdio. [`with_model_tools`] declares it and
 //! gives its tools to the stages that plan the models ([`MODEL_STAGES`]);
 //! [`tool_specs`] are the tools as its `tools/list` describes them.
+
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -69,4 +71,33 @@ pub fn tool_specs() -> Vec<Value> {
             }
         }),
     ]
+}
+
+/// `graph`, the agent creator's, with the model tools: their server,
+/// started as `program` with `args`, beside any it declares, both tools
+/// allowed without asking (PolyWright decides a registration under the
+/// user's autonomy setting itself) and given to each of [`MODEL_STAGES`].
+pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
+    let server = json!({
+        "name": MODEL_SERVER,
+        "command": program.display().to_string(),
+        "args": args,
+    });
+    match graph.get_mut("mcp_servers").and_then(Value::as_array_mut) {
+        Some(servers) => servers.push(server),
+        None => graph["mcp_servers"] = json!([server]),
+    }
+    let names = [
+        model_tool_name(FIND_MODELS),
+        model_tool_name(REGISTER_MIME_TYPE),
+    ];
+    for name in &names {
+        graph["tool_permissions"][name] = json!("allow");
+    }
+    let stages = graph["stages"].as_array_mut().into_iter().flatten();
+    for stage in stages.filter(|stage| MODEL_STAGES.iter().any(|name| stage["name"] == *name)) {
+        if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
+            tools.extend(names.iter().map(|name| json!(name)));
+        }
+    }
 }

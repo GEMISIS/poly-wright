@@ -198,3 +198,73 @@ fn every_request_on_the_desk_is_answered() {
     assert!(crate::model_tools::requests(&desk).is_empty());
     assert_eq!(written(&unit.rig).len(), 1);
 }
+
+#[test]
+fn the_agent_creator_s_launch_gets_the_model_tools_on_a_desk_with_a_snapshot() {
+    use polywright_agents::model_tools::{FIND_MODELS, REGISTER_MIME_TYPE, model_tool_name};
+    let unit = Rig::new(Vec::new()).unit();
+    let mut launch = crate::tasks::Launch {
+        args: crate::tests::kinds::handing("agent-creator", &[], None),
+        // The real graph, whose stages are the agent creator's.
+        definition: polywright_agents::catalog().agent_creator,
+        conversation: talk(),
+        caller: None,
+        scout: None,
+        context: Vec::new(),
+        allow: Vec::new(),
+        filing: false,
+        resolving: None,
+    };
+    unit.service.creator_inputs(&mut launch);
+    let graph = &launch.definition.graph;
+    let server = &graph["mcp_servers"][0];
+    assert_eq!(server["name"], "polywright");
+    let args: Vec<&str> = server["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    assert_eq!(args[..2], [model_tools::COMMAND, "--desk"]);
+    let desk = ModelDesk {
+        dir: args[2].into(),
+    };
+    assert!(desk.dir.starts_with(&unit.rig.project.root));
+    let snapshot = desk.snapshot().unwrap();
+    assert!(snapshot.mime_rows.contains_key("image/png"));
+    for stage in ["study", "plan", "review"] {
+        let tools = graph["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|found| found["name"] == stage)
+            .unwrap()["tools"]
+            .to_string();
+        assert!(tools.contains(&model_tool_name(FIND_MODELS)), "{stage}");
+        assert!(
+            tools.contains(&model_tool_name(REGISTER_MIME_TYPE)),
+            "{stage}"
+        );
+    }
+}
+
+#[test]
+fn a_desk_is_answered_while_its_run_may_still_start() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .model_desk_poll_ms
+        .store(5, std::sync::atomic::Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    std::fs::create_dir_all(desk.dir.join(model_tools::REQUESTS_DIR)).unwrap();
+    let request = serde_json::to_string(&registration("chemical/x-pdb", false)).unwrap();
+    let file = desk.dir.join(model_tools::REQUESTS_DIR);
+    std::fs::write(file.join("1.request.json"), request).unwrap();
+    unit.service.watch_model_desk(desk.clone(), talk());
+    polywright_testkit::wait_until("the registration's answer", &mut || {
+        file.join("1.answer.json").exists()
+    });
+    assert_eq!(written(&unit.rig).len(), 1);
+}
