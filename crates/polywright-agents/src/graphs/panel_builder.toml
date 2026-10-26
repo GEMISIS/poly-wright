@@ -267,7 +267,9 @@ checked before it is written, and answer with the panel's outline. Build
 the panel from PolyWright's parts, each one call that comes wired the one
 way that passes the check, and wire by hand only what no part covers:
 - One recipe fits: polywright__panel_from_recipe with your panel's id, the
-  recipe and its params (title, paths, commands, the kind and agent).
+  recipe and its params (title, paths, commands, the kind and agent, the
+  docs it shows), each from the project's own files as your brief names
+  them, never the recipe's examples.
 - Each kind of the project's items the panel lists, edits or reviews:
   polywright__panel_item_editor, one call per kind, with the kind, a
   section id (it names everything it adds), the editors (form, raster,

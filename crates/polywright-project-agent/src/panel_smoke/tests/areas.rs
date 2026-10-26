@@ -186,3 +186,31 @@ fn a_project_s_docs_are_its_markdown_at_the_top_and_under_docs() {
     }
     assert_eq!(project_docs(&[root]).len(), 40);
 }
+
+#[test]
+fn the_docs_viewer_made_with_a_project_s_docs_shows_each_and_checks_clean() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    marketing(root);
+    let recipe = polywright_core::pipe_recipes::get("docs-viewer").unwrap();
+    // What the live run's brief asked for: README, Posting Checklist and
+    // Brand Assets, each a tab.
+    let docs = json!([
+        {"label": "README", "path": "README.md"},
+        {"label": "Posting Checklist", "path": "docs/posting-checklist.md"},
+        {"label": "Brand Assets", "path": "docs/brand-assets.md"}
+    ]);
+    let made = crate::panel_recipe::made("docs-viewer", &json!({"docs": docs}), "campaign-docs");
+    let doc = made.unwrap().doc;
+    assert_eq!(
+        doc["ui"]["labels"],
+        json!(["README", "Posting Checklist", "Brand Assets", "All docs"])
+    );
+    let report = static_problems(&doc, &recipe.reader(), (root, root));
+    assert!(report.errors.is_empty(), "{report}");
+    // As the recipe is, it shows the README the project has, and lists
+    // the rest.
+    let plain = crate::panel_recipe::made("docs-viewer", &json!({}), "docs").unwrap();
+    let report = static_problems(&plain.doc, &recipe.reader(), (root, root));
+    assert!(report.errors.is_empty(), "{report}");
+}

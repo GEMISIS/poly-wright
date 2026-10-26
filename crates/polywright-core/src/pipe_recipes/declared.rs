@@ -14,6 +14,7 @@ pub(super) const fn kind(at: &'static [&'static str]) -> Param {
         schema: ID_SCHEMA,
         at,
         retests: &[],
+        shape: None,
     }
 }
 
@@ -25,6 +26,7 @@ pub(super) const fn agent(at: &'static [&'static str]) -> Param {
         schema: ID_SCHEMA,
         at,
         retests: &[],
+        shape: None,
     }
 }
 
@@ -35,6 +37,7 @@ const COLUMNS: Param = Param {
     schema: r#"{"type": "array", "minItems": 1, "items": {"type": "object", "required": ["key"], "properties": {"key": {"type": "string"}, "label": {"type": "string"}, "slot": {"type": "string"}}, "additionalProperties": false}}"#,
     at: &["/transforms/open/config/columns"],
     retests: &["open"],
+    shape: None,
 };
 
 /// The part slot a recipe's editor edits.
@@ -45,6 +48,7 @@ pub(super) const fn slot(at: &'static [&'static str], retests: &'static [&'stati
         schema: ID_SCHEMA,
         at,
         retests,
+        shape: None,
     }
 }
 
@@ -55,6 +59,7 @@ const FIELDS: Param = Param {
     schema: r#"{"type": "object"}"#,
     at: &["/schemas/fields"],
     retests: &[],
+    shape: None,
 };
 
 /// `item-board`.
@@ -110,6 +115,7 @@ pub(super) const ITEM_SPRITE_EDITOR: &[Param] = &[
         schema: r#"{"type": "string", "pattern": "^[0-9]+x[0-9]+$"}"#,
         at: &["/ui/children/3/children/1/children/3/size"],
         retests: &[],
+        shape: None,
     },
 ];
 
@@ -127,6 +133,7 @@ pub(super) const ITEM_MAP_EDITOR: &[Param] = &[
         schema: ID_SCHEMA,
         at: &["/sources/sheets/of"],
         retests: &[],
+        shape: None,
     },
     agent(&[
         "/sources/maker/agent",
@@ -157,6 +164,7 @@ pub(super) const ITEM_CLIP_TIMELINE: &[Param] = &[
         schema: ID_SCHEMA,
         at: &["/sources/media-items/of"],
         retests: &[],
+        shape: None,
     },
     agent(&["/sources/maker/agent", "/sinks/render/agent"]),
     slot(
@@ -175,4 +183,5 @@ pub(super) const TASK_BOARD: &[Param] = &[Param {
     schema: ID_SCHEMA,
     at: &["/sources/work/agent"],
     retests: &[],
+    shape: None,
 }];

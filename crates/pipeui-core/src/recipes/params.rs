@@ -4,12 +4,14 @@
 //!
 //! [`instantiate`] checks the values against their schemas and sets each
 //! at its places, so the panel comes out wired exactly as the recipe is,
-//! with the agent's values in it: no copying a whole document by hand.
+//! with the agent's values in it: no copying a whole document by hand. A
+//! value that is a list of parts reshapes the panel instead ([`Shape`]).
 //! Every recipe takes [`TITLE`] and [`DESCRIPTION`] besides its own.
 
 use serde_json::{Map, Value, json};
 
 use super::Recipe;
+use super::shapes::Shape;
 use crate::schema;
 
 /// A value a recipe takes when it is made into a panel.
@@ -27,6 +29,9 @@ pub struct Param {
     /// The transforms whose inline tests hold only for the recipe's own
     /// value: their tests are left out once it is set.
     pub retests: &'static [&'static str],
+    /// How its value reshapes the panel beyond its places ([`Shape`]), such
+    /// as a tab per doc of a list.
+    pub shape: Option<Shape>,
 }
 
 /// The panel's title, in a word or two; its heading says it too.
@@ -36,6 +41,7 @@ pub const TITLE: Param = Param {
     schema: r#"{"type": "string", "minLength": 1}"#,
     at: &["/title"],
     retests: &[],
+    shape: None,
 };
 
 /// What the panel is for.
@@ -45,6 +51,7 @@ pub const DESCRIPTION: Param = Param {
     schema: r#"{"type": "string"}"#,
     at: &["/description"],
     retests: &[],
+    shape: None,
 };
 
 /// A project file's path, relative to the project.
@@ -125,6 +132,9 @@ pub fn instantiate(recipe: &Recipe, values: &Value) -> Result<Value, String> {
             if let Some(Value::Object(node)) = node {
                 node.remove("tests");
             }
+        }
+        if let Some(shape) = param.shape {
+            shape.apply(&mut doc, value);
         }
     }
     if let Some(title) = values.get(TITLE.name) {
