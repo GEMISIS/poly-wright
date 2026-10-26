@@ -420,6 +420,40 @@ fn a_listed_pipeui_panel_shows_once_in_the_nav_in_workspace_order() {
 }
 
 #[test]
+fn the_compact_nav_keeps_every_page_and_panel_as_an_icon() {
+    let _trace = tracing_guard();
+    let mut rig = Setup::default().build().loaded();
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![
+            view("todos", "Todos", TODO_VIEW, true),
+            view("tests", "Tests", TODO_VIEW, true),
+        ],
+    }));
+    let extra = panel("extra", Some(compiled(tree())));
+    rig.emit(Event::PipePanels(vec![tests_panel(), extra]));
+    rig.harness.run();
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.click("Toggle compact navigation");
+    rig.harness.run();
+    let icons = |rig: &Rig| {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .count()
+    };
+    // Four pages, two panels, one more pipeui panel, and the plus.
+    assert_eq!(icons(&rig), 8);
+    for index in 0..8 {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .nth(index)
+            .expect("an icon")
+            .click_accesskit();
+        rig.harness.run();
+    }
+    assert!(rig.project_screen().ui_state.drawer_open, "the plus asks");
+}
+
+#[test]
 fn a_page_with_the_keyboard_takes_it_from_the_window() {
     let _trace = tracing_guard();
     let mut rig = rig_with(true, vec![tests_panel()]);

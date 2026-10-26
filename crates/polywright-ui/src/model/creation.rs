@@ -61,7 +61,87 @@ pub(crate) fn step_now(step: CreationStep) -> &'static str {
     }
 }
 
+/// The three stretches setting a project up falls into, as the creator
+/// flow shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Saving what the interview settled, and scaffolding the project.
+    Design,
+    /// Planning, approving and building the smallest working version.
+    FirstSlice,
+    /// The recurring jobs, the panels, and the check that they cover it.
+    Workspace,
+}
+
+/// Every phase, in the order they run.
+pub(crate) const PHASES: [Phase; 3] = [Phase::Design, Phase::FirstSlice, Phase::Workspace];
+
+/// The phase `step` belongs to.
+pub(crate) fn phase_of(step: CreationStep) -> Phase {
+    match step {
+        CreationStep::SaveConfig | CreationStep::Scaffold => Phase::Design,
+        CreationStep::SlicePlan | CreationStep::ApproveSlice | CreationStep::SliceBuild => {
+            Phase::FirstSlice
+        }
+        CreationStep::Jobs | CreationStep::Panels | CreationStep::GapReview => Phase::Workspace,
+    }
+}
+
+/// What the creator flow calls `phase`.
+pub(crate) fn phase_label(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Design => "Design",
+        Phase::FirstSlice => "First slice",
+        Phase::Workspace => "Workspace",
+    }
+}
+
+/// Where a phase stands, from the steps in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhaseState {
+    /// Nothing in it has started.
+    Waiting,
+    /// A step in it is running.
+    Running,
+    /// Every step in it is over or not needed.
+    Done,
+    /// A step in it failed.
+    Failed,
+}
+
 impl Creation {
+    /// The phases to show, in order: those with a step shown. A setup that
+    /// is not slice first has no first slice.
+    pub(crate) fn phases(&self) -> Vec<Phase> {
+        let shown = self.shown();
+        let has = |phase| shown.iter().any(|step| phase_of(*step) == phase);
+        PHASES.into_iter().filter(|phase| has(*phase)).collect()
+    }
+
+    /// Where `phase` stands: failed if any of its steps failed, running if
+    /// any is, done once all are over, otherwise waiting.
+    pub(crate) fn phase_state(&self, phase: Phase) -> PhaseState {
+        let states: Vec<StepState> = self
+            .shown()
+            .into_iter()
+            .filter(|step| phase_of(*step) == phase)
+            .map(|step| {
+                let known = self.steps.iter().find(|known| known.step == step);
+                known.map_or(StepState::Pending, |known| known.state.clone())
+            })
+            .collect();
+        let over = |state: &StepState| matches!(state, StepState::Done | StepState::Skipped);
+        if states.iter().any(|s| matches!(s, StepState::Failed(_))) {
+            PhaseState::Failed
+        } else if states.contains(&StepState::Running) {
+            PhaseState::Running
+        } else if !states.is_empty() && states.iter().all(over) {
+            PhaseState::Done
+        } else {
+            PhaseState::Waiting
+        }
+    }
+
     /// A step moved on: replace what was known about it. A step that is not
     /// running any more is doing nothing.
     pub(crate) fn progressed(&mut self, progress: CreationProgress) {
@@ -289,6 +369,53 @@ mod tests {
         assert_eq!(creation.fraction(), 1.0);
         creation.finished = true;
         assert!(!creation.under_way());
+    }
+
+    #[test]
+    fn every_step_belongs_to_a_phase_with_a_label() {
+        use CreationStep::*;
+        let steps = [
+            SaveConfig,
+            Scaffold,
+            SlicePlan,
+            ApproveSlice,
+            SliceBuild,
+            Jobs,
+            Panels,
+            GapReview,
+        ];
+        let phases: Vec<Phase> = steps.into_iter().map(phase_of).collect();
+        let (d, f, w) = (Phase::Design, Phase::FirstSlice, Phase::Workspace);
+        assert_eq!(phases, [d, d, f, f, f, w, w, w]);
+        let labels: Vec<&str> = PHASES.into_iter().map(phase_label).collect();
+        assert_eq!(labels, ["Design", "First slice", "Workspace"]);
+    }
+
+    #[test]
+    fn a_phase_stands_as_its_steps_do() {
+        let mut creation = Creation::default();
+        assert_eq!(creation.phases(), [Phase::Design, Phase::Workspace]);
+        assert_eq!(creation.phase_state(Phase::Design), PhaseState::Waiting);
+        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Waiting);
+        creation.progressed(progress(CreationStep::SaveConfig, StepState::Done));
+        assert_eq!(creation.phase_state(Phase::Design), PhaseState::Waiting);
+        creation.progressed(progress(CreationStep::Scaffold, StepState::Running));
+        assert_eq!(creation.phase_state(Phase::Design), PhaseState::Running);
+        creation.progressed(progress(CreationStep::Scaffold, StepState::Skipped));
+        assert_eq!(creation.phase_state(Phase::Design), PhaseState::Done);
+        creation.progressed(progress(CreationStep::SlicePlan, StepState::Done));
+        creation.progressed(progress(CreationStep::SliceBuild, StepState::Pending));
+        assert_eq!(
+            creation.phases(),
+            [Phase::Design, Phase::FirstSlice, Phase::Workspace]
+        );
+        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Waiting);
+        creation.progressed(progress(
+            CreationStep::SliceBuild,
+            StepState::Failed("no".to_string()),
+        ));
+        creation.progressed(progress(CreationStep::ApproveSlice, StepState::Running));
+        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Failed);
     }
 
     #[test]

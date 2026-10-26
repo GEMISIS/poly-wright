@@ -614,3 +614,21 @@ fn a_panel_whose_file_is_broken_offers_to_have_it_fixed() {
             ))
     );
 }
+
+#[test]
+fn a_panel_takes_the_icon_chosen_from_its_menu() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(three());
+    menu(&mut rig, "A", "Panel icon");
+    rig.click("Gear");
+    rig.harness.run();
+    let chosen: Vec<Option<String>> = rig
+        .app()
+        .prefs
+        .projects
+        .values()
+        .map(|project| project.panel_icons.get("a").cloned())
+        .collect();
+    assert_eq!(chosen, [Some("Gear".to_string())]);
+    assert!(rig.has_label("A"), "the row stays under its new icon");
+}
