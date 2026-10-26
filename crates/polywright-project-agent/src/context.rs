@@ -338,16 +338,16 @@ pub(crate) fn task_line(task: &TaskRecord) -> String {
 }
 
 fn changes_line(task: &TaskRecord) -> String {
-    let changed: Vec<&str> = task
+    let changed: Vec<String> = task
         .result
         .iter()
         .flat_map(|result| &result.changed_files)
-        .map(|file| file.path.as_str())
+        .map(|file| file.path.clone())
         .collect();
     let files = if changed.is_empty() {
         "no files changed".to_string()
     } else {
-        format!("changed {}", changed.join(", "))
+        format!("changed {}", crate::task_report::capped(changed).join(", "))
     };
     format!(
         "- {} [{}] ({}, {}; changes {}): {files}",

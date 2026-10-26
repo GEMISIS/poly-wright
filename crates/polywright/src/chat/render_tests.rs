@@ -139,6 +139,14 @@ fn a_task_line_shows_its_disposition_and_changed_files() {
          changed: A todo.js, M app.js, D old.js, R new.js\n"
     );
 
+    // Before it lands, a task's files are its copy's: none are listed.
+    let mut pending = applied.clone();
+    pending.disposition = TaskDisposition::Pending;
+    assert_eq!(
+        task(&pending),
+        "task #abc123 (coder: Add due dates): succeeded\n"
+    );
+
     let mut discarded = record(
         "task_abc123",
         TaskStatus::Cancelled,
@@ -247,4 +255,28 @@ fn a_decision_shows_its_door_maker_state_and_undo() {
             format!("  Storage: localStorage\n    {words}\n")
         );
     }
+}
+
+#[test]
+fn a_task_line_names_ten_changed_files_and_counts_the_rest() {
+    let mut landed = record(
+        "task_abc123",
+        TaskStatus::Succeeded,
+        TaskDisposition::Landed,
+    );
+    landed.result = Some(TaskResult {
+        changed_files: (0..5774)
+            .map(|n| ChangedFile {
+                path: format!("f{n}.txt"),
+                change: FileChange::Added,
+            })
+            .collect(),
+        ..TaskResult::default()
+    });
+    let text = task(&landed);
+    assert_eq!(
+        text.lines().nth(1).unwrap(),
+        "  changed: A f0.txt, A f1.txt, A f2.txt, A f3.txt, A f4.txt, A f5.txt, A f6.txt, \
+         A f7.txt, A f8.txt, A f9.txt, and 5764 more"
+    );
 }

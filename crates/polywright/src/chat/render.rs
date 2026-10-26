@@ -91,9 +91,19 @@ pub fn task(record: &TaskRecord) -> String {
         record.specialist,
         record.title
     );
+    // Its files are listed once they reached the project: before then they
+    // are its copy's, with tool state that never lands among them.
+    let reached = matches!(
+        record.disposition,
+        TaskDisposition::Applied
+            | TaskDisposition::Landed
+            | TaskDisposition::Resolving
+            | TaskDisposition::NeedsYou
+    );
     let changed = record
         .result
         .as_ref()
+        .filter(|_| reached)
         .map_or(&[][..], |result| &result.changed_files[..]);
     if !changed.is_empty() {
         text.push_str(&format!("  changed: {}\n", changed_files(changed)));
@@ -101,10 +111,15 @@ pub fn task(record: &TaskRecord) -> String {
     text
 }
 
-/// Changed files as `M app.js, A todo.test.js`.
+/// How many changed files a task's line names before it counts the rest.
+pub const CHANGED_SHOWN: usize = 10;
+
+/// Changed files as `M app.js, A todo.test.js`: the first
+/// [`CHANGED_SHOWN`] of them, then how many more.
 pub fn changed_files(files: &[ChangedFile]) -> String {
-    let marked: Vec<String> = files
+    let mut marked: Vec<String> = files
         .iter()
+        .take(CHANGED_SHOWN)
         .map(|file| {
             let mark = match file.change {
                 FileChange::Added => 'A',
@@ -115,6 +130,9 @@ pub fn changed_files(files: &[ChangedFile]) -> String {
             format!("{mark} {}", file.path)
         })
         .collect();
+    if files.len() > CHANGED_SHOWN {
+        marked.push(format!("and {} more", files.len() - CHANGED_SHOWN));
+    }
     marked.join(", ")
 }
 

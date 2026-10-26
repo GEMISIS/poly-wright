@@ -3577,6 +3577,12 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
         json!({"tool": "polywright__check_design", "content_arg": SUBMISSION})
     );
     assert_eq!(design["tools"], json!(["submit_output", validator]));
+    // Its format is a label Leviath doesn't parse: a definition followed by
+    // a stray brace or a fence reaches the check, which reads its first
+    // whole JSON value, instead of being refused as "not valid json".
+    let format = design["output"]["format"].as_str().unwrap();
+    assert_eq!(format, "JSON object");
+    assert_ne!(format.trim().to_ascii_lowercase(), "json");
     for stage in stages.iter().filter(|stage| stage["name"] != DESIGN_STAGE) {
         assert_eq!(stage["output"].get("validator_tool"), None);
     }

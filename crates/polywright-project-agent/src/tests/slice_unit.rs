@@ -306,6 +306,127 @@ fn pieces_that_cannot_be_made_say_why_and_the_rest_go_on() {
     );
 }
 
+/// A rig whose project keeps sounds, made by a composer agent that would
+/// run on Muse Spark alone, with no model that makes audio: the live
+/// setup's sound effects.
+fn soundless() -> Rig {
+    sounds(vec![super::kinds::muse()])
+}
+
+/// [`soundless`], with `models` set up.
+fn sounds(models: Vec<polywright_core::capability::ModelInfo>) -> Rig {
+    let rig = Rig::new(Vec::new());
+    let sound: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "sound"
+name = "Sound"
+[[parts]]
+name = "audio"
+accepts = ["audio/*"]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&sound).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&mine("composer", Vec::new(), false))
+        .unwrap();
+    rig.backend.inner.on_models(Ok(models));
+    rig
+}
+
+/// Whether the composer was started on the sound effect: setting up goes
+/// on to its jobs once the slice is over.
+fn composed(unit: &Unit) -> bool {
+    let started = unit.rig.backend.started();
+    started
+        .iter()
+        .any(|task| task.title == "Slice: sound/imp-hit")
+}
+
+/// A slice with one sound effect for the composer to make.
+fn effect_plan() -> serde_json::Value {
+    json!({
+        "summary": "s",
+        "media": [{"item": "sound/imp-hit", "slot": "audio", "agent": "composer",
+                   "what": "One-second woody thud-squeak sound effect for a bolt hitting the imp."}]
+    })
+}
+
+/// What the live setup's user declined: a model for sound effects.
+fn effects_need() -> polywright_core::capability::ContentNeed {
+    polywright_core::capability::ContentNeed {
+        mime: "audio/wav".to_string(),
+        direction: polywright_core::capability::Direction::Write,
+        why: String::new(),
+        purpose: Some("sound_effect".to_string()),
+    }
+}
+
+#[test]
+fn a_sound_effect_no_model_makes_is_held_at_once_when_its_request_was_declined() {
+    let record = approved(effect_plan());
+    let unit = unit(soundless(), Some(record.clone()));
+    unit.service.snapshot().unwrap();
+    unit.service.remember_declined(vec![effects_need()]);
+    let done = built(&unit, &record);
+    assert_eq!(
+        done,
+        [(
+            format!("{SLICE_PART}media_0"),
+            "no model makes sound effect audio yet (you declined connecting one)".to_string()
+        )]
+    );
+    // Nothing ran, and nobody is asked again.
+    assert!(!composed(&unit));
+    assert!(unit.service.state().capabilities.is_empty());
+}
+
+#[test]
+fn a_sound_effect_no_model_makes_waits_for_a_model_asked_for_once() {
+    let record = approved(effect_plan());
+    let unit = unit(soundless(), Some(record.clone()));
+    let done = built(&unit, &record);
+    assert_eq!(
+        done,
+        [(
+            format!("{SLICE_PART}media_0"),
+            "waiting for a model".to_string()
+        )]
+    );
+    assert!(!composed(&unit));
+    // It asked for one, for sound effects; held again, it asks no more.
+    let asked: Vec<_> = unit
+        .service
+        .state()
+        .capabilities
+        .values()
+        .map(|open| open.needs.clone())
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0][0].purpose.as_deref(), Some("sound_effect"));
+    let again = approved(effect_plan());
+    unit.service.begin_record(again.clone());
+    built(&unit, &again);
+    assert_eq!(unit.service.state().capabilities.len(), 1);
+}
+
+#[test]
+fn a_sound_effect_a_model_makes_runs() {
+    let mut boom = super::kinds::muse();
+    boom.provider = "acme".to_string();
+    boom.model = "boom-1".to_string();
+    boom.output_types = vec!["audio/*".to_string()];
+    let rig = sounds(vec![super::kinds::muse(), boom]);
+    rig.backend
+        .inner
+        .on_providers(Ok((vec![acme(true)], vec!["acme".to_string()])));
+    let record = approved(effect_plan());
+    let unit = unit(rig, Some(record.clone()));
+    unit.service.build_slice(&record);
+    polywright_testkit::wait_until("the composer to start", &mut || composed(&unit));
+}
+
 #[test]
 fn a_media_piece_whose_agent_can_t_be_readied_or_started_says_why() {
     let rig = Rig::new(Vec::new());
