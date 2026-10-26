@@ -262,7 +262,7 @@ fn a_desk_is_answered_while_its_run_may_still_start() {
     let request = serde_json::to_string(&registration("chemical/x-pdb", false)).unwrap();
     let file = desk.dir.join(model_tools::REQUESTS_DIR);
     std::fs::write(file.join("1.request.json"), request).unwrap();
-    unit.service.watch_model_desk(desk.clone(), talk());
+    unit.service.watch_model_desk(desk.clone(), talk(), None);
     polywright_testkit::wait_until("the registration's answer", &mut || {
         file.join("1.answer.json").exists()
     });

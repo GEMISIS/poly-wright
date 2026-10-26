@@ -5,7 +5,11 @@
 //! as an MCP server its graph declares: PolyWright's own program, started
 //! by Leviath with the arguments the service gives it
 //! (`models-mcp --desk <dir>`), speaking MCP over stdio. [`with_model_tools`] declares it and
-//! gives its tools to the stages that plan the models ([`MODEL_STAGES`]);
+//! gives its tools to the stages that plan the models ([`MODEL_STAGES`]),
+//! and makes [`CHECK_DESIGN`] the validator of the stage that hands the
+//! design back ([`DESIGN_STAGE`]): PolyWright's whole design check runs on
+//! every submission, and one it can't use is refused with what to fix, so
+//! the creator fixes it in the same run instead of in a new one.
 //! [`tool_specs`] are the tools as its `tools/list` describes them.
 
 use std::path::Path;
@@ -23,6 +27,15 @@ pub const REGISTER_MIME_TYPE: &str = "register_mime_type";
 
 /// The agent creator's stages that pick models and are given the tools.
 pub const MODEL_STAGES: [&str; 3] = ["study", "plan", "review"];
+
+/// The validator Leviath runs on each design the agent creator submits.
+pub const CHECK_DESIGN: &str = "check_design";
+
+/// The agent creator's stage that hands the design back.
+pub const DESIGN_STAGE: &str = "design";
+
+/// The argument [`CHECK_DESIGN`] takes the submission in.
+pub const SUBMISSION: &str = "submission";
 
 /// `tool` as a stage lists it: `<server>__<tool>`.
 pub fn model_tool_name(tool: &str) -> String {
@@ -70,13 +83,26 @@ pub fn tool_specs() -> Vec<Value> {
                 "required": ["mime", "family", "is_text", "extensions", "why"]
             }
         }),
+        json!({
+            "name": CHECK_DESIGN,
+            "description": "PolyWright's whole check of a submitted agent design, which Leviath \
+                runs on each submission before it is recorded: never call it yourself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {SUBMISSION: {"type": "string", "description": "The submission, as JSON text."}},
+                "required": [SUBMISSION]
+            }
+        }),
     ]
 }
 
 /// `graph`, the agent creator's, with the model tools: their server,
-/// started as `program` with `args`, beside any it declares, both tools
+/// started as `program` with `args`, beside any it declares, every tool
 /// allowed without asking (PolyWright decides a registration under the
-/// user's autonomy setting itself) and given to each of [`MODEL_STAGES`].
+/// user's autonomy setting itself), the model tools given to each of
+/// [`MODEL_STAGES`], and [`CHECK_DESIGN`] the validator of
+/// [`DESIGN_STAGE`]'s output: its refusal reaches the creator as the
+/// submission's.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     let server = json!({
         "name": MODEL_SERVER,
@@ -91,13 +117,28 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
         model_tool_name(FIND_MODELS),
         model_tool_name(REGISTER_MIME_TYPE),
     ];
-    for name in &names {
+    let validator = model_tool_name(CHECK_DESIGN);
+    for name in names.iter().chain([&validator]) {
         graph["tool_permissions"][name] = json!("allow");
     }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    for stage in stages.filter(|stage| MODEL_STAGES.iter().any(|name| stage["name"] == *name)) {
+    for stage in stages {
+        let planning = MODEL_STAGES.iter().any(|name| stage["name"] == *name);
+        let designing = stage["name"] == DESIGN_STAGE;
+        let given: Vec<&String> = match (planning, designing) {
+            (true, _) => names.iter().collect(),
+            // Leviath calls only a validator the stage is given.
+            (false, true) => vec![&validator],
+            (false, false) => continue,
+        };
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
-            tools.extend(names.iter().map(|name| json!(name)));
+            tools.extend(given.into_iter().map(|name| json!(name)));
+        }
+        if designing {
+            stage["output"]["validator_tool"] = json!({
+                "tool": validator,
+                "content_arg": SUBMISSION,
+            });
         }
     }
 }

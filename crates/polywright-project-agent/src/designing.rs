@@ -223,12 +223,24 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             )));
         }
-        let mut draft: SpecialistDraft =
-            serde_json::from_str(result.summary.trim()).map_err(|error| {
-                Unusable::Design(format!(
-                    "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
-                ))
-            })?;
+        self.drafted(args, id, &result.summary)
+    }
+
+    /// The design the agent creator `answer`ed, under the id `id` when one
+    /// was asked for, repaired and checked: the check a finished run's
+    /// design gets, and the one each submission gets while the run goes
+    /// on ([`crate::design_check`]).
+    pub(crate) fn drafted(
+        &self,
+        args: &CreateSpecialistArgs,
+        id: Option<&str>,
+        answer: &str,
+    ) -> Result<Design, Unusable> {
+        let mut draft: SpecialistDraft = serde_json::from_str(answer.trim()).map_err(|error| {
+            Unusable::Design(format!(
+                "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
+            ))
+        })?;
         // The project's panels and workflow name it by the id it was
         // proposed under.
         if let Some(id) = id {

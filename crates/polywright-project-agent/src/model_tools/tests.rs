@@ -87,7 +87,7 @@ fn it_initializes_lists_both_tools_and_answers_pings() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec![FIND_MODELS, REGISTER_MIME_TYPE]);
+    assert_eq!(names, vec![FIND_MODELS, REGISTER_MIME_TYPE, CHECK_DESIGN]);
     assert_eq!(answers[3]["result"], json!({}));
 }
 
@@ -217,6 +217,71 @@ fn a_registration_nobody_answers_times_out_and_bad_ones_say_what_to_pass() {
             error: false,
         },
     );
+}
+
+#[test]
+fn check_design_hands_the_submission_to_the_app_and_answers_with_its_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let app = {
+        let desk = desk.clone();
+        std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            wait_until("a design check", &mut || {
+                asked = design_requests(&desk);
+                !asked.is_empty()
+            });
+            let (id, submission) = asked.remove(0);
+            assert_eq!(submission, "{\"id\": \"x\"}");
+            let verdict = json!({"ok": false, "reason": "Fix the id."});
+            write_design_answer(&desk, &id, &verdict);
+            // Answered checks are not asked again.
+            assert!(design_requests(&desk).is_empty());
+        })
+    };
+    let answers = served(
+        &desk,
+        Duration::from_secs(30),
+        &[call(
+            1,
+            CHECK_DESIGN,
+            json!({"submission": "{\"id\": \"x\"}"}),
+        )],
+    );
+    app.join().unwrap();
+    let (text, error) = text(&answers[0]);
+    assert!(!error);
+    let verdict: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(verdict, json!({"ok": false, "reason": "Fix the id."}));
+}
+
+#[test]
+fn a_design_check_nobody_answers_or_that_cannot_be_asked_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let poll = Duration::from_millis(1);
+    let verdict = check_design(&desk, &json!({}), Duration::ZERO, poll);
+    assert_eq!(verdict, json!({"ok": true}));
+    // An answer that isn't a verdict is no answer.
+    let (id, _) = design_requests(&desk).remove(0);
+    std::fs::write(desk.design_file(&id, "answer"), "{\"maybe\": 1}").unwrap();
+    assert!(design_requests(&desk).is_empty());
+    // A desk whose folder can't be made can't be asked.
+    let blocked = ModelDesk {
+        dir: dir.path().join("file"),
+    };
+    std::fs::write(&blocked.dir, "").unwrap();
+    let verdict = check_design(&blocked, &json!({"submission": "{}"}), Duration::ZERO, poll);
+    assert_eq!(verdict, json!({"ok": true}));
+    // Nor answered: the failure is only logged.
+    let _trace = tracing_guard();
+    write_design_answer(&blocked, "1", &json!({"ok": true}));
+    // A request that isn't JSON, or has no submission, is not one.
+    let folder = desk.dir.join(DESIGNS_DIR);
+    std::fs::write(folder.join("a.request.json"), "nope").unwrap();
+    std::fs::write(folder.join("b.request.json"), "{}").unwrap();
+    std::fs::write(folder.join("c.txt"), "{}").unwrap();
+    assert!(design_requests(&desk).is_empty());
 }
 
 #[test]

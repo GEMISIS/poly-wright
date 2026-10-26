@@ -56,6 +56,7 @@ mod conversation;
 mod creator;
 mod declared;
 mod deeper;
+mod design_check;
 mod designing;
 mod editor;
 mod evidence;

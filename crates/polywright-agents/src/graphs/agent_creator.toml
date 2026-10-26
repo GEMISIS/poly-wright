@@ -630,5 +630,9 @@ Make it the smallest specialist that does the job well, fitted to what
 `findings` says about this project: its layout, its file types and its
 tools.
 
-Call submit_output once. When it is accepted, you are done: end your turn
-with a short reply and no tool call. Never submit the same answer again."""
+PolyWright checks each submission before it is accepted, as it will check
+the saved agent: its repairs, the models and kinds, and Leviath's own
+validation of the graph. A refused submission comes back with every
+problem: fix them all and submit the whole corrected definition again.
+When it is accepted, you are done: end your turn with a short reply and no
+tool call. Never submit an accepted answer again."""
