@@ -409,7 +409,7 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
 /// one basis (per million tokens, per image, per second of video): models
 /// charged on different bases, which cannot be converted into one another,
 /// keep a fixed order by basis.
-fn key<'a>(
+pub(crate) fn key<'a>(
     model: &'a ModelInfo,
     needs: &[ContentNeed],
     order: &[String],

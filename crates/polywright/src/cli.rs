@@ -12,10 +12,12 @@
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
 //! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
-//! One command is hidden, for the task runner to start:
+//! Two commands are hidden, for the task runner to start:
 //! `polywright panel-check-mcp --work DIR --project DIR [--storage WHERE]`
 //! serves the panel builders' check over MCP on stdin and stdout
-//! ([`polywright_project_agent::panel_check`]).
+//! ([`polywright_project_agent::panel_check`]), and `polywright models-mcp
+//! --desk DIR` serves the agent creator's model tools
+//! ([`polywright_project_agent::model_tools`]).
 //!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
@@ -193,6 +195,18 @@ pub enum CliCommand {
     /// the task runner to start
     #[command(name = "panel-check-mcp", hide = true)]
     PanelCheck(PanelCheckArgs),
+    /// Serve the agent creator's model tools over MCP on stdin and stdout,
+    /// for the task runner to start
+    #[command(name = "models-mcp", hide = true)]
+    ModelsMcp(ModelsMcpArgs),
+}
+
+/// Arguments to the hidden `polywright models-mcp`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ModelsMcpArgs {
+    /// The run's desk: the snapshot it reads, and where registrations go
+    #[arg(long, value_name = "DIR")]
+    pub desk: PathBuf,
 }
 
 /// Arguments to the hidden `polywright panel-check-mcp`.

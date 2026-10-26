@@ -124,11 +124,15 @@ impl Service {
 
     /// The agent creator's own inputs, for its launch: the project's kinds,
     /// and the models the user can reach with the user's provider order.
-    pub(crate) fn creator_inputs(&self, launch: &mut Launch) {
+    /// Its study, plan and review stages get the model tools, on a desk
+    /// holding a snapshot of the catalog ([`Service::model_tools_for`]).
+    pub(crate) fn creator_inputs(self: &Arc<Self>, launch: &mut Launch) {
         if launch.definition.id != self.catalog.agent_creator.id {
             return;
         }
-        let models = match self.snapshot() {
+        let snapshot = self.snapshot();
+        self.model_tools_for(launch, snapshot.as_ref().ok());
+        let models = match snapshot {
             Ok(snapshot) => catalog_text(&snapshot),
             Err(problem) => problem,
         };

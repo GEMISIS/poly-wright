@@ -895,3 +895,34 @@ fn workflow_review_accepts_multiple_callable_worker_outputs_and_rejects_unreacha
             .any(|problem| problem.contains("not reachable from graph.entry"))
     );
 }
+
+#[test]
+fn a_stage_that_makes_music_and_sound_effects_is_told_to_split_and_split_stages_each_get_theirs() {
+    let graph = json!({"stages": [
+        {"name": "audio", "description": "Makes the music and sound effects"},
+        {"name": "music", "description": "Composes the level's theme music"},
+        {"name": "sfx", "description": "Makes the sound effects for spells"},
+        {"name": "chime", "description": "Plays a sound when a level ends"},
+        {"name": "art", "description": "Draws music and sfx album covers"},
+    ]});
+    let mut stages = [
+        need("audio", &[], &["audio/*"], false),
+        need("music", &[], &["audio/mpeg"], false),
+        need("sfx", &[], &["audio/wav", "audio/*"], false),
+        need("chime", &[], &["audio/*"], false),
+        need("art", &[], &["image/*"], false),
+    ];
+    let issues = mixed_purposes(&stages, &graph);
+    assert_eq!(
+        issues,
+        vec![format!(
+            "Stage 'audio' makes audio for music and sound_effect: {SPLIT_AUDIO}, each with one \
+             purpose and a model made for it."
+        )]
+    );
+    assign_purposes(&mut stages, &graph, &[], "");
+    assert_eq!(stages[1].purpose.as_deref(), Some("music"));
+    assert_eq!(stages[2].purpose.as_deref(), Some("sound_effect"));
+    // "sound" alone no longer says sound effects.
+    assert_eq!(stages[3].purpose, None);
+}

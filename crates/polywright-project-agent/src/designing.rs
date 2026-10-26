@@ -268,6 +268,7 @@ impl Service {
             &kinds,
         );
         repair::assign_purposes(&mut needs, &graph, &known, &hints);
+        let mixed = repair::mixed_purposes(&needs, &graph);
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let (project, user) = self.routing_tables();
@@ -309,6 +310,7 @@ impl Service {
         issues.splice(0..0, repair::workflow_problems(&graph));
         issues.splice(0..0, repair::region_problems(&graph));
         issues.splice(0..0, model_issues);
+        issues.splice(0..0, mixed);
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());

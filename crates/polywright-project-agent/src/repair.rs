@@ -866,16 +866,7 @@ pub(crate) fn assign_purposes(
         .filter(|stage| !stage.writes.is_empty())
         .count();
     for stage in stages.iter_mut().filter(|stage| stage.purpose.is_none()) {
-        let own = graph["stages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|candidate| candidate["name"] == stage.stage.as_str())
-            .map(|found| {
-                let said = |field: &str| found[field].as_str().unwrap_or_default().to_string();
-                format!("{} {}", said("name"), said("description"))
-            })
-            .unwrap_or_default();
+        let own = own_words(graph, &stage.stage);
         if stage.writes.is_empty() {
             stage.purpose = text_purpose(&own).or_else(|| text_purpose(hints));
             continue;
@@ -894,6 +885,50 @@ pub(crate) fn assign_purposes(
         let fallback = || (makers == 1).then_some(hints).and_then(inferred);
         stage.purpose = named.or_else(|| inferred(&own)).or_else(fallback);
     }
+}
+
+/// The words of stage `name` in `graph`: its name and description.
+fn own_words(graph: &Value, name: &str) -> String {
+    graph["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate["name"] == name)
+        .map(|found| {
+            let said = |field: &str| found[field].as_str().unwrap_or_default().to_string();
+            format!("{} {}", said("name"), said("description"))
+        })
+        .unwrap_or_default()
+}
+
+/// What a design is told when one stage makes audio for two purposes.
+pub(crate) const SPLIT_AUDIO: &str = "split sound effects and music into separate stages";
+
+/// The issues of `stages` that make audio for two purposes or more, by the
+/// words of their own name and description in `graph` (every purpose they
+/// say, [`purposes::infer_all`]): one model is made for one purpose, so a
+/// stage that makes music and sound effects goes back to be split.
+pub(crate) fn mixed_purposes(stages: &[StageNeed], graph: &Value) -> Vec<String> {
+    let mut issues = Vec::new();
+    for stage in stages {
+        let own = own_words(graph, &stage.stage);
+        let audio = stage.writes.iter().filter(|mime| overlaps("audio/*", mime));
+        let mut said: Vec<String> = Vec::new();
+        for purpose in audio.flat_map(|mime| purposes::infer_all(mime, &own)) {
+            if !said.contains(&purpose) {
+                said.push(purpose);
+            }
+        }
+        if said.len() > 1 {
+            issues.push(format!(
+                "Stage '{}' makes audio for {}: {SPLIT_AUDIO}, each with one purpose and a model \
+                 made for it.",
+                stage.stage,
+                said.join(" and ")
+            ));
+        }
+    }
+    issues
 }
 
 /// What the text a stage writes is for, from `words`: `code` for code work

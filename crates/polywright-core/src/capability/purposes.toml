@@ -111,7 +111,9 @@ key_url = "https://www.meshy.ai/settings/api"
 
 # Words in an agent's or kind's description that say what its media is for,
 # for agents made before a need carried a purpose. The first entry whose
-# `mime` covers the need and with a keyword in the text wins.
+# `mime` covers the need and with a keyword in the text wins; a stage whose
+# words match two audio purposes (music and sound effects) is sent back to be
+# split. Keep keywords specific: "sound" alone would match a music stage.
 [[infer]]
 mime = "audio/*"
 purpose = "music"
@@ -125,7 +127,7 @@ keywords = ["speech", "voice", "narration", "narrator", "narrate", "dialogue", "
 [[infer]]
 mime = "audio/*"
 purpose = "sound_effect"
-keywords = ["sound effect", "sfx", "foley", "sound"]
+keywords = ["sound effect", "sfx", "foley"]
 
 [[infer]]
 mime = "image/*"

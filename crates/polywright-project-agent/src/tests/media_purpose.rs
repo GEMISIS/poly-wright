@@ -603,3 +603,34 @@ fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions(
     let parsed: RunGraph = serde_json::from_value(ghost).expect("Leviath reads the graph");
     assert!(parsed.validate(&SpecPath::root().field("graph")).is_err());
 }
+
+#[test]
+fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
+    use super::media_routing::{asked, designing, game};
+    let rig = game(asked("audio-maker", &[], &[]), AutonomyLevel::Autonomous);
+    let mut maker = music_maker();
+    maker.graph["stages"][1]["description"] = json!("Makes the music and sound effects");
+    let draft = json!({
+        "id": "audio-maker",
+        "name": "Audio maker",
+        "description": "Makes the game's audio.",
+        "read_only": false,
+        "needs": [],
+        "consumes": [],
+        "produces": [],
+        "model_reason": "Lyria makes music.",
+        "graph": maker.graph,
+    });
+    let h = designing(rig, &draft);
+    let fix = h.rig.backend.wait_started(2)[1].clone();
+    assert_eq!(fix.title, "Fix the agent design");
+    assert!(
+        fix.instructions.contains(
+            "- Stage 'render' makes audio for music and sound_effect: split sound effects and \
+             music into separate stages"
+        ),
+        "{}",
+        fix.instructions
+    );
+    h.stop();
+}

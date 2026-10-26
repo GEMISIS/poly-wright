@@ -12,13 +12,13 @@ use clap::error::ErrorKind;
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
-use polywright_project_agent::{PanelValidator, panel_check};
+use polywright_project_agent::{PanelValidator, model_tools, panel_check};
 use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, PanelCheckArgs, SandboxAction,
-    SetupArgs, SurfaceTestArgs, WindowArgs,
+    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs, PanelCheckArgs,
+    SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
@@ -264,6 +264,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         },
         Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
         Some(CliCommand::PanelCheck(args)) => run_panel_check(args, panel_validator(), stdin, out),
+        Some(CliCommand::ModelsMcp(args)) => run_models_mcp(args, stdin, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -386,6 +387,17 @@ fn run_panel_check(
     };
     let runner = runner.as_deref();
     Ok(panel_check::serve(&validate, runner, &site, stdin, out)?)
+}
+
+/// Serve the agent creator's model tools over MCP until stdin ends.
+fn run_models_mcp(
+    args: ModelsMcpArgs,
+    stdin: Box<dyn BufRead + Send>,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let desk = model_tools::ModelDesk { dir: args.desk };
+    let wait = model_tools::REGISTER_WAIT;
+    Ok(model_tools::serve(&desk, wait, stdin, out)?)
 }
 
 /// What checks a panel: its validator, and the transform runner its smoke
@@ -525,9 +537,10 @@ fn run_new_chat(
     typing: Typing,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&args.dir)
-        .with_context(|| format!("could not create {}", args.dir.display()))?;
-    let (project, link) = services.start(Some(args.dir), env)?;
+    // One way out for both: a folder that can be made opens as a project.
+    let (project, link) = std::fs::create_dir_all(&args.dir)
+        .with_context(|| format!("could not create {}", args.dir.display()))
+        .and_then(|()| services.start(Some(args.dir.clone()), env))?;
     headless::write_text(
         out,
         &format!(

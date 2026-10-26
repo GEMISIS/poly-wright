@@ -41,6 +41,12 @@
 #
 # The study stage may ask the user (ask_user_choice, ask_user_text,
 # ask_user_confirm) under the ask policy in its prompt.
+#
+# PolyWright adds its model tools to the study, plan and review stages when it
+# launches this graph (an MCP server it serves itself): find_models says which
+# models handle one content type for one purpose, ranked, the unfit ones
+# marked never to declare; register_mime_type adds a type nobody knows to
+# Leviath's mime registry, as a project decision under the user's autonomy.
 
 [graph]
 title = "PolyWright agent creator"
@@ -181,6 +187,17 @@ say so.
 You can only read. You have list_dir, read_file and read_files, and nothing
 that writes, edits or runs a command. Don't try.
 
+Models: call polywright__find_models for each type the specialist will read
+or make beyond text, with its direction and, for media it makes, its purpose.
+Text formats (toml, yaml, json, xml, csv, source code and the like) need no
+model: never list them as needs. When find_models calls a type unknown, work
+out what it is from the project's files (what makes it, its extension,
+whether it is text) and register it with polywright__register_mime_type.
+Registering is a two-way door: it adds a row and can be taken out again. If
+the answer says the user's setting asks first, ask (ask_user_confirm) and
+call again with "user_confirmed": true when they say yes. Record what
+find_models answered in `findings`.
+
 Before designing anything, learn what the specialist will work with in THIS
 project:
 1. Start from `project_map` (what PolyWright's explorer found: the kind of
@@ -277,7 +294,14 @@ Include a final stage that can call submit_output. Identify deterministic
 panel actions, such as direct pixel edits and build buttons, that need no
 agent; keep project context consistent across areas. Use a complete workflow
 of two to five stages, grouping repetition into loops or fan-out. Do not
-assume model support: use `models` and `resolved_models`, and flag gaps.
+assume model support: call polywright__find_models for every stage that
+reads or makes media, and never plan a model it marks unfit. Text formats
+(toml, yaml, json, xml, csv, source code) need no model; never list them as
+needs. Give each stage that makes media exactly one purpose: sound effects
+and music are separate stages, never one. If find_models calls a type
+unknown, work out what it is and register it (polywright__register_mime_type).
+If nothing connected fits a stage, plan the best maker find_models lists and
+say so plainly: PolyWright offers the user to connect it.
 """
 
 [[graph.stages]]
@@ -291,9 +315,13 @@ system_prompt = """
 Challenge `workflow_plan` against the task, acceptance, findings, kinds,
 models and resolved_models. Check input delivery, output compatibility,
 semantic model fit, a callable submit_output handoff, safe failure paths,
-generic MIME handling and persistent project context. Remove agent stages
-where deterministic panel actions suffice. Correct the plan in place with
-context_write and state any model gaps plainly, then take the design edge.
+generic MIME handling and persistent project context. Check every media
+stage with polywright__find_models: no model it marks unfit, exactly one
+purpose per stage that makes media (split sound effects and music into
+separate stages), and no model or need for a text format. Remove agent
+stages where deterministic panel actions suffice. Correct the plan in place
+with context_write and state any model gaps plainly, then take the design
+edge.
 """
 
 # ─── Final output ────────────────────────────────────────────────────────────
@@ -350,7 +378,8 @@ format written out in full.
   for the purpose, and asks the user to connect a provider when none is set
   up. Name the purpose even when the need comes from the kinds (state it in
   the output stage's description): "Composes theme music" is "music", not
-  "audio". Reads never have one.
+  "audio". Reads never have one. Text formats (toml, yaml, json, xml, csv,
+  source code and the like) need no model: never list them as needs.
 - model_reason: briefly explain why the ordered models and effort fit the
   workflow, including any output purpose or capability constraint.
 - consumes: the kinds in `kinds` whose items it works from, each
@@ -525,9 +554,16 @@ same. Build it as Leviath runs media:
 - Its model: declare the ordered candidates and effort explicitly in the
   stage's `model` block. Use `resolved_models` as evidence about which models
   can make or read the type and purpose, then name a deliberate first choice
-  and any fallback. Do not assume a text-only stage has to use Spark. When
-  the necessary provider is not connected, design the stage anyway so the
-  user can connect one before running it.
+  and any fallback. Do not assume a text-only stage has to use Spark. Never
+  declare a model find_models marked unfit (`findings` and `workflow_plan`
+  say what it answered): no text-to-speech model for sound effects, no music
+  model for sound effects. When nothing connected fits, declare the best
+  maker find_models listed and say so in model_reason; PolyWright then
+  offers the user to connect it. Design the stage anyway so the user can
+  connect one before running it.
+- Exactly one purpose per stage that makes media: sound effects and music
+  are separate stages, each with its own model. PolyWright sends back a
+  stage whose words say both.
 - A produced kind whose slot is animated (its states in `kinds`): design
   the same planning stage and picture stage. For each task PolyWright runs
   it on a graph it builds from your design: a key pose, then each state's
