@@ -461,25 +461,33 @@ fn a_part_that_holds_many_takes_another_file_and_never_overwrites_someone_elses(
         .keep_attachment(&keeping("sketch", "shot", "opening", Some("boards")))
         .unwrap();
     assert!(said.contains("art/shots/opening-boards.png"), "{said}");
+    // The second file of the slot has a name of its own, though the
+    // layout numbers nothing; someone else's file there is never
+    // overwritten.
+    let foreign = unit.rig.project.root.join("art/shots/opening-boards-2.png");
+    std::fs::write(&foreign, b"someone else's").unwrap();
     attachment(&unit, "other", Some("Other.png"), "image/png", b"other");
-    let clash = unit
-        .service
-        .keep_attachment(&keeping("other", "shot", "opening", Some("boards")));
+    let keep_other = || {
+        unit.service
+            .keep_attachment(&keeping("other", "shot", "opening", Some("boards")))
+    };
     assert_eq!(
-        clash,
+        keep_other(),
         Err(
-            "art/shots/opening-boards.png is already there with other content; keep it under \
-             another item id."
+            "art/shots/opening-boards-2.png is already there with other content; keep it \
+             under another item id."
                 .to_string()
         )
     );
-    let opening = unit
-        .service
-        .store
-        .load_item(&key("shot/opening"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(opening.parts.len(), 1, "nothing changed");
+    let parts = || {
+        let opening = unit.service.store.load_item(&key("shot/opening"));
+        opening.unwrap().unwrap().parts.len()
+    };
+    assert_eq!(parts(), 1, "nothing changed");
+    std::fs::remove_file(&foreign).unwrap();
+    let said = keep_other().unwrap();
+    assert!(said.contains("art/shots/opening-boards-2.png"), "{said}");
+    assert_eq!(parts(), 2);
 }
 
 #[test]
