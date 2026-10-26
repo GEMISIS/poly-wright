@@ -18,6 +18,8 @@ use super::kinds::{artist, with_story};
 use super::routing::{acme, mine};
 use super::support::*;
 use crate::slice::NO_HOME;
+use crate::slice_build::{Piece, Step, Work, pieces, step};
+use polywright_backend::tools::SlicePlanned;
 
 #[test]
 fn setup_graphs_pass_the_pinned_leviath_validator() {
@@ -449,4 +451,70 @@ fn a_panel_update_that_can_t_start_or_be_kept_says_so() {
         matches!(event, Event::Notice { text, .. } if text.starts_with("The panels couldn't be updated"))
     });
     assert!(warned);
+}
+
+fn media_plan() -> serde_json::Value {
+    json!({
+        "summary": "s",
+        "media": [{"item": "shot/opening", "agent": "storyboard-artist", "what": "Draw it."}]
+    })
+}
+
+#[test]
+fn media_waits_while_its_agent_is_being_designed_then_starts() {
+    let rig = Rig::new(Vec::new());
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    with_story(&rig);
+    let record = approved(media_plan());
+    let unit = unit(rig, Some(record.clone()));
+    let agent: polywright_backend::tools::ProposedAgent = serde_json::from_value(json!({
+        "id": "storyboard-artist", "name": "Storyboard artist", "purpose": "p", "why": "w"
+    }))
+    .unwrap();
+    unit.service
+        .state()
+        .starting_agents
+        .insert(agent.id.clone(), agent);
+    assert!(built(&unit, &record).is_empty());
+
+    unit.service.state().starting_agents.clear();
+    let started = built(&unit, &record);
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started[0].0, format!("{SLICE_PART}media_0"));
+}
+
+#[test]
+fn media_whose_agent_failed_to_be_designed_says_no_agent() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let record = approved(media_plan());
+    let unit = unit(rig, Some(record.clone()));
+    unit.service.state().failed_agents.insert(
+        "storyboard-artist".to_string(),
+        ("Storyboard artist".to_string(), "no model".to_string()),
+    );
+    let done = built(&unit, &record);
+    assert_eq!(
+        done[0].1,
+        "no agent: the Storyboard artist agent couldn't be set up: no model"
+    );
+}
+
+#[test]
+fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
+    let plan: SlicePlanned = serde_json::from_value(json!({
+        "summary": "s",
+        "code": [{"what": "c"}],
+        "media": [{"item": "a/b", "agent": "x", "what": "w"}]
+    }))
+    .unwrap();
+    let all = pieces(&plan, false);
+    let record = CreationRecord::default();
+    let held = |piece: &Piece| piece.work == Work::Media(0);
+    let started = match step(&all, &record, &held) {
+        Step::Start(start) => start.iter().map(|piece| piece.work).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(started, vec![Work::Code(0)]);
+    assert_eq!(step(&all, &record, &|_: &Piece| true), Step::Wait);
 }

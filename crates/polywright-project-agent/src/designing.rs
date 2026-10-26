@@ -242,9 +242,12 @@ impl Service {
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
         repair::region_shapes(&mut graph);
+        let mut repairs = repair::kind_fields(&mut graph);
         keep_asking(&mut graph);
         open_ends(&mut graph);
-        let mut repairs = repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
+        repairs.extend(repair::kind_regions(
+            &mut graph, &consumes, &kinds, &registry,
+        ));
         family_artifacts(&mut graph);
         let facts = regions::Facts {
             read_only: !changes_things(&graph),

@@ -69,6 +69,58 @@ fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
+fn unknown_kind_fields_are_renamed_or_dropped_before_leviath_sees_them() {
+    let mut graph = json!({
+        "layout": {"regions": [
+            {"name": "a", "kind": {"kind": "sliding_window", "max": 40}},
+            {"name": "b", "kind": {"kind": "sliding_window", "max_items": 5, "junk": true}},
+            {"name": "c", "kind": {"kind": "sliding_window", "limit": 7, "max": 9}},
+            {"name": "d", "kind": "pinned"},
+            {"name": "e", "kind": {"kind": "sliding_window"}},
+            {"name": "f"}
+        ]},
+        "stages": [
+            {"name": "s", "layout": {"regions": [{"name": "g", "kind": {"kind": "keyed", "max": 3}}]}},
+            {"name": "t"}
+        ]
+    });
+    let notes = kind_fields(&mut graph);
+    assert_eq!(
+        region(&graph, "a")["kind"],
+        json!({"kind": "sliding_window", "max_items": 40})
+    );
+    assert_eq!(
+        region(&graph, "b")["kind"],
+        json!({"kind": "sliding_window", "max_items": 5})
+    );
+    assert_eq!(
+        region(&graph, "c")["kind"],
+        json!({"kind": "sliding_window", "max_items": 7})
+    );
+    assert_eq!(
+        graph["stages"][0]["layout"]["regions"][0]["kind"],
+        json!({"kind": "keyed", "max_entries": 3})
+    );
+    let note = |name: &str, text: &str| (name.to_string(), text.to_string());
+    let renamed = |from: &str, to: &str| {
+        format!("Renamed the kind's `{from}` to `{to}`, the field Leviath reads.")
+    };
+    assert_eq!(
+        notes,
+        vec![
+            note("a", &renamed("max", "max_items")),
+            note("b", "Dropped the kind's unknown field `junk`."),
+            note("c", &renamed("limit", "max_items")),
+            note("c", "Dropped the kind's unknown field `max`."),
+            note("g", &renamed("max", "max_entries")),
+        ]
+    );
+    // Nothing to fix, nothing said; what is not a graph is left alone.
+    assert!(kind_fields(&mut graph).is_empty());
+    assert!(kind_fields(&mut Value::Null).is_empty());
+}
+
+#[test]
 fn flat_region_kinds_fold_into_the_table_leviath_reads() {
     let mut graph = sprite_artist()["graph"].clone();
     region_shapes(&mut graph);

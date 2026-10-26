@@ -113,7 +113,8 @@ impl RouteRule {
     }
 
     /// Whether it governs a need for `mime`: its pattern covers it, and it
-    /// names no purpose or the need's.
+    /// names the need's purpose, or names none and some model it names is
+    /// not known unfit for the need's purpose.
     fn governs(
         &self,
         mime: &str,
@@ -123,7 +124,18 @@ impl RouteRule {
         self.direction == direction
             && self.scope == scope
             && matches(&self.mime, mime)
-            && (self.purpose.is_none() || self.purpose.as_deref() == purpose)
+            && (self.purpose.as_deref() == purpose || self.open_to(purpose))
+    }
+
+    /// Whether it names no purpose and so covers `purpose`, unless every
+    /// model it names is known unfit to make it.
+    fn open_to(&self, purpose: Option<&str>) -> bool {
+        let unfit = |purpose: &str| {
+            self.models
+                .iter()
+                .all(|model| purposes::fitness(model, purpose) == Fitness::Unfit)
+        };
+        self.purpose.is_none() && !purpose.is_some_and(unfit)
     }
 }
 
@@ -370,7 +382,7 @@ pub fn resolve_routed(
     ];
     for (table, source, level) in chosen {
         let rule = table.governing(&mime, (direction, scope), purpose, source);
-        if let Some(pick) = rule.and_then(|rule| by_rule(rule, catalog)) {
+        if let Some(pick) = rule.and_then(|rule| by_rule(rule, catalog, need)) {
             return Routed {
                 pick,
                 reason: format!("{} runs on what your rules name for {mime}.", need.stage),
@@ -431,8 +443,10 @@ pub fn resolve_routed(
 
 /// The pick a user's `rule` makes: its first model the user has set up, or
 /// an offer to connect the provider of its first model Leviath knows but
-/// has not set up; `None` when Leviath knows none of them.
-fn by_rule(rule: &RouteRule, catalog: &Catalog<'_>) -> Option<StagePick> {
+/// has not set up; `None` when Leviath knows none of them. A model known
+/// unfit for the need's purpose is never picked, whatever the rule says.
+fn by_rule(rule: &RouteRule, catalog: &Catalog<'_>, need: &StageNeed) -> Option<StagePick> {
+    let content = need.content();
     let known: Vec<(&str, &ModelInfo)> = rule
         .models
         .iter()
@@ -441,6 +455,7 @@ fn by_rule(rule: &RouteRule, catalog: &Catalog<'_>) -> Option<StagePick> {
                 .into_iter()
                 .map(move |model| (name.as_str(), model))
         })
+        .filter(|(_, model)| suits_all(model, &content) != Fitness::Unfit)
         .collect();
     if let Some((name, model)) = known.iter().find(|(_, model)| model.configured) {
         return Some(StagePick::Model {
@@ -498,11 +513,8 @@ fn still_fits(rule: &RouteRule, need: &StageNeed, catalog: &Catalog<'_>) -> Opti
     let model = named(name, catalog)
         .into_iter()
         .find(|model| model.configured && handles(model, &content))?;
-    // A model its family is known not to fit must never remain pinned by an
-    // old automatic rule, even when no verified maker is configured.
-    if need.purpose.is_some() && suits_all(model, &content) == Fitness::Unfit {
-        return None;
-    }
+    // A model its family is known not to fit never gets here: `handles`
+    // refuses it, so an old automatic rule never keeps one pinned.
     // A model nothing is known to make the purpose is kept only while no
     // model made for it is set up.
     if need.purpose.is_some() && suits_all(model, &content) != Fitness::Verified {
