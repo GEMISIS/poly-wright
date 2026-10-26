@@ -30,9 +30,11 @@
 //! when the slot takes one of those ([`STILL_FORMATS`]).
 //!
 //! A part records what its file really is (the type its bytes show, their
-//! size and hash), not what the slot expected: nothing is dropped or held
-//! back for its type or bytes, and a picture that can't be redrawn or cut
-//! to fit stays as the agent made it. An item that is malformed
+//! size and hash), not what the slot expected, and its file is named for
+//! that type: an mp3 the run called WAV lands as `.mp3` ([`kept_as`]).
+//! Only a file whose bytes are a type its slot takes none of is held back,
+//! and the task's notes say so; a picture that can't be redrawn or cut to
+//! fit stays as the agent made it. An item that is malformed
 //! ([`ItemRecord::problems`]: a part in no slot, fields its schema can't
 //! read) is not recorded: its files still land, and the task's result says
 //! why its record did not.
@@ -243,14 +245,6 @@ impl Service {
         n: usize,
         mime: MimeType,
     ) -> Result<PartRef, String> {
-        let info = landing.registry.info(&mime);
-        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
-        let layout = landing
-            .catalog
-            .get(key.kind.as_str())
-            .and_then(|kind| kind.layout.clone())
-            .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
-        let path = layout.path_for(&key.id.0, slot, n, ext)?;
         // A part the run holds is fetched by its hash; a file it handed
         // back, by its name.
         let file = match (&output.sha256, output.part) {
@@ -262,7 +256,21 @@ impl Service {
             .runtime
             .block_on(fetched)
             .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
-        let made = MimeType::parse(&output.mime).ok();
+        // What the bytes are, whatever the run called them.
+        let sniffed = landing.registry.sniff(&bytes);
+        let mime = match sniffed.as_ref() {
+            Some(real) => kept_as(landing, key, slot, mime, real)?,
+            None => mime,
+        };
+        let info = landing.registry.info(&mime);
+        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
+        let layout = landing
+            .catalog
+            .get(key.kind.as_str())
+            .and_then(|kind| kind.layout.clone())
+            .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
+        let path = layout.path_for(&key.id.0, slot, n, ext)?;
+        let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
         let spec = landing
             .catalog
             .slot(key.kind.as_str(), slot)
@@ -289,6 +297,32 @@ impl Service {
             return Err(format!("PolyWright couldn't move {}: {error}", output.path));
         }
         Ok(PartRef::detect(slot, path, bytes, &landing.registry))
+    }
+}
+
+/// The type a file whose bytes are `real` is kept as in `key`'s `slot`,
+/// which [`place`] chose `mime` for from what the run said the file was. A
+/// picture stays `mime`: it is redrawn to it. Anything else is kept as what
+/// it really is, and named for it, when the slot takes that; when the slot
+/// does not, it is not kept, and why is said. A file never lands under a
+/// type it isn't, and nothing but a picture is converted.
+fn kept_as(
+    landing: &Landing<'_>,
+    key: &ItemKey,
+    slot: &str,
+    mime: MimeType,
+    real: &MimeType,
+) -> Result<MimeType, String> {
+    let picture = real.kind() == "image" && mime.kind() == "image";
+    if picture || *real == mime {
+        return Ok(mime);
+    }
+    match landing.catalog.accepts(key.kind.as_str(), slot, real) {
+        true => Ok(real.clone()),
+        false => Err(format!(
+            "its bytes are {real}, not the {mime} the run said, and {key}'s {slot} takes \
+             no {real}"
+        )),
     }
 }
 

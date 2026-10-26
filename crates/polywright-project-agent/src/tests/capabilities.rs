@@ -555,13 +555,17 @@ fn checking_for_a_sign_in_stops_when_it_is_dismissed_or_after_a_while() {
     unit.service.handle(with(&request));
     watcher_stopped(&unit);
     assert_eq!(models(), before + 2);
-    // The request is still open; set aside, the same content can be asked
-    // for again.
+    // The request is still open; set aside, the user can ask for the same
+    // content again.
     unit.service.dismiss_capability(&request);
     unit.events();
     // Dismissed before the first look.
     unit.service.sign_in_every_ms.store(500, Ordering::SeqCst);
-    let request = opened(&unit);
+    unit.service.find_model(obj());
+    let request = match unit.events().pop() {
+        Some(Event::CapabilityNeeded { request, .. }) => request,
+        other => unreachable!("{other:?}"),
+    };
     unit.service.handle(with(&request));
     let mut seen = Vec::new();
     wait_for(&unit, &mut seen, &|e| {
@@ -640,12 +644,12 @@ fn scouting(rig: Rig) -> (Harness, CapabilityRequestId, polywright_core::TaskId)
         allow: true,
         brave_key: Some(Secret::new("brave".to_string())),
     });
+    let task = h.task_started();
     h.next("the scout", &|e| {
         *e == Event::ScoutStarted {
             request: request.clone(),
         }
     });
-    let task = h.task_started();
     (h, request, task)
 }
 
@@ -784,6 +788,13 @@ fn a_scout_that_finds_nothing_or_fails_says_so() {
     }
 }
 
+/// How many scouts `h` said started or finished.
+fn scout_events(h: &mut Harness) -> usize {
+    h.count(&|e| matches!(e, Event::ScoutStarted { .. } | Event::ScoutFinished { .. }))
+}
+
+/// A scout that never started is refused, and never said to have searched
+/// and found nothing: the live setup's chat said "found no model" first.
 #[test]
 fn a_scout_that_cannot_start_says_why() {
     let rig = checking();
@@ -798,7 +809,6 @@ fn a_scout_that_cannot_start_says_why() {
         allow: true,
         brave_key: None,
     });
-    assert_eq!(scout_finished(&mut h), None);
     let message = h.refused(&Subject::Capability(request));
     assert!(
         message.starts_with(&format!(
@@ -807,6 +817,7 @@ fn a_scout_that_cannot_start_says_why() {
         )),
         "{message}"
     );
+    assert_eq!(scout_events(&mut h), 0);
     h.stop();
 
     // Leviath went away since the request was made.
@@ -818,9 +829,41 @@ fn a_scout_that_cannot_start_says_why() {
         allow: true,
         brave_key: None,
     });
-    assert_eq!(scout_finished(&mut h), None);
     let message = h.refused(&Subject::Capability(request));
     assert!(message.contains("brew install leviath"), "{message}");
+    assert_eq!(scout_events(&mut h), 0);
+    h.stop();
+}
+
+/// The live setup: /research during the interview, before `.polywright/`
+/// existed, was refused for want of project state.
+#[test]
+fn the_scout_runs_before_there_is_project_state_and_its_record_is_kept_once_there_is() {
+    let (mut h, request, task) = scouting(checking().without_state());
+    let report = json!({
+        "summary": "Acme's mesh-1 reads .obj files.",
+        "how": {"kind": "api_key", "provider": "acme"},
+    });
+    answer(&h, &task, TaskStatus::Succeeded, &report.to_string());
+    let finding = scout_finished(&mut h).expect("a finding");
+    assert_eq!(finding.summary, "Acme's mesh-1 reads .obj files.");
+    let (again, _) = needed(&mut h);
+    assert_eq!(again, request);
+    h.sync();
+    let unsaved =
+        h.count(&|e| matches!(e, Event::Notice { text, .. } if text.starts_with("Could not save")));
+    assert_eq!(unsaved, 0);
+    assert!(!h.rig.store.inner.exists());
+    // Keeping state saves the scout's record, as it ended.
+    h.send(Command::InitProjectState);
+    h.next("the state", &|e| *e == Event::ProjectStateReady);
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    let [record] = saved.as_slice() else {
+        unreachable!("{saved:?}")
+    };
+    assert_eq!(record.id, task);
+    assert_eq!(record.specialist, "provider-scout");
+    assert_eq!(record.status, TaskStatus::Succeeded);
     h.stop();
 }
 
@@ -1193,6 +1236,65 @@ fn a_held_stage_asks_for_a_model_once_with_its_needs() {
         .filter(|e| matches!(e, Event::CapabilityNeeded { .. }))
         .count();
     assert_eq!(again, 0);
+}
+
+/// The requests `unit` opened since last asked.
+fn opened_requests(unit: &Unit) -> Vec<CapabilityRequestId> {
+    let events = unit.events().into_iter();
+    events
+        .filter_map(|e| match e {
+            Event::CapabilityNeeded { request, .. } => Some(request),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The live setup: the user declined the Sound Designer's request, and its
+/// stage opened the same request again at once, and again after that.
+#[test]
+fn a_stage_asks_no_more_once_the_user_says_no_until_the_catalog_changes() {
+    let unit = dispatching().unit();
+    let specialist = unit.service.project_specialist("mesh-checker").unwrap();
+    let Ok(crate::designing::Ready::Hold(waiting)) = unit.service.ready(&specialist) else {
+        unreachable!("nothing set up reads meshes")
+    };
+    let conversation = ConversationId("conv_1".to_string());
+    let ask = || {
+        unit.service
+            .ask_for_stage(&conversation, &specialist, (*waiting).clone());
+    };
+    ask();
+    let Ok([request]) = <[_; 1]>::try_from(opened_requests(&unit)) else {
+        unreachable!("one request")
+    };
+    // Not now to the web search, then the stage waits again: no request.
+    unit.service.allow_web_research(request, false, None);
+    ask();
+    assert_eq!(opened_requests(&unit), []);
+    // Nor does the Project Agent's own check ask the user again; it hears why.
+    let args = CheckCapabilityArgs {
+        needs: waiting.0.content(),
+    };
+    let words = unit.service.check_capability(&conversation, args).unwrap();
+    assert!(
+        words.ends_with(crate::capabilities::DECLINED_BEFORE),
+        "{words}"
+    );
+    assert_eq!(opened_requests(&unit), []);
+    // Once what the user can reach changes, the stage asks again.
+    let (models, mut providers, order) = unit.service.snapshot().unwrap();
+    providers.push(acme(true));
+    unit.service.keep_snapshot(&(models, providers, order));
+    ask();
+    let Ok([request]) = <[_; 1]>::try_from(opened_requests(&unit)) else {
+        unreachable!("asked again")
+    };
+    // Dismissed, it stays answered; Find a model for… asks all the same.
+    unit.service.dismiss_capability(&request);
+    ask();
+    assert_eq!(opened_requests(&unit), []);
+    unit.service.find_model(waiting.0.content().remove(0));
+    assert_eq!(opened_requests(&unit).len(), 1);
 }
 
 #[test]

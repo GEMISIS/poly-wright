@@ -96,6 +96,8 @@ pub(crate) struct State {
     pub(crate) proposals: BTreeMap<SpecialistProposalId, Proposed>,
     /// Open capability requests.
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
+    /// The requests the user said no to this session ([`crate::declined`]).
+    pub(crate) declined: Vec<crate::declined::Declined>,
     /// What a new project's panel designer is to be asked, from the proposal
     /// the user accepted, until its planner starts or the Project Agent's
     /// conversation opens.
@@ -194,6 +196,9 @@ pub(crate) struct Service {
     /// Setting the project up, while it runs: kept apart from [`State`] so
     /// a step can be recorded with the state's lock held.
     pub(crate) record: Mutex<Option<CreationRecord>>,
+    /// The records of tasks that run before `.polywright/` exists, saved
+    /// once it does: kept apart from [`State`] for the same reason.
+    pub(crate) unsaved_tasks: Mutex<BTreeMap<TaskId, TaskRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -292,6 +297,7 @@ impl Service {
             surroundings: parts.surroundings,
             pipeui,
             record: Mutex::new(None),
+            unsaved_tasks: Mutex::new(BTreeMap::new()),
             editor: Editor::default(),
             browser,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
@@ -608,9 +614,11 @@ impl Service {
     }
 
     /// Create `.polywright/` with `manifest`, then save what this session
-    /// kept in memory until now: transcripts and decisions.
+    /// kept in memory until now: transcripts, decisions and the records of
+    /// the tasks that ran without it.
     pub(crate) fn init_state(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
         let mut state = self.state();
+        let mut tasks = self.unsaved_tasks();
         let existed = self.store.exists();
         self.store.init(manifest)?;
         if !existed {
@@ -621,6 +629,11 @@ impl Service {
             }
             for record in std::mem::take(&mut state.unsaved) {
                 self.save_decision(&record);
+            }
+            for record in std::mem::take(&mut *tasks).into_values() {
+                if let Err(error) = self.store.save_task(&record) {
+                    self.store_failed(&error);
+                }
             }
         }
         self.emit(Event::ProjectStateReady);
@@ -638,6 +651,38 @@ impl Service {
     /// Append one transcript record to the store.
     pub(crate) fn save_record(&self, id: &ConversationId, record: &TranscriptRecord) {
         if let Err(error) = self.store.append_transcript(id, record) {
+            self.store_failed(&error);
+        }
+    }
+
+    /// The records of the tasks that run before `.polywright/` exists.
+    fn unsaved_tasks(&self) -> MutexGuard<'_, BTreeMap<TaskId, TaskRecord>> {
+        self.unsaved_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Save the record of a task as it starts. One that may run before
+    /// `.polywright/` exists (`stateless`: the provider scout, which a
+    /// setup interview may need) is kept in memory until it does.
+    pub(crate) fn keep_task(&self, record: &TaskRecord, stateless: bool) -> Result<(), StoreError> {
+        let mut tasks = self.unsaved_tasks();
+        if stateless && !self.store.exists() {
+            tasks.insert(record.id.clone(), record.clone());
+            return Ok(());
+        }
+        self.store.save_task(record)
+    }
+
+    /// Save `record`, telling the user when that fails; a task kept in
+    /// memory ([`Service::keep_task`]) stays there until `.polywright/`
+    /// exists.
+    pub(crate) fn save_task(&self, record: &TaskRecord) {
+        let mut tasks = self.unsaved_tasks();
+        let kept = tasks.get_mut(&record.id).filter(|_| !self.store.exists());
+        if let Some(kept) = kept {
+            *kept = record.clone();
+        } else if let Err(error) = self.store.save_task(record) {
             self.store_failed(&error);
         }
     }

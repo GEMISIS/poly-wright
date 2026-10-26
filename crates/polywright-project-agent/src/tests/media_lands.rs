@@ -112,6 +112,11 @@ fn lyria() -> ModelInfo {
 
 /// The setup's slice dispatching the composer on its sound, started.
 fn composing() -> (Harness, TaskId) {
+    composing_into(SOUND)
+}
+
+/// [`composing`], into the sound kind `sound` defines.
+fn composing_into(sound: &str) -> (Harness, TaskId) {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -127,7 +132,7 @@ fn composing() -> (Harness, TaskId) {
         ..UserSettings::default()
     })
     .with_lander();
-    let sound: KindDef = toml::from_str(SOUND).unwrap();
+    let sound: KindDef = toml::from_str(sound).unwrap();
     rig.store.inner.save_kind(&sound).unwrap();
     rig.store.inner.save_specialist(&composer()).unwrap();
     rig.backend.inner.on_models(Ok(vec![muse(), lyria()]));
@@ -285,5 +290,73 @@ fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
                 .to_string()
         }
     );
+    h.stop();
+}
+
+/// The composer's mp3 as the run of the live setup described it: a WAV.
+fn said_to_be_wav() -> RunOutput {
+    RunOutput {
+        name: "audio-1.wav".to_string(),
+        path: "audio-1.wav".to_string(),
+        mime: "audio/wav".to_string(),
+        ..the_mp3()
+    }
+}
+
+#[test]
+fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
+    let (mut h, task) = composing();
+    h.rig.backend.inner.on_run_file(Ok(MP3.to_vec()));
+    finish(
+        &h,
+        &task,
+        "Verdict: PASS\n\nA loop.",
+        vec![said_to_be_wav()],
+    );
+    let record = ended(&mut h, &task);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    h.until("the task lands", &|seen: &[Event]| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(record)
+                if record.disposition == TaskDisposition::Landed)
+        })
+    });
+    let root = h.rig.project.root.clone();
+    assert_eq!(
+        std::fs::read(root.join("sounds/whispering-gate-theme-audio.mp3")).unwrap(),
+        MP3
+    );
+    assert!(!root.join("sounds/whispering-gate-theme-audio.wav").exists());
+    let summary = record.result.unwrap().summary;
+    assert!(
+        summary.contains(
+            "Kept as sound/whispering-gate-theme: sounds/whispering-gate-theme-audio.mp3 \
+             (audio/mpeg"
+        ),
+        "{summary}"
+    );
+    h.stop();
+}
+
+#[test]
+fn music_whose_bytes_its_slot_takes_none_of_is_not_kept_and_says_why() {
+    let only_wav = SOUND.replace(r#"accepts = ["audio/*"]"#, r#"accepts = ["audio/wav"]"#);
+    let (mut h, task) = composing_into(&only_wav);
+    h.rig.backend.inner.on_run_file(Ok(MP3.to_vec()));
+    finish(
+        &h,
+        &task,
+        "Verdict: PASS\n\nA loop.",
+        vec![said_to_be_wav()],
+    );
+    let record = ended(&mut h, &task);
+    let failed = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(failed, "{:?}", record.status);
+    let notes = record.result.unwrap().notes;
+    let said = "\"audio-1.wav\" wasn't kept: its bytes are audio/mpeg, not the audio/wav the \
+                run said, and sound/whispering-gate-theme's audio takes no audio/mpeg";
+    assert!(notes.contains(&said.to_string()), "{notes:?}");
+    assert!(!h.rig.project.root.join("sounds").exists());
     h.stop();
 }
