@@ -255,6 +255,16 @@ impl Service {
             Arc::clone(&busy),
             REPORT_EVERY,
         );
+        // A key read waiting on the OS's consent prompt is said, so the
+        // wait never looks like a hang: the window shows it as a note, and
+        // `polywright chat` prints it.
+        let notices = events.clone();
+        parts.credentials.announce_slow_reads(Arc::new(move |text| {
+            notices.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text,
+            });
+        }));
         Arc::new(Self {
             project: parts.project,
             store: parts.store,

@@ -5,9 +5,12 @@
 //! conversation, prints both, then reads one line at a time: plain text goes
 //! to the Project Agent, and slash commands answer questions, approve or
 //! deny what a task asks, apply or discard a task's changes, and list tasks
-//! and decisions ([`HELP`] lists them). Reply text is printed as it streams
-//! in, question options are numbered, and each task's status is a line of
-//! its own, with its stage and, once it finishes, the files it changed.
+//! and decisions, and answer model requests ([`HELP`] lists them). Reply
+//! text is printed as it streams in, question options are numbered, each
+//! task's status is a line of its own, with its stage and, once it
+//! finishes, the files it changed, and setting a project up prints a line
+//! per step as it moves on ([`creation`]) and each model request with its
+//! choices ([`capability`]).
 //!
 //! What a line means and what each event prints is decided by
 //! [`state::ChatState`], which does no I/O. After each command the session
@@ -15,12 +18,17 @@
 //! [`state`]), calling the injected `wait` between polls, so nothing spins.
 //!
 //! Lines come from a [`Keyboard`]; the binary's reads stdin on a thread of
-//! its own ([`keyboard`]). When the input is a terminal, the session also
-//! looks at what is typed during a wait: `/stop` stops the turn at once, and
-//! `/quit` ends the wait and the session. Anything else typed then is kept
-//! for when the wait is over. Piped input is a script, so it is taken one
-//! line at a time, each after the last one's wait.
+//! its own ([`keyboard`]). The session also looks at what is typed during a
+//! wait: `/stop` stops the turn at once, and in a terminal `/quit` ends the
+//! wait and the session. Anything else typed then is kept for when the wait
+//! is over, so piped input, a script, is still taken one line at a time,
+//! each after the last one's wait (its `/quit` too).
+//!
+//! When the input ends while the project is being set up, the session waits
+//! for setting up to be over (or to need the user) before it leaves.
 
+pub mod capability;
+pub mod creation;
 pub mod input;
 pub mod keyboard;
 pub mod render;
@@ -70,13 +78,15 @@ impl<'a> Session<'a> {
         out: &'a mut dyn Write,
         wait: &'a dyn Fn(),
     ) -> Self {
+        let mut state = ChatState::default();
+        state.terminal = interrupts;
         Self {
             link,
             keyboard,
             interrupts,
             out,
             wait,
-            state: ChatState::default(),
+            state,
             held: VecDeque::new(),
             quit: false,
             start_creator: false,
@@ -124,11 +134,21 @@ impl<'a> Session<'a> {
             self.prompt()?;
             match self.next_typed() {
                 Typed::Line(line) => self.handle(&line)?,
-                Typed::End => return Ok(()),
+                Typed::End => return self.finish_setting_up(),
                 Typed::Failed(error) => {
                     return Err(anyhow::Error::new(error).context("could not read the input"));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// At the end of the input: if the project is being set up, wait for
+    /// that to be over first, so a script that ends with the interview
+    /// still sees its project set up.
+    fn finish_setting_up(&mut self) -> anyhow::Result<()> {
+        if self.state.setting_up() {
+            self.perform_all(Vec::new(), Wait::Settle)?;
         }
         Ok(())
     }
@@ -156,14 +176,22 @@ impl<'a> Session<'a> {
             Plan::Quit => self.quit = true,
             Plan::Say(text) => headless::write_text(self.out, &text)?,
             Plan::Send(request) => self.perform(request)?,
+            Plan::SendAll { commands, wait } => self.perform_all(commands, wait)?,
         }
         Ok(())
     }
 
     /// Send `request`'s command and print events until its wait is over.
     fn perform(&mut self, request: Request) -> anyhow::Result<()> {
-        self.state.expect(request.wait);
-        headless::send(self.link, request.command)?;
+        self.perform_all(vec![request.command], request.wait)
+    }
+
+    /// Send `commands`, in order, and print events until `wait` is over.
+    fn perform_all(&mut self, commands: Vec<Command>, wait: Wait) -> anyhow::Result<()> {
+        self.state.expect(wait);
+        for command in commands {
+            headless::send(self.link, command)?;
+        }
         let mut printer = Printer {
             link: self.link,
             state: &mut self.state,
@@ -190,12 +218,12 @@ struct Printer<'s> {
 }
 
 impl Printer<'_> {
-    /// Act on `typed`: `/quit` ends the wait, `/stop` stops the turn, and
-    /// anything else is kept for after the wait.
+    /// Act on `typed`: `/stop` stops the turn, in a terminal `/quit` ends
+    /// the wait, and anything else is kept for after the wait.
     fn take(&mut self, typed: Typed) -> anyhow::Result<()> {
         match typed {
             Typed::Line(line) => match input::parse(&line) {
-                Input::Quit => *self.quit = true,
+                Input::Quit if self.interrupts => *self.quit = true,
                 Input::Stop => self.stop()?,
                 _ => self.held.push_back(Typed::Line(line)),
             },
@@ -221,7 +249,7 @@ impl Listener for Printer<'_> {
     }
 
     fn between(&mut self) -> anyhow::Result<()> {
-        while self.interrupts && !*self.quit {
+        while !*self.quit {
             match self.keyboard.typed() {
                 Some(typed) => self.take(typed)?,
                 None => break,

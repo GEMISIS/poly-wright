@@ -115,6 +115,7 @@ fn each_step_answers_what_was_sent() {
             provider: "codex".into(),
         },
         sources: Vec::new(),
+        serves: Vec::new(),
     };
     agents.stepped(&id, Step::Found(finding));
     agents.pending(&Command::ConnectProvider {

@@ -280,6 +280,10 @@ pub struct ScoutFinding {
     /// The pages it read, as URLs.
     #[serde(default)]
     pub sources: Vec<String>,
+    /// What the models it found are made for, in its words, such as
+    /// `music`; empty when it did not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub serves: Vec<String>,
 }
 
 /// Whether the mime type pattern `pattern` covers `mime`.

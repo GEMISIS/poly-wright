@@ -33,6 +33,33 @@ pub enum Input {
     Quit,
     /// `/help` or `/?`.
     Help,
+    /// `/requests`: list the open model requests.
+    Requests,
+    /// `/research [N] [key]`: let the provider scout search the web for
+    /// request N (or the latest), with a Brave Search key from the next
+    /// line when `key` is given.
+    Research {
+        /// The request's number.
+        request: Option<usize>,
+        /// Whether a Brave Search key follows on the next line.
+        brave_key: bool,
+    },
+    /// `/connect [N]` or `/signin [N]`: connect the provider request N
+    /// offers.
+    Connect(Option<usize>),
+    /// `/script approve [N]` or `/script decline [N]`.
+    Script {
+        /// The request's number.
+        request: Option<usize>,
+        /// Whether to run it.
+        approve: bool,
+    },
+    /// `/decline [N]`: say no to what request N asks.
+    Decline(Option<usize>),
+    /// `/dismiss [N]`: drop request N.
+    Dismiss(Option<usize>),
+    /// A command used wrongly: how to use it.
+    Usage(&'static str),
     /// A slash command that does not exist, by name.
     Unknown(String),
 }
@@ -48,6 +75,16 @@ pub enum Scope {
     /// commands without asking (after a confirmation).
     All,
 }
+
+/// How `/research` is used.
+pub const RESEARCH_USAGE: &str = "Use /research [N] [key]: N is the request's number, and key \
+     reads a Brave Search key from the next line.\n";
+
+/// How `/script` is used.
+pub const SCRIPT_USAGE: &str = "Use /script approve [N] or /script decline [N].\n";
+
+/// How a command that takes a request's number is used.
+pub const NUMBER_USAGE: &str = "Name the request by its number, such as 2; /requests lists them.\n";
 
 /// Parse `line`. Surrounding whitespace is ignored; a line starting with
 /// `//` is a message starting with `/`.
@@ -89,7 +126,55 @@ pub fn parse(line: &str) -> Input {
         "stop" => Input::Stop,
         "quit" | "exit" => Input::Quit,
         "help" | "?" => Input::Help,
+        "requests" => Input::Requests,
+        "research" => research(rest),
+        "connect" | "signin" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Connect),
+        "script" => script(rest),
+        "decline" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Decline),
+        "dismiss" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Dismiss),
         other => Input::Unknown(other.to_string()),
+    }
+}
+
+/// A request's number, such as `2` or `#2`.
+fn number(word: &str) -> Option<usize> {
+    word.trim_start_matches('#').parse().ok()
+}
+
+/// Nothing, or one request number: `None` for anything else.
+fn numbered(rest: &str) -> Option<Option<usize>> {
+    let mut words = rest.split_whitespace();
+    match (words.next(), words.next()) {
+        (None, _) => Some(None),
+        (Some(word), None) => number(word).map(Some),
+        _ => None,
+    }
+}
+
+/// `/research [N] [key]`, in either order.
+fn research(rest: &str) -> Input {
+    let (mut request, mut brave_key) = (None, false);
+    for word in rest.split_whitespace() {
+        match (word, number(word)) {
+            ("key", _) if !brave_key => brave_key = true,
+            (_, Some(n)) if request.is_none() => request = Some(n),
+            _ => return Input::Usage(RESEARCH_USAGE),
+        }
+    }
+    Input::Research { request, brave_key }
+}
+
+/// `/script approve [N]` or `/script decline [N]`.
+fn script(rest: &str) -> Input {
+    let (verb, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let approve = match verb {
+        "approve" | "yes" => true,
+        "decline" | "no" => false,
+        _ => return Input::Usage(SCRIPT_USAGE),
+    };
+    match numbered(rest) {
+        Some(request) => Input::Script { request, approve },
+        None => Input::Usage(SCRIPT_USAGE),
     }
 }
 
@@ -139,6 +224,70 @@ mod tests {
             ("/help", Input::Help),
             ("/?", Input::Help),
             ("/frobnicate now", Input::Unknown("frobnicate".into())),
+            ("/requests", Input::Requests),
+            (
+                "/research",
+                Input::Research {
+                    request: None,
+                    brave_key: false,
+                },
+            ),
+            (
+                "/research #2 key",
+                Input::Research {
+                    request: Some(2),
+                    brave_key: true,
+                },
+            ),
+            (
+                "/research key 3",
+                Input::Research {
+                    request: Some(3),
+                    brave_key: true,
+                },
+            ),
+            ("/research key key", Input::Usage(RESEARCH_USAGE)),
+            ("/research 1 2", Input::Usage(RESEARCH_USAGE)),
+            ("/research now", Input::Usage(RESEARCH_USAGE)),
+            ("/connect", Input::Connect(None)),
+            ("/signin 2", Input::Connect(Some(2))),
+            ("/connect two", Input::Usage(NUMBER_USAGE)),
+            ("/connect 1 2", Input::Usage(NUMBER_USAGE)),
+            (
+                "/script approve",
+                Input::Script {
+                    request: None,
+                    approve: true,
+                },
+            ),
+            (
+                "/script yes 2",
+                Input::Script {
+                    request: Some(2),
+                    approve: true,
+                },
+            ),
+            (
+                "/script decline #3",
+                Input::Script {
+                    request: Some(3),
+                    approve: false,
+                },
+            ),
+            (
+                "/script no",
+                Input::Script {
+                    request: None,
+                    approve: false,
+                },
+            ),
+            ("/script", Input::Usage(SCRIPT_USAGE)),
+            ("/script approve x", Input::Usage(SCRIPT_USAGE)),
+            ("/decline", Input::Decline(None)),
+            ("/decline 4", Input::Decline(Some(4))),
+            ("/decline x", Input::Usage(NUMBER_USAGE)),
+            ("/dismiss #1", Input::Dismiss(Some(1))),
+            ("/dismiss x", Input::Usage(NUMBER_USAGE)),
         ];
         for (line, expected) in cases {
             assert_eq!(parse(line), expected, "{line:?}");

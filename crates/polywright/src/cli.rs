@@ -66,10 +66,34 @@ terminal free; the window writes its log to polywright.log in
 folder elsewhere. With --foreground (or --wait), the command waits for the
 window to close and logs here instead. `polywright new DIR --cli` runs the
 Project Creator interview in the terminal, so the new-project flow can be
-scripted and its questions and messages can be read without opening a window.
+scripted and its questions and messages can be read without opening a window;
+`polywright new --help` says how.
 
 The log filter is taken from --log, then the POLYWRIGHT_LOG environment
 variable, then a default that shows warnings and PolyWright's own info lines.";
+
+/// Shown after the options in `polywright new --help`.
+const NEW_HELP: &str = "\
+With --cli, the interview runs in this terminal and reads its answers from
+stdin, so it can be scripted. It takes the commands `polywright chat` does
+(`polywright chat --help` lists them), among them those that answer a model
+request a setup step is waiting on:
+  /requests                 list the open model requests
+  /research [N] [key]       let PolyWright search the web for a model (a
+                            one-way door); key reads a Brave Search key from
+                            the next line
+  /connect [N]              connect the provider offered, with its key from
+                            the next line when it takes one (or /signin [N],
+                            which prints the page to sign in at)
+  /script approve|decline [N]
+                            run, or refuse, the provider script found (a
+                            one-way door), with its key from the next line
+  /decline [N]  /dismiss [N]
+                            say no to what it asks, or drop it
+Keys are read only from piped input, never the terminal. Each setup step
+prints as it moves on, and a summary once setting up is over. Then a blank
+line, /quit or the end of the input leaves, and a message keeps going with the
+Project Agent; input that ends while setting up is under way waits for it.";
 
 /// Shown after the options in `polywright key --help`.
 const KEY_HELP: &str = "\
@@ -173,6 +197,7 @@ pub enum CliCommand {
     Open(OpenArgs),
     /// Start a new project: create the folder if needed and open the Project
     /// Creator's interview
+    #[command(after_help = NEW_HELP)]
     New(NewArgs),
     /// Talk to the Project Agent in the terminal, without a window
     #[command(after_help = crate::chat::HELP)]

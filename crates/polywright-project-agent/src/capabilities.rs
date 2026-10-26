@@ -715,13 +715,14 @@ impl Service {
         }
         let found = Learned {
             models,
-            serves: report.serves,
+            serves: report.serves.clone(),
         };
         self.update(request, &mut |open| open.found = Some(found.clone()));
         let finding = report.how.map(|how| ScoutFinding {
             summary: report.summary,
             how,
             sources: report.sources,
+            serves: report.serves,
         });
         self.emit(Event::ScoutFinished {
             request: request.clone(),

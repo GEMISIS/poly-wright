@@ -906,7 +906,7 @@ fn consent_is_confirmed() {
 }
 
 #[test]
-fn any_notice_ends_a_wait() {
+fn a_warning_or_a_notice_in_the_conversation_ends_a_wait() {
     let mut state = open();
     state.expect(Wait::Reply(Reply::Tasks));
     assert_eq!(
@@ -948,10 +948,6 @@ fn events_the_terminal_does_not_show_print_nothing() {
         Event::CreationDoing {
             step: polywright_core::CreationStep::Scaffold,
             doing: polywright_core::progress::Doing::default(),
-        },
-        Event::CreationResumed {
-            mode: polywright_core::conversation::CreatorMode::NewProject,
-            steps: Vec::new(),
         },
         Event::Diff {
             task: TaskId("task_1".to_string()),
@@ -1148,5 +1144,367 @@ fn stop_during_a_wait_asks_for_the_stop_and_keeps_waiting() {
     assert_eq!(printed, format!("agent: Thinking\n{STOPPING}"));
     assert!(!state.done(), "the turn's end is still what it waits for");
     state.apply(finished());
+    assert!(state.done());
+}
+
+fn note(text: &str) -> Event {
+    Event::Notice {
+        level: NoticeLevel::Info,
+        text: text.to_string(),
+    }
+}
+
+#[test]
+fn a_note_prints_but_ends_no_wait() {
+    // The startup note about retired routing rules comes before the setup
+    // report it must not cut short.
+    let mut state = ChatState::default();
+    state.expect(Wait::Reply(Reply::Setup));
+    assert_eq!(
+        state.apply(note("PolyWright no longer keeps routing rules")),
+        "note: PolyWright no longer keeps routing rules\n"
+    );
+    assert!(!state.done());
+    // Nor does a warning end the wait for the setup report.
+    assert_eq!(
+        state.apply(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: "settings unreadable".to_string(),
+        }),
+        "warning: settings unreadable\n"
+    );
+    assert!(!state.done());
+    let report = state.apply(Event::Setup(ready_report()));
+    assert!(report.starts_with("Setup:\n"), "{report}");
+    assert!(state.done());
+
+    // A turn goes on through a note too.
+    let mut state = open();
+    state.expect(Wait::Turn);
+    state.apply(note("anything"));
+    assert!(!state.done());
+}
+
+#[test]
+fn the_keychain_hint_prints_as_a_note() {
+    let mut state = ChatState::default();
+    state.expect(Wait::Reply(Reply::Setup));
+    let hint = "Reading the Meta key from the keychain (dev.leviath.lev): approve the macOS \
+                prompt if one appears.";
+    assert_eq!(state.apply(note(hint)), format!("note: {hint}\n"));
+    assert!(!state.done(), "the read it announces is still under way");
+}
+
+fn step(step: CreationStep, state: StepState) -> Event {
+    Event::CreationProgress(polywright_core::CreationProgress {
+        step,
+        state,
+        detail: None,
+    })
+}
+
+use polywright_core::{CreationStep, StepState};
+
+#[test]
+fn setting_up_prints_its_progress_and_holds_the_wait_until_it_is_over() {
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.expect(Wait::Turn);
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Setting it up"),
+            step(CreationStep::SaveConfig, StepState::Running),
+            finished(),
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: polywright_core::progress::Doing {
+                    stage: Some("build".to_string()),
+                    tool: None,
+                },
+            },
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: polywright_core::progress::Doing {
+                    stage: Some("build".to_string()),
+                    tool: None,
+                },
+            },
+            step(CreationStep::SaveConfig, StepState::Done),
+        ],
+    );
+    assert_eq!(
+        printed,
+        "agent: Setting it up\nsetup: Save the configuration: running\n  Scaffold: \
+         Building\nsetup: Save the configuration: done\n"
+    );
+    assert!(state.setting_up());
+    assert!(!state.done(), "the turn is over, but setting up is not");
+    let home = ConversationId("agent_1".to_string());
+    let summary = state.apply(Event::CreationFinished {
+        conversation: home.clone(),
+    });
+    assert_eq!(
+        summary,
+        format!("Setup finished:\n  Save the configuration: done\n{SET_UP}")
+    );
+    assert!(state.done());
+    assert!(!state.creator);
+    assert_eq!(state.conversation, Some(home.clone()));
+
+    // A blank line now leaves; any other line keeps going.
+    assert_eq!(state.plan(Input::Empty), Plan::Quit);
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.apply(Event::CreationFinished {
+        conversation: home.clone(),
+    });
+    assert_eq!(
+        state.plan(Input::Tasks).clone(),
+        sent_plan(Command::LoadTasks)
+    );
+    assert_eq!(state.plan(Input::Empty), Plan::Say(String::new()));
+}
+
+fn sent_plan(command: Command) -> Plan {
+    Plan::Send(Request {
+        command,
+        wait: Wait::Reply(Reply::Tasks),
+    })
+}
+
+#[test]
+fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
+    let mut state = open();
+    let text = state.apply(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: vec![polywright_core::CreationProgress {
+            step: CreationStep::Jobs,
+            state: StepState::Running,
+            detail: None,
+        }],
+    });
+    assert_eq!(
+        text,
+        "Setting the project up carries on where it was:\n  Jobs: running\n"
+    );
+    assert!(state.setting_up());
+    let text = state.apply(Event::CreationFinished {
+        conversation: conversation(),
+    });
+    assert_eq!(text, "Setup finished:\n  Jobs: running\n");
+    assert_eq!(state.plan(Input::Empty), Plan::Say(String::new()));
+}
+
+fn unknown(request: &str) -> Event {
+    Event::CapabilityNeeded {
+        request: CapabilityRequestId(request.to_string()),
+        for_what: "Music maker".to_string(),
+        needs: vec![polywright_core::capability::ContentNeed {
+            mime: "audio/*".to_string(),
+            direction: polywright_core::capability::Direction::Write,
+            why: String::new(),
+            purpose: Some("music".to_string()),
+        }],
+        status: polywright_core::capability::CapabilityStatus::Unknown,
+    }
+}
+
+use polywright_core::CapabilityRequestId;
+
+fn cap(request: &str) -> CapabilityRequestId {
+    CapabilityRequestId(request.to_string())
+}
+
+#[test]
+fn a_model_request_prints_its_choices_and_needs_the_user() {
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.expect(Wait::Turn);
+    state.apply(step(CreationStep::SliceBuild, StepState::Running));
+    assert!(!state.done());
+    let text = state.apply(unknown("cap_1"));
+    assert!(
+        text.starts_with(
+            "model request 1, for Music maker: needs a model that can write audio/* for music.\n  \
+             No model you have can. /research 1"
+        ),
+        "{text}"
+    );
+    assert!(state.done(), "setting up waits on the user's answer");
+    assert_eq!(state.plan(Input::Requests), Plan::Say(text));
+}
+
+#[test]
+fn allow_and_dismiss_send_their_commands_and_wait_for_the_service() {
+    let mut state = open();
+    state.apply(unknown("cap_1"));
+    let plan = state.plan(Input::Research {
+        request: None,
+        brave_key: false,
+    });
+    assert_eq!(
+        plan,
+        Plan::SendAll {
+            commands: vec![Command::AllowWebResearch {
+                request: cap("cap_1"),
+                allow: true,
+                brave_key: None,
+            }],
+            wait: Wait::Settle,
+        }
+    );
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "the answer is under way");
+    assert_eq!(
+        state.apply(Event::ScoutStarted {
+            request: cap("cap_1"),
+        }),
+        "model request 1: searching the web for a model...\n"
+    );
+    assert!(!state.done());
+    let found = state.apply(Event::ScoutFinished {
+        request: cap("cap_1"),
+        finding: None,
+    });
+    assert!(found.contains("found no model"), "{found}");
+    assert!(state.done());
+    // A refusal puts it back where it was.
+    state.plan(Input::Research {
+        request: Some(1),
+        brave_key: false,
+    });
+    state.expect(Wait::Settle);
+    assert!(!state.done());
+    state.apply(Event::Refused {
+        subject: Subject::Capability(cap("cap_1")),
+        message: "Couldn't install the web search tools".to_string(),
+    });
+    assert!(state.done());
+
+    assert_eq!(
+        state.plan(Input::Dismiss(None)),
+        Plan::SendAll {
+            commands: vec![Command::DismissCapability(cap("cap_1"))],
+            wait: Wait::Settle,
+        }
+    );
+    assert_eq!(
+        state.plan(Input::Decline(None)),
+        Plan::Say("No model request is waiting for /decline.\n".to_string())
+    );
+    state.apply(unknown("cap_2"));
+    assert_eq!(
+        state.plan(Input::Decline(Some(2))),
+        Plan::SendAll {
+            commands: vec![Command::AllowWebResearch {
+                request: cap("cap_2"),
+                allow: false,
+                brave_key: None,
+            }],
+            wait: Wait::Settle,
+        }
+    );
+    assert_eq!(
+        state.plan(Input::Usage(super::super::input::SCRIPT_USAGE)),
+        Plan::Say(super::super::input::SCRIPT_USAGE.to_string())
+    );
+}
+
+#[test]
+fn a_key_is_read_from_the_line_after_the_command() {
+    let mut state = open();
+    let offer = polywright_core::capability::ProviderOffer {
+        provider: polywright_core::capability::ProviderInfo {
+            id: "elevenlabs".to_string(),
+            name: "ElevenLabs".to_string(),
+            auth: polywright_core::capability::ProviderAuth::ApiKey,
+            configured: false,
+        },
+        models: Vec::new(),
+        how: polywright_core::capability::ConnectHow::ApiKey {
+            provider: "elevenlabs".to_string(),
+            get_key_url: None,
+            steps: Vec::new(),
+        },
+    };
+    state.apply(Event::CapabilityNeeded {
+        request: cap("cap_1"),
+        for_what: String::new(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::NeedsProvider {
+            offer: offer.clone(),
+        },
+    });
+    let ask = state.plan(Input::Connect(None));
+    assert_eq!(
+        ask,
+        Plan::Say(
+            "Give the ElevenLabs key on the next line. It goes straight to Leviath, and is \
+             never shown or kept.\n"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        state.plan(Input::Message("sk-123".to_string())),
+        Plan::SendAll {
+            commands: vec![Command::ConnectProvider {
+                request: cap("cap_1"),
+                how: offer.how.clone(),
+                key: Some(Secret::new("sk-123".to_string())),
+            }],
+            wait: Wait::Settle,
+        }
+    );
+    // A connect that is refused can be tried again; a line that isn't a key
+    // sends nothing.
+    state.apply(Event::Refused {
+        subject: Subject::Capability(cap("cap_1")),
+        message: "Couldn't connect".to_string(),
+    });
+    state.plan(Input::Connect(Some(1)));
+    assert_eq!(state.plan(Input::Tasks), Plan::Say(NO_KEY.to_string()));
+    // In a terminal, the key is never asked for.
+    state.terminal = true;
+    assert_eq!(
+        state.plan(Input::Connect(Some(1))),
+        Plan::Say(super::super::capability::KEY_FROM_TERMINAL.to_string())
+    );
+    // A script, approved.
+    assert_eq!(
+        state.plan(Input::Script {
+            request: None,
+            approve: true,
+        }),
+        Plan::Say("No model request is waiting for /script.\n".to_string())
+    );
+}
+
+#[test]
+fn a_sign_in_and_a_met_request_print_their_lines() {
+    let mut state = open();
+    state.apply(unknown("cap_1"));
+    assert_eq!(
+        state.apply(Event::CapabilitySignIn {
+            request: cap("cap_1"),
+            url: "https://codex.dev/login".to_string(),
+            code: None,
+        }),
+        "model request 1: finish signing in at https://codex.dev/login. PolyWright checks \
+         every few seconds; /dismiss 1 drops the request.\n"
+    );
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "a sign-in under way holds the wait");
+    assert_eq!(
+        state.apply(Event::CapabilityResolved {
+            request: cap("cap_1"),
+            route: polywright_core::capability::ModelRoute {
+                provider: "codex".to_string(),
+                model: "gpt-image".to_string(),
+            },
+        }),
+        "model request 1 met: codex/gpt-image.\n"
+    );
     assert!(state.done());
 }

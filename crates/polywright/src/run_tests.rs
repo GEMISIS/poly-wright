@@ -1014,6 +1014,163 @@ fn new_cli_runs_the_creator_interview_and_prints_its_messages() {
     assert!(!outcome.commands.contains(&Command::OpenConversation));
 }
 
+/// A whole new project set up from a script: the keychain hint and the
+/// retired-rules note come before the setup report; accepting the proposal
+/// starts setting up, whose media step holds on a model request; the
+/// script allows the web search and approves the script it finds; setting
+/// up then finishes.
+fn setting_up() -> FakeService {
+    use polywright_core::capability::{
+        CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ScoutFinding,
+    };
+    use polywright_core::progress::Doing;
+    use polywright_core::worker::NoticeLevel;
+    use polywright_core::{CapabilityRequestId, CreationProgress, CreationStep, StepState, TurnId};
+    let creator = ConversationId("creator_1".to_string());
+    let request = CapabilityRequestId("cap_1".to_string());
+    let progress = |step, state| {
+        Event::CreationProgress(CreationProgress {
+            step,
+            state,
+            detail: None,
+        })
+    };
+    let notice = |text: &str| Event::Notice {
+        level: NoticeLevel::Info,
+        text: text.to_string(),
+    };
+    let script = ConnectHow::Script {
+        name: "acme".to_string(),
+        source: "fn inference(state, request) { () }".to_string(),
+        base_url: None,
+        models: vec!["tune-1".to_string()],
+        needs_key: false,
+        steps: Vec::new(),
+    };
+    let (asked, found) = (request.clone(), request.clone());
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![
+                notice(
+                    "Reading the Meta key from the keychain (dev.leviath.lev): approve the \
+                     macOS prompt if one appears.",
+                ),
+                notice("PolyWright no longer keeps routing rules of its own."),
+            ],
+            Command::StartCreator(CreatorMode::NewProject) => vec![Event::ConversationOpened {
+                conversation: creator.clone(),
+                messages: vec![crate::fakes::text(Role::Agent, "What are you making?")],
+                kind: ConversationKind::Creator(CreatorMode::NewProject),
+            }],
+            Command::SendMessage { .. } => vec![
+                Event::TurnStarted {
+                    conversation: creator.clone(),
+                    turn: TurnId("turn_1".to_string()),
+                },
+                Event::TurnFinished {
+                    conversation: creator.clone(),
+                    turn: TurnId("turn_1".to_string()),
+                },
+                progress(CreationStep::SaveConfig, StepState::Done),
+                progress(CreationStep::SliceBuild, StepState::Running),
+                Event::CreationDoing {
+                    step: CreationStep::SliceBuild,
+                    doing: Doing {
+                        stage: Some("build".to_string()),
+                        tool: Some("write_file".to_string()),
+                    },
+                },
+                Event::CapabilityNeeded {
+                    request: asked.clone(),
+                    for_what: "Theme composer".to_string(),
+                    needs: vec![ContentNeed {
+                        mime: "audio/*".to_string(),
+                        direction: Direction::Write,
+                        why: String::new(),
+                        purpose: Some("music".to_string()),
+                    }],
+                    status: CapabilityStatus::Unknown,
+                },
+            ],
+            Command::AllowWebResearch { .. } => vec![Event::ScoutStarted {
+                request: found.clone(),
+            }],
+            Command::ApproveScript { approve: true, .. } => vec![
+                Event::CapabilityResolved {
+                    request: found.clone(),
+                    route: ModelRoute {
+                        provider: "acme".to_string(),
+                        model: "tune-1".to_string(),
+                    },
+                },
+                progress(CreationStep::SliceBuild, StepState::Done),
+                Event::CreationFinished {
+                    conversation: ConversationId("agent_1".to_string()),
+                },
+            ],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(vec![Event::Setup(ready_report())]),
+            Step::Emit(vec![Event::ScoutFinished {
+                request,
+                finding: Some(ScoutFinding {
+                    summary: "Acme makes music.".to_string(),
+                    how: script,
+                    sources: Vec::new(),
+                    serves: vec!["music".to_string()],
+                }),
+            }]),
+        ],
+    )
+}
+
+#[test]
+fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
+    let temp = TempProject::new();
+    let dir = temp.path().join("tune");
+    let seams = Seams {
+        stdin: b"a music game\n/research\n/script approve 1\n",
+        service: setting_up(),
+        ..Seams::default()
+    };
+    let outcome = run_with(
+        &["new", path_arg(&dir), "--cli"],
+        &FakeEnv::default(),
+        seams,
+    );
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let out = &outcome.out;
+    for expected in [
+        "note: Reading the Meta key from the keychain (dev.leviath.lev): approve the macOS \
+         prompt if one appears.\n",
+        "note: PolyWright no longer keeps routing rules of its own.\nSetup:\n",
+        "setup: Save the configuration: done\nsetup: Build the slice: running\n  Build the \
+         slice: Building, writing files\n",
+        "model request 1, for Theme composer: needs a model that can write audio/* for music.\n",
+        "/research 1 lets PolyWright search the web for one",
+        "model request 1: searching the web for a model...\n",
+        "model request 1: the web search found: Acme makes music.\n  Provider: acme; models: \
+         tune-1; serves: music; Rhai script: needed.\n",
+        "/script approve 1 runs it;",
+        "model request 1 met: acme/tune-1.\n",
+        "Setup finished:\n  Save the configuration: done\n  Build the slice: done\n",
+        crate::chat::state::SET_UP,
+    ] {
+        assert!(out.contains(expected), "{expected:?} not in:\n{out}");
+    }
+    let commands = outcome.commands;
+    assert!(commands.contains(&Command::AllowWebResearch {
+        request: polywright_core::CapabilityRequestId("cap_1".to_string()),
+        allow: true,
+        brave_key: None,
+    }));
+    assert!(commands.contains(&Command::ApproveScript {
+        request: polywright_core::CapabilityRequestId("cap_1".to_string()),
+        approve: true,
+    }));
+}
+
 #[test]
 fn new_cli_fails_plainly_when_its_folder_or_output_fails() {
     // The folder can't be made: a file stands in its way.
@@ -1077,6 +1234,8 @@ fn open_never_starts_the_creator() {
 fn the_new_commands_have_help() {
     for (command, needle) in [
         ("chat", "/answer N|TEXT"),
+        ("chat", "/research [N] [key]"),
+        ("new", "/script approve|decline [N]"),
         ("setup", "--json"),
         ("key", "--share"),
         ("new", "<DIR>"),

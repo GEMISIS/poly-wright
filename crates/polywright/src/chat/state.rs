@@ -14,14 +14,27 @@
 //!   its turn has finished and no task started in this session is still
 //!   queued or running. A specialist's progress therefore streams by until
 //!   the agent has its results and has said what they mean.
+//! - While the project is being set up, a wait lasts until setting up is
+//!   over ([`Event::CreationFinished`]), and while a model request's answer,
+//!   web search or sign-in is under way, until it is done.
 //! - Whatever the wait, it ends as soon as the user is needed: an open
-//!   question, or a task asking for approval.
+//!   question, a task asking for approval, or a model request asking what
+//!   to do ([`capability`](super::capability)).
 //!
 //! A refusal ([`Event::Refused`]) ends the wait for what it is about: a
 //! refused answer reopens its question, a refused task command ends the wait
-//! for that task's reply, a refused message ends the wait for its turn, and a
-//! refused settings command ends the wait for its report. Any notice ends a
-//! wait too, since a service may refuse a command with a notice alone.
+//! for that task's reply, a refused message ends the wait for its turn, a
+//! refused settings command ends the wait for its report, and a refused
+//! answer to a model request puts it back where it was. A notice in the
+//! conversation ends the wait for the turn it refuses. Any other notice just
+//! prints: one that only informs (such as the note PolyWright leaves at
+//! startup) ends no wait, and a warning or an error ends only the wait for
+//! a single reply other than the setup report, since some commands (such as
+//! `/tasks`) are refused with a warning alone.
+//!
+//! Once a new project's setup is over, the session offers to keep going
+//! with the Project Agent: a blank line, `/quit` or the end of the input
+//! leaves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,10 +47,12 @@ use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
-    AnswerChoice, Command, ConversationId, Event, QuestionId, Subject, TaskAnswer, TaskId,
+    AnswerChoice, Command, ConversationId, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId,
     TaskStatus,
 };
 
+use super::capability::{Act, KeyFor, Requests};
+use super::creation::Creation;
 use super::input::Scope;
 use super::render;
 use crate::headless::notice_prefix;
@@ -67,9 +82,27 @@ answers it in your own words.
   /keep            keep this project's state in .polywright/
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
-A blank line shows anything that arrived while you were typing. In a
-terminal, /stop and /quit also work while PolyWright is busy; anything else
-you type then waits its turn. Piped input is taken one line at a time.
+When a task needs a model none of yours has, it prints as a numbered model
+request. N picks one; without it, the latest one the command fits answers:
+  /requests              list the open model requests
+  /research [N] [key]    let PolyWright search the web for a model; this
+                         installs web search tools for every agent (a one-way
+                         door); key reads a Brave Search key from the next line
+  /connect [N]           connect the provider it offers, with the key from the
+                         next line when it takes one (/signin is the same)
+  /script approve [N]    run the provider script found, which runs on this
+                         machine (a one-way door), its key from the next line
+  /script decline [N]    refuse that script
+  /decline [N]           say no to what it asks
+  /dismiss [N]           drop it; a task waiting on it doesn't run
+Keys are read only from piped input, never the terminal, where they would be
+echoed, and are never shown or kept.
+While a new project is set up, each step prints as it moves on, and a summary
+when setting up is over; then a blank line, /quit or the end of the input
+leaves, and a message keeps going with the Project Agent.
+A blank line shows anything that arrived while you were typing. /stop works
+while PolyWright is busy, and in a terminal /quit does too; anything else
+typed then waits its turn. Piped input is taken one line at a time.
 ";
 
 /// What `/stop` says when there is no conversation to stop.
@@ -81,6 +114,13 @@ const NO_QUESTION: &str = "No question is waiting for an answer.\n";
 const ANSWER_HOW: &str = "Answer with /answer N, or /answer followed by your own words.\n";
 const NEEDS_OPTION: &str = "This question needs one of its numbered options: /answer N.\n";
 const NO_TASK_INPUT: &str = "No task is waiting for /approve or /deny.\n";
+
+/// What a line that should have been a key comes to, when it was not one.
+pub const NO_KEY: &str = "That wasn't a key, so nothing was sent.\n";
+
+/// What the session says once a new project is set up.
+pub const SET_UP: &str = "The project is set up. Type a message to keep going with the \
+     Project Agent, or press Enter to leave.\n";
 
 /// What `/approve all` asks before letting agents run commands without
 /// asking: the confirmation Settings asks for.
@@ -149,6 +189,13 @@ pub enum Plan {
     Say(String),
     /// Send this.
     Send(Request),
+    /// Send these, in order, then wait as `wait` says.
+    SendAll {
+        /// The commands.
+        commands: Vec<Command>,
+        /// What to wait for after the last.
+        wait: Wait,
+    },
 }
 
 impl Plan {
@@ -208,6 +255,16 @@ pub struct ChatState {
     last_alert: Option<Alert>,
     /// `/approve all` asked for its confirmation: the next line answers it.
     confirming_all: bool,
+    /// Setting the project up.
+    creation: Creation,
+    /// The open model requests.
+    requests: Requests,
+    /// A model request asked for a key: the next line is it.
+    pending_key: Option<KeyFor>,
+    /// Whether the input is a terminal, which keys are never read from.
+    pub terminal: bool,
+    /// The new project is set up: a blank line next leaves.
+    leaving: bool,
 }
 
 /// A notice or a refusal, by its text.
@@ -240,11 +297,21 @@ impl ChatState {
 
     /// Whether the Project Agent has nothing in hand, or needs the user.
     fn settled(&self) -> bool {
-        self.needs_user() || !(self.turn_running || self.awaiting_turn || self.tasks_active())
+        self.needs_user()
+            || !(self.turn_running
+                || self.awaiting_turn
+                || self.tasks_active()
+                || self.creation.running()
+                || self.requests.busy())
     }
 
     fn needs_user(&self) -> bool {
-        !self.questions.is_empty() || !self.inputs.is_empty()
+        !self.questions.is_empty() || !self.inputs.is_empty() || self.requests.need_user()
+    }
+
+    /// Whether the project is being set up.
+    pub fn setting_up(&self) -> bool {
+        self.creation.running()
     }
 
     fn tasks_active(&self) -> bool {
@@ -315,10 +382,46 @@ impl ChatState {
             ),
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
+            Event::CreationProgress(progress) => {
+                let text = self.creation.progressed(progress);
+                self.block(text)
+            }
+            Event::CreationDoing { step, doing } => {
+                let text = self.creation.doing(step, &doing);
+                self.block(text)
+            }
+            Event::CreationResumed { steps, .. } => {
+                let text = self.creation.resumed(steps);
+                self.block(text)
+            }
+            Event::CreationFinished { conversation } => self.set_up(conversation),
+            Event::CapabilityNeeded {
+                request,
+                for_what,
+                needs,
+                status,
+            } => {
+                let text = self.requests.needed(request, for_what, needs, status);
+                self.block(text)
+            }
+            Event::ScoutStarted { request } => {
+                let text = self.requests.scout_started(&request);
+                self.block(text)
+            }
+            Event::ScoutFinished { request, finding } => {
+                let text = self.requests.scout_finished(&request, finding);
+                self.block(text)
+            }
+            Event::CapabilitySignIn { request, url, code } => {
+                let text = self.requests.sign_in(&request, &url, code.as_deref());
+                self.block(text)
+            }
+            Event::CapabilityResolved { request, route } => {
+                let text = self.requests.resolved(&request, &route);
+                self.block(text)
+            }
             Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
-            | Event::CreationDoing { .. }
-            | Event::CreationResumed { .. }
             | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }
@@ -341,16 +444,9 @@ impl ChatState {
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
-            | Event::CreationProgress(_)
-            | Event::CreationFinished { .. }
             | Event::SummaryLoaded(_)
             | Event::Agents(_)
             | Event::SpecialistProposed { .. }
-            | Event::CapabilityNeeded { .. }
-            | Event::ScoutStarted { .. }
-            | Event::ScoutFinished { .. }
-            | Event::CapabilitySignIn { .. }
-            | Event::CapabilityResolved { .. }
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
@@ -373,8 +469,24 @@ impl ChatState {
         matched
     }
 
+    /// Setting the project up is over: sum it up, and talk to the Project
+    /// Agent in `conversation` from now on. After a new project's interview,
+    /// offer to leave.
+    fn set_up(&mut self, conversation: ConversationId) -> String {
+        let mut text = self.creation.finished();
+        self.conversation = Some(conversation);
+        if std::mem::take(&mut self.creator) {
+            self.leaving = true;
+            text.push_str(SET_UP);
+        }
+        self.block(text)
+    }
+
     /// `text` on lines of its own, ending any streamed line first.
     fn block(&mut self, text: String) -> String {
+        if text.is_empty() {
+            return text;
+        }
         let mut out = self.end_line();
         out.push_str(&text);
         out
@@ -430,10 +542,10 @@ impl ChatState {
                 self.reopen(&question);
             }
             Subject::Conversation(_) => self.awaiting_turn = false,
+            Subject::Capability(request) => self.requests.refused(&request),
             Subject::Decision(_)
             | Subject::View(_)
             | Subject::Activity(_)
-            | Subject::Capability(_)
             | Subject::Specialist(_)
             | Subject::BugReport
             | Subject::File(_) => {}
@@ -656,9 +768,13 @@ impl ChatState {
         }
     }
 
-    /// A notice, unless it only repeats the refusal just printed.
+    /// A notice, unless it only repeats the refusal just printed. A warning
+    /// or an error ends the wait for a single reply other than the setup
+    /// report, as it may be all a refused command gets; a note ends none.
     fn notice(&mut self, level: NoticeLevel, text: &str) -> String {
-        self.end_waits();
+        if level != NoticeLevel::Info && self.awaiting != Some(Reply::Setup) {
+            self.awaiting = None;
+        }
         let alert = Alert::Notice(text.to_string());
         if self.last_alert.replace(alert) == Some(Alert::Refusal(text.to_string())) {
             return String::new();
@@ -666,7 +782,8 @@ impl ChatState {
         self.block(format!("{}: {text}\n", notice_prefix(level)))
     }
 
-    /// A notice is how the service refuses a command: stop waiting for it.
+    /// A notice in the conversation is how the service refuses a message:
+    /// stop waiting for it.
     fn end_waits(&mut self) {
         self.awaiting = None;
         self.awaiting_turn = false;
@@ -678,8 +795,37 @@ impl ChatState {
         if std::mem::take(&mut self.confirming_all) {
             return self.confirmed_all(&input);
         }
+        if let Some(key_for) = self.pending_key.take() {
+            return self.key_plan(key_for, input);
+        }
+        if std::mem::take(&mut self.leaving) && input == Input::Empty {
+            return Plan::Quit;
+        }
+        let terminal = self.terminal;
         match input {
             Input::Empty => Plan::Say(String::new()),
+            Input::Usage(usage) => Plan::Say(usage.to_string()),
+            Input::Requests => Plan::Say(self.requests.list()),
+            Input::Research { request, brave_key } => {
+                let act = self.requests.research(request, brave_key, terminal);
+                self.act(act)
+            }
+            Input::Connect(request) => {
+                let act = self.requests.connect(request, terminal);
+                self.act(act)
+            }
+            Input::Script { request, approve } => {
+                let act = self.requests.script(request, approve, terminal);
+                self.act(act)
+            }
+            Input::Decline(request) => {
+                let act = self.requests.decline(request);
+                self.act(act)
+            }
+            Input::Dismiss(request) => {
+                let act = self.requests.dismiss(request);
+                self.act(act)
+            }
             Input::Quit => Plan::Quit,
             Input::Help => Plan::Say(HELP.to_string()),
             Input::Unknown(name) => {
@@ -705,6 +851,34 @@ impl ChatState {
                 Some(command) => Plan::send(command, Wait::Settle),
                 None => Plan::Say(NO_CONVERSATION.to_string()),
             },
+        }
+    }
+
+    /// What a model request's answer comes to: its commands are sent, and
+    /// the session waits for the service to take them up.
+    fn act(&mut self, act: Act) -> Plan {
+        match act {
+            Act::Say(text) => Plan::Say(text),
+            Act::Send(commands) => Plan::SendAll {
+                commands,
+                wait: Wait::Settle,
+            },
+            Act::Key(key_for, ask) => {
+                self.pending_key = Some(key_for);
+                Plan::Say(ask)
+            }
+        }
+    }
+
+    /// The line after a model request asked for a key: the key, wrapped as
+    /// a [`Secret`] at once. Anything but a plain line sends nothing.
+    fn key_plan(&mut self, key_for: KeyFor, input: super::input::Input) -> Plan {
+        match input {
+            super::input::Input::Message(key) => {
+                let act = self.requests.keyed(key_for, Secret::new(key));
+                self.act(act)
+            }
+            _ => Plan::Say(NO_KEY.to_string()),
         }
     }
 

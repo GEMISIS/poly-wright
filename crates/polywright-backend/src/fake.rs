@@ -665,6 +665,7 @@ impl Reasoner for ScriptedReasoner {
 pub struct FakeCredentials {
     key: Mutex<Option<Secret>>,
     stored: Mutex<Vec<Secret>>,
+    announce: Mutex<Option<crate::SlowRead>>,
 }
 
 impl FakeCredentials {
@@ -673,7 +674,22 @@ impl FakeCredentials {
         Self {
             key: Mutex::new(key),
             stored: Mutex::new(Vec::new()),
+            announce: Mutex::new(None),
         }
+    }
+
+    /// Play a slow read from the OS credential store: tell whoever asked
+    /// to hear of one ([`CredentialProvider::announce_slow_reads`]) `text`.
+    /// Answers whether anyone had asked.
+    pub fn read_slowly(&self, text: &str) -> bool {
+        let announce = self
+            .announce
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        announce
+            .map(|announce| announce(text.to_string()))
+            .is_some()
     }
 
     /// Every key stored so far.
@@ -718,6 +734,10 @@ impl CredentialProvider for FakeCredentials {
             .push(key.clone());
         *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
         Ok(())
+    }
+
+    fn announce_slow_reads(&self, announce: crate::SlowRead) {
+        *self.announce.lock().unwrap_or_else(|e| e.into_inner()) = Some(announce);
     }
 }
 

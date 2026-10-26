@@ -797,6 +797,20 @@ fn the_fake_credentials_survive_poisoned_locks() {
     credentials.store(&key).unwrap();
     assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
     assert_eq!(credentials.stored(), vec![key]);
+    poison(&credentials.announce);
+    credentials.announce_slow_reads(Arc::new(|_| {}));
+    assert!(credentials.read_slowly("still heard"));
+}
+
+#[test]
+fn fake_credentials_announce_a_slow_read_once_asked_to() {
+    let credentials = FakeCredentials::new(None);
+    assert!(!credentials.read_slowly("nobody hears this"));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    credentials.announce_slow_reads(Arc::new(move |text| sink.lock().unwrap().push(text)));
+    assert!(credentials.read_slowly("approve the prompt"));
+    assert_eq!(*heard.lock().unwrap(), ["approve the prompt"]);
 }
 
 #[test]

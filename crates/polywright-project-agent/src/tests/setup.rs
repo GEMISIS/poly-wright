@@ -760,3 +760,25 @@ fn a_scan_can_be_cancelled_or_fail() {
     assert!(message.ends_with("does not exist"), "{message}");
     assert_eq!(events[0], Event::SummaryLoaded(Err(message.clone())));
 }
+
+#[test]
+fn a_slow_key_read_is_announced_as_a_note() {
+    let mut h = Rig::new(Vec::new()).start();
+    // Once the service answers, it has asked to hear of slow reads.
+    h.send(Command::LoadSetup);
+    h.setup();
+    assert!(
+        h.rig
+            .credentials
+            .inner
+            .read_slowly("approve the macOS prompt")
+    );
+    let note = h.next("the note", &|e| matches!(e, Event::Notice { .. }));
+    assert_eq!(
+        note,
+        Event::Notice {
+            level: NoticeLevel::Info,
+            text: "approve the macOS prompt".to_string(),
+        }
+    );
+}

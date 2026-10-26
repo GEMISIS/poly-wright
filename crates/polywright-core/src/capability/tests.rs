@@ -457,10 +457,18 @@ fn the_types_round_trip_through_json() {
             steps: Vec::new(),
         },
         sources: vec!["https://acme.dev/docs".to_string()],
+        serves: vec!["mesh".to_string()],
     };
     let back: ScoutFinding =
         serde_json::from_str(&serde_json::to_string(&finding).unwrap()).unwrap();
     assert_eq!(back, finding);
+    // An older finding, which never said what its models serve.
+    let older = serde_json::json!({
+        "summary": "x",
+        "how": {"kind": "sign_in", "provider": "codex"},
+    });
+    let older: ScoutFinding = serde_json::from_value(older).unwrap();
+    assert_eq!(older.serves, Vec::<String>::new());
 }
 
 #[test]
