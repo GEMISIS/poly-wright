@@ -177,14 +177,20 @@ impl Service {
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
+        // An animation's staged frames and key pose are its own to assemble
+        // ([`Service::land_animation`]), never parts of their own.
+        let staged = |output: &RunOutput| {
+            output.path.starts_with(&format!("{STAGING}/")) && landing.plan.animation.is_some()
+        };
+        let outputs: Vec<&RunOutput> = outputs.iter().filter(|output| !staged(output)).collect();
+        let lone = lone(landing, &outputs);
+        // Why each file that fits nowhere was left out: said when none of
+        // the media the plan makes landed, which is when the task fails
+        // saying its notes say why ([`nothing_landed`]).
+        let mut unkept = Vec::new();
         for output in outputs {
-            // An animation's staged frames and key pose are its own to
-            // assemble ([`Service::land_animation`]), never parts of their own.
-            let staged = output.path.starts_with(&format!("{STAGING}/"));
-            if staged && landing.plan.animation.is_some() {
-                continue;
-            }
-            let Some((kind, slot, mime)) = place(landing, output) else {
+            let Some((kind, slot, mime)) = place(landing, output, lone) else {
+                unkept.push(unplaced(landing, output));
                 continue;
             };
             let taken = keys.entry(kind.kind.clone()).or_default();
@@ -243,6 +249,11 @@ impl Service {
                 }
                 Err(problem) => notes.push(format!("\"{}\" wasn't kept: {problem}", output.name)),
             }
+        }
+        // An animation says its own ([`Service::land_animation`]).
+        let animated = landing.plan.animation.is_some();
+        if landed == 0 && !landing.plan.makes.is_empty() && !animated {
+            notes.extend(unkept);
         }
         let mut kept = Vec::new();
         for (key, item) in made {
@@ -384,21 +395,17 @@ pub(crate) const STILL_FORMATS: [&str; 2] = ["image/png", "image/jpeg"];
 fn place<'a>(
     landing: &'a Landing<'_>,
     output: &RunOutput,
+    lone: bool,
 ) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
-    let slots = filled(landing.plan, &landing.catalog, &output.name);
+    let slots = filled(landing.plan, &landing.catalog, &output.name, lone);
     let fits = |mime: &MimeType| {
         slots
             .iter()
             .find(|(_, slot)| mime.matches_any(&slot.accepts))
             .map(|(kind, slot)| (*kind, *slot, mime.clone()))
     };
-    let redrawn = || {
-        STILL_FORMATS
-            .iter()
-            .filter_map(|still| MimeType::parse(still).ok())
-            .find_map(|still| fits(&still))
-    };
+    let redrawn = || redrawn_for(&fits);
     let found = fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten());
     // A picture its slot makes demands of is kept as PNG, which has alpha.
     match found {
@@ -409,17 +416,88 @@ fn place<'a>(
     }
 }
 
+/// The first of [`STILL_FORMATS`] `fits` keeps a picture as, redrawn.
+fn redrawn_for<T>(fits: &impl Fn(&MimeType) -> Option<T>) -> Option<T> {
+    STILL_FORMATS
+        .iter()
+        .filter_map(|still| MimeType::parse(still).ok())
+        .find_map(|still| fits(&still))
+}
+
+/// Whether `slot` keeps a file of the type `mime`: as it is, or for a
+/// picture, redrawn.
+fn takes(slot: &PartSlot, mime: &str) -> bool {
+    let Ok(mime) = MimeType::parse(mime) else {
+        return false;
+    };
+    let fits = |mime: &MimeType| mime.matches_any(&slot.accepts).then_some(());
+    fits(&mime).is_some() || (mime.kind() == "image" && redrawn_for(&fits).is_some())
+}
+
+/// Whether `outputs` hold exactly one file of a type the slot the dispatch
+/// named takes: that file is the slot's, whatever the run called it (a
+/// spell's icon the run named `sprite`).
+fn lone(landing: &Landing<'_>, outputs: &[&RunOutput]) -> bool {
+    let plan = landing.plan;
+    let (Some(named), Some(target)) = (&plan.slot, &plan.target) else {
+        return false;
+    };
+    let Some(slot) = landing.catalog.slot(target.kind.as_str(), named) else {
+        return false;
+    };
+    let fit = outputs.iter().filter(|output| takes(slot, &output.mime));
+    fit.count() == 1
+}
+
+/// Why `output` landed nowhere, as the task's note says it.
+fn unplaced(landing: &Landing<'_>, output: &RunOutput) -> String {
+    let plan = landing.plan;
+    let into = match (&plan.target, &plan.slot) {
+        (Some(key), Some(slot)) => format!("{key}'s {slot}"),
+        (Some(key), None) => key.to_string(),
+        (None, _) => "the kinds this agent makes".to_string(),
+    };
+    let stem = output
+        .name
+        .rsplit_once('.')
+        .map_or(&*output.name, |(stem, _)| stem);
+    let stem = stem.trim().to_lowercase();
+    let named = plan
+        .slot
+        .as_ref()
+        .filter(|slot| **slot != stem)
+        .filter(|_| {
+            let made = plan
+                .produces
+                .iter()
+                .flat_map(|kind| kind.slots(&landing.catalog));
+            made.into_iter().any(|slot| slot.name == stem)
+        });
+    match named {
+        Some(_) => format!(
+            "\"{}\" wasn't kept: it is named for the {stem} slot, and this task fills {into}.",
+            output.name
+        ),
+        None => format!(
+            "\"{}\" wasn't kept: it is {}, and nothing this task fills ({into}) takes that.",
+            output.name, output.mime
+        ),
+    }
+}
+
 /// The slots a file the run called `name` may fill, of the kinds `plan`
 /// fills ([`aimed`]), in order: only the plan's own slot when the dispatch
 /// named one; else, when `name` (less its extension) names a slot of a kind
 /// the agent makes, only that slot, so a run that made a level's
 /// background and a chapter's illustration fills each with its own, and a
 /// task aimed at the level keeps no illustration; else every one. A file
-/// named for a slot other than the plan's fills nothing.
+/// named for a slot other than the plan's fills nothing, unless it is
+/// `lone`: the one file the run made that the plan's slot takes.
 fn filled<'a>(
     plan: &'a ItemPlan,
     catalog: &'a KindCatalog,
     name: &str,
+    lone: bool,
 ) -> Vec<(&'a KindRef, &'a PartSlot)> {
     let all = |kinds: Vec<&'a KindRef>| -> Vec<(&'a KindRef, &'a PartSlot)> {
         let pairs = kinds.into_iter().flat_map(|kind| {
@@ -439,7 +517,7 @@ fn filled<'a>(
         .then_some(stem);
     let named = match (&plan.slot, by_name) {
         // A file named for another slot is not what this task fills.
-        (Some(slot), Some(other)) if *slot != other => return Vec::new(),
+        (Some(slot), Some(other)) if *slot != other && !lone => return Vec::new(),
         (Some(slot), _) => slot.clone(),
         (None, Some(other)) => other,
         (None, None) => return slots,

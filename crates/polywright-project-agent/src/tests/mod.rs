@@ -27,6 +27,7 @@ mod landing;
 mod media_lands;
 mod media_purpose;
 mod media_routing;
+mod media_tools;
 mod mime_rows;
 mod panel_files;
 mod panels;

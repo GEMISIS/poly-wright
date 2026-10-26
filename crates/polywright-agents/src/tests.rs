@@ -2293,6 +2293,9 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "not a generic generator",
         "\"output_routing\": {\"image/*\": \"<region>\"}",
         "\"tools\": [\"submit_output\"] (an output stage is granted",
+        // A media model takes no tools, and its prompt is the brief.
+        "A stage that makes media names no tools: \"tools\": [], or [\"submit_output\"]",
+        "\"prompt_regions\" naming the regions its brief is written into",
         "\"required\": true",
         "with \"accepts\" set to that slot's types",
         "Use `resolved_models` as evidence about which models can make or read the type and purpose",

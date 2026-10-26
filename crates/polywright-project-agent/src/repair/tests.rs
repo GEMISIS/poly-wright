@@ -4,6 +4,7 @@
 
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::task::MADE_REGION;
 
 use super::*;
 
@@ -973,4 +974,44 @@ fn a_stage_that_makes_music_and_sound_effects_is_told_to_split_and_split_stages_
     assert_eq!(stages[2].purpose.as_deref(), Some("sound_effect"));
     // "sound" alone no longer says sound effects.
     assert_eq!(stages[3].purpose, None);
+}
+
+#[test]
+fn a_media_stage_with_no_brief_region_prompts_from_what_leads_into_it() {
+    let registry = MimeRegistry::builtin();
+    let region = |name: &str| json!({"name": name, "kind": "pinned"});
+    let mut graph = json!({
+        "layout": {"regions": [
+            region("task"), region("briefs"), region("review"), region("items"),
+            region(MADE_REGION), region("notes"),
+            {"name": "clip", "kind": "pinned", "accepts": ["audio/*"]},
+        ]},
+        "edges": [
+            {"name": "ready", "from": "plan", "to": "render",
+             "gate": {"require_region_updated": "notes"}},
+            {"name": "again", "from": "check", "to": "render",
+             "gate": {"require_regions": ["review"]}},
+            {"name": "self", "from": "render", "to": "render"},
+            {"name": "on", "from": "render", "to": "check"},
+        ],
+        "stages": [
+            {"name": "plan", "tool_routing": {"tool_regions": {
+                "context_write": "briefs", "context_append": "items", "read_file": "files"}}},
+            {"name": "render", "prompt_regions": ["ghost"], "output_routing": {"audio/*": "clip"}},
+            {"name": "check", "tool_routing": {"tool_regions": {"context_append": MADE_REGION}}},
+        ],
+    });
+    assert!(media_stages(&mut graph, &registry));
+    // What the planner writes and the gates wait for, in the layout's order;
+    // never what PolyWright declares on every agent, nor where made media lands.
+    assert_eq!(
+        graph["stages"][1]["prompt_regions"],
+        json!(["briefs", "review", "notes"])
+    );
+    assert!(!media_stages(&mut graph, &registry));
+    // With nothing leading into it, a prompt of regions it can't see is dropped.
+    graph["edges"] = json!([]);
+    graph["stages"][1]["prompt_regions"] = json!(["ghost"]);
+    assert!(media_stages(&mut graph, &registry));
+    assert_eq!(graph["stages"][1].get("prompt_regions"), None);
 }

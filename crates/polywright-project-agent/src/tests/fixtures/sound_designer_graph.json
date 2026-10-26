@@ -1,0 +1,580 @@
+{
+ "description": "Spellbound audio: spell sound effects and level music themes.",
+ "edges": [
+  {
+   "from": "brief",
+   "name": "music_briefs_ready",
+   "to": "music"
+  },
+  {
+   "from": "brief",
+   "name": "sfx_briefs_ready",
+   "to": "spell_sound"
+  },
+  {
+   "from": "music",
+   "name": "music_candidates_ready",
+   "to": "verify"
+  },
+  {
+   "from": "music",
+   "name": "music_error",
+   "to": "verify",
+   "when": "error"
+  },
+  {
+   "from": "spell_sound",
+   "name": "sfx_candidates_or_pending",
+   "to": "verify"
+  },
+  {
+   "from": "spell_sound",
+   "name": "sfx_waiting_for_model",
+   "to": "verify",
+   "when": "dead_end"
+  },
+  {
+   "from": "verify",
+   "gate": {
+    "max_attempts": 1,
+    "message": "Record the rejected candidate, the failed check and the tightened brief in review (context_append) before regenerating.",
+    "require_regions": [
+     "review"
+    ]
+   },
+   "hint": "A music candidate failed once and a tightened brief is recorded in review.",
+   "name": "regenerate_music",
+   "to": "music"
+  },
+  {
+   "from": "verify",
+   "gate": {
+    "max_attempts": 1,
+    "message": "Record the rejected candidate, the failed check and the tightened brief in review (context_append) before regenerating. Never regenerate while no sound-effect model is connected.",
+    "require_regions": [
+     "review"
+    ]
+   },
+   "hint": "A sound-effect candidate failed once, a sound-effect model is now connected, and a tightened brief is recorded in review.",
+   "name": "regenerate_sfx",
+   "to": "spell_sound"
+  }
+ ],
+ "entry": "brief",
+ "inputs": [
+  {
+   "binds": [
+    {
+     "region": "task"
+    }
+   ],
+   "description": "The audio work to do: which spells need a sound effect and/or which levels need a music theme, and why.",
+   "name": "task",
+   "required": true,
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "constraints"
+    }
+   ],
+   "description": "Limits on this work, one per line, such as moods to avoid or items to skip.",
+   "name": "constraints",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "acceptance"
+    }
+   ],
+   "description": "What finished audio covers, one point per line.",
+   "name": "acceptance",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "project"
+    }
+   ],
+   "description": "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences.",
+   "name": "project",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "request"
+    }
+   ],
+   "description": "The user's latest messages, for intent.",
+   "name": "request",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "autonomy"
+    }
+   ],
+   "description": "How much the user wants to be consulted: autonomy level and per-category rules.",
+   "name": "autonomy",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "items"
+    }
+   ],
+   "description": "The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.",
+   "name": "items",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "media"
+    }
+   ],
+   "description": "Which models make and read the project's media, and which agents.",
+   "name": "media",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "panel"
+    }
+   ],
+   "description": "The title of the panel the user started this task from.",
+   "name": "panel",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "maintained"
+    }
+   ],
+   "description": "The files the project's panels show, and the panel each feeds.",
+   "name": "maintained",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "focus"
+    }
+   ],
+   "description": "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.",
+   "name": "focus",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  },
+  {
+   "binds": [
+    {
+     "region": "project_map"
+    }
+   ],
+   "description": "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.",
+   "name": "project_map",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   }
+  }
+ ],
+ "layout": {
+  "regions": [
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "task",
+    "required": true,
+    "required_message": "This sound designer needs a task: which spells and levels need audio."
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "constraints"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "acceptance"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "project"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "request"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "autonomy"
+   },
+   {
+    "accepts": [
+     "audio/*",
+     "text/*",
+     "application/*"
+    ],
+    "budget": "7%",
+    "description": "Files of the items this task works on and candidate audio.",
+    "kind": "pinned",
+    "name": "attachments"
+   },
+   {
+    "budget": "3%",
+    "kind": "pinned",
+    "name": "architecture",
+    "seed": {
+     "files": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "ARCHITECTURE.md",
+      "DESIGN.md",
+      "README.md"
+     ]
+    }
+   },
+   {
+    "budget": "5%",
+    "kind": "pinned",
+    "name": "briefs"
+   },
+   {
+    "budget": "3%",
+    "kind": "pinned",
+    "name": "review"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "error_report"
+   },
+   {
+    "budget": {
+     "max": 24000,
+     "percent": "28%"
+    },
+    "compact_at": 0.8,
+    "kind": "compacting",
+    "name": "files"
+   },
+   {
+    "budget": {
+     "max": 24000,
+     "percent": "2%"
+    },
+    "kind": {
+     "kind": "compact_history",
+     "source": "files"
+    },
+    "name": "files_history"
+   },
+   {
+    "budget": {
+     "max": 24000,
+     "percent": "18%"
+    },
+    "kind": {
+     "eviction": {
+      "bulk": 20
+     },
+     "kind": "sliding_window",
+     "max_items": 40
+    },
+    "name": "conversation"
+   },
+   {
+    "accepts": [
+     "image/*",
+     "audio/*"
+    ],
+    "budget": "4%",
+    "kind": "pinned",
+    "name": "spell",
+    "volatility": "stable"
+   },
+   {
+    "accepts": [
+     "image/*",
+     "audio/*"
+    ],
+    "budget": "4%",
+    "kind": "pinned",
+    "name": "level",
+    "volatility": "stable"
+   },
+   {
+    "budget": "2%",
+    "kind": "pinned",
+    "name": "items",
+    "volatility": "stable"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "media",
+    "volatility": "stable"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "panel",
+    "volatility": "stable"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "maintained",
+    "volatility": "stable"
+   },
+   {
+    "budget": "1%",
+    "kind": "pinned",
+    "name": "focus",
+    "volatility": "stable"
+   },
+   {
+    "budget": "3%",
+    "kind": "pinned",
+    "name": "project_map",
+    "volatility": "stable"
+   }
+  ],
+  "total_budget_tokens": 0
+ },
+ "stages": [
+  {
+   "allow_blocking_tools": true,
+   "description": "Read spell, level and chapter items and write one audio brief per spell and per level.",
+   "max_iterations": 30,
+   "max_revisits": 2,
+   "model": {
+    "allow_user_default": false,
+    "effort": "medium",
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "muse-wonder-1.0"
+     }
+    ]
+   },
+   "name": "brief",
+   "system_prompt": "Read the spell, level and chapter items and write one audio brief per spell and per level into briefs.",
+   "tool_routing": {
+    "default_region": "conversation",
+    "keep_results": true,
+    "tool_regions": {
+     "context_append": "briefs",
+     "context_read": "conversation",
+     "context_write": "briefs",
+     "list_dir": "files",
+     "read_file": "files",
+     "read_files": "files"
+    }
+   },
+   "tools": [
+    "read_file",
+    "read_files",
+    "list_dir",
+    "context_write",
+    "context_append",
+    "context_read"
+   ]
+  },
+  {
+   "allow_blocking_tools": false,
+   "description": "Generate one looping-feeling music theme per level brief.",
+   "hide": [
+    "attachments",
+    "architecture",
+    "files",
+    "files_history",
+    "conversation",
+    "review",
+    "error_report",
+    "task",
+    "constraints",
+    "acceptance",
+    "project",
+    "request",
+    "autonomy"
+   ],
+   "max_iterations": 5,
+   "max_revisits": 3,
+   "model": {
+    "allow_user_default": false,
+    "effort": "medium",
+    "models": [
+     {
+      "model": "lyria-3-clip-preview"
+     },
+     {
+      "model": "lyria-3-pro-preview"
+     },
+     {
+      "model": "lyria-3.5"
+     }
+    ]
+   },
+   "name": "music",
+   "prompt_regions": [
+    "briefs"
+   ],
+   "reset": [
+    "conversation"
+   ],
+   "system_prompt": "Compose one looping background music theme per level from the level briefs.",
+   "tool_routing": {
+    "default_region": "conversation",
+    "keep_results": true,
+    "tool_regions": {
+     "context_read": "conversation"
+    }
+   },
+   "tools": [
+    "context_read"
+   ]
+  },
+  {
+   "allow_blocking_tools": true,
+   "description": "Record spell sound effects as pending until a sound-effect model is connected.",
+   "max_iterations": 30,
+   "max_revisits": 3,
+   "model": {
+    "allow_user_default": false,
+    "effort": "medium",
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     }
+    ]
+   },
+   "name": "spell_sound",
+   "system_prompt": "Record each spell as pending a sound-effect model until one is connected.",
+   "tool_routing": {
+    "default_region": "conversation",
+    "keep_results": true,
+    "tool_regions": {
+     "context_append": "review",
+     "context_read": "conversation",
+     "context_write": "review",
+     "list_dir": "files",
+     "read_file": "files",
+     "read_files": "files"
+    }
+   },
+   "tools": [
+    "context_read",
+    "context_write",
+    "context_append",
+    "read_file",
+    "read_files",
+    "list_dir"
+   ]
+  },
+  {
+   "allow_complete": true,
+   "description": "Listen-check candidates, file accepted audio, and submit the report.",
+   "max_iterations": 30,
+   "mode": "output",
+   "model": {
+    "allow_user_default": false,
+    "effort": "medium",
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "muse-spark-open"
+     },
+     {
+      "model": "muse-wonder-1.0"
+     }
+    ]
+   },
+   "name": "verify",
+   "output": {
+    "format": "markdown",
+    "instructions": "Verdict: PASS or Verdict: FAIL - reason as first line. Then sections: Delivered (per item: id, slot, path, model, brief summary); Pending (spells waiting for sound-effect model); Rejected (twice-failed candidates and why); Beyond the focus: what changed outside focus and why, or Nothing."
+   },
+   "require_output": true,
+   "system_prompt": "Listen-check the candidates, file accepted audio and submit the report.",
+   "tool_routing": {
+    "default_region": "conversation",
+    "keep_results": true,
+    "tool_regions": {
+     "context_append": "review",
+     "context_read": "conversation",
+     "context_write": "review",
+     "list_dir": "files",
+     "read_file": "files",
+     "read_files": "files",
+     "write_file": "conversation"
+    }
+   },
+   "tools": [
+    "submit_output"
+   ]
+  }
+ ],
+ "title": "Sound Designer",
+ "tool_permissions": {
+  "bash": "deny",
+  "context_export": "deny",
+  "edit_file": "deny",
+  "install_global_tool": "deny",
+  "install_self_tool": "deny",
+  "list_dir": "allow",
+  "read_file": "allow",
+  "read_files": "allow",
+  "shell": "deny",
+  "write_file": "deny"
+ }
+}

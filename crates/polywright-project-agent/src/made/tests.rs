@@ -161,3 +161,41 @@ fn the_families_an_agent_keeps_come_from_its_produced_slots() {
     );
     assert_eq!(family("audio/mpeg"), "audio/*");
 }
+
+#[test]
+fn a_stage_whose_model_makes_the_media_names_no_tool_but_submit_output() {
+    let mut graph = json!({"stages": [
+        // Lyria, told it may read context: it answers with text, never audio.
+        {"name": "music", "tools": ["context_read"], "allow_blocking_tools": false,
+         "tool_routing": {"default_region": "conversation", "tool_regions": {"context_read": "conversation"}},
+         "model": {"models": [{"model": "lyria-3-clip-preview"}]}},
+        // Already routing what it makes, and an output stage.
+        {"name": "film", "mode": "output", "tools": ["submit_output", "read_file"],
+         "tool_routing": {"default_region": "conversation"},
+         "model": {"models": [{"model": "veo-3"}]},
+         "output_routing": {"video/*": "clips"}},
+        // Nothing to drop.
+        {"name": "draw", "tools": [], "model": {"models": [{"model": "brush-1"}]}},
+        {"name": "plain", "model": {"models": [{"model": "brush-1"}]}},
+        // A text model keeps its tools.
+        {"name": "brief", "tools": ["context_write"],
+         "model": {"models": [{"model": "muse-spark-1.3"}]}},
+    ]});
+    let wanted = ["audio/*", "video/*", "image/*"].map(String::from);
+    assert_eq!(
+        route(&mut graph, &models(), &wanted),
+        ["music", "draw", "plain"]
+    );
+    let music = &graph["stages"][0];
+    assert_eq!(music["tools"], json!([]));
+    assert_eq!(music.get("tool_routing"), None);
+    assert_eq!(music.get("allow_blocking_tools"), None);
+    assert_eq!(music["output_routing"], json!({"audio/*": MADE_REGION}));
+    let film = &graph["stages"][1];
+    assert_eq!(film["tools"], json!(["submit_output"]));
+    assert_eq!(film.get("tool_routing"), None);
+    assert_eq!(film["output_routing"], json!({"video/*": "clips"}));
+    assert_eq!(graph["stages"][2]["tools"], json!([]));
+    assert_eq!(graph["stages"][3].get("tools"), None);
+    assert_eq!(graph["stages"][4]["tools"], json!(["context_write"]));
+}
