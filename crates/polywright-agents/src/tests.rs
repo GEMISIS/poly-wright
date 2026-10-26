@@ -3536,3 +3536,39 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
         json!(["mime", "family", "is_text", "extensions", "why"])
     );
 }
+
+#[test]
+fn the_creator_s_prompts_pick_models_with_find_models_and_keep_one_purpose_a_stage() {
+    let graph = catalog().agent_creator.graph;
+    let prompt = |name: &str| {
+        let stage = graph["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .unwrap();
+        let text = stage["system_prompt"].as_str().unwrap();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    for name in ["study", "plan", "review"] {
+        assert!(prompt(name).contains("polywright__find_models"), "{name}");
+    }
+    let study = prompt("study");
+    assert!(study.contains("Text formats (toml, yaml, json, xml, csv, source code"));
+    assert!(study.contains("register it with polywright__register_mime_type"));
+    assert!(study.contains("\"user_confirmed\": true"));
+    let plan = prompt("plan");
+    assert!(plan.contains("never plan a model it marks unfit"));
+    assert!(plan.contains("sound effects and music are separate stages"));
+    assert!(plan.contains("plan the best maker find_models lists and say so"));
+    assert!(prompt("review").contains("split sound effects and music into separate stages"));
+    let design = prompt("design");
+    for phrase in [
+        "never list them as needs",
+        "Never declare a model find_models marked unfit",
+        "declare the best maker find_models listed and say so in model_reason",
+        "Exactly one purpose per stage that makes media",
+    ] {
+        assert!(design.contains(phrase), "{phrase}");
+    }
+}
