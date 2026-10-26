@@ -25,7 +25,7 @@ pub use backend::{
     McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest,
     TaskSink, WorkerOutput, github_server,
 };
-pub use credentials::{CredentialError, CredentialProvider};
+pub use credentials::{CredentialError, CredentialProvider, SlowRead};
 pub use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
 pub use reasoner::{
     BlobSource, CancelToken, FetchBlob, Reasoner, ReasonerError, StopReason, ToolSpec, TurnEvent,

@@ -17,15 +17,26 @@
 //! already have; it is reported as [`CredentialError::StoreUnavailable`]
 //! instead, and the status detail says to unlock the store.
 //!
+//! The OS may ask the user before a read: macOS shows a keychain prompt
+//! before PolyWright reads an item another app filed, and the read waits on
+//! it. Once someone asks to hear of that
+//! ([`CredentialProvider::announce_slow_reads`]), a read of an item that is
+//! still waiting after [`SLOW_READ`] is announced, in words that say to
+//! approve the prompt, so the wait never looks like a hang.
+//!
 //! Every read and write goes through the injected [`StoreOpener`] and
 //! [`EnvReader`], so tests drive this module against keyring-core's in-memory
 //! mock store and a fake environment, and never reach the OS store or the
 //! process environment. [`KeyringCredentials::system`] wires in the real ones.
 
-use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use keyring_core::CredentialStore;
-use polywright_backend::{CredentialError, CredentialProvider, CredentialStatus, KeyOrigin};
+use polywright_backend::{
+    CredentialError, CredentialProvider, CredentialStatus, KeyOrigin, SlowRead,
+};
 use polywright_core::Secret;
 use polywright_core::profile::{Profile, SANDBOX_NAME};
 use polywright_core::settings::CredentialSource;
@@ -39,6 +50,11 @@ pub type EnvReader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// it cannot. Called on every access, so a store that becomes available later
 /// is picked up.
 pub type StoreOpener = Box<dyn Fn() -> Result<Arc<CredentialStore>, String> + Send + Sync>;
+
+/// How long a read from the OS credential store may take before it is
+/// announced as possibly waiting on a prompt. A read the OS lets through
+/// takes milliseconds; a prompt waits on a person.
+pub const SLOW_READ: Duration = Duration::from_millis(300);
 
 /// What Leviath does with keys, for a user whose Leviath key PolyWright cannot see.
 const LEVIATH_KEEPS_FILES: &str = "Leviath keeps its keys in its own config file unless \
@@ -106,6 +122,13 @@ pub struct KeyringCredentials {
     open: StoreOpener,
     env: EnvReader,
     scope: KeyScope,
+    /// Who hears of a slow read, once someone asked to.
+    announce: Mutex<Option<SlowRead>>,
+    /// How long a read takes before it is announced.
+    slow_after: Duration,
+    /// The operating system, as [`std::env::consts::OS`] names it, for
+    /// what the announcement calls the store.
+    os: &'static str,
 }
 
 impl KeyringCredentials {
@@ -136,6 +159,19 @@ impl KeyringCredentials {
             open,
             env,
             scope: KeyScope::real(),
+            announce: Mutex::new(None),
+            slow_after: SLOW_READ,
+            os: std::env::consts::OS,
+        }
+    }
+
+    /// These credentials, announcing a read that takes longer than `after`,
+    /// in the words for `os`; for tests.
+    pub fn slow_after(self, after: Duration, os: &'static str) -> Self {
+        Self {
+            slow_after: after,
+            os,
+            ..self
         }
     }
 
@@ -191,12 +227,26 @@ impl KeyringCredentials {
 
     /// The key filed under `service`, if there is one.
     fn read_item(&self, service: &str) -> Result<Option<Secret>, String> {
-        let store = (self.open)()?;
-        interpret_get(
-            store
-                .build(service, META_ACCOUNT, None)
-                .and_then(|entry| entry.get_password()),
-        )
+        let read = || {
+            let store = (self.open)()?;
+            interpret_get(
+                store
+                    .build(service, META_ACCOUNT, None)
+                    .and_then(|entry| entry.get_password()),
+            )
+        };
+        let announce = self
+            .announce
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match announce {
+            Some(announce) => {
+                let text = slow_read_text(service, self.os);
+                watched(self.slow_after, Box::new(move || announce(text)), &read)
+            }
+            None => read(),
+        }
     }
 
     /// What the Setup panel says about the key.
@@ -286,6 +336,10 @@ impl CredentialProvider for KeyringCredentials {
         })
     }
 
+    fn announce_slow_reads(&self, announce: SlowRead) {
+        *self.announce.lock().unwrap_or_else(PoisonError::into_inner) = Some(announce);
+    }
+
     fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         let value = key.expose().trim();
         if value.is_empty() {
@@ -301,6 +355,38 @@ impl CredentialProvider for KeyringCredentials {
             ))
         })
     }
+}
+
+/// What a slow read of the item filed under `service` is announced with, in
+/// the words for `os`.
+pub fn slow_read_text(service: &str, os: &str) -> String {
+    match os {
+        "macos" => format!(
+            "Reading the Meta key from the keychain ({service}): approve the macOS prompt if \
+             one appears."
+        ),
+        _ => format!(
+            "Reading the Meta key from the OS credential store ({service}): approve the \
+             system prompt if one appears."
+        ),
+    }
+}
+
+/// Run `read`, calling `announce` (on a thread of its own) if it is still
+/// running after `after`.
+fn watched<T>(after: Duration, announce: Box<dyn FnOnce() + Send>, read: &dyn Fn() -> T) -> T {
+    let (done, finished) = mpsc::channel::<()>();
+    let watcher = std::thread::spawn(move || {
+        if finished.recv_timeout(after) == Err(RecvTimeoutError::Timeout) {
+            announce();
+        }
+    });
+    let value = read();
+    drop(done);
+    // The watcher returns as soon as `done` is dropped, unless it is
+    // announcing, which takes no time.
+    let _ = watcher.join();
+    value
 }
 
 /// Where a key may be.

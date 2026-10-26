@@ -396,7 +396,7 @@ fn other_lines_typed_during_a_wait_are_taken_after_it() {
 }
 
 #[test]
-fn piped_input_is_taken_a_line_at_a_time() {
+fn piped_input_is_read_during_a_wait_but_taken_a_line_at_a_time() {
     let service = chatty();
     let run = interrupted(
         &service,
@@ -410,7 +410,7 @@ fn piped_input_is_taken_a_line_at_a_time() {
         run.outcome.out,
         format!("{}{PROMPT}agent: Hi there\n{PROMPT}", opening())
     );
-    assert_eq!(run.left, 1, "nothing is looked at during a wait");
+    assert_eq!(run.left, 0, "the /quit was read during the wait");
 }
 
 #[test]
@@ -501,4 +501,205 @@ fn a_stop_that_cannot_be_sent_or_shown_fails_the_session() {
         format!("{:#}", run.outcome.result.unwrap_err()),
         "could not write the output: broken pipe"
     );
+}
+
+#[test]
+fn stop_piped_in_during_a_turn_stops_it_at_once() {
+    let service = slow();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![line("/stop")],
+        false,
+        &mut io::sink(),
+    );
+    run.outcome.result.unwrap();
+    assert_eq!(
+        service.commands.borrow().last(),
+        Some(&Command::StopTurn(conversation()))
+    );
+    assert!(
+        run.outcome.out.contains(state::STOPPING),
+        "{}",
+        run.outcome.out
+    );
+}
+
+/// A service whose message starts setting up, which finishes on the next
+/// wait.
+fn setting_up() -> FakeService {
+    use polywright_core::{CreationProgress, CreationStep, StepState};
+    let progress = |state| {
+        Event::CreationProgress(CreationProgress {
+            step: CreationStep::Jobs,
+            state,
+            detail: None,
+        })
+    };
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::LoadTasks => vec![Event::Tasks(Vec::new()), progress(StepState::Running)],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(Vec::new()),
+            Step::Emit(vec![
+                progress(StepState::Done),
+                Event::CreationFinished {
+                    conversation: conversation(),
+                },
+            ]),
+        ],
+    )
+}
+
+#[test]
+fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
+    let service = setting_up();
+    let outcome = chat(&service, b"/tasks\n");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(
+            "setup: Jobs: running\nyou> setup: Jobs: done\nSetup finished:\n  Jobs: done\n"
+        ),
+        "{}",
+        outcome.out
+    );
+}
+
+#[test]
+fn a_model_request_answer_sends_every_command_it_takes() {
+    use polywright_core::CapabilityRequestId;
+    use polywright_core::capability::{CapabilityStatus, ConnectHow, ScoutFinding};
+    let request = CapabilityRequestId("cap_1".to_string());
+    let script = ConnectHow::Script {
+        name: "acme".to_string(),
+        source: "x".to_string(),
+        base_url: None,
+        models: Vec::new(),
+        needs_key: true,
+        steps: Vec::new(),
+    };
+    let (asked, found, how) = (request.clone(), request.clone(), script.clone());
+    let service = FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![
+                Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                },
+                Event::CapabilityNeeded {
+                    request: asked.clone(),
+                    for_what: String::new(),
+                    needs: Vec::new(),
+                    status: CapabilityStatus::Unknown,
+                },
+                Event::ScoutFinished {
+                    request: found.clone(),
+                    finding: Some(ScoutFinding {
+                        summary: "A script.".to_string(),
+                        how: how.clone(),
+                        sources: Vec::new(),
+                        serves: Vec::new(),
+                    }),
+                },
+            ],
+            Command::ConnectProvider { .. } => vec![Event::CapabilityResolved {
+                request: found.clone(),
+                route: polywright_core::capability::ModelRoute {
+                    provider: "acme".to_string(),
+                    model: "m".to_string(),
+                },
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let outcome = chat(&service, b"/script approve\nsk-secret\n");
+    outcome.result.unwrap();
+    assert!(!outcome.out.contains("sk-secret"), "{}", outcome.out);
+    assert!(outcome.out.contains("model request 1 met: acme/m.\n"));
+    assert_eq!(
+        service.commands.borrow()[2..],
+        [
+            Command::ApproveScript {
+                request: request.clone(),
+                approve: true,
+            },
+            Command::ConnectProvider {
+                request,
+                how: script,
+                key: Some(polywright_core::Secret::new("sk-secret".to_string())),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up() {
+    use polywright_core::CapabilityRequestId;
+    use polywright_core::capability::CapabilityStatus;
+    // The answer to a model request can't be sent.
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![
+                Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                },
+                Event::CapabilityNeeded {
+                    request: CapabilityRequestId("cap_1".to_string()),
+                    for_what: String::new(),
+                    needs: Vec::new(),
+                    status: CapabilityStatus::Unknown,
+                },
+            ],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let link = service.link();
+    let mut keys = Keys::typing(b"/dismiss\n");
+    let mut out = Vec::new();
+    let wait = || {
+        service.wait();
+        if service.commands.borrow().len() == 2 {
+            service.stop();
+        }
+    };
+    let result = Session::new(&link, &mut keys, false, &mut out, &wait).run();
+    assert_eq!(result.unwrap_err().to_string(), SERVICE_STOPPED);
+
+    // The service stops while the project is set up, and the input ends.
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![
+                Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                },
+                Event::CreationProgress(polywright_core::CreationProgress {
+                    step: polywright_core::CreationStep::Jobs,
+                    state: polywright_core::StepState::Running,
+                    detail: None,
+                }),
+            ],
+            _ => Vec::new(),
+        },
+        vec![Step::Stop],
+    );
+    let outcome = chat(&service, b"");
+    assert_eq!(outcome.result.unwrap_err().to_string(), SERVICE_STOPPED);
 }

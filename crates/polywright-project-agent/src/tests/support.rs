@@ -441,6 +441,9 @@ impl CredentialProvider for TestCredentials {
         }
         self.inner.store(key)
     }
+    fn announce_slow_reads(&self, announce: polywright_backend::SlowRead) {
+        self.inner.announce_slow_reads(announce);
+    }
 }
 
 /// [`FakeBackend`] whose cancel, answer and follow can fail, and which can

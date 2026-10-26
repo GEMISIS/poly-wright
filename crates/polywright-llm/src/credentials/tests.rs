@@ -484,3 +484,99 @@ fn the_process_environment_is_read_through_the_seam() {
         assert_eq!(process_env("POLYWRIGHT_LLM_ENV_TEST"), None);
     });
 }
+
+/// Collects what a slow read announces.
+fn listener() -> (Arc<Mutex<Vec<String>>>, SlowRead) {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    (heard, Arc::new(move |text| sink.lock().unwrap().push(text)))
+}
+
+#[test]
+fn a_slow_read_from_the_store_is_announced() {
+    let store = store();
+    put(&store, LEVIATH_SERVICE, "lev-key");
+    // Opening the store takes far longer than the creds wait to announce.
+    let slow = Arc::clone(&store);
+    let creds = KeyringCredentials::new(
+        Box::new(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(Arc::clone(&slow))
+        }),
+        env(&[]),
+    )
+    .slow_after(Duration::from_millis(5), "macos");
+    let (heard, announce) = listener();
+    creds.announce_slow_reads(announce);
+    assert_eq!(
+        creds
+            .key(CredentialSource::Leviath)
+            .map(|k| k.expose().to_string()),
+        Ok("lev-key".to_string())
+    );
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [slow_read_text(LEVIATH_SERVICE, "macos")]
+    );
+}
+
+#[test]
+fn a_quick_read_a_key_in_the_environment_and_an_unasked_read_announce_nothing() {
+    let store = store();
+    put(&store, POLYWRIGHT_SERVICE, "own-key");
+    let (heard, announce) = listener();
+    // Never asked to announce: the read just happens.
+    let unasked = creds(&store, &[]).slow_after(Duration::ZERO, "macos");
+    assert!(unasked.key(CredentialSource::PolyWright).is_ok());
+    // Asked, but the read is quick.
+    let quick = creds(&store, &[]).slow_after(Duration::from_secs(60), "macos");
+    quick.announce_slow_reads(Arc::clone(&announce));
+    assert!(quick.key(CredentialSource::PolyWright).is_ok());
+    // A key in the environment comes first: the store is never read.
+    let env_first = creds(&store, &[(OWN_KEY_ENV, "env-key")]).slow_after(Duration::ZERO, "macos");
+    env_first.announce_slow_reads(announce);
+    assert!(env_first.key(CredentialSource::PolyWright).is_ok());
+    assert!(heard.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_slow_read_says_how_to_let_it_through_on_each_system() {
+    assert_eq!(
+        slow_read_text("dev.leviath.lev", "macos"),
+        "Reading the Meta key from the keychain (dev.leviath.lev): approve the macOS prompt \
+         if one appears."
+    );
+    assert_eq!(
+        slow_read_text("dev.polywright.app", "linux"),
+        "Reading the Meta key from the OS credential store (dev.polywright.app): approve the \
+         system prompt if one appears."
+    );
+}
+
+#[test]
+fn a_watched_read_is_announced_only_when_it_runs_long() {
+    let (heard, announce) = listener();
+    let say = |announce: &SlowRead| {
+        let announce = Arc::clone(announce);
+        Box::new(move || announce("slow".to_string())) as Box<dyn FnOnce() + Send>
+    };
+    let slow = watched(Duration::from_millis(5), say(&announce), &|| {
+        std::thread::sleep(Duration::from_millis(200));
+        1
+    });
+    let quick = watched(Duration::from_secs(60), say(&announce), &|| 2);
+    assert_eq!((slow, quick), (1, 2));
+    assert_eq!(*heard.lock().unwrap(), ["slow"]);
+}
+
+#[test]
+fn announcing_survives_a_poisoned_lock() {
+    let creds = creds(&store(), &[]);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = creds.announce.lock().unwrap();
+        panic!("poison the lock");
+    }));
+    let (_heard, announce) = listener();
+    creds.announce_slow_reads(announce);
+    assert!(creds.key(CredentialSource::PolyWright).is_err());
+}

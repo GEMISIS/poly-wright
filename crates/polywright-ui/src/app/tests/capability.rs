@@ -375,6 +375,7 @@ fn found(rig: &mut Rig, how: ConnectHow, sources: &[&str]) {
             summary: "**OpenRouter** serves models that read OBJ.".to_string(),
             how,
             sources: sources.iter().map(|url| url.to_string()).collect(),
+            serves: Vec::new(),
         }),
     });
     rig.harness.run();
