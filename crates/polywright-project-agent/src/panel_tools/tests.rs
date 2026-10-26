@@ -1337,6 +1337,28 @@ fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
     );
 }
 
+/// A whole-panel builder names its item editor's section, and its blocks
+/// with it: the last live run's first five blocks were refused as a
+/// section builder's, though the block path is the default.
+#[test]
+fn a_whole_panel_builder_s_block_in_its_named_section_is_added() {
+    let rig = Rig::new();
+    rig.ok(
+        ITEM_EDITOR,
+        json!({"panel": "p", "kind": "character", "section": "cast", "editors": ["form"]}),
+    );
+    let text = rig.ok(
+        BLOCK,
+        json!({"panel": "p", "section": "cast", "block": "agent_status", "id": "cast-artist",
+               "agent": "artist", "parent": "cast"}),
+    );
+    assert!(
+        text.starts_with("Done: added the agent_status block cast-artist"),
+        "{text}"
+    );
+    assert!(rig.doc("p").to_string().contains("cast-artist-badge"));
+}
+
 /// In a section, a block replaces only an element of the section, never
 /// the section's own.
 #[test]

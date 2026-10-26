@@ -16,6 +16,7 @@ fn subjects() -> Subjects {
             "src/level.js".to_string(),
             "art/sheet.png".to_string(),
             "art/other.png".to_string(),
+            "art/other.png".to_string(),
         ],
         jobs: vec![
             ("tune-enemy".to_string(), vec!["artist".to_string()]),
@@ -91,6 +92,33 @@ fn the_editor_edits_text_and_the_data_formats_as_text() {
     for path in ["art/sheet.png", "music/loop.ogg", "LICENSE"] {
         assert!(!is_text(path, &registry), "{path}");
     }
+}
+
+#[test]
+fn a_file_the_slice_changed_in_several_pieces_and_a_source_file_need_no_panel() {
+    // The live run's gap review said src/main.cpp was editable in no panel
+    // three times: three code pieces changed it, and the registry knows no
+    // .cpp, though the file is text PolyWright's editor edits.
+    let root = tempfile::tempdir().unwrap();
+    let put = |path: &str, bytes: &[u8]| {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    };
+    put("src/main.cpp", b"int main() { return 0; }\n");
+    put("art/blob.bin", &[0xff, 0xfe, 0x00, 0x81]);
+    let planned = [
+        "src/main.cpp",
+        "art/blob.bin",
+        "src/main.cpp",
+        "art/gone.png",
+        "README.md",
+        "art/blob.bin",
+    ];
+    assert_eq!(
+        needing_a_panel(root.path(), planned.map(str::to_string).to_vec()),
+        ["art/blob.bin", "art/gone.png"]
+    );
 }
 
 #[test]
