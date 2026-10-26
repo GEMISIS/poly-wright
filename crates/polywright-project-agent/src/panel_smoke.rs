@@ -3,7 +3,8 @@
 //!
 //! The panel runs on pipeui's own sans-IO engine against a fake host
 //! ([`World`]) holding the project's kinds, its items (or sample items made
-//! from its kinds, when it has none yet) and its agents. It runs twice:
+//! from its kinds, when it has none yet), the parts an `item_part` sink
+//! reads, and its agents. It runs twice:
 //!
 //! - **Populated.** Every selection element picks its first row (a table's
 //!   or tree's `select`, a dropdown's `value`), then every button is
@@ -729,7 +730,13 @@ impl<'a> Run<'a> {
                         approval: Approval::Allow,
                     });
                 }
-                let result = Ok(host_answer(&call, value.as_ref()));
+                // A part sink pointed at an item reads its part as the
+                // window's host does, so the panel is drawn with it.
+                let answer = match call.kind == "item_part" && input.port == "target" {
+                    true => self.world.part(&call, value.as_ref()),
+                    false => host_answer(&call, value.as_ref()),
+                };
+                let result = Ok(answer);
                 inputs.push(Input::HostDone { run, result });
                 inputs
             }
@@ -922,7 +929,7 @@ fn host_answer(call: &HostCall, value: Option<&Value>) -> Vec<Named> {
         "item_create" => "created",
         "item_update" => "updated",
         "item_delete" => "deleted",
-        // A part's file is neither read nor written in a smoke run.
+        // A part's file is never written in a smoke run.
         _ => return Vec::new(),
     };
     // The item as saved: the one named, or a new one of the sink's kind.

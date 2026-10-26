@@ -1,20 +1,21 @@
 //! The fake host a smoke run uses: the project's items of each kind (or
-//! samples made from the kind, for a kind with none yet), its agents, and
-//! its files.
+//! samples made from the kind, for a kind with none yet), the parts an
+//! `item_part` sink reads, its agents, and its files.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pipeui_core::host::{HostCall, Named, PortError};
-use polywright_core::kind::{KindCatalog, KindDef};
+use polywright_core::item::ItemRecord;
+use polywright_core::kind::{KindCatalog, KindDef, KindId};
 use polywright_core::pipe_items;
 use polywright_core::pipe_status::{AgentState, AgentStatus, LastRun};
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
 
 use super::{ReadFile, items_named, status_named};
-use crate::pipeui::part_status;
+use crate::pipeui::{nothing_picked, part_content, part_status};
 
 /// How many sample items a kind with none gets.
 pub(crate) const SAMPLES: usize = 2;
@@ -29,6 +30,17 @@ pub(crate) struct World {
     agents: Option<BTreeMap<String, AgentState>>,
     /// Reads a project file.
     read: ReadFile,
+    /// The project's parts, as an `item_part` sink reads them; `None` in a
+    /// world of items values alone, where no sink reads a part.
+    parts: Option<Arc<Parts>>,
+}
+
+/// What an `item_part` sink's part is read from: the project's records, by
+/// key, its kinds, and where it is.
+struct Parts {
+    records: BTreeMap<String, ItemRecord>,
+    kinds: KindCatalog,
+    root: PathBuf,
 }
 
 impl World {
@@ -43,6 +55,7 @@ impl World {
             items,
             agents,
             read,
+            parts: None,
         }
     }
 
@@ -56,6 +69,18 @@ impl World {
         read: ReadFile,
     ) -> Self {
         let status = |part: &_| part_status(root, part);
+        let records = kinds
+            .kinds()
+            .into_iter()
+            .filter_map(|kind| KindId::new(kind.id.as_str()).ok())
+            .flat_map(|kind| store.load_items(&kind).unwrap_or_default())
+            .map(|record| (pipe_items::key_text(&record.key()), record))
+            .collect();
+        let parts = Parts {
+            records,
+            kinds: kinds.clone(),
+            root: root.to_path_buf(),
+        };
         let items = kinds
             .kinds()
             .into_iter()
@@ -69,7 +94,10 @@ impl World {
                 (id.to_owned(), value)
             })
             .collect();
-        Self::new(items, agents, read)
+        Self {
+            parts: Some(Arc::new(parts)),
+            ..Self::new(items, agents, read)
+        }
     }
 
     /// This world with no items of any kind.
@@ -101,6 +129,27 @@ impl World {
         agents
             .filter(|(agent, _)| self.has_agent(agent))
             .map(|(agent, _)| agent.clone())
+            .collect()
+    }
+
+    /// What the `item_part` sink `call` sends when pointed at `value`: its
+    /// part's content, as the window's host reads it; nothing when nothing
+    /// is picked, or the project has no such item or part.
+    pub(crate) fn part(&self, call: &HostCall, value: Option<&Value>) -> Vec<Named> {
+        let read = || {
+            let parts = self.parts.as_ref()?;
+            let value = value.filter(|value| !nothing_picked(value))?;
+            let mut target = pipe_items::part_target(value).ok()?;
+            if target.slot.is_none() {
+                let slot = call.config.get("slot").and_then(Value::as_str);
+                target.slot = slot.map(str::to_owned);
+            }
+            let record = parts.records.get(&pipe_items::key_text(&target.key))?;
+            pipe_items::record_part(record, &parts.kinds, &parts.root, &target).ok()?
+        };
+        read()
+            .map(|bytes| part_content(&bytes))
+            .into_iter()
             .collect()
     }
 

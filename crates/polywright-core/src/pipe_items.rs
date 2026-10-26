@@ -569,12 +569,22 @@ pub fn read_part(
     target: &PartTarget,
 ) -> Result<Option<Vec<u8>>, String> {
     let record = load(store, &target.key)?;
+    record_part(&record, catalog, root, target)
+}
+
+/// [`read_part`] of `record`, the item `target` names, as already loaded.
+pub fn record_part(
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    root: &std::path::Path,
+    target: &PartTarget,
+) -> Result<Option<Vec<u8>>, String> {
     let slot = slot_of(target, catalog, None)?;
     if let Some(spec) = animated(catalog, &target.key, &slot) {
-        let doc = files::editor_doc(root, &record, &slot, spec);
+        let doc = files::editor_doc(root, record, &slot, spec);
         return Ok(Some(doc.to_string().into_bytes()));
     }
-    let part = part_at(&record, &slot, target).map(|at| &record.parts[at]);
+    let part = part_at(record, &slot, target).map(|at| &record.parts[at]);
     Ok(part.and_then(|part| std::fs::read(root.join(part.path.as_str())).ok()))
 }
 
