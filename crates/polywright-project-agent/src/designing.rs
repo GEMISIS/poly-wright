@@ -275,14 +275,14 @@ impl Service {
                 .iter()
                 .find(|stage| stage.stage == need.stage)
                 .is_some_and(|stage| !stage.models.is_empty());
-            if has_declared_models && !declared_supports(need, &named, &snapshot, (&project, &user))
+            if has_declared_models
+                && !declared_supports(need, &named, &snapshot, (&project, &user))
+                && let Some(name) = routed.pick.name()
             {
-                if let Some(name) = routed.pick.name() {
-                    model_issues.push(format!(
-                        "Blueprint stage '{}' declares models that are not configured or capable for its content. A compatible model is available as {name}; update the blueprint's ordered model list to use it.",
-                        need.stage
-                    ));
-                }
+                model_issues.push(format!(
+                    "Blueprint stage '{}' declares models that are not configured or capable for its content. A compatible model is available as {name}; update the blueprint's ordered model list to use it.",
+                    need.stage
+                ));
             }
         }
         let waiting: Vec<(StageNeed, CapabilityStatus)> = needs
@@ -410,7 +410,7 @@ impl Service {
             .filter(|need| !covered(need, &named, &snapshot, (&project, &user)))
             .collect();
         let routed = self.route_stages(&uncovered, Scope::Agent, &snapshot);
-        for (need, routed) in uncovered.iter().zip(routed) {
+        if let Some((need, routed)) = uncovered.iter().zip(routed).next() {
             if let Some(status) = waits(&routed.pick) {
                 return Ok(Ready::Hold(Box::new((need.clone(), status))));
             }

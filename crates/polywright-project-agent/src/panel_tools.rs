@@ -18,8 +18,10 @@ use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Map, Value, json};
 
 use crate::PanelValidator;
+use crate::json_error;
 use crate::panel_check::CheckSite;
 use crate::panel_doc::{self, Addition};
+use crate::panel_edit;
 use crate::panel_edit::{Allow, Change, Site, answer, in_section, said, scoped};
 use crate::panel_item_editor;
 use crate::panel_recipe;
@@ -142,11 +144,14 @@ pub fn specs() -> Vec<Value> {
         ),
         spec(
             ADD,
-            "Add an element (under its parent, by id), or a source, transform, command, sink or schema, checked before it is written. Answers with the outline.",
+            &format!(
+                "Add an element (under its parent, by id), or a source, transform, command, sink or schema, checked before it is written. Answers with the outline. A container needs its children at once: {}",
+                panel_edit::CONTAINER_HINT.trim_start_matches("Hint: ")
+            ),
             json!({
                 "role": {"enum": ["element", "source", "transform", "command", "sink", "schema"]},
                 "id": port("Its id: lowercase letters, digits, - and _ (in a section, <section>-...)."),
-                "node": {"type": "object", "description": "What it is: its kind and props (an element's children too; a schema is the JSON Schema itself). Never its id."},
+                "node": {"type": "object", "description": "A JSON object, never a string or its id. element, source, transform, sink: \"kind\" plus props (an element's children too). command: no kind; title, argv (required), category (required), cwd, env, ... A schema: the JSON Schema itself."},
                 "parent": port("For an element: the element it goes in, by id (the root when left out)."),
                 "index": {"type": "integer", "minimum": 0, "description": "For an element: its place among its parent's children (the end when left out)."}
             }),
@@ -345,7 +350,12 @@ fn add(
         .as_u64()
         .and_then(|index| usize::try_from(index).ok());
     site.edit(panel, section, Allow::default(), &mut |doc, editing| {
-        let node = args["node"].clone();
+        let node = match &args["node"] {
+            Value::String(text) => json_error::parse::<Value>(text).map_err(|why| {
+                format!("{id}: the node is not JSON ({why})\nnode is a JSON object, not a string")
+            })?,
+            node => node.clone(),
+        };
         if let Some(scope) = editing.scope {
             match role {
                 "element" => {

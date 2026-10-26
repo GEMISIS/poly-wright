@@ -40,7 +40,7 @@ use crate::theme::{Text, colors, control, radius, shell, space};
 use crate::views::Page;
 use crate::widgets::{
     Confirm, FILE_ROW, NavItem, NavState, SECTION_HEADER, confirm_popover, context_menu, divider,
-    menu_item, nav_row, section_label, splitter, text_field,
+    menu_item, nav_row, section_label, splitter, submenu, text_field,
 };
 
 /// What the divider between the pages and the files is called.
@@ -465,7 +465,7 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     let confirm = Id::unique(("polywright-remove-from-nav", &id));
     context_menu(&response, |ui| {
         ui.set_max_width(MENU_WIDTH);
-        ui.menu_button("Panel icon", |ui| {
+        submenu(ui, "Panel icon", true, |ui| {
             for icon in [
                 Icon::Panel,
                 Icon::Home,

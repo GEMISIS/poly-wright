@@ -2964,7 +2964,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
-    assert_eq!(worker["max_iterations"].as_u64(), Some(20));
+    assert_eq!(worker["max_iterations"].as_u64(), Some(24));
     assert_eq!(
         worker["write_paths"],
         json!([
