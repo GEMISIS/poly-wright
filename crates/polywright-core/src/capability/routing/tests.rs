@@ -182,6 +182,49 @@ fn the_unfit_marks_are_kept_in_the_projects_folder() {
 }
 
 #[test]
+fn a_mark_with_a_time_lapses_and_one_without_holds_for_good() {
+    let dir = tempfile::tempdir().unwrap();
+    // A mark written before marks could lapse has no time: it holds.
+    std::fs::write(
+        dir.path().join(UNFIT_FILE),
+        "[[unfit]]\nmodel = \"tunesmith-1\"\npurpose = \"music\"\nreason = \"refused\"\n\
+         decided_at = \"2026-10-01T00:00:00Z\"\n",
+    )
+    .unwrap();
+    let mut marks = load(dir.path()).unwrap();
+    assert_eq!(marks.unfit[0].until, None);
+    assert!(marks.is_unfit("tunesmith-1", "music"));
+    // A mark that lapsed counts as none, and a new mark replaces it.
+    let hour = chrono::Duration::hours(1);
+    let past = Some(Utc::now() - hour);
+    assert!(marks.mark_unfit_until("sora-2", "video", "down", past));
+    assert!(!marks.is_unfit("sora-2", "video"));
+    let later = Some(Utc::now() + hour);
+    assert!(marks.mark_unfit_until("sora-2", "video", "down", later));
+    assert!(marks.is_unfit("sora-2", "video"));
+    assert_eq!(marks.unfit.len(), 2);
+    // Its time is kept.
+    save(dir.path(), &marks).unwrap();
+    assert_eq!(load(dir.path()).unwrap().unfit[1].until, later);
+    // A shorter mark changes nothing; marking it for good does.
+    assert!(!marks.mark_unfit_until("sora-2", "video", "down", Some(Utc::now())));
+    assert!(marks.mark_unfit("sora-2", "video", "retired"));
+    assert_eq!(marks.unfit[1].until, None);
+    assert_eq!(marks.unfit[1].reason, "retired");
+    // Nothing outlasts a mark for good.
+    assert!(!marks.mark_unfit_until("sora-2", "video", "down", later));
+    assert!(!marks.mark_unfit("sora-2", "video", "retired"));
+    // A mark lapsed at `now` no longer marks.
+    let mark = &marks.unfit[1];
+    assert!(mark.marks("sora-2", "video", Utc::now()));
+    let lapsed = UnfitModel {
+        until: past,
+        ..mark.clone()
+    };
+    assert!(!lapsed.holds_at(Utc::now()));
+}
+
+#[test]
 fn a_retired_project_table_reads_back_its_rules_and_marks() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(load_retired(dir.path()), Ok(None));

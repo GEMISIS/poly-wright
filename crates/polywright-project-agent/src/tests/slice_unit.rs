@@ -833,7 +833,7 @@ fn setting_up_ends_saying_what_it_made() {
 fn media_started_again_because_its_models_were_gone_says_so() {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
-    let retried = "sora-2 is no longer served by OpenAI; retried with grok-imagine-video-1.5.";
+    let retried = "sora-2 was retired by OpenAI; retried with grok-imagine-video-1.5.";
     for (n, notes) in [
         (1, vec![retried]),
         (2, vec!["another note", retried]),
@@ -864,7 +864,7 @@ fn media_started_again_because_its_models_were_gone_says_so() {
         .iter()
         .filter(|line| line.starts_with("Media"))
         .collect();
-    let said = "sora-2 is no longer served by OpenAI; retried with grok-imagine-video-1.5";
+    let said = "sora-2 was retired by OpenAI; retried with grok-imagine-video-1.5";
     let media: Vec<String> = media.into_iter().cloned().collect();
     assert_eq!(
         media,

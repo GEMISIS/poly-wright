@@ -504,6 +504,7 @@ fn an_old_audio_rule_no_longer_routes_and_its_notice_shows_once() {
                     purpose: "speech".to_string(),
                     reason: "it sings".to_string(),
                     decided_at: Utc::now(),
+                    until: None,
                 }],
             },
             ..UserSettings::default()
@@ -615,6 +616,7 @@ fn retiring_tables_that_cannot_be_read_or_moved_is_warned_about() {
                     purpose: "speech".to_string(),
                     reason: "it sings".to_string(),
                     decided_at: Utc::now(),
+                    until: None,
                 }],
             },
             ..UserSettings::default()

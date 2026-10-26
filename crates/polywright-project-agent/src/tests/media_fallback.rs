@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use super::support::*;
 use crate::media::tests::agent;
-use crate::retired::tests::SORA_GONE;
+use crate::retired::tests::{SORA_GONE, SORA_RETIRED};
 use crate::tasks::failed;
 
 fn model(provider: &str, id: &str, outputs: &[&str], configured: bool) -> ModelInfo {
@@ -202,19 +202,35 @@ fn a_run_whose_every_model_is_gone_marks_them_unfit_and_starts_again_once_on_gro
     );
     assert_eq!(second.instructions, "Make the post's video");
     wait_failed(&mut h);
-    // The retired models are marked, with why.
+    // The models OpenAI couldn't serve are marked for a day, with why: Leviath
+    // reports a short outage the same way.
     let marks = routing::load(&h.rig.project.root.join(MARKER_DIR)).unwrap();
     assert!(marks.is_unfit("sora-2", "video"));
     assert!(marks.is_unfit("sora-2-pro", "video"));
+    let mark = &marks.unfit[0];
     assert!(
-        marks.unfit[0]
-            .reason
-            .starts_with("OpenAI no longer serves it")
+        mark.reason.starts_with("OpenAI couldn't serve it"),
+        "{}",
+        mark.reason
     );
+    let lasts = mark.until.unwrap() - mark.decided_at;
+    assert!(
+        (lasts - chrono::Duration::hours(24)).num_seconds().abs() < 60,
+        "{lasts}"
+    );
+    // A day later the mark has lapsed: Sora is tried again.
+    let mut later = marks.clone();
+    for mark in &mut later.unfit {
+        mark.until = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+    }
+    assert!(!later.is_unfit("sora-2", "video"));
     // The first task says plainly what happened.
     let message = failure(&record_of(&h, &first));
     assert!(
-        message.starts_with("sora-2 and sora-2-pro are no longer served by OpenAI."),
+        message.starts_with(
+            "sora-2 and sora-2-pro aren't being served by OpenAI right now (tried again in a \
+             day). PolyWright will pass them over for video for a day"
+        ),
         "{message}"
     );
     assert!(
@@ -233,16 +249,49 @@ fn a_run_whose_every_model_is_gone_marks_them_unfit_and_starts_again_once_on_gro
     assert_eq!(
         record.result.unwrap().notes,
         [
-            "sora-2 and sora-2-pro are no longer served by OpenAI; retried with \
-          grok-imagine-video-1.5."
+            "sora-2 and sora-2-pro aren't being served by OpenAI right now (tried again in a \
+             day); retried with grok-imagine-video-1.5."
         ]
     );
     let message = failure(&record_of(&h, &second.task));
     assert!(
-        message.starts_with("grok-imagine-video-1.5 is no longer served by xAI Grok."),
+        message.starts_with(
+            "grok-imagine-video-1.5 isn't being served by xAI Grok right now (tried again in \
+             a day)."
+        ),
         "{message}"
     );
     assert!(message.contains("second try"), "{message}");
+    h.stop();
+}
+
+#[test]
+fn a_run_whose_models_were_retired_marks_them_for_good_and_starts_again_on_grok() {
+    let mut h = dispatching(true).start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the post's video");
+    let first = h.task_started();
+    finish(&h, &first, failed(SORA_RETIRED.to_string()));
+    let second = h.rig.backend.wait_started(2)[1].clone();
+    assert_eq!(generate_models(&second.graph)[0], "grok-imagine-video-1.5");
+    wait_failed(&mut h);
+    let marks = routing::load(&h.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(marks.is_unfit("sora-2", "video"));
+    assert!(marks.is_unfit("sora-2-pro", "video"));
+    assert!(marks.unfit.iter().all(|mark| mark.until.is_none()));
+    assert_eq!(marks.unfit[0].reason, "OpenAI retired it");
+    let message = failure(&record_of(&h, &first));
+    assert!(
+        message.starts_with(
+            "sora-2 and sora-2-pro were retired by OpenAI. PolyWright won't use them for video \
+             again"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("started the task again on grok-imagine-video-1.5."),
+        "{message}"
+    );
     h.stop();
 }
 

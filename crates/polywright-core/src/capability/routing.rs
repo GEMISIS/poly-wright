@@ -31,6 +31,23 @@ pub struct UnfitModel {
     pub reason: String,
     /// When it was marked.
     pub decided_at: DateTime<Utc>,
+    /// When the mark lapses: a model its provider couldn't serve for a
+    /// while may be back. A mark without one (a refusal, a retired model,
+    /// or any mark written before marks could lapse) holds for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+}
+
+impl UnfitModel {
+    /// Whether the mark still holds at `now`.
+    pub fn holds_at(&self, now: DateTime<Utc>) -> bool {
+        self.until.is_none_or(|until| now < until)
+    }
+
+    /// Whether it marks `model` (bare) for `purpose` (normalized) at `now`.
+    pub fn marks(&self, model: &str, purpose: &str, now: DateTime<Utc>) -> bool {
+        self.model == model && self.purpose == purpose && self.holds_at(now)
+    }
 }
 
 /// The models runs showed cannot do a purpose.
@@ -42,28 +59,56 @@ pub struct UnfitMarks {
 }
 
 impl UnfitMarks {
-    /// Record that `model` cannot do `purpose`, and why. Whether that was
-    /// news: the model was not marked for it already.
+    /// Record that `model` cannot do `purpose`, and why, for good. Whether
+    /// that was news: the model was not marked for good already.
     pub fn mark_unfit(&mut self, model: &str, purpose: &str, reason: &str) -> bool {
-        let purpose = purposes::normalize(purpose);
-        if self.is_unfit(model, &purpose) {
+        self.mark_unfit_until(model, purpose, reason, None)
+    }
+
+    /// Record that `model` cannot do `purpose`, and why, until `until`
+    /// (for good when `None`). A mark that still holds as long is kept, and
+    /// that is no news; a lapsed or shorter one is replaced.
+    pub fn mark_unfit_until(
+        &mut self,
+        model: &str,
+        purpose: &str,
+        reason: &str,
+        until: Option<DateTime<Utc>>,
+    ) -> bool {
+        let (model, purpose) = (bare_id(model).to_string(), purposes::normalize(purpose));
+        let now = Utc::now();
+        let same = |mark: &UnfitModel| mark.model == model && mark.purpose == purpose;
+        let lasts = |mark: &UnfitModel| match (mark.until, until) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(held), Some(wanted)) => held >= wanted,
+        };
+        if self
+            .unfit
+            .iter()
+            .any(|mark| same(mark) && mark.holds_at(now) && lasts(mark))
+        {
             return false;
         }
+        self.unfit.retain(|mark| !same(mark));
         self.unfit.push(UnfitModel {
-            model: bare_id(model).to_string(),
+            model,
             purpose,
             reason: reason.to_string(),
-            decided_at: Utc::now(),
+            decided_at: now,
+            until,
         });
         true
     }
 
-    /// Whether `model` was marked as unable to do `purpose`.
+    /// Whether `model` is marked as unable to do `purpose` now: a lapsed
+    /// mark counts as none.
     pub fn is_unfit(&self, model: &str, purpose: &str) -> bool {
         let (model, purpose) = (bare_id(model), purposes::normalize(purpose));
+        let now = Utc::now();
         self.unfit
             .iter()
-            .any(|mark| mark.model == model && mark.purpose == purpose)
+            .any(|mark| mark.marks(model, &purpose, now))
     }
 }
 

@@ -7,15 +7,19 @@
 //! fails that way, every route gone ([`gone_routes`]), PolyWright:
 //!
 //! - marks each of those models unfit for the stage's purpose in the
-//!   project's `.polywright/unfit.toml`, saying its provider no longer
-//!   serves it;
+//!   project's `.polywright/unfit.toml`: for good when its provider
+//!   **retired** it ([`RETIRED_TAGS`], [`RETIRED_WORDS`]); for a day
+//!   ([`UNAVAILABLE_HOURS`]) when it was only **unavailable**, which is
+//!   also how Leviath reports a short outage, so one blip never bans a
+//!   model for good;
 //! - makes the agent ready again ([`Service::ready`]), so the stage runs on
 //!   what is left: its other declared models, and the fallbacks from other
 //!   providers ([`crate::fallbacks`]);
 //! - starts the task again, once, with what it was first asked; the first
-//!   task's failure, and the second's notes, say plainly what happened
-//!   ("sora-2 is no longer served by OpenAI; retried with
-//!   grok-imagine-video-1.5");
+//!   task's failure, and the second's notes, say plainly what happened and
+//!   which it was ("sora-2 was retired by OpenAI; retried with
+//!   grok-imagine-video-1.5", or "sora-2 isn't being served by OpenAI right
+//!   now (tried again in a day); retried with ...");
 //! - when nothing connected is left, raises a capability request instead,
 //!   so the provider scout can look for one.
 //!
@@ -23,6 +27,7 @@
 
 use std::sync::Arc;
 
+use chrono::{Duration, Utc};
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::capability::resolve::StageNeed;
@@ -39,13 +44,22 @@ use crate::tasks::{Caller, Launch, LiveTask, failed};
 /// What Leviath's error says before the routes it tried.
 const EVERY_ROUTE: &str = "every route failed:";
 
-/// The tags Leviath gives a route whose provider no longer serves its model.
-const GONE: [&str; 4] = [
-    "model-unavailable",
-    "model-retired",
-    "model-not-found",
-    "retired",
-];
+/// The tags Leviath gives a route whose model its provider retired: kept
+/// apart so they are easy to adjust. Leviath #1066 (open as this was
+/// written) tags such a route `model-retired`.
+pub(crate) const RETIRED_TAGS: [&str; 2] = ["model-retired", "retired"];
+
+/// What Leviath #1066 says of a retired model, after its route
+/// ("openai/sora-2 was retired by OpenAI on 2026-09-24"). A route that
+/// failed otherwise but whose model the error says this of is retired too.
+pub(crate) const RETIRED_WORDS: &str = "was retired by";
+
+/// The tags Leviath gives a route whose model its provider couldn't serve
+/// now: a model gone, or a short outage.
+pub(crate) const UNAVAILABLE_TAGS: [&str; 2] = ["model-unavailable", "model-not-found"];
+
+/// How long a model its provider couldn't serve is passed over.
+pub(crate) const UNAVAILABLE_HOURS: i64 = 24;
 
 /// What a note of a task started again says between what went and what it
 /// was started with: how "What it made" finds it.
@@ -75,10 +89,20 @@ pub(crate) struct Again {
     pub(crate) allow: Vec<String>,
 }
 
+/// A route whose model its provider didn't serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Gone {
+    /// The route.
+    pub(crate) route: ModelRoute,
+    /// Whether its provider retired the model, rather than couldn't serve
+    /// it now.
+    pub(crate) retired: bool,
+}
+
 /// The routes `message` (a failed task's error) says were tried, when every
-/// one of them failed because its provider no longer serves the model; empty
-/// for any other failure.
-pub(crate) fn gone_routes(message: &str) -> Vec<ModelRoute> {
+/// one of them failed because its provider retired the model or couldn't
+/// serve it; empty for any other failure.
+pub(crate) fn gone_routes(message: &str) -> Vec<Gone> {
     let Some((_, tried)) = message.split_once(EVERY_ROUTE) else {
         return Vec::new();
     };
@@ -89,13 +113,18 @@ pub(crate) fn gone_routes(message: &str) -> Vec<ModelRoute> {
             return Vec::new();
         };
         let tag = tag.trim_end_matches(')').trim();
-        if !GONE.contains(&tag) {
+        let said = |name: &str| message.contains(&format!("{name} {RETIRED_WORDS}"));
+        let retired = RETIRED_TAGS.contains(&tag) || said(route);
+        if !retired && !UNAVAILABLE_TAGS.contains(&tag) {
             return Vec::new();
         }
         let (provider, model) = route.split_once('/').unwrap_or(("", route));
-        routes.push(ModelRoute {
-            provider: provider.to_string(),
-            model: model.to_string(),
+        routes.push(Gone {
+            route: ModelRoute {
+                provider: provider.to_string(),
+                model: model.to_string(),
+            },
+            retired,
         });
     }
     routes
@@ -108,6 +137,62 @@ fn listed(words: &[String]) -> String {
         Some((last, _)) => last.clone(),
         None => String::new(),
     }
+}
+
+/// What went, in words: each of `gone` (a model, its provider's name, and
+/// whether it was retired), the retired first: "sora-2 was retired by
+/// OpenAI", "sora-2 and sora-2-pro aren't being served by OpenAI right now
+/// (tried again in a day)".
+fn said(gone: &[(String, String, bool)]) -> String {
+    let group = |retired: bool| {
+        let mut models: Vec<String> = Vec::new();
+        let mut providers: Vec<String> = Vec::new();
+        for (model, provider, _) in gone.iter().filter(|(_, _, was)| *was == retired) {
+            if !models.contains(model) {
+                models.push(model.clone());
+            }
+            if !provider.is_empty() && !providers.contains(provider) {
+                providers.push(provider.clone());
+            }
+        }
+        let by = match providers.is_empty() {
+            true => "its provider".to_string(),
+            false => providers.join(" or "),
+        };
+        let one = models.len() == 1;
+        match (models.is_empty(), retired, one) {
+            (true, _, _) => None,
+            (false, true, true) => Some(format!("{} was retired by {by}", listed(&models))),
+            (false, true, false) => Some(format!("{} were retired by {by}", listed(&models))),
+            (false, false, one) => Some(format!(
+                "{} {} being served by {by} right now (tried again in a day)",
+                listed(&models),
+                if one { "isn't" } else { "aren't" }
+            )),
+        }
+    };
+    let parts: Vec<String> = [group(true), group(false)].into_iter().flatten().collect();
+    parts.join(", and ")
+}
+
+/// How long PolyWright passes `gone` over for `purpose`, in words, and
+/// where it keeps that.
+fn passed_over(gone: &[Gone], purpose: &str) -> String {
+    let them = match gone.len() {
+        1 => "it",
+        _ => "them",
+    };
+    let how = match (
+        gone.iter().all(|gone| gone.retired),
+        gone.iter().any(|gone| gone.retired),
+    ) {
+        (true, _) => format!("won't use {them} for {purpose} again"),
+        (false, true) => {
+            format!("won't use the retired ones for {purpose} again, nor the others for a day")
+        }
+        (false, false) => format!("will pass {them} over for {purpose} for a day"),
+    };
+    format!("PolyWright {how} (see {UNFIT_FILE} in your project's .polywright folder)")
 }
 
 /// `result`, of a task started again as `retry` says, noting what
@@ -173,13 +258,8 @@ impl Service {
                 let caller = live.caller.take();
                 match self.again((&record, definition), again, caller, &note) {
                     Ok(()) => failed(format!(
-                        "{gone}. PolyWright won't use {} for {purpose} again (see {UNFIT_FILE} \
-                         in your project's .polywright folder) and started the task again on \
-                         {next}.",
-                        match routes.len() {
-                            1 => "it",
-                            _ => "them",
-                        }
+                        "{gone}. {} and started the task again on {next}.",
+                        passed_over(&routes, &purpose)
                     )),
                     Err(problem) => failed(format!(
                         "{gone}. Starting the task again on {next} failed: {problem}"
@@ -216,46 +296,38 @@ impl Service {
         found.or(makers.first()).cloned()
     }
 
-    /// Mark each of `routes` unfit for `purpose`, its provider no longer
-    /// serving it; what went, in words: "sora-2 and sora-2-pro are no longer
-    /// served by OpenAI".
-    fn mark_gone(&self, routes: &[ModelRoute], purpose: &str) -> String {
+    /// Mark each of `routes` unfit for `purpose`: for good when its
+    /// provider retired it, for [`UNAVAILABLE_HOURS`] when it couldn't serve
+    /// it. What went, in words ([`said`]).
+    fn mark_gone(&self, routes: &[Gone], purpose: &str) -> String {
         let shown = self.snapshot().map(|(_, providers, _)| providers);
         let name_of = |id: &str| {
             let known = shown.iter().flatten().find(|known| known.id == id);
             known.map_or_else(|| id.to_string(), |known| known.name.clone())
         };
-        let mut models: Vec<String> = Vec::new();
-        let mut providers: Vec<String> = Vec::new();
-        for route in routes {
+        let mut gone = Vec::new();
+        for Gone { route, retired } in routes {
             let provider = name_of(&route.provider);
             let by = match provider.is_empty() {
                 true => "Its provider".to_string(),
                 false => provider.clone(),
             };
-            let reason = format!("{by} no longer serves it: every route failed as unavailable");
+            let (reason, until) = match retired {
+                true => (format!("{by} retired it"), None),
+                false => (
+                    format!("{by} couldn't serve it: every route failed as unavailable"),
+                    Some(Utc::now() + Duration::hours(UNAVAILABLE_HOURS)),
+                ),
+            };
             let marked = self.change_unfit(&mut |marks| {
-                marks.mark_unfit(&route.model, purpose, &reason);
+                marks.mark_unfit_until(&route.model, purpose, &reason, until);
             });
             if let Err(problem) = marked {
                 self.warn(problem);
             }
-            if !models.contains(&route.model) {
-                models.push(route.model.clone());
-            }
-            if !provider.is_empty() && !providers.contains(&provider) {
-                providers.push(provider);
-            }
+            gone.push((route.model.clone(), provider, *retired));
         }
-        let verb = match models.len() {
-            1 => "is",
-            _ => "are",
-        };
-        let by = match providers.is_empty() {
-            true => "its provider".to_string(),
-            false => providers.join(" or "),
-        };
-        format!("{} {verb} no longer served by {by}", listed(&models))
+        said(&gone)
     }
 
     /// The model `stage` of `record`'s agent runs on now, with the graph
@@ -265,7 +337,7 @@ impl Service {
         &self,
         record: &TaskRecord,
         stage: &StageNeed,
-        gone: &[ModelRoute],
+        gone: &[Gone],
     ) -> Result<(String, SpecialistDefinition), Box<CapabilityStatus>> {
         let specialist = self.project_specialist(&record.specialist);
         let ready = specialist.map(|specialist| self.ready(&specialist));
@@ -278,7 +350,7 @@ impl Service {
             .into_iter()
             .find(|named| named.stage == stage.stage)
             .and_then(|named| named.models.into_iter().next())
-            .filter(|next| !gone.iter().any(|route| route.model == *next));
+            .filter(|next| !gone.iter().any(|gone| gone.route.model == *next));
         next.map(|next| (next, definition))
             .ok_or_else(|| Box::new(CapabilityStatus::Unknown))
     }
