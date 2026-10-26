@@ -2173,8 +2173,19 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
         let end = terminal(graph);
         assert_eq!(end["mode"], "output", "{id}");
         assert_eq!(tools_of(end), ["submit_output"], "{id}");
-        assert_eq!(end["output"]["format"], "json", "{id}");
-        assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
+        // The creator's is a label Leviath carries through unparsed, so
+        // PolyWright's own check reads its first whole JSON value.
+        // Its schema is said in its instructions, not held by Leviath.
+        if id == AGENT_CREATOR_ID {
+            assert_eq!(end["output"]["format"], "JSON object", "{id}");
+            assert_eq!(end["output"].get("schema"), None, "{id}");
+            let said = end["output"]["instructions"].as_str().unwrap();
+            let schema = format!("It must be JSON valid against this schema:\n{schema}");
+            assert!(said.ends_with(&schema), "{id}: the type's schema");
+        } else {
+            assert_eq!(end["output"]["format"], "json", "{id}");
+            assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
+        }
         // Every working stage still reports when it fails or runs out of
         // ways forward.
         let edges = graph["edges"].as_array().expect("edges");
