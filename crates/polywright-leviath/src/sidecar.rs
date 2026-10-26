@@ -233,7 +233,7 @@ impl Sidecar {
     /// daemon, or one it advises restarting, is the user's to resolve, and
     /// comes back as the status.
     pub async fn recheck(&self, live: &Live) -> Result<(), BackendStatus> {
-        let probe = match read_probe(&live.client, self.ctx.timings.request).await {
+        let probe = match settled_probe(&live.client, &self.ctx.timings).await {
             Ok(probe) => probe,
             Err(status) => {
                 self.phase.send_replace(Phase::Failed(status.clone()));
@@ -300,8 +300,7 @@ impl Sidecar {
             token: Secret::new(token),
             subscriptions: false,
         };
-        endpoint.subscriptions = match check(&Client::new(endpoint.clone()), timings.request).await
-        {
+        endpoint.subscriptions = match check(&Client::new(endpoint.clone()), timings).await {
             Ok(subscriptions) => subscriptions,
             Err(status) => {
                 retire(&child, timings.grace).await;
@@ -592,10 +591,41 @@ pub async fn read_probe(client: &Client, timeout: Duration) -> Result<ProbeData,
     decode(data).map_err(probe_failed)
 }
 
-/// Probe a sidecar: `Ok` with whether it serves subscriptions, or the status
-/// that says why it cannot be used.
-pub async fn check(client: &Client, timeout: Duration) -> Result<bool, BackendStatus> {
-    verdict(&read_probe(client, timeout).await?)
+/// Ask a sidecar the probe until its server has heard from its daemon, for
+/// at most `timings.identify`, every `timings.poll`: `lev serve` announces
+/// [`CAP_IDEMPOTENCY`] only once the daemon has said who it is, so a probe
+/// that comes first would call a current Leviath outdated
+/// ([`identity_pending`]). The last answer, whatever it says.
+pub async fn settled_probe(client: &Client, timings: &Timings) -> Result<ProbeData, BackendStatus> {
+    let deadline = Instant::now() + timings.identify;
+    loop {
+        let probe = read_probe(client, timings.request).await?;
+        if !identity_pending(&probe) || Instant::now() >= deadline {
+            return Ok(probe);
+        }
+        tokio::time::sleep(timings.poll).await;
+    }
+}
+
+/// Whether `probe` lacks nothing but [`CAP_IDEMPOTENCY`], from a server that
+/// has not yet heard who its daemon is (no build) or cannot reach it: the
+/// capability may still come, and the server is not known to be old.
+pub fn identity_pending(probe: &ProbeData) -> bool {
+    let caps = &probe.config.server.capabilities;
+    let daemon = &probe.daemon;
+    !caps.iter().any(|c| c == CAP_IDEMPOTENCY)
+        && caps.iter().any(|c| c == CAP_GRAPHQL)
+        && REQUIRED_FIELDS
+            .iter()
+            .all(|(ty, field)| probe.has_field(ty, field))
+        && (daemon.build.is_none() || !daemon.reachable)
+}
+
+/// Probe a sidecar, letting its server hear from its daemon first
+/// ([`settled_probe`]): `Ok` with whether it serves subscriptions, or the
+/// status that says why it cannot be used.
+pub async fn check(client: &Client, timings: &Timings) -> Result<bool, BackendStatus> {
+    verdict(&settled_probe(client, timings).await?)
 }
 
 /// The status when the probe got no usable answer.
