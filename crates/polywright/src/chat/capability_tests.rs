@@ -237,13 +237,28 @@ fn research_is_sent_then_the_search_runs_and_finds_nothing() {
     );
     assert!(requests.busy());
     assert_eq!(
-        requests.scout_finished(&id("1"), None),
+        requests.scout_finished(&id("1"), None, None),
         "model request 1: the web search found no model that can write audio/* for music.\n  \
          No model you have can. /research 1 searches again, which installs web search tools \
          for every agent (a one-way door); /research 1 key also takes a Brave Search key from \
          the next line. /decline 1 says not now; /dismiss 1 drops the request.\n"
     );
     assert!(requests.need_user());
+    // What it found that it couldn't connect is said, and why.
+    requests.scout_started(&id("1"));
+    let text = requests.scout_finished(
+        &id("1"),
+        None,
+        Some("Found ElevenLabs eleven_text_to_sound_v2, but it returns raw audio.".to_string()),
+    );
+    assert!(
+        text.starts_with(
+            "model request 1: the web search found nothing it could connect that can write \
+             audio/* for music:\n  Found ElevenLabs eleven_text_to_sound_v2, but it returns raw \
+             audio.\n  No model you have can."
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -291,6 +306,7 @@ fn a_found_provider_waits_for_its_offer_and_a_refusal_goes_back() {
             &["https://router.dev", "https://docs.router.dev"],
             &["music"],
         )),
+        None,
     );
     assert_eq!(
         text,
@@ -371,7 +387,7 @@ fn a_sign_in_prints_the_page_and_holds_until_it_lands() {
 #[test]
 fn a_script_is_shown_whole_and_approved_with_its_key() {
     let mut requests = researching(1);
-    let text = requests.scout_finished(&id("1"), Some(finding(script(true), &[], &[])));
+    let text = requests.scout_finished(&id("1"), Some(finding(script(true), &[], &[])), None);
     assert_eq!(
         text,
         "model request 1: the web search found: Found one.\n  Provider: acme; models: mesh-2; \
@@ -414,7 +430,7 @@ fn a_script_is_shown_whole_and_approved_with_its_key() {
 fn a_script_without_a_key_is_approved_or_declined_outright() {
     let mut requests = researching(2);
     let found = |requests: &mut Requests, n: &str| {
-        requests.scout_finished(&id(n), Some(finding(script(false), &[], &[])))
+        requests.scout_finished(&id(n), Some(finding(script(false), &[], &[])), None)
     };
     let text = found(&mut requests, "1");
     assert!(
@@ -454,7 +470,7 @@ fn decline_says_no_to_whatever_is_asked_and_dismiss_drops_anything() {
     let mut requests = researching(1);
     requests.needed(id("2"), String::new(), mesh(), offer(sign_in()));
     requests.needed(id("3"), String::new(), mesh(), CapabilityStatus::Unknown);
-    requests.scout_finished(&id("3"), Some(finding(script(false), &[], &[])));
+    requests.scout_finished(&id("3"), Some(finding(script(false), &[], &[])), None);
     requests.needed(id("4"), String::new(), mesh(), CapabilityStatus::Unknown);
     requests.research(Some(4), false, false);
     // The latest that asks something: 3, the script.
@@ -530,7 +546,7 @@ fn every_command_says_when_nothing_fits() {
     );
     // Events about requests never seen print nothing.
     assert_eq!(requests.scout_started(&id("9")), "");
-    assert_eq!(requests.scout_finished(&id("9"), None), "");
+    assert_eq!(requests.scout_finished(&id("9"), None, None), "");
     assert_eq!(requests.sign_in(&id("9"), "https://x", None), "");
 }
 

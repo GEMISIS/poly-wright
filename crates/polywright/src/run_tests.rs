@@ -1115,6 +1115,7 @@ fn setting_up() -> FakeService {
             Step::Emit(vec![Event::Setup(ready_report())]),
             Step::Emit(vec![Event::ScoutFinished {
                 request,
+                unconnected: None,
                 finding: Some(ScoutFinding {
                     summary: "Acme makes music.".to_string(),
                     how: script,

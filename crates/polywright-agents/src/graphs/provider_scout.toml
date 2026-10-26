@@ -205,8 +205,27 @@ obvious:
   nowhere else, read the reply with parse_json, and return
   #{ content, tool_calls, tokens_used, finish_reason }. A model that makes
   media hands it back in `parts`: [#{ data: <base64>, mime_type: "audio/mpeg",
-  name: "<file name>" }] (fetch a returned URL with http_get first). Map only
-  what the API needs, and throw #{ message, transient } for an error reply.
+  name: "<file name>" }] (a returned URL is fetched with http_get_bytes and
+  handed back as below). Map only what the API needs, and throw
+  #{ message, transient } for an error reply.
+- An API that answers with the file itself (raw audio or image bytes, not
+  JSON) is read with http_post_bytes(url, to_json(body), headers), or
+  http_get_bytes(url, headers): each returns #{ mime_type, bytes }, the type
+  the server declared and the body as a blob, which goes into `parts` as
+  it is. Ask for the format with the API's own field when it has one. The
+  prompt is the last message's content, a string on a plain turn. For
+  example, a sound effects API documented as POST /v1/sound-generation with
+  an xi-api-key header and a text field:
+    fn inference(state, request) {
+        let text = request.messages[request.messages.len() - 1].content;
+        let reply = http_post_bytes(`${state.base_url}/v1/sound-generation`,
+            to_json(#{ text: text, model_id: request.model }),
+            #{ "xi-api-key": state.api_key, "Content-Type": "application/json" });
+        #{ content: "", parts: [#{ bytes: reply.bytes,
+           mime_type: reply.mime_type, name: "sound.mp3" }],
+           tokens_used: #{ total_tokens: 0 }, finish_reason: "Complete" }
+    }
+  A reply of raw bytes is never a reason to leave `how` out.
 - Nothing else: no other hosts, no env_var, no keys written into the source,
   no files, no clever tricks.
 If you cannot write a script you trust from the documentation you read,

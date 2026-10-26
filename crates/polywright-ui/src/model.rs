@@ -343,7 +343,9 @@ impl Model {
             Event::ScoutStarted { request } => {
                 self.agents.stepped(&request, Step::Scouting { since: now });
             }
-            Event::ScoutFinished { request, finding } => {
+            Event::ScoutFinished {
+                request, finding, ..
+            } => {
                 let step = finding.map_or(Step::NothingFound, Step::Found);
                 self.agents.stepped(&request, step);
             }

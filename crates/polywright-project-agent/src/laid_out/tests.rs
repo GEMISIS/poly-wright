@@ -1,0 +1,162 @@
+//! A file a task wrote at an item's layout path becomes its part.
+
+use std::path::{Path, PathBuf};
+
+use polywright_core::item::ItemRecord;
+use polywright_core::kind::KindDef;
+use polywright_core::landing::Lander;
+use polywright_core::task::{TaskDisposition, TaskStatus};
+use polywright_core::{ItemId, TaskId};
+
+use super::*;
+use crate::tests::kinds::{key, kind, part};
+use crate::tests::support::*;
+
+const LEVEL: &str = r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+[[parts]]
+name = "shots"
+accepts = ["image/*"]
+many = true
+[layout]
+folder = "art/levels"
+file = "{id}-{slot}.{ext}"
+"#;
+
+const MAP: &[u8] = br#"{"width": 40, "height": 12}"#;
+
+fn task() -> TaskId {
+    TaskId("task_1".to_string())
+}
+
+/// A rig whose project has the level kind, and the task's workspace with
+/// the `frozen-spring` level in it, its map `map` when given.
+fn rig(map: Option<&str>) -> (Unit, PathBuf) {
+    let rig = Rig::new(Vec::new());
+    let level: KindDef = toml::from_str(LEVEL).unwrap();
+    rig.store.inner.save_kind(&level).unwrap();
+    let workspace = rig.lander.open(&task()).unwrap();
+    let store = FsStateStore::new(&workspace.dir);
+    std::fs::create_dir_all(store.dir()).unwrap();
+    let mut item = ItemRecord::new(kind("level"), ItemId("frozen-spring".to_string()));
+    if let Some(path) = map {
+        item.parts
+            .push(part("map", path, "application/json", b"{}"));
+    }
+    store.save_item(&item).unwrap();
+    (rig.unit(), workspace.dir)
+}
+
+fn write(unit: &Unit, dir: &Path, files: &[(&str, &[u8])]) {
+    let mut changes = Vec::new();
+    for (path, bytes) in files {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+        changes.push(FileChange::Added(path.to_string()));
+    }
+    changes.push(FileChange::Deleted("old.txt".to_string()));
+    unit.rig.lander.set_changes(&task(), changes);
+}
+
+fn record() -> TaskRecord {
+    TaskRecord {
+        id: task(),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: "Load the level".to_string(),
+        instructions: "Load the level".to_string(),
+        constraints: Vec::new(),
+        workdir: PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: Utc::now(),
+        status: TaskStatus::Running { stage: None },
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    }
+}
+
+fn keep(unit: &Unit, status: TaskStatus) -> Vec<String> {
+    let mut result = TaskResult::default();
+    unit.service
+        .keep_laid_out_files(&record(), &status, &mut result);
+    result.notes
+}
+
+fn level(dir: &Path) -> ItemRecord {
+    FsStateStore::new(dir)
+        .load_item(&key("level/frozen-spring"))
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn a_map_written_where_the_level_keeps_it_becomes_its_map() {
+    let (unit, dir) = rig(Some("art/levels/old-map.json"));
+    write(
+        &unit,
+        &dir,
+        &[
+            ("art/levels/frozen-spring-map.json", MAP),
+            // Elsewhere, of a type the slot doesn't take, or with no
+            // extension: left alone.
+            ("assets/level/frozen-spring/map.json", MAP),
+            ("art/levels/frozen-spring-map.png", b"\x89PNG\r\n\x1a\n"),
+            ("art/levels/README", b"notes"),
+        ],
+    );
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    let item = level(&dir);
+    let parts: Vec<(&str, &str)> = item
+        .parts
+        .iter()
+        .map(|part| (part.slot.as_str(), part.path.as_str()))
+        .collect();
+    assert_eq!(parts, [("map", "art/levels/frozen-spring-map.json")]);
+    assert!(item.updated.is_some());
+    // Again: it holds it already, so nothing changes.
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    assert_eq!(level(&dir).parts.len(), 1);
+}
+
+#[test]
+fn a_slot_that_keeps_many_gains_the_file_beside_the_rest() {
+    let (unit, dir) = rig(None);
+    write(
+        &unit,
+        &dir,
+        &[("art/levels/frozen-spring-shots.png", b"\x89PNG\r\n\x1a\n")],
+    );
+    keep(&unit, TaskStatus::Succeeded);
+    assert_eq!(level(&dir).parts[0].slot, "shots");
+}
+
+#[test]
+fn nothing_is_attached_for_a_task_that_failed_wrote_nothing_or_can_t_be_read() {
+    let (unit, dir) = rig(None);
+    write(&unit, &dir, &[("art/levels/frozen-spring-map.json", MAP)]);
+    let failed = TaskStatus::Failed {
+        message: "no".to_string(),
+    };
+    assert_eq!(keep(&unit, failed), Vec::<String>::new());
+    assert!(level(&dir).parts.is_empty());
+    unit.rig.lander.set_changes(&task(), Vec::new());
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    assert!(level(&dir).parts.is_empty());
+    // Kinds that can't be read are said.
+    write(&unit, &dir, &[("art/levels/frozen-spring-map.json", MAP)]);
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(keep(&unit, TaskStatus::Succeeded).len(), 1);
+    assert!(level(&dir).parts.is_empty());
+}

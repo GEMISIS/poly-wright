@@ -571,6 +571,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
     model.apply(
         Event::ScoutFinished {
             request: capability(),
+            unconnected: None,
             finding: None,
         },
         1.0,

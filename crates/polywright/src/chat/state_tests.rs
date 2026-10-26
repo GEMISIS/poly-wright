@@ -1376,6 +1376,7 @@ fn allow_and_dismiss_send_their_commands_and_wait_for_the_service() {
     assert!(!state.done());
     let found = state.apply(Event::ScoutFinished {
         request: cap("cap_1"),
+        unconnected: None,
         finding: None,
     });
     assert!(found.contains("found no model"), "{found}");

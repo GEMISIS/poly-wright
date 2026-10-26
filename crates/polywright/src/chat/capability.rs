@@ -206,11 +206,13 @@ impl Requests {
         }
     }
 
-    /// The scout finished for request `id`, finding `finding`.
+    /// The scout finished for request `id`, finding `finding`; with none,
+    /// `unconnected` is what it said it found and why it couldn't connect it.
     pub fn scout_finished(
         &mut self,
         id: &CapabilityRequestId,
         finding: Option<ScoutFinding>,
+        unconnected: Option<String>,
     ) -> String {
         let Some(open) = self.open_mut(id) else {
             return String::new();
@@ -218,12 +220,16 @@ impl Requests {
         open.before = None;
         let Some(finding) = finding else {
             open.step = Step::Research { searched: true };
-            return format!(
-                "model request {}: the web search found no model that can {}.\n{}",
-                open.number,
-                needs_words(&open.needs),
-                choices(open)
-            );
+            let needs = needs_words(&open.needs);
+            let found = match unconnected {
+                Some(said) => {
+                    format!(
+                        "the web search found nothing it could connect that can {needs}:\n  {said}"
+                    )
+                }
+                None => format!("the web search found no model that can {needs}."),
+            };
+            return format!("model request {}: {found}\n{}", open.number, choices(open));
         };
         open.serves = finding.serves.clone();
         let script = matches!(finding.how, ConnectHow::Script { .. });

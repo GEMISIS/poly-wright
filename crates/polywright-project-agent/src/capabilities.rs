@@ -721,6 +721,7 @@ impl Service {
             self.emit(Event::ScoutFinished {
                 request: request.clone(),
                 finding: None,
+                unconnected: None,
             });
             let subject = Subject::Capability(request.clone());
             return self.refuse(subject, SCOUT_FAILED.to_string());
@@ -737,6 +738,10 @@ impl Service {
             serves: report.serves.clone(),
         };
         self.update(request, &mut |open| open.found = Some(found.clone()));
+        // With no way to connect what it found, what it found and why is
+        // still the user's to read.
+        let said = report.summary.trim().to_string();
+        let unconnected = (report.how.is_none() && !said.is_empty()).then_some(said);
         let finding = report.how.map(|how| ScoutFinding {
             summary: report.summary,
             how,
@@ -746,6 +751,7 @@ impl Service {
         self.emit(Event::ScoutFinished {
             request: request.clone(),
             finding: finding.clone(),
+            unconnected,
         });
         match finding.map(|found| found.how) {
             Some(script @ ConnectHow::Script { .. }) => {

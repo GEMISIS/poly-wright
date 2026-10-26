@@ -410,8 +410,12 @@ impl ChatState {
                 let text = self.requests.scout_started(&request);
                 self.block(text)
             }
-            Event::ScoutFinished { request, finding } => {
-                let text = self.requests.scout_finished(&request, finding);
+            Event::ScoutFinished {
+                request,
+                finding,
+                unconnected,
+            } => {
+                let text = self.requests.scout_finished(&request, finding, unconnected);
                 self.block(text)
             }
             Event::CapabilitySignIn { request, url, code } => {

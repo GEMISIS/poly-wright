@@ -2375,6 +2375,9 @@ fn the_scout_searches_the_web_and_prefers_what_already_exists() {
         "fn inference(state, request)",
         "no env_var",
         "Never invent a model id",
+        // An API that answers with raw audio is scripted, not given up on.
+        "http_post_bytes(url, to_json(body), headers)",
+        "A reply of raw bytes is never a reason to leave `how` out.",
     ] {
         assert!(report.contains(phrase), "says {phrase:?}");
     }

@@ -779,6 +779,10 @@ pub enum Event {
         request: CapabilityRequestId,
         /// What it found.
         finding: Option<ScoutFinding>,
+        /// What the scout said when it found no way to connect a model:
+        /// what it found, and why it couldn't connect it. `None` with a
+        /// finding, whose summary says it, and when it said nothing.
+        unconnected: Option<String>,
     },
     /// Connecting a provider needs the user to sign in in their browser.
     CapabilitySignIn {
