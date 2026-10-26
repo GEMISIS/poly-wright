@@ -1,13 +1,13 @@
 //! Panels drawn off screen on a real GPU: the item board recipe and a test
-//! project's Levels panel, empty and with items, read back as PNGs of the
-//! size asked for. The pictures are left in the system's temporary folder
-//! (`polywright-panel-shots/`) to look at.
+//! project's Levels panel, empty and with items, read back as PNGs as wide
+//! as asked for and as tall as their page. The pictures are left in the
+//! system's temporary folder (`polywright-panel-shots/`) to look at.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use pipeui_core::host::AssetReader;
-use polywright_project_agent::{SHOT_SIZE, panel_states};
+use polywright_project_agent::{MAX_SHOT_HEIGHT, SHOT_SIZE, panel_states};
 use serde_json::{Value, json};
 
 use super::*;
@@ -100,7 +100,8 @@ fn items(kind: &str) -> Value {
 
 /// Draw `doc`, its assets read through `assets`, with `items`, empty and
 /// populated; each picture is left as `<name>-empty.png` and
-/// `<name>.png`, and checked to be a picture of [`SHOT_SIZE`] with
+/// `<name>.png`, and checked to be a picture [`SHOT_SIZE`] wide, as tall
+/// as its page (at least the window, at most [`MAX_SHOT_HEIGHT`]), with
 /// something on it.
 fn draw(name: &str, doc: &Value, assets: &dyn AssetReader, items: BTreeMap<String, Value>) {
     let runner = pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
@@ -112,7 +113,12 @@ fn draw(name: &str, doc: &Value, assets: &dyn AssetReader, items: BTreeMap<Strin
             .shoot(&compiled, updates, SHOT_SIZE, &pictures)
             .unwrap();
         let picture = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
+        let (width, height) = picture.dimensions();
+        assert_eq!(width, SHOT_SIZE[0]);
+        assert!(
+            (SHOT_SIZE[1]..=MAX_SHOT_HEIGHT).contains(&height),
+            "{height}"
+        );
         let first = *picture.get_pixel(0, 0);
         assert!(
             picture.pixels().any(|pixel| *pixel != first),
@@ -343,4 +349,72 @@ fn a_preview_of_an_animated_part_is_drawn_as_its_key_frame() {
     std::fs::write(shots().join("sprite-preview.png"), &png).unwrap();
     let picture = image::load_from_memory(&png).unwrap().to_rgba8();
     assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
+}
+
+/// The live run's Characters preview cut its sprite editor off at 800
+/// points, so its look never saw the sprite. A panel is drawn as tall as
+/// its page scrolls, laid out as the window lays it out: the sprite below
+/// the fold is in the picture, under the window's height; and a page
+/// taller than [`MAX_SHOT_HEIGHT`] is drawn that tall.
+#[test]
+fn a_panel_is_drawn_whole_with_what_sits_below_the_fold() {
+    let root = tempfile::tempdir().unwrap();
+    sprite_project(root.path());
+    // The sprite editor, under `above` room of pictures 1000 points tall.
+    let page = |above: u32| {
+        let room = (0..above / 1000).map(
+            |n| json!({"kind": "image", "id": format!("room-{n}"), "height": 1000, "alt": "Room"}),
+        );
+        let children: Vec<Value> = std::iter::once(json!({"kind": "table", "id": "list"}))
+            .chain(room)
+            .chain(
+                [json!({"kind": "animation", "id": "anim", "label": "Sprite",
+                           "frame_size": "8x8", "states": ["idle"]})],
+            )
+            .collect();
+        json!({
+            "pipeui": 1, "id": "sprites", "title": "Sprites", "edits": ["hero"],
+            "ui": {"kind": "column", "children": children},
+            "sources": {"heroes": {"kind": "items", "of": "hero"}},
+            "transforms": {"open": {"kind": "builtin", "name": "selection",
+                                    "config": {"slot": "sprite", "first": true}}},
+            "sinks": {"part": {"kind": "item_part", "of": "hero", "slot": "sprite"}},
+            "pipes": [
+                {"from": "heroes.value", "to": "open.items"},
+                {"from": "open.rows", "to": "list.value"},
+                {"from": "list.select", "to": "open.select"},
+                {"from": "open.subject", "to": "part.target"},
+                {"from": "part.content", "to": "anim.value"},
+                {"from": "anim.save", "to": "part.write"}
+            ]
+        })
+    };
+    let runner = pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let project = root.path().to_path_buf();
+    let files = move |path: &str| std::fs::read(project.join(path)).ok().map(Into::into);
+    let shoot = |above: u32| {
+        let states = polywright_project_agent::project_panel_states(
+            &page(above),
+            &NoAssets,
+            &runner,
+            root.path(),
+        );
+        let compiled = states.compiled.expect("the panel compiles");
+        let png = OffscreenCamera::new(None)
+            .shoot(&compiled, &states.populated, SHOT_SIZE, &files)
+            .unwrap();
+        image::load_from_memory(&png).unwrap().to_rgba8()
+    };
+    let picture = shoot(1000);
+    picture.save(shots().join("below-the-fold.png")).unwrap();
+    let (width, height) = picture.dimensions();
+    assert_eq!(width, SHOT_SIZE[0]);
+    assert!(height > 1000 && height < MAX_SHOT_HEIGHT, "{height}");
+    let magenta = picture
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel.0 == MAGENTA);
+    let rows: Vec<u32> = magenta.map(|(_, y, _)| y).collect();
+    assert!(rows.first().is_some_and(|y| *y > SHOT_SIZE[1]), "{rows:?}");
+    let tall = shoot(5000);
+    assert_eq!(tall.dimensions(), (SHOT_SIZE[0], MAX_SHOT_HEIGHT));
 }

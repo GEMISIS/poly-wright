@@ -129,7 +129,8 @@ fn web_surfaces_are_placed_and_fed() {
         {"kind": "model3d"},
         {"kind": "webview", "id": "w", "fill": true}
     ]}));
-    harness.get_by_label(&surface_note("video"));
+    harness.get_by_label("video: demo.mp4");
+    harness.get_by_label("audio: nothing to play yet");
     harness.get_by_label(&surface_note("model3d"));
     let surfaces = harness.state().host.surfaces.clone();
     assert_eq!(surfaces["v"].height(), 200.0);
@@ -153,6 +154,42 @@ fn web_surfaces_are_placed_and_fed() {
         harness.state().host.surface_inbox["v"],
         [("play".to_owned(), Signal::Event(play))]
     );
+}
+
+/// The live run's Audio preview showed only "audio (web surface)": a
+/// sound can't play off screen, but its placeholder names the file it
+/// would play and how long it runs, from its source's file ref.
+#[test]
+fn a_sound_s_placeholder_names_its_file_and_length() {
+    let mut harness = harness(json!({"kind": "column", "children": [
+        {"kind": "audio", "id": "a"},
+        {"kind": "video", "id": "v"}
+    ]}));
+    let file = |path: &str, extra: serde_json::Value| {
+        let mut file = json!({"path": path, "mime": "audio/ogg", "size": 3});
+        if let (Some(file), Some(extra)) = (file.as_object_mut(), extra.as_object()) {
+            file.extend(extra.clone());
+        }
+        Payload::json_as(pipeui_core::Mime::parse(FILE_REF).unwrap(), &file)
+    };
+    apply(
+        &mut harness,
+        vec![
+            value(
+                "a",
+                "src",
+                file("audio/emberwood-theme.ogg", json!({"duration_ms": 90_400})),
+            ),
+            value("v", "src", file("", json!({}))),
+        ],
+    );
+    harness.get_by_label("audio: emberwood-theme.ogg, 1:31");
+    harness.get_by_label("video: nothing to play yet");
+    apply(
+        &mut harness,
+        vec![value("v", "src", file("clips/intro.mp4", json!({})))],
+    );
+    harness.get_by_label("video: intro.mp4");
 }
 
 #[test]

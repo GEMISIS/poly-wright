@@ -182,6 +182,11 @@ fn items_read_as_panels_see_them() {
     let b = serde_json::to_value(&items.items[1]).unwrap();
     assert_eq!(b["key"], json!("card/b"));
     assert_eq!(b["refs"], json!([{"name": "next", "key": "card/a"}]));
+    // The same links by name, for a template to read as links.next; an
+    // item with none has none.
+    assert_eq!(b["links"], json!({"next": ["card/a"]}));
+    let a = serde_json::to_value(&items.items[0]).unwrap();
+    assert!(a.get("links").is_none(), "{a}");
     assert_eq!(
         b["provenance"],
         json!({"agent": "painter", "task": "t1", "from": ["card/a"], "prompt": "paint it"})

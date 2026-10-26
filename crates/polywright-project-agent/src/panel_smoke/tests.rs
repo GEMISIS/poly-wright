@@ -473,6 +473,7 @@ mod effects;
 mod parts;
 mod rough;
 mod service;
+mod templates;
 
 #[test]
 fn a_progress_bar_nothing_feeds_is_static() {

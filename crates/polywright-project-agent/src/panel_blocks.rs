@@ -175,7 +175,11 @@ fn kind_of<'a>(kinds: &'a KindCatalog, asked: &Asked) -> Result<&'a KindDef, Str
     })
 }
 
-/// An agent's status badge, fed by its status.
+/// An agent's status badge, fed by its status, after its label when one
+/// is asked for. The status names the agent ("sprite-artist: ready"), so
+/// a label of its name by default showed it twice: a live run's look
+/// review said to drop the names, and its builder dropped the whole block
+/// and wired a static badge in its place.
 fn agent_status(built: &mut Built, s: &str, asked: &Asked) -> Result<Value, String> {
     let agent = needs(asked.agent.as_ref(), "agent_status", "agent")?;
     built.node(
@@ -184,11 +188,13 @@ fn agent_status(built: &mut Built, s: &str, asked: &Asked) -> Result<Value, Stri
         json!({"kind": "agent_status", "agent": agent}),
     );
     built.pipe(format!("{s}-agent.status"), format!("{s}-badge.value"));
-    let label = asked.label.clone().unwrap_or_else(|| agent.to_string());
-    Ok(json!({"kind": "row", "gap": 8, "children": [
-        {"kind": "text", "text": label},
-        {"kind": "badge", "id": format!("{s}-badge"), "text": "Checking the agent", "level": "unknown"}
-    ]}))
+    let label = asked
+        .label
+        .iter()
+        .map(|label| json!({"kind": "text", "text": label}));
+    let badge = json!({"kind": "badge", "id": format!("{s}-badge"), "text": "Checking the agent", "level": "unknown"});
+    let children: Vec<Value> = label.chain([badge]).collect();
+    Ok(json!({"kind": "row", "gap": 8, "children": children}))
 }
 
 /// A button that runs a command, busy while it runs, with its state on a

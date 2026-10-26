@@ -10,6 +10,8 @@
 //! probe read of it, and whether its file is still as recorded, so an
 //! `image` or `video` element takes one as its `src`.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -55,6 +57,13 @@ pub struct ItemView {
     pub parts: Vec<PartView>,
     /// Its links to other items.
     pub refs: Vec<RefView>,
+    /// The same links by the kind's ref they are made through, each the
+    /// linked items' keys in order: `{"characters": ["character/lyra"]}`.
+    /// What a panel reads them by: a template's
+    /// `{{#links.characters}}{{.}}{{/links.characters}}`, where `refs` is a
+    /// list no name reaches into. A ref with no links isn't there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, Vec<String>>,
     /// What made it, when an agent or a task did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<ProvenanceView>,
@@ -186,7 +195,7 @@ impl ItemView {
                 duration_ms: part.blob.duration_ms,
             })
             .collect();
-        let refs = record
+        let refs: Vec<RefView> = record
             .refs
             .iter()
             .map(|link| RefView {
@@ -194,6 +203,11 @@ impl ItemView {
                 key: key_text(&link.key()),
             })
             .collect();
+        let mut links: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for link in &refs {
+            let keys = links.entry(link.name.clone()).or_default();
+            keys.push(link.key.clone());
+        }
         Self {
             key: key_text(&record.key()),
             kind: record.kind.to_string(),
@@ -201,6 +215,7 @@ impl ItemView {
             fields: record.fields.clone(),
             parts,
             refs,
+            links,
             provenance: record.provenance.as_ref().map(provenance),
             updated: record.updated.or(record.created),
             created: record.created,
