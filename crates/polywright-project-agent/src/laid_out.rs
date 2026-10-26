@@ -45,10 +45,8 @@ impl Service {
                     FileChange::Deleted(_) => None,
                 })
                 .collect(),
-            Err(error) => {
-                let problem = format!("PolyWright couldn't read what the task wrote: {error}");
-                return result.notes.push(problem);
-            }
+            // The task's result notes it once, where its changes are read.
+            Err(_) => return,
         };
         if written.is_empty() {
             return;
