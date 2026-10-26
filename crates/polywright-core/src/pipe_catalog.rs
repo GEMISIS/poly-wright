@@ -289,9 +289,9 @@ pub const ITEM_PART: HostKind = HostKind {
     emits: &[
         port(
             "content",
-            JSON,
+            &["application/json", "text/plain"],
             PortMode::Value,
-            "The part's file, when it is JSON (a map, an edit list), for the editor's value; an animated part's states and frames, for an animation element's value; null when the file isn't JSON (so the last item's document never stays); nothing while the part has no file.",
+            "The part's file, for the editor's value: a text part's (a slot that takes text/*, such as a markdown script) as text/plain, for a text_input's value; a JSON part's (a map, an edit list) as JSON; an animated part's states and frames, for an animation element's value; null when a JSON part's file isn't JSON (so the last item's document never stays); nothing while the part has no file.",
         ),
         port("written", ONE_ITEM, PortMode::Event, "The item as saved."),
     ],

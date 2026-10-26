@@ -39,6 +39,8 @@ pub(crate) enum Rule {
     RawText,
     /// A button starts disabled and nothing ever enables it.
     NeverEnabled,
+    /// A text or an editor shows the word null.
+    NullShown,
 }
 
 impl Rule {
@@ -62,6 +64,7 @@ impl Rule {
             Self::AtOnce => "smoke test: starts commands at once",
             Self::RawText => "smoke test: raw JSON shown",
             Self::NeverEnabled => "smoke test: never enabled",
+            Self::NullShown => "smoke test: shows null",
         }
     }
 }

@@ -1,14 +1,70 @@
 //! What a smoke run makes of an editor and of a table: the document an
-//! editor saves when it is used, and the tables that show whole records.
+//! editor saves when it is used, the tables that show whole records, and
+//! the texts and editors that show the word null.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use pipeui_core::compile::{Compiled, NodeKind};
 use pipeui_core::diag::Report;
+use pipeui_core::engine::Update;
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
 use serde_json::{Value, json};
 
 use super::{Graph, Rule, problem};
+
+/// The elements that show their value as words: a missing value shows in
+/// them as the word null or undefined.
+const WORDED: [&str; 4] = ["text", "code", "markdown", "text_input"];
+
+/// What `payload` reads as in a text or an editor: text as itself, a JSON
+/// string as its content, any other JSON as written.
+pub(super) fn worded(payload: &Payload) -> String {
+    let text = String::from_utf8_lossy(&payload.data).into_owned();
+    match payload.mime.is_json() {
+        true => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::String(inner)) => inner,
+            _ => text,
+        },
+        false => text,
+    }
+}
+
+/// An error for each text, code, markdown or text input that `updates`
+/// showed the bare word `null` or `undefined` as its value, with the
+/// first item picked: a value that never arrived turned into a word, such
+/// as a chapter's markdown script read as JSON, which a user sees as the
+/// script.
+pub(super) fn null_texts(compiled: &Compiled, updates: &[Update], report: &mut Report) {
+    let mut nulls = BTreeSet::new();
+    for update in updates {
+        let Update::Port { node, port, signal } = update else {
+            continue;
+        };
+        let worded_element = compiled.nodes.get(node).is_some_and(
+            |n| matches!(&n.kind, NodeKind::Element { kind } if WORDED.contains(&kind.as_str())),
+        );
+        let shown = signal.payload().map(worded);
+        let word = shown.as_deref().map(str::trim);
+        if worded_element && port == "value" && matches!(word, Some("null" | "undefined")) {
+            nulls.insert(node.clone());
+        }
+    }
+    compiled.doc.ui.walk("/ui", &mut |at, element| {
+        let Some(id) = element.id.as_ref().filter(|id| nulls.contains(*id)) else {
+            return;
+        };
+        report.error(problem(
+            Rule::NullShown,
+            at,
+            format!("{id} shows the word null with the first item picked, not the item's value"),
+            "A value that never arrived was turned into words. A text part (a markdown \
+             script) comes from item_part's content as text: pipe it to the text_input's \
+             value, or read it in a transform as inputs.in.text, and show nothing, never \
+             null, while there is none.",
+        ));
+    });
+}
 
 /// An error for each table `shown` a row whose cell is an object or a
 /// list: a record piped in whole, which the table draws as JSON.

@@ -452,8 +452,10 @@ impl PolyItems {
             }
             let read =
                 pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
+            let text = pipe_items::part_is_text(&kinds, &target);
             lock(&self.targets).insert(at, target);
-            return Ok(read.map(|bytes| part_content(&bytes)).into_iter().collect());
+            let content = read.map(|bytes| part_content(&bytes, text));
+            return Ok(content.into_iter().collect());
         }
         let target = lock(&self.targets).get(&at).cloned().ok_or_else(|| {
             invalid("pick the item first: nothing told this sink which item's file it saves")
@@ -480,15 +482,21 @@ impl PolyItems {
     }
 }
 
-/// What an `item_part` sink sends of its part's file `bytes`: their JSON
-/// as `content`. A file that isn't JSON comes back as null, so the editor
-/// never keeps the last item's document under this one's name; no file
-/// sends nothing, and the editor starts a new document.
-pub(crate) fn part_content(bytes: &[u8]) -> Named {
-    let value = serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null);
+/// What an `item_part` sink sends of its part's file `bytes` as
+/// `content`: a `text` part's (a chapter's markdown script) as text, any
+/// other's as JSON. A JSON part's file that isn't JSON, or a text part's
+/// that isn't UTF-8, comes back as null, so the editor never keeps the
+/// last item's document under this one's name; no file sends nothing, and
+/// the editor starts a new document.
+pub(crate) fn part_content(bytes: &[u8], text: bool) -> Named {
+    let written = text.then(|| std::str::from_utf8(bytes).ok()).flatten();
+    let payload = match written {
+        Some(written) => Payload::text(written),
+        None => Payload::json(&serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null)),
+    };
     Named {
         port: "content".to_owned(),
-        payload: Payload::json(&value),
+        payload,
     }
 }
 
