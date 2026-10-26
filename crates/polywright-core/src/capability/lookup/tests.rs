@@ -247,6 +247,7 @@ fn a_model_a_run_showed_unfit_is_never_to_be_declared() {
         purpose: "music".to_string(),
         reason: "It refused to sing.".to_string(),
         decided_at: Utc::now(),
+        until: None,
     });
     let answer = snap.find(&write("audio/*", Some("music")));
     assert_eq!(
@@ -257,6 +258,13 @@ fn a_model_a_run_showed_unfit_is_never_to_be_declared() {
         answer
             .words()
             .contains("a run showed it can't do music (It refused to sing): never declare it")
+    );
+    // A mark that lapsed counts as none.
+    snap.unfit[0].until = Some(Utc::now() - chrono::Duration::hours(1));
+    let answer = snap.find(&write("audio/*", Some("music")));
+    assert_eq!(
+        candidates(&answer),
+        vec![("maybe-music".to_string(), Fitness::Unverified, true)]
     );
 }
 
@@ -313,4 +321,39 @@ fn a_snapshot_round_trips_as_json_and_bad_rows_leave_the_builtin_registry() {
     let query: Query =
         serde_json::from_str(r#"{"mime": "audio/*", "direction": "write"}"#).unwrap();
     assert_eq!(query, write("audio/*", None));
+}
+
+#[test]
+fn grok_video_makers_rank_beside_sora_for_video_and_an_unknown_maker_still_shows() {
+    let mut snap = snapshot(
+        vec![
+            model("openai", "sora-2", &["video/*"], true),
+            model("grok", "grok-imagine-video-1.5", &["video/*"], true),
+            model("acme", "clipgen-1", &["video/mp4"], true),
+        ],
+        vec![
+            provider("openai", true),
+            provider("grok", true),
+            provider("acme", true),
+        ],
+    );
+    snap.order = vec!["openai".to_string(), "grok".to_string()];
+    let answer = snap.find(&write("video/*", Some("video")));
+    assert_eq!(
+        candidates(&answer),
+        vec![
+            ("sora-2".to_string(), Fitness::Verified, true),
+            (
+                "grok-imagine-video-1.5".to_string(),
+                Fitness::Verified,
+                true
+            ),
+            ("clipgen-1".to_string(), Fitness::Unverified, true),
+        ]
+    );
+    assert!(
+        answer
+            .words()
+            .contains("grok-imagine-video-1.5 (grok): made for video; connected")
+    );
 }

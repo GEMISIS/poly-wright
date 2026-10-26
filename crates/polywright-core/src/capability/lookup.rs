@@ -249,6 +249,9 @@ pub fn find_models(
         ..StageNeed::default()
     };
     let needs = stage.content();
+    // A mark that lapsed (a model its provider couldn't serve a while ago)
+    // counts as none.
+    let now = chrono::Utc::now();
     let mut fitting: Vec<(Fitness, Option<&UnfitModel>, ModelInfo)> =
         routing::candidates(&mime, query.direction, Scope::Agent, catalog)
             .into_iter()
@@ -256,9 +259,7 @@ pub fn find_models(
             .map(|model| {
                 let marked = purpose.as_deref().and_then(|purpose| {
                     let id = resolve::bare_id(&model.model);
-                    unfit
-                        .iter()
-                        .find(|mark| mark.model == id && mark.purpose == purpose)
+                    unfit.iter().find(|mark| mark.marks(id, purpose, now))
                 });
                 let fitness = match marked {
                     Some(_) => Fitness::Unfit,

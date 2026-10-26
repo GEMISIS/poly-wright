@@ -76,6 +76,7 @@ fn building(unit: &Unit, workdir: &std::path::Path) {
             stopping: false,
             doing: Default::default(),
             accepts: None,
+            retry: crate::retired::Retry::Never,
         },
     );
     let scope = Scope {

@@ -45,11 +45,13 @@ use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::live_view;
+use crate::model_hint::with_model_hint;
 use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::record::part_of;
 use crate::redraw::Undrawn;
 use crate::resolve::Resolving;
+use crate::retired::Retry;
 use crate::service::{Service, Target};
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
@@ -93,6 +95,8 @@ pub(crate) struct LiveTask {
     /// Whether it takes messages where it stands now, as the backend last
     /// said; `None` while it has not said.
     pub(crate) accepts: Option<bool>,
+    /// Whether it starts again when its models are gone ([`crate::retired`]).
+    pub(crate) retry: Retry,
 }
 
 impl LiveTask {
@@ -361,7 +365,27 @@ impl Service {
     /// Show the task's activity at once, then set it up and start it.
     /// Returns the task; when it cannot start, its activity fails with the
     /// reason, which is returned.
-    pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
+    pub(crate) fn launch_task(self: &Arc<Self>, launch: Launch) -> Result<TaskId, String> {
+        self.launch_with(launch, None)
+    }
+
+    /// [`Service::launch_task`], for a task started again because its
+    /// models were gone, which `note` says: it never starts again itself.
+    pub(crate) fn launch_again(
+        self: &Arc<Self>,
+        launch: Launch,
+        note: String,
+    ) -> Result<TaskId, String> {
+        self.launch_with(launch, Some(note))
+    }
+
+    /// [`Service::launch_task`], `note` saying why when it starts again.
+    fn launch_with(
+        self: &Arc<Self>,
+        mut launch: Launch,
+        note: Option<String>,
+    ) -> Result<TaskId, String> {
+        let retry = self.retry_for(&launch, note);
         self.designer_inputs(&mut launch);
         self.creator_inputs(&mut launch);
         self.media_input(&mut launch);
@@ -373,7 +397,7 @@ impl Service {
         launch.context.push((AUTONOMY.to_string(), autonomy));
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
-        let started = self.start_task(launch, activity);
+        let started = self.start_task(launch, activity, retry);
         if let Err(problem) = &started {
             self.emit(Event::ActivityFinished {
                 id: activity,
@@ -385,11 +409,13 @@ impl Service {
         started
     }
 
-    /// Start `launch` in a new workspace, as `activity`, and follow it.
+    /// Start `launch` in a new workspace, as `activity`, and follow it,
+    /// starting again as `retry` says.
     fn start_task(
         self: &Arc<Self>,
         launch: Launch,
         activity: ActivityId,
+        retry: Retry,
     ) -> Result<TaskId, String> {
         let Launch {
             args,
@@ -493,6 +519,7 @@ impl Service {
                 stopping: false,
                 doing: Doing::default(),
                 accepts: None,
+                retry,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
@@ -766,14 +793,22 @@ impl Service {
         status: TaskStatus,
         result: Option<TaskResult>,
     ) {
-        let live = self.take_live(task);
+        let mut live = self.take_live(task);
         let status = match live.stopping {
             true => TaskStatus::Cancelled,
-            false => self.media_refusal(
-                (&live.record, live.doing.stage.as_deref()),
-                with_model_hint(crate::refusals::plain(status)),
-            ),
+            false => {
+                // A task whose models are gone starts again, or says why not.
+                let plain = crate::refusals::plain(status);
+                match self.gone_models(&mut live, plain.clone()) {
+                    same if same == plain => self.media_refusal(
+                        (&live.record, live.doing.stage.as_deref()),
+                        with_model_hint(same),
+                    ),
+                    recovered => recovered,
+                }
+            }
         };
+        let result = crate::retired::note_retry(result, &live.retry);
         let (mut record, result, undrawn) = self.collect(live.record, status, result);
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {
@@ -1026,50 +1061,6 @@ pub(crate) const NO_DIFF: &str = "PolyWright couldn't read what this task change
 /// A failed status saying `message`.
 pub(crate) fn failed(message: String) -> TaskStatus {
     TaskStatus::Failed { message }
-}
-
-/// What a task that failed for want of its model is told to check. Every
-/// specialist runs on Muse models (Spark or Wonder) alone, with no other
-/// model to fall back on, so a stage that cannot reach one errors, and this
-/// says where to look.
-pub(crate) const CHECK_MUSE: &str = "Specialists run on Muse models (Spark or Wonder) through \
-    your Leviath providers, with no fallback to another model: check the key for the \
-    provider your Leviath order uses for Muse and your connection, then try again.";
-
-/// Words in a task's error that say its model or provider could not be
-/// reached, in lowercase.
-const MODEL_TROUBLE: [&str; 9] = [
-    "muse-spark",
-    "provider",
-    "api key",
-    "unauthorized",
-    "401",
-    "403",
-    "authentication",
-    "connection",
-    "timed out",
-];
-
-/// Words in a task's error that say the provider was reached and refused
-/// the request itself, such as a setting it doesn't take: its key and the
-/// connection work, so there is nothing about them to check.
-const REFUSED: [&str; 2] = ["bad-request", "rejected the request"];
-
-/// `status`, with [`CHECK_MUSE`] after a failure whose message says its
-/// model or provider could not be reached.
-pub(crate) fn with_model_hint(status: TaskStatus) -> TaskStatus {
-    match status {
-        TaskStatus::Failed { message } => {
-            let lower = message.to_lowercase();
-            let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
-            let trouble = says(&MODEL_TROUBLE) && !says(&REFUSED);
-            match trouble && !message.contains(CHECK_MUSE) {
-                true => failed(format!("{} {CHECK_MUSE}", message.trim_end())),
-                false => failed(message),
-            }
-        }
-        other => other,
-    }
 }
 
 /// What a task's activity says on moving to `status`, in a sentence: why it

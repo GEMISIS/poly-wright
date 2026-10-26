@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
+use crate::model_hint::{CHECK_MUSE, with_model_hint};
 use crate::task_report::landing_report;
 
 #[test]
