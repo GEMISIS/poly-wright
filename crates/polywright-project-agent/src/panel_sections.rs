@@ -110,7 +110,7 @@ pub(crate) fn owns(section: &str, id: &str) -> bool {
 }
 
 /// The node a port reference `node.port` names.
-fn node_of(port: &str) -> &str {
+pub(crate) fn node_of(port: &str) -> &str {
     port.split_once('.').map_or(port, |(node, _)| node)
 }
 
@@ -220,6 +220,79 @@ pub(crate) struct Declared {
     /// Other sections' ports it reads or drives.
     #[serde(default)]
     pub(crate) uses: Vec<String>,
+}
+
+/// Make the elements already inside a declared section's root its own: a
+/// skeleton that laid out a toolbar, then declared it a section, left its
+/// buttons named outside it, and every builder of that section was refused
+/// for them. Each is renamed `<section>-<id>` in `doc`, with every pipe and
+/// param that names it, and in what `declared` says (purposes and ports);
+/// one whose new id is taken, or that is another section's, is left for
+/// [`problems`] to name. What was renamed, as (old, new).
+pub(crate) fn adopt(doc: &mut Value, declared: &mut [Declared]) -> Vec<(String, String)> {
+    let ids: Vec<String> = declared.iter().map(|d| d.id.clone()).collect();
+    let mut renamed = Vec::new();
+    for section in &ids {
+        let Some(Place::Element(at)) = panel_doc::find(doc, section, false) else {
+            continue;
+        };
+        let mut inner = Vec::new();
+        within(doc.pointer(&at).unwrap_or(&Value::Null), &ids, &mut inner);
+        let strays = inner
+            .into_iter()
+            .filter(|id| !ids.iter().any(|s| owns(s, id)));
+        for old in strays {
+            let new = format!("{section}-{old}");
+            if is_node_id(&new) && !panel_doc::all_ids(doc).contains(&new) {
+                crate::panel_check::rename_id(doc, &old, &new);
+                renamed.push((old, new));
+            }
+        }
+    }
+    for section in declared.iter_mut() {
+        for (old, new) in &renamed {
+            section.purpose = renamed_in(&section.purpose, old, new);
+            let ports = section
+                .exports
+                .iter_mut()
+                .chain(&mut section.inputs)
+                .chain(&mut section.uses);
+            for port in ports.filter(|port| node_of(port) == old) {
+                let rest = port.strip_prefix(old.as_str()).unwrap_or_default();
+                *port = format!("{new}{rest}");
+            }
+        }
+    }
+    renamed
+}
+
+/// The ids of the elements inside `element`, never inside another
+/// section's root (one of `sections`).
+fn within(element: &Value, sections: &[String], found: &mut Vec<String>) {
+    for child in element["children"].as_array().into_iter().flatten() {
+        let id = child["id"].as_str();
+        if id.is_some_and(|id| sections.iter().any(|s| s == id)) {
+            continue;
+        }
+        found.extend(id.map(str::to_string));
+        within(child, sections, found);
+    }
+}
+
+/// `text` with every `old` that stands as a whole id (no letter, digit,
+/// `-` or `_` on either side) made `new`.
+fn renamed_in(text: &str, old: &str, new: &str) -> String {
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((head, tail)) = rest.split_once(old).filter(|_| !old.is_empty()) {
+        out.push_str(head);
+        let whole = !joins(out.chars().next_back()) && !joins(tail.chars().next());
+        out.push_str(if whole { new } else { old });
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Declare `declared` as the sections of `doc`: each gets its root
@@ -377,6 +450,13 @@ pub(crate) fn brief(panel: &str, plan: &Plan, section: &Section, outline: &str) 
         true => "none".to_string(),
         false => ports.join(", "),
     };
+    // A use is read when another section exports it, and driven otherwise,
+    // as [`problems`] judges it.
+    let (reads, drives): (Vec<String>, Vec<String>) = section
+        .uses
+        .iter()
+        .cloned()
+        .partition(|port| plan.sections.iter().any(|s| s.exports.contains(port)));
     let others: Vec<String> = plan
         .sections
         .iter()
@@ -397,13 +477,16 @@ pub(crate) fn brief(panel: &str, plan: &Plan, section: &Section, outline: &str) 
          {id}-... (elements, nodes and schemas). Pass \"panel\": \"{panel}\" and \"section\": \
          \"{id}\" to every polywright__panel_* tool; edits outside the section are refused.\n\n\
          Its interface:\n- exports (others read these, so build them): {}\n- inputs (others drive \
-         these, so build them): {}\n- uses (pipe these to or from your own nodes): {}\n\n\
+         these, so build them): {}\n- reads (pipe each to a port of your own, such as a form's \
+         items or a text's value): {}\n- drives (pipe a port of your own to each): {}\n\
+         Every one is joined before you submit: each answer lists what is left.\n\n\
          The other sections, built at the same time:\n{}\n\n\
          The panel as the skeleton left it:\n{outline}\n",
         section.purpose,
         list(&section.exports),
         list(&section.inputs),
-        list(&section.uses),
+        list(&reads),
+        list(&drives),
         others.join("\n")
     )
 }

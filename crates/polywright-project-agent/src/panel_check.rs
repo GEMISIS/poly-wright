@@ -42,7 +42,7 @@ use crate::panels::{PanelAt, bindings_fit, checked_with_report, panel_document};
 
 use crate::pipeline::{LandingAssets, panel_file};
 pub(crate) use explain::by_id;
-pub(crate) use repair::{structure, told, types};
+pub(crate) use repair::{rename_id, structure, told, types};
 
 /// The server's name, which Leviath puts before its tool's.
 pub const SERVER: &str = "polywright";

@@ -14,6 +14,7 @@ use polywright_core::pipe_recipes::{CODE_RECIPES, ITEM_RECIPES};
 use polywright_core::pipe_status::AgentState;
 use serde_json::json;
 
+use super::statics::fixed_index;
 use super::world::samples;
 use super::*;
 use crate::panel_assets::FolderAssets;

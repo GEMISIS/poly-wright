@@ -22,7 +22,7 @@ use crate::json_error;
 use crate::panel_check::CheckSite;
 use crate::panel_doc::{self, Addition};
 use crate::panel_edit;
-use crate::panel_edit::{Allow, Change, Site, answer, in_section, said, scoped};
+use crate::panel_edit::{Allow, Change, Site, answer, in_section, said, scoped, with_left};
 use crate::panel_item_editor;
 use crate::panel_recipe;
 use crate::panel_sections::{self, Declared};
@@ -261,7 +261,7 @@ pub fn call(
         NODE => node(&site, panel, args["id"].as_str().unwrap_or_default()),
         ADD => add(&site, panel, section, args),
         REMOVE => edit_by(&site, panel, section, args, &|doc, id, _| {
-            panel_doc::remove(doc, id)
+            panel_doc::remove(doc, id).map(Change::from)
         }),
         CONNECT => pipe(&site, panel, section, args, &|doc, from, to, options| {
             panel_doc::connect(doc, from, to, options)
@@ -271,7 +271,7 @@ pub fn call(
         }),
         PATCH => edit_by(&site, panel, section, args, &|doc, id, args| {
             let set = args["set"].as_object().cloned().unwrap_or_default();
-            panel_doc::patch(doc, id, &set)
+            panel_doc::patch(doc, id, &set).map(Change::terse)
         }),
         FROM_RECIPE => from_recipe(&site, panel, section, args),
         ITEM_EDITOR => item_editor(&site, panel, args),
@@ -291,8 +291,11 @@ fn outline(site: &Site<'_>, panel: &str, section: Option<&str>) -> Result<String
     let _lock = site.lock(panel)?;
     let doc = site.read(panel)?.ok_or_else(|| no_file(panel))?;
     let plan = panel_sections::load(&site.check.work, panel);
-    scoped(plan.as_ref(), section)?;
-    Ok(answer(&doc, &site.report(panel, &doc), section))
+    let scope = scoped(plan.as_ref(), section)?;
+    let report = site.report(panel, &doc);
+    let left = site.left(panel, &doc, scope);
+    let text = answer(&doc, &report, section);
+    Ok(with_left(text, (&doc, &report), &left, section))
 }
 
 /// What a tool says of a panel with no file.
@@ -322,7 +325,7 @@ fn edit_by(
     panel: &str,
     section: Option<&str>,
     args: &Value,
-    op: &dyn Fn(&mut Value, &str, &Value) -> Result<String, String>,
+    op: &dyn Fn(&mut Value, &str, &Value) -> Result<Change, String>,
 ) -> Result<String, String> {
     let id = args["id"].as_str().unwrap_or_default();
     site.edit(panel, section, Allow::default(), &mut |doc, editing| {
@@ -332,7 +335,7 @@ fn edit_by(
                 return Err(format!("{id} is your section's own element: it stays"));
             }
         }
-        op(doc, id, args).map(Change::from)
+        op(doc, id, args)
     })
 }
 
@@ -398,7 +401,7 @@ fn pipe(
         if let Some(scope) = editing.scope {
             scope.may_pipe(from, to, &via)?;
         }
-        op(doc, from, to, &options).map(Change::from)
+        op(doc, from, to, &options).map(Change::terse)
     })
 }
 
@@ -464,7 +467,7 @@ fn from_recipe(
                 said: format!("made {panel} from the recipe {name}"),
                 assets,
                 plan: editing.plan.map(|_| panel_sections::Plan::default()),
-                files: Vec::new(),
+                ..Change::default()
             });
         };
         let mut part = panel_recipe::namespaced(made.clone(), section);
@@ -566,6 +569,8 @@ fn sections(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String
                     .to_string(),
             );
         }
+        let mut declared = declared.clone();
+        let adopted = panel_sections::adopt(doc, &mut declared);
         let plan = panel_sections::declare(doc, &declared)?;
         let dropped = old.sections.iter().filter(|s| plan.section(&s.id).is_err());
         for gone in dropped {
@@ -589,7 +594,17 @@ fn sections(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String
             })
             .collect();
         let ids: Vec<&str> = plan.sections.iter().map(|s| s.id.as_str()).collect();
-        let said = format!("split the panel into the sections {}", ids.join(", "));
+        let mut said = format!("split the panel into the sections {}", ids.join(", "));
+        if !adopted.is_empty() {
+            let moves: Vec<String> = adopted
+                .iter()
+                .map(|(old, new)| format!("{old} to {new}"))
+                .collect();
+            said.push_str(&format!(
+                ", and renamed what their roots held into them: {}",
+                moves.join(", ")
+            ));
+        }
         planned = Some(plan.clone());
         Ok(Change {
             said,
@@ -611,10 +626,11 @@ fn assemble(site: &Site<'_>, panel: &str) -> Result<String, String> {
     let _lock = site.lock(panel)?;
     let doc = site.read(panel)?.ok_or_else(|| no_file(panel))?;
     let report = site.report(panel, &doc);
+    let used = site.left(panel, &doc, None);
+    let answered = with_left(answer(&doc, &report, None), (&doc, &report), &used, None);
     let Some(plan) = panel_sections::load(&site.check.work, panel) else {
         return Ok(format!(
-            "The panel has no sections: nothing to join.\n{}",
-            answer(&doc, &report, None)
+            "The panel has no sections: nothing to join.\n{answered}"
         ));
     };
     let (joined, left) = panel_sections::assemble(&doc, &plan);
@@ -627,12 +643,13 @@ fn assemble(site: &Site<'_>, panel: &str) -> Result<String, String> {
             left.join("\n- ")
         ),
     };
-    Ok(format!("{left}\n{}", answer(&doc, &report, None)))
+    Ok(format!("{left}\n{answered}"))
 }
 
 /// The verdict on a section builder's submission `args`: `{"ok": true}`
 /// when its section is joined to its interface and brings no error of its
-/// own, which marks it done; otherwise `{"ok": false, "reason"}`.
+/// own, nor one the smoke test reads from the document (a badge nothing
+/// feeds), which marks it done; otherwise `{"ok": false, "reason"}`.
 fn validate_section(site: &Site<'_>, args: &Value) -> Value {
     let submitted = args["submission"].as_str().unwrap_or_default();
     let answer: Value = serde_json::from_str(submitted).unwrap_or_default();
@@ -646,7 +663,13 @@ fn validate_section(site: &Site<'_>, args: &Value) -> Value {
         let mut plan = panel_sections::load(&site.check.work, panel)
             .ok_or_else(|| format!("the panel {panel} has no sections"))?;
         let own = plan.section(section)?.clone();
-        let mut wrong = panel_sections::problems(&doc, &plan, &own);
+        // What its answers listed as left: its interface, and what the
+        // smoke test reads from the document alone, in its section.
+        let scope = panel_sections::Scope {
+            section: &own,
+            plan: &plan,
+        };
+        let mut wrong = site.left(panel, &doc, Some(scope));
         let report = site.report(panel, &doc);
         let mine = report
             .errors

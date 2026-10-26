@@ -9,6 +9,10 @@
 # plan_panel (open) -> build_sections (fan-out: one build_section per section) -> build_panel
 #            \---------------------------------------------------------------> build_panel
 #
+# A plan_panel cut off at its turn cap goes straight to build_panel, never
+# to build_sections: only a plan that declared its sections is built in
+# them, and a cut-off one is never asked where to go.
+#
 # plan_panel (the skeleton) makes the panel with PolyWright's structured
 # tools: a recipe with values (panel_from_recipe), an item kind's editor
 # (panel_item_editor), or, for a panel too big for one builder, sections
@@ -270,6 +274,13 @@ panel's skeleton, then hand it on:
   panel_connect and the rest, by id.
 Then take the `finish` edge.
 
+You have a few replies: the skeleton, not the finished panel. A tool's
+answer is the panel's outline, so never inspect what a recipe or item
+editor made with panel_node. Read guide topics only for an element you are
+about to add, all of them in one reply. A badge you add is fed in the same
+reply, from an agent_status source's status or a command's state, or left
+out.
+
 A panel too big for one builder (several editors, a toolbar, a list, a
 preview that each take real work) is split into sections instead: lay out
 the root (panel_add_node, or a recipe or item editor for one part), then
@@ -299,7 +310,10 @@ from = "plan_panel"
 to = "build_sections"
 when = "llm_choice"
 hint = "The panel is split into sections with polywright__panel_sections: build them at once"
-gate = { require_regions = ["sections_plan"], max_attempts = 3, message = "Split the panel with polywright__panel_sections first, or take the finish edge." }
+# Leviath lets a gate through once its attempts are spent, so they are as
+# many as plan_panel's turns: the cap comes first, and a stage at its cap
+# leaves by `finish_after_cap`. A panel with no sections never fans out.
+gate = { require_regions = ["sections_plan"], max_attempts = 12, message = "Split the panel with polywright__panel_sections first, or take the finish edge." }
 
 [[graph.edges]]
 name = "finish"
@@ -314,16 +328,29 @@ from = "plan_panel"
 to = "build_panel"
 when = "error"
 
+# Cut off at its cap, the planner is never asked where to go: asked, it
+# picked `sections` with no plan, the gate let it through, and builders
+# were started for sections that didn't exist. Its skeleton is finished
+# whole.
+[[graph.edges]]
+name = "finish_after_cap"
+from = "plan_panel"
+to = "build_panel"
+when = "max_iterations"
+
 # ─── Worker: build the sections of one panel ─────────────────────────────────
 # A fan-out inside a panel's worker: one build_section worker per section the
 # skeleton declared, all at once, then build_panel joins and finishes them.
 # The items are the ones polywright__panel_sections answered with, each
-# pointing at its section's brief file; the model only copies them.
+# pointing at its section's brief file; the model only copies them. It sees
+# only that answer: with the brief and the planner's turns in view, it once
+# made up sections for a panel that had none.
 [[graph.stages]]
 name = "build_sections"
 description = "Hand each section of the panel to a builder, all at once"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
-hide = ["guide"]
+hide = ["guide", "reading", "guides_read", "recipes_read", "checks"]
+reset = ["conversation"]
 system_prompt = """
 Hand the panel's sections in `sections_plan` to the section builders."""
 
@@ -336,12 +363,13 @@ merge_stage = "build_panel"
 results_region = "section_reports"
 max_items = 5
 on_worker_failure = "continue"
-max_attempts = 3
+max_attempts = 1
 split_prompt = """
 Call fan_out once, with `items` exactly as the last panel_sections answer in
 `sections_plan` lists them: one per section, as a JSON array of objects
-(never a string). Copy them as they are. If sections_plan is empty, call no
-fan_out."""
+(never a string). Copy them as they are; never make an item up. If no
+answer in sections_plan lists fan-out items (it is empty, or holds only a
+refusal), call no fan_out."""
 
 [[graph.edges]]
 name = "join_after_error"
@@ -360,7 +388,10 @@ description = "Build one section of a panel, within it, then submit it"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["read_file", "read_files", "write_file", "context_read", "submit_output"]
 write_paths = [".polywright/panels/*/**", ".polywright/local/panels/*/**"]
-max_iterations = 20
+# Spark's turns are cheap beside a section left unfinished, which the
+# finisher then builds alone: three of the four real section builders of
+# the last live run ran out at 20.
+max_iterations = 24
 allow_as_worker = true
 require_output = true
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading" }, keep_results = true }
@@ -378,12 +409,28 @@ before it is written and answered with your section's outline and its
 problems: read those, never the panel's file. Name everything you add
 <section>-... . A transform's script goes in the panel's folder
 (transforms/<name>.js, with write_file) before you add its node, with
-inline tests. Build every port your interface lists, and pipe what you use.
-`guide` is the core of the panel format; read an element or topic you are
-unsure of with polywright__read_guide {"topic": ...}.
+inline tests. Build every port your interface lists, and pipe what you use:
+a use you read is piped from that port to one of your own (a form's items,
+a text's value), a use you drive from one of your own to it.
+`guide` is the core of the panel format; read the elements and topics you
+are unsure of with polywright__read_guide {"topic": ...}, all in your first
+replies, together.
 Add a split or tabs with its children in one panel_add_node, never empty:
 {"kind":"split","children":[{...},{...}]}. A command has no kind: {"title",
 "argv", "category"}.
+
+Every badge and progress bar is fed, or the check refuses it as static: an
+agent's badge reads its agent_status source, added and piped in one reply:
+panel_add_node {"role": "source", "id": "<section>-agent", "node": {"kind":
+"agent_status", "agent": "<agent>"}}, then panel_connect {"from":
+"<section>-agent.status", "to": "<section>-badge.value"}; a command's badge
+reads the command's state ({"from": "<command>.state", "to":
+"<section>-badge.value"}). A label that never changes is a text, not a
+badge.
+
+Each answer ends with what is left before you submit: your section's
+errors, the interface it has not joined yet, and what the check refuses
+when the panel is used. Work it down; submit when nothing is left.
 
 A tool's answer is already in your prompt under its heading: read_file and
 read_files under `reading`, polywright__read_guide under `guides_read`.
@@ -391,10 +438,10 @@ read_files under `reading`, polywright__read_guide under `guides_read`.
 never call context_read to see it again. There is no section called
 `context`.
 
-When the outline lists no errors in your section, submit {"panel",
-"section", "notes"} with submit_output: PolyWright checks your section
-before it accepts it, and the refusal says what to fix. Once accepted,
-end your turn with a short reply and no tool call."""
+When the answer says nothing is left, submit {"panel", "section", "notes"}
+with submit_output: PolyWright checks your section before it accepts it,
+and the refusal says what to fix. Once accepted, end your turn with a short
+reply and no tool call."""
 
 [graph.stages.output]
 format = "json"
@@ -457,9 +504,10 @@ reply.
 
 Your procedure. You have a limited number of replies (a reply counts once
 however many tools it calls; they run in order), so batch:
-1. Call polywright__panel_assemble with your panel's id: it joins the
+1. Call polywright__panel_assemble with your panel's id, then
+   polywright__check_panel, in the same reply: assembling joins the
    panel's sections, if it has any, and answers with its outline and what
-   is left to fix, by id.
+   is left to fix, by id; the check says at once what it would refuse.
 2. Fix it with PolyWright's tools, never by writing the panel's file (its
    own .json is edited only through the panel tools, never with write_file):
    panel_add_node, panel_remove_node, panel_connect, panel_disconnect,
@@ -469,7 +517,10 @@ however many tools it calls; they run in order), so batch:
    says why, by id. Write a transform's script in the panel's folder
    (transforms/<name>.js, with inline tests in its node) with write_file,
    and the files the panel reads (under docs/ or its folder), before the
-   nodes that read them.
+   nodes that read them. Keep what panel_item_editor or a recipe built
+   (its badges are fed, its buttons wired): patch and move it, never
+   remove it to build it again by hand. Each answer ends with what is left
+   before you submit, as the check will refuse it: work it down.
 3. Check it with polywright__check_panel, passing its id, title and
    description. It answers in order: the document's structure, then using
    the panel as a user would. Its look is judged only when you submit,
@@ -496,6 +547,14 @@ while it works, with a dispatch's error in a caption. Pipe what opens
 something to an `open` sink. Never route an action through chat. Making a
 picture or clip, or making one again, is a dispatch to the agent `media`
 names, with the open item as its target, never media written as text.
+
+Every badge and progress bar is fed, or the check refuses it as static: an
+agent's badge reads its agent_status source, added and piped in one reply:
+panel_add_node {"role": "source", "id": "agent-state", "node": {"kind":
+"agent_status", "agent": "<agent>"}}, then panel_connect {"from":
+"agent-state.status", "to": "<badge>.value"}; a command's badge reads the
+command's state ({"from": "<command>.state", "to": "<badge>.value"}). A
+label that never changes is a text, not a badge.
 
 Items: which item is open is the selection builtin's, never a script's, and
 every editor of an item is bound to its subject: panel_item_editor wires

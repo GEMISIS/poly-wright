@@ -10,7 +10,10 @@
 //! assets it wrote for the check are put back as they were. A panel still
 //! being built may have errors it already had: those are listed, never a
 //! reason to refuse. What is written is answered with the panel's outline
-//! ([`crate::panel_doc::outline`]) and its problems, never the whole file.
+//! ([`crate::panel_doc::outline`]) and its problems, never the whole file
+//! (a pipe or a prop with its problems alone), then what is left before it
+//! is submitted, as the check would refuse it: a section's interface not
+//! yet joined, a badge nothing feeds ([`Site::left`]).
 //!
 //! Every read and write of a panel, and of its sections' plan, holds the
 //! panel's lock, and every file is replaced whole (written aside, then
@@ -28,7 +31,8 @@ use crate::PanelValidator;
 use crate::panel_assets::panel_folder;
 use crate::panel_check::CheckSite;
 use crate::panel_doc;
-use crate::panel_sections::{self, Plan, Scope, owns};
+use crate::panel_sections::{self, Plan, Scope, node_of, owns};
+use crate::panel_smoke;
 use crate::pipeline::{LandingAssets, panel_file};
 
 /// What assets held before an edit wrote them: each file, and its bytes
@@ -51,12 +55,27 @@ pub(crate) struct Change {
     pub(crate) plan: Option<Plan>,
     /// (path, content) to write in the workspace once the panel is.
     pub(crate) files: Vec<(String, String)>,
+    /// Whether it is answered without the outline: a pipe or a prop is
+    /// exactly what was asked, and an outline after each of a reply's many
+    /// pipes filled a builder's turns with the same panel over and over.
+    pub(crate) terse: bool,
 }
 
 impl From<String> for Change {
     fn from(said: String) -> Self {
         Self {
             said,
+            ..Self::default()
+        }
+    }
+}
+
+impl Change {
+    /// A change said in `said`, answered without the outline.
+    pub(crate) fn terse(said: String) -> Self {
+        Self {
+            said,
+            terse: true,
             ..Self::default()
         }
     }
@@ -132,6 +151,31 @@ impl Site<'_> {
         (self.validate)(doc, &assets)
     }
 
+    /// What is left in `doc`, the panel `panel`, before it is submitted,
+    /// beyond its errors, in words: within `scope`, the interface its
+    /// section has not joined yet; and what the smoke test reads from the
+    /// document alone and would refuse ([`panel_smoke::static_problems`]),
+    /// in the section when there is one. A section's own `inputs` are
+    /// driven by the others, so a badge another section feeds is never its
+    /// to feed.
+    pub(crate) fn left(&self, panel: &str, doc: &Value, scope: Option<Scope<'_>>) -> Vec<String> {
+        let mut left = scope.map_or_else(Vec::new, |scope| {
+            panel_sections::problems(doc, scope.plan, scope.section)
+        });
+        let site = self.check;
+        let assets = LandingAssets::new(&site.work, &site.project, site.storage, panel, None);
+        let report = panel_smoke::static_problems(doc, &assets, (&site.work, &site.project));
+        let section = scope.map(|scope| scope.section);
+        let driven =
+            |id: &String| section.is_some_and(|s| s.inputs.iter().any(|port| node_of(port) == id));
+        let used = report.errors.iter().filter(|d| {
+            let ids = panel_doc::subject_of(doc, &d.pointer).ids;
+            in_section(doc, d, section.map(|s| s.id.as_str())) && !ids.iter().any(driven)
+        });
+        left.extend(used.map(|d| said(doc, d).trim_start_matches("- ").to_string()));
+        left
+    }
+
     /// Edit the panel `panel` with `edit`, within `section` when one is
     /// given, as [the module](self) says; what it did, the outline and the
     /// problems, or why it was refused.
@@ -167,10 +211,15 @@ impl Site<'_> {
             self.put_back(panel, kept);
         }
         let after = checked?;
+        let said = match change.terse {
+            true => problems(&changed, &after, section),
+            false => answer(&changed, &after, section),
+        };
+        let left = self.left(panel, &changed, scope);
         Ok(format!(
             "Done: {}.\n{}",
             change.said,
-            answer(&changed, &after, section)
+            with_left(said, (&changed, &after), &left, section)
         ))
     }
 
@@ -366,30 +415,75 @@ pub(crate) fn brought(
 /// problems as `report` says, for an answer.
 pub(crate) fn answer(doc: &Value, report: &Report, section: Option<&str>) -> String {
     let outline = panel_doc::outline(doc, &|id: &str| section.is_none_or(|s| owns(s, id)));
+    format!("{outline}\n{}", problems(doc, report, section))
+}
+
+/// `lines`, the first [`MAX_LISTED`] of them, and how many more there are.
+fn at_most(lines: Vec<String>) -> Vec<String> {
+    let more = lines.len().saturating_sub(MAX_LISTED);
+    let mut shown: Vec<String> = lines.into_iter().take(MAX_LISTED).collect();
+    if more > 0 {
+        shown.push(format!("- and {more} more"));
+    }
+    shown
+}
+
+/// The problems of `doc` (within `section` when one is given) as `report`
+/// says, for an answer: its errors, or that it has none, then its
+/// warnings.
+pub(crate) fn problems(doc: &Value, report: &Report, section: Option<&str>) -> String {
     let listed = |diagnostics: &[Diagnostic]| -> Vec<String> {
         let all: Vec<String> = diagnostics
             .iter()
             .filter(|d| in_section(doc, d, section))
             .map(|d| said(doc, d))
             .collect();
-        let mut shown: Vec<String> = all.iter().take(MAX_LISTED).cloned().collect();
-        if all.len() > MAX_LISTED {
-            shown.push(format!("- and {} more", all.len() - MAX_LISTED));
-        }
-        shown
+        at_most(all)
     };
-    let mut text = outline;
     let errors = listed(&report.errors);
     let warnings = listed(&report.warnings);
-    match errors.is_empty() {
-        true => text.push_str("\nNo errors."),
-        false => text.push_str(&format!("\nErrors to fix:\n{}", errors.join("\n"))),
-    }
+    let mut text = match errors.is_empty() {
+        true => "No errors.".to_string(),
+        false => format!("Errors to fix:\n{}", errors.join("\n")),
+    };
     if !warnings.is_empty() {
         text.push_str(&format!("\nWarnings:\n{}", warnings.join("\n")));
     }
     text
 }
+
+/// `text`, an answer on `doc`, whose check says `report`, then what is
+/// `left` before it is submitted ([`Site::left`]); with nothing left and
+/// no error (in `section`, when one is given), that it is ready: a section
+/// to submit, a whole panel to check as a user would use it.
+pub(crate) fn with_left(
+    text: String,
+    (doc, report): (&Value, &Report),
+    left: &[String],
+    section: Option<&str>,
+) -> String {
+    if !left.is_empty() {
+        let lines = at_most(left.iter().map(|line| format!("- {line}")).collect());
+        return format!(
+            "{text}\nLeft before you submit, as the check would refuse it:\n{}",
+            lines.join("\n")
+        );
+    }
+    let clean = !report.errors.iter().any(|d| in_section(doc, d, section));
+    match (clean, section) {
+        (false, _) => text,
+        (true, Some(_)) => format!("{text}\n{READY_SECTION}"),
+        (true, None) => format!("{text}\n{READY_PANEL}"),
+    }
+}
+
+/// What a section's answer ends with when nothing is left in it.
+pub(crate) const READY_SECTION: &str = "Nothing left before you submit.";
+
+/// What a whole panel's answer ends with when its document shows nothing
+/// left: the check still uses it.
+pub(crate) const READY_PANEL: &str = "Nothing left that the document shows: check it with \
+    polywright__check_panel, which also uses it as a user would.";
 
 #[cfg(test)]
 mod tests;

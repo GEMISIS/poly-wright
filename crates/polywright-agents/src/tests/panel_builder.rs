@@ -123,3 +123,98 @@ fn every_builder_that_reads_its_context_names_its_real_headings() {
         }
     }
 }
+
+/// The stage `name` of the panel builder's graph.
+fn builder_stage(name: &str) -> Value {
+    let catalog = catalog();
+    stages(&catalog.panel_builder.graph)
+        .iter()
+        .find(|stage| stage["name"] == name)
+        .expect("a stage")
+        .clone()
+}
+
+/// In the last live run a planner cut off at its cap was asked where to go,
+/// picked `sections` with no plan, and the gate gave up and let it through:
+/// five section builders were started for a panel with no sections. A
+/// planner at its cap now goes straight to the finisher, the gate can't be
+/// spent before the cap, and the stage that fans sections out sees only
+/// the plan's answer, so it has nothing to make items up from.
+#[test]
+fn a_panel_with_no_sections_never_fans_out_section_builders() {
+    let catalog = catalog();
+    let edges = catalog.panel_builder.graph["edges"]
+        .as_array()
+        .expect("edges")
+        .clone();
+    let capped: Vec<&Value> = edges
+        .iter()
+        .filter(|edge| edge["from"] == "plan_panel" && edge["when"] == "max_iterations")
+        .collect();
+    assert_eq!(capped.len(), 1, "one way out at the cap");
+    assert_eq!(capped[0]["to"], PANEL_BUILDER_STAGE);
+    assert!(capped[0].get("gate").is_none());
+    let into_sections = edges
+        .iter()
+        .find(|edge| edge["to"] == "build_sections")
+        .expect("the sections edge");
+    let attempts = into_sections["gate"]["max_attempts"].as_u64();
+    let turns = builder_stage("plan_panel")["max_iterations"].as_u64();
+    assert!(
+        attempts >= turns,
+        "the gate outlasts the planner's turns: {attempts:?} < {turns:?}"
+    );
+    let fan = builder_stage("build_sections");
+    assert_eq!(fan["reset"], json!(["conversation"]));
+    let hidden = fan["hide"].as_array().expect("hidden regions");
+    for region in ["guide", "reading", "guides_read", "recipes_read", "checks"] {
+        assert!(
+            hidden.contains(&json!(region)),
+            "build_sections hides {region}"
+        );
+    }
+    assert_eq!(fan["mode"]["fan_out"]["max_attempts"], 1);
+    let split = fan["mode"]["fan_out"]["split_prompt"]
+        .as_str()
+        .expect("a split prompt");
+    let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "never make an item up",
+        "holds only a refusal), call no fan_out",
+    ] {
+        assert!(split.contains(phrase), "the split says {phrase:?}");
+    }
+}
+
+/// Builders were refused for badges nothing fed, and never ran the check
+/// that says so: they are shown how a badge is fed, with an example, that
+/// each answer lists what is left, and the finisher checks at once.
+#[test]
+fn the_builders_are_shown_how_a_badge_is_fed_and_check_early() {
+    for name in ["build_section", PANEL_BUILDER_STAGE] {
+        let stage = builder_stage(name);
+        let words = prompt(&stage);
+        for phrase in [
+            "Every badge and progress bar is fed, or the check refuses it as static",
+            "\"kind\": \"agent_status\", \"agent\": \"<agent>\"",
+            ".status\", \"to\": \"",
+            "{\"from\": \"<command>.state\", \"to\": \"",
+            "A label that never changes is a text, not a badge",
+            "ends with what is left before you submit",
+        ] {
+            assert!(words.contains(phrase), "{name} says {phrase:?}: {words}");
+        }
+        assert_eq!(stage["max_iterations"].as_u64(), Some(24), "{name}");
+    }
+    let words = prompt(&builder_stage(PANEL_BUILDER_STAGE));
+    for phrase in [
+        "then polywright__check_panel, in the same reply",
+        "never remove it to build it again by hand",
+    ] {
+        assert!(words.contains(phrase), "the finisher says {phrase:?}");
+    }
+    let words = prompt(&builder_stage("build_section"));
+    assert!(words.contains("a use you read is piped from that port to one of your own"));
+    let words = prompt(&builder_stage("plan_panel"));
+    assert!(words.contains("never inspect what a recipe or item editor made with panel_node"));
+}
