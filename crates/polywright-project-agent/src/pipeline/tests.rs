@@ -516,6 +516,7 @@ fn a_builder_whose_panel_was_accepted_is_left_to_end_on_its_own() {
     live(&unit, record(dir.path(), Some("run_build")));
     track(&unit, building(1), false);
     set_grace(&unit, Duration::ZERO);
+    put(dir.path(), "docs/one.md", "# One\n");
     let backend = &unit.rig.backend.inner;
     backend.set_worker_outputs(Ok(vec![answer("one", "One", showing("docs/one.md"), true)]));
     unit.service.pop_in(&task());
@@ -619,6 +620,7 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     unit.service.pop_in(&task());
     lander.fail.clear("changes");
     // It cannot land; and its builder, still going, cannot be stopped.
+    put(&workspace.dir, "docs/x.md", "# X\n");
     lander.fail.set("land");
     backend
         .set_worker_outputs(Ok(vec![answer(

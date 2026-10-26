@@ -90,6 +90,7 @@ fn a_place_a_recipe_lacks_is_passed_over() {
         schema: "{}",
         at: &["/nowhere/at/all"],
         retests: &["missing"],
+        shape: None,
     }];
     let recipe = Recipe {
         name: "odd",
@@ -117,4 +118,70 @@ fn the_parameter_makers_make_what_they_say() {
     );
     let made = declared::argv("c", "a command", at);
     assert_eq!((made.name, made.schema), ("c", params::ARGV_SCHEMA));
+}
+
+#[test]
+fn the_docs_viewer_shows_the_docs_it_is_given_a_tab_each() {
+    let catalog = Catalog::baseline();
+    let recipe = get("docs-viewer").unwrap();
+    // A live run's project: its README, posting checklist and brand assets.
+    let docs = json!([
+        {"label": "README", "path": "README.md"},
+        {"label": "Posting Checklist", "path": "docs/posting-checklist.md"},
+        {"label": "Brand Assets", "path": "docs/brand-assets.md"},
+        {"label": "Notes", "path": "NOTES.md"},
+        {"label": "Brand assets, again", "path": "docs/brand assets!.md"},
+        {"label": "Nameless", "path": "docs/.md"}
+    ]);
+    let doc = params::instantiate(recipe, &json!({"docs": docs})).unwrap();
+    assert_eq!(
+        doc["ui"]["labels"],
+        json!([
+            "README",
+            "Posting Checklist",
+            "Brand Assets",
+            "Notes",
+            "Brand assets, again",
+            "Nameless",
+            shapes::ALL_DOCS
+        ])
+    );
+    let tab = &doc["ui"]["children"][1];
+    assert_eq!(tab["kind"], "scroll");
+    assert_eq!(tab["children"][0]["id"], "doc-posting-checklist");
+    assert_eq!(
+        doc["sources"]["doc-posting-checklist-file"]["path"],
+        "docs/posting-checklist.md"
+    );
+    // Ids are made unique, and from words.
+    assert_eq!(
+        doc["ui"]["children"][4]["children"][0]["id"],
+        "doc-brand-assets-2"
+    );
+    assert_eq!(doc["ui"]["children"][5]["children"][0]["id"], "doc-doc");
+    // The recipe's own README view and its file are gone, and the table
+    // lists every doc, a doc outside docs/ too.
+    assert_eq!(doc["ui"]["children"][6]["id"], "index");
+    assert!(doc["sources"].get("readme-file").is_none());
+    assert_eq!(
+        doc["sources"]["doc-files"]["globs"],
+        json!(["README.md", "docs/**/*.md", "NOTES.md"])
+    );
+    let pipes = doc["pipes"].to_string();
+    assert!(!pipes.contains("\"readme"), "{pipes}");
+    assert!(
+        pipes.contains("{\"from\":\"doc-notes.link\",\"to\":\"open-doc.open\"}"),
+        "{pipes}"
+    );
+    let report = check(&doc, &catalog, &recipe.reader(), None);
+    assert!(report.is_ok(), "{report}");
+    assert!(report.warnings.is_empty(), "{report}");
+    // A list that isn't one of docs is refused, saying what it takes.
+    let wrong = params::instantiate(recipe, &json!({"docs": [{"label": "README"}]})).unwrap_err();
+    assert!(wrong.contains("docs at /0: "), "{wrong}");
+    assert!(wrong.contains("docs ("), "{wrong}");
+    // Applied to a panel with no table, the docs are all it shows.
+    let mut bare = json!({"ui": {"kind": "tabs", "children": []}});
+    Shape::DocTabs.apply(&mut bare, &json!([{"label": "A", "path": "a.md"}]));
+    assert_eq!(bare["ui"]["labels"], json!(["A"]));
 }

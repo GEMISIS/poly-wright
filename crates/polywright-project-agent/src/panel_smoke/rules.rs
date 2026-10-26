@@ -43,6 +43,10 @@ pub(crate) enum Rule {
     NullShown,
     /// A template reads a name no item has, which they have under another.
     NeverThere,
+    /// A container holds nothing: an empty area.
+    EmptyArea,
+    /// A Markdown view shows a file the project doesn't have.
+    MissingFile,
 }
 
 impl Rule {
@@ -68,6 +72,8 @@ impl Rule {
             Self::NeverEnabled => "smoke test: never enabled",
             Self::NullShown => "smoke test: shows null",
             Self::NeverThere => "smoke test: reads what is never there",
+            Self::EmptyArea => "smoke test: an empty area",
+            Self::MissingFile => "smoke test: shows a missing file",
         }
     }
 }

@@ -19,8 +19,10 @@ use crate::host::{AssetReader, PortError};
 
 mod declared;
 pub mod params;
+pub mod shapes;
 
 pub use params::Param;
+pub use shapes::Shape;
 
 /// The kinds of project recipes are sorted into, each with what it
 /// covers.
@@ -225,9 +227,9 @@ pub const RECIPES: &[Recipe] = &[
     Recipe {
         name: "docs-viewer",
         categories: &["writing", "any"],
-        summary: "A starting point for reading the project's Markdown docs in tabs, with a table of doc files; a link or a row opens the file.",
+        summary: "A starting point for reading the project's Markdown docs in tabs, a tab per doc (its docs param: each doc the project has, by label and path), with a table of every doc file; a link or a row opens the file.",
         panel: include_str!("docs-viewer/panel.json"),
-        params: &[],
+        params: declared::DOCS_VIEWER,
         assets: &[(
             "transforms/open-row.js",
             include_str!("docs-viewer/transforms/open-row.js"),

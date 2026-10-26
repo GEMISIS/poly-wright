@@ -13,6 +13,7 @@ use pipeui_core::host::AssetReader;
 use pipeui_core::pointer;
 use serde_json::Value;
 
+use super::areas::area_rules;
 use super::templates::template_rules;
 use super::{Rule, World, dedupe, layout_rules, problem, read_agents, reader, run_rules};
 
@@ -33,7 +34,8 @@ pub(crate) fn static_problems(
     let catalog = polywright_core::pipe_catalog::catalog();
     if let Ok(compiled) = pipeui_core::compile(doc, &catalog, assets) {
         let read = reader(Some(work.to_path_buf()), project.to_path_buf());
-        let world = World::new(BTreeMap::new(), read_agents(work), read);
+        let world =
+            World::new(BTreeMap::new(), read_agents(work), read).with_docs(&[work, project]);
         statics(&compiled, &world, &mut report);
         dedupe(&mut report);
     }
@@ -100,6 +102,7 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
         }
     }
     layout_rules(compiled, &elements, report);
+    area_rules(compiled, &elements, world, report);
     run_rules(compiled, world, report);
     template_rules(compiled, world, report);
     let fed: BTreeSet<&str> = compiled

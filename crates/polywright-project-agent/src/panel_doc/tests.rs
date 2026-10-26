@@ -396,3 +396,107 @@ fn a_pointer_is_named_by_what_it_points_at() {
     assert_eq!(name_of(&doc, "/title"), "the panel");
     assert_eq!(name_of(&doc, ""), "the panel");
 }
+
+/// The docs-viewer recipe's tabs, as a live run's builder found them: no
+/// id on the tabs or on the scrolls that hold each view.
+fn tabbed() -> Value {
+    json!({
+        "pipeui": 1, "id": "docs", "title": "Docs",
+        "ui": {"kind": "tabs", "labels": ["README", "Architecture", "All docs"], "children": [
+            {"kind": "scroll", "children": [{"kind": "markdown", "id": "readme"}]},
+            {"kind": "scroll", "children": [{"kind": "markdown", "id": "architecture"}]},
+            {"kind": "table", "id": "index"}
+        ]},
+        "sources": {"architecture-file": {"kind": "file", "path": "docs/architecture.md"}},
+        "pipes": [{"from": "architecture-file.value", "to": "architecture.value"}]
+    })
+}
+
+#[test]
+fn an_element_with_no_id_is_named_by_its_pointer() {
+    let mut doc = tabbed();
+    assert_eq!(find(&doc, "/ui", false), Some(Place::Element("/ui".into())));
+    assert_eq!(
+        find(&doc, "/ui/children/1", false),
+        Some(Place::Element("/ui/children/1".into()))
+    );
+    // Only an element: not a prop, nor a place with nothing there.
+    assert_eq!(find(&doc, "/ui/labels", false), None);
+    assert_eq!(find(&doc, "/ui/children/9", false), None);
+    assert_eq!(find(&doc, "/uix", false), None);
+    // The tabs' labels are set on the root by its pointer.
+    let mut set = Map::new();
+    set.insert("labels".into(), json!(["README", "Checklist", "All docs"]));
+    assert_eq!(
+        patch(&mut doc, "/ui", &set),
+        Ok("set labels on /ui".to_string())
+    );
+    assert_eq!(doc["ui"]["labels"][1], "Checklist");
+    // An element is added under one with no id, by its pointer.
+    let mut node = addition("element", "notes", json!({"kind": "text", "text": "Hi"}));
+    node.parent = Some("/ui/children/0");
+    add(&mut doc, node).unwrap();
+    assert_eq!(doc["ui"]["children"][0]["children"][1]["id"], "notes");
+    assert_eq!(
+        remove(&mut doc, "/ui"),
+        Err("the root element stays: change its children instead".to_string())
+    );
+}
+
+#[test]
+fn a_tab_comes_and_goes_with_its_label() {
+    let mut doc = tabbed();
+    // Taking a tab out takes its label and what it shows.
+    let said = remove(&mut doc, "/ui/children/1").unwrap();
+    assert_eq!(
+        said,
+        "removed /ui/children/1 and the pipe that touched it, with its tab label \"Architecture\""
+    );
+    assert_eq!(doc["ui"]["labels"], json!(["README", "All docs"]));
+    assert_eq!(doc["ui"]["children"][1]["id"], "index");
+    // A tab added is labelled: by its title, else its id in words.
+    let card = json!({"kind": "card", "title": "Posting checklist", "children": [{"kind": "markdown", "id": "checklist"}]});
+    let mut tab = addition("element", "checklist-tab", card);
+    tab.parent = Some("/ui");
+    tab.index = Some(1);
+    assert_eq!(
+        add(&mut doc, tab),
+        Ok(
+            "added the element checklist-tab, as the tab \"Posting checklist\" (patch the tabs' \
+             labels to rename it)"
+                .to_string()
+        )
+    );
+    let scroll = json!({"kind": "scroll", "children": [{"kind": "markdown", "id": "brand"}]});
+    let mut tab = addition("element", "brand-assets", scroll);
+    tab.parent = Some("/ui");
+    add(&mut doc, tab).unwrap();
+    assert_eq!(
+        doc["ui"]["labels"],
+        json!(["README", "Posting checklist", "All docs", "Brand assets"])
+    );
+    assert_eq!(doc["ui"]["children"][3]["id"], "brand-assets");
+    // Labels that already don't match the tabs are left for the check to
+    // tell of.
+    doc["ui"]["labels"] = json!(["Only"]);
+    let mut tab = addition("element", "more", json!({"kind": "text", "text": "x"}));
+    tab.parent = Some("/ui");
+    assert_eq!(add(&mut doc, tab), Ok("added the element more".to_string()));
+    assert_eq!(doc["ui"]["labels"], json!(["Only"]));
+    assert_eq!(remove(&mut doc, "more"), Ok("removed more".to_string()));
+    // A blank id still makes a label.
+    assert_eq!(tab_label(&json!({}), "-"), "-");
+    assert_eq!(tab_label(&json!({"title": " "}), "x_y"), "X y");
+}
+
+#[test]
+fn a_tab_cleared_for_a_part_keeps_its_label() {
+    let mut doc = tabbed();
+    clear_for(&mut doc, "readme", "readme-part").unwrap();
+    assert_eq!(doc["ui"]["labels"].as_array().unwrap().len(), 3);
+    let mut doc = tabbed();
+    doc["ui"]["children"][0] = json!({"kind": "markdown", "id": "readme"});
+    clear_for(&mut doc, "readme", "readme-part").unwrap();
+    assert_eq!(doc["ui"]["children"][0]["id"], "readme-part");
+    assert_eq!(doc["ui"]["labels"][0], "README");
+}

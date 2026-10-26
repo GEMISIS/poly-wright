@@ -175,9 +175,26 @@ impl Site<'_> {
         let section = scope.map(|scope| scope.section);
         let driven =
             |id: &String| section.is_some_and(|s| s.inputs.iter().any(|port| node_of(port) == id));
+        // A section declared and not built yet is empty until its builder
+        // fills it: that is its builder's to do, never what is left of the
+        // panel around it.
+        let plan = panel_sections::load(&site.work, panel).filter(Plan::building);
+        let unbuilt: Vec<String> = plan
+            .iter()
+            .flat_map(|plan| &plan.sections)
+            .filter(|s| !s.done && section.is_none_or(|own| own.id != s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        let waiting = |d: &pipeui_core::Diagnostic| {
+            let empty = d.message.starts_with(panel_smoke::Rule::EmptyArea.word());
+            let ids = panel_doc::subject_of(doc, &d.pointer).ids;
+            empty && ids.iter().any(|id| unbuilt.contains(id))
+        };
         let used = report.errors.iter().filter(|d| {
             let ids = panel_doc::subject_of(doc, &d.pointer).ids;
-            in_section(doc, d, section.map(|s| s.id.as_str())) && !ids.iter().any(driven)
+            in_section(doc, d, section.map(|s| s.id.as_str()))
+                && !ids.iter().any(driven)
+                && !waiting(d)
         });
         left.extend(used.map(|d| said(doc, d).trim_start_matches("- ").to_string()));
         left

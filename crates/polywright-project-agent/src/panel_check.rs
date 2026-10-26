@@ -207,6 +207,7 @@ impl CheckSite {
         let kinds = KindCatalog::with_project(kinds).0;
         let read = reader(Some(self.work.clone()), self.project.clone());
         World::of_project(&store, &self.project, &kinds, read_agents(&self.work), read)
+            .with_docs(&[&self.work, &self.project])
     }
 }
 
@@ -238,7 +239,9 @@ struct Asked {
 /// with the project's items and agents, and what doesn't work is an error.
 ///
 /// Its screenshot is not judged here: only a submission's is ([`validate`]),
-/// so a builder checking as it works never waits for a look.
+/// so a builder checking as it works never waits for a look. A file whose
+/// submission was refused for its look is told so again, with what blocks
+/// it, so what the check last said of it keeps the findings.
 pub fn check(
     validate: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
@@ -331,9 +334,14 @@ fn judge(
     match checked {
         Ok((panel, report, notes)) => {
             // A submitted panel that works has its screenshot judged before
-            // it is accepted, so its builder fixes the look in the same turn.
-            let judged = runner.filter(|_| look);
-            if let Some(wrong) = judged.and_then(|_| looked_wrong(site, at, &panel)) {
+            // it is accepted, so its builder fixes the look in the same turn;
+            // a check of a file already judged says the verdict again.
+            let judged = runner.and_then(|_| match look {
+                true => looked_wrong(site, at, &panel),
+                false => look_desk::verdict_on(&site.work, &panel.id, &at.text(&panel.id)?)
+                    .and_then(|verdict| verdict.repair_text(&panel.id)),
+            });
+            if let Some(wrong) = judged {
                 return (
                     with_notes(with_notes(wrong, &notes, false), &fixed, true),
                     true,

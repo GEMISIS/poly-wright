@@ -382,29 +382,92 @@ fn a_preview_that_can_t_be_written_is_only_logged() {
 #[test]
 fn critiques_are_read_from_the_reply_s_json() {
     let critique = critique_of(REPAIR).unwrap();
-    assert!(critique.repair());
-    assert_eq!(critique.problems.len(), 1);
+    assert_eq!(critique.sorted().0.len(), 1);
     assert!(critique_of("no json").is_none());
     assert!(critique_of("} backwards {").is_none());
     assert!(critique_of("{ never closed").is_none());
-    assert!(!critique_of("{}").unwrap().repair());
+    assert_eq!(
+        critique_of("{}").unwrap().sorted(),
+        (Vec::new(), Vec::new())
+    );
+    // An answer in the older shape: its verdict says how severe it is.
     let shouted = Critique {
         verdict: "REPAIR".to_owned(),
         problems: vec!["Wider.".to_owned()],
         summary: "Cramped.".to_owned(),
+        ..Critique::default()
     };
-    assert!(shouted.repair());
     assert_eq!(
         shouted.verdict("h"),
         LookVerdict {
             hash: "h".to_owned(),
             judged: Judged::Repair,
             problems: vec!["Wider.".to_owned()],
+            polish: Vec::new(),
             summary: "Cramped.".to_owned(),
         }
     );
+    let fine = critique_of(r#"{"verdict": "good", "problems": ["Tighter."]}"#).unwrap();
+    assert_eq!(fine.verdict("h").judged, Judged::Good);
     // Within the budget the check waits.
     assert!(Duration::from_millis(look_desk::LOOK_BUDGET_MS) < look_desk::LOOK_WAIT);
+}
+
+/// What Muse said of a live run's Overview: a working panel, refused twice
+/// for a repeated heading and a button that didn't look primary, then lost.
+const POLISH_ONLY: &str = r#"{"findings": [
+    {"category": "heading", "problem": "`summary` duplicates its container title: change its `text` to start at the counts."},
+    {"category": "Emphasis", "problem": "`open-social-posts-button` does not look primary: change its `variant` to `primary`."}
+], "summary": "Overview content is correct and live but the summary heading is duplicated."}"#;
+
+/// What Muse said of a live run's Docs: tabs over a blank area.
+const BLOCKED: &str = r#"{"findings": [
+    {"category": "empty", "problem": "the whole panel shows no markdown content: show the docs in the tabs."},
+    {"category": "missing", "problem": "`index` table is not visible: show it beside the tabs."},
+    {"category": "layout", "problem": "the whole panel has no heading row: add one."},
+    "the tab labels could say the docs' own names"
+], "summary": "Wrong tabs on a blank area."}"#;
+
+#[test]
+fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
+    // Polish alone: the panel is good, and what would polish it is kept.
+    let polish = critique_of(POLISH_ONLY).unwrap().verdict("h");
+    assert_eq!(polish.judged, Judged::Good);
+    assert!(polish.problems.is_empty());
+    assert_eq!(polish.polish.len(), 2);
+    assert!(polish.polish[0].starts_with("heading: `summary` duplicates"));
+    assert!(polish.polish[1].starts_with("emphasis: `open-social-posts-button`"));
+    assert_eq!(polish.repair_text("campaign-overview"), None);
+    assert_eq!(polish.polish_notes(), polish.polish.as_slice());
+    // A blank area or missing content: sent back for those alone, with the
+    // polish (and a finding that names no category) beside them.
+    let blocked = critique_of(BLOCKED).unwrap().verdict("h");
+    assert_eq!(blocked.judged, Judged::Repair);
+    assert_eq!(
+        blocked.problems,
+        [
+            "empty: the whole panel shows no markdown content: show the docs in the tabs.",
+            "missing: `index` table is not visible: show it beside the tabs."
+        ]
+    );
+    assert_eq!(
+        blocked.polish,
+        [
+            "layout: the whole panel has no heading row: add one.",
+            "the tab labels could say the docs' own names"
+        ]
+    );
+    let text = blocked.repair_text("campaign-docs").unwrap();
+    assert!(text.contains("- missing: `index` table"), "{text}");
+    assert!(text.contains(look_desk::POLISH_TOO), "{text}");
+    // A finding with no words is no finding.
+    let blank = critique_of(r#"{"findings": [{"category": "empty"}, ""]}"#).unwrap();
+    assert_eq!(blank.verdict("h").judged, Judged::Good);
+    // Each category the rubric names sorts as it says.
+    for category in BLOCKING {
+        assert!(RUBRIC.contains(&format!("- {category}: ")), "{category}");
+    }
+    assert!(RUBRIC.contains("Polish (kept with the panel"));
 }
 
 #[test]

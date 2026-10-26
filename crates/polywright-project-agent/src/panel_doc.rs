@@ -10,6 +10,13 @@
 //! Schemas, named in `schemas`, are added and removed the same way.
 //! Each operation changes only the document it is given and says what it
 //! did, or why it can't, with nothing changed.
+//!
+//! An element with no id is named by its JSON Pointer instead, as the
+//! check's errors name it (`/ui`, `/ui/children/0`): a recipe's tabs and
+//! scrolls have none, and a builder that could not name them once left two
+//! tabs empty. A tab comes and goes with its label: removing a tab's
+//! element removes its label, and adding one labels it, so the labels
+//! never stop matching the tabs.
 
 use pipeui_core::PortRef;
 use pipeui_core::catalog::shape::COMMAND;
@@ -50,13 +57,25 @@ pub(crate) fn blank(id: &str, title: &str) -> Value {
 /// Where the element or node `id` is in `doc`; a schema only when
 /// `schemas` is asked for.
 pub(crate) fn find(doc: &Value, id: &str, schemas: bool) -> Option<Place> {
-    if let Some(at) = element_at(&doc["ui"], "/ui", id) {
+    if let Some(at) = locate(&doc["ui"], id) {
         return Some(Place::Element(at));
     }
     let maps = NODE_MAPS.iter().chain(schemas.then_some(&"schemas"));
     maps.copied()
         .find(|map| doc[*map].get(id).is_some())
         .map(Place::Node)
+}
+
+/// The pointer of the element `id` under `ui` (itself at `/ui`): by its
+/// id, or, for one with none, by its JSON Pointer (`/ui/children/0`).
+fn locate(ui: &Value, id: &str) -> Option<String> {
+    match id.strip_prefix("/ui") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => ui
+            .pointer(rest)
+            .filter(|element| element["kind"].is_string())
+            .map(|_| id.to_string()),
+        _ => element_at(ui, "/ui", id),
+    }
 }
 
 /// The pointer of the element `id` under `ui` (itself at `at`).
@@ -165,21 +184,41 @@ pub(crate) fn add(doc: &mut Value, addition: Addition<'_>) -> Result<String, Str
         taken.extend(new);
         let at = match parent {
             None => "/ui".to_string(),
-            Some(parent) => element_at(&doc["ui"], "/ui", parent)
+            Some(parent) => locate(&doc["ui"], parent)
                 .ok_or_else(|| format!("there is no element {parent} to add {id} under"))?,
         };
-        let Some(children) = doc.pointer_mut(&at).and_then(|parent| {
-            let parent = parent.as_object_mut()?;
-            parent.entry("children").or_insert(json!([])).as_array_mut()
-        }) else {
+        let label = tab_label(&node, id);
+        let Some(parent_element) = doc.pointer_mut(&at).and_then(Value::as_object_mut) else {
             return Err(format!(
                 "{} has no children to add {id} to",
                 parent.unwrap_or("the root")
             ));
         };
-        let index = index.unwrap_or(children.len()).min(children.len());
+        let tabs = parent_element.get("kind") == Some(&json!("tabs"));
+        let Some(children) = parent_element
+            .entry("children")
+            .or_insert(json!([]))
+            .as_array_mut()
+        else {
+            return Err(format!(
+                "{} has no children to add {id} to",
+                parent.unwrap_or("the root")
+            ));
+        };
+        let count = children.len();
+        let index = index.unwrap_or(count).min(count);
         children.insert(index, node);
-        return Ok(format!("added the element {id}"));
+        let labels = parent_element
+            .get_mut("labels")
+            .and_then(Value::as_array_mut)
+            .filter(|labels| tabs && labels.len() == count);
+        let Some(labels) = labels else {
+            return Ok(format!("added the element {id}"));
+        };
+        labels.insert(index, json!(label));
+        return Ok(format!(
+            "added the element {id}, as the tab {label:?} (patch the tabs' labels to rename it)"
+        ));
     }
     let map = role_map(role)?;
     if taken.iter().any(|known| known == id) {
@@ -238,9 +277,58 @@ fn entry_map<'a>(doc: &'a mut Value, name: &str) -> Result<&'a mut Map<String, V
         .ok_or_else(|| format!("the panel's {name} are not a JSON object: fix the file first"))
 }
 
+/// A tab's label for the element `node`, added as `id`: its title, else
+/// its id in words (`brand-assets` is "Brand assets").
+fn tab_label(node: &Value, id: &str) -> String {
+    if let Some(title) = node["title"]
+        .as_str()
+        .filter(|title| !title.trim().is_empty())
+    {
+        return title.trim().to_string();
+    }
+    let words = id.replace(['-', '_'], " ");
+    let mut chars = words.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => id.to_string(),
+    }
+}
+
 /// Remove the element, node or schema `id` from `doc`, with every pipe
-/// that touches what goes (an element's descendants too).
+/// that touches what goes (an element's descendants too); a tab goes with
+/// its label.
 pub(crate) fn remove(doc: &mut Value, id: &str) -> Result<String, String> {
+    let label = tab_of(doc, id).and_then(|(labels, index)| {
+        let labels = doc.pointer_mut(&labels).and_then(Value::as_array_mut)?;
+        Some(labels.remove(index))
+    });
+    let said = take_out(doc, id)?;
+    Ok(match label.as_ref().and_then(Value::as_str) {
+        Some(label) => format!("{said}, with its tab label {label:?}"),
+        None => said,
+    })
+}
+
+/// Where the label of the tab `id` is in `doc`, when `id` is an element
+/// whose parent is a tabs with one label per child: the labels' pointer
+/// and its index among them.
+fn tab_of(doc: &Value, id: &str) -> Option<(String, usize)> {
+    let Some(Place::Element(at)) = find(doc, id, false) else {
+        return None;
+    };
+    let (children, index) = at.rsplit_once('/')?;
+    let index: usize = index.parse().ok()?;
+    let parent = children.strip_suffix("/children")?;
+    let element = doc.pointer(parent)?;
+    let labels = element["labels"].as_array()?;
+    let count = element["children"].as_array()?.len();
+    (element["kind"] == "tabs" && labels.len() == count)
+        .then(|| (format!("{parent}/labels"), index))
+}
+
+/// Remove the element, node or schema `id` from `doc`, with every pipe
+/// that touches what goes, its tab label (if any) left as it is.
+fn take_out(doc: &mut Value, id: &str) -> Result<String, String> {
     let gone = match find(doc, id, true) {
         None => return Err(format!("there is no element, node or schema {id}")),
         Some(Place::Element(at)) if at == "/ui" => {
@@ -286,7 +374,8 @@ pub(crate) fn clear_for(doc: &mut Value, old: &str, new: &str) -> Result<String,
             "{old} is no element of the panel: replace names the element the block takes the place of"
         ));
     };
-    let said = remove(doc, old)?;
+    // Its place is filled again, so a tab keeps its label.
+    let said = take_out(doc, old)?;
     if find(doc, new, true).is_some() {
         return Err(format!("the panel has an element or node {new} already"));
     }

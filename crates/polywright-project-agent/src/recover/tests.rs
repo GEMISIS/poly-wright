@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::PanelValidator;
 use crate::fence::Scope;
+use crate::look_desk::{Judged, LookVerdict, panel_hash, write_verdict};
 use crate::panel_check::{CLEAN, CheckSite, LAST_DIR, NOT_CLEAN, check, last_file};
-use crate::panels::{RECOVERED, UNFINISHED};
+use crate::panels::{POLISH, RECOVERED, UNFINISHED};
 use crate::pipeline::Phase;
 use crate::pipeline::tests::{known, live, record, task, track};
 use crate::tests::designer::put;
@@ -396,4 +397,127 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     // Nothing is told of a task that isn't building.
     unit.service.recover(&TaskId("task_none".to_string()));
     assert!(CLEAN.starts_with("Clean"));
+}
+
+/// A workspace whose builder left the clean `notes` panel, judged by its
+/// look as `verdict`, planned as the one panel; and what the check says of
+/// it now.
+fn judged_notes(unit: &crate::tests::support::Unit, verdict: LookVerdict) -> (PathBuf, String) {
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let dir = lander.open(&task()).unwrap().dir;
+    put(&dir, "docs/notes.md", "# Next\n");
+    let text = serde_json::to_string_pretty(&notes()).unwrap();
+    put(&dir, ".polywright/panels/notes.json", &text);
+    let verdict = LookVerdict {
+        hash: panel_hash(&text),
+        ..verdict
+    };
+    write_verdict(&dir, "notes", &verdict);
+    let site = CheckSite {
+        work: dir.clone(),
+        project: unit.rig.project.root.clone(),
+        storage: PanelStorage::Committed,
+        look_wait: Duration::ZERO,
+    };
+    let asked = json!({"id": "notes", "title": "Notes", "description": "What is next"});
+    let (said, _) = check(&real_validator(), Some(runner()), &site, &asked);
+    let briefs = [brief("notes", "Notes")];
+    let scope = Scope {
+        new: 1,
+        ..Scope::default()
+    };
+    let mut building = Building::new(1, PanelStorage::Committed, scope).planning(&briefs);
+    building.owned = ["notes".to_string()].into();
+    live(unit, record(&dir, Some("run_build")));
+    track(unit, Phase::Building(Box::new(building)), false);
+    unit.rig.backend.inner.set_worker_outputs(Ok(Vec::new()));
+    (dir, said)
+}
+
+/// A look that found `problems` blocking and `polish` beside them.
+fn look(judged: Judged, problems: &[&str], polish: &[&str]) -> LookVerdict {
+    LookVerdict {
+        hash: String::new(),
+        judged,
+        problems: problems.iter().map(|p| p.to_string()).collect(),
+        polish: polish.iter().map(|p| p.to_string()).collect(),
+        summary: "The notes look off.".to_string(),
+    }
+}
+
+#[test]
+fn a_working_panel_refused_for_its_look_at_the_turn_cap_is_repaired_with_its_findings() {
+    let rig = Rig::new(Vec::new())
+        .with_lander()
+        .with_validator(real_validator());
+    let unit = rig.unit();
+    let blocking = "empty: `doc` shows nothing: feed it the notes.";
+    let polish = "heading: `doc` repeats the title.";
+    let verdict = look(Judged::Repair, &[blocking], &[polish]);
+    let (dir, said) = judged_notes(&unit, verdict);
+    // Checked again after its submission was refused, the check says what
+    // blocks its look once more, never that it is clean: what it last said
+    // keeps the findings.
+    assert!(said.starts_with("notes: Not clean yet: it works"), "{said}");
+    assert!(said.contains(&format!("- {blocking}")), "{said}");
+    assert_eq!(last_check(&dir, "notes").unwrap(), said);
+    // Its builder submitted twice, both refused for its look, then ran out.
+    crate::refusals::record(&dir, "notes", None, &said);
+    crate::refusals::record(&dir, "notes", None, &said);
+    unit.service.pop_in(&task());
+    let told = std::fs::read_to_string(dir.join(CHECK_DIR).join(REFUSED_FILE)).unwrap();
+    // The repair round gets it, with the exact findings to fix.
+    assert!(told.contains("## notes (unfinished)"), "{told}");
+    assert!(told.contains(&format!("- {blocking}")), "{told}");
+    assert!(
+        told.contains(
+            "- notes: unfinished: Its builder submitted 2 times, all refused; last refusal: \
+             notes: Not clean yet: it works, but PolyWright drew it"
+        ),
+        "{told}"
+    );
+    // Nobody fixed it: it doesn't land as it is, and says why.
+    unit.service
+        .builder_finished(&task(), &TaskStatus::Succeeded);
+    let now = known(&unit);
+    assert!(now.built.is_empty());
+    assert_eq!(now.unfinished.len(), 1);
+    assert!(now.unfinished[0].1.starts_with(STILL_WRONG));
+    assert!(now.unfinished[0].1.contains(blocking));
+}
+
+#[test]
+fn a_working_panel_whose_look_found_only_polish_lands_with_its_notes() {
+    let rig = Rig::new(Vec::new())
+        .with_lander()
+        .with_validator(real_validator());
+    let unit = rig.unit();
+    let polish = [
+        "heading: `doc` repeats its card's title.",
+        "emphasis: the open action doesn't look primary.",
+    ];
+    let (dir, said) = judged_notes(&unit, look(Judged::Good, &[], &polish));
+    assert!(said.starts_with(&format!("notes: {CLEAN}")), "{said}");
+    unit.service
+        .builder_finished(&task(), &TaskStatus::Succeeded);
+    let now = known(&unit);
+    assert_eq!(now.built, [("notes".to_string(), "Notes".to_string())]);
+    assert!(
+        unit.rig
+            .project
+            .root
+            .join(".polywright/panels/notes.json")
+            .exists()
+    );
+    assert_eq!(now.polish["notes"], polish);
+    // The summary keeps its polish, for a later pass or the user.
+    let mut result = TaskResult::default();
+    let mut gathered = now.gathered();
+    gathered.explain(&dir, None);
+    gathered.report(&mut result);
+    let kept = format!(
+        "{POLISH}\n- notes: heading: `doc` repeats its card's title.\n- notes: emphasis: the \
+         open action doesn't look primary."
+    );
+    assert!(result.summary.contains(&kept), "{}", result.summary);
 }

@@ -4,6 +4,7 @@
 //! parameter's schema.
 
 use super::params::{ARGV_SCHEMA, PATH_SCHEMA, Param};
+use super::shapes::{DOC_TABS_SCHEMA, Shape};
 
 /// A parameter that is a project file's path.
 pub(super) const fn path(
@@ -17,6 +18,7 @@ pub(super) const fn path(
         schema: PATH_SCHEMA,
         at,
         retests: &[],
+        shape: None,
     }
 }
 
@@ -32,6 +34,7 @@ pub(super) const fn argv(
         schema: ARGV_SCHEMA,
         at,
         retests: &[],
+        shape: None,
     }
 }
 
@@ -62,6 +65,7 @@ pub(super) const CONFIG_EDITOR: &[Param] = &[
         schema: r#"{"type": "object"}"#,
         at: &["/schemas/settings"],
         retests: &[],
+        shape: None,
     },
 ];
 
@@ -89,6 +93,7 @@ pub(super) const CONTENT_PIPELINE: &[Param] = &[
             "/schemas/item/properties/stage/enum",
         ],
         retests: &["board-view"],
+        shape: None,
     },
 ];
 
@@ -112,6 +117,7 @@ pub(super) const METRICS: &[Param] = &[
         schema: r#"{"type": "string", "minLength": 1}"#,
         at: &["/transforms/series/config/label"],
         retests: &["series"],
+        shape: None,
     },
 ];
 
@@ -135,6 +141,7 @@ pub(super) const JSON_TABLE: &[Param] = &[
         schema: r#"{"type": "string"}"#,
         at: &["/transforms/items/config/pointer"],
         retests: &["items"],
+        shape: None,
     },
 ];
 
@@ -162,6 +169,7 @@ pub(super) const APP_MOCK: &[Param] = &[Param {
         "/transforms/change-request/config/source",
     ],
     retests: &["change-request"],
+    shape: None,
 }];
 
 /// `live-preview`.
@@ -197,6 +205,7 @@ pub(super) const SPRITE_EDITOR: &[Param] = &[
             "/transforms/regenerate-request/config/picture",
         ],
         retests: &["regenerate-request"],
+        shape: None,
     },
     Param {
         name: "size",
@@ -204,6 +213,7 @@ pub(super) const SPRITE_EDITOR: &[Param] = &[
         schema: r#"{"type": "string", "pattern": "^[0-9]+x[0-9]+$"}"#,
         at: &["/ui/children/2/size"],
         retests: &[],
+        shape: None,
     },
 ];
 
@@ -220,3 +230,13 @@ pub(super) const CLIP_TIMELINE: &[Param] = &[path(
     "The JSON edit list (lanes document) edited.",
     &["/sources/list/path", "/sinks/file/path"],
 )];
+
+/// `docs-viewer`.
+pub(super) const DOCS_VIEWER: &[Param] = &[Param {
+    name: "docs",
+    description: "The docs to read, a tab each, in order: each doc the project has, by its tab's label and its path (README.md, docs/...). The table of every doc follows them.",
+    schema: DOC_TABS_SCHEMA,
+    at: &[],
+    retests: &[],
+    shape: Some(Shape::DocTabs),
+}];

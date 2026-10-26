@@ -157,7 +157,7 @@ fn described() -> Vec<Value> {
         spec(
             NODE,
             "One element, node or schema of the panel whole, as JSON, to see its props before you patch them.",
-            json!({"id": port("Its id.")}),
+            json!({"id": port(ID_OR_POINTER)}),
             &["id"],
         ),
         spec(
@@ -170,15 +170,15 @@ fn described() -> Vec<Value> {
                 "role": {"enum": ["element", "source", "transform", "command", "sink", "schema"]},
                 "id": port("Its id: lowercase letters, digits, - and _ (in a section, <section>-...)."),
                 "node": {"type": "object", "description": "A JSON object, never a string or its id. element, source, transform, sink: \"kind\" plus props (an element's children too). command: no kind; title, argv (required), category (required), cwd, env, ... A schema: the JSON Schema itself."},
-                "parent": port("For an element: the element it goes in, by id (the root when left out)."),
+                "parent": port("For an element: the element it goes in, by id, or by its JSON Pointer when it has none (/ui/children/0); the root when left out. Added to a tabs, it is labelled too."),
                 "index": {"type": "integer", "minimum": 0, "description": "For an element: its place among its parent's children (the end when left out)."}
             }),
             &["role", "id", "node"],
         ),
         spec(
             REMOVE,
-            "Remove an element (with what it holds), node or schema by id, and every pipe that touches it.",
-            json!({"id": port("Its id.")}),
+            "Remove an element (with what it holds), node or schema by id, and every pipe that touches it; a tab goes with its label.",
+            json!({"id": port(ID_OR_POINTER)}),
             &["id"],
         ),
         spec(
@@ -203,7 +203,7 @@ fn described() -> Vec<Value> {
             PATCH,
             "Set props on an element, node or schema by id: each key a prop, or a path into one (config/slot); null removes it.",
             json!({
-                "id": port("Its id."),
+                "id": port(ID_OR_POINTER),
                 "set": {"type": "object", "description": "The props to set."}
             }),
             &["id", "set"],
@@ -282,6 +282,9 @@ fn described() -> Vec<Value> {
         }),
     ]
 }
+
+/// How a tool's `id` names what it acts on.
+const ID_OR_POINTER: &str = "Its id; an element with none, by its JSON Pointer, as the check names it (/ui is the root, /ui/children/0 its first child).";
 
 /// The answer to the tool `name` with `args`: its text and whether it is
 /// an error; `None` for a tool not served here. Every tool works under the

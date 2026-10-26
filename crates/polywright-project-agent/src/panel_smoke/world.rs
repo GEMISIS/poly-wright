@@ -17,6 +17,43 @@ use serde_json::{Map, Value, json};
 use super::{ReadFile, items_named, status_named};
 use crate::pipeui::{nothing_picked, part_content, part_status};
 
+/// The most docs [`project_docs`] lists.
+const MOST_DOCS: usize = 40;
+
+/// How deep under `docs/` [`project_docs`] looks.
+const DOCS_DEPTH: usize = 3;
+
+/// The Markdown docs in `dirs`, by path, sorted, each once: those at their
+/// top (a README) and under `docs/`, at most [`MOST_DOCS`].
+pub(crate) fn project_docs(dirs: &[&Path]) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for dir in dirs {
+        markdown_in(dir, "", 0, &mut found);
+        markdown_in(&dir.join("docs"), "docs/", DOCS_DEPTH, &mut found);
+    }
+    found.into_iter().take(MOST_DOCS).collect()
+}
+
+/// The Markdown files in `dir`, by path after `prefix`, into `found`, and
+/// those in its folders `depth` deep.
+fn markdown_in(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if path.is_dir() && depth > 0 && !name.starts_with('.') {
+            markdown_in(&path, &format!("{prefix}{name}/"), depth - 1, found);
+        } else if path.is_file() && name.to_lowercase().ends_with(".md") {
+            found.insert(format!("{prefix}{name}"));
+        }
+    }
+}
+
 /// How many sample items a kind with none gets.
 pub(crate) const SAMPLES: usize = 2;
 
@@ -33,6 +70,10 @@ pub(crate) struct World {
     /// The project's parts, as an `item_part` sink reads them; `None` in a
     /// world of items values alone, where no sink reads a part.
     parts: Option<Arc<Parts>>,
+    /// The project's Markdown docs, by path ([`project_docs`]), when its
+    /// files are known; `None` in a world that reads no project, where no
+    /// file is called missing.
+    docs: Option<Arc<[String]>>,
 }
 
 /// What an `item_part` sink's part is read from: the project's records, by
@@ -56,7 +97,23 @@ impl World {
             agents,
             read,
             parts: None,
+            docs: None,
         }
+    }
+
+    /// This world, knowing the project's files: those in `dirs`, the first
+    /// first (a task's workspace, then the project), whose Markdown docs a
+    /// view of a missing file is told of.
+    pub(crate) fn with_docs(self, dirs: &[&Path]) -> Self {
+        Self {
+            docs: Some(project_docs(dirs).into()),
+            ..self
+        }
+    }
+
+    /// The project's Markdown docs, by path, when its files are known.
+    pub(crate) fn docs(&self) -> Option<&[String]> {
+        self.docs.as_deref()
     }
 
     /// The project at `root` as its store holds it: every kind of `kinds`,
