@@ -8,7 +8,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::{CreationRecord, JOBS_TASK, SLICE_PART};
 use polywright_core::jobs::{Jobs, Seen};
 use polywright_core::project_map::{DomainFinding, ProjectMap, WorkflowCommand};
-use polywright_core::store::StateStore;
+use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{ConversationId, Event, TaskId};
@@ -539,6 +539,117 @@ fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
 }
 
 #[test]
+fn the_code_task_is_told_where_the_parts_no_agent_makes_go() {
+    // A level whose background the scenery artist draws, and whose tile
+    // map no media agent makes: the coder is told the map's exact path,
+    // so the map it writes lands on the level.
+    let rig = Rig::new(Vec::new());
+    let level: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "tilemap"
+accepts = ["application/json"]
+[[parts]]
+name = "notes"
+accepts = ["text/*"]
+[[parts]]
+name = "tileset"
+accepts = ["image/*"]
+[[parts]]
+name = "background"
+accepts = ["image/*"]
+many = true
+[layout]
+folder = "levels"
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&level).unwrap();
+    let record = approved(json!({
+        "summary": "s",
+        "items": [
+            {"kind": "level", "item": "forest"},
+            {"kind": "nothing", "item": "x"}
+        ],
+        "media": [{"item": "level/forest", "slot": "background",
+                   "agent": "scenery-artist", "what": "A forest."}],
+        "code": [{"what": "Load the level."}]
+    }));
+    let unit = unit(rig, Some(record.clone()));
+    let plan: SlicePlanned = serde_json::from_value(record.slice.clone().unwrap()).unwrap();
+    assert_eq!(
+        unit.service.laid_out_parts(&plan),
+        ["- level/forest's tilemap: levels/forest-tilemap.json"]
+    );
+    built(&unit, &record);
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the coder to start", &mut || !backend.started().is_empty());
+    let code = backend.started()[0].clone();
+    assert_eq!(code.title, "Slice: code");
+    let told = format!(
+        "{}\n- level/forest's tilemap: levels/forest-tilemap.json",
+        crate::slice_build::LAID_OUT
+    );
+    assert!(code.instructions.contains(&told), "{}", code.instructions);
+    // Once the level holds a map, the coder isn't told it again.
+    let mut forest = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("level").unwrap(),
+        polywright_core::ItemId("forest".to_string()),
+    );
+    forest.parts.push(super::kinds::part(
+        "tilemap",
+        "levels/forest-tilemap.json",
+        "application/json",
+        b"{}",
+    ));
+    unit.service.store.save_item(&forest).unwrap();
+    assert!(unit.service.laid_out_parts(&plan).is_empty());
+}
+
+#[test]
+fn slice_media_plans_its_animation_at_the_cheap_budget_it_asks_for() {
+    let rig = Rig::new(Vec::new());
+    let bat: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "bat"
+name = "Bat"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+[parts.animation]
+frame_size = "4x4"
+states = [{ name = "flap", frames = 8 }]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&bat).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&super::animation::animator("bat"))
+        .unwrap();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![super::kinds::muse(), super::kinds::brush()]));
+    let record = approved(json!({
+        "summary": "s",
+        "media": [{"item": "bat/cave", "slot": "sprite", "agent": "bat-animator",
+                   "what": "A bat flapping."}]
+    }));
+    let unit = unit(rig, Some(record.clone()));
+    built(&unit, &record);
+    let started = unit.rig.backend.wait_started(1)[0].clone();
+    let brief = started
+        .context
+        .iter()
+        .find(|(name, _)| name == "animation")
+        .map(|(_, text)| text.clone())
+        .unwrap_or_default();
+    assert!(brief.contains("State flap: frames 1-4 of 4."), "{brief}");
+}
+
+#[test]
 fn a_live_view_waiting_for_the_slice_is_one_more_goal_of_its_code_task() {
     let mut record = approved(json!({"summary": "s", "code": [{"what": "the game loop"}]}));
     record.live_view = Some("the game, playable".to_string());
@@ -611,6 +722,58 @@ fn a_slice_without_code_is_wired_then_smoke_run_and_neither_takes_the_live_view(
     assert_eq!(titles, ["Slice: wire it up", "Slice: smoke run"]);
     let record = unit.service.creation_record().unwrap();
     assert_eq!(record.live_view.as_deref(), Some("the game, playable"));
+}
+
+#[test]
+fn media_two_pieces_landed_in_one_slot_is_said_once_and_a_failed_piece_is_held() {
+    // The far and mid layers both landed in the opening's boards; the
+    // mira sheet's piece failed, though mira holds a sheet of her own.
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let mut opening = rig
+        .store
+        .inner
+        .load_item(&super::kinds::key("shot/opening"))
+        .unwrap()
+        .unwrap();
+    for path in [
+        "art/shots/opening-boards.png",
+        "art/shots/opening-boards-2.png",
+    ] {
+        opening.parts.push(super::kinds::part(
+            "boards",
+            path,
+            "image/png",
+            path.as_bytes(),
+        ));
+    }
+    rig.store.inner.save_item(&opening).unwrap();
+    let media = |item: &str, slot: &str| json!({"item": item, "slot": slot, "agent": "storyboard-artist", "what": "x"});
+    let mut over = approved(json!({"summary": "s", "media": [
+        media("shot/opening", "boards"),
+        media("shot/opening", "boards"),
+        media("character/mira", "sheet"),
+    ]}));
+    for (at, how) in ["done", "done", "failed: its own check failed"]
+        .iter()
+        .enumerate()
+    {
+        over.slice_done
+            .insert(format!("{SLICE_PART}media_{at}"), how.to_string());
+    }
+    let unit = unit(rig, Some(over));
+    let made = unit.service.setup_made();
+    let media: Vec<&String> = made
+        .iter()
+        .filter(|line| line.starts_with("Media"))
+        .collect();
+    assert_eq!(
+        media,
+        [
+            "Media landed: shot/opening boards (2 files)",
+            "Media held: character/mira sheet (failed: its own check failed)"
+        ]
+    );
 }
 
 #[test]

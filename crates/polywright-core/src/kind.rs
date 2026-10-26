@@ -333,6 +333,8 @@ impl Layout {
     /// path its slot's glob matches, so the item store finds it there: one
     /// named file as it is (`manifest = "Cargo.toml"`), and a glob filled
     /// in (`src/**/*.rs` is `src/<id>.rs`, `{id}.*` is `<id>.<ext>`).
+    /// Each `n` has a path of its own: a file pattern without `{n}` names
+    /// the second file `<name>-2.<ext>`, as an adopting layout does.
     pub fn path_for(
         &self,
         id: &str,
@@ -349,12 +351,25 @@ impl Layout {
         if let Some((name, dir)) = named {
             return ProjectPath::new(&format!("{dir}/{name}"));
         }
-        let file = self
+        let mut file = self
             .file
             .replace("{id}", id)
             .replace("{slot}", slot)
             .replace("{n}", &n.to_string())
             .replace("{ext}", ext);
+        // A pattern that numbers nothing still gives each file of a slot
+        // that holds many its own name: the second is `<name>-2.<ext>`.
+        if n > 1 && !self.file.contains("{n}") {
+            let (dir, name) = match file.rsplit_once('/') {
+                Some((dir, name)) => (format!("{dir}/"), name),
+                None => (String::new(), file.as_str()),
+            };
+            let name = match name.rsplit_once('.') {
+                Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{n}.{ext}"),
+                _ => format!("{name}-{n}"),
+            };
+            file = format!("{dir}{name}");
+        }
         ProjectPath::new(&format!("{}/{file}", self.folder))
     }
 

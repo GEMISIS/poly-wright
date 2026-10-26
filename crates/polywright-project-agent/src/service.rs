@@ -12,7 +12,7 @@
 //! the UI through the service's [`EventSender`], from whichever thread has
 //! them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -219,6 +219,10 @@ pub(crate) struct Service {
     pub(crate) versioning: Mutex<()>,
     /// When each step of setting the project up started, for the logs.
     pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
+    /// The paths given to the files of a slot that holds many, so two
+    /// tasks landing in one slot at once never take one name
+    /// ([`crate::outputs`]).
+    pub(crate) given_paths: Mutex<BTreeSet<String>>,
     /// Held while setting up slice first decides and starts its next
     /// piece ([`crate::slice`]), so two pieces ending at once never start
     /// the same one twice.
@@ -307,6 +311,7 @@ impl Service {
             popping: Mutex::new(()),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
+            given_paths: Mutex::new(BTreeSet::new()),
             advancing: Mutex::new(()),
             panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),

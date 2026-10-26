@@ -64,8 +64,11 @@ impl Service {
         lines
     }
 
-    /// The slice's media in `record`, each as `kind/id slot`: those whose
-    /// item now has a part in their slot, and the rest, with why.
+    /// The slice's media in `record`, each as `kind/id slot`: the parts
+    /// that landed on their items, each slot once, with how many files it
+    /// holds when more than one (two tasks may fill one slot that holds
+    /// many); and the rest, with why. A piece that failed is held, though
+    /// its slot holds another piece's file.
     fn slice_media(&self, record: &CreationRecord) -> (Vec<String>, Vec<String>) {
         let plan = record
             .slice
@@ -77,22 +80,28 @@ impl Service {
             let item = ItemKey::parse(&media.item)
                 .ok()
                 .and_then(|key| self.store.load_item(&key).ok().flatten());
-            let kept = item.is_some_and(|item| {
-                item.parts
-                    .iter()
-                    .any(|part| slot.is_empty() || part.slot == slot)
+            let files = item.map_or(0, |item| {
+                let parts = item.parts.iter();
+                parts
+                    .filter(|part| slot.is_empty() || part.slot == slot)
+                    .count()
             });
             let what = format!("{} {slot}", media.item).trim_end().to_string();
-            if kept {
-                landed.push(what);
-                continue;
+            let said = record.slice_done.get(&format!("{SLICE_PART}media_{at}"));
+            let failed = said.filter(|said| *said != DONE);
+            match (failed, files) {
+                (None, 0) => held.push(format!("{what} ({NOTHING_LANDED})")),
+                (None, 1) => landed.push(what),
+                (None, files) => landed.push(format!("{what} ({files} files)")),
+                (Some(why), _) => held.push(format!("{what} ({why})")),
             }
-            let why = match record.slice_done.get(&format!("{SLICE_PART}media_{at}")) {
-                Some(said) if said != DONE => said.clone(),
-                _ => NOTHING_LANDED.to_string(),
-            };
-            held.push(format!("{what} ({why})"));
         }
+        let mut seen = Vec::new();
+        landed.retain(|what| {
+            let new = !seen.contains(what);
+            seen.push(what.clone());
+            new
+        });
         (landed, held)
     }
 }

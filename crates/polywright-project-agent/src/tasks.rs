@@ -898,14 +898,14 @@ impl Service {
         crate::focus::read_beyond(&record, &mut result);
         // What its run handed back joins the workspace's changes as items,
         // and so do the files the starting setup made in a kind's folder.
-        let missing = self.keep_outputs(&record, &status, &mut result);
+        let kept = self.keep_outputs(&record, &status, &mut result);
         self.keep_scaffold_items(&record, &status, &mut result);
         // And a file any task wrote where an item keeps a slot's.
         self.keep_laid_out_files(&record, &status, &mut result);
         // A run that ended is not a task that did its job: a project agent
         // whose own check failed, or that landed none of the media its
         // graph makes, failed.
-        let status = self.judged(&record, status, &result, missing);
+        let status = self.judged(&record, status, &result, kept.missing.clone());
         let changed = self
             .lander
             .find(&record.id)
@@ -919,6 +919,8 @@ impl Service {
             Some(panels) => panels.outcome(status, &mut result),
             None => status,
         };
+        // What its files were kept as is said only of a task that succeeded.
+        kept.say(&status, &mut result);
         match changed {
             Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),
             Err(error) => result.notes.push(format!(

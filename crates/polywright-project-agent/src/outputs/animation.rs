@@ -10,7 +10,9 @@
 //! place: a state drawn whole takes the frame count drawn, keeping its old
 //! frame wherever a new one is missing; a frame drawn alone replaces that
 //! one; a state none of whose frames came back keeps all it had. Each
-//! missing frame is a note. The animation is then written as the part
+//! missing frame is a note, and a planned state with no frame at all fails
+//! the task ([`Landed::short`]): a run whose worker drew another state's
+//! frames in its place, or that left a state out, said it succeeded. The animation is then written as the part
 //! keeps it, with its index ([`files::write`]), on the item the dispatch
 //! named (or the single handed one of the kind), else a new one. The
 //! staging folder is removed, so only the part's files land; a task that
@@ -117,14 +119,25 @@ fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<Stri
     found
 }
 
+/// What landing an animation's frames kept.
+#[derive(Debug)]
+pub(crate) struct Landed {
+    /// What the frames were kept as, in a line.
+    pub(crate) line: String,
+    /// Why the task fails though frames landed: the planned states that
+    /// got no frame at all.
+    pub(crate) short: Option<String>,
+}
+
 /// Put what was `drawn` in `animation` as `job` planned it; a note on
-/// `notes` for each frame that wasn't. How many frames were drawn.
+/// `notes` for each frame that wasn't. How many frames were drawn, and the
+/// planned states none of whose frames was.
 fn place(
     animation: &mut Animation,
     (job, spec): (&AnimationJob, &AnimationSpec),
     mut drawn: Drawn,
     notes: &mut Vec<String>,
-) -> usize {
+) -> (usize, Vec<String>) {
     if drawn.key.is_some() {
         animation.key = drawn.key.take();
     } else if job.key == KeyPose::Draw {
@@ -132,6 +145,7 @@ fn place(
     }
     let (width, height) = spec.frame_dimensions().unwrap_or((1, 1));
     let mut placed = 0;
+    let mut undrawn = Vec::new();
     for plan in &job.states {
         let new: Vec<u32> = plan
             .frames
@@ -144,6 +158,7 @@ fn place(
                 "No {} frame was drawn, so the state keeps the frames it had.",
                 plan.name
             ));
+            undrawn.push(plan.name.clone());
             continue;
         }
         let strip = animation.strip(&plan.name, spec);
@@ -172,19 +187,19 @@ fn place(
             }
         }
     }
-    placed
+    (placed, undrawn)
 }
 
 impl crate::service::Service {
     /// Land the frames `landing`'s run staged for `job` on the item they
-    /// are for; a line saying what was kept, or `None` (with a note on
-    /// `notes`) when nothing was.
+    /// are for; what was kept, or `None` (with a note on `notes`) when
+    /// nothing was.
     pub(super) fn land_animation(
         &self,
         landing: &Landing<'_>,
         job: &AnimationJob,
         notes: &mut Vec<String>,
-    ) -> Option<String> {
+    ) -> Option<Landed> {
         let dir = &landing.workspace.dir;
         let slot = landing.catalog.slot(job.kind.as_str(), &job.slot);
         let Some((slot, spec)) = slot.and_then(|slot| slot.animation.as_ref().map(|a| (slot, a)))
@@ -223,7 +238,7 @@ impl crate::service::Service {
             }
         };
         let mut animation = files::read(dir, &item, &slot.name, spec);
-        let placed = place(&mut animation, (job, spec), drawn, notes);
+        let (placed, undrawn) = place(&mut animation, (job, spec), drawn, notes);
         let kind = key.kind.as_str();
         let layout = landing.catalog.get(kind).and_then(|def| def.layout.clone());
         let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
@@ -238,10 +253,22 @@ impl crate::service::Service {
             true => " It had no key pose, so a new one was drawn first.",
             false => "",
         };
-        record(landing, key.clone(), item, notes).then(|| {
+        let short = (!undrawn.is_empty()).then(|| {
             format!(
-                "Kept as {key}: {placed} of the {planned} frames planned, with the index.{new_key}"
+                "{key}'s {} got no frame of the {} state{} it planned: {}. The run said it \
+                 succeeded, so a worker drew another state or left one out; draw {} again.",
+                job.slot,
+                undrawn.len(),
+                if undrawn.len() == 1 { "" } else { "s" },
+                undrawn.join(", "),
+                if undrawn.len() == 1 { "it" } else { "them" },
             )
+        });
+        record(landing, key.clone(), item, notes).then(|| Landed {
+            line: format!(
+                "Kept as {key}: {placed} of the {planned} frames planned, with the index.{new_key}"
+            ),
+            short,
         })
     }
 }

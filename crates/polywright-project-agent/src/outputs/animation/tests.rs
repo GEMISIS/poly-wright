@@ -88,7 +88,11 @@ fn stage(dir: &Path, files: &[(&str, Vec<u8>)]) {
 
 fn keep_as(unit: &Unit, record: &TaskRecord, status: TaskStatus) -> TaskResult {
     let mut result = TaskResult::default();
-    unit.service.keep_outputs(record, &status, &mut result);
+    let kept = unit.service.keep_outputs(record, &status, &mut result);
+    if let Some(missing) = &kept.missing {
+        result.notes.push(missing.clone());
+    }
+    kept.say(&status, &mut result);
     result
 }
 
@@ -220,15 +224,61 @@ fn staged_frames_the_run_hands_back_are_the_animation_s_never_a_part_of_their_ow
         outputs,
         ..TaskResult::default()
     };
-    let missing = unit
+    let kept = unit
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
-    assert_eq!(missing, None);
+    assert_eq!(kept.missing, None);
+    kept.say(&TaskStatus::Succeeded, &mut result);
     assert_eq!(result.notes, Vec::<String>::new());
     assert_eq!(
         result.summary,
         "Kept as hero/knight: 5 of the 5 frames planned, with the index."
     );
+}
+
+#[test]
+fn a_planned_state_a_worker_drew_none_of_fails_the_task() {
+    // The walk worker drew another state's frames instead (jump, which
+    // the job didn't plan), so walk got none, and the fan-out still said
+    // every worker succeeded.
+    let (unit, dir) = rig();
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("jump-1.png", drawn(16)),
+        ],
+    );
+    let record = record(job("hero", &whole()), Some("hero/knight"));
+    let mut result = TaskResult::default();
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    let missing = kept.missing.expect("a state got no frame");
+    assert!(
+        missing.starts_with("hero/knight's sprite got no frame of the 1 state it planned: walk."),
+        "{missing}"
+    );
+    // What was drawn still waits in the workspace, for the user to land.
+    assert_eq!(kept.lines.len(), 1, "{:?}", kept.lines);
+    // With every state drawn, it owes nothing.
+    stage(
+        &dir,
+        &[
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("walk-1.png", drawn(16)),
+            ("walk-2.png", drawn(16)),
+            ("walk-3.png", drawn(16)),
+        ],
+    );
+    let mut result = TaskResult::default();
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
 }
 
 #[test]
@@ -271,12 +321,17 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let second = frames();
     assert_eq!(second.states[0].frames[1], first.states[0].frames[1]);
     assert_eq!(second.key, first.key);
-    // Nothing of the state came back: it keeps every frame.
+    // Nothing of the state came back: it keeps every frame, and the task
+    // owes it.
     stage(&dir, &[("key.png", drawn(8))]);
     let notes = land(&unit, job("slime", &AnimationAsk::default())).notes;
     assert_eq!(
         notes,
-        ["No wiggle frame was drawn, so the state keeps the frames it had."]
+        [
+            "No wiggle frame was drawn, so the state keeps the frames it had.",
+            "slime/blob's body got no frame of the 1 state it planned: wiggle. The run said \
+             it succeeded, so a worker drew another state or left one out; draw it again."
+        ]
     );
     assert_eq!(frames().states, second.states);
     // One frame redrawn on its kept key pose: the key PolyWright staged is

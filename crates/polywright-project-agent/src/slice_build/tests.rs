@@ -117,7 +117,7 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         ]
     );
     let commands = vec!["npm test".to_string(), "node src/level.js".to_string()];
-    let (task, acceptance) = code_brief(&three, &commands);
+    let (task, acceptance) = code_brief(&three, &commands, &[]);
     assert!(task.starts_with(CODE_TASK), "{task}");
     for part in [
         "Goal 1: The level.\nThe files it makes: src/level.js.",
@@ -144,7 +144,7 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         code: vec![code("The level.", &[])],
         ..SlicePlanned::default()
     };
-    let (task, acceptance) = code_brief(&alone, &[]);
+    let (task, acceptance) = code_brief(&alone, &[], &[]);
     assert_eq!(task, format!("{CODE_TASK}\n\nGoal 1: The level."));
     assert_eq!(acceptance, ["Goal 1 is done: The level."]);
 }

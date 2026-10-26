@@ -165,6 +165,60 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
 }
 
 #[test]
+fn files_for_a_slot_that_holds_many_each_land_under_a_name_of_their_own() {
+    // A level's far and mid parallax layers, drawn by two tasks side by
+    // side into one slot whose layout numbers nothing: each lands, and
+    // neither overwrites the other.
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let far = record(boards.clone());
+    let made = |name: &str| vec![output(name, &format!("{name}.png"), "image/png")];
+    assert_eq!(keep(&unit, &far, made("far")), Vec::<String>::new());
+    let paths = |dir: &Path| -> Vec<String> {
+        let item = saved(dir, "shot/opening").unwrap();
+        let boards = item.parts.iter().filter(|part| part.slot == "boards");
+        boards.map(|part| part.path.as_str().to_owned()).collect()
+    };
+    assert_eq!(paths(&dir), ["art/shots/opening-boards.png"]);
+    // The second task's workspace was opened before the first landed.
+    let second = TaskId("task_2".to_string());
+    let workspace = unit.rig.lander.open(&second).unwrap();
+    let store = FsStateStore::new(&workspace.dir);
+    std::fs::create_dir_all(store.dir()).unwrap();
+    let opening = unit.rig.store.inner.load_item(&key("shot/opening"));
+    store.save_item(&opening.unwrap().unwrap()).unwrap();
+    unit.rig.lander.set_changes(&second, Vec::new());
+    let mut mid = record(boards.clone());
+    mid.id = second;
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    assert_eq!(keep(&unit, &mid, made("mid")), Vec::<String>::new());
+    assert_eq!(paths(&workspace.dir), ["art/shots/opening-boards-2.png"]);
+    // A file the project holds already is numbered past, and one run's
+    // two files take a name each.
+    let (unit, dir) = rig();
+    let root = &unit.rig.project.root;
+    std::fs::create_dir_all(root.join("art/shots")).unwrap();
+    std::fs::write(root.join("art/shots/opening-boards.png"), PNG).unwrap();
+    for _ in 0..2 {
+        unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    }
+    let both = vec![
+        output("near", "near.png", "image/png"),
+        output("sky", "sky.png", "image/png"),
+    ];
+    assert_eq!(keep(&unit, &far, both), Vec::<String>::new());
+    assert_eq!(
+        paths(&dir),
+        [
+            "art/shots/opening-boards-2.png",
+            "art/shots/opening-boards-3.png"
+        ]
+    );
+}
+
+#[test]
 fn without_a_target_a_new_item_is_named_after_its_file() {
     let (unit, dir) = rig();
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
@@ -195,8 +249,21 @@ fn the_summary_says_what_the_project_keeps_after_what_the_run_made() {
         summary: " Produced plate (image/webp, 59 KB). ".to_string(),
         ..result(vec![output("plate", "out/plate.png", "image/png")])
     };
-    unit.service
+    let kept = unit
+        .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut said);
+    // A task that failed after all kept nothing, and says nothing was.
+    let mut failed = said.clone();
+    let lost = TaskStatus::Failed {
+        message: "its own check failed".to_string(),
+    };
+    Kept {
+        missing: None,
+        lines: kept.lines.clone(),
+    }
+    .say(&lost, &mut failed);
+    assert_eq!(failed.summary, said.summary);
+    kept.say(&TaskStatus::Succeeded, &mut said);
     assert_eq!(
         said.summary,
         "Produced plate (image/webp, 59 KB).\n\nKept as location/plate: \
@@ -208,7 +275,8 @@ fn the_summary_says_what_the_project_keeps_after_what_the_run_made() {
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     let mut quiet = result(vec![output("dock", "dock.png", "image/png")]);
     unit.service
-        .keep_outputs(&record, &TaskStatus::Succeeded, &mut quiet);
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut quiet)
+        .say(&TaskStatus::Succeeded, &mut quiet);
     assert_eq!(
         quiet.summary,
         "Kept as location/dock: location/dock-plate.png (image/png)."
@@ -334,7 +402,7 @@ fn a_plan_that_makes_media_and_landed_none_says_what_is_missing() {
         .service
         .keep_outputs(&making, &TaskStatus::Succeeded, &mut said);
     assert_eq!(
-        missing.as_deref(),
+        missing.missing.as_deref(),
         Some(
             "Nothing landed: none of the 1 files the run handed back was kept for a \
              location's plate, a shot, which takes image/*. The task's notes say why."
@@ -346,7 +414,7 @@ fn a_plan_that_makes_media_and_landed_none_says_what_is_missing() {
     let owed = unit
         .service
         .keep_outputs(&quiet, &TaskStatus::Succeeded, &mut said);
-    assert_eq!(owed, None);
+    assert_eq!(owed.missing, None);
 }
 
 #[test]
@@ -868,7 +936,7 @@ fn the_one_file_a_named_slot_takes_lands_there_whatever_the_run_called_it() {
     let failed = unit
         .service
         .keep_outputs(&record(expects), &TaskStatus::Succeeded, &mut result);
-    assert!(failed.unwrap().contains("The task's notes say why"));
+    assert!(failed.missing.unwrap().contains("The task's notes say why"));
     assert_eq!(
         result.notes,
         [

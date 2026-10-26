@@ -5,14 +5,18 @@
 //! their own part added. As lines, both changes land at the record's end,
 //! and do not merge; as a record, they touch different slots, and do. A
 //! slot, a link or a field one side changed and the other left as it was
-//! takes the change; one both changed alike is that change; one both
-//! changed differently can't merge, and the record is a conflict as
-//! before. What made the item ([`Provenance`]) is the landing side's, the
+//! takes the change; one both changed alike is that change; a slot both
+//! only added parts to, each at a path of its own (two layers of a level's
+//! background, drawn side by side into a slot that holds many), keeps what
+//! it had and both sides' new parts; one both changed otherwise can't
+//! merge, and the record is a conflict as before. A slot that keeps one
+//! file has it at the one path its layout gives, so two tasks filling it
+//! still conflict. What made the item ([`Provenance`]) is the landing side's, the
 //! later; it was made when first made, and changed when last changed.
 
 use std::collections::BTreeSet;
 
-use polywright_core::item::{ItemRecord, Provenance};
+use polywright_core::item::{ItemRecord, ItemRef, PartRef, Provenance};
 use polywright_core::project::MARKER_DIR;
 use polywright_core::store::ITEMS_DIR;
 use serde_json::{Map, Value};
@@ -53,12 +57,16 @@ pub(crate) fn merged(base: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Option<
         created: [ours.created, theirs.created].into_iter().flatten().min(),
         updated: [ours.updated, theirs.updated].into_iter().flatten().max(),
         fields: fields(&base.fields, &ours.fields, &theirs.fields)?,
-        parts: grouped(&base.parts, &ours.parts, &theirs.parts, |part| {
-            part.slot.clone()
-        })?,
-        refs: grouped(&base.refs, &ours.refs, &theirs.refs, |link| {
-            link.name.clone()
-        })?,
+        parts: grouped(
+            (&base.parts, &ours.parts, &theirs.parts),
+            |part| part.slot.clone(),
+            Some(|one: &PartRef, other: &PartRef| one.path == other.path),
+        )?,
+        refs: grouped(
+            (&base.refs, &ours.refs, &theirs.refs),
+            |link| link.name.clone(),
+            None::<fn(&ItemRef, &ItemRef) -> bool>,
+        )?,
         provenance: provenance(&base.provenance, &ours.provenance, &theirs.provenance),
         ..ours
     };
@@ -102,12 +110,14 @@ fn fields(
 
 /// `ours` and `theirs` of `base`'s entries, merged a group at a time (a
 /// slot's parts, a link's items), as `group` names each: ours in their
-/// order, then the groups only theirs has.
+/// order, then the groups only theirs has. A group both sides changed
+/// merges when both only added to it ([`added_both`]) and entries that
+/// `clash` (two parts at one path) aren't among what they added; with no
+/// `clash`, such a group doesn't merge.
 fn grouped<T: PartialEq + Clone>(
-    base: &[T],
-    ours: &[T],
-    theirs: &[T],
+    (base, ours, theirs): (&[T], &[T], &[T]),
     group: impl Fn(&T) -> String,
+    clash: Option<impl Fn(&T, &T) -> bool>,
 ) -> Option<Vec<T>> {
     let mut names: Vec<String> = Vec::new();
     for entry in ours.iter().chain(theirs).chain(base) {
@@ -122,8 +132,37 @@ fn grouped<T: PartialEq + Clone>(
     };
     let mut merged = Vec::new();
     for name in &names {
-        merged.extend(pick(&of(base, name), &of(ours, name), &of(theirs, name))?);
+        let (base, ours, theirs) = (of(base, name), of(ours, name), of(theirs, name));
+        let both = || added_both(&base, &ours, &theirs, clash.as_ref()?);
+        merged.extend(pick(&base, &ours, &theirs).or_else(both)?);
     }
+    Some(merged)
+}
+
+/// `ours` then what `theirs` added that ours hasn't, when each side kept
+/// every entry of `base` and added only entries that don't `clash` with
+/// one of the other side's; `None` otherwise.
+fn added_both<T: PartialEq + Clone>(
+    base: &[T],
+    ours: &[T],
+    theirs: &[T],
+    clash: impl Fn(&T, &T) -> bool,
+) -> Option<Vec<T>> {
+    let kept = |side: &[T]| base.iter().all(|entry| side.contains(entry));
+    if !kept(ours) || !kept(theirs) {
+        return None;
+    }
+    let new = |e: &&T| !base.contains(e) && !ours.contains(e);
+    let theirs_added: Vec<&T> = theirs.iter().filter(new).collect();
+    let ours_added = ours.iter().filter(|e| !base.contains(e));
+    let clashing = ours_added
+        .flat_map(|one| theirs_added.iter().map(move |other| (one, *other)))
+        .any(|(one, other)| clash(one, other));
+    if clashing {
+        return None;
+    }
+    let mut merged = ours.to_vec();
+    merged.extend(theirs_added.into_iter().cloned());
     Some(merged)
 }
 
