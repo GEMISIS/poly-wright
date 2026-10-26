@@ -3480,7 +3480,38 @@ fn a_builder_carries_a_small_core_and_reads_the_rest_on_demand() {
     );
     // An element is read by its name, however it is spelled.
     let button = guide::read_guide("Button").expect("an element");
-    assert!(button.starts_with("## button"));
+    assert!(button.contains("\n\n## button"), "{button}");
+    // Builders read an element just before they add it, and wired by hand
+    // every badge and button whose topic they read: one a part covers
+    // starts with the part to call instead.
+    assert!(
+        button.starts_with("Built for you: A button that runs a command (the command block)"),
+        "{button}"
+    );
+    for (element, part) in [
+        (
+            "badge",
+            "{\"block\": \"agent_status\", \"replace\": \"<its id>\"",
+        ),
+        ("image", "\"media_preview\""),
+        ("form", "polywright__panel_item_editor"),
+        (
+            "animation",
+            "polywright__panel_item_editor with this editor",
+        ),
+        ("log", "\"log\": true"),
+    ] {
+        let topic = guide::read_guide(element).expect("an element");
+        assert!(topic.starts_with("Built for you: "), "{topic}");
+        assert!(topic.contains(part), "{element}: {topic}");
+    }
+    let text = guide::read_guide("text").expect("an element");
+    assert!(text.starts_with("## text"), "no part makes a text: {text}");
+    let items = guide::read_guide("items").expect("a topic");
+    assert!(
+        items.contains("polywright__panel_item_editor for each kind a panel lists or edits"),
+        "{items}"
+    );
     assert!(
         guide::read_guide("live_view")
             .expect("an element")

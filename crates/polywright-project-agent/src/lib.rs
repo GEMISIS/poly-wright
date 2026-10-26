@@ -90,6 +90,7 @@ mod panel_edit;
 mod panel_item_editor;
 mod panel_look;
 mod panel_mend;
+mod panel_parts;
 mod panel_recipe;
 mod panel_sections;
 mod panel_smoke;

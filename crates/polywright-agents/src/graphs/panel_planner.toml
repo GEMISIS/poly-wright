@@ -410,8 +410,13 @@ For each panel decide, in a few lines:
     empty; every status is bound to a live source (agent_status, a
     dispatch's state or error, a command's state), never static text;
 - its recipe, or none and why;
-- its blocks, each with what it needs, then the elements it shows that no
-  block covers, from the catalog in `guide`;
+- its blocks, one line each as its tool takes it, with what it needs: an
+  item editor for each kind it lists or edits (`item_editor kind=<kind>
+  editors=[form] agent=<agent>`, two kinds being two item editors), then
+  `agent_status agent=<agent>`, `generate kind=<kind> agent=<agent>`,
+  `media_preview kind=<kind> slot=<slot>`, `command argv=[...]` and
+  `open to_panel=<panel>` (or `path=<file>`), and after them the elements
+  it shows that no block covers, from the catalog in `guide`;
 - every file it reads and every file it writes, with its exact path and what
   it holds; for a JSON file, its JSON Schema or shape, which the panel
   declares in `schemas`. Prose and diagrams go in Markdown under docs/; a

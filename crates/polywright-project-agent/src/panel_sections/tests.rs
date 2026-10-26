@@ -16,6 +16,7 @@ fn declared(id: &str, exports: &[&str], inputs: &[&str], uses: &[&str]) -> Decla
         exports: list(exports),
         inputs: list(inputs),
         uses: list(uses),
+        parts: Vec::new(),
     }
 }
 

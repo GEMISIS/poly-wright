@@ -276,6 +276,32 @@ pub(crate) fn remove(doc: &mut Value, id: &str) -> Result<String, String> {
     })
 }
 
+/// Take the element `old` out of `doc`, with what it holds and every pipe
+/// that touches it, and leave in its place an empty column named `new`,
+/// for a part to fill ([`crate::panel_recipe::merge`]): a block that
+/// replaces a badge a builder wired by hand goes where the badge was.
+pub(crate) fn clear_for(doc: &mut Value, old: &str, new: &str) -> Result<String, String> {
+    let Some(Place::Element(at)) = find(doc, old, false) else {
+        return Err(format!(
+            "{old} is no element of the panel: replace names the element the block takes the place of"
+        ));
+    };
+    let said = remove(doc, old)?;
+    if find(doc, new, true).is_some() {
+        return Err(format!("the panel has an element or node {new} already"));
+    }
+    // `remove` refused the root and took the element out of its parent's
+    // children, which are still there.
+    let (parent, index) = at.rsplit_once('/').unwrap_or_default();
+    let index: usize = index.parse().unwrap_or_default();
+    let slot = json!({"kind": "column", "id": new, "children": []});
+    let children = doc.pointer_mut(parent).and_then(Value::as_array_mut);
+    children
+        .into_iter()
+        .for_each(|children| children.insert(index, slot.clone()));
+    Ok(said)
+}
+
 /// The node a pipe end `node.port` names.
 fn end_node(end: &Value) -> &str {
     let end = end.as_str().unwrap_or_default();

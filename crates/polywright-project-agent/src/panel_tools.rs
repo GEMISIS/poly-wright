@@ -27,6 +27,7 @@ use crate::panel_doc::{self, Addition};
 use crate::panel_edit;
 use crate::panel_edit::{Allow, Change, Site, answer, in_section, said, scoped, with_left};
 use crate::panel_item_editor;
+use crate::panel_parts;
 use crate::panel_recipe;
 use crate::panel_sections::{self, Declared};
 
@@ -60,8 +61,15 @@ pub const VALIDATE_SECTION: &str = "validate_section";
 /// The tools that change a panel, which every building stage is given.
 pub const EDITING: [&str; 7] = [OUTLINE, NODE, ADD, REMOVE, CONNECT, DISCONNECT, PATCH];
 
-/// Every tool served here.
+/// The tools that build a part whole, wired: listed before the tools that
+/// edit by id, since a builder reaches for what it sees first.
+pub const PARTS: [&str; 3] = [ITEM_EDITOR, BLOCK, FROM_RECIPE];
+
+/// Every tool served here, the parts' first.
 pub const TOOLS: [&str; 13] = [
+    ITEM_EDITOR,
+    BLOCK,
+    FROM_RECIPE,
     OUTLINE,
     NODE,
     ADD,
@@ -69,9 +77,6 @@ pub const TOOLS: [&str; 13] = [
     CONNECT,
     DISCONNECT,
     PATCH,
-    FROM_RECIPE,
-    ITEM_EDITOR,
-    BLOCK,
     SECTIONS,
     ASSEMBLE,
     VALIDATE_SECTION,
@@ -134,6 +139,13 @@ fn spec(name: &str, description: &str, extra: Value, required: &[&str]) -> Value
 
 /// Every tool as `tools/list` describes it.
 pub fn specs() -> Vec<Value> {
+    let mut specs = described();
+    specs.sort_by_key(|spec| TOOLS.iter().position(|tool| spec["name"] == *tool));
+    specs
+}
+
+/// Every tool's spec, in no order.
+fn described() -> Vec<Value> {
     let port = |what: &str| json!({"type": "string", "description": what});
     vec![
         spec(
@@ -222,10 +234,11 @@ pub fn specs() -> Vec<Value> {
         ),
         spec(
             BLOCK,
-            "Add a common part of a panel, built and wired by PolyWright so it passes the check and works when used: prefer one to wiring the same by hand. agent_status: an agent's status badge (agent). command: a button that runs a command, busy while it runs, with a badge of its state (command; log for its output). generate: Generate new for the agent that makes a kind, and Regenerate on the open item with open (kind, agent, open). media_preview: the picture, sound or clip in a part of the open item (kind, open, slot). open: a button that opens a project file (path) or another panel (to_panel). Its id names everything it adds.",
+            "Add a common part of a panel, built and wired by PolyWright so it passes the check and works when used: use one in place of wiring the same by hand. agent_status: an agent's status badge (agent). command: a button that runs a command, busy while it runs, with a badge of its state (command; log for its output). generate: Generate new for the agent that makes a kind, and Regenerate on the open item with open (kind, agent, open). media_preview: the picture, sound or clip in a part of the open item (kind, open, slot). open: a button that opens a project file (path) or another panel (to_panel). Its id names everything it adds. With replace, it takes the place of an element wired by hand, such as a badge the check calls static.",
             json!({
                 "block": {"enum": panel_blocks::BLOCKS},
-                "id": port("Its id: its element's, and the prefix of what it adds (in a section, <section>-...)."),
+                "id": port("Its id: its element's, and the prefix of what it adds (in a section, <section>-...); replace's when left out."),
+                "replace": port("An element it takes the place of, by id: it goes, with its pipes, and the block stands where it stood."),
                 "label": port("Its button's or heading's words."),
                 "agent": port("The agent, by id."),
                 "kind": port("The kind, by id."),
@@ -237,21 +250,22 @@ pub fn specs() -> Vec<Value> {
                 "to_panel": port("open: the panel it opens, by id."),
                 "parent": port("The element it goes in (the root when left out).")
             }),
-            &["block", "id"],
+            &["block"],
         ),
         spec(
             SECTIONS,
-            "Split the panel into sections for builders of their own, each with its purpose and interface; answers with the fan-out items to build them. Declare two to five.",
+            "Split the panel into sections for builders of their own, each with its purpose, its parts and its interface; PolyWright builds each section's parts in it at once, wired, and answers with the fan-out items to build the rest. Declare two to five.",
             json!({
                 "sections": {"type": "array", "minItems": 2, "maxItems": 5, "items": {"type": "object", "properties": {
                     "id": port("Its id: its root element's, and the prefix of everything in it."),
-                    "purpose": port("What it shows and does, for its builder."),
+                    "purpose": port("What it shows and does beyond its parts, for its builder."),
+                    "parts": {"type": "array", "items": {"type": "object"}, "description": "The parts PolyWright builds in it now, in order, each as its tool takes it: first, for a list of one kind's items with its form or editor, {\"block\": \"item_editor\", \"kind\", \"editors\", \"agent\"} (as polywright__panel_item_editor, its selection <id>-open); then any of {\"block\": \"agent_status\" | \"command\" | \"generate\" | \"media_preview\" | \"open\", ...} (as polywright__panel_block; its id is named <id>-..., and generate and media_preview follow the item editor's selection). [] when no part fits."},
                     "container": port("Its root element's kind (column by default)."),
                     "parent": port("The element its root goes in (the root by default)."),
                     "exports": {"type": "array", "items": {"type": "string"}, "description": "Its own ports others read: <id>-node.port."},
                     "inputs": {"type": "array", "items": {"type": "string"}, "description": "Its own ports others drive."},
                     "uses": {"type": "array", "items": {"type": "string"}, "description": "Other sections' exports it reads and inputs it drives."}
-                }, "required": ["id", "purpose"]}}
+                }, "required": ["id", "purpose", "parts"]}}
             }),
             &["sections"],
         ),
@@ -526,80 +540,169 @@ fn rename_string(value: &mut Value, old: &str, new: &str) {
     }
 }
 
+/// The project's kinds, and its items, which the parts that edit items
+/// are built from.
+pub(crate) struct Project {
+    /// Where its items are kept.
+    store: FsStateStore,
+    /// Its kinds, the core ones among them.
+    pub(crate) kinds: KindCatalog,
+}
+
+impl Project {
+    /// The project `site` checks panels for.
+    pub(crate) fn of(site: &Site<'_>) -> Self {
+        let store = FsStateStore::new(&site.check.project);
+        let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
+        Self { store, kinds }
+    }
+
+    /// The ids of the project's items of `kind`, as it holds them now: a
+    /// form's pickers of linked items list them (its `items` is a prop, not
+    /// a port).
+    pub(crate) fn ids(&self, kind: &str) -> Vec<String> {
+        let kind = polywright_core::kind::KindId::new(kind).ok();
+        let items = kind.and_then(|kind| self.store.load_items(&kind).ok());
+        let items = items.into_iter().flatten();
+        items.map(|item| item.id.0).collect()
+    }
+
+    /// The item editor `asked` for, or why not.
+    pub(crate) fn item_editor(
+        &self,
+        asked: &panel_item_editor::Asked,
+    ) -> Result<panel_item_editor::Built, String> {
+        panel_item_editor::build(&self.kinds, &|kind| self.ids(kind), asked)
+    }
+}
+
+/// `assets` to write in the panel `panel`'s folder, or why not: a file
+/// there with other content is never overwritten.
+pub(crate) fn fresh_assets<'a>(
+    site: &Site<'_>,
+    panel: &str,
+    assets: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut fresh: Vec<(String, String)> = Vec::new();
+    for (path, content) in assets {
+        if site.asset(panel, path).is_some_and(|kept| kept != content) {
+            return Err(format!(
+                "{path} is in the panel's folder already with other content: rename or remove it first"
+            ));
+        }
+        if !fresh.iter().any(|(kept, _)| kept == path) {
+            fresh.push((path.to_string(), content.to_string()));
+        }
+    }
+    Ok(fresh)
+}
+
+/// What a part put in a panel did, in words, and the assets it brings.
+pub(crate) type Put = (String, Vec<(String, String)>);
+
+/// Put the item editor `asked` for, `built`, in `doc` as its section (added
+/// under `parent` when the panel has no element of that name yet).
+pub(crate) fn put_item_editor(
+    site: &Site<'_>,
+    panel: &str,
+    doc: &mut Value,
+    (asked, built): (&panel_item_editor::Asked, &panel_item_editor::Built),
+    parent: Option<&str>,
+) -> Result<Put, String> {
+    let assets = fresh_assets(site, panel, built.assets.iter().copied())?;
+    let s = asked.section.as_str();
+    let merged = panel_recipe::merge(doc, &built.part(&asked.kind), s, parent)?;
+    let said = format!(
+        "built the {} editor {s}{}",
+        asked.kind,
+        panel_recipe::beyond(&merged)
+    );
+    Ok((said, assets))
+}
+
+/// Put the block `asked` for, `made`, in `doc` under `parent`.
+pub(crate) fn put_block(
+    site: &Site<'_>,
+    panel: &str,
+    doc: &mut Value,
+    (asked, made): (&panel_blocks::Asked, &panel_blocks::Block),
+    parent: Option<&str>,
+) -> Result<Put, String> {
+    panel_blocks::opened_by(doc, asked.open.as_deref())?;
+    let assets = made.assets.iter().map(|(p, c)| (p.as_str(), c.as_str()));
+    let assets = fresh_assets(site, panel, assets)?;
+    panel_recipe::merge(doc, &made.part, &asked.id, parent)?;
+    Ok((
+        format!("added the {} block {}", asked.block, asked.id),
+        assets,
+    ))
+}
+
 /// Build the item editor `args` asks for in `panel`, as its section.
 fn item_editor(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String> {
     let asked: panel_item_editor::Asked =
         serde_json::from_value(args.clone()).map_err(|error| format!("{ITEM_EDITOR}: {error}"))?;
-    let store = FsStateStore::new(&site.check.project);
-    let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
-    // A ref field's picker lists the linked kind's items as the project
-    // holds them now: a form's `items` is a prop, not a port.
-    let ids = |kind: &str| -> Vec<String> {
-        let kind = polywright_core::kind::KindId::new(kind).ok();
-        let items = kind.and_then(|kind| store.load_items(&kind).ok());
-        let items = items.into_iter().flatten();
-        items.map(|item| item.id.0).collect()
-    };
-    let built = panel_item_editor::build(&kinds, &ids, &asked)?;
-    let part = built.part(&asked.kind);
+    let built = Project::of(site).item_editor(&asked)?;
     let s = asked.section.as_str();
     let parent = args["parent"].as_str();
-    site.edit(panel, scope_while_building(site, panel, Some(s)), Allow::default(), &mut |doc, _| {
-        let mut assets = Vec::new();
-        for (path, content) in &built.assets {
-            match site.asset(panel, path) {
-                Some(kept) if kept != *content => {
-                    return Err(format!(
-                        "{path} is in the panel's folder already with other content: rename or remove it first"
-                    ));
-                }
-                _ => assets.push(((*path).to_string(), (*content).to_string())),
-            }
-        }
-        panel_recipe::merge(doc, &part, s, parent)?;
-        Ok(Change {
-            said: format!("built the {} editor {s}", asked.kind),
-            assets,
-            ..Change::default()
-        })
-    })
+    site.edit(
+        panel,
+        scope_while_building(site, panel, Some(s)),
+        Allow::default(),
+        &mut |doc, _| {
+            let (said, assets) = put_item_editor(site, panel, doc, (&asked, &built), parent)?;
+            Ok(Change {
+                said,
+                assets,
+                ..Change::default()
+            })
+        },
+    )
 }
 
-/// Add the block `args` asks for to `panel`, within `section`.
+/// Add the block `args` asks for to `panel`, within `section`; with
+/// `replace`, in place of that element.
 fn block(
     site: &Site<'_>,
     panel: &str,
     section: Option<&str>,
     args: &Value,
 ) -> Result<String, String> {
-    let asked: panel_blocks::Asked =
+    let mut asked: panel_blocks::Asked =
         serde_json::from_value(args.clone()).map_err(|error| format!("{BLOCK}: {error}"))?;
-    let store = FsStateStore::new(&site.check.project);
-    let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
-    let made = panel_blocks::build(&kinds, &asked)?;
+    if asked.id.is_empty() {
+        asked.id = asked.replace.clone().unwrap_or_default();
+    }
+    let made = panel_blocks::build(&Project::of(site).kinds, &asked)?;
     let id = asked.id.as_str();
-    let parent = args["parent"].as_str();
+    let replace = asked.replace.as_deref();
+    let parent = args["parent"].as_str().filter(|_| replace.is_none());
     site.edit(panel, section, Allow::default(), &mut |doc, editing| {
-        if let Some(scope) = editing.scope {
-            let mut ids = panel_doc::element_ids(&made.part["ui"]);
-            ids.push(id.to_string());
-            scope.may_add_element(&ids, parent)?;
-        }
-        panel_blocks::opened_by(doc, asked.open.as_deref())?;
-        let mut assets = Vec::new();
-        for (path, content) in &made.assets {
-            match site.asset(panel, path) {
-                Some(kept) if kept != *content => {
-                    return Err(format!(
-                        "{path} is in the panel's folder already with other content: rename or remove it first"
-                    ));
+        let mut ids = panel_doc::element_ids(&made.part["ui"]);
+        ids.push(id.to_string());
+        match (editing.scope, replace) {
+            // In place of one of its own, wherever that is in it.
+            (Some(scope), Some(old)) => {
+                if old == scope.section.id {
+                    return Err(format!("{old} is your section's own element: it stays"));
                 }
-                _ => assets.push((path.clone(), content.clone())),
+                std::iter::once(old)
+                    .chain(ids.iter().map(String::as_str))
+                    .try_for_each(|id| scope.may_change(id))?;
             }
+            (Some(scope), None) => scope.may_add_element(&ids, parent)?,
+            (None, _) => {}
         }
-        panel_recipe::merge(doc, &made.part, id, parent)?;
+        let cleared = match replace {
+            Some(old) => format!(
+                " in place of {old}: {}",
+                panel_doc::clear_for(doc, old, id)?
+            ),
+            None => String::new(),
+        };
+        let (said, assets) = put_block(site, panel, doc, (&asked, &made), parent)?;
         Ok(Change {
-            said: format!("added the {} block {id}", asked.block),
+            said: format!("{said}{cleared}"),
             assets,
             ..Change::default()
         })
@@ -633,6 +736,7 @@ fn sections(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String
         while_building: true,
         over_broken: false,
     };
+    let project = Project::of(site);
     let done = site.edit(panel, None, allow, &mut |doc, editing| {
         let old = editing.plan.cloned().unwrap_or_default();
         if old.building() && old.sections.iter().any(|s| s.done) {
@@ -643,7 +747,35 @@ fn sections(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String
         }
         let mut declared = declared.clone();
         let adopted = panel_sections::adopt(doc, &mut declared);
-        let plan = panel_sections::declare(doc, &declared)?;
+        let mut plan = panel_sections::declare(doc, &declared)?;
+        // Each section's parts, built now, in it.
+        let mut assets: Vec<(String, String)> = Vec::new();
+        let mut wrong = Vec::new();
+        let mut parts = Vec::new();
+        for (section, declared) in plan.sections.iter_mut().zip(&declared) {
+            match panel_parts::build((site, panel, &project), doc, declared) {
+                Ok(built) => {
+                    if !built.said.is_empty() {
+                        parts.push(format!("{} in {}", built.said.len(), section.id));
+                    }
+                    section.parts = built.said;
+                    let new: Vec<_> = built
+                        .assets
+                        .into_iter()
+                        .filter(|a| !assets.contains(a))
+                        .collect();
+                    assets.extend(new);
+                }
+                Err(why) => wrong.push(why),
+            }
+        }
+        if !wrong.is_empty() {
+            return Err(format!(
+                "Refused: the panel is as it was, and no section is declared. A part can't be \
+                 built:\n- {}",
+                wrong.join("\n- ")
+            ));
+        }
         let dropped = old.sections.iter().filter(|s| plan.section(&s.id).is_err());
         for gone in dropped {
             let at = panel_doc::find(doc, &gone.id, false);
@@ -677,9 +809,16 @@ fn sections(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, String
                 moves.join(", ")
             ));
         }
+        if !parts.is_empty() {
+            said.push_str(&format!(
+                ", and built their parts ({}): each section's brief lists them",
+                parts.join(", ")
+            ));
+        }
         planned = Some(plan.clone());
         Ok(Change {
             said,
+            assets: assets.clone(),
             plan: Some(plan),
             files,
             ..Change::default()
@@ -792,24 +931,19 @@ pub fn with_panel_tools(graph: &mut Value, server: &str) {
     let builder = polywright_backend::tools::PANEL_BUILDER_STAGE;
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages {
-        let own: Vec<&str> = match stage["name"].as_str().unwrap_or_default() {
-            PLAN_STAGE => EDITING
-                .iter()
-                .copied()
-                .chain([FROM_RECIPE, ITEM_EDITOR, BLOCK, SECTIONS])
-                .collect(),
-            SECTION_STAGE => EDITING
-                .iter()
-                .copied()
-                .chain([FROM_RECIPE, ITEM_EDITOR, BLOCK, VALIDATE_SECTION])
-                .collect(),
-            stage_name if stage_name == builder => EDITING
-                .iter()
-                .copied()
-                .chain([ITEM_EDITOR, BLOCK, ASSEMBLE])
-                .collect(),
+        // The parts first: a builder reaches for what it sees first.
+        let (parts, last) = match stage["name"].as_str().unwrap_or_default() {
+            PLAN_STAGE => (&PARTS[..], SECTIONS),
+            SECTION_STAGE => (&PARTS[..], VALIDATE_SECTION),
+            stage_name if stage_name == builder => (&PARTS[..2], ASSEMBLE),
             _ => continue,
         };
+        let own: Vec<&str> = parts
+            .iter()
+            .chain(&EDITING)
+            .copied()
+            .chain([last])
+            .collect();
         // The finisher is given the panel format's topics with the check;
         // the planner and section builders read them too.
         let guide = crate::panel_check::guide_tool_name(server);

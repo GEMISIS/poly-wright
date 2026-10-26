@@ -105,16 +105,43 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
         .iter()
         .map(|edge| edge.to.node.as_str())
         .collect();
+    let badges: BTreeSet<&str> = elements
+        .iter()
+        .filter(|(_, element)| element.kind == "badge")
+        .filter_map(|(_, element)| element.id.as_deref())
+        .collect();
+    // The ports of each element something feeds, by element.
+    let fed_ports: BTreeSet<(&str, &str)> = compiled
+        .edges
+        .iter()
+        .map(|edge| (edge.to.node.as_str(), edge.to.port.as_str()))
+        .collect();
     for (at, element) in &elements {
         let id = element.id.as_deref().unwrap_or_default();
+        let starts_disabled = element.props.get("disabled") == Some(&Value::Bool(true));
+        let enabled_by = ["disabled", "enabled"].map(|port| fed_ports.contains(&(id, port)));
+        if element.kind == "button" && starts_disabled && !enabled_by.contains(&true) {
+            report.error(problem(
+                Rule::NeverEnabled,
+                at,
+                format!(
+                    "{} starts disabled and nothing ever enables it: no one can press it",
+                    element.id.as_deref().unwrap_or("a button")
+                ),
+                "Pipe what makes it pressable to its disabled (or enabled) port, such as a \
+                 small transform that says whether an item is open; or drop its disabled prop.",
+            ));
+        }
         if element.kind == "badge" && !fed.contains(id) {
+            let hint = match id.is_empty() {
+                true => STATIC_BADGE.to_owned(),
+                false => feed_badge(compiled, &badges, id),
+            };
             report.error(problem(
                 Rule::StaticBadge,
                 at,
                 "a badge nothing feeds shows the same words forever".to_owned(),
-                "Feed it a live status: an agent_status source's status, a dispatch's state, or a \
-                 command's state (polywright__panel_block's agent_status and command blocks come \
-                 fed); or make it plain text if it is a label.",
+                &hint,
             ));
         }
         if element.kind == "progress" && !fed.contains(id) {
@@ -128,6 +155,83 @@ pub(super) fn statics(compiled: &Compiled, world: &World, report: &mut Report) {
             ));
         }
     }
+}
+
+/// How a badge with no id that nothing feeds is fed.
+const STATIC_BADGE: &str = "Feed it a live status: an agent_status source's status, a \
+    dispatch's state, or a command's state (polywright__panel_block's agent_status and command \
+    blocks come fed); or make it plain text if it is a label.";
+
+/// How the badge `id`, which nothing feeds, is fed in `compiled`, as the
+/// calls that do it: made the live status of each agent the panel names
+/// (or of the agent it shows), in its place, with the agent_status block;
+/// fed an agent_status source's status that feeds nothing yet, or a
+/// command's state that no badge shows. Section builders told only that
+/// the blocks "come fed" kept wiring their badges by hand and were refused
+/// for them again; `badges` is the ids of every badge of the panel.
+fn feed_badge(compiled: &Compiled, badges: &BTreeSet<&str>, id: &str) -> String {
+    let doc = &compiled.doc;
+    let leaving = |node: &str, port: &str| -> Vec<String> {
+        let edges = compiled.edges.iter();
+        let ends = edges.filter(|e| e.from.node == node && e.from.port == port);
+        ends.map(|edge| edge.to.node.clone()).collect()
+    };
+    let mut agents: BTreeSet<&str> = BTreeSet::new();
+    let mut idle = Vec::new();
+    for (source_id, source) in &doc.sources {
+        if let Source::Host(host) = source
+            && host.kind == "agent_status"
+        {
+            agents.extend(host.config.get("agent").and_then(Value::as_str));
+            if leaving(source_id, "status").is_empty() {
+                idle.push(source_id.as_str());
+            }
+        }
+    }
+    for sink in doc.sinks.values() {
+        if let Sink::Host(host) = sink
+            && host.kind == "dispatch"
+        {
+            agents.extend(host.config.get("agent").and_then(Value::as_str));
+        }
+    }
+    let shown = |command: &&String| {
+        let ends = leaving(command, "state");
+        !ends.iter().any(|end| badges.contains(end.as_str()))
+    };
+    let unshown: Vec<&String> = doc.commands.keys().filter(shown).take(2).collect();
+    let named: Vec<&str> = match agents.is_empty() {
+        true => vec!["<the agent it shows>"],
+        false => agents.into_iter().take(3).collect(),
+    };
+    let mut ways: Vec<String> = named
+        .iter()
+        .map(|agent| {
+            format!(
+                "make it {agent}'s live status in its place: polywright__panel_block {{\"block\": \
+                 \"agent_status\", \"replace\": \"{id}\", \"agent\": \"{agent}\"}}"
+            )
+        })
+        .collect();
+    let connect = |from: String| {
+        format!("polywright__panel_connect {{\"from\": \"{from}\", \"to\": \"{id}.value\"}}")
+    };
+    ways.extend(idle.iter().take(2).map(|source| {
+        format!(
+            "show {source}'s status on it: {}",
+            connect(format!("{source}.status"))
+        )
+    }));
+    ways.extend(unshown.iter().map(|command| {
+        format!(
+            "show {command}'s state on it: {}",
+            connect(format!("{command}.state"))
+        )
+    }));
+    format!(
+        "Feed it a live status, one of: {}; or make it plain text if it is a label.",
+        ways.join("; or ")
+    )
 }
 
 /// Whether `pointer` names a fixed array index: `/items/0`, `/0/fields`.
