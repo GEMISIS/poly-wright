@@ -141,6 +141,21 @@ pub(crate) fn smoke_document(
     }
 }
 
+/// The rules [`smoke`] reads from the panel document `doc` alone, without
+/// using it ([`statics`]): a badge nothing feeds, an agent the project
+/// doesn't have, a picture drawn twice, a command started at once beside
+/// another. Cheap enough for every edit's answer, so a builder sees them
+/// while it builds; nothing is found in a document that doesn't compile.
+pub(crate) fn static_problems(doc: &Value, assets: &dyn AssetReader, world: &World) -> Report {
+    let mut report = Report::new();
+    let catalog = polywright_core::pipe_catalog::catalog();
+    if let Ok(compiled) = pipeui_core::compile(doc, &catalog, assets) {
+        statics(&compiled, world, &mut report);
+        dedupe(&mut report);
+    }
+    report
+}
+
 /// What a panel shows when it is used, as its visual check draws it.
 #[derive(Debug, Clone)]
 pub struct PanelStates {

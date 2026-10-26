@@ -203,6 +203,18 @@ fn rename_section(document: &mut Value, old: &str, new: &str) {
     }
 }
 
+/// Rename the element or node `old` to `new`, and every pipe, `via`,
+/// param and trigger that names it.
+pub(crate) fn rename_id(document: &mut Value, old: &str, new: &str) {
+    rename_section(document, old, new);
+    elements_mut(document.get_mut("ui"), &mut |element| {
+        if element.get("id").and_then(Value::as_str) == Some(old) {
+            element.insert("id".to_owned(), json!(new));
+        }
+    });
+    follow(document, old, new);
+}
+
 /// Make every id that breaks the id rule one that doesn't.
 fn bad_ids(document: &mut Value) -> Vec<String> {
     let all = ids(document);
@@ -224,13 +236,7 @@ fn bad_ids(document: &mut Value) -> Vec<String> {
     }
     let mut notes = Vec::new();
     for (old, new) in &renames {
-        rename_section(document, old, new);
-        elements_mut(document.get_mut("ui"), &mut |element| {
-            if element.get("id").and_then(Value::as_str) == Some(old) {
-                element.insert("id".to_owned(), json!(new));
-            }
-        });
-        follow(document, old, new);
+        rename_id(document, old, new);
         notes.push(format!(
             "renamed the id `{old}` to `{new}` (ids are lowercase letters, digits, - and _)"
         ));

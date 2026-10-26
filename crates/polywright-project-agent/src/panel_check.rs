@@ -42,7 +42,7 @@ use crate::panels::{PanelAt, bindings_fit, checked_with_report, panel_document};
 
 use crate::pipeline::{LandingAssets, panel_file};
 pub(crate) use explain::by_id;
-pub(crate) use repair::{structure, told, types};
+pub(crate) use repair::{rename_id, structure, told, types};
 
 /// The server's name, which Leviath puts before its tool's.
 pub const SERVER: &str = "polywright";
@@ -201,7 +201,7 @@ impl CheckSite {
     /// The project as a smoke run's world: its kinds and items as its store
     /// holds them, the agents PolyWright left in the workspace (none called
     /// missing when it left none), and files from the workspace first.
-    fn world(&self) -> World {
+    pub(crate) fn world(&self) -> World {
         let store = FsStateStore::new(&self.project);
         let kinds = store.load_kinds().unwrap_or_default();
         let kinds = KindCatalog::with_project(kinds).0;

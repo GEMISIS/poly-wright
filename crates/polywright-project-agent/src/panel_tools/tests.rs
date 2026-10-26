@@ -429,7 +429,7 @@ fn a_panel_is_built_in_sections_each_held_to_its_own_then_joined() {
     )
     .unwrap();
     assert!(
-        brief.contains("- uses (pipe these to or from your own nodes): cast-open.item"),
+        brief.contains("such as a form's items or a text's value): cast-open.item"),
         "{brief}"
     );
     // While they are built, the whole panel is not changed.
@@ -1061,4 +1061,167 @@ fn a_container_goes_in_with_its_children() {
         json!({"panel": "p", "role": "element", "id": "x", "node": {"kind": "text"}, "parent": "nowhere"}),
     );
     assert!(!other.contains("one panel_add_node"), "{other}");
+}
+
+/// Whole-panel builders were refused at submission for a badge nothing
+/// fed, which no answer had said while they built. Every answer now ends
+/// with what the check would refuse; a pipe or a prop is answered without
+/// the outline, which a reply's many pipes repeated over and over.
+#[test]
+fn what_the_check_would_refuse_is_left_in_every_answer_until_it_is_fixed() {
+    let rig = Rig::new();
+    let text = rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "state", "node": {"kind": "badge", "text": "Artist"}}),
+    );
+    assert!(
+        text.contains(
+            "Left before you submit, as the check would refuse it:\n- bad-value on state: smoke \
+             test: static status"
+        ),
+        "{text}"
+    );
+    let source = json!({"kind": "agent_status", "agent": "artist"});
+    let text = rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "source", "id": "artist", "node": source}),
+    );
+    assert!(text.contains("static status"), "{text}");
+    let text = rig.ok(
+        CONNECT,
+        json!({"panel": "p", "from": "artist.status", "to": "state.value"}),
+    );
+    assert!(text.starts_with("Done: "), "{text}");
+    assert!(!text.contains("panel p"), "no outline: {text}");
+    assert!(text.ends_with(crate::panel_edit::READY_PANEL), "{text}");
+    let text = rig.ok(
+        PATCH,
+        json!({"panel": "p", "id": "state", "set": {"level": "info"}}),
+    );
+    assert!(!text.contains("panel p"), "no outline: {text}");
+    let outline = rig.ok(OUTLINE, json!({"panel": "p"}));
+    assert!(outline.contains("badge state"), "{outline}");
+    assert!(
+        outline.ends_with(crate::panel_edit::READY_PANEL),
+        "{outline}"
+    );
+    // A panel with an error is never called ready.
+    let mut doc = rig.doc("p");
+    doc["transforms"] = json!({"t": {"kind": "js", "src": "transforms/none.js"}});
+    crate::tests::designer::put(
+        &rig.site.work,
+        ".polywright/panels/p.json",
+        &doc.to_string(),
+    );
+    let outline = rig.ok(OUTLINE, json!({"panel": "p"}));
+    assert!(
+        !outline.contains(crate::panel_edit::READY_PANEL),
+        "{outline}"
+    );
+    let joined = rig.ok(ASSEMBLE, json!({"panel": "p"}));
+    assert!(joined.contains("Errors to fix:"), "{joined}");
+}
+
+/// Section builders were refused for an interface they never joined and
+/// only heard of when they submitted. A section's every answer lists what
+/// it has left of its interface and what the check would refuse in it; a
+/// badge another section drives is that section's to feed, never its own.
+#[test]
+fn a_section_s_answers_list_its_interface_and_static_badges_until_they_are_done() {
+    let rig = Rig::new();
+    let sections = json!([
+        {"id": "a", "purpose": "A.", "exports": ["a-src.value"], "inputs": ["a-badge.value"]},
+        {"id": "b", "purpose": "B.", "uses": ["a-src.value", "a-badge.value"]}
+    ]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": sections}));
+    let in_a = |id: &str, node: Value| json!({"panel": "p", "section": "a", "role": "element", "id": id, "parent": "a", "node": node});
+    let text = rig.ok(ADD, in_a("a-badge", json!({"kind": "badge", "text": "x"})));
+    assert!(
+        text.contains("- section a offers a-src.value, but has no a-src"),
+        "{text}"
+    );
+    assert!(!text.contains("static status"), "b feeds it: {text}");
+    let text = rig.ok(ADD, in_a("a-stale", json!({"kind": "badge", "text": "x"})));
+    assert!(
+        text.contains("- bad-value on a-stale: smoke test: static status"),
+        "{text}"
+    );
+    let outline = rig.ok(OUTLINE, json!({"panel": "p", "section": "b"}));
+    assert!(
+        outline.contains("- section b was to use a-src.value, but no pipe of its joins it"),
+        "{outline}"
+    );
+    assert!(!outline.contains("a-stale"), "a's, not b's: {outline}");
+    // The submission is refused for what its answers listed.
+    let submission = json!({"panel": "p", "section": "a", "notes": ""}).to_string();
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert!(
+        verdict.contains("on a-stale: smoke test: static status"),
+        "{verdict}"
+    );
+    assert!(!verdict.contains("on a-badge: smoke test"), "{verdict}");
+    // Once fed, and its export built, nothing is left.
+    let source = json!({"kind": "agent_status", "agent": "artist"});
+    rig.ok(
+        ADD,
+        json!({"panel": "p", "section": "a", "role": "source", "id": "a-src", "node": source}),
+    );
+    let text = rig.ok(
+        CONNECT,
+        json!({"panel": "p", "section": "a", "from": "a-src.status", "to": "a-stale.value"}),
+    );
+    assert!(text.ends_with(crate::panel_edit::READY_SECTION), "{text}");
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert_eq!(verdict, json!({"ok": true}).to_string());
+}
+
+/// A skeleton laid out a toolbar, then declared it a section, and its
+/// builder was refused for every button in it named outside it. What a
+/// declared section's root holds is renamed into it when it is declared.
+#[test]
+fn what_a_section_s_root_held_is_renamed_into_it_when_it_is_declared() {
+    let rig = Rig::new();
+    let bar = json!({"kind": "row", "children": [
+        {"kind": "button", "id": "go", "label": "Go"},
+        {"kind": "badge", "id": "state", "text": "Artist"}
+    ]});
+    rig.ok(
+        ADD,
+        json!({"panel": "q", "role": "element", "id": "bar", "node": bar}),
+    );
+    let source = json!({"kind": "agent_status", "agent": "artist"});
+    rig.ok(
+        ADD,
+        json!({"panel": "q", "role": "source", "id": "artist", "node": source}),
+    );
+    rig.ok(
+        CONNECT,
+        json!({"panel": "q", "from": "artist.status", "to": "state.value"}),
+    );
+    let sections = json!([
+        {"id": "bar", "purpose": "The bar: go starts it, state shows it.", "exports": ["go.click"]},
+        {"id": "rest", "purpose": "The rest, started by go.", "uses": ["go.click"]}
+    ]);
+    let text = rig.ok(SECTIONS, json!({"panel": "q", "sections": sections}));
+    assert!(
+        text.contains("renamed what their roots held into them: go to bar-go, state to bar-state"),
+        "{text}"
+    );
+    let doc = rig.doc("q");
+    assert_eq!(doc["ui"]["children"][0]["children"][0]["id"], "bar-go");
+    assert_eq!(
+        doc["pipes"][0],
+        json!({"from": "artist.status", "to": "bar-state.value"})
+    );
+    let plan = panel_sections::load(&rig.site.work, "q").unwrap();
+    assert_eq!(
+        plan.sections[0].purpose,
+        "The bar: bar-go starts it, bar-state shows it."
+    );
+    assert_eq!(plan.sections[0].exports, ["bar-go.click"]);
+    assert_eq!(plan.sections[1].uses, ["bar-go.click"]);
+    assert_eq!(plan.sections[1].purpose, "The rest, started by bar-go.");
+    let submission = json!({"panel": "q", "section": "bar", "notes": ""}).to_string();
+    let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
+    assert_eq!(verdict, json!({"ok": true}).to_string());
 }

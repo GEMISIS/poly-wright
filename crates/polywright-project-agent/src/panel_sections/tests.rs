@@ -270,11 +270,22 @@ fn the_plan_is_kept_beside_the_brief_and_each_section_gets_its_own() {
         "Pass \"panel\": \"p\" and \"section\": \"editor\"",
         "- exports (others read these, so build them): none",
         "- inputs (others drive these, so build them): editor-canvas.save",
-        "- uses (pipe these to or from your own nodes): list-open.subject",
+        "- reads (pipe each to a port of your own, such as a form's items or a text's value): \
+         list-open.subject",
+        "- drives (pipe a port of your own to each): none",
+        "Every one is joined before you submit",
         "- list: The list. (exports list-open.subject; inputs none)",
         "The panel as the skeleton left it:\npanel p\n",
     ] {
         assert!(brief.contains(said), "{said}: {brief}");
+    }
+    // What one section drives of another's is said apart from what it reads.
+    let list = super::brief("p", &plan, plan.section("list").unwrap(), "panel p");
+    for said in [
+        "- reads (pipe each to a port of your own, such as a form's items or a text's value): none",
+        "- drives (pipe a port of your own to each): editor-canvas.save",
+    ] {
+        assert!(list.contains(said), "{said}: {list}");
     }
     let items = items("p", &plan);
     assert_eq!(items[1]["id"], "p-editor");
@@ -285,4 +296,45 @@ fn the_plan_is_kept_beside_the_brief_and_each_section_gets_its_own() {
     );
     let none: Value = items;
     assert_eq!(none.as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn what_a_root_held_goes_to_its_own_section_never_another_s_or_a_taken_id() {
+    let mut doc = json!({"ui": {"kind": "column", "children": [
+        {"kind": "row", "id": "bar", "children": [
+            {"kind": "button", "id": "go", "label": "Go"},
+            {"kind": "button", "id": "stop", "label": "Stop"},
+            {"kind": "text", "id": "bar-stop"},
+            {"kind": "column", "id": "inner", "children": [{"kind": "text", "id": "deep"}]},
+            {"kind": "text", "id": "inner-note"},
+            {"kind": "text"}
+        ]}
+    ]}, "pipes": [{"from": "go.click", "to": "gone.run"}]});
+    let mut sections = vec![
+        declared("bar", &["go.click"], &[], &[]),
+        declared("inner", &[], &[], &["go.click", "gone.value"]),
+    ];
+    sections[0].purpose = "go starts it; going, gone and ago stay; (go) too.".to_string();
+    let renamed = adopt(&mut doc, &mut sections);
+    // A taken id, and one another section owns, are left for problems().
+    assert_eq!(
+        renamed,
+        [
+            ("go".to_string(), "bar-go".to_string()),
+            ("deep".to_string(), "inner-deep".to_string())
+        ]
+    );
+    let bar = &doc["ui"]["children"][0]["children"];
+    assert_eq!(bar[1]["id"], "stop");
+    assert_eq!(bar[3]["children"][0]["id"], "inner-deep");
+    assert_eq!(doc["pipes"][0]["from"], "bar-go.click");
+    assert_eq!(
+        sections[0].purpose,
+        "bar-go starts it; going, gone and ago stay; (bar-go) too."
+    );
+    assert_eq!(sections[0].exports, ["bar-go.click"]);
+    assert_eq!(sections[1].uses, ["bar-go.click", "gone.value"]);
+    // A section with no root yet holds nothing to rename.
+    let mut fresh = vec![declared("x", &[], &[], &[])];
+    assert!(adopt(&mut doc, &mut fresh).is_empty());
 }
