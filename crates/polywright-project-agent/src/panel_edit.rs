@@ -164,7 +164,7 @@ impl Site<'_> {
         });
         let site = self.check;
         let assets = LandingAssets::new(&site.work, &site.project, site.storage, panel, None);
-        let report = panel_smoke::static_problems(doc, &assets, &site.world());
+        let report = panel_smoke::static_problems(doc, &assets, (&site.work, &site.project));
         let section = scope.map(|scope| scope.section);
         let driven =
             |id: &String| section.is_some_and(|s| s.inputs.iter().any(|port| node_of(port) == id));

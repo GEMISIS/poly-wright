@@ -543,7 +543,10 @@ commands with the brief's exact argv and category, run by its buttons; a
 native element before a web page, a builtin transform before a script.
 Every id is lowercase letters, digits, "-" and "_", used once. New works
 with no items; each button does one thing; an agent's buttons are busy
-while it works, with a dispatch's error in a caption.
+while it works, with a dispatch's error in a caption. Pipe what opens
+something to an `open` sink. Never route an action through chat. Making a
+picture or clip, or making one again, is a dispatch to the agent `media`
+names, with the open item as its target, never media written as text.
 
 Every badge and progress bar is fed, or the check refuses it as static: an
 agent's badge reads its agent_status source, added and piped in one reply:
@@ -551,10 +554,7 @@ panel_add_node {"role": "source", "id": "agent-state", "node": {"kind":
 "agent_status", "agent": "<agent>"}}, then panel_connect {"from":
 "agent-state.status", "to": "<badge>.value"}; a command's badge reads the
 command's state ({"from": "<command>.state", "to": "<badge>.value"}). A
-label that never changes is a text, not a badge. Pipe what opens
-something to an `open` sink. Never route an action through chat. Making a
-picture or clip, or making one again, is a dispatch to the agent `media`
-names, with the open item as its target, never media written as text.
+label that never changes is a text, not a badge.
 
 Items: which item is open is the selection builtin's, never a script's, and
 every editor of an item is bound to its subject: panel_item_editor wires

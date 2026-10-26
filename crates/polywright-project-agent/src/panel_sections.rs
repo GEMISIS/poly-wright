@@ -258,7 +258,8 @@ pub(crate) fn adopt(doc: &mut Value, declared: &mut [Declared]) -> Vec<(String, 
                 .chain(&mut section.inputs)
                 .chain(&mut section.uses);
             for port in ports.filter(|port| node_of(port) == old) {
-                *port = format!("{new}{}", &port[old.len()..]);
+                let rest = port.strip_prefix(old.as_str()).unwrap_or_default();
+                *port = format!("{new}{rest}");
             }
         }
     }
@@ -278,21 +279,19 @@ fn within(element: &Value, sections: &[String], found: &mut Vec<String>) {
     }
 }
 
-/// `text` with every `old` that stands as a whole id made `new`.
+/// `text` with every `old` that stands as a whole id (no letter, digit,
+/// `-` or `_` on either side) made `new`.
 fn renamed_in(text: &str, old: &str, new: &str) -> String {
     let joins = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
     let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for (at, _) in text.match_indices(old) {
-        let end = at + old.len();
-        if joins(text[..at].chars().next_back()) || joins(text[end..].chars().next()) {
-            continue;
-        }
-        out.push_str(&text[last..at]);
-        out.push_str(new);
-        last = end;
+    let mut rest = text;
+    while let Some((head, tail)) = rest.split_once(old).filter(|_| !old.is_empty()) {
+        out.push_str(head);
+        let whole = !joins(out.chars().next_back()) && !joins(tail.chars().next());
+        out.push_str(if whole { new } else { old });
+        rest = tail;
     }
-    out.push_str(&text[last..]);
+    out.push_str(rest);
     out
 }
 
