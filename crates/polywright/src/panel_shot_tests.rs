@@ -221,3 +221,94 @@ fn pictures_are_read_from_the_project_or_their_port_and_decoded_between_frames()
     let gone = ask(&mut images, pipeui_egui::ImageSource::Path("art/gone.png"));
     assert_eq!(gone, Picture::Missing);
 }
+
+/// The magenta a hero's sprite sheet is painted in, nowhere in the theme.
+const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+
+/// A project at `root` with one hero whose sprite landed as a sprite artist
+/// leaves it, in its slot in this order: the index, the key pose, and an
+/// 8x8-frame sheet of idle's two frames, all magenta.
+fn sprite_project(root: &std::path::Path) {
+    let put = |path: &str, bytes: &[u8]| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    };
+    put(
+        ".polywright/kinds/hero.toml",
+        b"id = \"hero\"\nname = \"Hero\"\n[[parts]]\nname = \"sprite\"\naccepts = [\"image/*\"]\n\
+          [parts.animation]\nframe_size = \"8x8\"\nstorage = \"sheet\"\n\
+          states = [{ name = \"idle\", frames = 2 }]\n",
+    );
+    let index = json!({"frame_size": "8x8", "fps": 8, "storage": "sheet",
+        "sheet": "knight-sprite.png", "key": "knight-sprite-key.png",
+        "states": [{"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 8, "y": 0}]}]});
+    let magenta = |_: char| MAGENTA;
+    let parts = [
+        (
+            "characters/knight-sprite.json",
+            index.to_string().into_bytes(),
+        ),
+        (
+            "characters/knight-sprite-key.png",
+            painted(&["m"], 8, magenta),
+        ),
+        ("characters/knight-sprite.png", painted(&["mm"], 8, magenta)),
+    ];
+    let mut record = String::from("id = \"knight\"\nkind = \"hero\"\n[fields]\n");
+    for (path, bytes) in &parts {
+        put(path, bytes);
+        record.push_str(&format!(
+            "[[parts]]\nslot = \"sprite\"\npath = \"{path}\"\nsha256 = \"{}\"\n\
+             mime_type = \"{}\"\nsize = {}\n",
+            "0".repeat(64),
+            if path.ends_with(".json") {
+                "application/json"
+            } else {
+                "image/png"
+            },
+            bytes.len()
+        ));
+    }
+    put(".polywright/items/hero/knight.toml", record.as_bytes());
+}
+
+#[test]
+fn a_panel_is_drawn_with_the_sprite_sheet_its_item_landed_with() {
+    let root = tempfile::tempdir().unwrap();
+    sprite_project(root.path());
+    let doc = json!({
+        "pipeui": 1, "id": "sprites", "title": "Sprites", "edits": ["hero"],
+        "ui": {"kind": "split", "ratio": 0.3, "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "animation", "id": "anim", "label": "Sprite", "frame_size": "8x8",
+             "states": ["idle"]}
+        ]},
+        "sources": {"heroes": {"kind": "items", "of": "hero"}},
+        "transforms": {"open": {"kind": "builtin", "name": "selection",
+                                "config": {"slot": "sprite", "first": true}}},
+        "sinks": {"part": {"kind": "item_part", "of": "hero", "slot": "sprite"}},
+        "pipes": [
+            {"from": "heroes.value", "to": "open.items"},
+            {"from": "open.rows", "to": "list.value"},
+            {"from": "list.select", "to": "open.select"},
+            {"from": "open.subject", "to": "part.target"},
+            {"from": "part.content", "to": "anim.value"},
+            {"from": "anim.save", "to": "part.write"}
+        ]
+    });
+    let runner = pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let states =
+        polywright_project_agent::project_panel_states(&doc, &NoAssets, &runner, root.path());
+    let compiled = states.compiled.expect("the panel compiles");
+    let project = root.path().to_path_buf();
+    let files = move |path: &str| std::fs::read(project.join(path)).ok().map(Into::into);
+    let png = OffscreenCamera::new(None)
+        .shoot(&compiled, &states.populated, SHOT_SIZE, &files)
+        .unwrap();
+    std::fs::write(shots().join("landed-sprite.png"), &png).unwrap();
+    // The editor shows the hero's frames, so a look at the picture sees
+    // them, or sees that they are missing.
+    let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
+}

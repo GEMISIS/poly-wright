@@ -453,17 +453,7 @@ impl PolyItems {
             let read =
                 pipe_items::read_part(store, &kinds, &self.root, &target).map_err(invalid)?;
             lock(&self.targets).insert(at, target);
-            // A file that isn't JSON comes back as null, so the editor never
-            // keeps the last item's document under this one's name; no
-            // file sends nothing (the editor starts a new document).
-            let content = read.map(|bytes| {
-                let value = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
-                Named {
-                    port: "content".to_owned(),
-                    payload: Payload::json(&value),
-                }
-            });
-            return Ok(content.into_iter().collect());
+            return Ok(read.map(|bytes| part_content(&bytes)).into_iter().collect());
         }
         let target = lock(&self.targets).get(&at).cloned().ok_or_else(|| {
             invalid("pick the item first: nothing told this sink which item's file it saves")
@@ -490,9 +480,21 @@ impl PolyItems {
     }
 }
 
+/// What an `item_part` sink sends of its part's file `bytes`: their JSON
+/// as `content`. A file that isn't JSON comes back as null, so the editor
+/// never keeps the last item's document under this one's name; no file
+/// sends nothing, and the editor starts a new document.
+pub(crate) fn part_content(bytes: &[u8]) -> Named {
+    let value = serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null);
+    Named {
+        port: "content".to_owned(),
+        payload: Payload::json(&value),
+    }
+}
+
 /// Whether a part sink's `target` names no item, as a selection with
 /// nothing picked sends it: null, an empty object, or a null or blank key.
-fn nothing_picked(value: &Value) -> bool {
+pub(crate) fn nothing_picked(value: &Value) -> bool {
     match value {
         Value::Null => true,
         Value::Object(fields) => match fields.get("key") {

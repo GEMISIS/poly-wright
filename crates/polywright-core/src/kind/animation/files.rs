@@ -209,7 +209,8 @@ pub fn load_index(root: &Path, record: &ItemRecord, slot: &str) -> Option<(Proje
 /// What an editor is sent for `record`'s animated `slot` in the project at
 /// `root`: its index with project paths, or, before it has one, `spec`'s
 /// states as blank frames. A state `spec` declares that the index lacks is
-/// added blank.
+/// added blank. A field the index leaves out (a state's own fps, a sheet
+/// or key it has none of) is left out, never null.
 pub fn editor_doc(root: &Path, record: &ItemRecord, slot: &str, spec: &AnimationSpec) -> Value {
     let mut doc = match load_index(root, record, slot) {
         Some((path, index)) => {
@@ -227,24 +228,35 @@ pub fn editor_doc(root: &Path, record: &ItemRecord, slot: &str, spec: &Animation
                             Frame::File { file } => json!({"file": at(file)}),
                         })
                         .collect();
-                    json!({"name": state.name, "fps": state.fps, "loop": state.looping,
-                           "frames": frames})
+                    given(json!({"name": state.name, "fps": state.fps,
+                                 "loop": state.looping, "frames": frames}))
                 })
                 .collect();
-            json!({"frame_size": index.frame_size, "fps": index.fps,
-                   "sheet": index.sheet.as_ref().map(at), "key": index.key.as_ref().map(at),
-                   "states": states})
+            given(json!({"frame_size": index.frame_size, "fps": index.fps,
+                         "sheet": index.sheet.as_ref().map(at),
+                         "key": index.key.as_ref().map(at), "states": states}))
         }
         None => json!({"frame_size": spec.frame_size, "fps": spec.fps, "states": []}),
     };
     let states = doc["states"].as_array_mut().expect("made as a list");
     for declared in &spec.states {
         if !states.iter().any(|state| state["name"] == declared.name) {
-            states.push(json!({"name": declared.name, "fps": declared.fps,
-                               "loop": declared.looping, "frames": declared.frames}));
+            states.push(given(json!({"name": declared.name, "fps": declared.fps,
+                                     "loop": declared.looping, "frames": declared.frames})));
         }
     }
     doc
+}
+
+/// `object` with only the fields it has: one that is `None` is left out,
+/// never sent as null.
+fn given(object: Value) -> Value {
+    let fields = object.as_object().into_iter().flatten();
+    let kept = fields.filter(|(_, value)| !value.is_null());
+    Value::Object(
+        kept.map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 /// A blank frame of `size`.

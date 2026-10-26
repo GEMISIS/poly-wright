@@ -3,7 +3,8 @@
 //!
 //! The panel runs on pipeui's own sans-IO engine against a fake host
 //! ([`World`]) holding the project's kinds, its items (or sample items made
-//! from its kinds, when it has none yet) and its agents. It runs twice:
+//! from its kinds, when it has none yet), the parts an `item_part` sink
+//! reads, and its agents. It runs twice:
 //!
 //! - **Populated.** Every selection element picks its first row (a table's
 //!   or tree's `select`, a dropdown's `value`), then every button is
@@ -72,8 +73,10 @@ use pipeui_core::host::{
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::{ContentHash, Payload};
 use pipeui_core::wellknown::{EVENT, Event as UiEvent, Subject};
+use polywright_core::kind::KindCatalog;
 use polywright_core::pipe_items::{self, ITEMS, ItemNew, ItemPatch};
 use polywright_core::pipe_status::{AgentState, AgentStatus};
+use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Value, json};
 
 pub(crate) use host::reader;
@@ -168,7 +171,34 @@ pub fn panel_states(
     items: BTreeMap<String, Value>,
 ) -> PanelStates {
     let world = World::new(items, None, Arc::new(|_| None));
-    let smoke = smoke_document(doc, assets, runner, &world);
+    states_in(doc, assets, runner, &world)
+}
+
+/// [`panel_states`] in the project at `root`, as its visual check draws
+/// it: its kinds and items as its store holds them (samples for a kind with
+/// none), each part an `item_part` sink is pointed at read from its files,
+/// and every agent ready.
+pub fn project_panel_states(
+    doc: &Value,
+    assets: &dyn AssetReader,
+    runner: &dyn TransformRunner,
+    root: &std::path::Path,
+) -> PanelStates {
+    let store = FsStateStore::new(root);
+    let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
+    let read = reader(None, root.to_path_buf());
+    let world = World::of_project(&store, root, &kinds, None, read);
+    states_in(doc, assets, runner, &world)
+}
+
+/// What the panel document `doc` shows in `world`.
+fn states_in(
+    doc: &Value,
+    assets: &dyn AssetReader,
+    runner: &dyn TransformRunner,
+    world: &World,
+) -> PanelStates {
+    let smoke = smoke_document(doc, assets, runner, world);
     PanelStates {
         compiled: smoke.compiled,
         empty: smoke.empty,
@@ -729,7 +759,13 @@ impl<'a> Run<'a> {
                         approval: Approval::Allow,
                     });
                 }
-                let result = Ok(host_answer(&call, value.as_ref()));
+                // A part sink pointed at an item reads its part as the
+                // window's host does, so the panel is drawn with it.
+                let answer = match call.kind == "item_part" && input.port == "target" {
+                    true => self.world.part(&call, value.as_ref()),
+                    false => host_answer(&call, value.as_ref()),
+                };
+                let result = Ok(answer);
                 inputs.push(Input::HostDone { run, result });
                 inputs
             }
@@ -922,7 +958,7 @@ fn host_answer(call: &HostCall, value: Option<&Value>) -> Vec<Named> {
         "item_create" => "created",
         "item_update" => "updated",
         "item_delete" => "deleted",
-        // A part's file is neither read nor written in a smoke run.
+        // A part's file is never written in a smoke run.
         _ => return Vec::new(),
     };
     // The item as saved: the one named, or a new one of the sink's kind.

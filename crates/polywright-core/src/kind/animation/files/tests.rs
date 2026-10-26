@@ -117,7 +117,7 @@ fn a_sheet_is_written_with_its_index_and_read_back() {
     assert_eq!(doc["states"][0]["frames"][1], json!({"x": 2, "y": 0}));
     assert_eq!(
         doc["states"][2],
-        json!({"name": "jump", "fps": null, "loop": true, "frames": 3})
+        json!({"name": "jump", "loop": true, "frames": 3})
     );
 }
 
@@ -153,7 +153,7 @@ fn frames_are_written_one_file_each_and_old_ones_go() {
         doc["states"][0]["frames"][0],
         json!({"file": "art/knight/sprite-idle-1.png"})
     );
-    assert_eq!(doc["sheet"], Value::Null);
+    assert_eq!(doc.get("sheet"), None);
     // One frame fewer: its file is removed, the rest are written again.
     drawn.states[0].frames.pop();
     write(
@@ -181,7 +181,7 @@ fn a_part_without_an_index_reads_as_its_declaration() {
     assert_eq!(
         editor_doc(dir.path(), &item, "sprite", &spec),
         json!({"frame_size": "2x2", "fps": 8, "states": [
-            {"name": "idle", "fps": null, "loop": true, "frames": 2},
+            {"name": "idle", "loop": true, "frames": 2},
             {"name": "attack", "fps": 12, "loop": false, "frames": 1}]})
     );
     assert_eq!(

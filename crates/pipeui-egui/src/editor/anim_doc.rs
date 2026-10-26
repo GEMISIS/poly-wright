@@ -168,11 +168,17 @@ fn frames(name: &str, value: Option<&Value>) -> Result<Vec<Source>, String> {
     Ok(frames)
 }
 
+/// The field `key` of `value`, unless it is left out or null: a null
+/// field gives way to its default, as one left out does.
+fn given<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key).filter(|given| !given.is_null())
+}
+
 /// One state a document lists, the document's speed `fps` its default.
 fn planned(at: usize, value: &Value, fps: u32) -> Result<Planned, String> {
     let named = value.get("name").and_then(Value::as_str);
     let name = named.ok_or(format!("State {} has no name.", at + 1))?;
-    let fps = match value.get("fps") {
+    let fps = match given(value, "fps") {
         Some(given) => speed(given).ok_or(format!("{name}: fps is a number."))?,
         None => fps,
     };
@@ -190,14 +196,14 @@ impl Plan {
         if !value.is_object() {
             return Err("An animation is a JSON object.".to_owned());
         }
-        let size = match value.get("frame_size") {
+        let size = match given(value, "frame_size") {
             Some(text) => text
                 .as_str()
                 .and_then(|text| sides(text, MAX_SIDE))
                 .ok_or(format!("frame_size is \"WxH\", each 1 to {MAX_SIDE}."))?,
             None => blank.size,
         };
-        let fps = match value.get("fps") {
+        let fps = match given(value, "fps") {
             Some(given) => speed(given).ok_or("fps is a number.".to_owned())?,
             None => blank.fps,
         };

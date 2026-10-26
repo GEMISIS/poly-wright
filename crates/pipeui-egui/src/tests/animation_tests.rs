@@ -477,6 +477,52 @@ fn a_document_loads_cells_pictures_and_blanks() {
 }
 
 #[test]
+fn a_landed_sprite_sheet_loads_with_its_null_speeds_and_saves_whole() {
+    // As PolyWright sent a part whose sheet and key landed beside its
+    // index: project paths, and each state's own speed null (it has none).
+    let mut harness = harness(json!({"kind": "animation", "id": "a", "label": "Anim",
+        "frame_size": "2x2", "fps": 8, "states": ["idle", "walk", "cast", "hurt"]}));
+    let cells = |y: usize, n: usize| -> Vec<Value> {
+        (0..n).map(|x| json!({"x": x * 2, "y": y * 2})).collect()
+    };
+    let doc = json!({"frame_size": "2x2", "fps": 8, "sheet": "characters/hero-sprite.png",
+        "key": "characters/hero-sprite-key.png", "states": [
+        {"name": "idle", "fps": null, "loop": true, "frames": cells(0, 4)},
+        {"name": "walk", "fps": null, "loop": true, "frames": cells(1, 6)},
+        {"name": "cast", "fps": null, "loop": false, "frames": cells(2, 4)},
+        {"name": "hurt", "fps": null, "loop": false, "frames": cells(3, 2)}]});
+    set(&mut harness, "a", "value", doc);
+    harness.get_by_label(LOADING);
+    // A sheet of 6 columns and 4 rows, each cell its own color.
+    let mut sheet = plain([12, 8], CLEAR);
+    for (at, pixel) in sheet.pixels.iter_mut().enumerate() {
+        let (column, row) = (at % 12 / 2, at / 12 / 2);
+        *pixel = Color32::from_rgb(column as u8 * 40, row as u8 * 60, 255);
+    }
+    decoded(&mut harness, "characters/hero-sprite.png", sheet);
+    let key = plain([2, 2], GREEN);
+    decoded(&mut harness, "characters/hero-sprite-key.png", key);
+    harness.get_by_label(KEY_POSE);
+    harness.get_by_label("Frame 4");
+    send(&mut harness, "a", "save", json!(null));
+    let (meta, saved) = next(&mut harness, "save");
+    let counts: Vec<u64> = meta["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| state["frames"].as_u64().unwrap())
+        .collect();
+    assert_eq!(counts, [4, 6, 4, 2]);
+    assert_eq!(meta["states"][0]["fps"], 8);
+    assert_eq!(meta["states"][2]["loop"], false);
+    // The frames saved are the sheet's cells, where they were.
+    assert_eq!(saved.dimensions(), (12, 8));
+    assert_eq!(saved.get_pixel(11, 3).0, [200, 60, 255, 255]);
+    assert_eq!(saved.get_pixel(3, 7).0, [40, 180, 255, 255]);
+    assert_eq!(saved.get_pixel(5, 7).0, CLEAR);
+}
+
+#[test]
 fn a_document_that_does_not_read_says_why() {
     let mut harness = harness(json!({"kind": "animation", "id": "a", "label": "Anim"}));
     set(&mut harness, "a", "value", json!([1]));
