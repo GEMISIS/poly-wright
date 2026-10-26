@@ -101,6 +101,51 @@ fn a_record_both_sides_added_merges_against_an_empty_one() {
     assert_eq!(slots(&record(&both)), ["icon", "effect"]);
 }
 
+/// A part in the many-file slot `layers`, at its own `path`.
+fn layer(path: &str, sha: char) -> String {
+    part("layers", sha).replace("art/spells/ember-spark-layers.png", path)
+}
+
+#[test]
+fn parts_both_sides_added_to_one_slot_at_paths_of_their_own_both_land() {
+    // The far and mid parallax layers, drawn by two tasks side by side.
+    let far = layer("art/far.png", 'a');
+    let mid = layer("art/mid.png", 'b');
+    let ours = with(std::slice::from_ref(&far), 1, "task_far");
+    let theirs = with(std::slice::from_ref(&mid), 2, "task_mid");
+    let base = Some(BASE.as_bytes());
+    let both = record(&merged(base, ours.as_bytes(), theirs.as_bytes()).unwrap());
+    let paths: Vec<&str> = both.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(paths, ["art/far.png", "art/mid.png"]);
+    // A layer the record had stays, beside both new ones; one added alike
+    // on both sides is kept once.
+    let old = layer("art/old.png", 'c');
+    let had = with(std::slice::from_ref(&old), 0, "task_old");
+    let ours = with(&[old.clone(), far.clone()], 1, "task_far");
+    let theirs = with(&[old.clone(), far.clone(), mid.clone()], 2, "task_mid");
+    let merged_in = merged(Some(had.as_bytes()), ours.as_bytes(), theirs.as_bytes()).unwrap();
+    let paths: Vec<String> = record(&merged_in)
+        .parts
+        .iter()
+        .map(|part| part.path.as_str().to_owned())
+        .collect();
+    assert_eq!(paths, ["art/old.png", "art/far.png", "art/mid.png"]);
+    // A side that dropped what the record had, or two parts at one path,
+    // don't merge.
+    let dropped = with(std::slice::from_ref(&mid), 2, "task_mid");
+    assert_eq!(
+        merged(Some(had.as_bytes()), ours.as_bytes(), dropped.as_bytes()),
+        None
+    );
+    let same_path = with(&[layer("art/far.png", 'd')], 2, "task_mid");
+    let ours = with(std::slice::from_ref(&far), 1, "task_far");
+    assert_eq!(merged(base, ours.as_bytes(), same_path.as_bytes()), None);
+    // Links both sides changed differently still don't merge.
+    let linked = |id: &str| BASE.replace("emberwood-gate", id);
+    let (a, b) = (linked("a"), linked("b"));
+    assert_eq!(merged(base, a.as_bytes(), b.as_bytes()), None);
+}
+
 #[test]
 fn what_both_changed_differently_or_isn_t_one_item_does_not_merge() {
     let one = with(&[part("icon", 'a')], 1, "task_1");

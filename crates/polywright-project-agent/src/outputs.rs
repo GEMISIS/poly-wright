@@ -9,8 +9,11 @@
 //! fetched from the backend and written into the task's workspace as a
 //! normal project file, where the kind keeps its files
 //! ([`Layout::path_for`]; a kind with no layout keeps them in a folder named
-//! after it), and they replace the item's earlier files in that slot. A file
-//! the run added somewhere else in the workspace moves there. The item's
+//! after it). They replace the item's earlier file in a slot that keeps
+//! one; in a slot that holds many, each takes the first name free of the
+//! item's files, the project's and those given to other tasks' files not
+//! landed yet, so two tasks filling one slot side by side both land. A
+//! file the run added somewhere else in the workspace moves there. The item's
 //! record is written beside it, `.polywright/items/<kind>/<id>.toml`, saying
 //! which agent made it, in which task, from which items and on what
 //! request. All of it lands with the task's other changes, through the same
@@ -45,6 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
+use pipeui_core::path::ProjectPath;
 use polywright_backend::RunFile;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
@@ -95,14 +99,16 @@ impl Service {
     /// workspace. Anything that goes wrong is a note on `result`.
     ///
     /// What is missing, when the plan's graph makes media and no file of
-    /// it landed: such a task did not do its job, whatever its run said, and
-    /// fails with this.
+    /// it landed, or an animation's planned state got no frame: such a task
+    /// did not do its job, whatever its run said, and fails with this. And
+    /// a line for each item its files were kept as, which the task's
+    /// summary says only once the task has succeeded ([`Kept::say`]).
     pub(crate) fn keep_outputs(
         &self,
         record: &TaskRecord,
         status: &TaskStatus,
         result: &mut TaskResult,
-    ) -> Option<String> {
+    ) -> Kept {
         let plan = record
             .landing
             .as_ref()
@@ -117,13 +123,13 @@ impl Service {
             if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
                 animation::clear(&workspace.dir);
             }
-            return None;
+            return Kept::default();
         };
         let (catalog, registry) = match self.kinds() {
             Ok(kinds) => kinds,
             Err(problem) => {
                 result.notes.push(problem);
-                return None;
+                return Kept::default();
             }
         };
         let added = match self.lander.changes(workspace) {
@@ -131,7 +137,7 @@ impl Service {
             Err(error) => {
                 let problem = format!("PolyWright couldn't read what the task added: {error}");
                 result.notes.push(problem);
-                return None;
+                return Kept::default();
             }
         };
         let landing = Landing {
@@ -146,22 +152,21 @@ impl Service {
         };
         let outputs = result.outputs.clone();
         let (mut kept, mut landed) = self.land_outputs(&landing, &outputs, &mut result.notes);
+        let mut short = None;
         if let Some(job) = &plan.animation {
             let drawn = self.land_animation(&landing, job, &mut result.notes);
             landed += usize::from(drawn.is_some());
-            kept.extend(drawn);
+            short = drawn.as_ref().and_then(|drawn| drawn.short.clone());
+            kept.extend(drawn.map(|drawn| drawn.line));
         }
-        // What the run said of its files is what the model made; what the
-        // project keeps (redrawn, cut to size) is said after it.
-        if !kept.is_empty() {
-            let said = result.summary.trim();
-            let kept = kept.join("\n");
-            result.summary = match said.is_empty() {
-                true => kept,
-                false => format!("{said}\n\n{kept}"),
-            };
+        let missing = match landed == 0 && !plan.makes.is_empty() {
+            true => Some(nothing_landed(plan, &outputs)),
+            false => short,
+        };
+        Kept {
+            missing,
+            lines: kept,
         }
-        (landed == 0 && !plan.makes.is_empty()).then(|| nothing_landed(plan, &outputs))
     }
 
     /// Land each of `outputs` a produced kind takes, then record the items
@@ -233,17 +238,19 @@ impl Service {
                 }
             }
             let item = made.get_mut(&key).expect("just made");
-            let first = !filled.contains(&(key.clone(), slot.clone()));
-            let n = match first {
-                true => 1,
-                false => item.parts.iter().filter(|part| part.slot == slot).count() + 1,
+            // A slot that keeps one file has it replaced; one that holds
+            // many keeps what it had, and each new file takes a name of
+            // its own ([`Service::free_path`]).
+            let held = match one {
+                true => None,
+                false => Some(item.parts.as_slice()),
             };
-            match self.land_output(landing, output, &key, &slot, n, mime) {
+            match self.land_output(landing, output, (&key, &slot, held), mime) {
                 Ok(part) => {
-                    if first {
+                    if one {
                         item.parts.retain(|kept| kept.slot != slot);
-                        filled.insert((key.clone(), slot.clone()));
                     }
+                    filled.insert((key.clone(), slot.clone()));
                     item.parts.push(part);
                     landed += 1;
                 }
@@ -265,16 +272,15 @@ impl Service {
         (kept, landed)
     }
 
-    /// Fetch `output`'s bytes and write them where `key`'s kind keeps the
-    /// `n`th file of `slot`, moving a file the run added elsewhere; the
-    /// part it makes.
+    /// Fetch `output`'s bytes and write them where `key`'s kind keeps
+    /// `slot`'s file: for a slot that holds many, whose parts so far are
+    /// `held`, at the first of its paths free ([`Service::free_path`]).
+    /// A file the run added elsewhere moves there. The part it makes.
     fn land_output(
         &self,
         landing: &Landing<'_>,
         output: &RunOutput,
-        key: &ItemKey,
-        slot: &str,
-        n: usize,
+        (key, slot, held): (&ItemKey, &str, Option<&[PartRef]>),
         mime: MimeType,
     ) -> Result<PartRef, String> {
         // A part the run holds is fetched by its hash; a file it handed
@@ -301,7 +307,10 @@ impl Service {
             .get(key.kind.as_str())
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
-        let path = layout.path_for(&key.id.0, slot, n, ext)?;
+        let path = match held {
+            None => layout.path_for(&key.id.0, slot, 1, ext)?,
+            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
+        };
         let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
         let spec = landing
             .catalog
@@ -329,6 +338,73 @@ impl Service {
             return Err(format!("PolyWright couldn't move {}: {error}", output.path));
         }
         Ok(PartRef::detect(slot, path, bytes, &landing.registry))
+    }
+
+    /// The first path `layout` gives a file of `key`'s `slot` (one that
+    /// holds many) with the extension `ext` that nothing holds yet: no
+    /// part of the item as it is in the task (`held`) or in the project,
+    /// no file in the task's workspace other than the one `output` is, no
+    /// file in the project, and no path given to a file of another task
+    /// not landed yet. Two tasks filling one slot at once, as two layers
+    /// of a level's background drawn side by side, each land a file of
+    /// their own, and the item's record merges both.
+    fn free_path(
+        &self,
+        landing: &Landing<'_>,
+        output: &RunOutput,
+        (key, slot, held): (&ItemKey, &str, &[PartRef]),
+        (layout, ext): (&Layout, &str),
+    ) -> Result<ProjectPath, String> {
+        let project = self.store.load_item(key).ok().flatten();
+        let parts = held
+            .iter()
+            .chain(project.iter().flat_map(|item| &item.parts));
+        let parts: BTreeSet<&str> = parts.map(|part| part.path.as_str()).collect();
+        let mut given = self.given_paths.lock().unwrap_or_else(|e| e.into_inner());
+        for n in 1..=MAX_TRIES {
+            let path = layout.path_for(&key.id.0, slot, n, ext)?;
+            let at = path.as_str();
+            let taken = parts.contains(at)
+                || given.contains(at)
+                || (at != output.path && landing.workspace.dir.join(at).exists())
+                || self.project.root.join(at).exists();
+            if !taken {
+                given.insert(at.to_owned());
+                return Ok(path);
+            }
+        }
+        Err(format!(
+            "{key}'s {slot} holds {MAX_TRIES} files already, and a new one has no name left"
+        ))
+    }
+}
+
+/// What landing a task's outputs kept, and what it owed and didn't make.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    /// Why the task did not do its job: the media it makes didn't land, or
+    /// a state of its animation got no frame.
+    pub(crate) missing: Option<String>,
+    /// A line for each item its files were kept as.
+    pub(crate) lines: Vec<String>,
+}
+
+impl Kept {
+    /// Say on `result`'s summary what the task's files were kept as, once
+    /// it has succeeded (`status`): a task that failed lands nothing, so
+    /// it says nothing was kept. What the run said of its files is what
+    /// the model made; what the project keeps (redrawn, cut to size) is
+    /// said after it.
+    pub(crate) fn say(self, status: &TaskStatus, result: &mut TaskResult) {
+        if self.lines.is_empty() || *status != TaskStatus::Succeeded {
+            return;
+        }
+        let said = result.summary.trim();
+        let kept = self.lines.join("\n");
+        result.summary = match said.is_empty() {
+            true => kept,
+            false => format!("{said}\n\n{kept}"),
+        };
     }
 }
 

@@ -162,6 +162,17 @@ fn a_layout_places_each_item_s_files_in_its_folder() {
         layout.path_for("s1", "frame", 2, "png").unwrap().as_str(),
         "art/shots/s1/frame-2.png"
     );
+    // A pattern without {n} still gives the second file a name of its own.
+    let plain = Layout::new("levels", DEFAULT_LAYOUT_FILE);
+    let path = |n, ext| plain.path_for("forest", "background", n, ext).unwrap();
+    assert_eq!(path(1, "webp").as_str(), "levels/forest-background.webp");
+    assert_eq!(path(2, "webp").as_str(), "levels/forest-background-2.webp");
+    let bare = Layout::new("levels", "{id}/{slot}");
+    let path = bare.path_for("forest", "map", 3, "json").unwrap();
+    assert_eq!(path.as_str(), "levels/forest/map-3");
+    let dotted = Layout::new("levels", "{id}/.{slot}");
+    let path = dotted.path_for("forest", "map", 2, "json").unwrap();
+    assert_eq!(path.as_str(), "levels/forest/.map-2");
     let no_id = Layout {
         file: "{slot}.{ext}".to_string(),
         ..layout.clone()
