@@ -3027,7 +3027,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "a reply counts once however many tools it calls",
         "polywright__read_guide",
         "Check it with polywright__check_panel, passing its id",
-        "then using the panel as a user would, then its look",
+        "then using the panel as a user would. Its look is judged only when you submit",
         "Every error names its nodes and ports by id and says the patch",
         "fix it everywhere at once",
         "PolyWright repairs slips with one fix itself",

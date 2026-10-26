@@ -418,7 +418,7 @@ fn a_submission_is_judged_by_the_check() {
 }
 
 #[test]
-fn a_panel_that_works_is_not_clean_until_its_look_is() {
+fn a_submission_that_works_is_not_accepted_until_its_look_is() {
     let temp = tempfile::tempdir().unwrap();
     let mut site = site(temp.path(), PanelStorage::Committed);
     site.look_wait = Duration::from_secs(30);
@@ -437,17 +437,44 @@ fn a_panel_that_works_is_not_clean_until_its_look_is() {
         summary: "Cramped.".to_owned(),
     };
     look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Repair));
-    let (text, error) = check(&validate, Some(runner), &site, &asked);
-    assert!(error);
+    let submit = || json!({SUBMISSION: asked.to_string()});
+    let refused = super::validate(&validate, Some(runner), &site, &submit());
+    let text = refused["reason"].as_str().unwrap_or_default();
+    assert_eq!(refused["ok"], false);
     assert!(text.starts_with("board: Not clean yet: it works"), "{text}");
     assert!(text.contains("- The text is clipped."));
-    // Without a runner the panel isn't used, so its look isn't asked.
-    assert!(!check(&validate, None, &site, &asked).1);
-    // Looked at and found right, it is clean.
-    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    // A check as the builder works never asks for a look, nor waits on one.
     let (text, error) = check(&validate, Some(runner), &site, &asked);
     assert!(!error, "{text}");
     assert!(text.starts_with("board: Clean"), "{text}");
+    // Without a runner the panel isn't used, so its look isn't asked.
+    assert_eq!(
+        super::validate(&validate, None, &site, &submit())["ok"],
+        true
+    );
+    // Looked at and found right, it is accepted.
+    look_desk::write_verdict(&site.work, "board", &verdict(look_desk::Judged::Good));
+    let accepted = super::validate(&validate, Some(runner), &site, &submit());
+    assert_eq!(accepted, json!({"ok": true}));
+}
+
+#[test]
+fn a_check_as_the_builder_works_asks_for_no_look() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut site = site(temp.path(), PanelStorage::Committed);
+    site.look_wait = Duration::from_secs(30);
+    let runner = &pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default());
+    let doc = json!({"pipeui": 1, "ui": {"kind": "text", "id": "t", "text": "Hi"}});
+    let file = crate::pipeline::panel_file(site.storage, "board");
+    put(&site.work, &file, &doc.to_string());
+    let asked = json!({"id": "board", "title": "Board", "description": "Hi."});
+    let (text, error) = check(&validator(), Some(runner), &site, &asked);
+    assert!(!error, "{text}");
+    let request = site
+        .work
+        .join(look_desk::LOOK_DIR)
+        .join("board.request.json");
+    assert!(!request.exists(), "no look was asked for");
 }
 
 #[test]

@@ -177,7 +177,7 @@ pub struct CheckSite {
     pub project: PathBuf,
     /// Where the run keeps its panels.
     pub storage: PanelStorage,
-    /// How long a check of a panel that works waits for PolyWright to
+    /// How long the check of a submitted panel that works waits for PolyWright to
     /// judge its screenshot (up to [`crate::LOOK_WAIT`]); zero asks for no look.
     pub look_wait: Duration,
 }
@@ -236,11 +236,26 @@ struct Asked {
 /// With `runner`, a panel that checks is also used, headless, as
 /// PolyWright's smoke test uses it when it lands,
 /// with the project's items and agents, and what doesn't work is an error.
+///
+/// Its screenshot is not judged here: only a submission's is ([`validate`]),
+/// so a builder checking as it works never waits for a look.
 pub fn check(
     validate: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
     args: &Value,
+) -> (String, bool) {
+    checked(validate, runner, site, args, false)
+}
+
+/// The report [`check`] gives on the panel `args` names; with `look`, a
+/// panel that works has its screenshot judged too ([`looked_wrong`]).
+fn checked(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    args: &Value,
+    look: bool,
 ) -> (String, bool) {
     let asked: Asked = match serde_json::from_value(args.clone()) {
         Ok(asked) => asked,
@@ -264,7 +279,7 @@ pub fn check(
         storage: site.storage,
         path,
     };
-    let judged = judge(validate, runner, site, at, id.clone(), &asked);
+    let judged = judge(validate, runner, site, (at, look), id.clone(), &asked);
     if path.is_none() {
         remember(&site.work, &id, &judged.0);
     }
@@ -272,12 +287,13 @@ pub fn check(
 }
 
 /// The report on the panel `id` in its file `at` in `site`, as [`check`]
-/// gives it, with the title and description `asked` gives.
+/// gives it, with the title and description `asked` gives; its look judged
+/// too with `look`.
 fn judge(
     validate: &PanelValidator,
     runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
-    at: PanelAt<'_>,
+    (at, look): (PanelAt<'_>, bool),
     id: String,
     asked: &Asked,
 ) -> (String, bool) {
@@ -314,9 +330,10 @@ fn judge(
     );
     match checked {
         Ok((panel, report, notes)) => {
-            // A panel that works has its screenshot judged before it is
-            // called clean, so its builder fixes the look in the same turn.
-            if let Some(wrong) = runner.and_then(|_| looked_wrong(site, at, &panel)) {
+            // A submitted panel that works has its screenshot judged before
+            // it is accepted, so its builder fixes the look in the same turn.
+            let judged = runner.filter(|_| look);
+            if let Some(wrong) = judged.and_then(|_| looked_wrong(site, at, &panel)) {
                 return (
                     with_notes(with_notes(wrong, &notes, false), &fixed, true),
                     true,
@@ -423,7 +440,7 @@ pub fn validate(
     // Each refusal is counted, so a builder refused every time is told
     // plainly when it ends ([`crate::refusals`]).
     let id = answer["id"].as_str().unwrap_or_default();
-    match check(validate, runner, site, &asked) {
+    match checked(validate, runner, site, &asked, true) {
         (_, false) => {
             crate::refusals::clear(&site.work, id, None);
             json!({"ok": true})
@@ -635,7 +652,8 @@ pub fn tool_spec() -> Value {
         "description": "Check your panel's file as PolyWright will check it when it lands: \
             the document you wrote to .polywright/panels/<id>.json (or \
             .polywright/local/panels/<id>.json) against the panel format and the assets you \
-            wrote, running each transform's inline tests. Pass the panel's id, and the title \
+            wrote, running each transform's inline tests, and using it as a user would. Its \
+            screenshot is judged when you submit. Pass the panel's id, and the title \
             and description you will submit. Answers that it is clean, or where its JSON goes \
             wrong, or every error, warning and hint at its JSON pointer.",
         "inputSchema": {

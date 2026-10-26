@@ -45,10 +45,10 @@
 # (`mcp_servers`, its own program serving `check_panel`, always named
 # `polywright`), and the tool `polywright__check_panel` to the stages that
 # build and check panels. It reads the panel's
-# file, says where its JSON goes wrong when it does, uses the panel as a
-# user would, and has PolyWright draw it and judge its screenshot, waiting
-# for the verdict. The same check judges every submission before Leviath
-# records it: PolyWright makes it the build stage's `validator_tool`, after
+# file, says where its JSON goes wrong when it does, and uses the panel as
+# a user would. The same check judges every submission before Leviath
+# records it, and only then has PolyWright draw the panel and judge its
+# screenshot, waiting for the verdict (once per panel file): PolyWright makes it the build stage's `validator_tool`, after
 # the Rhai validator here has refused what is plainly not an answer. So a
 # builder hears why its panel isn't right while it still works, and fixes
 # it in the same turn.
@@ -473,16 +473,17 @@ however many tools it calls; they run in order), so batch:
    nodes that read them.
 3. Check it with polywright__check_panel, passing its id, title and
    description. It answers in order: the document's structure, then using
-   the panel as a user would, then its look, judged only once the first two
-   are clean. Every error names its nodes and ports by id and says the
+   the panel as a user would. Its look is judged only when you submit,
+   once both are clean. Every error names its nodes and ports by id and says the
    patch; an error that says how many places it covers has one cause: fix
    it everywhere at once. Fix every error it names, all of them in one
    reply, and check again until it says clean. PolyWright repairs slips
    with one fix itself and tells you ("repaired these"): leave those.
 4. Submit {"id", "title", "description"} with submit_output: the id and
    title your brief gives and a one-line description, never the document.
-   The same check judges the submission; a refusal is its report: fix what
-   it names, check again, submit again.
+   The same check judges the submission, and then PolyWright draws the
+   panel and judges its screenshot; a refusal is its report: fix what it
+   names, check again, submit again.
 5. Once it is accepted you are done: end your turn with a short reply and
    no tool call. Never submit again, and don't touch your files after.
 

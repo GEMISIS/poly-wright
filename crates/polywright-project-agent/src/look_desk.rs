@@ -6,7 +6,8 @@
 //! service has both, and already reads the builder's workspace every few
 //! seconds while it builds. So they meet there, in [`LOOK_DIR`]:
 //!
-//! 1. Once a panel checks clean and works when used, the check leaves a
+//! 1. Once a submitted panel checks clean and works when used, the
+//!    submission's check (never a builder's own check as it works) leaves a
 //!    request, `<id>.request.json`, naming the panel file's hash
 //!    ([`panel_hash`]), and waits up to [`LOOK_WAIT`] for its verdict.
 //! 2. The service picks the request up ([`requests`]), draws the panel and
@@ -15,8 +16,8 @@
 //!    ([`write_verdict`]). Without a camera it says at once that the look
 //!    can't be judged.
 //! 3. The check answers with the verdict: a panel whose look needs work is
-//!    not clean yet, and its builder fixes it in the same turn, with its
-//!    context, before it submits.
+//!    refused, and its builder fixes it in the same turn, with its context,
+//!    and submits again.
 //!
 //! Each panel is judged once per build: a check of a panel already judged
 //! (under any hash) asks nothing more, so a repair costs one more check and
