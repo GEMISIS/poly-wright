@@ -220,3 +220,39 @@ fn the_builders_are_shown_the_blocks_that_come_wired_and_check_early() {
     let words = prompt(&builder_stage("plan_panel"));
     assert!(words.contains("never inspect what a recipe or item editor made with panel_node"));
 }
+
+/// In the last live run three of six skeletons hand-built panels that
+/// edit two kinds, read as outside an item editor's "one kind", and every
+/// skeleton that split its panel described each section's parts in words,
+/// which its builder then wired by hand. The skeleton is told an item
+/// editor per kind, how two of them share tabs, and to name each section's
+/// parts as their tools take them; a builder that a static badge refuses
+/// is told the call that replaces it.
+#[test]
+fn the_skeleton_names_parts_for_code_to_build_and_a_static_badge_its_call() {
+    let words = prompt(&builder_stage("plan_panel"));
+    for phrase in [
+        "polywright__panel_item_editor, one call per kind",
+        "A panel of two kinds is two item editors",
+        "each column's id the item editor's section",
+        "Most panels are their item editors and blocks, and need no sections",
+        "`parts` are what PolyWright builds in it at once, wired",
+        "{\"block\": \"item_editor\", \"kind\", \"editors\", \"agent\"}",
+        "The purpose says only what its parts don't cover, never a part in words",
+    ] {
+        assert!(
+            words.contains(phrase),
+            "the skeleton says {phrase:?}: {words}"
+        );
+    }
+    assert!(!words.contains("The panel edits one kind"), "{words}");
+    for name in ["build_section", PANEL_BUILDER_STAGE] {
+        let words = prompt(&builder_stage(name));
+        assert!(
+            words.contains("\"replace\": \"<its id>\", \"agent\": \"<agent>\"}, which puts the block in its place"),
+            "{name}: {words}"
+        );
+    }
+    let words = prompt(&builder_stage("build_section"));
+    assert!(words.contains("the parts PolyWright built in it already (keep them"));
+}

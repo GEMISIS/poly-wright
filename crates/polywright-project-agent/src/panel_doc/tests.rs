@@ -205,6 +205,39 @@ fn removing_a_node_takes_its_pipes_with_it() {
     assert_eq!(remove(&mut bare, "t"), Ok("removed t".into()));
 }
 
+/// A block that replaces a badge wired by hand goes where the badge was:
+/// the badge goes with its pipes, and an empty column takes its place.
+#[test]
+fn an_element_is_cleared_for_a_part_in_its_place() {
+    let mut doc = panel();
+    assert_eq!(
+        clear_for(&mut doc, "save", "save"),
+        Ok("removed save and the pipe that touched it".into())
+    );
+    assert_eq!(
+        doc["ui"]["children"][0]["children"][1],
+        json!({"kind": "column", "id": "save", "children": []})
+    );
+    assert_eq!(doc["pipes"].as_array().map(Vec::len), Some(2));
+    let mut doc = panel();
+    assert!(
+        clear_for(&mut doc, "items", "x")
+            .unwrap_err()
+            .contains("items is no element")
+    );
+    assert!(
+        clear_for(&mut doc, "save", "list")
+            .unwrap_err()
+            .contains("an element or node list already")
+    );
+    let mut rooted = json!({"ui": {"kind": "column", "id": "root"}});
+    assert!(
+        clear_for(&mut rooted, "root", "x")
+            .unwrap_err()
+            .contains("root element stays")
+    );
+}
+
 #[test]
 fn ports_are_piped_and_unpiped_by_their_ends() {
     let mut doc = panel();

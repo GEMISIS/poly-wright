@@ -54,6 +54,10 @@ pub(crate) struct Section {
     /// Other sections' exports it reads and inputs it drives.
     #[serde(default)]
     pub(crate) uses: Vec<String>,
+    /// The parts PolyWright built in it when it was declared, in words
+    /// with their ids, for its builder to keep and build around.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parts: Vec<String>,
     /// Whether its builder's work was accepted.
     #[serde(default)]
     pub(crate) done: bool,
@@ -220,6 +224,11 @@ pub(crate) struct Declared {
     /// Other sections' ports it reads or drives.
     #[serde(default)]
     pub(crate) uses: Vec<String>,
+    /// The parts PolyWright builds in it as it is declared, each as the
+    /// tool that builds it takes it: `{"block": "item_editor", ...}` (first,
+    /// once) or `{"block": <a panel_block>, ...}`.
+    #[serde(default)]
+    pub(crate) parts: Vec<Value>,
 }
 
 /// Make the elements already inside a declared section's root its own: a
@@ -372,6 +381,7 @@ pub(crate) fn declare(doc: &mut Value, declared: &[Declared]) -> Result<Plan, St
             exports: d.exports.clone(),
             inputs: d.inputs.clone(),
             uses: d.uses.clone(),
+            parts: Vec::new(),
             done: false,
         })
         .collect();
@@ -472,10 +482,11 @@ pub(crate) fn brief(panel: &str, plan: &Plan, section: &Section, outline: &str) 
         })
         .collect();
     format!(
-        "# Section {id} of the panel {panel}\n\n{}\n\n\
+        "# Section {id} of the panel {panel}\n\n{}\n\n{}\n\n\
          Build only this section: everything you add goes under the element {id} and is named \
          {id}-... (elements, nodes and schemas). Pass \"panel\": \"{panel}\" and \"section\": \
          \"{id}\" to every polywright__panel_* tool; edits outside the section are refused.\n\n\
+         {}\n\n\
          Its interface:\n- exports (others read these, so build them): {}\n- inputs (others drive \
          these, so build them): {}\n- reads (pipe each to a port of your own, such as a form's \
          items or a text's value): {}\n- drives (pipe a port of your own to each): {}\n\
@@ -483,11 +494,93 @@ pub(crate) fn brief(panel: &str, plan: &Plan, section: &Section, outline: &str) 
          The other sections, built at the same time:\n{}\n\n\
          The panel as the skeleton left it:\n{outline}\n",
         section.purpose,
+        built(section),
+        blocks(panel, id, section.parts.is_empty()),
         list(&section.exports),
         list(&section.inputs),
         list(&reads),
         list(&drives),
         others.join("\n")
+    )
+}
+
+/// What a section's brief says of the parts PolyWright built in it.
+fn built(section: &Section) -> String {
+    match section.parts.is_empty() {
+        true => "Nothing is built in it yet.".to_string(),
+        false => format!(
+            "PolyWright built these in it already, wired so they pass the check: keep them (move \
+             or relabel them with panel_patch, never rebuild them by hand), pipe what you add to \
+             their ports, and build only what they don't cover:\n- {}",
+            section.parts.join("\n- ")
+        ),
+    }
+}
+
+/// The parts a section's builder builds the rest from, each one call that
+/// comes wired, with the call: `empty` when nothing is built in it yet, so
+/// an item editor may still fill it.
+fn blocks(panel: &str, id: &str, empty: bool) -> String {
+    let call = |args: &str| {
+        format!(
+            "polywright__panel_block {{\"panel\": \"{panel}\", \"section\": \"{id}\", {args}, \
+             \"parent\": \"{id}\"}}"
+        )
+    };
+    let mut parts = vec![
+        format!(
+            "an agent's live status badge: {}",
+            call(&format!(
+                "\"block\": \"agent_status\", \"id\": \"{id}-agent\", \"agent\": \"<agent>\""
+            ))
+        ),
+        format!(
+            "a command's button, busy while it runs, with its state (and its output in a log): {}",
+            call(&format!(
+                "\"block\": \"command\", \"id\": \"{id}-run\", \"command\": {{\"title\": \
+                 \"<title>\", \"argv\": [\"<program>\", \"<arg>\"], \"category\": \
+                 \"<category>\"}}, \"log\": true"
+            ))
+        ),
+        format!(
+            "Generate new, and Regenerate on the open item: {}",
+            call(&format!(
+                "\"block\": \"generate\", \"id\": \"{id}-make\", \"kind\": \"<kind>\", \"agent\": \
+                 \"<agent>\", \"open\": \"<its selection>\""
+            ))
+        ),
+        format!(
+            "the open item's picture, sound or clip: {}",
+            call(&format!(
+                "\"block\": \"media_preview\", \"id\": \"{id}-preview\", \"kind\": \"<kind>\", \
+                 \"open\": \"<its selection>\""
+            ))
+        ),
+        format!(
+            "a button that opens another panel (or, with \"path\" for \"to_panel\", a file): {}",
+            call(&format!(
+                "\"block\": \"open\", \"id\": \"{id}-go\", \"to_panel\": \"<panel>\""
+            ))
+        ),
+    ];
+    if empty {
+        parts.insert(
+            0,
+            format!(
+                "a list of one kind's items with its form or editor, Generate new and Regenerate \
+                 and the agent's badge, all in one: polywright__panel_item_editor {{\"panel\": \
+                 \"{panel}\", \"section\": \"{id}\", \"kind\": \"<kind>\", \"editors\": \
+                 [\"form\"], \"agent\": \"<agent>\"}} (first, while the section is empty; its \
+                 selection is {id}-open)"
+            ),
+        );
+    }
+    format!(
+        "Build it from PolyWright's parts first, each one call that comes wired the one way that \
+         passes the check, and wire by hand only what none covers:\n- {}\n\
+         A badge the check calls static is replaced in one call: polywright__panel_block \
+         {{\"block\": \"agent_status\", \"replace\": \"<its id>\", \"agent\": \"<agent>\"}}.",
+        parts.join("\n- ")
     )
 }
 

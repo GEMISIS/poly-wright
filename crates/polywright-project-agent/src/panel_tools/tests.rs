@@ -693,7 +693,11 @@ fn the_tools_are_listed_and_given_to_the_stages_that_build() {
         call(&rig.validate, &rig.site, None, "check_panel", &json!({})),
         None
     );
-    assert_eq!(tool_names("s")[0], "s__panel_outline");
+    // The parts come first, where a builder looks first.
+    assert_eq!(
+        tool_names("s")[..2],
+        ["s__panel_item_editor", "s__panel_block"]
+    );
     let mut graph = json!({"stages": [
         {"name": "build", "tools": []},
         {"name": PLAN_STAGE, "tools": ["read_file"]},
@@ -706,6 +710,22 @@ fn the_tools_are_listed_and_given_to_the_stages_that_build() {
     let tools = |index: usize| graph["stages"][index]["tools"].clone();
     assert_eq!(tools(0), json!([]));
     assert_eq!(tools(1)[0], "read_file");
+    // Each building stage is given the parts before the edits by id.
+    for index in [1, 2, 3] {
+        let names = tools(index);
+        let at = |tool: &str| {
+            names
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|t| t == &json!(format!("pw__{tool}")))
+        };
+        assert!(at(ITEM_EDITOR).is_some(), "{names}");
+        assert!(
+            at(ITEM_EDITOR) < at(BLOCK) && at(BLOCK) < at(ADD),
+            "{names}"
+        );
+    }
     // The planner and section builders read the format's topics too; the
     // finisher is given them with the check.
     for index in [1, 2] {
@@ -826,7 +846,7 @@ fn what_can_t_be_done_is_said_and_changes_nothing() {
     scoped["section"] = json!("s");
     assert!(rig.refused(ADD, scoped).contains("not a section builder"));
     // A section that holds elements already takes no recipe.
-    rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "full", "node": {"kind": "column", "children": [{"kind": "text", "text": "x"}]}}));
+    rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "full", "node": {"kind": "column", "children": [{"kind": "button", "label": "x"}]}}));
     let full = rig.refused(
         FROM_RECIPE,
         json!({"panel": "p", "recipe": "log-tail", "section": "full"}),
@@ -1235,4 +1255,154 @@ fn what_a_section_s_root_held_is_renamed_into_it_when_it_is_declared() {
     let submission = json!({"panel": "q", "section": "bar", "notes": ""}).to_string();
     let (verdict, _) = rig.call(VALIDATE_SECTION, json!({"submission": submission}));
     assert_eq!(verdict, json!({"ok": true}).to_string());
+}
+
+/// Builders told only that the blocks "come fed" kept wiring their badges
+/// by hand and were refused for them again. A static badge's line in what
+/// is left says the call that fixes it: the agent_status block in its
+/// place, for each agent the panel names, or a pipe from a status or state
+/// nothing shows yet; and that call puts the block where the badge was.
+#[test]
+fn a_static_badge_is_told_the_call_that_replaces_it_and_that_call_works() {
+    let rig = Rig::new();
+    let bar = json!({"kind": "row", "children": [
+        {"kind": "button", "id": "go", "label": "Go"},
+        {"kind": "badge", "id": "state", "text": "Artist"},
+        {"kind": "text", "text": "after"}
+    ]});
+    let text = rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "bar", "node": bar}),
+    );
+    assert!(
+        text.contains(
+            "make it <the agent it shows>'s live status in its place: polywright__panel_block \
+             {\"block\": \"agent_status\", \"replace\": \"state\", \"agent\": \"<the agent it \
+             shows>\"}"
+        ),
+        "{text}"
+    );
+    let source = json!({"kind": "agent_status", "agent": "artist"});
+    rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "source", "id": "watch", "node": source}),
+    );
+    let command = json!({"title": "Build", "argv": ["make"], "category": "build"});
+    let text = rig.ok(
+        ADD,
+        json!({"panel": "p", "role": "command", "id": "make", "node": command}),
+    );
+    for way in [
+        "make it artist's live status in its place: polywright__panel_block {\"block\": \
+         \"agent_status\", \"replace\": \"state\", \"agent\": \"artist\"}",
+        "or show watch's status on it: polywright__panel_connect {\"from\": \"watch.status\", \
+         \"to\": \"state.value\"}",
+        "or show make's state on it: polywright__panel_connect {\"from\": \"make.state\", \"to\": \
+         \"state.value\"}",
+        "; or make it plain text if it is a label.",
+    ] {
+        assert!(text.contains(way), "{way:?} in {text}");
+    }
+    rig.ok(REMOVE, json!({"panel": "p", "id": "make"}));
+    rig.ok(REMOVE, json!({"panel": "p", "id": "watch"}));
+    let text = rig.ok(
+        BLOCK,
+        json!({"panel": "p", "block": "agent_status", "replace": "state", "agent": "artist"}),
+    );
+    assert!(
+        text.starts_with(
+            "Done: added the agent_status block state in place of state: removed state."
+        ),
+        "{text}"
+    );
+    let doc = rig.doc("p");
+    let row = &doc["ui"]["children"][0]["children"];
+    assert_eq!(row[1]["id"], "state", "{row}");
+    assert_eq!(row[1]["children"][1]["id"], "state-badge", "{row}");
+    assert_eq!(row[2]["text"], "after", "{row}");
+    let pipes = doc["pipes"].to_string();
+    assert!(
+        pipes.contains(r#"{"from":"state-agent.status","to":"state-badge.value"}"#),
+        "{pipes}"
+    );
+    assert!(!text.contains("static status"), "{text}");
+    // What isn't there, or isn't an element, isn't replaced.
+    let gone = rig.refused(
+        BLOCK,
+        json!({"panel": "p", "block": "agent_status", "replace": "nothing", "agent": "artist"}),
+    );
+    assert!(
+        gone.contains("nothing is no element of the panel"),
+        "{gone}"
+    );
+}
+
+/// In a section, a block replaces only an element of the section, never
+/// the section's own.
+#[test]
+fn a_section_s_block_replaces_only_its_own() {
+    let rig = Rig::new();
+    let sections = json!([
+        {"id": "a", "purpose": "A.", "parts": []},
+        {"id": "b", "purpose": "B.", "parts": []}
+    ]);
+    rig.ok(SECTIONS, json!({"panel": "p", "sections": sections}));
+    let badge = json!({"kind": "badge", "text": "x"});
+    rig.ok(
+        ADD,
+        json!({"panel": "p", "section": "a", "role": "element", "id": "a-badge", "parent": "a", "node": badge}),
+    );
+    let replace = |section: &str, old: &str| json!({"panel": "p", "section": section, "block": "agent_status", "replace": old, "agent": "artist"});
+    let own = rig.refused(BLOCK, replace("a", "a"));
+    assert!(
+        own.contains("a is your section's own element: it stays"),
+        "{own}"
+    );
+    let other = rig.refused(BLOCK, replace("b", "a-badge"));
+    assert!(
+        other.contains("a-badge is outside your section b"),
+        "{other}"
+    );
+    let text = rig.ok(BLOCK, replace("a", "a-badge"));
+    assert!(!text.contains("static status"), "{text}");
+}
+
+/// Three of the last live run's six skeletons hand-built panels of two
+/// kinds, as if an item editor took one kind only; one never finished.
+/// Two kinds are two item editors in tabs, as the skeleton is told: in
+/// empty columns, or in columns that hold only a tab's label, as the
+/// skeletons laid them out; and the panel checks clean and works.
+#[test]
+fn a_panel_of_two_kinds_is_two_item_editors_in_tabs() {
+    let rig = Rig::new();
+    let column =
+        |id: &str, children: Value| json!({"kind": "column", "id": id, "children": children});
+    let tabs = json!({"kind": "tabs", "labels": ["Characters", "Levels"], "children": [
+        column("cast", json!([])),
+        column("maps", json!([{"kind": "text", "text": "Levels"}]))
+    ]});
+    rig.ok(
+        ADD,
+        json!({"panel": "stats", "role": "element", "id": "kinds", "node": tabs}),
+    );
+    let cast = rig.ok(
+        ITEM_EDITOR,
+        json!({"panel": "stats", "kind": "character", "section": "cast", "editors": ["form"]}),
+    );
+    assert!(
+        cast.starts_with("Done: built the character editor cast."),
+        "{cast}"
+    );
+    let maps = rig.ok(
+        ITEM_EDITOR,
+        json!({"panel": "stats", "kind": "level", "section": "maps", "editors": ["form"], "agent": "artist"}),
+    );
+    assert!(
+        maps.starts_with("Done: built the level editor maps, in place of the label its root held."),
+        "{maps}"
+    );
+    let doc = rig.doc("stats");
+    assert_eq!(doc["ui"]["children"][0]["children"][1]["id"], "maps");
+    let (report, error) = rig.checked("stats", "Stats");
+    assert!(!error, "{report}");
 }

@@ -12,6 +12,15 @@
 //! - **Empty.** The same panel with no items, where only buttons and forms
 //!   can be used.
 //!
+//! A button is clicked only while a user could press it: a disabled one
+//! (its `disabled` port, its `enabled` port, or its `disabled` prop until
+//! either is fed) is passed over, as the renderer passes over a press of
+//! it. A Play button rightly disabled until a level with a map was picked
+//! was clicked anyway, its command refused its empty param, and the repair
+//! that followed let an empty param through and undid the disabling to
+//! pass. A button that starts disabled and that nothing ever enables is an
+//! error of its own, so passing over one hides nothing.
+//!
 //! The rules ([`Rule`]), each an error the builder sees:
 //!
 //! - nothing the panel does may raise an engine error (a transform that
@@ -44,7 +53,9 @@
 //! - one event starts one command: the next starts from the exit of the one
 //!   before, never side by side with it;
 //! - a command's exit or state record is never piped straight into a text,
-//!   code or markdown element, which would show it as raw JSON.
+//!   code or markdown element, which would show it as raw JSON;
+//! - a button that starts disabled is enabled by something, or no one can
+//!   ever press it.
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
@@ -279,6 +290,8 @@ struct Control {
     label: String,
     /// Where it is in the document.
     at: String,
+    /// Whether it starts disabled (a button's `disabled` prop).
+    starts_disabled: bool,
 }
 
 impl Graph {
@@ -347,6 +360,7 @@ impl Graph {
                     kind: element.kind.clone(),
                     label,
                     at: at.to_owned(),
+                    starts_disabled: element.props.get("disabled") == Some(&Value::Bool(true)),
                 });
             }
         });
@@ -514,6 +528,9 @@ impl<'a> Run<'a> {
             if !control.picks() && shown.is_none() {
                 shown = Some(self.updates.len());
             }
+            if !self.pressable(control) {
+                continue;
+            }
             let Some(events) = self.event_of(control, Pick::First) else {
                 continue;
             };
@@ -533,7 +550,12 @@ impl<'a> Run<'a> {
                     self.use_control(events);
                 }
             }
+            // One disabled now, with the last item picked, was pressable
+            // with the first and reached nothing: it stays told.
             for (control, left, ran) in &mut unfired {
+                if !self.pressable(control) {
+                    continue;
+                }
                 let fired = self.use_control(self.act_event(control));
                 left.retain(|sink| !fired.acts.iter().any(|(node, _)| node == sink));
                 for (node, produced) in fired.ran {
@@ -582,6 +604,9 @@ impl<'a> Run<'a> {
             .iter()
             .any(|control| !graph.reaches(&control.id, &elements).is_empty());
         for control in &uses {
+            if !self.pressable(control) {
+                continue;
+            }
             let fired = self.use_control(self.act_event(control));
             let doing = format!("using {} ({}) with no items", control.label, control.id);
             engine_errors(&fired, &doing, report);
@@ -598,6 +623,22 @@ impl<'a> Run<'a> {
             ));
         }
         snapshot
+    }
+
+    /// Whether a user could press `control` now: anything but a button
+    /// always; a button unless what it was last shown on `enabled` (which
+    /// overrides `disabled`) or `disabled` says it is disabled, or, shown
+    /// neither, it starts disabled.
+    fn pressable(&self, control: &Control) -> bool {
+        if control.kind != "button" {
+            return true;
+        }
+        let shown = |port: &str| self.shown.get(&(control.id.clone(), port.to_owned()));
+        match (shown("enabled"), shown("disabled")) {
+            (Some(enabled), _) => enabled.as_bool() != Some(false),
+            (None, Some(disabled)) => disabled.as_bool() != Some(true),
+            (None, None) => !control.starts_disabled,
+        }
     }
 
     /// The events using `control` sends, as the renderer would: a click, a

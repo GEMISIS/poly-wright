@@ -183,10 +183,23 @@ fn rename_schemas(value: &mut Value, renamed: &[(String, String)]) {
     }
 }
 
+/// What [`merge`]'s answer `said` adds to making the section: the labels
+/// it took the place of, or nothing.
+pub(crate) fn beyond(said: &str) -> &str {
+    said.find(", in place of")
+        .and_then(|at| said.get(at..))
+        .unwrap_or_default()
+}
+
 /// Merge `part`, a recipe namespaced by `section`, into `doc` as that
 /// section: its root element becomes the section's (in place of an empty
 /// one the panel declared, or added under `parent`), with its nodes,
 /// schemas, pipes and edits. Nothing changes when one of its ids is taken.
+///
+/// A root that holds only labels (texts with no id, which nothing can
+/// feed) counts as empty, and the answer says they went: a skeleton laid
+/// out tabs, each tab's column with its name in a text, and every item
+/// editor meant for a tab was refused.
 pub(crate) fn merge(
     doc: &mut Value,
     part: &Value,
@@ -196,16 +209,20 @@ pub(crate) fn merge(
     let mut merged = doc.clone();
     let mut root = part["ui"].clone();
     root["id"] = json!(section);
+    let mut labels = 0;
     match panel_doc::find(&merged, section, false) {
         Some(panel_doc::Place::Element(at)) => {
-            let empty = merged
-                .pointer(&at)
-                .map(|held| held["children"].as_array().is_none_or(Vec::is_empty));
-            if empty != Some(true) {
+            let held = merged.pointer(&at).map(|held| held["children"].clone());
+            let held: Vec<Value> = held
+                .and_then(|held| held.as_array().cloned())
+                .unwrap_or_default();
+            let label = |child: &Value| child["kind"] == "text" && child["id"].is_null();
+            if !held.iter().all(label) {
                 return Err(format!(
                     "the section {section} holds elements already: make the recipe a section of its own"
                 ));
             }
+            labels = held.len();
             let taken: Vec<String> = panel_doc::all_ids(&merged)
                 .into_iter()
                 .filter(|id| id != section)
@@ -267,7 +284,12 @@ pub(crate) fn merge(
         }
     }
     *doc = merged;
-    Ok(format!("made the recipe the section {section}"))
+    let said = format!("made the recipe the section {section}");
+    Ok(match labels {
+        0 => said,
+        1 => format!("{said}, in place of the label its root held"),
+        many => format!("{said}, in place of the {many} labels its root held"),
+    })
 }
 
 #[cfg(test)]

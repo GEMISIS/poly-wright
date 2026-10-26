@@ -76,12 +76,44 @@ fn a_recipe_becomes_a_section_in_place_of_its_empty_root() {
     assert_eq!(doc["edits"], json!(["entry"]));
 }
 
+/// A skeleton laid out tabs, each tab's column with its name in a text,
+/// and every item editor meant for a tab was refused for it: labels no one
+/// can feed make way for the part, and the answer says so.
+#[test]
+fn a_root_that_holds_only_labels_takes_the_part_in_their_place() {
+    let board = part("item-board", "cast");
+    for (labels, said) in [
+        (
+            json!([{"kind": "text", "text": "Cast"}]),
+            "made the recipe the section cast, in place of the label its root held",
+        ),
+        (
+            json!([{"kind": "text", "text": "Cast"}, {"kind": "text", "text": "Who is in it"}]),
+            "made the recipe the section cast, in place of the 2 labels its root held",
+        ),
+    ] {
+        let mut doc = crate::panel_doc::blank("p", "P");
+        doc["ui"]["children"] = json!([{"kind": "column", "id": "cast", "children": labels}]);
+        assert_eq!(merge(&mut doc, &board, "cast", None), Ok(said.into()));
+        assert_ne!(doc["ui"]["children"][0]["children"][0]["text"], "Cast");
+    }
+    // A text with an id may be fed: it stays, and so does the section.
+    let mut doc = crate::panel_doc::blank("p", "P");
+    doc["ui"]["children"] = json!([{"kind": "column", "id": "cast", "children": [
+        {"kind": "text", "id": "cast-note", "text": "Cast"}
+    ]}]);
+    assert!(
+        merge(&mut doc, &board, "cast", None)
+            .unwrap_err()
+            .contains("holds elements already")
+    );
+}
+
 #[test]
 fn a_section_that_can_t_take_the_recipe_is_left_as_it_was() {
     let base = || {
         let mut doc = crate::panel_doc::blank("p", "P");
-        doc["ui"]["children"] =
-            json!([{"kind": "column", "id": "full", "children": [{"kind": "text", "text": "x"}]}]);
+        doc["ui"]["children"] = json!([{"kind": "column", "id": "full", "children": [{"kind": "text", "id": "full-x", "text": "x"}]}]);
         doc["sources"] = json!({"node": {"kind": "state", "key": "k"}, "log-app-log": {"kind": "state", "key": "x"}});
         doc
     };

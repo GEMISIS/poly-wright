@@ -586,6 +586,82 @@ fn editors_are_used_by_changing_and_saving_their_documents() {
     assert!(wrong[0].starts_with("/sinks/relink "), "{wrong:?}");
 }
 
+/// A Play picked button, disabled until a level with a map is open, runs
+/// the game on that map: `guarded` pipes what says so to its disabled
+/// port; `starts_disabled` gives it the prop.
+fn play(guarded: bool, starts_disabled: bool) -> Value {
+    let mut pipes = vec![
+        json!({"from": "entries.value", "to": "open.items"}),
+        json!({"from": "open.rows", "to": "list.value"}),
+        json!({"from": "list.select", "to": "open.select"}),
+        json!({"from": "open.part", "to": "has.part"}),
+        json!({"from": "play.click", "to": "game.run"}),
+        json!({"from": "game.stdout", "to": "log.append"}),
+    ];
+    if guarded {
+        pipes.push(json!({"from": "has.disabled", "to": "play.disabled"}));
+    }
+    json!({
+        "pipeui": 1, "id": "play", "title": "Play", "edits": ["entry"],
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "button", "id": "play", "label": "Play picked", "disabled": starts_disabled},
+            {"kind": "log", "id": "log"}
+        ]},
+        "sources": {"entries": {"kind": "items", "of": "entry"}},
+        "transforms": {
+            "open": {"kind": "builtin", "name": "selection", "config": {"slot": "map", "first": true}},
+            "has": {"kind": "js", "src": "has.js",
+                    "in": {"part": {"mime": "application/json", "optional": true}},
+                    "out": {"disabled": "application/json"}}
+        },
+        "commands": {"game": {"argv": ["./bin/game", "{map}"], "category": "run",
+            "params": {"map": {"from": "open.part", "pointer": "/path", "pattern": ".+\\.json$"}}}},
+        "pipes": pipes
+    })
+}
+
+/// A Play picked button rightly disabled until a level with a map was
+/// picked was clicked anyway, with no items: its command refused its empty
+/// param, and the repair that followed let an empty param through and
+/// undid the disabling to pass. The smoke test presses only what a user
+/// could press; a button left pressable, or one nothing ever enables, is
+/// still refused.
+#[test]
+fn a_button_is_pressed_only_while_a_user_could_press_it() {
+    let has = "export function run(inputs) {\n  const part = inputs.part && inputs.part.json;\n  \
+               const ok = !!(part && typeof part.path === 'string' && /\\.json$/.test(part.path));\n  \
+               return { disabled: { json: !ok } };\n}\n";
+    let assets = pipeui_core::test_support::FakeAssets::new().with("play", "has.js", has);
+    let run = |doc: &Value| {
+        let compiled = compile(doc, &catalog(), &assets).unwrap();
+        smoke(&compiled, &assets, runner(), &world(&[entry()], &[]))
+    };
+    let guarded = run(&play(true, true));
+    for rule in [Rule::Engine, Rule::Unfired, Rule::NeverEnabled] {
+        assert!(broken(&guarded, rule).is_empty(), "{}", guarded.report);
+    }
+    // Left pressable with nothing open, its command refuses the empty map.
+    let open = run(&play(false, false));
+    let refused = broken(&open, Rule::Engine);
+    assert!(
+        refused
+            .iter()
+            .any(|line| line.contains("with no items") && line.contains("\"map\" was refused")),
+        "{}",
+        open.report
+    );
+    // Disabled for good, it is never pressed, and that is refused itself.
+    let stuck = run(&play(false, true));
+    assert!(broken(&stuck, Rule::Engine).is_empty(), "{}", stuck.report);
+    let never = broken(&stuck, Rule::NeverEnabled);
+    assert_eq!(never.len(), 1, "{}", stuck.report);
+    assert!(
+        never[0].contains("play starts disabled and nothing ever enables it"),
+        "{never:?}"
+    );
+}
+
 #[test]
 fn an_animation_saves_a_bundle_in_a_smoke_run() {
     let saved = super::uses::edited("animation", Some(&json!({"states": []})));

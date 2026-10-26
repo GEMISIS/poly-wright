@@ -165,6 +165,55 @@ const TOPICS: &[Topic] = &[
     ),
 ];
 
+/// The elements a part PolyWright's builders build whole covers, each with
+/// what to call instead of wiring it by hand. Builders read an element's
+/// topic just before they add it, and in the last live run every one that
+/// read `badge` or `button` then wired them by hand.
+const ELEMENT_PARTS: &[(&[&str], &str)] = &[
+    (
+        &["badge"],
+        "An agent's live status badge is polywright__panel_block {\"block\": \"agent_status\", \
+         \"agent\"}, and a command's state badge comes with the command block, both fed; a \
+         badge wired by hand that the check calls static is replaced in its place with \
+         {\"block\": \"agent_status\", \"replace\": \"<its id>\", \"agent\"}.",
+    ),
+    (
+        &["button"],
+        "A button that runs a command (the command block), makes or remakes an item (the \
+         generate block, or polywright__panel_item_editor with the agent) or opens a file or \
+         another panel (the open block) comes built and wired: polywright__panel_block.",
+    ),
+    (
+        &["image", "audio", "video"],
+        "The open item's picture, sound or clip is polywright__panel_block {\"block\": \
+         \"media_preview\", \"kind\", \"open\"}.",
+    ),
+    (
+        &["table", "select", "form"],
+        "A list of one kind's items, the selection that keeps which is open and its form are \
+         one call: polywright__panel_item_editor {\"kind\", \"section\", \"editors\": [\"form\"], \
+         \"agent\"}.",
+    ),
+    (
+        &["raster", "tile_grid", "lanes", "animation"],
+        "An editor of an item's part, with its tools, colors, undo, Save and saved badge, bound \
+         to the open item, is polywright__panel_item_editor with this editor in \"editors\".",
+    ),
+    (
+        &["log"],
+        "A command's output in a log comes with its button and state in the command block: \
+         polywright__panel_block {\"block\": \"command\", \"command\", \"log\": true}.",
+    ),
+];
+
+/// The note an element's topic starts with when a part covers it.
+fn part_note(element: &str) -> Option<&'static str> {
+    let found = ELEMENT_PARTS
+        .iter()
+        .find(|(names, _)| names.contains(&element));
+    found.map(|(_, note)| *note)
+}
+
 /// The text of the parts `picks` name in `blocks`, in order.
 fn gather(blocks: &[Block], picks: &[Pick]) -> String {
     let mut text = String::new();
@@ -249,10 +298,13 @@ pub(crate) fn topic_of(full: &str, name: &str) -> Result<String, String> {
     if let Some((_, _, picks)) = TOPICS.iter().find(|(topic, _, _)| *topic == wanted) {
         return Ok(gather(&blocks, picks));
     }
-    if let Some((_, block)) =
+    if let Some((element, block)) =
         elements(&blocks).find(|(element, _)| element.replace('_', "-") == wanted)
     {
-        return Ok(block.text.clone());
+        return Ok(match part_note(element) {
+            Some(note) => format!("Built for you: {note}\n\n{}", block.text),
+            None => block.text.clone(),
+        });
     }
     let mut names: Vec<&str> = TOPICS.iter().map(|(topic, _, _)| *topic).collect();
     names.extend(elements(&blocks).map(|(element, _)| element));

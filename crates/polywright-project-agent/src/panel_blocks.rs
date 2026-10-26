@@ -46,8 +46,14 @@ pub(crate) const BLOCKS: [&str; 5] = [
 pub(crate) struct Asked {
     /// The block, of [`BLOCKS`].
     pub(crate) block: String,
-    /// Its id: its root element's, and the prefix of everything it adds.
+    /// Its id: its root element's, and the prefix of everything it adds;
+    /// `replace`'s when left out.
+    #[serde(default)]
     pub(crate) id: String,
+    /// The element it takes the place of, by id: a badge or button wired by
+    /// hand, which goes with its pipes.
+    #[serde(default)]
+    pub(crate) replace: Option<String>,
     /// What its button or heading says, where it has one.
     #[serde(default)]
     pub(crate) label: Option<String>,

@@ -15,8 +15,10 @@
 #
 # plan_panel (the skeleton) makes the panel with PolyWright's structured
 # tools: a recipe with values (panel_from_recipe), an item kind's editor
-# (panel_item_editor), or, for a panel too big for one builder, sections
-# (panel_sections), each with its purpose and interface. A simple panel goes
+# (panel_item_editor, one per kind) and blocks (panel_block), or, for a
+# panel too big for one builder, sections (panel_sections), each with its
+# parts (an item editor and blocks, which PolyWright builds in it at once),
+# its purpose beyond them and its interface. A simple panel goes
 # straight to build_panel. Sections are built at once, each by a
 # build_section worker scoped to its own part (its tools refuse anything
 # else, and its submission is judged by PolyWright's validate_section),
@@ -261,27 +263,33 @@ editors, sources, sinks, transforms, commands): its answer lands in
 `guides_read`.
 
 You never write the panel's file: PolyWright's tools write it, each change
-checked before it is written, and answer with the panel's outline. Make the
-panel's skeleton, then hand it on:
+checked before it is written, and answer with the panel's outline. Build
+the panel from PolyWright's parts, each one call that comes wired the one
+way that passes the check, and wire by hand only what no part covers:
 - One recipe fits: polywright__panel_from_recipe with your panel's id, the
   recipe and its params (title, paths, commands, the kind and agent).
-- The panel edits one kind of the project's items: polywright__panel_item_editor
-  with the kind, a section id (it names everything it adds), the editors
-  (form, raster, tile_grid, lanes, animation for an animated part) and the
-  agent that makes the kind. It
-  wires the selection, the list, each editor bound to the open item, and
-  Generate new and Regenerate on the open item: never wire those by hand.
+- Each kind of the project's items the panel lists, edits or reviews:
+  polywright__panel_item_editor, one call per kind, with the kind, a
+  section id (it names everything it adds), the editors (form, raster,
+  tile_grid, lanes, animation for an animated part; form alone to review
+  a picture with media_preview beside it) and the agent that makes the
+  kind. It builds the list, the selection (<section>-open), each editor
+  bound to the open item and saved, and with the agent Generate new,
+  Regenerate and the agent's live badge; without one, New: never wire
+  those by hand. A panel of two
+  kinds is two item editors: add the tabs or split first with an empty
+  column per kind ({"kind":"tabs","labels":[...],"children":[{"kind":
+  "column","id":"cast","children":[]},...]}), each column's id the item
+  editor's section.
 - A common part: polywright__panel_block, one call each, several in one
   reply: an agent's status badge (agent_status), a command's button with
   its state and log (command), Generate new and Regenerate on the open
   item (generate, with the item editor's <section>-open as `open`), a
   media preview of the open item's picture, sound or clip
   (media_preview), and a button that opens a file or another panel
-  (open). Each comes built and wired the one way that passes the check:
-  never wire one of these by hand.
-- Small changes after these, and what no block covers:
-  polywright__panel_add_node, panel_patch, panel_connect and the rest, by
-  id.
+  (open). Never wire one of these by hand.
+- What no part covers: polywright__panel_add_node, panel_patch,
+  panel_connect and the rest, by id.
 Then take the `finish` edge.
 
 You have a few replies: the skeleton, not the finished panel. A tool's
@@ -290,15 +298,24 @@ editor made with panel_node. Read guide topics only for an element you are
 about to add, all of them in one reply. An agent's or a command's badge is
 a block, never one you feed by hand.
 
-A panel too big for one builder (several editors, a toolbar, a list, a
-preview that each take real work) is split into sections instead: lay out
-the root (panel_add_node, or a recipe or item editor for one part), then
-call polywright__panel_sections once, last, with two to five sections, each
-with its id, purpose, and interface: `exports` (its own node.port others
-read, such as list-open.subject), `inputs` (its own ports others drive) and
-`uses` (others' ports it reads or drives). Every id in a section starts
-with its id and "-". Then take the `sections` edge. Builders of their own
-build the sections at once, each held to its own.
+Most panels are their item editors and blocks, and need no sections. A
+panel too big for one builder (parts no item editor or block covers that
+each take real work) is split into sections instead: lay out the root
+(panel_add_node, or a recipe for one part), then call
+polywright__panel_sections once, last, with two to five sections, each with
+its id, its `parts`, its purpose, and its interface. `parts` are what
+PolyWright builds in it at once, wired, as their tools take them: first,
+for a kind's list and editor, {"block": "item_editor", "kind", "editors",
+"agent"}, then any blocks, {"block": "agent_status", "agent"},
+{"block": "generate", "kind", "agent"}, {"block": "media_preview", "kind",
+"slot"}, {"block": "command", "id", "command", "log"}, {"block": "open",
+"to_panel"}; [] when none fits. The purpose says only what its parts
+don't cover, never a part in words. Its interface: `exports` (its own
+node.port others read, such as cast-open.subject from an item editor in
+cast), `inputs` (its own ports others drive) and `uses` (others' ports it
+reads or drives). Every id in a section starts with its id and "-". Then
+take the `sections` edge. Builders of their own build the rest of the
+sections at once, each held to its own.
 
 For a live view, start from the live-preview or level-editor recipe: the
 command with `surface` runs the exact argv your brief gives. Never write the
@@ -407,18 +424,20 @@ tool_routing = { default_region = "conversation", tool_regions = { read_file = "
 system_prompt = """
 You build one section of a panel of PolyWright's workspace. `task` names
 your section's brief: read it first, with read_file. It says the panel, your
-section, what it is for, its interface (what you export, the inputs you
-take, what you use of other sections) and the panel as it stands.
+section, what it is for, the parts PolyWright built in it already (keep
+them: they are wired, and pass the check), the calls that build the rest,
+its interface (what you export, the inputs you take, what you use of other
+sections) and the panel as it stands.
 
-Build it with PolyWright's tools, passing "panel" and "section" every time:
-polywright__panel_item_editor or panel_from_recipe for a whole part,
-panel_block for a common part (an agent's status, a command's button and
-state, Generate and Regenerate, a media preview of the open item, an Open
-button; its id <section>-..., its parent your section's element), and only
-for what no block covers panel_add_node (elements under your section's
-element), panel_connect, panel_patch, panel_remove_node and
-panel_disconnect. Make several calls in one reply: each reply is one of
-your few turns. Each change is checked
+Build the rest with PolyWright's tools, passing "panel" and "section" every
+time: polywright__panel_item_editor (in an empty section) or
+panel_from_recipe for a whole part, panel_block for a common part (an
+agent's status, a command's button and state, Generate and Regenerate, a
+media preview of the open item, an Open button; its id <section>-..., its
+parent your section's element), and only for what no part covers
+panel_add_node (elements under your section's element), panel_connect,
+panel_patch, panel_remove_node and panel_disconnect. Make several calls in
+one reply: each reply is one of your few turns. Each change is checked
 before it is written and answered with your section's outline and its
 problems: read those, never the panel's file. Name everything you add
 <section>-... . A transform's script goes in the panel's folder
@@ -437,7 +456,10 @@ Every badge and progress bar is fed, or the check refuses it as static:
 an agent's badge is polywright__panel_block {"block": "agent_status", "id":
 "<section>-agent", "agent": "<agent>", "parent": "<section>"}, and a
 command's button and badge is the command block, both fed as they come. A
-label that never changes is a text, not a badge.
+badge the check calls static is fixed by the call its line names, such as
+{"block": "agent_status", "replace": "<its id>", "agent": "<agent>"},
+which puts the block in its place. A label that never changes is a text,
+not a badge.
 
 Each answer ends with what is left before you submit: your section's
 errors, the interface it has not joined yet, and what the check refuses
@@ -568,8 +590,10 @@ names, with the open item as its target, never media written as text.
 Every badge and progress bar is fed, or the check refuses it as static:
 an agent's badge is polywright__panel_block {"block": "agent_status", "id":
 "agent-state", "agent": "<agent>"}, and a command's button and badge is
-the command block, both fed as they come. A label that never changes is a
-text, not a badge.
+the command block, both fed as they come. A badge the check calls static
+is fixed by the call its line names, such as {"block": "agent_status",
+"replace": "<its id>", "agent": "<agent>"}, which puts the block in its
+place. A label that never changes is a text, not a badge.
 
 Items: which item is open is the selection builtin's, never a script's, and
 every editor of an item is bound to its subject: panel_item_editor wires

@@ -397,6 +397,7 @@ fn a_panel_that_never_settles_stops_at_the_limit_and_timers_run_out() {
         kind: "button".to_owned(),
         label: "B".to_owned(),
         at: "/ui".to_owned(),
+        starts_disabled: false,
     };
     let fired = run.use_control(run.act_event(&control));
     assert_eq!(fired.errors.len(), 1);

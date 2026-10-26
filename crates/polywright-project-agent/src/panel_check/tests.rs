@@ -566,7 +566,9 @@ fn a_builder_reads_a_topic_of_the_panel_format_when_it_needs_it() {
         json!(["topic"])
     );
     let whole = answers[1]["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(whole.starts_with("## button"), "{whole}");
+    // A button a block builds says so first.
+    assert!(whole.starts_with("Built for you: "), "{whole}");
+    assert!(whole.contains("\n\n## button"), "{whole}");
     assert_eq!(answers[1]["result"]["isError"], false);
     for missing in [&answers[2], &answers[3]] {
         let text = missing["result"]["content"][0]["text"].as_str().unwrap();

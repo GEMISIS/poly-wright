@@ -154,6 +154,15 @@ fn the_panel_planner_plans_from_the_jobs_and_says_which_each_panel_covers() {
     );
     assert!(plan.contains("bind to the real items"), "{plan}");
     assert!(plan.contains("gaps a review found"), "{plan}");
+    // Each brief names its blocks as their tools take them, an item editor
+    // per kind, so its builder builds them, not what they say in words.
+    for phrase in [
+        "its blocks, one line each as its tool takes it",
+        "`item_editor kind=<kind> editors=[form] agent=<agent>`, two kinds being two item editors",
+        "`agent_status agent=<agent>`",
+    ] {
+        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
+    }
     let summary = prompt_words(designer_stage(graph, "summary"));
     assert!(summary.contains("- jobs: the ids of the jobs"), "{summary}");
     let schema = terminal(graph)["output"]["schema"].clone();
