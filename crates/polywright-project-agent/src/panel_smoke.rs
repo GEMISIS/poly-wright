@@ -73,8 +73,10 @@ use pipeui_core::host::{
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::{ContentHash, Payload};
 use pipeui_core::wellknown::{EVENT, Event as UiEvent, Subject};
+use polywright_core::kind::KindCatalog;
 use polywright_core::pipe_items::{self, ITEMS, ItemNew, ItemPatch};
 use polywright_core::pipe_status::{AgentState, AgentStatus};
+use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Value, json};
 
 pub(crate) use host::reader;
@@ -169,7 +171,34 @@ pub fn panel_states(
     items: BTreeMap<String, Value>,
 ) -> PanelStates {
     let world = World::new(items, None, Arc::new(|_| None));
-    let smoke = smoke_document(doc, assets, runner, &world);
+    states_in(doc, assets, runner, &world)
+}
+
+/// [`panel_states`] in the project at `root`, as its visual check draws
+/// it: its kinds and items as its store holds them (samples for a kind with
+/// none), each part an `item_part` sink is pointed at read from its files,
+/// and every agent ready.
+pub fn project_panel_states(
+    doc: &Value,
+    assets: &dyn AssetReader,
+    runner: &dyn TransformRunner,
+    root: &std::path::Path,
+) -> PanelStates {
+    let store = FsStateStore::new(root);
+    let kinds = KindCatalog::with_project(store.load_kinds().unwrap_or_default()).0;
+    let read = reader(None, root.to_path_buf());
+    let world = World::of_project(&store, root, &kinds, None, read);
+    states_in(doc, assets, runner, &world)
+}
+
+/// What the panel document `doc` shows in `world`.
+fn states_in(
+    doc: &Value,
+    assets: &dyn AssetReader,
+    runner: &dyn TransformRunner,
+    world: &World,
+) -> PanelStates {
+    let smoke = smoke_document(doc, assets, runner, world);
     PanelStates {
         compiled: smoke.compiled,
         empty: smoke.empty,

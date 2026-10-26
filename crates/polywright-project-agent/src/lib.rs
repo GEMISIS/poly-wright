@@ -132,7 +132,7 @@ mod versions;
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use look_desk::LOOK_WAIT;
 pub use panel_look::{PanelCamera, ProjectFiles, SHOT_SIZE};
-pub use panel_smoke::{PanelStates, panel_states};
+pub use panel_smoke::{PanelStates, panel_states, project_panel_states};
 pub use pipeui::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;
 
