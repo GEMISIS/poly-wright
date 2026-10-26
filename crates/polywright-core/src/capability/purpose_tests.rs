@@ -475,3 +475,68 @@ fn the_providers_unverified_models_ride_along_in_the_offer_the_table_makes() {
     assert_eq!(offer.provider.id, "google");
     assert_eq!(offer.models, vec![other]);
 }
+
+fn user_rule(models: &[&str], purpose: Option<&str>) -> RouteRule {
+    RouteRule {
+        source: RuleSource::User,
+        ..old_rule(models, purpose)
+    }
+}
+
+fn effect() -> StageNeed {
+    StageNeed {
+        stage: "render_effect".to_string(),
+        writes: vec!["audio/*".to_string()],
+        purpose: Some("sound_effect".to_string()),
+        ..StageNeed::default()
+    }
+}
+
+fn routed_model(need: &StageNeed, rules: Vec<RouteRule>, models: &[ModelInfo]) -> Option<String> {
+    let providers = [provider("google", true), provider("acme", true)];
+    let user = MediaRouting {
+        rules,
+        unfit: Vec::new(),
+    };
+    let routed = resolve_routed(
+        need,
+        &catalog(models, &providers),
+        Scope::Agent,
+        (&MediaRouting::default(), &user),
+    );
+    routed.pick.route().map(|route| route.model.clone())
+}
+
+#[test]
+fn a_purposeless_rule_for_a_music_model_does_not_take_sound_effects() {
+    let models = [lyria(true), mystery()];
+    let rule = user_rule(&["lyria-3-pro-preview"], None);
+    assert_eq!(
+        routed_model(&effect(), vec![rule.clone()], &models),
+        Some("tunesmith-1".to_string())
+    );
+    assert_eq!(
+        routed_model(&music("render"), vec![rule], &models),
+        Some("lyria-3-pro-preview".to_string())
+    );
+}
+
+#[test]
+fn a_purposeless_rule_that_only_names_unfit_models_yields_to_the_next_rule() {
+    let models = [lyria(true), mystery()];
+    let rules = vec![
+        user_rule(&["lyria-3-pro-preview"], None),
+        user_rule(&["tunesmith-1"], None),
+    ];
+    assert_eq!(
+        routed_model(&effect(), rules, &models),
+        Some("tunesmith-1".to_string())
+    );
+}
+
+#[test]
+fn a_rule_for_a_purpose_never_picks_a_model_unfit_for_it() {
+    let models = [lyria(true)];
+    let rule = user_rule(&["lyria-3-pro-preview"], Some("sound_effect"));
+    assert_eq!(routed_model(&effect(), vec![rule], &models), None);
+}
