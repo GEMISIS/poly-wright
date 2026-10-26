@@ -897,7 +897,7 @@ fn an_accepted_live_view_has_the_coder_add_its_client_once_the_scaffold_landed()
         record.live_view.as_deref(),
         Some("the game, run as [\"./game\"], in C++")
     );
-    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1);
     finish_scaffold(&h, &task, TaskStatus::Succeeded);
     let started = h.rig.backend.wait_started(2);
     let coder = &started[1];
@@ -989,7 +989,7 @@ fn a_coder_that_cannot_start_is_a_warning_and_the_project_still_opens() {
         seen.iter()
             .any(|e| matches!(e, Event::CreationFinished { .. }))
     });
-    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1);
     h.stop();
 }
 

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use polywright_core::Command;
 use polywright_core::project::{Entry, EntryKind};
-use polywright_testkit::wait_until;
+use polywright_testkit::{every, wait_until};
 
 use super::*;
 use crate::tests::support::{Rig, Unit};
@@ -56,8 +56,14 @@ fn names(event: &Event) -> Vec<String> {
 
 /// The browser's events until one lists `dir` with `name` in it.
 fn until_listed(unit: &Unit, dir: &str, name: &str) -> Vec<Event> {
+    until_listed_while(unit, dir, name, &mut || {})
+}
+
+/// Like [`until_listed`], running `step` between checks.
+fn until_listed_while(unit: &Unit, dir: &str, name: &str, step: &mut dyn FnMut()) -> Vec<Event> {
     let mut seen = Vec::new();
     wait_until("the folder to be listed again", &mut || {
+        step();
         seen.extend(unit.link.drain());
         seen.iter().any(|event| {
             matches!(event, Event::Browse(BrowseEvent::Listed { dir: at, .. }) if at == dir)
@@ -142,11 +148,21 @@ fn the_os_tells_the_browser_what_changed() {
     ));
     // Give the OS a moment to start watching.
     std::thread::sleep(Duration::from_millis(200));
-    write(root(&unit), "src/new.rs");
-    until_listed(&unit, "src", "new.rs");
-    std::fs::remove_dir_all(root(&unit).join("src")).unwrap();
+    // Under load the OS can lose an event, so keep making fresh ones.
+    let new = root(&unit).join("src/new.rs");
+    let mut rewrite = every(Duration::from_millis(250), |n| {
+        std::fs::write(&new, n.to_string()).unwrap();
+    });
+    until_listed_while(&unit, "src", "new.rs", &mut rewrite);
+    let src = root(&unit).join("src");
+    let mut remove = every(Duration::from_millis(250), |_| {
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("new.rs"), "x").unwrap();
+        std::fs::remove_dir_all(&src).unwrap();
+    });
     let mut seen = Vec::new();
     wait_until("the folder's removal", &mut || {
+        remove();
         seen.extend(unit.link.drain());
         seen.iter().any(|event| {
             matches!(

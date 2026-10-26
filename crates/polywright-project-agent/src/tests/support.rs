@@ -1353,6 +1353,22 @@ impl Harness {
         });
     }
 
+    /// Like [`Self::until`], running `step` between checks.
+    pub(crate) fn until_while(
+        &mut self,
+        what: &str,
+        step: &mut dyn FnMut(),
+        ready: &dyn Fn(&[Event]) -> bool,
+    ) {
+        let link = self.link.as_ref().unwrap();
+        let seen = &mut self.seen;
+        wait_until(what, &mut || {
+            step();
+            seen.extend(link.drain());
+            ready(seen)
+        });
+    }
+
     /// Every event since the harness started.
     pub(crate) fn all(&mut self) -> Vec<Event> {
         let link = self.link.as_ref().unwrap();
