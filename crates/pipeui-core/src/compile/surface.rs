@@ -28,6 +28,12 @@ pub(super) fn command_ports(
     command: &Command,
 ) -> (Vec<ResolvedPort>, Vec<ResolvedPort>) {
     let mut accepts = fixed_ports(fixed::COMMAND_ACCEPTS);
+    // A command that changes things or costs runs only from what the user
+    // does.
+    let user_only = command.category.category().user_only();
+    for port in accepts.iter_mut().filter(|port| port.name == "run") {
+        port.user_only = user_only;
+    }
     let mut emits = fixed_ports(fixed::COMMAND_EMITS);
     let base = pointer::push(&at("commands", id), "ports");
     if command.surface.is_none() {

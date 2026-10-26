@@ -515,6 +515,7 @@ fn collected_text_takes_the_consumers_type() {
         mimes: vec![MimePattern::parse("application/json").unwrap()],
         mode: PortMode::Value,
         schema: None,
+        user_only: false,
     };
     assert_eq!(
         types::collect_label(&[Mime::parse("image/png").unwrap()], &image),
@@ -1037,6 +1038,7 @@ fn only_concrete_types_are_produced() {
         ],
         mode: PortMode::Value,
         schema: None,
+        user_only: false,
     };
     assert_eq!(
         types::collect_label(&[Mime::text_plain()], &mixed),

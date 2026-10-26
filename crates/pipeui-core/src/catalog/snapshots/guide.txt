@@ -735,7 +735,7 @@ Ports are declared in "in" and "out". JS: export function run(inputs) where each
 
 - Arguments and env values may hold {param} placeholders ({{ and }} are literal braces); env names are literal. Every placeholder needs a param: {"from": "node.port", "pointer": "/field", "pattern": "[a-z0-9-]+"} or {..., "enum": ["a", "b"]}. A value that doesn't fully match is refused, and the command doesn't run.
 - category decides approval. check (verify or test anything), make (build, render, export or convert locally), edit (change the project's files) and run (run something locally) follow the project's autonomy (the user may "always allow" them); external (anything that leaves the machine: publish, upload, deploy, send), spending and destructive always ask.
-- Anything can run a command: a click, a trigger (a file change, a timer, another command's exit). Triggers from anything but an element wait min_interval_ms (default 1000) between runs, so a command that rewrites the files that trigger it can't loop.
+- A check, make or run command can run from anything: a click, a trigger (a file change, a timer, another command's exit, the panel opening). Triggers from anything but an element wait min_interval_ms (default 1000) between runs, so a command that rewrites the files that trigger it can't loop. An edit, external, spending or destructive command runs only from what the user does (see Pipes and types): a trigger or pipe that sends on its own is an error.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe state to a button's busy or a progress element.
 - With "surface" (see Live views) it also emits surface, title and cursor, accepts input and size, and takes its app's own "ports": {"in": {...}, "out": {...}}, declared like a webview's. ports without surface is an error.
 
@@ -770,7 +770,7 @@ Command fields:
 
 ## file
 Writes a project file (accepts write): validated, conflict-checked, JSON pretty-printed. Emits written, conflict, error.
-ports: accepts write (any); emits written (event file-ref), conflict (any), error (event error)
+ports: accepts write (any, user only); emits written (event file-ref), conflict (any), error (event error)
 - path* (project path): The file.
 - mime (media type): Its type; from the extension when absent. A schema is validated on every write.
 - create (bool): Whether it may create the file when it doesn't exist.
@@ -784,13 +784,13 @@ ports: accepts set (json)
 
 ## agent
 Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.
-ports: accepts send (event any)
+ports: accepts send (event any, user only)
 - label (non-empty string): What the message is labelled with in chat.
 - mode (ask | change): ask (default): a message for chat; change: a change to make to the project, such as a mock's edits as JSON saying what should differ.
 
 ## notify
 Shows a desktop notification (accepts send).
-ports: accepts send (event text/plain, json)
+ports: accepts send (event text/plain, json, user only)
 - title (non-empty string): The notification's title; the panel's when absent.
 
 ## open
@@ -824,6 +824,7 @@ A project file, scrolled to a line and column when given.
 - "application/json; schema=<name>" names a schema in "schemas". When both ends name a schema (or the producer is a well-known type), the producer's must be at least as strict as the consumer's. Otherwise values are checked when they arrive; file sinks always validate.
 - "via": ["t1", "t2"] runs a pipe through transforms that each have one input and one output. "debounce_ms" waits for quiet before passing a value on.
 - Cycles are allowed only through storage: a state or file sink and the source that reads it back. Anything else that feeds itself is an error.
+- Only the user starts work or changes things. A port marked user only (a file sink's write, an agent or notify sink's send, a host sink's action such as a dispatch, an edit, external, spending or destructive command's run) takes only what the user does: an element's event or value, straight or through transforms whose "fire" inputs (all of them, when it names none) are fed only so, or the event a host sink answers such an action with (item_create's created). A pipe into one from anything that sends on its own is an error: a source, a selection's item or rows (they follow every refresh of the list), a timer, a command's output, a debounced pipe, or a transform any of them fires. It would act whenever the panel opens or its data changes. Pipe the button's click to it, through a transform that fires only on the click ("fire": ["click"]) and reads the open item from another input.
 - Buttons do things by piping click to a command's run; never route actions through chat. The agent sink is the one explicit way to message the agent. Its mode says what the message is: ask (the default), a message for chat; change, a change for the agent to make to the project, such as an "Apply to project" button sending a mock's edits as JSON saying what should differ.
 
 # Well-known types

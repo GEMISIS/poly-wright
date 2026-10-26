@@ -20,6 +20,7 @@ pub(super) const fn port(
         mimes,
         mode,
         doc,
+        user_only: false,
     }
 }
 
@@ -33,7 +34,7 @@ pub const COMMAND_ACCEPTS: &[PortSpec] = &[
         "run",
         ANY,
         Event,
-        "Run it (approval rules apply, whatever sent the signal).",
+        "Run it (approval rules apply, whatever sent the signal); an edit, external, spending or destructive command runs only from what the user does.",
     ),
     port("cancel", ANY, Event, "Stop the running process group."),
 ];
@@ -144,8 +145,9 @@ pub const FILE_SINK_ACCEPTS: &[PortSpec] = &[port(
     "write",
     ANY,
     Value,
-    "Write this as the file's content (validated; JSON pretty-printed).",
-)];
+    "Write this as the file's content (validated; JSON pretty-printed), from what the user does: a form's submit, an editor's save or change, a transform such a port fires.",
+)
+.only_by_user()];
 
 /// What a `file` sink emits.
 pub const FILE_SINK_EMITS: &[PortSpec] = &[
@@ -172,16 +174,18 @@ pub const AGENT_SINK_ACCEPTS: &[PortSpec] = &[port(
     "send",
     ANY,
     Event,
-    "Send this to the project's agent as a message.",
-)];
+    "Send this to the project's agent as a message, from what the user does.",
+)
+.only_by_user()];
 
 /// What a `notify` sink accepts.
 pub const NOTIFY_SINK_ACCEPTS: &[PortSpec] = &[port(
     "send",
     &["text/plain", "application/json"],
     Event,
-    "Show a notification: text, or {\"title\": ..., \"body\": ...}.",
-)];
+    "Show a notification: text, or {\"title\": ..., \"body\": ...}, from what the user does.",
+)
+.only_by_user()];
 
 /// What an `open` sink accepts.
 pub const OPEN_SINK_ACCEPTS: &[PortSpec] = &[port(

@@ -64,6 +64,7 @@ fn the_fake_host_delivers_to_live_subscriptions_and_answers_in_order() {
         kind: "records".to_owned(),
         config: serde_json::Map::new(),
         bound: Vec::new(),
+        by_user: false,
     };
     host.fail_subscribe(PortError::new(PortErrorKind::Io, "down"));
     let (tx, rx) = crossbeam_channel::unbounded();

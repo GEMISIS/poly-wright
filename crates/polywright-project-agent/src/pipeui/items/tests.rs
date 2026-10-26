@@ -126,6 +126,7 @@ fn call(kind: &str, config: Value) -> HostCall {
         kind: kind.to_owned(),
         config: config.as_object().cloned().unwrap(),
         bound: Vec::new(),
+        by_user: false,
     }
 }
 

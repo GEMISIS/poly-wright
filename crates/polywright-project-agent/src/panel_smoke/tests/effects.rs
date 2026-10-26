@@ -274,6 +274,7 @@ fn every_effect_is_carried_out_as_the_fake_host() {
         kind: "item_delete".to_owned(),
         config: serde_json::Map::new(),
         bound: Vec::new(),
+        by_user: false,
     };
     let sent = run.effect(Effect::HostSend {
         run: pipeui_core::engine::RunId(2),
@@ -357,6 +358,7 @@ fn every_effect_is_carried_out_as_the_fake_host() {
             kind: kind.to_owned(),
             config: json!({"of": "entry"}).as_object().cloned().unwrap(),
             bound: Vec::new(),
+            by_user: false,
         };
         host_answer(&call, Some(&value))
     };

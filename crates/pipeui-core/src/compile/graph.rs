@@ -289,6 +289,7 @@ pub(super) fn declared(name: &str, decl: &PortDecl) -> ResolvedPort {
         mimes: vec![MimePattern::Exact(decl.mime.clone())],
         mode: decl.mode,
         schema: decl.mime.schema().map(str::to_owned),
+        user_only: false,
     }
 }
 
@@ -303,6 +304,7 @@ fn spec_port(spec: &PortSpec) -> ResolvedPort {
             .collect(),
         mode: spec.mode,
         schema: None,
+        user_only: spec.user_only,
     }
 }
 

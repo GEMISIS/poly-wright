@@ -97,6 +97,7 @@ const fn port(
         mimes,
         mode,
         doc,
+        user_only: false,
     }
 }
 
@@ -160,8 +161,9 @@ pub const ITEM_UPDATE: HostKind = HostKind {
             "update",
             JSON,
             PortMode::Event,
-            "{\"key\": \"kind/id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: fields are merged (null removes one); refs, when given, replace its links.",
-        ),
+            "{\"key\": \"kind/id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: fields are merged (null removes one); refs, when given, replace its links. Only what the user does: a form's submit, or a transform a click fires.",
+        )
+        .only_by_user(),
         SUBJECT,
     ],
     emits: &[port(
@@ -182,8 +184,9 @@ pub const ITEM_CREATE: HostKind = HostKind {
         "create",
         JSON,
         PortMode::Event,
-        "{\"id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: an id is made when none is given.",
-    )],
+        "{\"id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: an id is made when none is given. Only what the user does: a transform a click fires, or a form's submit.",
+    )
+    .only_by_user()],
     emits: &[port(
         "created",
         ONE_ITEM,
@@ -203,8 +206,9 @@ pub const ITEM_DELETE: HostKind = HostKind {
             "delete",
             &["application/json", "text/plain"],
             PortMode::Event,
-            "{\"key\": \"kind/id\"}, or the key as text.",
-        ),
+            "{\"key\": \"kind/id\"}, or the key as text, from a transform a click fires.",
+        )
+        .only_by_user(),
         SUBJECT,
     ],
     emits: &[port(
@@ -233,8 +237,9 @@ pub const DISPATCH: HostKind = HostKind {
         "dispatch",
         JSON,
         PortMode::Event,
-        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\", \"animation\": {\"state\", \"frame\", \"budget\": \"cheap\"|\"full\"}}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); animation redraws one state or one frame of an animated part (an animation element's state value), cheap drawing 2-4 frames a state; an items value or one item fits too; anything else (a click) starts it on no items. While a run of the same agent on the same items is going, a value is refused, never started twice.",
-    )],
+        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\", \"animation\": {\"state\", \"frame\", \"budget\": \"cheap\"|\"full\"}}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); animation redraws one state or one frame of an animated part (an animation element's state value), cheap drawing 2-4 frames a state; a bare click starts it on no items. Only what the user does reaches it: a button's click, or a transform the click fires that names the open item (its fire is the click); never a selection's item or an items value, which also arrive whenever the list loads or changes. While a run of the same agent on the same items is going, another is refused, never started twice.",
+    )
+    .only_by_user()],
     emits: &[
         port(
             "started",
@@ -284,7 +289,8 @@ pub const ITEM_PART: HostKind = HostKind {
             &["*/*"],
             PortMode::Event,
             "The edited file, of its own type: a native editor's save. It is written where the part's file is (or where the kind keeps it) and recorded on the item; an animation element's save is laid out as the part's sheet or frames and index.",
-        ),
+        )
+        .only_by_user(),
     ],
     emits: &[
         port(
