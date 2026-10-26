@@ -238,3 +238,18 @@ fn a_graph_naming_a_node_it_lacks_finds_nothing_from_it() {
     assert_eq!(set_off(&compiled.nodes, &p("gen.send")), "gen.send");
     assert_eq!(set_off(&compiled.nodes, &p("nobody.send")), "nobody.send");
 }
+
+#[test]
+fn a_port_is_marked_user_only_by_name_and_code() {
+    let port = crate::catalog::PortSpec {
+        name: "go",
+        mimes: &["*/*"],
+        mode: crate::payload::PortMode::Event,
+        doc: "Start it.",
+        user_only: false,
+    };
+    let marked = std::hint::black_box(port).only_by_user();
+    assert!(marked.user_only);
+    assert_eq!(Code::NotByUser.as_str(), "not-by-user");
+    assert_eq!(Code::NotByUser.to_string(), "not-by-user");
+}
