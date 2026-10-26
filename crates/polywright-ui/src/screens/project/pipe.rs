@@ -24,7 +24,7 @@ use std::sync::Arc;
 use eframe::egui::{ColorImage, Context, Ui};
 use pipeui_core::Catalog;
 use pipeui_core::compile::Compiled;
-use pipeui_core::diag::{Diagnostic, Report};
+use pipeui_core::diag::{Code, Diagnostic, Report};
 use pipeui_core::engine::{NodeState, RunId, Update};
 use pipeui_egui::{ImageCache, ImageKey, PanelView, Picture, StandaloneHost, UiState};
 use pipeui_web::PageProblems;
@@ -48,6 +48,12 @@ pub(crate) const BROKEN: &str = "This panel has problems, so it can't run.";
 
 /// The Pipeline drawer's title.
 pub(crate) const PIPELINE: &str = "Pipeline";
+
+/// What a panel says above itself when it tries to start work or change
+/// things with no one asking: PolyWright stops each try, and its problems
+/// say which pipe does it.
+pub(crate) const ON_ITS_OWN: &str = "This panel tries to start work or change things on its \
+    own. PolyWright stops it: open Pipeline below and ask the agent to fix it.";
 
 /// What the Pipeline drawer says before any node reported.
 pub(crate) const NOTHING_RAN: &str = "Nothing has run yet.";
@@ -406,6 +412,10 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
             })
             .unwrap_or_default()
     });
+    if reports.iter().any(|report| acts_alone(report)) {
+        banner(ui, Banner::new(Tone::Warning, ON_ITS_OWN));
+        ui.add_space(space::S8);
+    }
     let folder = folder(panel.storage, id);
     let approvals = ctx
         .model
@@ -514,6 +524,13 @@ fn node_row(ui: &mut Ui, panel: &str, node: &str, state: &NodeState, outbox: &mu
             }));
         }
     });
+}
+
+/// Whether `report` says the panel starts work or changes things on its
+/// own: a pipe the check refuses for it, or a try the engine stopped.
+fn acts_alone(report: &Report) -> bool {
+    let found = report.errors.iter().chain(&report.warnings);
+    found.into_iter().any(|issue| issue.code == Code::NotByUser)
 }
 
 /// The node a diagnostic's pointer names: `jest` in

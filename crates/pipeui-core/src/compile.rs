@@ -47,6 +47,12 @@
 //! - A collected stream whose type the consumer doesn't take is labelled
 //!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
 //!   collected into an `application/json` input is parsed as JSON).
+//! - A port only the user may send to
+//!   ([`crate::catalog::PortSpec::user_only`]) has [`ResolvedPort::user_only`]
+//!   set, as does an edit, external, spending or destructive command's
+//!   `run`. An edge into one that something besides the user could send
+//!   on ([`unasked`]) is a `not-by-user` warning; [`check`] makes it an
+//!   error, and the engine never delivers what it carries.
 //! - [`Compiled::order`] lists node ids so that every edge goes forward,
 //!   except edges into a `state` or `file` sink, which close a cycle
 //!   through storage and are delivered on the next tick, and edges into an

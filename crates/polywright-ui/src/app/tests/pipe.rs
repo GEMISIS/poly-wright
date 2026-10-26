@@ -23,7 +23,7 @@ use crate::model::pipe::tests::{compiled, panel, problem, request};
 use crate::screens::project::pipe::host::{
     ALLOW, ALWAYS_ALLOW, DENY, DONT_ALLOW, RUN_ONCE, placeholder_note, wants,
 };
-use crate::screens::project::pipe::{BROKEN, CANCEL, NOTHING_RAN, PIPELINE};
+use crate::screens::project::pipe::{BROKEN, CANCEL, NOTHING_RAN, ON_ITS_OWN, PIPELINE};
 use crate::tests::fixtures::{TODO_VIEW, view};
 use crate::views::Page;
 
@@ -90,6 +90,38 @@ fn wait(rig: &mut Rig, secs: f32) {
     for _ in 0..steps {
         rig.harness.step();
     }
+}
+
+#[test]
+fn a_panel_that_acts_on_its_own_says_so_above_itself() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(false, vec![tests_panel()]);
+    assert!(!rig.has_label(ON_ITS_OWN));
+    // A try the engine stopped.
+    let mut report = Report::new();
+    let stopped = "This panel tried to set off \"Run\" (jest.run) on its own";
+    report.error(pipeui_core::Diagnostic::new(
+        pipeui_core::Code::NotByUser,
+        "/commands/jest",
+        stopped,
+    ));
+    rig.emit(Event::Pipe(DriverEvent::Diagnostics {
+        panel: "tests".to_owned(),
+        report,
+    }));
+    rig.harness.run();
+    assert!(rig.has_label(ON_ITS_OWN));
+    // A saved panel with a pipe the check refuses for it.
+    let mut saved = panel("saved", Some(compiled(tree())));
+    saved.report.warnings = vec![pipeui_core::Diagnostic::new(
+        pipeui_core::Code::NotByUser,
+        "/pipes/0",
+        "open.item would set off \"Make\" (make.dispatch) on its own",
+    )];
+    let mut rig = rig_with(false, vec![saved]);
+    assert!(rig.has_label(ON_ITS_OWN));
+    rig.click(PIPELINE);
+    assert!(rig.has_label("open.item would set off \"Make\" (make.dispatch) on its own"));
 }
 
 #[test]
