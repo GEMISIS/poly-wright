@@ -77,7 +77,7 @@ fn an_animated_part_reads_as_its_editor_s_document_and_saves_whole() {
     // Before it has files, its declared states, blank.
     assert_eq!(
         doc(&store, &catalog, dir.path())["states"],
-        json!([{"name": "idle", "fps": null, "loop": true, "frames": 2}])
+        json!([{"name": "idle", "loop": true, "frames": 2}])
     );
     let bytes = bundle();
     let write = PartWrite {
@@ -124,6 +124,83 @@ fn an_animated_part_reads_as_its_editor_s_document_and_saves_whole() {
     );
 }
 
+/// A part landed as a sprite artist leaves it, in its slot in this order:
+/// the index (one sheet, no state with a speed of its own), the key pose,
+/// and the sheet, idle's two cells red then green and walk's three blue.
+fn landed(store: &MemoryStateStore, root: &std::path::Path) {
+    let registry = MimeRegistry::builtin();
+    let index = json!({"frame_size": "2x2", "fps": 8, "storage": "sheet",
+        "sheet": "knight-sprite.png", "key": "knight-sprite-key.png", "states": [
+        {"name": "idle", "loop": true, "frames": [{"x": 0, "y": 0}, {"x": 2, "y": 0}]},
+        {"name": "walk", "loop": false,
+         "frames": [{"x": 0, "y": 2}, {"x": 2, "y": 2}, {"x": 4, "y": 2}]}]});
+    let mut sheet = RgbaImage::new(6, 4);
+    for (x, y, color) in [
+        (0, 0, [255, 0, 0, 255]),
+        (2, 0, [0, 255, 0, 255]),
+        (0, 2, [0, 0, 255, 255]),
+        (2, 2, [0, 0, 255, 255]),
+        (4, 2, [0, 0, 255, 255]),
+    ] {
+        image::imageops::replace(&mut sheet, &RgbaImage::from_pixel(2, 2, Rgba(color)), x, y);
+    }
+    let key = RgbaImage::from_pixel(2, 2, Rgba([9, 9, 9, 255]));
+    let mut hero = store.load_item(&target().key).unwrap().unwrap();
+    std::fs::create_dir_all(root.join("characters")).unwrap();
+    for (path, bytes) in [
+        (
+            "characters/knight-sprite.json",
+            index.to_string().into_bytes(),
+        ),
+        ("characters/knight-sprite-key.png", files::encode(&key)),
+        ("characters/knight-sprite.png", files::encode(&sheet)),
+    ] {
+        std::fs::write(root.join(path), &bytes).unwrap();
+        let path = ProjectPath::new(path).unwrap();
+        hero.parts
+            .push(PartRef::detect("sprite", path, bytes, &registry));
+    }
+    store.save_item(&hero).unwrap();
+}
+
+#[test]
+fn a_landed_sheet_reads_with_its_cells_and_saves_back_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, store) = (catalog(true), store());
+    landed(&store, dir.path());
+    // The editor is sent the index, its pictures as project paths, and
+    // nothing as null: a state without a speed of its own has none.
+    let read = doc(&store, &catalog, dir.path());
+    assert_eq!(read["sheet"], "characters/knight-sprite.png");
+    assert_eq!(read["key"], "characters/knight-sprite-key.png");
+    assert_eq!(read["states"][1]["frames"][2], json!({"x": 4, "y": 2}));
+    assert_eq!(
+        read["states"][0],
+        json!({"name": "idle", "loop": true, "frames": [{"x": 0, "y": 0}, {"x": 2, "y": 0}]})
+    );
+    // Saved as the editor saves it: the same files, the key pose kept.
+    let bytes = bundle();
+    let write = PartWrite {
+        target: &target(),
+        mime: "application/json",
+        bytes: &bytes,
+    };
+    let saved = write_part(&store, &catalog, dir.path(), write, Some("hero"), now()).unwrap();
+    let paths: Vec<&str> = saved.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "characters/knight-sprite.json",
+            "characters/knight-sprite-key.png",
+            "characters/knight-sprite.png"
+        ]
+    );
+    let read = doc(&store, &catalog, dir.path());
+    assert_eq!(read["sheet"], "characters/knight-sprite.png");
+    assert_eq!(read["key"], "characters/knight-sprite-key.png");
+    assert_eq!(read["states"][0]["frames"][1], json!({"x": 2, "y": 0}));
+}
+
 #[test]
 fn an_animation_s_save_that_isn_t_one_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -151,7 +228,7 @@ fn an_animation_s_save_that_isn_t_one_is_refused() {
     assert_eq!(saved.parts[0].path.as_str(), "hero/knight-sprite.json");
     // Its index gone from disk, it reads as its declaration again.
     std::fs::remove_file(dir.path().join("hero/knight-sprite.json")).unwrap();
-    assert_eq!(doc(&store, &catalog, dir.path())["sheet"], Value::Null);
+    assert_eq!(doc(&store, &catalog, dir.path()).get("sheet"), None);
     // Files that can't be written, and an item that doesn't fit its kind.
     std::fs::remove_dir_all(dir.path().join("hero")).unwrap();
     std::fs::write(dir.path().join("hero"), "").unwrap();
