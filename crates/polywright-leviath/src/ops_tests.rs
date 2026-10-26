@@ -34,6 +34,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("bundled tools", catalog_ops::BUNDLED_TOOLS),
         ("install tool", catalog_ops::INSTALL_TOOL),
         ("mcp servers", catalog_ops::MCP_SERVERS),
+        ("mime rows", catalog_ops::MIME_ROWS),
+        ("upsert mime row", catalog_ops::UPSERT_MIME_ROW),
         ("workers", crate::workers::WORKERS),
         ("region", crate::inspect::REGION),
         ("stage times", crate::inspect::STAGE_TIMES),

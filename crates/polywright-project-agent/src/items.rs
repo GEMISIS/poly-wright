@@ -17,13 +17,14 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::PoisonError;
 
 use leviath_core::mime::{MimeRegistry, MimeType};
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
-use polywright_core::kind::{KindCatalog, KindDef, KindRef, project_registry};
+use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{ItemPlan, TaskLanding};
 use serde_json::Value;
@@ -102,9 +103,10 @@ impl Handed {
 }
 
 impl Service {
-    /// The project's kinds with the core ones, and its mime registry: the
-    /// built-in rows with the project's own on top. Kinds or rows that can't
-    /// be read are left out, and the problem is the error.
+    /// The project's kinds with the core ones, and its mime registry:
+    /// Leviath's rows ([`Service::base_registry`]) with the project's own on
+    /// top. Kinds or rows that can't be read are left out, and the problem
+    /// is the error.
     pub(crate) fn kinds(&self) -> Result<(KindCatalog, MimeRegistry), String> {
         let kinds = self
             .store
@@ -113,9 +115,57 @@ impl Service {
         let rows = self.store.load_mime_rows().map_err(|error| {
             format!("PolyWright couldn't read this project's mime types: {error}")
         })?;
-        let registry = project_registry(&MimeRegistry::builtin(), &rows)
+        let registry = project_registry(&self.base_registry(), &rows)
             .map_err(|error| format!("This project's mime types don't load: {error}"))?;
         Ok((KindCatalog::with_project(kinds).0, registry))
+    }
+
+    /// The mime registry the project's own rows layer over: Leviath's as
+    /// last read, which [`Service::snapshot`] refreshes, or read now when it
+    /// hasn't been.
+    pub(crate) fn base_registry(&self) -> MimeRegistry {
+        let kept = self
+            .leviath_mime
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        kept.unwrap_or_else(|| self.refresh_mime_rows())
+    }
+
+    /// Leviath's mime registry as last read, else the built-in one, without
+    /// asking Leviath: for work that may run where waiting on it can't.
+    pub(crate) fn kept_registry(&self) -> MimeRegistry {
+        let kept = self
+            .leviath_mime
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        kept.unwrap_or_else(MimeRegistry::builtin)
+    }
+
+    /// Read Leviath's mime rows again and keep the registry they make, with
+    /// the built-in rows under them. When they can't be read, or don't
+    /// load, the registry kept before stays, or the built-in one when there
+    /// was none, so a Leviath that can't be reached isn't asked again until
+    /// the next snapshot.
+    pub(crate) fn refresh_mime_rows(&self) -> MimeRegistry {
+        let read = self.runtime.block_on(self.backend.mime_rows());
+        let built = read
+            .map_err(|error| error.to_string())
+            .and_then(|rows| leviath_registry(&rows).map_err(|error| error.to_string()));
+        let mut kept = self
+            .leviath_mime
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let registry = match (built, kept.take()) {
+            (Ok(registry), _) => registry,
+            (Err(error), before) => {
+                tracing::warn!(%error, "could not read Leviath's mime types");
+                before.unwrap_or_else(MimeRegistry::builtin)
+            }
+        };
+        *kept = Some(registry.clone());
+        registry
     }
 
     /// Why the items `args` names can't be handed to its specialist, in

@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{Backend, RunFile};
 use serde_json::{Value, json};
 
@@ -190,6 +191,13 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.providers().await.map(drop));
     unavailable(backend.validate_graph(json!({})).await.map(drop));
     unavailable(backend.mcp_servers().await.map(drop));
+    unavailable(backend.mime_rows().await.map(drop));
+    unavailable(
+        backend
+            .upsert_mime_row("application/x-thing".into(), MimeRow::default())
+            .await
+            .map(drop),
+    );
     unavailable(backend.worker_outputs("run_1".into()).await.map(drop));
     unavailable(backend.cancel_run("run_1".into()).await);
     unavailable(
@@ -331,6 +339,46 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
     assert!(admin.child.killed());
     let serves = serve_args(&rig);
     assert!(serves[0].ends_with("--allow-admin"), "{serves:?}");
+    backend.shutdown().await;
+}
+
+fn toml_row() -> Value {
+    json!({
+        "mimeType": "application/toml", "family": "text", "isText": true,
+        "extensions": ["toml"], "magic": null, "standIn": null,
+        "tokens": { "__typename": "PerByteOutput", "tokensPerByte": 0.25 },
+    })
+}
+
+#[tokio::test]
+async fn mime_rows_are_read_on_the_sidecar_and_written_by_a_settings_server() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightMimeRows",
+            data(json!({ "mimeRows": { "cursor": null, "results": [toml_row()] } })),
+        )
+        .on(
+            "PolywrightUpsertMimeRow",
+            data(json!({ "upsertMimeRow": { "mimeRow": toml_row() } })),
+        );
+    let backend = backend(&rig, fast());
+    let rows = backend.mime_rows().await.expect("rows");
+    assert_eq!(rows["application/toml"].text, Some(true));
+    let row = MimeRow {
+        text: Some(true),
+        ..MimeRow::default()
+    };
+    let written = backend
+        .upsert_mime_row("application/toml".into(), row)
+        .await
+        .expect("written");
+    assert_eq!(written.extensions, Some(vec!["toml".to_string()]));
+    assert!(admin.child.killed());
+    let serves = serve_args(&rig);
+    assert!(serves[1].ends_with("--allow-admin"), "{serves:?}");
     backend.shutdown().await;
 }
 

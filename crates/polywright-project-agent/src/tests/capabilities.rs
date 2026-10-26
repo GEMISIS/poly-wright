@@ -9,7 +9,7 @@ use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{CHECK_CAPABILITY, CheckCapabilityArgs, DISPATCH_SPECIALIST};
 use polywright_core::capability::{
-    CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, ProviderAuth, ScoutFinding,
+    CapabilityStatus, ConnectHow, ConnectOutcome, ProviderAuth, ScoutFinding,
 };
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door};
@@ -89,19 +89,14 @@ fn dispatching() -> Rig {
         )]),
         reply("Reported."),
     ]);
-    // Binary meshes: an .obj is text, which any model reads.
-    let glb = ContentNeed {
-        mime: "model/gltf-binary".to_string(),
-        ..obj()
-    };
-    let mut specialist = mine("mesh-checker", vec![glb], true);
+    let mut specialist = mine("mesh-checker", vec![obj()], true);
     // This blueprint explicitly asks for the model that reads meshes, so
     // connecting it makes the held task runnable without rewriting it.
     for stage in specialist.graph["stages"].as_array_mut().unwrap() {
         stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
     }
     specialist.graph["stages"][0]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/gltf-binary"]}]);
+        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
     rig.store.inner.save_specialist(&specialist).unwrap();
     rig
 }
@@ -122,7 +117,7 @@ fn a_model_that_is_set_up_needs_nothing_more() {
     assert!(!is_error);
     assert!(
         text.ends_with(
-            ". A model the user has set up can read model/obj (it reads the meshes): \
+            ". A model the user has set up can read model/stl (it reads the meshes): \
              acme/mesh-1. Nothing needs connecting."
         ),
         "{text}"
@@ -179,7 +174,7 @@ fn nothing_known_asks_the_user_and_says_so() {
     );
     let (text, _) = result(&mut h, "Checked.", "k");
     assert!(
-        text.contains(". Nothing PolyWright knows of can read model/obj"),
+        text.contains(". Nothing PolyWright knows of can read model/stl"),
         "{text}"
     );
     h.stop();
@@ -359,8 +354,8 @@ fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
         Event::Notice {
             level: NoticeLevel::Info,
             // The held stage's own needs: the one that waits for a model.
-            text: "mesh-checker name didn't run: it needs a model that can read \
-                   model/gltf-binary (its inspect stage reads it)."
+            text: "mesh-checker name didn't run: it needs a model that can read model/stl (its \
+                   inspect stage reads it)."
                 .to_string(),
         }
     );
@@ -693,7 +688,7 @@ fn the_scout_researches_with_the_catalog_and_offers_a_provider_it_found() {
     assert!(
         scout
             .instructions
-            .contains("Find a model this user can connect that can: read model/obj")
+            .contains("Find a model this user can connect that can: read model/stl")
     );
     assert_eq!(
         scout.context,
@@ -749,7 +744,7 @@ fn an_endpoint_the_scout_found_is_offered_with_its_models() {
         unreachable!("{status:?}")
     };
     assert_eq!(offer.provider.auth, ProviderAuth::ApiKey);
-    assert_eq!(offer.models[0].input_types, vec!["model/obj".to_string()]);
+    assert_eq!(offer.models[0].input_types, vec!["model/stl".to_string()]);
     h.stop();
 }
 

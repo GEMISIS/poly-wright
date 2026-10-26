@@ -19,7 +19,7 @@ fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
 fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
     let args = CreateSpecialistArgs {
         purpose: "  Check meshes for holes\n".to_string(),
-        needs: vec![need("model/obj", Direction::Read, "it reads the meshes")],
+        needs: vec![need("model/stl", Direction::Read, "it reads the meshes")],
         read_only: true,
         consumes: Vec::new(),
         produces: Vec::new(),
@@ -28,7 +28,7 @@ fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
     assert_eq!(
         creator_task(&args),
         "Design a specialist for this purpose:\nCheck meshes for holes\n\nIt only reads: yes: it \
-         never changes a file or runs a command.\nContent its model must handle: read model/obj \
+         never changes a file or runs a command.\nContent its model must handle: read model/stl \
          (it reads the meshes).\nKinds it consumes: none named.\nKinds it produces: none named.\n\
          Its focus: none given; write one in words from the purpose and the project's domain \
          when its work centres on one part of the project."
@@ -56,11 +56,11 @@ fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
 
 #[test]
 fn needs_read_as_words_and_merge_without_repeats() {
-    let read = need("model/obj", Direction::Read, " ");
+    let read = need("model/stl", Direction::Read, " ");
     let write = need("image/png", Direction::Write, "it draws");
     assert_eq!(
         describe_needs(&[read.clone(), write.clone()]),
-        "read model/obj, write image/png (it draws)"
+        "read model/stl, write image/png (it draws)"
     );
     let mut song = need("audio/*", Direction::Write, "");
     song.purpose = Some("music".to_string());
@@ -76,8 +76,8 @@ fn needs_read_as_words_and_merge_without_repeats() {
         merged(&[song.clone()], &[need("audio/*", Direction::Write, "")]),
         vec![song]
     );
-    let again = need("model/obj", Direction::Read, "said again");
-    let other_way = need("model/obj", Direction::Write, "");
+    let again = need("model/stl", Direction::Read, "said again");
+    let other_way = need("model/stl", Direction::Write, "");
     assert_eq!(
         merged(
             std::slice::from_ref(&read),

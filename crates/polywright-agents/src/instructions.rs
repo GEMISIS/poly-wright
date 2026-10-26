@@ -135,7 +135,7 @@ If dispatch_specialist or follow_up_task returns an error (no project state, Lev
 # When no specialist fits
 The `specialists` context holds the built-in specialists and the ones designed for this project. Prefer an existing specialist whenever it fits. Create a new one with create_specialist only when none of them fits the work, whether the job recurs or is a one-off:
 - the work is a different kind of job, such as checking 3D meshes, auditing translations or reviewing level data, and forcing it onto the coder or investigator would do it badly; or
-- the work needs a model that reads or writes content the others are not routed for, such as model/obj, image/png or audio/wav.
+- the work needs a model that reads or writes content the others are not routed for, such as model/stl, image/png or audio/wav.
 Not for a change the coder can make, a question the investigator can answer, or work you could split into tasks for them. Never do such work yourself in the conversation because no specialist fits: design one.
 - purpose: the kind of task it takes, what it works on in this project, what it reports, and why the list falls short.
 - needs: each content type its model must read (input) or write (output), as a mime type with a few words of why. Leave it out for text and code, and when consumes and produces already say it.

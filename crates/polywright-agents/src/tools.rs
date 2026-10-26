@@ -750,7 +750,7 @@ pub(crate) fn content_need() -> Value {
         "properties": {
             "mime": {
                 "type": "string",
-                "description": "The mime type, lowercase type/subtype, such as model/obj, image/png or audio/wav."
+                "description": "The mime type, lowercase type/subtype, such as model/stl, image/png or audio/wav."
             },
             "direction": {
                 "type": "string",
@@ -841,7 +841,7 @@ fn check_capability() -> ToolSpec {
     spec(
         CHECK_CAPABILITY,
         "Check whether a model the user can reach handles some content, such as reading 3D \
-         models (model/obj) or writing images (image/png). The result says, in words, whether \
+         models (model/stl) or writing images (image/png). The result says, in words, whether \
          Meta's Muse Spark, which you run on, handles it, and if not, which project specialists \
          can; whether a model the user has set up can; whether connecting a provider would, \
          which the user is offered; or whether nothing known can, in which case the user is \

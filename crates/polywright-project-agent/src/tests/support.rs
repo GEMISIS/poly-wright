@@ -17,7 +17,7 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
+    CredentialProvider, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
     SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent,
     TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
@@ -648,6 +648,16 @@ impl Backend for TestBackend {
     }
     fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
         self.inner.mcp_servers()
+    }
+    fn mime_rows(&self) -> BoxFuture<'_, Result<MimeRows, BackendError>> {
+        self.inner.mime_rows()
+    }
+    fn upsert_mime_row(
+        &self,
+        mime_type: String,
+        row: leviath_core::mime::registry::MimeRow,
+    ) -> BoxFuture<'_, Result<leviath_core::mime::registry::MimeRow, BackendError>> {
+        self.inner.upsert_mime_row(mime_type, row)
     }
     fn worker_outputs(
         &self,

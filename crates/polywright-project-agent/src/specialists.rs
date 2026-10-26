@@ -532,7 +532,7 @@ pub(crate) fn describe_kinds(kinds: &[KindRef]) -> String {
     words.join(", ")
 }
 
-/// `needs` in words, such as "read model/obj (it reads the meshes)".
+/// `needs` in words, such as "read model/stl (it reads the meshes)".
 pub(crate) fn describe_needs(needs: &[ContentNeed]) -> String {
     if needs.is_empty() {
         return "nothing beyond text".to_string();

@@ -50,7 +50,7 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
     let catalog = catalog();
     let obj = ContentNeed {
         purpose: None,
-        mime: "model/obj".to_string(),
+        mime: "model/stl".to_string(),
         direction: Direction::Read,
         why: "meshes".to_string(),
     };
@@ -69,7 +69,7 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
         region_text(&region),
         "- coder: does coder work\n- investigator: does investigator work (read-only)\n\
          - scaffolder: does scaffolder work\n- mesh-checker: does mesh-checker work (read-only) \
-         (designed for this project; its model must read model/obj (meshes))\n- tidy: does \
+         (designed for this project; its model must read model/stl (meshes))\n- tidy: does \
          tidy work (designed for this project)"
     );
 }

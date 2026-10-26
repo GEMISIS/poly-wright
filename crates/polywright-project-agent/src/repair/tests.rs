@@ -292,7 +292,7 @@ fn each_stage_needs_what_it_sees_and_what_it_makes() {
 fn stages_get_media_needs_from_their_visible_regions() {
     let registry = MimeRegistry::builtin();
     let graph = json!({
-        "layout": {"regions": [{"name": "mesh", "accepts": ["model/obj"]}]},
+        "layout": {"regions": [{"name": "mesh", "accepts": ["model/stl"]}]},
         "stages": [
             {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "mesh", "accepts": ["model/*"]}]}},
             {"name": "quiet", "layout": {"regions": []}},
@@ -354,6 +354,35 @@ fn stages_get_media_needs_from_their_visible_regions() {
             ("model/gltf-binary", Direction::Read)
         ]
     );
+}
+
+#[test]
+fn a_declared_text_read_never_becomes_a_stage_need() {
+    let registry = MimeRegistry::builtin();
+    let graph = |accepts: &[&str]| {
+        json!({
+            "layout": {"regions": [{"name": "files", "accepts": accepts}]},
+            "stages": [{"name": "code", "tools": ["read_file"]}]
+        })
+    };
+    let read = |mime: &str| ContentNeed {
+        purpose: None,
+        mime: mime.to_string(),
+        direction: Direction::Read,
+        why: "the Game Coder reads it".to_string(),
+    };
+    let text = ["application/toml", "application/vnd.foo+json"];
+    let declared = [read("application/toml"), read("application/vnd.foo+json")];
+    let needs = stage_needs_with(&graph(&text), &registry, &declared);
+    assert!(needs[0].reads.is_empty(), "{:?}", needs[0].reads);
+    let declared = [read("application/toml"), read("audio/wav")];
+    let needs = stage_needs_with(
+        &graph(&["application/toml", "audio/*"]),
+        &registry,
+        &declared,
+    );
+    assert!(needs[0].reads.contains(&"audio/wav".to_string()));
+    assert!(!needs[0].reads.contains(&"application/toml".to_string()));
 }
 
 #[test]

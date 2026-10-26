@@ -26,7 +26,7 @@ fn model(provider: &str, id: &str, configured: bool, tools: bool) -> ModelInfo {
         provider: provider.to_string(),
         model: id.to_string(),
         display_name: None,
-        input_types: vec!["text/*".to_string(), "model/obj".to_string()],
+        input_types: vec!["text/*".to_string(), "model/stl".to_string()],
         output_types: vec!["text/*".to_string()],
         supports_tools: tools,
         context_window: None,
@@ -37,7 +37,7 @@ fn model(provider: &str, id: &str, configured: bool, tools: bool) -> ModelInfo {
 
 #[test]
 fn every_status_reads_as_words() {
-    let needs = [need("model/obj", Direction::Read)];
+    let needs = [need("model/stl", Direction::Read)];
     let available = CapabilityStatus::Available {
         route: ModelRoute {
             provider: "acme".to_string(),
@@ -46,7 +46,7 @@ fn every_status_reads_as_words() {
     };
     assert_eq!(
         status_words(&needs, &available),
-        "A model the user has set up can read model/obj: acme/mesh-1. Nothing needs connecting."
+        "A model the user has set up can read model/stl: acme/mesh-1. Nothing needs connecting."
     );
     let offer = |models: Vec<ModelInfo>| CapabilityStatus::NeedsProvider {
         offer: ProviderOffer {
@@ -61,7 +61,7 @@ fn every_status_reads_as_words() {
     let words = status_words(&needs, &offer(vec![model("acme", "mesh-1", false, true)]));
     assert!(
         words.starts_with(
-            "No model the user has set up can read model/obj, but acme name has one (mesh-1)."
+            "No model the user has set up can read model/stl, but acme name has one (mesh-1)."
         ),
         "{words}"
     );
@@ -72,7 +72,7 @@ fn every_status_reads_as_words() {
     );
     let words = status_words(&needs, &CapabilityStatus::Unknown);
     assert!(
-        words.starts_with("Nothing PolyWright knows of can read model/obj."),
+        words.starts_with("Nothing PolyWright knows of can read model/stl."),
         "{words}"
     );
 }
@@ -171,7 +171,7 @@ fn a_known_provider_is_offered_as_the_backend_knows_it() {
 #[test]
 fn an_endpoint_is_offered_with_its_models_taken_to_fit() {
     let needs = [
-        need("model/obj", Direction::Read),
+        need("model/stl", Direction::Read),
         need("image/png", Direction::Write),
     ];
     let endpoint = |needs_key| ConnectHow::Endpoint {
@@ -188,7 +188,7 @@ fn an_endpoint_is_offered_with_its_models_taken_to_fit() {
             provider: "openrouter".to_string(),
             model: "acme/mesh-1".to_string(),
             display_name: None,
-            input_types: vec!["model/obj".to_string()],
+            input_types: vec!["model/stl".to_string()],
             output_types: vec!["image/png".to_string()],
             supports_tools: false,
             context_window: None,
@@ -211,9 +211,9 @@ fn a_script_would_be_offered_like_an_endpoint() {
         models: vec!["mesh-1".to_string()],
         needs_key: false,
     };
-    let offer = offer_for(how, &[], &[need("model/obj", Direction::Read)]);
+    let offer = offer_for(how, &[], &[need("model/stl", Direction::Read)]);
     assert_eq!(offer.provider.id, "acme");
-    assert_eq!(offer.models[0].input_types, vec!["model/obj".to_string()]);
+    assert_eq!(offer.models[0].input_types, vec!["model/stl".to_string()]);
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_closed_request_is_left_alone() {
     let unit = crate::tests::support::Rig::new(Vec::new()).unit();
     let conversation = ConversationId("conv_1".to_string());
     let args = CheckCapabilityArgs {
-        needs: vec![need("model/obj", Direction::Read)],
+        needs: vec![need("model/stl", Direction::Read)],
     };
     unit.service.check_capability(&conversation, args).unwrap();
     let request = unit
@@ -257,8 +257,8 @@ fn the_catalog_reads_as_lines_for_the_scout() {
     assert_eq!(
         catalog_text(&snapshot),
         "Configured models:\n\
-         - acme/mesh-1: takes text/*, model/obj; produces text/*; tool calls\n\
-         - plain/text-1: takes text/*, model/obj; produces text/*; no tool calls\n\
+         - acme/mesh-1: takes text/*, model/stl; produces text/*; tool calls\n\
+         - plain/text-1: takes text/*, model/stl; produces text/*; no tool calls\n\
          Providers it knows:\n\
          - acme (acme name): connects with an API key; set up\n\
          - codex (codex name): connects with a browser sign-in; not set up\n\

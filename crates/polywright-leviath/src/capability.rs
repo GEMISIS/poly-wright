@@ -5,6 +5,7 @@
 
 use std::sync::PoisonError;
 
+use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome};
@@ -75,6 +76,20 @@ impl LeviathBackend {
             preference::prefer(session.client(), provider, self.parts.timings.request).await;
         session.close().await;
         preferred
+    }
+
+    /// [`polywright_backend::Backend::upsert_mime_row`]: written in one
+    /// settings session.
+    pub(crate) async fn write_mime_row(
+        &self,
+        mime_type: &str,
+        row: &MimeRow,
+    ) -> Result<MimeRow, BackendError> {
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let written = catalog::upsert_mime_row(session.client(), mime_type, row, timeout).await;
+        session.close().await;
+        written
     }
 
     /// Keep `session` up while the user signs in to `provider` in their

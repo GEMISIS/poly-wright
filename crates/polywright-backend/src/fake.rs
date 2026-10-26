@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
+use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
@@ -13,8 +14,8 @@ use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    McpServer, Providers, Reasoner, ReasonerError, RunFile, StageTime, TaskAttachment, TaskEvent,
-    TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime, TaskAttachment,
+    TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -28,7 +29,7 @@ pub enum FakeTaskScript {
 }
 
 /// A call a [`FakeBackend`] received.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FakeBackendCall {
     /// `probe`.
     Probe,
@@ -94,6 +95,15 @@ pub enum FakeBackendCall {
     ValidateGraph(serde_json::Value),
     /// `mcp_servers`.
     McpServers,
+    /// `mime_rows`.
+    MimeRows,
+    /// `upsert_mime_row`, with the key and the row.
+    UpsertMimeRow {
+        /// The type or pattern.
+        mime_type: String,
+        /// What the row sets.
+        row: MimeRow,
+    },
     /// `worker_outputs`, with the run it read below.
     WorkerOutputs(String),
     /// `cancel_run`, with the run.
@@ -132,6 +142,10 @@ pub type DoneReply = Result<(), BackendError>;
 pub type IssuesReply = Result<Vec<String>, BackendError>;
 /// What `mcp_servers` answers.
 pub type McpServersReply = Result<Vec<McpServer>, BackendError>;
+/// What `mime_rows` answers.
+pub type MimeRowsReply = Result<MimeRows, BackendError>;
+/// What `upsert_mime_row` answers.
+pub type MimeRowReply = Result<MimeRow, BackendError>;
 /// What `worker_outputs` answers.
 pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 /// What `run_region` answers.
@@ -164,6 +178,8 @@ struct Replies {
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
+    mime_rows: VecDeque<MimeRowsReply>,
+    upsert_mime: VecDeque<MimeRowReply>,
     workers: VecDeque<WorkerOutputsReply>,
     cancel_run: VecDeque<DoneReply>,
     regions: VecDeque<RegionReply>,
@@ -199,9 +215,10 @@ impl FakeBackend {
     ///
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
-    /// `providers`, `validate_graph`, `mcp_servers`, `worker_outputs`,
-    /// `run_region` and `stage_times` find nothing, `run_file` finds no such
-    /// file, `cancel_run` succeeds,
+    /// `providers`, `validate_graph`, `mcp_servers`, `mime_rows`,
+    /// `worker_outputs`, `run_region` and `stage_times` find nothing,
+    /// `run_file` finds no such file, `upsert_mime_row` answers the row it
+    /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
     /// answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
@@ -265,6 +282,18 @@ impl FakeBackend {
     /// Queue an answer to `mcp_servers`.
     pub fn on_mcp_servers(&self, reply: McpServersReply) -> &Self {
         self.replies().mcp.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `mime_rows`.
+    pub fn on_mime_rows(&self, reply: MimeRowsReply) -> &Self {
+        self.replies().mime_rows.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `upsert_mime_row`.
+    pub fn on_upsert_mime_row(&self, reply: MimeRowReply) -> &Self {
+        self.replies().upsert_mime.push_back(reply);
         self
     }
 
@@ -494,6 +523,19 @@ impl Backend for FakeBackend {
     fn mcp_servers(&self) -> BoxFuture<'_, McpServersReply> {
         self.record(FakeBackendCall::McpServers);
         let reply = next(&mut self.replies().mcp, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn mime_rows(&self) -> BoxFuture<'_, MimeRowsReply> {
+        self.record(FakeBackendCall::MimeRows);
+        let reply = next(&mut self.replies().mime_rows, Ok(MimeRows::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn upsert_mime_row(&self, mime_type: String, row: MimeRow) -> BoxFuture<'_, MimeRowReply> {
+        let echo = Ok(row.clone());
+        self.record(FakeBackendCall::UpsertMimeRow { mime_type, row });
+        let reply = next(&mut self.replies().upsert_mime, echo);
         Box::pin(async move { reply })
     }
 

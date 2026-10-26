@@ -12,6 +12,7 @@ description = "PolyWright's Leviath backend: a lev serve sidecar driven over Gra
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
+leviath-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

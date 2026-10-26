@@ -227,6 +227,9 @@ pub(crate) struct Service {
     /// What Leviath reported the last time it was read: its models,
     /// providers and provider order ([`crate::deeper`]).
     pub(crate) known_models: Mutex<Option<Arc<crate::capabilities::Snapshot>>>,
+    /// Leviath's mime registry as it was last read, which the project's own
+    /// rows layer over ([`Service::base_registry`]); `None` until it is.
+    pub(crate) leviath_mime: Mutex<Option<leviath_core::mime::MimeRegistry>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -288,6 +291,7 @@ impl Service {
             inline_ms: AtomicU64::new(INLINE_MS),
             model_inputs: Mutex::new(BTreeMap::new()),
             known_models: Mutex::new(None),
+            leviath_mime: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })

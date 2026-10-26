@@ -23,6 +23,10 @@
 //!   unconfigured, so a need only such a model meets becomes a real offer to
 //!   connect its provider rather than "nothing known". Its rows carry their
 //!   price too, so such an offer can be ranked.
+//! - `mimeRows` lists Leviath's mime registry as each row resolves, with
+//!   what it inherits filled in: the built-in rows, a provider script's and
+//!   the operator's (`~/.leviath/mime_types.toml`), never a blueprint's.
+//!   `upsertMimeRow` writes the operator's file and needs `--allow-admin`.
 //! - The web tools are installed from Leviath's own copy
 //!   (`installBundledTool`), and a Brave Search key is stored as the tool
 //!   secret `web_search` reads (`updateConfig.toolCredentials`).
@@ -30,7 +34,9 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polywright_backend::{BackendError, McpServer, Providers};
+use leviath_core::mime::TokenRule;
+use leviath_core::mime::registry::MimeRow;
+use polywright_backend::{BackendError, McpServer, MimeRows, Providers};
 use polywright_core::Secret;
 use polywright_core::capability::{
     ConnectHow, ModelInfo, ModelPricing, ProviderAuth, ProviderInfo, UnitPrice,
@@ -40,9 +46,10 @@ use serde_json::{Map, Value, json};
 use crate::catalog_ops::{
     AuthKind, BUNDLED_TOOLS, BundledToolsData, CATALOG, CONFIG, CatalogData, CatalogRow,
     ConfigData, ConfigShape, DELETE_SCRIPT, INSTALL_TOOL, InstallToolData, KIND_PROVIDER,
-    MCP_SERVERS, MODELS, McpServerRow, McpServersData, ModelRow, ModelsData, PROVIDER, PricingRow,
-    ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData, UPDATE_CONFIG, UPSERT_SCRIPT,
-    UpsertData, VALIDATE, ValidateData, ValidateOutcome,
+    MCP_SERVERS, MIME_ROWS, MODELS, McpServerRow, McpServersData, MimeRowShape, MimeRowsData,
+    MimeTokensRow, ModelRow, ModelsData, PROVIDER, PricingRow, ProviderData, ProviderRow, REFRESH,
+    SIGN_IN, SignInData, UPDATE_CONFIG, UPSERT_MIME_ROW, UPSERT_SCRIPT, UpsertData,
+    UpsertMimeRowData, VALIDATE, ValidateData, ValidateOutcome,
 };
 use crate::gql::{Client, backend_error, decode};
 use crate::ops::Issue;
@@ -54,6 +61,10 @@ pub const MAX_MODEL_PAGES: usize = 50;
 /// The most pages of MCP servers read, for the same reason as
 /// [`MAX_MODEL_PAGES`].
 pub const MAX_MCP_PAGES: usize = 20;
+
+/// The most pages of mime rows read, for the same reason as
+/// [`MAX_MODEL_PAGES`].
+pub const MAX_MIME_PAGES: usize = 20;
 
 /// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
 pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
@@ -217,6 +228,103 @@ pub async fn mcp_servers(
         }
     }
     Ok(servers)
+}
+
+/// Leviath's mime registry, read page by page, each row as it resolves
+/// there.
+pub async fn mime_rows(client: &Client, timeout: Duration) -> Result<MimeRows, BackendError> {
+    let mut rows = MimeRows::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_MIME_PAGES {
+        let page: MimeRowsData = ask(client, MIME_ROWS, json!({ "after": after }), timeout).await?;
+        rows.extend(page.mime_rows.results.into_iter().map(mime_row));
+        after = page.mime_rows.cursor;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(rows)
+}
+
+/// Add Leviath's row for `mime_type`, or update it with what `row` sets,
+/// and answer the row as it resolves afterwards. A check script is
+/// Leviath's to name, so `row`'s is not sent.
+pub async fn upsert_mime_row(
+    admin: &Client,
+    mime_type: &str,
+    row: &MimeRow,
+    timeout: Duration,
+) -> Result<MimeRow, BackendError> {
+    let request = json!({ "request": { "row": row_write(mime_type, row) } });
+    let written: UpsertMimeRowData = ask(admin, UPSERT_MIME_ROW, request, timeout).await?;
+    Ok(mime_row(written.upsert_mime_row.mime_row).1)
+}
+
+/// A registry row as Leviath resolves it, keyed by its type or pattern.
+fn mime_row(shape: MimeRowShape) -> (String, MimeRow) {
+    let row = MimeRow {
+        family: shape.family,
+        text: shape.is_text,
+        tokens: shape.tokens.map(token_rule),
+        extensions: Some(shape.extensions),
+        magic: shape.magic,
+        stand_in: shape.stand_in,
+        check: None,
+    };
+    (shape.mime_type, row)
+}
+
+/// A row's token rate as Leviath reads it, as a [`TokenRule`].
+fn token_rule(tokens: MimeTokensRow) -> TokenRule {
+    match tokens {
+        MimeTokensRow::PerByte { tokens_per_byte } => TokenRule::PerByte(tokens_per_byte),
+        MimeTokensRow::PerPixel {
+            pixels_per_token,
+            max,
+        } => TokenRule::PerPixel {
+            divisor: pixels_per_token,
+            max,
+        },
+        MimeTokensRow::PerSecond { tokens_per_second } => TokenRule::PerSecond(tokens_per_second),
+        MimeTokensRow::PerPage { tokens_per_page } => TokenRule::PerPage(tokens_per_page),
+        MimeTokensRow::Fixed { tokens } => TokenRule::Fixed(tokens),
+    }
+}
+
+/// `row` for `mime_type` as `upsertMimeRow` takes it: only what it sets.
+fn row_write(mime_type: &str, row: &MimeRow) -> Value {
+    let mut write = Map::new();
+    write.insert("mimeType".into(), json!(mime_type));
+    let fields = [
+        ("family", row.family.as_ref().map(|family| json!(family))),
+        ("isText", row.text.map(|text| json!(text))),
+        ("extensions", row.extensions.as_ref().map(|ext| json!(ext))),
+        ("magic", row.magic.as_ref().map(|magic| json!(magic))),
+        (
+            "standIn",
+            row.stand_in.as_ref().map(|stand_in| json!(stand_in)),
+        ),
+        ("tokens", row.tokens.map(tokens_write)),
+    ];
+    for (name, value) in fields {
+        if let Some(value) = value {
+            write.insert(name.into(), value);
+        }
+    }
+    Value::Object(write)
+}
+
+/// A token rule as `upsertMimeRow`'s one-of input takes it.
+fn tokens_write(rule: TokenRule) -> Value {
+    match rule {
+        TokenRule::PerByte(rate) => json!({ "perByte": rate }),
+        TokenRule::PerPixel { divisor, max } => {
+            json!({ "perPixel": { "pixelsPerToken": divisor, "max": max } })
+        }
+        TokenRule::PerSecond(rate) => json!({ "perSecond": rate }),
+        TokenRule::PerPage(rate) => json!({ "perPage": rate }),
+        TokenRule::Fixed(tokens) => json!({ "fixed": tokens }),
+    }
 }
 
 /// A config row as an [`McpServer`].

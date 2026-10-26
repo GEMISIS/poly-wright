@@ -3,8 +3,8 @@
 //!
 //! Hand-written and kept to the fields PolyWright reads, like
 //! [`crate::ops`], and validated against Leviath's committed SDL the same way.
-//! [`UPDATE_CONFIG`], [`UPSERT_SCRIPT`], [`DELETE_SCRIPT`] and [`SIGN_IN`]
-//! need `--allow-admin`, so they go to an [`crate::admin::AdminSession`]
+//! [`UPDATE_CONFIG`], [`UPSERT_SCRIPT`], [`DELETE_SCRIPT`], [`SIGN_IN`] and
+//! [`UPSERT_MIME_ROW`] need `--allow-admin`, so they go to an [`crate::admin::AdminSession`]
 //! (and so does [`PROVIDER`] while a sign-in that session started is
 //! waiting); the rest go to a window's own sidecar.
 
@@ -104,8 +104,143 @@ pub const MCP_SERVERS: &str = "query PolywrightMcpServers($after: Cursor) {
   }
 }";
 
+/// One page of Leviath's mime registry: its built-in rows and the
+/// operator's, before any blueprint's own, each as it resolves.
+pub const MIME_ROWS: &str = "query PolywrightMimeRows($after: Cursor) {
+  mimeRows(first: 200, after: $after) {
+    cursor
+    results {
+      mimeType family isText extensions magic standIn
+      tokens {
+        __typename
+        ... on PerByteOutput { tokensPerByte }
+        ... on PerPixelOutput { pixelsPerToken max }
+        ... on PerSecondOutput { tokensPerSecond }
+        ... on PerPageOutput { tokensPerPage }
+        ... on FixedOutput { tokens }
+      }
+    }
+  }
+}";
+
+/// Add or update one row of Leviath's mime registry, and read it back as it
+/// now resolves.
+pub const UPSERT_MIME_ROW: &str =
+    "mutation PolywrightUpsertMimeRow($request: UpsertMimeRowRequest!) {
+  upsertMimeRow(request: $request) {
+    mimeRow {
+      mimeType family isText extensions magic standIn
+      tokens {
+        __typename
+        ... on PerByteOutput { tokensPerByte }
+        ... on PerPixelOutput { pixelsPerToken max }
+        ... on PerSecondOutput { tokensPerSecond }
+        ... on PerPageOutput { tokensPerPage }
+        ... on FixedOutput { tokens }
+      }
+    }
+  }
+}";
+
 /// The script kind of a model provider.
 pub const KIND_PROVIDER: &str = "PROVIDER";
+
+/// How a mime row's tokens are counted, as [`MIME_ROWS`] reads it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum MimeTokensRow {
+    /// Tokens per byte.
+    #[serde(rename = "PerByteOutput", rename_all = "camelCase")]
+    PerByte {
+        /// The rate.
+        tokens_per_byte: f64,
+    },
+    /// From the picture's area, capped.
+    #[serde(rename = "PerPixelOutput", rename_all = "camelCase")]
+    PerPixel {
+        /// Pixels one token buys.
+        pixels_per_token: u32,
+        /// The most one part costs.
+        max: usize,
+    },
+    /// Tokens per second.
+    #[serde(rename = "PerSecondOutput", rename_all = "camelCase")]
+    PerSecond {
+        /// The rate.
+        tokens_per_second: u32,
+    },
+    /// Tokens per page.
+    #[serde(rename = "PerPageOutput", rename_all = "camelCase")]
+    PerPage {
+        /// The rate.
+        tokens_per_page: usize,
+    },
+    /// A flat charge.
+    #[serde(rename = "FixedOutput")]
+    Fixed {
+        /// What one part costs.
+        tokens: usize,
+    },
+}
+
+/// One row of Leviath's mime registry, as [`MIME_ROWS`] reads it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MimeRowShape {
+    /// The type or pattern it covers.
+    pub mime_type: String,
+    /// The family it resolves to.
+    #[serde(default)]
+    pub family: Option<String>,
+    /// Whether its bytes are text.
+    #[serde(default)]
+    pub is_text: Option<bool>,
+    /// The extensions it is known by.
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    /// The hex prefix of its bytes, its own row's.
+    #[serde(default)]
+    pub magic: Option<String>,
+    /// What stands in for it where it can't go.
+    #[serde(default)]
+    pub stand_in: Option<String>,
+    /// How its tokens are counted.
+    #[serde(default)]
+    pub tokens: Option<MimeTokensRow>,
+}
+
+/// One page of the mime registry.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MimeRowPage {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The rows.
+    pub results: Vec<MimeRowShape>,
+}
+
+/// `{ mimeRows }` from [`MIME_ROWS`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MimeRowsData {
+    /// The page.
+    pub mime_rows: MimeRowPage,
+}
+
+/// The row [`UPSERT_MIME_ROW`] wrote, read back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertedMimeRow {
+    /// The row.
+    pub mime_row: MimeRowShape,
+}
+
+/// `{ upsertMimeRow }` from [`UPSERT_MIME_ROW`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertMimeRowData {
+    /// What was written.
+    pub upsert_mime_row: UpsertedMimeRow,
+}
 
 /// One model, as [`MODELS`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

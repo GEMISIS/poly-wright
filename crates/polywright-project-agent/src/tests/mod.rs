@@ -26,6 +26,7 @@ pub(crate) mod lander;
 mod landing;
 mod media_purpose;
 mod media_routing;
+mod mime_rows;
 mod panel_files;
 mod panels;
 pub(crate) mod records;

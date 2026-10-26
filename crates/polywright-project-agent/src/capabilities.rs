@@ -102,7 +102,7 @@ pub(crate) const SIGN_IN_EVERY_MS: u64 = 5_000;
 pub(crate) const SIGN_IN_TRIES: u32 = 120;
 
 /// What `check_capability` with no needs is told.
-pub(crate) const NO_NEEDS: &str = "Name at least one content type in needs, such as {\"mime\": \"model/obj\", \"direction\": \"read\"}.";
+pub(crate) const NO_NEEDS: &str = "Name at least one content type in needs, such as {\"mime\": \"model/stl\", \"direction\": \"read\"}.";
 
 /// What a command about a request that is no longer open is told.
 pub(crate) const NO_REQUEST: &str = "That request is no longer open.";
@@ -151,6 +151,7 @@ impl Service {
             (Ok(models), Ok((providers, order))) => {
                 let snapshot = (models, providers, order);
                 self.keep_snapshot(&snapshot);
+                self.refresh_mime_rows();
                 Ok(snapshot)
             }
             (Err(error), _) | (_, Err(error)) => Err(format!(

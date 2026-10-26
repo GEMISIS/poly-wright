@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use leviath_core::mime::registry::MimeRow;
 use polywright_core::agents::{AgentDetail, AgentTree};
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -333,6 +334,10 @@ pub struct StageTime {
 /// and the user's provider order, best first.
 pub type Providers = (Vec<ProviderInfo>, Vec<String>);
 
+/// What [`Backend::mime_rows`] answers: the backend's mime registry, each
+/// row keyed by its type or pattern (`image/png`, `image/*`).
+pub type MimeRows = BTreeMap<String, MimeRow>;
+
 /// Runs specialist tasks.
 pub trait Backend: Send + Sync {
     /// Check whether the backend is installed and ready, starting whatever it
@@ -437,6 +442,18 @@ pub trait Backend: Send + Sync {
     /// specialist's stage can be granted by name. A server whose settings
     /// do not resolve is left out.
     fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>>;
+    /// The backend's own mime registry: its built-in rows and the ones the
+    /// user or an agent added there, each as it resolves now, with what it
+    /// inherits from broader rows filled in.
+    fn mime_rows(&self) -> BoxFuture<'_, Result<MimeRows, BackendError>>;
+    /// Add the backend's row for `mime_type`, a type or pattern, or update
+    /// it with what `row` sets; a field `row` leaves out stays as it was.
+    /// Answers the row as it resolves afterwards.
+    fn upsert_mime_row(
+        &self,
+        mime_type: String,
+        row: MimeRow,
+    ) -> BoxFuture<'_, Result<MimeRow, BackendError>>;
     /// The final outputs of the runs directly below the run `run_id`, such
     /// as a fan-out's workers, in the backend's order. A run below it that
     /// handed back nothing is left out.
