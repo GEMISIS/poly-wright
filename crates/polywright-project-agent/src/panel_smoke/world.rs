@@ -145,10 +145,11 @@ impl World {
                 target.slot = slot.map(str::to_owned);
             }
             let record = parts.records.get(&pipe_items::key_text(&target.key))?;
-            pipe_items::record_part(record, &parts.kinds, &parts.root, &target).ok()?
+            let bytes = pipe_items::record_part(record, &parts.kinds, &parts.root, &target).ok()?;
+            bytes.map(|bytes| (bytes, pipe_items::part_is_text(&parts.kinds, &target)))
         };
         read()
-            .map(|bytes| part_content(&bytes))
+            .map(|(bytes, text)| part_content(&bytes, text))
             .into_iter()
             .collect()
     }

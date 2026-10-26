@@ -158,3 +158,168 @@ fn a_part_sink_sends_nothing_for_what_it_can_t_read() {
     let bare = World::new(Default::default(), None, Arc::new(|_| None));
     assert!(sent(&bare, json!({"key": "hero/knight"})).is_empty());
 }
+
+/// Story chapters, each with a markdown script, and levels, each with a
+/// JSON map.
+fn chapters() -> KindCatalog {
+    let chapter: KindDef = toml::from_str(
+        "id = \"chapter\"\nname = \"Chapter\"\n[[parts]]\nname = \"script\"\naccepts = [\"text/markdown\"]\n",
+    )
+    .unwrap();
+    let level: KindDef = toml::from_str(
+        "id = \"level\"\nname = \"Level\"\n[[parts]]\nname = \"map\"\naccepts = [\"application/json\"]\n",
+    )
+    .unwrap();
+    KindCatalog::with_project(vec![chapter, level]).0
+}
+
+/// A project at `root` with one chapter whose script is written, and one
+/// level whose map file isn't JSON.
+fn story(root: &std::path::Path) -> MemoryStateStore {
+    let store = MemoryStateStore::default();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    std::fs::create_dir_all(root.join("story")).unwrap();
+    for (kind, slot, path, text) in [
+        (
+            "chapter",
+            "script",
+            "story/vale-script.md",
+            "# The Vale Awakens",
+        ),
+        ("level", "map", "story/vale-map.json", "not a map"),
+    ] {
+        std::fs::write(root.join(path), text).unwrap();
+        let mut item = ItemRecord::new(KindId::new(kind).unwrap(), ItemId("vale".to_owned()));
+        let path = ProjectPath::new(path).unwrap();
+        item.parts.push(PartRef::detect(
+            slot,
+            path,
+            text.as_bytes().to_vec(),
+            &registry,
+        ));
+        store.save_item(&item).unwrap();
+    }
+    store
+}
+
+/// A panel that lists `kind`'s items and shows the picked one's `slot` in
+/// a text input, through `via` (pipes from `part.content` to `editor.value`)
+/// and `transforms`.
+fn script_panel(kind: &str, slot: &str, via: &[(&str, &str)], transforms: Value) -> Value {
+    let mut pipes = vec![
+        json!({"from": "items.value", "to": "open.items"}),
+        json!({"from": "open.rows", "to": "list.value"}),
+        json!({"from": "list.select", "to": "open.select"}),
+        json!({"from": "open.subject", "to": "part.target"}),
+    ];
+    pipes.extend(via.iter().map(|(from, to)| json!({"from": from, "to": to})));
+    let mut transforms = transforms;
+    transforms["open"] = json!({"kind": "builtin", "name": "selection",
+                                "config": {"slot": slot, "first": true}});
+    json!({
+        "pipeui": 1, "id": "story", "title": "Story", "edits": [kind],
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "text_input", "id": "editor", "label": "Script", "multiline": true}
+        ]},
+        "sources": {"items": {"kind": "items", "of": kind}},
+        "transforms": transforms,
+        "sinks": {"part": {"kind": "item_part", "of": kind, "slot": slot}},
+        "pipes": pipes
+    })
+}
+
+/// What `updates` gave the text input `editor` as its value, last, as text.
+fn script_shown(updates: &[Update]) -> Option<String> {
+    updates.iter().rev().find_map(|update| match update {
+        Update::Port {
+            node,
+            port,
+            signal: Signal::Value(payload),
+        } if node == "editor" && port == "value" => payload.as_text().ok().map(str::to_owned),
+        _ => None,
+    })
+}
+
+/// Smoke `doc` in the [`story`] project.
+fn smoke_story(doc: &Value, assets: &FakeAssets) -> Smoke {
+    let dir = tempfile::tempdir().unwrap();
+    let store = story(dir.path());
+    let world = World::of_project(&store, dir.path(), &chapters(), None, Arc::new(|_| None));
+    let compiled = compile(doc, &catalog(), assets).unwrap();
+    smoke(&compiled, assets, runner(), &world)
+}
+
+/// The errors of `smoke` that say a text shows null.
+fn nulls(smoke: &Smoke) -> Vec<String> {
+    let word = Rule::NullShown.word();
+    let errors = smoke.report.errors.iter();
+    let found = errors.filter(|error| error.message.starts_with(word));
+    found
+        .map(|error| format!("{} {}", error.pointer, error.message))
+        .collect()
+}
+
+#[test]
+fn a_chapter_s_markdown_script_reaches_its_text_input_as_its_builder_wired_it() {
+    // The Story Chapters panel a live setup built: the script part read
+    // through a transform that took the part as JSON, as item_part's
+    // content was declared, so the editor showed "null". A text part now
+    // comes as its text, and the same wiring shows the script.
+    let script_load = r#"export function run(inputs) {
+  var c = inputs.in;
+  var text = "";
+  if (c === undefined || c === null) text = "";
+  else if (c.text !== undefined && c.text !== null) text = c.text;
+  else if (c.json !== undefined && c.json !== null) text = String(c.json);
+  return { out: { text: text } };
+}"#;
+    let assets = FakeAssets::new().with("story", "transforms/script-load.js", script_load);
+    let load = json!({"load": {"kind": "js", "src": "transforms/script-load.js", "fire": ["in"],
+        "in": {"in": "application/json"},
+        "out": {"out": {"mime": "text/plain", "mode": "value"}}}});
+    let doc = script_panel(
+        "chapter",
+        "script",
+        &[("part.content", "load.in"), ("load.out", "editor.value")],
+        load,
+    );
+    let smoke = smoke_story(&doc, &assets);
+    assert_eq!(
+        script_shown(&smoke.populated).as_deref(),
+        Some("# The Vale Awakens")
+    );
+    assert_eq!(nulls(&smoke), Vec::<String>::new());
+    // Piped straight in, too.
+    let direct = script_panel(
+        "chapter",
+        "script",
+        &[("part.content", "editor.value")],
+        json!({}),
+    );
+    let smoke = smoke_story(&direct, &FakeAssets::new());
+    assert_eq!(
+        script_shown(&smoke.populated).as_deref(),
+        Some("# The Vale Awakens")
+    );
+}
+
+#[test]
+fn an_editor_that_shows_the_word_null_for_a_picked_item_is_an_error() {
+    // A map whose file isn't JSON comes back as null, which a text input
+    // shows as the word: the check says so, where the editor is.
+    let doc = script_panel(
+        "level",
+        "map",
+        &[("part.content", "editor.value")],
+        json!({}),
+    );
+    let smoke = smoke_story(&doc, &FakeAssets::new());
+    assert_eq!(
+        nulls(&smoke),
+        [
+            "/ui/children/1 smoke test: shows null: editor shows the word null with the first \
+          item picked, not the item's value"
+        ]
+    );
+}

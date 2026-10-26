@@ -3,15 +3,16 @@
 //! Reading a line blocks, and the session must not block on it while it
 //! waits on the service: in a terminal, `/stop` and `/quit` act during a
 //! wait. So [`StdinKeyboard`] reads lines on a thread and hands them over a
-//! channel. The session takes the next one when it prompts
-//! ([`Keyboard::next`]) and looks for one between the service's events
-//! ([`Keyboard::typed`]). The thread rings `wake` after each line, so a wait
-//! in progress returns at once, and it stops reading at the end of the input,
+//! channel. The session looks for the next one while it prompts
+//! ([`Keyboard::next`]) and between the service's events during a wait
+//! ([`Keyboard::typed`]); neither blocks, so what the service says while the
+//! prompt is up is printed as it arrives. The thread rings `wake` after each
+//! line, so a wait in progress returns at once, and it stops reading at the end of the input,
 //! after a read fails, and after `/quit`: it never takes input meant for
 //! whatever runs after PolyWright.
 
 use std::io::{self, BufRead};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use polywright_core::Repaint;
 
@@ -30,8 +31,10 @@ pub enum Typed {
 
 /// Where a session's lines come from.
 pub trait Keyboard {
-    /// What the user types next, waiting for it.
-    fn next(&mut self) -> Typed;
+    /// What the user typed at the prompt, without waiting: `None` while
+    /// nothing more has been typed yet, and [`Typed::End`] once the input is
+    /// over.
+    fn next(&mut self) -> Option<Typed>;
 
     /// What the user has typed already, if anything, without waiting.
     fn typed(&mut self) -> Option<Typed>;
@@ -57,10 +60,14 @@ impl StdinKeyboard {
 }
 
 impl Keyboard for StdinKeyboard {
-    fn next(&mut self) -> Typed {
+    fn next(&mut self) -> Option<Typed> {
         // The reader hangs up after the end, a failure or `/quit`: after any
         // of those, there is nothing more to read.
-        self.lines.recv().unwrap_or(Typed::End)
+        match self.lines.try_recv() {
+            Ok(typed) => Some(typed),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Typed::End),
+        }
     }
 
     fn typed(&mut self) -> Option<Typed> {

@@ -572,6 +572,21 @@ pub fn read_part(
     record_part(&record, catalog, root, target)
 }
 
+/// Whether the part `target` names holds text, such as a chapter's
+/// `text/markdown` script: every type its slot takes is `text/*`. Its file
+/// is then sent to an editor as text, never parsed as JSON. A slot that
+/// isn't there holds no text.
+pub fn part_is_text(catalog: &KindCatalog, target: &PartTarget) -> bool {
+    let Ok(slot) = slot_of(target, catalog, None) else {
+        return false;
+    };
+    catalog
+        .slot(target.key.kind.as_str(), &slot)
+        .is_some_and(|slot| {
+            !slot.accepts.is_empty() && slot.accepts.iter().all(|mime| mime.starts_with("text/"))
+        })
+}
+
 /// [`read_part`] of `record`, the item `target` names, as already loaded.
 pub fn record_part(
     record: &ItemRecord,

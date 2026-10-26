@@ -65,6 +65,9 @@ fields = { type = "object", properties = { title = { type = "string" } }, requir
 [[parts]]
 name = "picture"
 accepts = ["image/*"]
+[[parts]]
+name = "script"
+accepts = ["text/markdown"]
 "#,
     )
     .unwrap();
@@ -526,6 +529,35 @@ fn an_item_part_sink_with_nothing_picked_waits_for_an_item() {
     // A bare key is no target: it says how to name one.
     let bare = setup.items.send(&sink, &named("target", json!("card/a")));
     assert!(bare.unwrap_err().message.contains("say which item's file"));
+}
+
+#[test]
+fn a_text_part_comes_back_as_its_text_for_a_text_input() {
+    // A chapter's markdown script was sent as JSON null, and the editor
+    // showed "null": a text part is sent as the text it is.
+    let setup = setup();
+    let sink = call("item_part", json!({"of": "card"}));
+    let target = Named {
+        port: "target".to_owned(),
+        payload: Payload::json(&json!({"key": "card/a", "slot": "script"})),
+    };
+    assert!(setup.items.send(&sink, &target).unwrap().is_empty());
+    let script = "# Chapter 1\nThe vale wakes.";
+    std::fs::write(setup.temp.path().join("art/a.md"), script).unwrap();
+    let mut a = record("a", "First");
+    let part = json!({"slot": "script", "path": "art/a.md", "sha256": "0".repeat(64),
+        "mime_type": "text/markdown", "size": script.len()});
+    a.parts = vec![picture("art/a.png"), serde_json::from_value(part).unwrap()];
+    FsStateStore::new(setup.temp.path()).save_item(&a).unwrap();
+    let content = setup.items.send(&sink, &target).unwrap();
+    assert_eq!(content[0].port, "content");
+    assert_eq!(content[0].payload.mime.essence(), "text/plain");
+    assert_eq!(content[0].payload.as_text().unwrap(), script);
+    // Bytes that aren't text are no script: null, as for a JSON part.
+    assert_eq!(
+        part_content(b"\xff\xfe", true).payload.as_json().unwrap(),
+        Value::Null
+    );
 }
 
 #[test]

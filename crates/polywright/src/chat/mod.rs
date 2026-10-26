@@ -18,7 +18,9 @@
 //! [`state`]), calling the injected `wait` between polls, so nothing spins.
 //!
 //! Lines come from a [`Keyboard`]; the binary's reads stdin on a thread of
-//! its own ([`keyboard`]). The session also looks at what is typed during a
+//! its own ([`keyboard`]). The prompt waits on the service too: what it says
+//! while nobody types (a scout finishing, a question, a step of setting up)
+//! is printed as it arrives, with the prompt again after it. The session also looks at what is typed during a
 //! wait: `/stop` stops the turn at once, and in a terminal `/quit` ends the
 //! wait and the session. Anything else typed then is kept for when the wait
 //! is over, so piped input, a script, is still taken one line at a time,
@@ -132,7 +134,7 @@ impl<'a> Session<'a> {
         }
         while !self.quit {
             self.prompt()?;
-            match self.next_typed() {
+            match self.next_typed()? {
                 Typed::Line(line) => self.handle(&line)?,
                 Typed::End => return self.finish_setting_up(),
                 Typed::Failed(error) => {
@@ -163,12 +165,24 @@ impl<'a> Session<'a> {
         headless::write_text(self.out, &text)
     }
 
-    /// What was typed during the last wait, or else the next line.
-    fn next_typed(&mut self) -> Typed {
-        match self.held.pop_front() {
-            Some(typed) => typed,
-            None => self.keyboard.next(),
+    /// What was typed during the last wait, or else the next line. While
+    /// the prompt waits for it, whatever the service says (a scout that
+    /// finished, a request or a question, a step of setting up) is printed
+    /// as it arrives, followed by the prompt again, so nobody sits at a
+    /// prompt that has news behind it.
+    fn next_typed(&mut self) -> anyhow::Result<Typed> {
+        if let Some(typed) = self.held.pop_front() {
+            return Ok(typed);
         }
+        let mut idle = Idle {
+            state: &mut self.state,
+            out: &mut *self.out,
+            keyboard: &mut *self.keyboard,
+            typed: None,
+            prompted: true,
+        };
+        headless::pump(self.link, self.wait, &mut idle)?;
+        Ok(idle.typed.unwrap_or(Typed::End))
     }
 
     fn handle(&mut self, line: &str) -> anyhow::Result<()> {
@@ -209,6 +223,45 @@ impl<'a> Session<'a> {
             quit: &mut self.quit,
         };
         headless::pump(self.link, self.wait, &mut printer)
+    }
+}
+
+/// Waits at the prompt for the next line, printing each event as the state
+/// words it in the meantime, then the prompt again.
+struct Idle<'s> {
+    state: &'s mut ChatState,
+    out: &'s mut dyn Write,
+    keyboard: &'s mut dyn Keyboard,
+    /// The line, once typed.
+    typed: Option<Typed>,
+    /// Whether the prompt is the last thing printed.
+    prompted: bool,
+}
+
+impl Listener for Idle<'_> {
+    fn event(&mut self, event: Event) -> anyhow::Result<()> {
+        let text = self.state.apply(event);
+        if text.is_empty() {
+            return Ok(());
+        }
+        // The news starts on a line of its own, not after the prompt.
+        let lead = if self.prompted { "\n" } else { "" };
+        self.prompted = false;
+        headless::write_text(self.out, &format!("{lead}{text}"))
+    }
+
+    fn between(&mut self) -> anyhow::Result<()> {
+        // Only asked while nothing has been typed: the wait ends with a line.
+        self.typed = self.keyboard.next();
+        if !self.prompted && self.typed.is_none() {
+            self.prompted = true;
+            headless::write_text(self.out, PROMPT)?;
+        }
+        Ok(())
+    }
+
+    fn done(&self) -> bool {
+        self.typed.is_some()
     }
 }
 

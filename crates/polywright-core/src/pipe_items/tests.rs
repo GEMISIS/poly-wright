@@ -378,6 +378,27 @@ folder = "boards"
 }
 
 #[test]
+fn a_part_holds_text_when_its_slot_takes_only_text() {
+    let catalog = maps();
+    let part = |value| part_target(&value).unwrap();
+    assert!(part_is_text(
+        &catalog,
+        &part(json!({"key": "note/a", "slot": "text"}))
+    ));
+    // The kind's first slot, when none is named.
+    assert!(part_is_text(&catalog, &part(json!({"key": "note/a"}))));
+    assert!(!part_is_text(
+        &catalog,
+        &part(json!({"key": "level/a", "slot": "map"}))
+    ));
+    assert!(!part_is_text(
+        &catalog,
+        &part(json!({"key": "level/a", "slot": "nope"}))
+    ));
+    assert!(!part_is_text(&catalog, &part(json!({"key": "blank/a"}))));
+}
+
+#[test]
 fn a_part_s_file_is_named_read_and_written_and_recorded() {
     let root = tempfile::tempdir().unwrap();
     let store = MemoryStateStore::default();

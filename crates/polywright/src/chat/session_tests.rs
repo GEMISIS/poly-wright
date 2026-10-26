@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
 
@@ -20,6 +21,11 @@ fn turn() -> TurnId {
 /// A service that sets up, opens an empty conversation, replies "Hi there"
 /// in two deltas, and lists no tasks.
 fn chatty() -> FakeService {
+    chatty_then(Vec::new())
+}
+
+/// [`chatty`], playing `steps` once it has nothing to answer.
+fn chatty_then(steps: Vec<Step>) -> FakeService {
     FakeService::new(
         |command| match command {
             Command::LoadSetup => vec![Event::Setup(ready_report())],
@@ -59,7 +65,7 @@ fn chatty() -> FakeService {
             Command::LoadTasks => vec![Event::Tasks(Vec::new())],
             _ => Vec::new(),
         },
-        Vec::new(),
+        steps,
     )
 }
 
@@ -137,6 +143,113 @@ fn what_arrives_while_the_user_types_is_shown_before_the_prompt() {
     assert!(String::from_utf8(out).unwrap().ends_with(&format!(
         "(conversations and task records are git-ignored).\n{PROMPT}"
     )),);
+}
+
+/// A keyboard on which nothing is typed for the first `nones` looks, and
+/// then `lines`, as a user who reads the output before typing.
+struct Later {
+    nones: usize,
+    lines: VecDeque<Typed>,
+}
+
+impl Keyboard for Later {
+    fn next(&mut self) -> Option<Typed> {
+        if self.nones > 0 {
+            self.nones -= 1;
+            return None;
+        }
+        Some(self.lines.pop_front().unwrap_or(Typed::End))
+    }
+
+    fn typed(&mut self) -> Option<Typed> {
+        None
+    }
+}
+
+/// Run a session on `chatty` playing `steps` while the prompt waits, typing
+/// `/quit` after `nones` looks find nothing, printing to `out`.
+fn idle_run(steps: Vec<Step>, nones: usize, out: &mut dyn io::Write) -> anyhow::Result<()> {
+    let service = chatty_then(steps);
+    let link = service.link();
+    let mut keys = Later {
+        nones,
+        lines: VecDeque::from([line("/quit")]),
+    };
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, false, out, &wait).run()
+}
+
+/// [`idle_run`], printing to a string.
+fn idle_chat(steps: Vec<Step>, nones: usize) -> String {
+    let mut out = Vec::new();
+    idle_run(steps, nones, &mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+/// Output that fails when it is asked to write the prompt alone a second
+/// time: the prompt printed again after news.
+#[derive(Default)]
+struct NoSecondPrompt {
+    prompts: usize,
+}
+
+impl io::Write for NoSecondPrompt {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.prompts += usize::from(buf == PROMPT.as_bytes());
+        match self.prompts {
+            2 => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            _ => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What the session prints for [`Event::ProjectStateReady`].
+fn news_text() -> String {
+    ChatState::default().apply(Event::ProjectStateReady)
+}
+
+#[test]
+fn news_while_the_prompt_waits_is_printed_at_once_with_the_prompt_again() {
+    // The service speaks while nobody types: a scout that finished, say.
+    // It shows up without a keypress, on a line of its own, and the prompt
+    // follows, so a scripted user sees it and knows it is their turn.
+    let news = vec![
+        Event::TurnStarted {
+            conversation: conversation(),
+            turn: turn(),
+        },
+        Event::ProjectStateReady,
+    ];
+    let out = idle_chat(vec![Step::Emit(news.clone()), Step::Emit(Vec::new())], 3);
+    let ready = news_text();
+    assert_eq!(out, format!("{}{PROMPT}\n{ready}{PROMPT}", opening()));
+
+    // A line typed just after the news needs no second prompt.
+    let out = idle_chat(vec![Step::Emit(news.clone())], 2);
+    assert_eq!(out, format!("{}{PROMPT}\n{ready}", opening()));
+
+    // News that comes together is one block, after one line break.
+    let twice = vec![Event::ProjectStateReady, Event::ProjectStateReady];
+    let out = idle_chat(vec![Step::Emit(twice), Step::Emit(Vec::new())], 3);
+    assert_eq!(
+        out,
+        format!("{}{PROMPT}\n{ready}{ready}{PROMPT}", opening())
+    );
+
+    // A prompt that can't be printed again, or a service that stops while
+    // the prompt waits, ends the session with the error.
+    let mut out = NoSecondPrompt::default();
+    let failed = idle_run(vec![Step::Emit(news)], 3, &mut out).unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
+    );
+    let stopped = idle_run(vec![Step::Stop], 5, &mut Vec::new()).unwrap_err();
+    assert_eq!(stopped.to_string(), SERVICE_STOPPED);
 }
 
 #[test]

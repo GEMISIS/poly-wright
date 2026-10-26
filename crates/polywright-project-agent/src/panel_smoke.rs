@@ -55,7 +55,9 @@
 //! - a command's exit or state record is never piped straight into a text,
 //!   code or markdown element, which would show it as raw JSON;
 //! - a button that starts disabled is enabled by something, or no one can
-//!   ever press it.
+//!   ever press it;
+//! - with the first item picked, no text or editor shows the word null or
+//!   undefined (a value that never arrived, turned into words).
 //!
 //! What the two runs presented ([`Smoke::empty`], [`Smoke::populated`]) is
 //! what a renderer needs to draw the panel in each state, for its visual
@@ -96,7 +98,7 @@ pub(crate) use rules::{Rule, problem};
 use runs::run_rules;
 pub(crate) use statics::static_problems;
 use statics::statics;
-use uses::{edited, raw_cells};
+use uses::{edited, null_texts, raw_cells};
 pub(crate) use world::World;
 
 /// The most effects one smoke run carries out: a panel that loops past it
@@ -582,6 +584,7 @@ impl<'a> Run<'a> {
         }
         duplicates(&asked, report);
         raw_cells(&self.shown, graph, report);
+        null_texts(self.compiled, &self.updates, report);
         let mut updates = self.updates;
         updates.truncate(shown.unwrap_or(usize::MAX));
         updates

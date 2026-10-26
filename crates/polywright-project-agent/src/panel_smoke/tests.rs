@@ -669,3 +669,13 @@ fn an_animation_saves_a_bundle_in_a_smoke_run() {
     assert_eq!(bundle["states"][0]["name"], "idle");
     assert!(bundle["sheet"].as_str().unwrap().starts_with("iVBOR"));
 }
+
+#[test]
+fn a_value_reads_as_the_words_a_text_shows() {
+    use pipeui_core::payload::Payload;
+    let read = |payload: Payload| super::uses::worded(&payload);
+    assert_eq!(read(Payload::text("null")), "null");
+    assert_eq!(read(Payload::json(&json!("undefined"))), "undefined");
+    assert_eq!(read(Payload::json(&json!(null))), "null");
+    assert_eq!(read(Payload::json(&json!({"a": 1}))), "{\"a\":1}");
+}

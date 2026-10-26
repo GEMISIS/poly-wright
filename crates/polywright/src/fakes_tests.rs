@@ -41,8 +41,8 @@ impl Keys {
 }
 
 impl Keyboard for Keys {
-    fn next(&mut self) -> Typed {
-        self.lines.pop_front().unwrap_or(Typed::End)
+    fn next(&mut self) -> Option<Typed> {
+        Some(self.lines.pop_front().unwrap_or(Typed::End))
     }
 
     fn typed(&mut self) -> Option<Typed> {
