@@ -157,6 +157,7 @@ impl Service {
         self.change_record(&mut |record| record.finished = true);
         self.emit(Event::CreationFinished {
             conversation: id.clone(),
+            made: self.setup_made(),
         });
     }
 

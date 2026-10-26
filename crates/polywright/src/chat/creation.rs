@@ -1,7 +1,7 @@
 //! What `polywright chat` prints while the project is set up: one line per
 //! step each time its state (or what it came to) changes, the line saying
 //! what a running step's agent is doing only when that changes, and every
-//! step's outcome once setting up is over.
+//! step's outcome once setting up is over, then what it made.
 
 use std::collections::BTreeMap;
 
@@ -63,13 +63,20 @@ impl Creation {
         text
     }
 
-    /// Setting up is over: how each step ended.
-    pub fn finished(&mut self) -> String {
+    /// Setting up is over: how each step ended, then what it `made` (its
+    /// agents, panels, media and open requests, a line each).
+    pub fn finished(&mut self, made: &[String]) -> String {
         self.running = false;
         self.doing.clear();
         let mut text = "Setup finished:\n".to_string();
         for progress in self.steps.values() {
             text.push_str(&format!("  {}\n", step_line(progress)));
+        }
+        if !made.is_empty() {
+            text.push_str("What it made:\n");
+            for line in made {
+                text.push_str(&format!("  {line}\n"));
+            }
         }
         text
     }

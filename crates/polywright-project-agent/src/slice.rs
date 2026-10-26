@@ -582,7 +582,11 @@ impl Service {
     /// Setting up is over: say so.
     fn finish_setup(&self, home: ConversationId) {
         self.change_record(&mut |record| record.finished = true);
-        self.emit(polywright_core::worker::Event::CreationFinished { conversation: home });
+        let made = self.setup_made();
+        self.emit(polywright_core::worker::Event::CreationFinished {
+            conversation: home,
+            made,
+        });
     }
 
     /// The project's `jobs` input for the panel designer: its jobs, then

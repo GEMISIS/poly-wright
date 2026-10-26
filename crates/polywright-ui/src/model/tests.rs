@@ -233,6 +233,7 @@ fn every_event_reaches_its_part_of_the_model() {
             }),
             Event::CreationFinished {
                 conversation: conv(),
+                made: Vec::new(),
             },
             Event::MessageAdded {
                 conversation: conv(),

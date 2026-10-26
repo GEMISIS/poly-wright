@@ -396,7 +396,7 @@ impl ChatState {
                 let text = self.creation.resumed(steps);
                 self.block(text)
             }
-            Event::CreationFinished { conversation } => self.set_up(conversation),
+            Event::CreationFinished { conversation, made } => self.set_up(conversation, &made),
             Event::CapabilityNeeded {
                 request,
                 for_what,
@@ -471,11 +471,11 @@ impl ChatState {
         matched
     }
 
-    /// Setting the project up is over: sum it up, and talk to the Project
-    /// Agent in `conversation` from now on. After a new project's interview,
-    /// offer to leave.
-    fn set_up(&mut self, conversation: ConversationId) -> String {
-        let mut text = self.creation.finished();
+    /// Setting the project up is over: sum it up, with what it `made`, and
+    /// talk to the Project Agent in `conversation` from now on. After a new
+    /// project's interview, offer to leave.
+    fn set_up(&mut self, conversation: ConversationId, made: &[String]) -> String {
+        let mut text = self.creation.finished(made);
         self.conversation = Some(conversation);
         if std::mem::take(&mut self.creator) {
             self.leaving = true;

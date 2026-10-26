@@ -89,8 +89,15 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
         Some("3 panels"),
     ));
     assert_eq!(
-        creation.finished(),
+        creation.finished(&[]),
         "Setup finished:\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 panels)\n"
+    );
+    // What it made follows how each step ended.
+    let made = ["Agents: Artist".to_string(), "Panels: Board".to_string()];
+    assert_eq!(
+        creation.finished(&made),
+        "Setup finished:\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 \
+         panels)\nWhat it made:\n  Agents: Artist\n  Panels: Board\n"
     );
     assert!(!creation.running());
 }

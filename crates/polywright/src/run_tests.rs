@@ -1106,6 +1106,7 @@ fn setting_up() -> FakeService {
                 progress(CreationStep::SliceBuild, StepState::Done),
                 Event::CreationFinished {
                     conversation: ConversationId("agent_1".to_string()),
+                    made: Vec::new(),
                 },
             ],
             _ => Vec::new(),

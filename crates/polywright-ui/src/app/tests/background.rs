@@ -153,6 +153,7 @@ fn setup_that_finishes_in_the_background_is_announced_and_then_stops() {
     ));
     rig.emit(Event::CreationFinished {
         conversation: conv(),
+        made: Vec::new(),
     });
     rig.harness.run();
     let shown = rig.notes.shown();
@@ -185,6 +186,7 @@ fn a_project_ready_behind_a_window_in_front_says_so_in_the_window() {
     assert!(!rig.has_label(SETUP_CONTINUES));
     rig.emit(Event::CreationFinished {
         conversation: conv(),
+        made: Vec::new(),
     });
     rig.harness.run();
     assert!(rig.notes.shown().is_empty(), "the user is here");
@@ -218,6 +220,7 @@ fn notifications_off_or_impossible_become_a_word_in_the_window() {
         rig.set_focused(false);
         rig.emit(Event::CreationFinished {
             conversation: conv(),
+            made: Vec::new(),
         });
         rig.harness.run();
         assert!(rig.notes.shown().is_empty());
@@ -259,6 +262,7 @@ fn a_project_whose_setup_finished_while_away_opens_on_the_project() {
     rig.start(9, "Project Agent: thinking", ActivityKind::Agent, true);
     rig.emit(Event::CreationFinished {
         conversation: conv(),
+        made: Vec::new(),
     });
     rig.harness.run();
     assert_eq!(rig.kept(), 1);

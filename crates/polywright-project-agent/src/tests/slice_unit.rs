@@ -612,3 +612,56 @@ fn a_slice_without_code_is_wired_then_smoke_run_and_neither_takes_the_live_view(
     let record = unit.service.creation_record().unwrap();
     assert_eq!(record.live_view.as_deref(), Some("the game, playable"));
 }
+
+#[test]
+fn setting_up_ends_saying_what_it_made() {
+    // Before anything is made, each says none.
+    let unit_of = |rig| unit(rig, None);
+    let empty = unit_of(Rig::new(Vec::new()));
+    assert_eq!(
+        empty.service.setup_made(),
+        ["Agents: none", "Panels: none", "Open requests: none"]
+    );
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    let board = polywright_core::panel::PanelFile {
+        id: "board".to_string(),
+        title: "Board".to_string(),
+        description: String::new(),
+        doc: json!({"pipeui": {}}),
+    };
+    let committed = polywright_core::panel::PanelStorage::Committed;
+    polywright_core::panel::write_panel(&rig.project.root, committed, &board).unwrap();
+    // Three pieces of media: the character's sheet landed, the shot's
+    // frame said it was done but landed nothing, and its boards wait.
+    let media = |item: &str, slot: &str| json!({"item": item, "slot": slot, "agent": "storyboard-artist", "what": "x"});
+    let mut over = approved(json!({"summary": "A first shot.", "media": [
+        media("shot/opening", "frame"),
+        media("character/mira", "sheet"),
+        media("shot/opening", "boards"),
+    ]}));
+    over.slice_done
+        .insert(format!("{SLICE_PART}media_0"), "done".to_string());
+    over.slice_done.insert(
+        format!("{SLICE_PART}media_2"),
+        "waits for a model that can make it".to_string(),
+    );
+    let unit = unit(rig, Some(over));
+    unit.service.state().failed_agents.insert(
+        "drafter".to_string(),
+        ("Drafter".to_string(), "its design failed".to_string()),
+    );
+    assert_eq!(
+        unit.service.setup_made(),
+        [
+            "Agents: Storyboard artist",
+            "Agents not set up: Drafter (its design failed)",
+            "Panels: Board",
+            "Media landed: character/mira sheet",
+            "Media held: shot/opening frame (nothing landed); shot/opening boards (waits for \
+             a model that can make it)",
+            "Open requests: none",
+        ]
+    );
+}
