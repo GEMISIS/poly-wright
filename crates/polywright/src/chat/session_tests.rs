@@ -167,20 +167,44 @@ impl Keyboard for Later {
 }
 
 /// Run a session on `chatty` playing `steps` while the prompt waits, typing
-/// `/quit` after `nones` looks find nothing.
-fn idle_chat(steps: Vec<Step>, nones: usize) -> String {
+/// `/quit` after `nones` looks find nothing, printing to `out`.
+fn idle_run(steps: Vec<Step>, nones: usize, out: &mut dyn io::Write) -> anyhow::Result<()> {
     let service = chatty_then(steps);
     let link = service.link();
     let mut keys = Later {
         nones,
         lines: VecDeque::from([line("/quit")]),
     };
-    let mut out = Vec::new();
     let wait = || service.wait();
-    Session::new(&link, &mut keys, false, &mut out, &wait)
-        .run()
-        .unwrap();
+    Session::new(&link, &mut keys, false, out, &wait).run()
+}
+
+/// [`idle_run`], printing to a string.
+fn idle_chat(steps: Vec<Step>, nones: usize) -> String {
+    let mut out = Vec::new();
+    idle_run(steps, nones, &mut out).unwrap();
     String::from_utf8(out).unwrap()
+}
+
+/// Output that fails when it is asked to write the prompt alone a second
+/// time: the prompt printed again after news.
+#[derive(Default)]
+struct NoSecondPrompt {
+    prompts: usize,
+}
+
+impl io::Write for NoSecondPrompt {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.prompts += usize::from(buf == PROMPT.as_bytes());
+        match self.prompts {
+            2 => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            _ => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// What the session prints for [`Event::ProjectStateReady`].
@@ -205,8 +229,27 @@ fn news_while_the_prompt_waits_is_printed_at_once_with_the_prompt_again() {
     assert_eq!(out, format!("{}{PROMPT}\n{ready}{PROMPT}", opening()));
 
     // A line typed just after the news needs no second prompt.
-    let out = idle_chat(vec![Step::Emit(news)], 2);
+    let out = idle_chat(vec![Step::Emit(news.clone())], 2);
     assert_eq!(out, format!("{}{PROMPT}\n{ready}", opening()));
+
+    // News that comes together is one block, after one line break.
+    let twice = vec![Event::ProjectStateReady, Event::ProjectStateReady];
+    let out = idle_chat(vec![Step::Emit(twice), Step::Emit(Vec::new())], 3);
+    assert_eq!(
+        out,
+        format!("{}{PROMPT}\n{ready}{ready}{PROMPT}", opening())
+    );
+
+    // A prompt that can't be printed again, or a service that stops while
+    // the prompt waits, ends the session with the error.
+    let mut out = NoSecondPrompt::default();
+    let failed = idle_run(vec![Step::Emit(news)], 3, &mut out).unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
+    );
+    let stopped = idle_run(vec![Step::Stop], 5, &mut Vec::new()).unwrap_err();
+    assert_eq!(stopped.to_string(), SERVICE_STOPPED);
 }
 
 #[test]

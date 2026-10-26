@@ -251,9 +251,8 @@ impl Listener for Idle<'_> {
     }
 
     fn between(&mut self) -> anyhow::Result<()> {
-        if self.typed.is_none() {
-            self.typed = self.keyboard.next();
-        }
+        // Only asked while nothing has been typed: the wait ends with a line.
+        self.typed = self.keyboard.next();
         if !self.prompted && self.typed.is_none() {
             self.prompted = true;
             headless::write_text(self.out, PROMPT)?;
