@@ -314,3 +314,38 @@ fn a_snapshot_round_trips_as_json_and_bad_rows_leave_the_builtin_registry() {
         serde_json::from_str(r#"{"mime": "audio/*", "direction": "write"}"#).unwrap();
     assert_eq!(query, write("audio/*", None));
 }
+
+#[test]
+fn grok_video_makers_rank_beside_sora_for_video_and_an_unknown_maker_still_shows() {
+    let mut snap = snapshot(
+        vec![
+            model("openai", "sora-2", &["video/*"], true),
+            model("grok", "grok-imagine-video-1.5", &["video/*"], true),
+            model("acme", "clipgen-1", &["video/mp4"], true),
+        ],
+        vec![
+            provider("openai", true),
+            provider("grok", true),
+            provider("acme", true),
+        ],
+    );
+    snap.order = vec!["openai".to_string(), "grok".to_string()];
+    let answer = snap.find(&write("video/*", Some("video")));
+    assert_eq!(
+        candidates(&answer),
+        vec![
+            ("sora-2".to_string(), Fitness::Verified, true),
+            (
+                "grok-imagine-video-1.5".to_string(),
+                Fitness::Verified,
+                true
+            ),
+            ("clipgen-1".to_string(), Fitness::Unverified, true),
+        ]
+    );
+    assert!(
+        answer
+            .words()
+            .contains("grok-imagine-video-1.5 (grok): made for video; connected")
+    );
+}

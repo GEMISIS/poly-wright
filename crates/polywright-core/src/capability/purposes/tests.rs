@@ -267,3 +267,19 @@ fn a_model_learned_for_a_purpose_is_verified_unless_its_family_avoids_it() {
     // The bundled table knows Lyria makes music, not sound effects.
     assert_eq!(fitness("lyria-002", "sound_effect"), Fitness::Unfit);
 }
+
+#[test]
+fn grok_imagine_video_models_are_verified_for_video_and_grok_makes_video() {
+    for id in [
+        "grok-imagine-video",
+        "grok-imagine-video-1.5",
+        "grok-imagine-video-1.5-lite",
+    ] {
+        assert_eq!(fitness(id, "video"), Fitness::Verified, "{id}");
+        assert_eq!(fitness(id, "cutscene"), Fitness::Verified, "{id}");
+    }
+    // Its chat models are not video makers.
+    assert_eq!(fitness("grok-4.7", "video"), Fitness::Unverified);
+    let video: Vec<String> = makers("video").into_iter().map(|m| m.provider).collect();
+    assert_eq!(video, ["google", "openai", "grok"]);
+}

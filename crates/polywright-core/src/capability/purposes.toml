@@ -102,6 +102,15 @@ provider = "openai"
 family = "Sora"
 key_url = "https://platform.openai.com/api-keys"
 
+# xAI's Grok Imagine video models (grok-imagine-video, -1.5, -1.5-lite): their
+# name says video, and Leviath lists them as img->vid makers with no text out.
+[[family]]
+pattern = "grok-imagine-video*"
+serves = ["video", "animation", "cutscene"]
+provider = "grok"
+family = "Grok Imagine video"
+key_url = "https://console.x.ai"
+
 [[family]]
 pattern = "meshy*"
 serves = ["3d_model", "mesh", "prop"]
