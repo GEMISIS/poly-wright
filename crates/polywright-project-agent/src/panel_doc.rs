@@ -12,6 +12,7 @@
 //! did, or why it can't, with nothing changed.
 
 use pipeui_core::PortRef;
+use pipeui_core::catalog::shape::COMMAND;
 use pipeui_core::path::is_node_id;
 use serde_json::{Map, Value, json};
 
@@ -135,7 +136,16 @@ pub(crate) fn add(doc: &mut Value, addition: Addition<'_>) -> Result<String, Str
             "{id:?} is not an id: 1-64 lowercase letters, digits, \"-\" and \"_\", starting with a letter"
         ));
     }
-    if !node["kind"].is_string() {
+    let mut note = String::new();
+    if role == "command" {
+        let dropped = node
+            .as_object_mut()
+            .and_then(|fields| fields.remove("kind"));
+        if dropped.is_some() {
+            note = " (dropped kind: commands have none)".to_string();
+        }
+        command_fields(id, &node)?;
+    } else if !node["kind"].is_string() {
         return Err(format!("{id}: the node names its \"kind\""));
     }
     node["id"] = json!(id);
@@ -181,7 +191,25 @@ pub(crate) fn add(doc: &mut Value, addition: Addition<'_>) -> Result<String, Str
         fields.remove("id");
     });
     entry_map(doc, map)?.insert(id.to_string(), node);
-    Ok(format!("added the {role} {id}"))
+    Ok(format!("added the {role} {id}{note}"))
+}
+
+/// A command's required fields that `node` lacks, with their docs and a
+/// minimal example, as an error; `Ok` when it has them all.
+fn command_fields(id: &str, node: &Value) -> Result<(), String> {
+    let missing: Vec<String> = COMMAND
+        .iter()
+        .filter(|field| field.required && node.get(field.name).is_none())
+        .map(|field| format!("- {}: {}", field.name, field.doc))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{id}: the command lacks required fields:\n{}\nA command has no \"kind\"; for example {}",
+        missing.join("\n"),
+        r#"{"title":"Run","argv":["npm","start"],"category":"run"}"#
+    ))
 }
 
 /// Add the schema `name` to `doc`.

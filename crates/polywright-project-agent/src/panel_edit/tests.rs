@@ -92,7 +92,7 @@ fn a_section_is_a_scope_only_in_a_panel_that_has_it() {
     assert!(
         scoped(None, Some("a"))
             .unwrap_err()
-            .contains("leave \"section\" out")
+            .contains("not a section builder")
     );
     let plan = Plan::default();
     assert!(

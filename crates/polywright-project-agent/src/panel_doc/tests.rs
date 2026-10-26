@@ -86,11 +86,22 @@ fn elements_and_nodes_are_added_by_id() {
     assert!(
         add(
             &mut bare,
-            addition("command", "run", json!({"kind": "process", "argv": ["x"]}))
+            addition(
+                "command",
+                "run",
+                json!({"kind": "process", "argv": ["x"], "category": "run"})
+            )
         )
         .is_ok()
     );
-    assert_eq!(bare["commands"]["run"]["kind"], "process");
+    // A command has no kind, and the reply says it dropped one.
+    assert!(bare["commands"]["run"].get("kind").is_none());
+    let mut other = blank("c", "C");
+    let said = add(
+        &mut other,
+        addition("command", "go", json!({"argv": ["x"], "category": "run"})),
+    );
+    assert_eq!(said, Ok("added the command go".into()));
 }
 
 #[test]

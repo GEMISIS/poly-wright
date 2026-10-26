@@ -807,7 +807,7 @@ fn what_can_t_be_done_is_said_and_changes_nothing() {
     // A section the panel doesn't have.
     let mut scoped = add("three", None);
     scoped["section"] = json!("s");
-    assert!(rig.refused(ADD, scoped).contains("leave \"section\" out"));
+    assert!(rig.refused(ADD, scoped).contains("not a section builder"));
     // A section that holds elements already takes no recipe.
     rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "full", "node": {"kind": "column", "children": [{"kind": "text", "text": "x"}]}}));
     let full = rig.refused(
@@ -965,4 +965,94 @@ fn a_whole_recipe_keeps_a_different_asset_of_the_same_name_and_a_refusal_puts_as
     assert!(refused.starts_with("Refused"), "{refused}");
     assert!(!folder.join("blank.js").exists());
     assert_eq!(rig.doc("logs"), before);
+}
+
+#[test]
+fn a_command_takes_no_kind_and_a_missing_field_is_explained() {
+    let rig = Rig::new();
+    let add =
+        |id: &str, node: Value| json!({"panel": "p", "role": "command", "id": id, "node": node});
+    let said = rig.ok(
+        ADD,
+        add(
+            "run",
+            json!({"title": "Run", "argv": ["npm", "start"], "category": "run"}),
+        ),
+    );
+    assert!(!said.contains("dropped kind"), "{said}");
+    let said = rig.ok(
+        ADD,
+        add(
+            "again",
+            json!({"kind": "command", "title": "Again", "argv": ["ls"], "category": "check"}),
+        ),
+    );
+    assert!(said.contains("dropped kind: commands have none"), "{said}");
+    assert!(rig.doc("p")["commands"]["again"].get("kind").is_none());
+    let refused = rig.refused(ADD, add("bad", json!({"title": "Run", "category": "run"})));
+    assert!(refused.contains("- argv: The program"), "{refused}");
+    assert!(
+        refused.contains(r#"{"title":"Run","argv":["npm","start"]"#),
+        "{refused}"
+    );
+    assert!(rig.doc("p")["commands"].get("bad").is_none());
+}
+
+#[test]
+fn a_section_edit_without_a_plan_says_to_stop_and_changes_nothing() {
+    let rig = Rig::new();
+    rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "one", "node": {"kind": "text", "text": "one"}}));
+    let before = rig.doc("p");
+    let stopped = rig.refused(
+        ADD,
+        json!({"panel": "p", "section": "s", "role": "element", "id": "s-two", "node": {"kind": "text", "text": "two"}}),
+    );
+    assert!(
+        stopped.contains("This panel has no sections plan, so you are not a section builder: end your turn now without changes."),
+        "{stopped}"
+    );
+    assert!(!stopped.contains("leave"), "{stopped}");
+    assert_eq!(rig.doc("p"), before);
+}
+
+#[test]
+fn a_node_sent_as_a_string_is_parsed_or_explained() {
+    let rig = Rig::new();
+    let add = |node: Value| json!({"panel": "p", "role": "element", "id": "hello", "node": node});
+    let bad = rig.refused(ADD, add(json!(r#"{"kind": "text", "text": "Hi""#)));
+    assert!(bad.contains("line 1"), "{bad}");
+    assert!(bad.contains("node is a JSON object, not a string"), "{bad}");
+    rig.ok(ADD, add(json!(r#"{"kind": "text", "text": "Hi"}"#)));
+    assert_eq!(rig.doc("p")["ui"]["children"][0]["text"], "Hi");
+}
+
+#[test]
+fn a_container_goes_in_with_its_children() {
+    let rig = Rig::new();
+    let add = |node: Value| json!({"panel": "p", "role": "element", "id": "halves", "node": node});
+    rig.ok(ADD, json!({"panel": "p", "role": "element", "id": "top", "node": {"kind": "text", "text": "top"}}));
+    let refused = rig.refused(ADD, add(json!({"kind": "split"})));
+    assert!(
+        refused.contains("add the container with its children in one panel_add_node"),
+        "{refused}"
+    );
+    assert_eq!(rig.doc("p")["ui"]["children"].as_array().unwrap().len(), 1);
+    let text = |id: &str| json!({"kind": "text", "id": id, "text": id});
+    rig.ok(
+        ADD,
+        add(json!({"kind": "split", "children": [text("left"), text("right")]})),
+    );
+    assert_eq!(
+        rig.doc("p")["ui"]["children"][1]["children"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // Another refusal gets no hint.
+    let other = rig.refused(
+        ADD,
+        json!({"panel": "p", "role": "element", "id": "x", "node": {"kind": "text"}, "parent": "nowhere"}),
+    );
+    assert!(!other.contains("one panel_add_node"), "{other}");
 }

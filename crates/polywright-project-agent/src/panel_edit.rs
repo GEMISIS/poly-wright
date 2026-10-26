@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use pipeui_core::{Diagnostic, Report};
+use pipeui_core::{Code, Diagnostic, Report};
 use polywright_core::files::write_atomic;
 use polywright_core::panel::valid_panel_id;
 use serde_json::Value;
@@ -187,8 +187,12 @@ impl Site<'_> {
         let after = self.report(panel, changed);
         let brought = brought(doc, &before, changed, &after);
         if !brought.is_empty() {
+            let hint = match container_error(changed, &after, &brought) {
+                true => format!("\n{CONTAINER_HINT}"),
+                false => String::new(),
+            };
             return Err(format!(
-                "Refused: the panel is as it was. The change would bring these errors:\n{}",
+                "Refused: the panel is as it was. The change would bring these errors:\n{}{hint}",
                 brought.join("\n")
             ));
         }
@@ -274,6 +278,25 @@ impl Site<'_> {
 pub(crate) const BUILDING: &str = "The panel's sections are being built: pass your \"section\", \
     or, once they are done, call polywright__panel_assemble first.";
 
+/// How a split or tabs is added: a container with fewer children than it
+/// takes is always an error, so it goes in with its children.
+pub(crate) const CONTAINER_HINT: &str = "Hint: add the container with its children in one \
+    panel_add_node: {\"kind\":\"split\",\"children\":[{...},{...}]}";
+
+/// Whether one of the `brought` errors of `changed` is a bad-children one
+/// on a split or tabs.
+fn container_error(changed: &Value, after: &Report, brought: &[String]) -> bool {
+    after.errors.iter().any(|d| {
+        let parent = d.pointer.strip_suffix("/children").unwrap_or(&d.pointer);
+        let kind = changed
+            .pointer(parent)
+            .and_then(|node| node["kind"].as_str());
+        d.code == Code::BadChildren
+            && matches!(kind, Some("split" | "tabs"))
+            && brought.contains(&said(changed, d))
+    })
+}
+
 /// The scope `section` names in `plan`: none for none.
 pub(crate) fn scoped<'a>(
     plan: Option<&'a Plan>,
@@ -283,9 +306,11 @@ pub(crate) fn scoped<'a>(
         return Ok(None);
     };
     let Some(plan) = plan else {
-        return Err(format!(
-            "the panel has no sections, so there is no section {section}: leave \"section\" out"
-        ));
+        return Err(
+            "This panel has no sections plan, so you are not a section builder: end \
+             your turn now without changes."
+                .to_string(),
+        );
     };
     Ok(Some(Scope {
         section: plan.section(section)?,
