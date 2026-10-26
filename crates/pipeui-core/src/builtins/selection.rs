@@ -12,7 +12,9 @@
 //! It emits the open record as a `subject` (`{"key", "item", "keys"}`,
 //! with every record's key, for an editor's `subject`, `subject` first so
 //! an editor rebinds before any other value reaches it), and as `item`, `key`, `fields`, `part` (the
-//! file of `config.slot`, `{"path": ""}` while it has none) and `target`
+//! file of `config.slot` a viewer shows: its picture, sound or clip
+//! before any other, so an animated slot's key frame rather than its JSON
+//! index; `{"path": ""}` while it has none) and `target`
 //! (`{"key", "slot"}`, for a part sink); the list as keyed table `rows`
 //! (each row's `$key`, and `$selected` on the open one) and as `options`
 //! for a select.
@@ -186,7 +188,7 @@ impl Selection {
                 .cloned()
                 .unwrap_or_else(|| json!({})),
             "part" => open
-                .and_then(|item| part_of(item, slot))
+                .and_then(|item| shown_part(item, slot))
                 .filter(|part| part.get("status").and_then(Value::as_str) != Some("missing"))
                 .cloned()
                 .unwrap_or_else(|| json!({"path": ""})),
@@ -240,10 +242,17 @@ impl Selection {
         json!({"columns": heads, "rows": rows})
     }
 
-    /// What `item` shows in `column`.
+    /// What `item` shows in `column`. A column with no slot whose key
+    /// names no field of the record but a part slot it has shows that
+    /// part's state: a panel that listed a part as a field shows it made.
     fn cell(&self, item: &Value, column: &Column) -> Value {
-        if let Some(slot) = &column.slot {
-            let state = match part_of(item, Some(slot)) {
+        let key = column.key.as_str();
+        let a_part = || {
+            let field = item.get("fields").and_then(|fields| fields.get(key));
+            (field.is_none() && shown_part(item, Some(key)).is_some()).then_some(key)
+        };
+        if let Some(slot) = column.slot.as_deref().or_else(a_part) {
+            let state = match shown_part(item, Some(slot)) {
                 None => NOT_MADE,
                 Some(part) => match part.get("status").and_then(Value::as_str) {
                     None | Some("present") => MADE,
@@ -353,16 +362,29 @@ fn find<'a>(records: &'a [Value], key: &str) -> Option<&'a Value> {
     records.iter().find(|item| key_of(item) == Some(key))
 }
 
-/// The part of `item` in `slot` (its first when none is named).
-fn part_of<'a>(item: &'a Value, slot: Option<&str>) -> Option<&'a Value> {
+/// The part of `item` in `slot` (of any slot when none is named) that a
+/// viewer shows: its first picture, sound or clip, else its first. An
+/// animated slot holds its JSON index first, then its key frame and its
+/// sheet or frames, so its picture is the key frame (or, with none, the
+/// sheet or the first frame), never the index.
+fn shown_part<'a>(item: &'a Value, slot: Option<&str>) -> Option<&'a Value> {
     let parts = item.get("parts").and_then(Value::as_array)?;
-    match slot {
-        Some(slot) => parts
-            .iter()
-            .find(|part| part.get("slot").and_then(Value::as_str) == Some(slot)),
-        None => parts.first(),
-    }
+    let in_slot = |part: &&Value| {
+        slot.is_none_or(|slot| part.get("slot").and_then(Value::as_str) == Some(slot))
+    };
+    let shown = |part: &&Value| {
+        let mime = part.get("mime").and_then(Value::as_str).unwrap_or_default();
+        MEDIA.iter().any(|media| mime.starts_with(media))
+    };
+    parts
+        .iter()
+        .filter(in_slot)
+        .find(shown)
+        .or_else(|| parts.iter().find(in_slot))
 }
+
+/// The types a viewer shows, by their prefix.
+const MEDIA: [&str; 3] = ["image/", "audio/", "video/"];
 
 /// The key a table's `select` names: its hit's `key` (a keyed row). An
 /// index alone names nothing: rows are picked by key, never by place.

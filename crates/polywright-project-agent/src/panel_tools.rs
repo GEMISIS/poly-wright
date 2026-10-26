@@ -660,8 +660,8 @@ fn item_editor(site: &Site<'_>, panel: &str, args: &Value) -> Result<String, Str
     )
 }
 
-/// Add the block `args` asks for to `panel`, within `section`; with
-/// `replace`, in place of that element.
+/// Add the block `args` asks for to `panel`, within `section` while its
+/// sections are built; with `replace`, in place of that element.
 fn block(
     site: &Site<'_>,
     panel: &str,
@@ -677,6 +677,10 @@ fn block(
     let id = asked.id.as_str();
     let replace = asked.replace.as_deref();
     let parent = args["parent"].as_str().filter(|_| replace.is_none());
+    // A block is named by its id, so a section is a scope only while the
+    // panel's sections are built: a whole-panel builder that names one is
+    // never refused (the live run's first five blocks were).
+    let section = scope_while_building(site, panel, section);
     site.edit(panel, section, Allow::default(), &mut |doc, editing| {
         let mut ids = panel_doc::element_ids(&made.part["ui"]);
         ids.push(id.to_string());

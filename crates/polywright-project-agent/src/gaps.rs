@@ -107,7 +107,8 @@ pub(crate) struct Subjects {
     pub(crate) kinds: Vec<String>,
     /// The agents that make items, by id.
     pub(crate) agents: Vec<String>,
-    /// The files the slice made, by path.
+    /// The files the slice made that only a panel edits, by path
+    /// ([`needing_a_panel`]).
     pub(crate) files: Vec<String>,
     /// The jobs that need a panel, with the agents each starts.
     pub(crate) jobs: Vec<(String, Vec<String>)>,
@@ -159,9 +160,10 @@ pub(crate) fn gaps(
     }
     let registry = MimeRegistry::builtin();
     let texts: Vec<String> = docs.iter().map(Value::to_string).collect();
+    let mut listed = BTreeSet::new();
     for file in &subjects.files {
         let shown = texts.iter().any(|text| text.contains(file.as_str()));
-        if !shown && !is_text(file, &registry) {
+        if listed.insert(file.as_str()) && !shown && !is_text(file, &registry) {
             lines.push(format!("The file {file} is editable in no panel."));
         }
     }
@@ -212,6 +214,31 @@ pub(crate) fn is_text(path: &str, registry: &MimeRegistry) -> bool {
         let mime = mime.as_str();
         mime.starts_with("text/") || TEXT_TYPES.contains(&mime)
     })
+}
+
+/// The files of `planned` (the slice's code pieces' files, a file in as
+/// many pieces as changed it) that a panel must show, in the project at
+/// `root`: each once, and none PolyWright's editor edits as text, by its
+/// name or, for a name the registry doesn't know (`src/main.cpp`), by
+/// what the file holds.
+pub(crate) fn needing_a_panel(root: &std::path::Path, planned: Vec<String>) -> Vec<String> {
+    let registry = MimeRegistry::builtin();
+    let mut seen = BTreeSet::new();
+    let text = |path: &str| {
+        if is_text(path, &registry) {
+            return true;
+        }
+        let Ok(bytes) = std::fs::read(root.join(path)) else {
+            return false;
+        };
+        let mime = registry.resolve(None, Some(path), &bytes);
+        let mime = mime.as_str();
+        mime.starts_with("text/") || TEXT_TYPES.contains(&mime)
+    };
+    planned
+        .into_iter()
+        .filter(|path| seen.insert(path.clone()) && !text(path))
+        .collect()
 }
 
 /// The jobs each brief in `briefs` says its panel covers, added to
@@ -270,6 +297,7 @@ impl Service {
             .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok())
             .map(|plan| plan.code.into_iter().flat_map(|code| code.files).collect())
             .unwrap_or_default();
+        let files = needing_a_panel(&self.project.root, files);
         Subjects {
             kinds: self.seen().kinds,
             agents: self

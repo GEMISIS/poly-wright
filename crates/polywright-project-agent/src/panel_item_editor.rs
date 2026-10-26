@@ -152,7 +152,7 @@ pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result
     let mut editors = Vec::new();
     let mut config = json!({"first": true});
     if let Some(columns) = &asked.columns {
-        config["columns"] = columns.clone();
+        config["columns"] = slotted(kind, columns);
     }
     if let Some(picture) = picture {
         config["slot"] = json!(picture.name);
@@ -235,6 +235,33 @@ pub(crate) fn build(kinds: &KindCatalog, ids: &Ids<'_>, asked: &Asked) -> Result
             {"kind": "column", "gap": 8, "children": editors}
         ]}));
     Ok(built)
+}
+
+/// `columns` with each one that names a part slot of `kind` rather than a
+/// field showing whether that part is made: a builder lists a part as it
+/// lists a field (`{"key": "sprite", "label": "Sprite made?"}`), and a
+/// column without its `slot` reads a field there is none of, so its cells
+/// were empty.
+fn slotted(kind: &KindDef, columns: &Value) -> Value {
+    let field = |key: &str| {
+        kind.fields
+            .as_ref()
+            .and_then(|fields| fields.get("properties"))
+            .is_some_and(|properties| properties.get(key).is_some())
+    };
+    let mut columns = columns.clone();
+    for column in columns.as_array_mut().into_iter().flatten() {
+        let key = column["key"].as_str().unwrap_or_default().to_owned();
+        let part = kind.parts.iter().any(|slot| slot.name == key);
+        if let Some(column) = column.as_object_mut()
+            && part
+            && !field(&key)
+            && !column.contains_key("slot")
+        {
+            column.insert("slot".to_owned(), json!(key));
+        }
+    }
+    columns
 }
 
 /// The first slot of `kind` whose types `fits`, for the editor `editor`.
