@@ -290,6 +290,9 @@ fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
                 .to_string()
         }
     );
+    // Nothing of a failed task lands, so it never says what was kept.
+    let summary = record.result.unwrap().summary;
+    assert!(!summary.contains("Kept as"), "{summary}");
     h.stop();
 }
 

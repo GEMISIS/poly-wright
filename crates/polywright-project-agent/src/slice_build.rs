@@ -7,7 +7,11 @@
 //!    up, as one coder task ([`code_brief`]): each piece of code is a goal
 //!    of its own with its own acceptance, and the smoke commands are in its
 //!    acceptance, so the coder's own verify stage runs them. The first slice
-//!    is one small codebase, so one task reads and reviews it once. And
+//!    is one small codebase, so one task reads and reviews it once. The
+//!    parts of its items no media piece makes (a level's tile map) are
+//!    listed with the exact paths their kinds keep them at
+//!    ([`Service::laid_out_parts`]), so a file the code writes for one lands
+//!    on its item ([`crate::laid_out`]). And
 //!    each piece of media, made by the project's own agent for that kind,
 //!    with its target item, at cheap quality ([`CHEAP`]): media is never
 //!    made as code.
@@ -28,9 +32,13 @@
 
 use std::sync::Arc;
 
+use leviath_core::mime::MimeType;
 use polywright_backend::tools::{SliceMedia, SlicePlanned};
 use polywright_core::capability::{ModelInfo, ModelRoute};
 use polywright_core::creation::{CreationRecord, SLICE_PART};
+use polywright_core::item::ItemKey;
+use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::{DEFAULT_LAYOUT_FILE, Layout};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
 
@@ -63,6 +71,9 @@ pub(crate) const CODER_TOKENS: (f64, f64) = (600_000.0, 60_000.0);
 pub(crate) const CODE_TASK: &str = "Build the code of the project's first working slice, \
     in one go: make each goal below, in order, then wire them together. Each goal's own \
     acceptance is in the acceptance list.";
+
+/// The media families an agent makes and code never does.
+pub(crate) const MEDIA: [&str; 3] = ["image/", "audio/", "video/"];
 
 /// The stages of the project's map whose commands the smoke run runs.
 pub(crate) const SMOKE_STAGES: [&str; 3] = ["build", "run", "test"];
@@ -134,11 +145,22 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
     pieces
 }
 
+/// What the slice's code task is told of its items' parts no other agent
+/// makes, before the list of them and their paths.
+pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by no other \
+    agent. When the code makes or needs one, write it exactly at its path, so it lands on \
+    its item, and load it from there:";
+
 /// The slice's one code task for `plan`: its task, with each piece of code
-/// a goal (and the files it makes), the wiring, and the media made beside
-/// it; and its acceptance, a line for each goal, the wiring, and each of the
-/// smoke `commands`.
-pub(crate) fn code_brief(plan: &SlicePlanned, commands: &[String]) -> (String, Vec<String>) {
+/// a goal (and the files it makes), the wiring, the media made beside it,
+/// and the parts of its items no one else makes, each at the path its kind
+/// keeps it (`laid_out`, a line each); and its acceptance, a line for each
+/// goal, the wiring, those parts, and each of the smoke `commands`.
+pub(crate) fn code_brief(
+    plan: &SlicePlanned,
+    commands: &[String],
+    laid_out: &[String],
+) -> (String, Vec<String>) {
     let mut task = CODE_TASK.to_string();
     let mut acceptance = Vec::new();
     for (at, code) in plan.code.iter().enumerate() {
@@ -172,6 +194,14 @@ pub(crate) fn code_brief(plan: &SlicePlanned, commands: &[String]) -> (String, V
              each from its item, and keep running without it:\n{}",
             media.join("\n")
         ));
+    }
+    if !laid_out.is_empty() {
+        task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
+        acceptance.push(
+            "Each item's part listed that the code makes or needs is written at its listed \
+             path"
+                .to_string(),
+        );
     }
     if !commands.is_empty() {
         task.push_str(&format!(
@@ -358,6 +388,56 @@ impl Service {
         cost(coders, &media, &models).words()
     }
 
+    /// The parts of `plan`'s items no media piece makes and that hold no
+    /// file yet, as lines for the code task: `- level/forest's tilemap:
+    /// levels/forest-tilemap.json`, the path its kind's layout gives the
+    /// part. Media (pictures, sound, video) and animated parts are left
+    /// out: they are made by an agent, never as code.
+    pub(crate) fn laid_out_parts(&self, plan: &SlicePlanned) -> Vec<String> {
+        let Ok((catalog, registry)) = self.kinds() else {
+            return Vec::new();
+        };
+        let media = |mime: &String| MEDIA.iter().any(|family| mime.starts_with(family));
+        let mut lines = Vec::new();
+        for planned in &plan.items {
+            let Some(kind) = catalog.get(&planned.kind) else {
+                continue;
+            };
+            let key = format!("{}/{}", planned.kind, planned.item);
+            let held = ItemKey::parse(&key)
+                .ok()
+                .and_then(|key| self.store.load_item(&key).ok().flatten());
+            let layout = kind
+                .layout
+                .clone()
+                .unwrap_or_else(|| Layout::new(&planned.kind, DEFAULT_LAYOUT_FILE));
+            for slot in &kind.parts {
+                let made = plan
+                    .media
+                    .iter()
+                    .any(|piece| piece.item == key && piece.slot.trim() == slot.name);
+                let filled = held
+                    .as_ref()
+                    .is_some_and(|item| item.parts.iter().any(|part| part.slot == slot.name));
+                if made || filled || slot.animation.is_some() || slot.accepts.iter().any(media) {
+                    continue;
+                }
+                let ext = slot
+                    .accepts
+                    .iter()
+                    .filter(|mime| !mime.contains('*'))
+                    .filter_map(|mime| MimeType::parse(mime).ok())
+                    .find_map(|mime| registry.info(&mime).extensions.first().cloned());
+                let path =
+                    ext.and_then(|ext| layout.path_for(&planned.item, &slot.name, 1, &ext).ok());
+                if let Some(path) = path {
+                    lines.push(format!("- {key}'s {}: {path}", slot.name));
+                }
+            }
+        }
+        lines
+    }
+
     /// The smoke run's commands for `plan`.
     pub(crate) fn smoke_commands(&self, plan: &SlicePlanned) -> Vec<String> {
         let map: Vec<(String, String)> = self
@@ -418,7 +498,7 @@ impl Service {
         let started = match piece.work {
             Work::Items => Err(self.save_slice_items(plan)),
             Work::Code => {
-                let brief = code_brief(plan, commands);
+                let brief = code_brief(plan, commands, &self.laid_out_parts(plan));
                 self.start_coder((&piece.part, true), "Slice: code", brief, plan)
             }
             Work::Media(at) => self.start_media(&piece.part, &plan.media[at]),
@@ -528,6 +608,12 @@ impl Service {
             media.what.clone(),
         );
         args.constraints.push(CHEAP.to_string());
+        // An animated part is planned at the same cheap budget the hint
+        // asks for, so the frames planned are the frames drawn.
+        args.animation = Some(AnimationAsk {
+            budget: Budget::Cheap,
+            ..AnimationAsk::default()
+        });
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
         if !media.slot.trim().is_empty() {
