@@ -687,7 +687,10 @@ fn a_project_specialist_is_dispatched_with_its_own_graph() {
     h.say(&conversation, "Tidy up");
     let started = h.rig.backend.wait_started(1);
     assert_eq!(started[0].specialist, "tidy");
-    assert_eq!(started[0].graph, graph(&["read_file"]));
+    // Its report is asked for its verdict, and nothing else changes.
+    let mut asked = graph(&["read_file"]);
+    crate::self_check::ask(&mut asked);
+    assert_eq!(started[0].graph, asked);
     assert!(started[0].unattended, "it may change files");
     // The Project Agent was offered it, and told what it is.
     let request = &h.requests(1)[0];

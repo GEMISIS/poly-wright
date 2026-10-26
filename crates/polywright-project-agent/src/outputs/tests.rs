@@ -52,6 +52,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         target: target.map(key),
         prompt: "Draw it".to_string(),
         animation: None,
+        makes: Vec::new(),
     }
 }
 
@@ -89,6 +90,7 @@ fn output(name: &str, path: &str, mime: &str) -> RunOutput {
         mime: mime.to_string(),
         sha256: None,
         size: None,
+        part: false,
     }
 }
 
@@ -262,6 +264,46 @@ fn nothing_lands_without_a_plan_a_run_a_workspace_or_success() {
     assert_eq!(result.notes, Vec::<String>::new());
     assert!(!dir.join("art").exists());
     assert!(unit.rig.backend.calls().is_empty());
+}
+
+#[test]
+fn a_plan_that_makes_media_and_landed_none_says_what_is_missing() {
+    let (unit, _dir) = rig();
+    let mut making = plan(&[("location", Some("plate")), ("shot", None)], None);
+    making.makes = vec!["image/*".to_string()];
+    let making = record(making);
+    let mut said = result(vec![output("notes", "notes.md", "text/markdown")]);
+    let missing = unit
+        .service
+        .keep_outputs(&making, &TaskStatus::Succeeded, &mut said);
+    assert_eq!(
+        missing.as_deref(),
+        Some(
+            "Nothing landed: none of the 1 files the run handed back was kept for a \
+             location's plate, a shot, which takes image/*. The task's notes say why."
+        )
+    );
+    // A plan that makes nothing owes nothing.
+    let quiet = record(plan(&[("location", None)], None));
+    let mut said = result(Vec::new());
+    let owed = unit
+        .service
+        .keep_outputs(&quiet, &TaskStatus::Succeeded, &mut said);
+    assert_eq!(owed, None);
+}
+
+#[test]
+fn a_file_fills_the_kind_of_the_item_the_dispatch_named_first() {
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let record = record(plan(
+        &[("location", Some("plate")), ("shot", Some("frame"))],
+        Some("shot/opening"),
+    ));
+    let notes = keep(&unit, &record, vec![output("frame", "f.png", "image/png")]);
+    assert_eq!(notes, Vec::<String>::new());
+    assert!(dir.join("art/shots/opening-frame.png").exists());
+    assert!(saved(&dir, "location/frame").is_none());
 }
 
 #[test]

@@ -244,6 +244,25 @@ fn built(unit: &Unit, record: &CreationRecord) -> Vec<(String, String)> {
 }
 
 #[test]
+fn a_media_piece_that_landed_nothing_says_what_is_missing_in_the_slice_s_outcome() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.begin_record(approved(json!({"summary": "s"})));
+    let missing = "Nothing landed: the run handed back no file, so \
+                   sound/whispering-gate-theme got no audio/*.";
+    let task = super::records::task(
+        1,
+        TaskStatus::Failed {
+            message: missing.to_string(),
+        },
+        &[],
+    );
+    let part = format!("{SLICE_PART}media_0");
+    unit.service.piece_ended(&part, &task);
+    let record = unit.service.creation_record().unwrap();
+    assert_eq!(record.slice_done[&part], format!("failed: {missing}"));
+}
+
+#[test]
 fn pieces_that_cannot_be_made_say_why_and_the_rest_go_on() {
     let mut rig = Rig::new(Vec::new());
     with_story(&rig);

@@ -47,6 +47,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         target: target.map(key),
         prompt: "Animate a knight".to_string(),
         animation: Some(job),
+        makes: Vec::new(),
     };
     TaskRecord {
         id: task(),

@@ -251,6 +251,9 @@ fn a_design_that_draws_nothing_runs_as_it_is() {
         .as_object_mut()
         .unwrap()
         .remove("output_routing");
+    // Its last stage writes, on a model that makes no pictures.
+    agent.graph["stages"][1]["model"] = json!({"models": [{"model": "muse-spark-1.3"}]});
+    agent.graph["stages"][1]["output"] = json!({"format": "markdown"});
     let rig = dispatching(agent, json!({"target": "slime/blob"}));
     let mut h = rig.start();
     let conversation = h.open();
@@ -258,5 +261,25 @@ fn a_design_that_draws_nothing_runs_as_it_is() {
     h.task_started();
     let request = h.rig.backend.wait_started(1)[0].clone();
     assert_eq!(names(&request.graph), ["plan", "draw"]);
+    h.stop();
+}
+
+/// The Sprite Artist of a real setup drew on its image model in a stage
+/// that routed nothing and declared nothing, so no frames graph was built
+/// and its pictures never landed: the stage its model draws in is the
+/// picture stage all the same.
+#[test]
+fn a_drawing_stage_that_routes_nothing_still_draws_the_frames() {
+    let mut agent = animator("hero");
+    let draw = agent.graph["stages"][1].as_object_mut().unwrap();
+    draw.remove("output_routing");
+    draw.remove("output");
+    let rig = dispatching(agent, json!({"animation": {"budget": "cheap"}}));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Animate the knight");
+    h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    assert_eq!(names(&request.graph)[..3], ["plan", "key_pose", "keep_key"]);
     h.stop();
 }

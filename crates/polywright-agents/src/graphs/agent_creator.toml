@@ -452,8 +452,12 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   and "output": {"format": "markdown", "instructions": "<its sections, in
   order, and at most about 300 words>"}. It has no other tools. When the
   specialist changes files, its sections include "Beyond the focus": what
-  it changed outside its focus, and why, or "Nothing." A specialist that
-  makes files ends instead in the output stage that makes them, as below.
+  it changed outside its focus, and why, or "Nothing." Its answer starts
+  with one verdict line, which PolyWright reads: "Verdict: PASS", or
+  "Verdict: FAIL - <what failed>" when a check failed or something asked
+  for was not made; a FAIL fails the task (PolyWright adds the rule to
+  its instructions if you leave it out). A specialist that makes files
+  ends instead in the output stage that makes them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
 
@@ -538,7 +542,10 @@ same. Build it as Leviath runs media:
   format, and Leviath types the file by its bytes>", "required": true,
   "description": "..."}]}, "allow_complete": true and "require_output":
   true. When every required artifact matches what the model made, the run
-  hands the files back with no submit_output call. Give it
+  hands the files back with no submit_output call. A stage that makes
+  media before a stage that checks or reports routes nothing itself:
+  PolyWright routes what its model makes to its "made" region, where the
+  run hands it back, so never name a region "made". Give it
   "prompt_regions": ["brief"], so the prompt for the model is the brief and
   nothing else (PolyWright adds it, and hides the inputs it declares, if you
   forget). "hide" every other region it must not see beyond the brief and

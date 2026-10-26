@@ -797,6 +797,7 @@ async fn follow_subscribes_to_a_run_and_follows_it_to_the_end() {
                         mime: "text/markdown".into(),
                         sha256: None,
                         size: None,
+                        part: false,
                     }],
                     cost_micros: Some(250_000),
                     ..Default::default()
