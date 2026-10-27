@@ -8,6 +8,7 @@
 //! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
 //! | `drawer.rs` | the Project Agent drawer | U3 |
 //! | `landing.rs` | task cards once changes land, the conflict sheet, error banners | landing |
+//! | `agent_editing.rs` | changing an agent: fields, models picked from those that fit, a refused change, versions | agent editing |
 //! | `agent_page.rs` | an agent's own page: overview, flow, a stage, runs; built in, loading, missing | agent pages |
 //! | `agents.rs` | the Agents page, specialist proposals, model requests | agents UI |
 //! | `settings.rs` | Settings, the setup checklist | U4 |
@@ -32,6 +33,7 @@
 //! | `levels.rs` | a levels panel: cards in a split, a tool row, a map, empty and open | panel layout |
 
 mod about;
+mod agent_editing;
 mod agent_page;
 mod agents;
 mod animation;
@@ -147,6 +149,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(landing::scenes());
     scenes.extend(agents::scenes());
     scenes.extend(agent_page::scenes());
+    scenes.extend(agent_editing::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());
     scenes.extend(report::scenes());

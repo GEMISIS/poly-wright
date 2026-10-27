@@ -1,9 +1,9 @@
 //! One agent's page: what it is and how it works, so it is never a black
-//! box.
+//! box; and, for an agent made for the project, a way to change it.
 //!
 //! ```text
 //! Agents / Campaign Video Maker
-//! [icon] Campaign Video Maker                 [read-only] [made here]
+//! [icon] Campaign Video Maker      [read-only]                  [Edit]
 //!        Generates one short vertical video…
 //! ┌ Focus · Status · Reads · Makes · Can · Models (and why) ─────────┐
 //! HOW IT WORKS
@@ -11,25 +11,38 @@
 //! ┌ the selected stage: models, effort, tools, turns, instructions ─┐
 //! RECENT RUNS
 //! ┌ each of its last runs: title, how it ended, cost, when ─────────┐
+//! VERSIONS                                         [Undo last change]
+//! ┌ each kept version: who, what changed, when; Go back ────────────┐
 //! ```
 //!
 //! The Agents page opens it from an agent's card. It asks the worker for
 //! the agent when it has none, and draws the stages with pipeui's graph
 //! element ([`super::flow`]); clicking a stage shows it below.
+//!
+//! **Edit** turns the overview and the stage into fields over a draft of
+//! the agent ([`crate::model::agent_pages`]), and pins a bar to the bottom
+//! that saves it or throws it away ([`form`]). Saving sends the whole
+//! agent; the worker checks it as the agent creator's designs are checked
+//! before anything is written, and what it finds shows in the bar, in
+//! plain words, with the draft kept to fix.
 
+pub(crate) mod form;
 mod stage;
+pub(crate) mod stage_edit;
+pub(crate) mod versions;
 
 use std::time::SystemTime;
 
-use eframe::egui::{self, Align, Id, Layout, Ui, vec2};
+use eframe::egui::{self, Align, Id, Layout, Margin, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::agent_page::{AgentPage, AgentPageCommand};
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::TaskRecord;
 
 use super::{fact, flow, quiet_fact, status_fact, words};
 use crate::icons::Icon;
 use crate::model::Model;
-use crate::model::agent_pages::PageState;
+use crate::model::agent_pages::{PageState, edit};
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::history::when;
 use crate::views::messages::{icon_tile, refusal};
@@ -55,22 +68,39 @@ pub(crate) const RUNS_SHOWN: usize = 5;
 /// How tall the flow diagram is.
 const DIAGRAM_HEIGHT: u32 = 240;
 
+/// What screen readers call an agent's Edit.
+pub(crate) fn edit_name(name: &str) -> String {
+    format!("Edit {name}")
+}
+
+/// What the user asked of the page this frame, done once it is drawn.
+#[derive(Debug, Default)]
+struct Asked {
+    /// Start changing the agent.
+    edit: bool,
+    /// What the save bar asked.
+    bar: Option<form::Bar>,
+    /// The version to go back to.
+    back: Option<u64>,
+}
+
 /// Draw the page of the agent `id`.
 pub(crate) fn show(
     ui: &mut Ui,
     id: &str,
-    model: &Model,
+    model: &mut Model,
     ui_state: &mut UiState,
     out: &mut Out<'_>,
     wall: SystemTime,
 ) {
-    let state = model.agent_pages.get(id);
+    let state = model.agent_pages.get(id).cloned();
     if state.is_none() {
         // Opened from a remembered page or a link: read it now.
         out.outbox
             .push(Command::AgentPage(AgentPageCommand::Load(id.to_string())));
     }
     let name = state
+        .as_ref()
         .and_then(|state| state.page.as_ref())
         .map(|page| page.specialist.name.clone())
         .or_else(|| listed_name(model, id))
@@ -80,28 +110,89 @@ pub(crate) fn show(
         ui_state.page = Page::Agents;
     }
     ui.add_space(space::S16);
-    let empty = PageState::default();
-    let state = state.unwrap_or(&empty);
+    let state = state.unwrap_or_default();
     let Some(page) = &state.page else {
-        return missing(ui, state, ui_state, out);
+        return missing(ui, &state, ui_state, out);
     };
+    let mut asked = Asked::default();
+    let mut draft = state.draft.clone();
+    if draft.is_some() {
+        let bar = egui::Frame::NONE.inner_margin(Margin {
+            top: space::S12 as i8,
+            bottom: space::S16 as i8,
+            ..Margin::ZERO
+        });
+        egui::Panel::bottom(Id::unique(("polywright-agent-save", id)))
+            .frame(bar)
+            .show_separator_line(false)
+            .show(ui, |ui| asked.bar = form::bar(ui, &state));
+    }
     egui::ScrollArea::vertical()
         .id_salt(("polywright-agent-page", id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for problem in &state.problems {
-                refusal(ui, problem);
-                ui.add_space(space::S8);
+            if draft.is_none() {
+                for problem in &state.problems {
+                    refusal(ui, problem);
+                    ui.add_space(space::S8);
+                }
             }
-            hero(ui, page);
+            asked.edit = hero(ui, page, draft.is_none());
             ui.add_space(space::S16);
-            overview(ui, page);
+            match &mut draft {
+                Some(draft) => form::overview(ui, draft),
+                None => overview(ui, page),
+            }
             ui.add_space(space::S32);
-            how_it_works(ui, page, ui_state);
+            how_it_works(ui, page, draft.as_mut(), ui_state);
             ui.add_space(space::S32);
             runs(ui, &model.tasks.records, id, wall);
+            if !page.built_in {
+                ui.add_space(space::S32);
+                let enabled = !state.saving && draft.is_none();
+                asked.back = versions::show(ui, &page.versions, enabled, wall);
+            }
             ui.add_space(space::S24);
         });
+    act(id, model, page, draft, asked, out);
+}
+
+/// Do what the user asked of the page: keep the draft as they changed it,
+/// start or end it, save it, or go back to a version.
+fn act(
+    id: &str,
+    model: &mut Model,
+    page: &AgentPage,
+    draft: Option<ProjectSpecialist>,
+    asked: Asked,
+    out: &mut Out<'_>,
+) {
+    let pages = &mut model.agent_pages;
+    if let (Some(changed), Some(slot)) = (&draft, pages.draft_mut(id)) {
+        *slot = changed.clone();
+    }
+    if asked.edit {
+        pages.edit(id);
+    }
+    match (asked.bar, draft) {
+        (Some(form::Bar::Discard), _) => pages.discard(id),
+        (Some(form::Bar::Save), Some(draft)) => {
+            let summary = edit::summary(&page.specialist, &draft);
+            let save = AgentPageCommand::Save {
+                agent: Box::new(draft),
+                summary,
+            };
+            out.outbox.push(Command::AgentPage(save));
+        }
+        _ => {}
+    }
+    if let Some(seq) = asked.back {
+        let restore = AgentPageCommand::Restore {
+            agent: id.to_string(),
+            seq,
+        };
+        out.outbox.push(Command::AgentPage(restore));
+    }
 }
 
 /// The name the Agents page lists `id` under, if it does.
@@ -134,33 +225,44 @@ fn missing(ui: &mut Ui, state: &PageState, ui_state: &mut UiState, out: &mut Out
     }
 }
 
-/// The agent's icon, name, tags and what it does.
-fn hero(ui: &mut Ui, page: &AgentPage) {
+/// The agent's icon, name, tags and what it does, with Edit for a project
+/// agent when `editable`. Returns whether Edit was clicked.
+fn hero(ui: &mut Ui, page: &AgentPage, editable: bool) -> bool {
     let p = colors(ui);
     let agent = &page.specialist;
+    let mut edit = false;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S12;
         icon_tile(ui, specialist_icon(&agent.name), 40.0, Tone::Accent);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = space::S4;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S8;
-                ui.label(Text::Title.color(&agent.name, p.text));
-                let (kind, tone) = match agent.read_only {
-                    true => ("read-only", Tone::Neutral),
-                    false => ("changes files", Tone::Info),
-                };
-                tag(ui, kind, tone);
-                if page.built_in {
-                    tag(ui, "built in", Tone::Secondary);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if editable && !page.built_in {
+                let button = Button::secondary("Edit")
+                    .size(Size::Small)
+                    .name(edit_name(&agent.name));
+                edit = button.show(ui).clicked();
+            }
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = space::S4;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    ui.label(Text::Title.color(&agent.name, p.text));
+                    let (kind, tone) = match agent.read_only {
+                        true => ("read-only", Tone::Neutral),
+                        false => ("changes files", Tone::Info),
+                    };
+                    tag(ui, kind, tone);
+                    if page.built_in {
+                        tag(ui, "built in", Tone::Secondary);
+                    }
+                });
+                if !agent.description.is_empty() {
+                    let about = Text::Body.color(&agent.description, p.text_secondary);
+                    ui.add(egui::Label::new(about).wrap());
                 }
             });
-            if !agent.description.is_empty() {
-                let about = Text::Body.color(&agent.description, p.text_secondary);
-                ui.add(egui::Label::new(about).wrap());
-            }
         });
     });
+    edit
 }
 
 /// What the agent works on and with, where it stands, and the models it
@@ -196,15 +298,23 @@ fn overview(ui: &mut Ui, page: &AgentPage) {
 }
 
 /// The stages as a flow, and the one the user picked (the first, until
-/// they pick one).
-fn how_it_works(ui: &mut Ui, page: &AgentPage, ui_state: &mut UiState) {
+/// they pick one): as it is, or as fields over `draft` while the user
+/// changes the agent, the flow following the draft.
+fn how_it_works(
+    ui: &mut Ui,
+    page: &AgentPage,
+    draft: Option<&mut ProjectSpecialist>,
+    ui_state: &mut UiState,
+) {
     let p = colors(ui);
     let agent = &page.specialist;
-    let stages = flow::stages(&agent.graph);
+    let graph = draft.as_ref().map_or(&agent.graph, |draft| &draft.graph);
+    let stages = flow::stages(graph);
+    let steps = flow::steps(graph);
     section_label(ui, "How it works");
     ui.add_space(space::S8);
     let key = Id::unique(("polywright-agent-flow", &agent.id));
-    let diagram = flow::diagram(&agent.graph);
+    let diagram = flow::diagram(graph);
     let clicked = crate::views::graph::show_graph(ui, key, &diagram, DIAGRAM_HEIGHT);
     ui.add_space(space::S4);
     ui.label(Text::Caption.color(PICK_A_STAGE, p.text_tertiary));
@@ -217,9 +327,19 @@ fn how_it_works(ui: &mut Ui, page: &AgentPage, ui_state: &mut UiState) {
         .and_then(|name| stages.iter().find(|stage| stage.name == *name))
         .or_else(|| stages.iter().find(|stage| stage.entry))
         .or(stages.first());
-    if let Some(shown) = shown {
-        ui.add_space(space::S12);
-        stage::show(ui, shown, &flow::steps(&agent.graph));
+    let Some(shown) = shown else {
+        return;
+    };
+    ui.add_space(space::S12);
+    match draft {
+        Some(draft) => {
+            let choices = page
+                .stages
+                .iter()
+                .find(|choices| choices.stage == shown.name);
+            stage_edit::show(ui, shown, choices, &mut draft.graph);
+        }
+        None => stage::show(ui, shown, &steps),
     }
 }
 

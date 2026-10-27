@@ -8,6 +8,7 @@
 
 pub mod activity;
 pub mod agent_page;
+pub mod agent_versions;
 pub mod agents;
 pub mod attachment;
 pub mod capability;

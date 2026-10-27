@@ -546,6 +546,7 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
         .find(|guide| guide.provider == provider)
 }
 
+pub mod choices;
 pub mod clarity;
 pub mod lookup;
 pub mod purposes;

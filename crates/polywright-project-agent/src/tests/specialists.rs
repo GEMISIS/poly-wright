@@ -154,6 +154,13 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     );
     let saved = h.rig.store.inner.load_specialists().unwrap();
     assert_eq!(saved.len(), 1);
+    // Kept as PolyWright designed it, so its page can go back to it.
+    let versions = polywright_core::agent_versions::list(&h.rig.project.root, &saved[0].id);
+    assert_eq!(versions.len(), 1);
+    assert_eq!(
+        versions[0].by,
+        polywright_core::agent_versions::AgentChange::Designed
+    );
     // The shell the design tried to allow asks, both checked and saved.
     assert_eq!(saved[0].graph["tool_permissions"]["shell"], "ask");
     let checked = h.rig.backend.calls().into_iter().find_map(|c| match c {
@@ -222,6 +229,8 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
         h.rig.store.inner.load_specialists().unwrap()[0].id,
         "mesh-fixer"
     );
+    let kept = polywright_core::agent_versions::list(&h.rig.project.root, "mesh-fixer");
+    assert_eq!(kept.len(), 1, "kept as designed");
     h.send(Command::AcceptSpecialist(proposal.clone()));
     assert_eq!(
         h.refused(&Subject::Specialist(proposal.clone())),
