@@ -6,10 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A fresh time-ordered id with `prefix`, such as `task_0190f2...`.
-pub fn new_id(prefix: &str) -> String {
-    format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
-}
+pub use polywright_context::ids::{ItemId, TaskId, new_id};
 
 /// Identifies one Project Agent conversation. The default, an empty id,
 /// names none.
@@ -19,10 +16,6 @@ pub struct ConversationId(pub String);
 /// Identifies one message in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MessageId(pub String);
-
-/// Identifies one specialist task.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct TaskId(pub String);
 
 /// Identifies one question the Project Agent asked.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,12 +38,6 @@ pub struct CapabilityRequestId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SpecialistProposalId(pub String);
 
-/// Identifies one item among the items of its kind. It names the item's
-/// record file, so it is ASCII letters, digits, `-` and `_`: a generated
-/// one, or a readable one such as `opening-scene`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ItemId(pub String);
-
 impl ConversationId {
     /// A new conversation id.
     pub fn generate() -> Self {
@@ -62,13 +49,6 @@ impl MessageId {
     /// A new message id.
     pub fn generate() -> Self {
         Self(new_id("msg"))
-    }
-}
-
-impl TaskId {
-    /// A new task id.
-    pub fn generate() -> Self {
-        Self(new_id("task"))
     }
 }
 
@@ -104,13 +84,6 @@ impl SpecialistProposalId {
     /// A new specialist proposal id.
     pub fn generate() -> Self {
         Self(new_id("prop"))
-    }
-}
-
-impl ItemId {
-    /// A new item id.
-    pub fn generate() -> Self {
-        Self(new_id("item"))
     }
 }
 

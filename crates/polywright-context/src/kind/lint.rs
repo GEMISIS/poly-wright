@@ -319,18 +319,23 @@ pub fn order_fields(def: &mut KindDef, given: &[String]) {
     fields[ORDER_KEY] = Value::from(order);
 }
 
-/// The names of the fields a kind's TOML text lists, in the order the file
-/// lists them; empty when it lists none or is not TOML.
+/// The names of the fields a kind's YAML text lists, in the order the file
+/// lists them; empty when it lists none or is not YAML.
 #[must_use]
 pub fn file_order(text: &str) -> Vec<String> {
-    let Ok(document) = text.parse::<toml_edit::DocumentMut>() else {
+    let Ok(document) = serde_norway::from_str::<serde_norway::Value>(text) else {
         return Vec::new();
     };
     document
         .get("fields")
         .and_then(|fields| fields.get("properties"))
-        .and_then(toml_edit::Item::as_table_like)
-        .map(|table| table.iter().map(|(name, _)| name.to_owned()).collect())
+        .and_then(serde_norway::Value::as_mapping)
+        .map(|map| {
+            map.keys()
+                .filter_map(serde_norway::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 

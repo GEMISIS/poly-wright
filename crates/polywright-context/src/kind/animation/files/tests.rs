@@ -3,7 +3,7 @@ use leviath_core::mime::MimeRegistry;
 use serde_json::json;
 
 use super::*;
-use crate::ItemId;
+use crate::ids::ItemId;
 use crate::kind::{AnimationState, KindId};
 
 fn spec(storage: AnimationStorage) -> AnimationSpec {

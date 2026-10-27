@@ -20,7 +20,7 @@
 //! states = [{ name = "idle", frames = 4 }, { name = "walk", frames = 6 }]
 //! ```
 
-use pipeui_core::path::is_node_id;
+use panel_spec::path::is_node_id;
 use serde::{Deserialize, Serialize};
 
 use super::ImageSpec;

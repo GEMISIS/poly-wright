@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/polywright",
     "crates/polywright-core",
+    "crates/polywright-context",
     "crates/polywright-audio",
     "crates/polywright-ui",
     "crates/polywright-backend",
@@ -70,6 +71,7 @@ allow_attributes_without_reason = "deny"
 # `{ workspace = true }` and never carry their own version.
 [workspace.dependencies]
 polywright-core = { path = "crates/polywright-core" }
+polywright-context = { path = "crates/polywright-context" }
 polywright-audio = { path = "crates/polywright-audio" }
 polywright-ui = { path = "crates/polywright-ui" }
 polywright-backend = { path = "crates/polywright-backend" }

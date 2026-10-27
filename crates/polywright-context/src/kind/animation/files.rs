@@ -27,7 +27,7 @@ use std::path::Path;
 use base64::Engine as _;
 use image::{ImageFormat, Rgba, RgbaImage};
 use leviath_core::mime::MimeRegistry;
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

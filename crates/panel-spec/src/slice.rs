@@ -660,6 +660,14 @@ pub enum Origin {
         /// The run whose outputs were placed.
         run: String,
     },
+    /// Undoing an earlier mutation (or landing) in the log.
+    Undo {
+        /// The log entry undone.
+        seq: u64,
+    },
+    /// PolyWright itself, outside any panel or run (setup, a tool the
+    /// Project Agent calls, a transform refresh).
+    System,
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pipeui_core::path::{ProjectPath, glob_matches};
+use panel_spec::path::{ProjectPath, glob_matches};
 
 use super::Layout;
 use crate::MARKER_DIR;
@@ -273,12 +273,12 @@ pub(crate) fn walk(root: &Path, base: &str, glob: &str, cap: usize) -> Vec<Strin
     };
     let into = Box::new(move |folder: &str| could_hold(&segments, folder));
     let mut found = Vec::new();
-    let walker = crate::project_map::scan::project_walk(root, Some(depth), into);
+    let walker = crate::walk::project_walk(root, Some(depth), into);
     for entry in walker.flatten() {
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
-        let path = crate::project_map::scan::relative(root, entry.path());
+        let path = crate::walk::relative(root, entry.path());
         if glob_matches(&full, &path) {
             found.push(path);
             if found.len() >= cap {

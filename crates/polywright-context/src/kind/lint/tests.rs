@@ -5,14 +5,8 @@ use crate::kind::KindId;
 
 fn kind(fields: Option<Value>) -> KindDef {
     KindDef {
-        id: KindId::new("character").unwrap(),
-        name: "Character".to_owned(),
-        description: String::new(),
-        extends: None,
         fields,
-        parts: Vec::new(),
-        refs: Vec::new(),
-        layout: None,
+        ..KindDef::new(KindId::new("character").unwrap(), "Character")
     }
 }
 
@@ -309,15 +303,14 @@ fn an_order_already_set_or_no_properties_is_left_alone() {
 #[test]
 fn a_kind_files_field_order_is_read_in_file_order() {
     let text = r#"
-id = "x"
-[fields]
-type = "object"
-[fields.properties.zeta]
-type = "string"
-[fields.properties.alpha]
-type = "string"
+id: x
+fields:
+  type: object
+  properties:
+    zeta: { type: string }
+    alpha: { type: string }
 "#;
     assert_eq!(file_order(text), ["zeta", "alpha"]);
-    assert!(file_order("id = \"x\"").is_empty());
-    assert!(file_order("this is [not toml").is_empty());
+    assert!(file_order("id: x").is_empty());
+    assert!(file_order("this is [not yaml").is_empty());
 }

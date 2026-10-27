@@ -15,10 +15,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use leviath_core::mime::{BlobRef, MimeRegistry};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 
-use super::{FsStateStore, ItemStore, StoreError};
-use crate::ItemId;
+use super::{FsItems, ItemStore, StoreError};
+use crate::ids::ItemId;
 use crate::item::{ItemRecord, PartRef};
 use crate::kind::adopt::Adopted;
 use crate::kind::{KindDef, KindId, Layout, project_registry};
@@ -56,7 +56,7 @@ pub(super) struct Adopting {
     rows: String,
 }
 
-impl FsStateStore {
+impl FsItems {
     /// `kind`, when it is one of the project's and its layout adopts
     /// items; `None` otherwise, before anything else is read.
     pub(super) fn adopting(&self, kind: &KindId) -> Result<Option<Adopting>, StoreError> {

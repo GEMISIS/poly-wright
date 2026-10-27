@@ -24,6 +24,9 @@ dunce = { workspace = true }
 ignore = { workspace = true }
 tracing = { workspace = true }
 pipeui-core = { workspace = true }
+# Kinds, items and the model store moved here from this crate; re-exported
+# at their old paths.
+polywright-context = { workspace = true }
 # The live app views' registry the worker shares with the window.
 pipeui-surface = { workspace = true }
 # Mime types, parts and the layered mime registry that kinds and items use.
@@ -32,6 +35,7 @@ image = { workspace = true }
 base64 = { workspace = true }
 
 [dev-dependencies]
+polywright-context = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 

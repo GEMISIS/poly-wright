@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The file's contents, or `None` when it does not exist.
-pub(crate) fn read_if_exists(path: &Path) -> io::Result<Option<String>> {
+pub fn read_if_exists(path: &Path) -> io::Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -37,7 +37,7 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 ///
 /// The parents matter for a fresh clone of a project that commits
 /// `.polywright/`: its git-ignored `conversations/` is not there yet.
-pub(crate) fn append_line(path: &Path, line: &str) -> io::Result<()> {
+pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
     let mut buffer = String::with_capacity(line.len() + 1);
     buffer.push_str(line);
     buffer.push('\n');

@@ -16,6 +16,8 @@ test-support = []
 std-ports = []
 
 [dependencies]
+# Project paths and field errors are panel-spec's own types.
+panel-spec = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }

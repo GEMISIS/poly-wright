@@ -56,16 +56,7 @@ many = true
 }
 
 fn bare(name: &str) -> KindDef {
-    KindDef {
-        id: id(name),
-        name: name.to_uppercase(),
-        description: String::new(),
-        extends: None,
-        fields: None,
-        parts: vec![],
-        refs: vec![],
-        layout: None,
-    }
+    KindDef::new(id(name), &name.to_uppercase())
 }
 
 fn build(project: Vec<KindDef>) -> (KindCatalog, Vec<String>) {

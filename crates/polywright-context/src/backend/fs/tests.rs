@@ -1,34 +1,34 @@
 use serde_json::json;
 
 use super::*;
-use crate::ItemId;
+use crate::backend::{GITIGNORE, GITIGNORE_FILE, MAX_ADOPTED_BYTES, MemoryItems};
+use crate::ids::ItemId;
 use crate::item::PartRef;
-use crate::manifest::ProjectManifest;
-use crate::store::MAX_ADOPTED_BYTES;
-use crate::store::{GITIGNORE_FILE, StateStore};
+use crate::testing::Seed;
 use leviath_core::mime::MimeRegistry;
 use polywright_testkit::{TempProject, tracing_guard};
 
-fn initialized() -> (TempProject, FsStateStore) {
+fn initialized() -> (TempProject, FsItems) {
     let temp = TempProject::new();
-    let store = FsStateStore::new(temp.path());
-    store.init(&ProjectManifest::named("story")).unwrap();
+    let store = FsItems::new(temp.path());
+    std::fs::create_dir_all(store.dir()).unwrap();
+    std::fs::write(store.dir().join(GITIGNORE_FILE), GITIGNORE).unwrap();
     (temp, store)
 }
 
 fn kind(text: &str) -> KindDef {
-    toml::from_str(text).unwrap()
+    yaml::from_yaml(text).unwrap()
 }
 
 fn character() -> KindDef {
     kind(
         r#"
-id = "character"
-name = "Character"
-fields = { type = "object", properties = { name = { type = "string" } } }
-[[parts]]
-name = "sheet"
-accepts = ["image/*"]
+id: character
+name: Character
+fields: { type: object, properties: { name: { type: string } } }
+parts:
+  - name: sheet
+    accepts: ["image/*"]
 "#,
     )
 }
@@ -74,16 +74,16 @@ fn ordered() -> KindDef {
 fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
     let (temp, store) = initialized();
     let dir = temp.path().join(".polywright/kinds");
-    let file = "id = \"hero\"\nname = \"Hero\"\n[fields]\ntype = \"object\"\n\n[fields.properties.speed]\ntype = \"number\"\n\n[fields.properties.name]\ntype = \"string\"\n\n[fields.properties.alpha]\ntype = \"string\"\n";
-    write(&dir.join("hero.toml"), file);
+    let file = "id: hero\nname: Hero\nfields:\n  type: object\n  properties:\n    speed: { type: number }\n    name: { type: string }\n    alpha: { type: string }\n";
+    write(&dir.join("hero.yaml"), file);
     let hero = store.load_kinds().unwrap().remove(0);
     assert_eq!(
         hero.fields.unwrap()["x-order"],
         serde_json::json!(["speed", "name", "alpha"])
     );
     // A choice the description spells out is read back as one.
-    let roles = "id = \"npc\"\nname = \"Npc\"\n[fields]\ntype = \"object\"\n\n[fields.properties.role]\ntype = \"string\"\ndescription = \"player, enemy, boss or npc\"\n";
-    write(&dir.join("npc.toml"), roles);
+    let roles = "id: npc\nname: Npc\nfields:\n  type: object\n  properties:\n    role: { type: string, description: \"player, enemy, boss or npc\" }\n";
+    write(&dir.join("npc.yaml"), roles);
     let npc = store
         .load_kinds()
         .unwrap()
@@ -96,14 +96,11 @@ fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
     );
     // But not when an item already holds a value that is not one of them, or
     // when the items can't be read: nothing a project holds is contradicted.
-    let record = |role: &str| format!("id = \"x\"\nkind = \"npc\"\n[fields]\nrole = \"{role}\"\n");
+    let record = |id: &str, role: &str| format!("id: {id}\nkind: npc\nfields:\n  role: {role}\n");
     let items = temp.path().join(".polywright/items/npc");
-    write(
-        &items.join("a.toml"),
-        &record("boss").replace("\"x\"", "\"a\""),
-    );
-    write(&items.join("b.toml"), "id = \"b\"\nkind = \"npc\"\n");
-    let kept = |store: &FsStateStore| {
+    write(&items.join("a.yaml"), &record("a", "boss"));
+    write(&items.join("b.yaml"), "id: b\nkind: npc\n");
+    let kept = |store: &FsItems| {
         let npc = store
             .load_kinds()
             .unwrap()
@@ -114,10 +111,7 @@ fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
             .cloned()
     };
     assert!(kept(&store).is_some(), "every value is one of them");
-    write(
-        &items.join("c.toml"),
-        &record("zombie").replace("\"x\"", "\"c\""),
-    );
+    write(&items.join("c.yaml"), &record("c", "zombie"));
     assert_eq!(kept(&store), None);
     std::fs::remove_dir_all(&items).unwrap();
     write(&items, "a file, not a folder");
@@ -128,10 +122,10 @@ fn a_kind_read_back_gets_the_order_its_file_lists_its_fields_in() {
 fn kinds_are_kept_one_file_each_and_read_back_by_id() {
     let (temp, store) = initialized();
     assert_eq!(store.load_kinds().unwrap(), vec![]);
-    let scene = kind("id = \"scene\"\nname = \"Scene\"\nextends = \"file\"\n");
+    let scene = kind("id: scene\nname: Scene\nextends: file\n");
     store.save_kind(&scene).unwrap();
     store.save_kind(&character()).unwrap();
-    let path = temp.path().join(".polywright/kinds/character.toml");
+    let path = temp.path().join(".polywright/kinds/character.yaml");
     assert!(path.is_file());
     assert_eq!(store.load_kinds().unwrap(), vec![ordered(), scene.clone()]);
     store.remove_kind(&id("character")).unwrap();
@@ -144,15 +138,12 @@ fn a_kind_file_that_does_not_parse_or_is_misnamed_is_skipped() {
     let _t = tracing_guard();
     let (temp, store) = initialized();
     let dir = temp.path().join(".polywright/kinds");
-    write(&dir.join("broken.toml"), "id = ");
-    write(
-        &dir.join("other.toml"),
-        "id = \"scene\"\nname = \"Scene\"\n",
-    );
+    write(&dir.join("broken.yaml"), "id: [");
+    write(&dir.join("other.yaml"), "id: scene\nname: Scene\n");
     write(&dir.join("notes.txt"), "ignored");
     store.save_kind(&character()).unwrap();
     assert_eq!(store.load_kinds().unwrap(), vec![ordered()]);
-    std::fs::create_dir(dir.join("folder.toml")).unwrap();
+    std::fs::create_dir(dir.join("folder.yaml")).unwrap();
     assert_eq!(variant(&store.load_kinds().unwrap_err()), "Io");
     std::fs::remove_dir_all(&dir).unwrap();
     write(&dir, "a file");
@@ -162,7 +153,7 @@ fn a_kind_file_that_does_not_parse_or_is_misnamed_is_skipped() {
 #[test]
 fn kinds_and_items_are_only_written_once_the_project_keeps_state() {
     let temp = TempProject::new();
-    let store = FsStateStore::new(temp.path());
+    let store = FsItems::new(temp.path());
     let refused = [
         store.save_kind(&character()),
         store.remove_kind(&id("character")),
@@ -176,35 +167,36 @@ fn kinds_and_items_are_only_written_once_the_project_keeps_state() {
     }
     assert_eq!(store.load_all_items().unwrap(), vec![]);
     assert_eq!(store.load_mime_rows().unwrap(), toml::Table::new());
+    assert_eq!(store.project_root(), Some(temp.path().to_path_buf()));
 }
 
 #[test]
-fn a_record_toml_can_not_hold_is_refused() {
+fn a_null_reads_back_as_written() {
     let (_temp, store) = initialized();
     let mut null_schema = character();
     null_schema.fields = Some(json!({"type": "object", "default": null}));
-    assert_eq!(
-        variant(&store.save_kind(&null_schema).unwrap_err()),
-        "Invalid"
-    );
+    store.save_kind(&null_schema).unwrap();
+    assert_eq!(store.load_kinds().unwrap()[0].fields, null_schema.fields);
     let mut null_field = item("character", "mira");
     null_field.fields.insert("age".to_string(), json!(null));
+    null_field.fields.insert("no".to_string(), json!("no"));
+    store.save_item(&null_field).unwrap();
     assert_eq!(
-        variant(&store.save_item(&null_field).unwrap_err()),
-        "Invalid"
+        store.load_item(&null_field.key()).unwrap(),
+        Some(null_field)
     );
 }
 
 #[test]
 fn removing_a_kind_or_item_that_will_not_go_says_so() {
     let (temp, store) = initialized();
-    let kind_dir = temp.path().join(".polywright/kinds/character.toml");
+    let kind_dir = temp.path().join(".polywright/kinds/character.yaml");
     write(&kind_dir.join("inside"), "x");
     assert_eq!(
         variant(&store.remove_kind(&id("character")).unwrap_err()),
         "Io"
     );
-    let item_dir = temp.path().join(".polywright/items/character/mira.toml");
+    let item_dir = temp.path().join(".polywright/items/character/mira.yaml");
     write(&item_dir.join("inside"), "x");
     assert_eq!(
         variant(&store.remove_item(&key("character", "mira")).unwrap_err()),
@@ -223,7 +215,7 @@ fn items_are_kept_one_record_each_in_their_kind_s_folder() {
     for item in [&tomas, &harbor, &mira] {
         store.save_item(item).unwrap();
     }
-    let path = temp.path().join(".polywright/items/character/mira.toml");
+    let path = temp.path().join(".polywright/items/character/mira.yaml");
     assert!(path.is_file());
     assert_eq!(store.load_item(&mira.key()).unwrap(), Some(mira.clone()));
     assert_eq!(
@@ -257,26 +249,23 @@ fn item_records_that_do_not_parse_or_are_misplaced_are_skipped() {
     let (temp, store) = initialized();
     let items = temp.path().join(".polywright/items");
     store.save_item(&item("character", "mira")).unwrap();
-    write(&items.join("character/broken.toml"), "id = ");
+    write(&items.join("character/broken.yaml"), "id: [");
     write(
-        &items.join("character/other.toml"),
-        "id = \"x\"\nkind = \"character\"\n",
+        &items.join("character/other.yaml"),
+        "id: x\nkind: character\n",
     );
     write(
-        &items.join("character/elsewhere.toml"),
-        "id = \"elsewhere\"\nkind = \"shot\"\n",
+        &items.join("character/elsewhere.yaml"),
+        "id: elsewhere\nkind: shot\n",
     );
-    write(
-        &items.join("Bad Name/x.toml"),
-        "id = \"x\"\nkind = \"character\"\n",
-    );
-    write(&items.join("stray.toml"), "id = \"x\"\n");
+    write(&items.join("Bad Name/x.yaml"), "id: x\nkind: character\n");
+    write(&items.join("stray.yaml"), "id: x\n");
     let found = vec![item("character", "mira")];
     assert_eq!(store.load_items(&id("character")).unwrap(), found);
     assert_eq!(store.load_all_items().unwrap(), found);
     let broken = key("character", "broken");
     assert_eq!(variant(&store.load_item(&broken).unwrap_err()), "Invalid");
-    std::fs::create_dir(items.join("character/folder.toml")).unwrap();
+    std::fs::create_dir(items.join("character/folder.yaml")).unwrap();
     assert_eq!(variant(&store.load_all_items().unwrap_err()), "Io");
     let folder = key("character", "folder");
     assert_eq!(variant(&store.load_item(&folder).unwrap_err()), "Io");
@@ -373,7 +362,7 @@ fn mime_rows_are_kept_as_a_mime_types_table() {
 
 #[test]
 fn a_store_in_memory_keeps_kinds_items_blobs_and_mime_rows() {
-    let store = MemoryStateStore::default();
+    let store = MemoryItems::default();
     store.save_kind(&character()).unwrap();
     assert_eq!(store.load_kinds().unwrap(), vec![character()]);
     store.remove_kind(&id("character")).unwrap();
@@ -411,34 +400,27 @@ fn a_store_in_memory_keeps_kinds_items_blobs_and_mime_rows() {
     let rows: toml::Table = toml::from_str("[\"model/x-mesh\"]\nfamily = \"model\"\n").unwrap();
     store.save_mime_rows(&rows).unwrap();
     assert_eq!(store.load_mime_rows().unwrap(), rows);
-    assert!(!store.exists());
+    assert_eq!(store.project_root(), None);
 }
 
 /// A Rust workspace whose crates are adopted in place as items of a
 /// `crate` kind.
-fn workspace_with_crates() -> (TempProject, FsStateStore) {
+fn workspace_with_crates() -> (TempProject, FsItems) {
     let (temp, store) = initialized();
     polywright_testkit::projects::rust_workspace(temp.path());
     let crate_kind = kind(
         r#"
-id = "crate"
-name = "Crate"
-[[parts]]
-name = "manifest"
-accepts = ["text/x-toml", "application/toml"]
-[[parts]]
-name = "source"
-accepts = ["text/*"]
-many = true
-[[parts]]
-name = "tests"
-accepts = ["image/*"]
-many = true
-[layout]
-folder = "crates"
-file = "{id}/{slot}.{ext}"
-discover = "crates/*/Cargo.toml"
-parts = { manifest = "Cargo.toml", source = "src/**/*.rs", tests = "tests/*.rs" }
+id: crate
+name: Crate
+parts:
+  - { name: manifest, accepts: [text/x-toml, application/toml] }
+  - { name: source, accepts: ["text/*"], many: true }
+  - { name: tests, accepts: ["image/*"], many: true }
+layout:
+  folder: crates
+  file: "{id}/{slot}.{ext}"
+  discover: crates/*/Cargo.toml
+  parts: { manifest: Cargo.toml, source: "src/**/*.rs", tests: tests/*.rs }
 "#,
     );
     store.save_kind(&crate_kind).unwrap();
@@ -618,11 +600,11 @@ fn an_adopted_item_is_not_removed_its_files_are_the_user_s() {
     // A kind whose items are files at the root says so.
     let edits = kind(
         r#"
-id = "edit"
-name = "Edit"
-[layout]
-folder = "edits"
-discover = "*.toml"
+id: edit
+name: Edit
+layout:
+  folder: edits
+  discover: "*.toml"
 "#,
     );
     store.save_kind(&edits).unwrap();

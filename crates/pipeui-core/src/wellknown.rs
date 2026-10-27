@@ -693,14 +693,9 @@ pub struct Tree {
     pub items: Vec<TreeItem>,
 }
 
-/// One field's problem in an [`ErrorInfo`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldError {
-    /// A JSON Pointer into the value.
-    pub pointer: String,
-    /// What is wrong.
-    pub message: String,
-}
+/// One field's problem in an [`ErrorInfo`]: `panel-spec`'s, so a schema
+/// check from either crate reports the same type.
+pub use panel_spec::schema::FieldError;
 
 /// [`ERROR`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

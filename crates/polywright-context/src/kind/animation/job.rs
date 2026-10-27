@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use super::AnimationSpec;
 use super::files::{Animation, Index, encode};
-use crate::TaskId;
+use crate::ids::TaskId;
 use crate::kind::KindId;
 
 /// The folder of its copy of the project a run hands its pictures back in.

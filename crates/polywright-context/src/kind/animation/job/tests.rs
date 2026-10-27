@@ -102,7 +102,7 @@ fn a_redraw_is_planned_by_polywright_alone_and_kept_on_its_job() {
         serde_json::from_str(r#"{"state": "walk", "redraw": {"of": "task_1"}}"#).unwrap();
     assert_eq!(said.redraw, None);
     let redraw = Redraw {
-        of: crate::TaskId("task_1".to_owned()),
+        of: crate::ids::TaskId("task_1".to_owned()),
         then: vec!["wave".to_owned()],
     };
     let ask = AnimationAsk {

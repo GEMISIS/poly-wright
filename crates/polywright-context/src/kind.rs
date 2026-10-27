@@ -5,7 +5,7 @@
 //! character, a shot, a level, a panel. Each kind has:
 //!
 //! - **fields**: typed values, described by a JSON Schema in the subset
-//!   pipeui checks ([`pipeui_core::schema`]);
+//!   panels check ([`panel_spec::schema`]);
 //! - **parts**: named slots for files, each restricted by mime patterns
 //!   (`frame` takes `image/*`), holding one file or many;
 //! - **refs**: named links to items of other kinds (`characters` to
@@ -15,7 +15,7 @@
 //! Every project has the [core kinds](core_kinds), which ship in code and
 //! describe what PolyWright itself keeps: files, panels, agents, tasks,
 //! decisions, conversations. A project adds its own in
-//! `.polywright/kinds/<id>.toml`. A project kind may extend one core kind:
+//! `.polywright/kinds/<id>.yaml`. A project kind may extend one core kind:
 //! it inherits that kind's parts, refs and layout, and may narrow them (a
 //! `level` extends `file`, taking only its own mime type in `content`).
 //! [`KindCatalog`] puts the two together and checks the project's kinds
@@ -27,9 +27,9 @@ use std::fmt;
 
 use leviath_core::mime::registry::{MimeRow, RegistryError};
 use leviath_core::mime::{MimeRegistry, MimeType, parse_pattern};
-use pipeui_core::path::{ProjectPath, is_node_id};
-use pipeui_core::schema;
-use pipeui_core::wellknown::FieldError;
+use panel_spec::model::EditPolicy;
+use panel_spec::path::{ProjectPath, is_node_id};
+use panel_spec::schema::{self, FieldError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -156,6 +156,25 @@ pub struct KindDef {
     /// whoever makes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
+    /// The fields whose values together say which item it is: two items of
+    /// the kind with the same values are the same thing, and the second is
+    /// refused as a duplicate. Empty leaves it to names and fingerprints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity: Vec<String>,
+    /// What edits its items take: authored items any, derived and
+    /// referenced ones none to their fields or files, locked ones only
+    /// notes.
+    #[serde(default, skip_serializing_if = "is_authored")]
+    pub policy: EditPolicy,
+    /// Whether it is an agent's own working kind, which agents settle
+    /// questions about (duplicates) without asking the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
+}
+
+/// Whether `policy` is the default, which a kind's file leaves out.
+fn is_authored(policy: &EditPolicy) -> bool {
+    *policy == EditPolicy::Authored
 }
 
 /// One named slot for an item's files.
@@ -191,7 +210,7 @@ pub struct PartSlot {
 pub const MAX_IMAGE_SIDE: u32 = 4096;
 
 /// What a picture kept in a slot must look like, such as a game sprite:
-/// `image = { size = "64x64", alpha = true, pixel_art = true }`. A model
+/// `image: { size: 64x64, alpha: true, pixel_art: true }`. A model
 /// draws its own size on its own background, so what lands is cut out,
 /// trimmed and scaled to this.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,12 +300,12 @@ pub struct RefDef {
 /// reads such items in place; new ones still go where `folder` and `file`
 /// say.
 ///
-/// ```toml
-/// [layout]
-/// folder = "crates"
-/// file = "{id}/{slot}.{ext}"
-/// discover = "crates/*/Cargo.toml"
-/// parts = { manifest = "Cargo.toml", source = "src/**/*.rs" }
+/// ```yaml
+/// layout:
+///   folder: crates
+///   file: "{id}/{slot}.{ext}"
+///   discover: crates/*/Cargo.toml
+///   parts: { manifest: Cargo.toml, source: "src/**/*.rs" }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
@@ -605,14 +624,11 @@ fn core(
     refs: Vec<RefDef>,
 ) -> KindDef {
     KindDef {
-        id: KindId(id.to_owned()),
-        name: name.to_owned(),
         description: description.to_owned(),
-        extends: None,
         fields,
         parts,
         refs,
-        layout: None,
+        ..KindDef::new(KindId(id.to_owned()), name)
     }
 }
 
@@ -741,10 +757,63 @@ impl KindDef {
         unique("parts", &slots)?;
         let refs: Vec<&str> = self.refs.iter().map(|r| r.name.as_str()).collect();
         unique("refs", &refs)?;
+        self.check_identity()?;
         match &self.layout {
             Some(layout) => layout.check(),
             None => Ok(()),
         }
+    }
+}
+
+impl KindDef {
+    /// The kind `id` called `name`, with nothing else: no fields, parts,
+    /// refs or layout, and authored items.
+    pub fn new(id: KindId, name: &str) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            description: String::new(),
+            extends: None,
+            fields: None,
+            parts: Vec::new(),
+            refs: Vec::new(),
+            layout: None,
+            identity: Vec::new(),
+            policy: EditPolicy::Authored,
+            internal: false,
+        }
+    }
+
+    /// Whether every identity field is one of its fields, named once.
+    fn check_identity(&self) -> Result<(), String> {
+        let names: Vec<&str> = self.identity.iter().map(String::as_str).collect();
+        unique("identity fields", &names)?;
+        let properties = self
+            .fields
+            .as_ref()
+            .and_then(|fields| fields.get("properties"))
+            .and_then(Value::as_object);
+        let missing = names
+            .iter()
+            .find(|name| properties.is_none_or(|props| !props.contains_key(**name)));
+        match missing {
+            Some(name) => Err(format!(
+                "its identity names {name:?}, which is not one of its fields"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The values of its identity fields in `fields`, in order; `None` when
+    /// it has none, or `fields` lacks one (a partial identity says nothing).
+    pub fn identity_of(&self, fields: &serde_json::Map<String, Value>) -> Option<Vec<Value>> {
+        if self.identity.is_empty() {
+            return None;
+        }
+        self.identity
+            .iter()
+            .map(|name| fields.get(name).filter(|value| !value.is_null()).cloned())
+            .collect()
     }
 }
 
