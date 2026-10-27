@@ -28,6 +28,7 @@ pub mod fields;
 pub mod fit;
 pub mod host;
 pub mod mdparse;
+pub mod media;
 pub mod pack;
 pub mod packs;
 pub mod panel;
