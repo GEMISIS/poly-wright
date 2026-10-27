@@ -474,6 +474,47 @@ fn a_message_to_a_task_says_what_became_of_it() {
 }
 
 #[test]
+fn a_task_names_its_changed_files_once_when_they_land() {
+    let mut state = open();
+    let changed = |path: &str| polywright_core::task::ChangedFile {
+        path: path.to_string(),
+        change: polywright_core::task::FileChange::Added,
+    };
+    // Its copy changed a build folder that never lands, and its source.
+    let mut ended = record(
+        "task_abc123",
+        TaskStatus::Succeeded,
+        TaskDisposition::Pending,
+    );
+    ended.result = Some(TaskResult {
+        changed_files: vec![changed("build/CMakeCache.txt"), changed("main.cpp")],
+        ..TaskResult::default()
+    });
+    let mut landed = ended.clone();
+    landed.disposition = TaskDisposition::Landed;
+    landed.landing = Some(polywright_core::task::TaskLanding {
+        files: vec!["main.cpp".to_string()],
+        ..polywright_core::task::TaskLanding::default()
+    });
+    landed.result = Some(TaskResult {
+        changed_files: vec![changed("main.cpp")],
+        ..TaskResult::default()
+    });
+    let printed = feed(
+        &mut state,
+        vec![
+            Event::TaskUpdated(Box::new(ended)),
+            Event::TaskUpdated(Box::new(landed)),
+        ],
+    );
+    assert_eq!(
+        printed,
+        "task #abc123 (coder: Add due dates): succeeded\n\
+         task #abc123 (coder: Add due dates): succeeded, landed 1 file\n  changed: A main.cpp\n"
+    );
+}
+
+#[test]
 fn a_task_streams_its_status_until_it_ends() {
     let mut state = open();
     state.expect(Wait::Turn);

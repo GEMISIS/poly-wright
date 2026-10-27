@@ -585,6 +585,10 @@ impl Service {
         let agent = self
             .project_specialist(&media.agent)
             .ok_or_else(|| self.no_agent(&media.agent))?;
+        // No model makes what it needs: its agent would only say so.
+        if let Some(why) = self.media_unmade(media) {
+            return Err(why);
+        }
         let definition = match self
             .ready(&agent)
             .map_err(|why| format!("couldn't start: {why}"))?
@@ -689,7 +693,7 @@ impl Service {
         if !files.is_empty() {
             lines.push(format!(
                 "Files its tasks made or changed:\n- {}",
-                files.join("\n- ")
+                crate::task_report::capped(files).join("\n- ")
             ));
         }
         lines.join("\n\n")

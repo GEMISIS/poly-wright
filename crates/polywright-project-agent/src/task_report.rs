@@ -5,6 +5,20 @@ use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
 
 use crate::context;
 
+/// How many changed files a report names before it counts the rest: a
+/// task's copy can hold thousands (a build folder that never lands).
+pub(crate) const CHANGED_LISTED: usize = 20;
+
+/// The first [`CHANGED_LISTED`] of `lines`, then `and N more` for the rest.
+pub(crate) fn capped(mut lines: Vec<String>) -> Vec<String> {
+    let more = lines.len().saturating_sub(CHANGED_LISTED);
+    if more > 0 {
+        lines.truncate(CHANGED_LISTED);
+        lines.push(format!("and {more} more"));
+    }
+    lines
+}
+
 /// The dispatch call's result: the status, the summary, the changed files,
 /// the areas they touch, what the agent changed beyond its focus, and any
 /// notes.
@@ -23,9 +37,12 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
         report.push_str("Changed files: none\n");
     } else {
         report.push_str("Changed files:\n");
-        for file in &result.changed_files {
+        let lines = result.changed_files.iter().map(|file| {
             let change = format!("{:?}", file.change).to_lowercase();
-            report.push_str(&format!("- {change} {}\n", file.path));
+            format!("{change} {}", file.path)
+        });
+        for line in capped(lines.collect()) {
+            report.push_str(&format!("- {line}\n"));
         }
     }
     if !result.areas.is_empty() {

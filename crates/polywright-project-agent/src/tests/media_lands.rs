@@ -273,6 +273,35 @@ fn a_media_task_whose_run_handed_back_no_file_fails_saying_what_is_missing() {
 }
 
 #[test]
+fn a_media_task_that_landed_nothing_says_so_first_whatever_its_verdict() {
+    let missing = "Nothing landed: the run handed back no file, so \
+                   sound/whispering-gate-theme got no audio/*. Its workflow made \
+                   none, or the run kept what it made.";
+    // A PASS with no file for its slot fails.
+    let (mut h, task) = composing();
+    finish(&h, &task, "Verdict: PASS\n\nHonestly blocked.", Vec::new());
+    let record = ended(&mut h, &task);
+    assert_eq!(
+        record.status,
+        TaskStatus::Failed {
+            message: missing.to_string()
+        }
+    );
+    h.stop();
+    // A FAIL says what landed before what its own check said.
+    let (mut h, task) = composing();
+    finish(&h, &task, "Verdict: FAIL - blocked\n\nNo file.", Vec::new());
+    let record = ended(&mut h, &task);
+    assert_eq!(
+        record.status,
+        TaskStatus::Failed {
+            message: format!("{missing} The agent's own check of its work failed: blocked")
+        }
+    );
+    h.stop();
+}
+
+#[test]
 fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
     let (mut h, task) = composing();
     h.rig.backend.inner.on_run_file(Ok(MP3.to_vec()));

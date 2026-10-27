@@ -72,6 +72,33 @@ fn an_answer_that_is_not_a_definition_or_has_a_bad_id_is_refused_without_the_ret
 }
 
 #[test]
+fn a_definition_followed_by_stray_text_passes_and_a_broken_one_is_still_refused() {
+    let unit = Rig::new(Vec::new()).unit();
+    let design = draft("mesh-checker", true, &["read_file"]);
+    // The live Audio Composer's refused submissions closed one brace too
+    // many; others end with a code fence or a note.
+    for after in ["}", "\n```", "\n\nNote: the brief stage reads the items."] {
+        let verdict = unit
+            .service
+            .check_design(&asked(), &format!("{design}{after}"));
+        assert_eq!(verdict, json!({"ok": true}), "{after:?}");
+    }
+    let (args, id) = asked();
+    let drafted = unit
+        .service
+        .drafted(&args, id.as_deref(), &format!("{design}}}"));
+    assert!(drafted.is_ok());
+    // A value cut short is broken, whatever follows.
+    let cut: String = design.chars().take(design.len() / 2).collect();
+    let verdict = unit.service.check_design(&asked(), &format!("{cut}\n```"));
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("is not a specialist definition"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn a_design_that_cannot_be_checked_now_passes_for_the_check_after_the_run() {
     let unit = Rig::new(Vec::new()).unit();
     unit.rig

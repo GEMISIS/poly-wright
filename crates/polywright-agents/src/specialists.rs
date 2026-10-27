@@ -82,8 +82,29 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     );
     let example = graph(INVESTIGATOR).to_string();
     seed(&mut definition.graph, "examples", example);
-    set_schema(&mut definition.graph, crate::tools::specialist_draft());
+    say_schema(&mut definition.graph, crate::tools::specialist_draft());
     definition
+}
+
+/// Say `schema` in the instructions of `graph`'s output stage, as Leviath
+/// says an output schema, without making it Leviath's to check: Leviath
+/// parses a submission held to a schema strictly, and refuses a definition
+/// followed by a stray `}` or a closing fence before PolyWright's own check
+/// (the agent creator's `check_design`), which reads the first whole JSON
+/// value and holds it to the same shape, sees it.
+fn say_schema(graph: &mut Value, schema: Value) {
+    let output = graph["stages"]
+        .as_array_mut()
+        .expect("a graph has stages")
+        .iter_mut()
+        .find(|stage| stage["mode"] == "output")
+        .expect("a graph has an output stage");
+    let said = output["output"]["instructions"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    output["output"]["instructions"] =
+        format!("{said}\n\nIt must be JSON valid against this schema:\n{schema}").into();
 }
 
 /// The panel designer, as the Project Agent dispatches it: the panel

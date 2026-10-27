@@ -371,7 +371,11 @@ reset = ["conversation"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+# Not the label "json": Leviath parses that strictly and refuses a definition
+# followed by anything (a stray `}`, a closing fence, a note) before
+# PolyWright's check_design sees it. That check reads the first whole JSON
+# value, and refuses one that is broken.
+output = { format = "JSON object", instructions = "One JSON object: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only

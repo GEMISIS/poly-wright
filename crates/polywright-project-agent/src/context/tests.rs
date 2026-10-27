@@ -711,3 +711,12 @@ fn the_latest_file_asked_about_is_the_latest_user_texts() {
     let moved_on = [about_file("this?", file), text(Role::User, "and?")];
     assert_eq!(latest_file(&moved_on), None);
 }
+
+#[test]
+fn a_task_line_names_twenty_changed_files_and_counts_the_rest() {
+    let paths: Vec<String> = (0..5774).map(|n| format!("build/f{n}")).collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let line = task_line(&task(1, TaskStatus::Succeeded, &paths));
+    assert!(line.contains("build/f19, and 5754 more"), "{line}");
+    assert!(!line.contains("build/f20"), "{line}");
+}

@@ -125,6 +125,7 @@ mod setup_summary;
 mod shell_command;
 mod slice;
 mod slice_build;
+mod slice_wait;
 mod specialists;
 mod starting;
 mod task_messages;

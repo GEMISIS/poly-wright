@@ -19,7 +19,7 @@
 use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use serde_json::{Value, json};
 
-use crate::designing::Unusable;
+use crate::designing::{Unusable, first_value};
 use crate::model_tools::{self, ModelDesk};
 use crate::service::Service;
 use crate::specialists::RETRY;
@@ -77,7 +77,7 @@ impl Service {
 
     /// The verdict on `submission`, a design of what `asked` asked for.
     pub(crate) fn check_design(&self, (args, id): &DesignAsk, submission: &str) -> Value {
-        if let Err(error) = serde_json::from_str::<SpecialistDraft>(submission.trim()) {
+        if let Err(error) = first_value::<SpecialistDraft>(submission) {
             return refused(&[format!(
                 "The answer is not a specialist definition ({error}). Submit one JSON object, as \
                  the output instructions describe."

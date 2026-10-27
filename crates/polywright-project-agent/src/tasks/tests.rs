@@ -181,6 +181,23 @@ fn reports_say_what_happened() {
     assert!(
         task_report(&record, &full).contains("Summary: Fixed\nChanged files:\n- deleted gone.js\n")
     );
+    // A copy's build folder of thousands of files is named twenty at a
+    // time, then counted.
+    let many = TaskResult {
+        changed_files: (0..5774)
+            .map(|n| ChangedFile {
+                path: format!("build/f{n}"),
+                change: FileChange::Added,
+            })
+            .collect(),
+        ..TaskResult::default()
+    };
+    let report = task_report(&record, &many);
+    assert!(
+        report.contains("- added build/f19\n- and 5754 more\n"),
+        "{report}"
+    );
+    assert!(!report.contains("build/f20"), "{report}");
 }
 
 #[test]
