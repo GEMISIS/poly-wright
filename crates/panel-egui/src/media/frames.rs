@@ -292,7 +292,14 @@ impl ViewComponent for Animation {
             cx.playback.position_ms
         } else {
             let now = ui.input(|input| input.time);
-            ui.ctx().request_repaint();
+            // Wake for the next frame only, not every display refresh.
+            let tick = frames
+                .iter()
+                .map(|frame| frame.duration_ms)
+                .min()
+                .unwrap_or(1);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(tick.max(1)));
             (now * 1000.0) as u64
         };
         let index = frame_at(&frames, position);

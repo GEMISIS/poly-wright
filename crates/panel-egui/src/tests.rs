@@ -28,7 +28,7 @@ use crate::view::{
 };
 
 mod master_detail;
-mod media_panels;
+pub(crate) mod media_panels;
 mod overflow;
 
 /// The plan's Brand Assets panel, with a card where the image canvas goes
@@ -260,6 +260,9 @@ impl ViewHost for FakeHost {
 
     fn waveform(&self, item: &str, _slot: &str, buckets: usize) -> Option<Vec<f32>> {
         let wave = self.waves.get(item)?;
+        if wave.is_empty() {
+            return Some(Vec::new());
+        }
         Some((0..buckets).map(|at| wave[at % wave.len()]).collect())
     }
 
@@ -590,5 +593,25 @@ pub(crate) fn entry(seq: u64, mutation: Mutation) -> LogEntry {
         actor: Actor::User,
         origin: Origin::Watcher,
         mutation,
+    }
+}
+
+/// What a pack is given, for calling one directly.
+pub(crate) fn pack_cx<'a>(
+    theme: &'a Theme,
+    host: &'a FakeHost,
+    attached: &'a panel_spec::PackRef,
+    decls: &'a BTreeMap<String, panel_spec::SelectionDecl>,
+    binding: Option<&'a Binding>,
+) -> crate::pack::PackCx<'a> {
+    crate::pack::PackCx {
+        theme,
+        host,
+        instance: "main",
+        id: egui::Id::unique(("pack", &attached.id)),
+        attached,
+        decls,
+        binding,
+        playback: Default::default(),
     }
 }

@@ -23,6 +23,19 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     assert!(host.image("k/a", "s", 64).is_none());
     assert_eq!(host.kind_policy("k"), EditPolicy::Authored);
     assert!(host.tombstone("k/a").is_none());
+    assert!(host.raster("k/a", "s").is_none());
+    assert!(host.layer_raster("k/a", "s", "l").is_none());
+    assert!(host.image_size("k/a", "s").is_none());
+    assert!(host.waveform("k/a", "s", 8).is_none());
+    assert!(host.duration_ms("k/a", "s").is_none());
+    let request = crate::view::FrameRequest {
+        kind: crate::view::SurfaceKind::Web,
+        source: "page.html",
+        slot: None,
+        position_ms: 0,
+        max_side: 64,
+    };
+    assert!(host.frame(&request).is_none());
     let binding = Binding::new(Source::Named("x".into()));
     assert_eq!(
         host.resolve(&binding, &ViewState::default()),

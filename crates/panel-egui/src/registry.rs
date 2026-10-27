@@ -1,9 +1,9 @@
 //! The views and packs a panel can use: what is drawn for each catalog id.
 //!
-//! [`Registry::builtin`] has this crate's. The crates that draw the media
-//! views and packs add theirs with [`Registry::add_view`] and
-//! [`Registry::add_pack`], so the catalog and the renderers stay in step
-//! without this crate knowing them.
+//! [`Registry::builtin`] has this crate's, the media ones included. A host
+//! adds what only it can draw or run (the web bridge) with
+//! [`Registry::add_view`] and [`Registry::add_pack`], so the catalog and
+//! the renderers stay in step without this crate knowing them.
 
 use std::collections::BTreeMap;
 

@@ -95,6 +95,8 @@ fn colors_read_and_write_as_hex() {
     assert_eq!(parse_hex("ff0000"), None);
     assert_eq!(parse_hex("#ff00"), None);
     assert_eq!(parse_hex("#gg0000"), None);
+    assert_eq!(parse_hex("#00gg00"), None);
+    assert_eq!(parse_hex("#0000gg"), None);
     assert_eq!(parse_hex("#ff0000zz"), None);
     assert_eq!(hex(RED), "#ff0000");
     assert_eq!(hex([0, 0, 255, 128]), "#0000ff80");
