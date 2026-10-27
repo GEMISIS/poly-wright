@@ -27,6 +27,7 @@ pub const MAX_SCAN_FILES: usize = 20_000;
 pub const MAX_SCAN_DEPTH: usize = 16;
 
 pub use polywright_context::walk::{OUTPUT_FOLDERS, SKIPPED_FOLDERS};
+use crate::MARKER_DIR;
 pub(crate) use polywright_context::walk::{project_walk, relative};
 
 /// The hidden folders whose files are evidence of how a project is kept:

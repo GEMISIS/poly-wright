@@ -394,7 +394,7 @@ impl Layout {
 
     /// Whether the layout can place files: a folder in the project, and a
     /// file pattern that names the item and uses no other placeholders.
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), String> {
         if !self.file.contains("{id}") {
             return Err(format!(
                 "its layout's file {:?} must contain {{id}}, so each item's files are its own",

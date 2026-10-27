@@ -50,7 +50,12 @@ pub(super) fn plan(
             provenance.created_by = provenance.created_by.clone().or(Some(ctx.actor.clone()));
         }
     }
-    record.updated = Some(ctx.now);
+    // A writer that stamped the change itself (with its own clock) keeps
+    // its stamp; one that left none, or an older one, gets the time now.
+    let last = before.as_ref().and_then(|b| b.updated);
+    if record.updated.is_none() || record.updated < last {
+        record.updated = Some(ctx.now);
+    }
     record.provenance_mut().modified_by = Some(ctx.actor.clone());
     ctx.fits(&record)?;
     let effects = effects(before.as_ref(), &record);

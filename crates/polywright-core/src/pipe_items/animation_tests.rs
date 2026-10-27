@@ -1,6 +1,7 @@
 //! Animated parts through the item sinks: read as an animation element's
 //! document, saved from its bundle, and asked for by a dispatch.
 
+use polywright_context::testing::Seed;
 use base64::Engine as _;
 use chrono::TimeZone;
 use image::{Rgba, RgbaImage};
@@ -74,6 +75,7 @@ fn doc(store: &MemoryStateStore, catalog: &KindCatalog, root: &std::path::Path) 
 fn an_animated_part_reads_as_its_editor_s_document_and_saves_whole() {
     let dir = tempfile::tempdir().unwrap();
     let (catalog, store) = (catalog(true), store());
+    let store = super::tests::with_kinds(store, &catalog);
     // Before it has files, its declared states, blank.
     assert_eq!(
         doc(&store, &catalog, dir.path())["states"],
@@ -167,6 +169,7 @@ fn landed(store: &MemoryStateStore, root: &std::path::Path) {
 fn a_landed_sheet_reads_with_its_cells_and_saves_back_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let (catalog, store) = (catalog(true), store());
+    let store = super::tests::with_kinds(store, &catalog);
     landed(&store, dir.path());
     // The editor is sent the index, its pictures as project paths, and
     // nothing as null: a state without a speed of its own has none.
@@ -205,6 +208,7 @@ fn a_landed_sheet_reads_with_its_cells_and_saves_back_in_place() {
 fn an_animation_s_save_that_isn_t_one_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (catalog, store) = (catalog(false), store());
+    let store = super::tests::with_kinds(store, &catalog);
     let save = |bytes: &[u8]| {
         let write = PartWrite {
             target: &target(),

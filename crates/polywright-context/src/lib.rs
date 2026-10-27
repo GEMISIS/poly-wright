@@ -34,6 +34,8 @@ pub mod testing;
 pub mod walk;
 
 pub use backend::{FsItems, ItemStore, MemoryItems, StoreError, WriteToken};
+/// The change types every writer names, from `panel-spec`.
+pub use panel_spec::slice::{Actor, Mutation, MutationKind, Origin};
 pub use store::{Applied, Envelope, Refusal, RunScope, Store};
 
 /// The directory at a project's root that holds PolyWright's state.

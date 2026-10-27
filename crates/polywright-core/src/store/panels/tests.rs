@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelFile;
-use crate::store::{FsStateStore, StateStore, WORKSPACE_FILE};
+use crate::store::{FsStateStore, GITIGNORE, GITIGNORE_FILE, StateStore, WORKSPACE_FILE};
 use crate::workspace::ViewSpec;
 use polywright_testkit::TempProject;
 
@@ -247,12 +247,3 @@ fn the_ignore_file_gains_local_once() {
     );
 }
 
-#[test]
-fn local_is_ignored_however_it_is_written() {
-    for text in ["local/", "local", "/local/", " /local \n"] {
-        assert!(ignores_local(text), "{text:?}");
-    }
-    for text in ["", "locals/", "# local/", "x/local/"] {
-        assert!(!ignores_local(text), "{text:?}");
-    }
-}

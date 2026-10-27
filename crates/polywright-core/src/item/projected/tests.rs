@@ -345,11 +345,11 @@ impl crate::store::ItemStore for Failing {
     fn load_kinds(&self) -> Result<Vec<crate::kind::KindDef>, StoreError> {
         self.inner.load_kinds()
     }
-    fn save_kind(&self, kind: &crate::kind::KindDef) -> Result<(), StoreError> {
-        self.inner.save_kind(kind)
+    fn write_kind(&self, kind: &crate::kind::KindDef, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+        self.inner.write_kind(kind, token)
     }
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
-        self.inner.remove_kind(id)
+    fn delete_kind(&self, id: &KindId, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+        self.inner.delete_kind(id, token)
     }
     fn load_item(&self, key: &crate::item::ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         self.inner.load_item(key)
@@ -360,11 +360,11 @@ impl crate::store::ItemStore for Failing {
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         self.inner.load_all_items()
     }
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
-        self.inner.save_item(item)
+    fn write_item(&self, item: &ItemRecord, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+        self.inner.write_item(item, token)
     }
-    fn remove_item(&self, key: &crate::item::ItemKey) -> Result<(), StoreError> {
-        self.inner.remove_item(key)
+    fn delete_item(&self, key: &crate::item::ItemKey, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+        self.inner.delete_item(key, token)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
         self.inner.put_blob(sha256, bytes)

@@ -272,7 +272,7 @@ fn decode(bytes: &[u8]) -> Option<RgbaImage> {
 }
 
 /// `picture` as PNG.
-pub(crate) fn encode(picture: &RgbaImage) -> Vec<u8> {
+pub fn encode(picture: &RgbaImage) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     picture
         .write_to(&mut out, ImageFormat::Png)
