@@ -30,16 +30,30 @@ impl Gpu {
         Self { device, queue }
     }
 
-    /// A device on the default adapter, with no window: for tests and the
-    /// conformance harness. `None` when there is no adapter.
+    /// A device on the default adapter, with no window: for tests, the
+    /// conformance harness and panels drawn off screen. It takes pictures as
+    /// large as the adapter can. `None` when there is no adapter.
     pub fn headless() -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok();
         adapter
             .and_then(|adapter| {
-                pollster::block_on(adapter.request_device(&Default::default())).ok()
+                let required_limits = wgpu::Limits {
+                    max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                    ..wgpu::Limits::default()
+                };
+                let asked = wgpu::DeviceDescriptor {
+                    required_limits,
+                    ..Default::default()
+                };
+                pollster::block_on(adapter.request_device(&asked)).ok()
             })
             .map(|(device, queue)| Self::new(device, queue))
+    }
+
+    /// The longest side a picture on this device may have.
+    pub fn max_texture_side(&self) -> usize {
+        self.device.limits().max_texture_dimension_2d as usize
     }
 }
 

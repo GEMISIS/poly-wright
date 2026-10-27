@@ -54,4 +54,7 @@ fn a_headless_gpu_comes_from_the_default_adapter() {
     let gpu = Gpu::headless().unwrap();
     let again = Gpu::new(gpu.device.clone(), gpu.queue.clone());
     assert!(format!("{again:?}").contains("Gpu"));
+    // It takes pictures as large as its adapter can, never wgpu's 2048
+    // floor.
+    assert!(gpu.max_texture_side() >= 8192, "{}", gpu.max_texture_side());
 }

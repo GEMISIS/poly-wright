@@ -830,7 +830,7 @@ fn texture(ui: &Ui, el: &El<'_>, state: &mut RasterState, sheet: &Sheet) -> Text
             let name = format!("pipeui-raster-{}", el.key);
             let image = sheet.strip();
             let options = TextureOptions::NEAREST;
-            let handle = ui.ctx().load_texture(name, image, options);
+            let handle = crate::texture::load(ui.ctx(), name, image, options);
             let id = handle.id();
             state.texture = Some(Owned(handle));
             state.stale = false;

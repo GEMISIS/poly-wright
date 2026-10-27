@@ -152,4 +152,31 @@ fn the_window_renders_on_hardware_and_the_backend_live_views_share() {
     };
     let select = setup.native_adapter_selector.as_ref().expect("ours");
     assert!(select(&adapters, None).is_ok());
+    // The device takes pictures as large as the adapter can.
+    let asked = (setup.device_descriptor)(&chosen);
+    let most = chosen.limits().max_texture_dimension_2d;
+    assert_eq!(
+        asked.required_limits.max_texture_dimension_2d,
+        most.max(8192)
+    );
+}
+
+#[test]
+fn a_device_takes_the_largest_pictures_its_adapter_can() {
+    let asked = |side| wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_texture_dimension_2d: side,
+            ..wgpu::Limits::default()
+        },
+        ..Default::default()
+    };
+    let limits = |side| wgpu::Limits {
+        max_texture_dimension_2d: side,
+        ..wgpu::Limits::default()
+    };
+    let got = full_textures(asked(8192), &limits(16384));
+    assert_eq!(got.required_limits.max_texture_dimension_2d, 16384);
+    // Never less than eframe asked for.
+    let got = full_textures(asked(8192), &limits(4096));
+    assert_eq!(got.required_limits.max_texture_dimension_2d, 8192);
 }

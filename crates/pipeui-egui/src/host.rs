@@ -188,7 +188,7 @@ impl ImageCache {
             self.pixels.insert(key.clone(), Arc::new(image.clone()));
         }
         let name = format!("pipeui-image-{key:?}");
-        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        let texture = crate::texture::load(ctx, name, image, egui::TextureOptions::LINEAR);
         let picture = Picture::Ready(texture.id(), texture.size_vec2());
         self.known.insert(key.clone(), picture);
         self.textures.insert(key, texture);

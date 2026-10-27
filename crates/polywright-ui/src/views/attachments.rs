@@ -241,7 +241,7 @@ fn texture(
     let size = [picture.width as usize, picture.height as usize];
     let image = ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
     let name = format!("attachment-{sha256}");
-    let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
+    let texture = pipeui_egui::texture::load(ctx, name, image, TextureOptions::LINEAR);
     state.textures.insert(sha256.to_string(), texture.clone());
     Some(texture)
 }

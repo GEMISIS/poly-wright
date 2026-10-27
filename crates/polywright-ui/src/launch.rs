@@ -157,16 +157,35 @@ const VIEWS_BACKEND: Option<wgpu::Backend> = if cfg!(target_os = "linux") {
     None
 };
 
-/// eframe's wgpu settings, with [`select_adapter`] choosing the adapter.
+/// eframe's wgpu settings, with [`select_adapter`] choosing the adapter and
+/// the device taking the largest pictures it can ([`full_textures`]).
 fn wgpu_options() -> WgpuConfiguration {
+    let base = WgpuSetupCreateNew::without_display_handle();
+    let asked = Arc::clone(&base.device_descriptor);
     let setup = WgpuSetupCreateNew {
         native_adapter_selector: Some(Arc::new(select_adapter)),
-        ..WgpuSetupCreateNew::without_display_handle()
+        device_descriptor: Arc::new(move |adapter| {
+            full_textures(asked(adapter), &adapter.limits())
+        }),
+        ..base
     };
     WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..WgpuConfiguration::default()
     }
+}
+
+/// `asked`, eframe's device request, taking pictures as large as the
+/// adapter can (`limits`): eframe asks for 8192 a side, where an Apple GPU
+/// takes 16384, and a picture larger than the device takes can't be shown
+/// at its full size.
+pub(crate) fn full_textures(
+    mut asked: wgpu::DeviceDescriptor<'static>,
+    limits: &wgpu::Limits,
+) -> wgpu::DeviceDescriptor<'static> {
+    let side = &mut asked.required_limits.max_texture_dimension_2d;
+    *side = (*side).max(limits.max_texture_dimension_2d);
+    asked
 }
 
 /// How much an adapter is wanted, of those that can draw the window: real
