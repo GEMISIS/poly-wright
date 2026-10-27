@@ -1,0 +1,456 @@
+//! Drawing a [`PanelView`]: the header row, the layout, and each
+//! component with its packs.
+//!
+//! Layouts take their natural height inside the panel's own vertical
+//! scroll and never more than the room's width: a horizontal split
+//! stacks when its halves would be too narrow, a grid drops columns,
+//! views wrap or cut their text, and nothing scrolls sideways.
+
+use std::sync::Arc;
+
+use egui::{Id, Ui, vec2};
+use panel_spec::slice::ModelSlice;
+use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
+use panel_spec::{ErrorCode, PanelError, Source};
+use serde_json::{Value, json};
+
+use super::{Instance, PanelView};
+use crate::controls;
+use crate::enforce::{apply_write, enforce};
+use crate::fields::humanize;
+use crate::host::{FrameOutput, PanelHost, Submission};
+use crate::pack::{PackCx, PackOutput};
+use crate::states;
+use crate::theme::Theme;
+use crate::view::{Props, ViewCx, ViewNeeds, ViewResponse, panel_origin};
+use crate::views::card;
+
+/// The narrowest a pane of a split is allowed to be before it stacks.
+pub const MIN_PANE: f32 = 220.0;
+/// The narrowest a cell of a grid gets.
+pub const MIN_CELL: f32 = 220.0;
+
+/// How many columns of at least `least` fit in `width` with `gap`
+/// between, at most `asked`, at least one.
+pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize {
+    let fit = (((width + gap) / (least + gap)).floor() as usize).max(1);
+    asked.clamp(1, fit)
+}
+
+impl PanelView {
+    /// Draw everything.
+    pub(super) fn draw(&mut self, ui: &mut Ui, host: &dyn PanelHost, out: &mut FrameOutput) {
+        let theme = Arc::clone(&self.theme);
+        let theme: &Theme = &theme;
+        egui::ScrollArea::vertical()
+            .id_salt(("panel", &self.spec.panel_id))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
+                let header: Vec<Arc<Instance>> = self
+                    .instances
+                    .iter()
+                    .filter(|instance| instance.header)
+                    .cloned()
+                    .collect();
+                if !header.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for instance in &header {
+                            self.instance(ui, host, instance, theme, false, out);
+                        }
+                    });
+                }
+                let body: Vec<Arc<Instance>> = self
+                    .instances
+                    .iter()
+                    .filter(|instance| !instance.header)
+                    .cloned()
+                    .collect();
+                match self.layout.clone() {
+                    Ok(layout) => {
+                        self.layout(ui, host, &layout, "root", theme, out);
+                        let placed = layout.slots();
+                        for instance in &body {
+                            let in_layout = instance
+                                .slot
+                                .as_deref()
+                                .is_some_and(|slot| placed.contains(&slot));
+                            if !in_layout {
+                                self.instance(ui, host, instance, theme, true, out);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        states::error(ui, theme, &error);
+                        for instance in &body {
+                            self.instance(ui, host, instance, theme, true, out);
+                        }
+                    }
+                }
+            });
+    }
+
+    /// One layout node; `path` names it for its view state (tabs).
+    fn layout(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        layout: &Layout,
+        path: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        match layout {
+            // Templates are expanded before drawing.
+            Layout::Template { .. } => {}
+            Layout::Single(slot) => self.slot(ui, host, slot, theme, out),
+            Layout::Split(split) => self.split(ui, host, split, path, theme, out),
+            Layout::Tabs(tabs) => self.tabs(ui, host, tabs, path, theme, out),
+            Layout::Grid(grid) => self.grid(ui, host, grid, path, theme, out),
+        }
+    }
+
+    /// The components that fill `slot`, stacked.
+    fn slot(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        slot: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        let here: Vec<Arc<Instance>> = self
+            .instances
+            .iter()
+            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
+            .cloned()
+            .collect();
+        for instance in &here {
+            self.instance(ui, host, instance, theme, true, out);
+        }
+    }
+
+    /// Two layouts side by side (or, when narrow, stacked).
+    fn split(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        split: &Split,
+        path: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        let gap = theme.group_gap;
+        let total = ui.available_width();
+        let ratio = split.ratio.clamp(0.1, 0.9) as f32;
+        let first = (total - gap) * ratio;
+        let second = total - gap - first;
+        let side_by_side =
+            split.direction == Direction::Horizontal && first >= MIN_PANE && second >= MIN_PANE;
+        if !side_by_side {
+            self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
+            self.layout(ui, host, &split.b, &format!("{path}/b"), theme, out);
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (width, layout, step) in [(first, &split.a, "a"), (second, &split.b, "b")] {
+                ui.allocate_ui_with_layout(
+                    vec2(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        self.layout(ui, host, layout, &format!("{path}/{step}"), theme, out);
+                    },
+                );
+            }
+        });
+    }
+
+    /// A row of tabs over the selected one's content.
+    fn tabs(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        tabs: &[Tab],
+        path: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        let mut at = self
+            .state
+            .components
+            .get("layout")
+            .and_then(|layout| layout.pointer(&format!("/tabs/{}", path.replace('/', "~1"))))
+            .and_then(Value::as_u64)
+            .map_or(0, |at| at as usize)
+            .min(tabs.len().saturating_sub(1));
+        let labels: Vec<String> = tabs.iter().map(|tab| tab.title.clone()).collect();
+        let id = Id::unique(("tabs", &self.spec.panel_id, path));
+        if controls::tabs(ui, id, &labels, &mut at).changed() {
+            let layout = self
+                .state
+                .components
+                .entry("layout".to_owned())
+                .or_insert_with(|| json!({}));
+            layout["tabs"][path.replace('/', "~1")] = json!(at);
+        }
+        ui.add_space(theme.gap);
+        if let Some(tab) = tabs.get(at) {
+            self.layout(
+                ui,
+                host,
+                &tab.content,
+                &format!("{path}/tab{at}"),
+                theme,
+                out,
+            );
+        }
+    }
+
+    /// Cells in rows, as many columns as fit.
+    fn grid(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        grid: &Grid,
+        path: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        let gap = theme.group_gap;
+        let width = ui.available_width();
+        let across = columns_that_fit(grid.cols.max(1) as usize, width, gap, MIN_CELL);
+        let cell = (width - gap * (across - 1) as f32) / across as f32;
+        for (row, cells) in grid.cells.chunks(across).enumerate() {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (column, layout) in cells.iter().enumerate() {
+                    ui.allocate_ui_with_layout(
+                        vec2(cell, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(cell);
+                            let at = row * across + column;
+                            self.layout(ui, host, layout, &format!("{path}/{at}"), theme, out);
+                        },
+                    );
+                }
+            });
+        }
+    }
+
+    /// One component instance: its problems, its view, its packs' inputs
+    /// and controls. `framed` draws it on a card.
+    fn instance(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        instance: &Arc<Instance>,
+        theme: &Theme,
+        framed: bool,
+        out: &mut FrameOutput,
+    ) {
+        if framed {
+            card(ui, theme, |ui| {
+                self.instance_body(ui, host, instance, theme, out)
+            });
+        } else {
+            self.instance_body(ui, host, instance, theme, out);
+        }
+    }
+
+    /// The inside of an instance.
+    fn instance_body(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        instance: &Arc<Instance>,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        ui.push_id(&instance.id, |ui| {
+            for problem in &instance.problems {
+                states::error(ui, theme, problem);
+            }
+            if let Some(error) = &instance.fatal {
+                states::error(ui, theme, error);
+                return;
+            }
+            let registry = Arc::clone(&self.registry);
+            let slice = self
+                .slices
+                .get(&instance.id)
+                .cloned()
+                .unwrap_or_else(|| Arc::new(ModelSlice::Pending));
+            let mut needs = ViewNeeds::default();
+            for pack in &instance.packs {
+                if let Some(behavior) = registry.pack(&pack.id) {
+                    behavior.configure(pack, &mut needs);
+                }
+            }
+            let selected: Vec<String> = instance
+                .packs
+                .iter()
+                .filter_map(|pack| pack.param_str("into"))
+                .flat_map(|name| self.state.selected(name).to_vec())
+                .collect();
+            let hint = self.empty_hint(instance);
+            let id = Id::unique((&self.spec.panel_id, &instance.id));
+            let mut response = ViewResponse::default();
+            if let Some(component) = &instance.component
+                && let Some(view) = registry.view(component)
+            {
+                let mut state = self
+                    .state
+                    .components
+                    .remove(&instance.id)
+                    .unwrap_or(Value::Null);
+                let cx = ViewCx {
+                    theme,
+                    host,
+                    id,
+                    needs: &needs,
+                    selected: &selected,
+                    empty_hint: &hint,
+                };
+                response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
+                if !state.is_null() {
+                    self.state.components.insert(instance.id.clone(), state);
+                }
+            }
+            let mut outputs: Vec<(usize, PackOutput)> = Vec::new();
+            for (at, pack) in instance.packs.iter().enumerate() {
+                let Some(behavior) = registry.pack(&pack.id) else {
+                    continue;
+                };
+                let cx = PackCx {
+                    theme,
+                    host,
+                    instance: &instance.id,
+                    id: id.with(&pack.id),
+                    attached: pack,
+                    decls: &self.spec.selections,
+                };
+                outputs.push((
+                    at,
+                    behavior.handle_input(&cx, &mut self.state, &slice, &response),
+                ));
+            }
+            let wanted: Vec<usize> = instance
+                .packs
+                .iter()
+                .enumerate()
+                .filter(|(_, pack)| {
+                    registry.pack(&pack.id).is_some_and(|behavior| {
+                        let cx = PackCx {
+                            theme,
+                            host,
+                            instance: &instance.id,
+                            id: id.with(&pack.id),
+                            attached: pack,
+                            decls: &self.spec.selections,
+                        };
+                        behavior.has_affordances(&cx, &slice)
+                    })
+                })
+                .map(|(at, _)| at)
+                .collect();
+            if !wanted.is_empty() {
+                ui.add_space(theme.gap);
+                ui.vertical(|ui| {
+                    for at in wanted {
+                        let pack = &instance.packs[at];
+                        let Some(behavior) = registry.pack(&pack.id) else {
+                            continue;
+                        };
+                        let cx = PackCx {
+                            theme,
+                            host,
+                            instance: &instance.id,
+                            id: id.with((&pack.id, "affordance")),
+                            attached: pack,
+                            decls: &self.spec.selections,
+                        };
+                        let output = behavior.affordances(ui, &cx, &mut self.state, &slice);
+                        outputs.push((at, output));
+                    }
+                });
+            }
+            let moved = self.absorb(instance, outputs, out);
+            if moved {
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+
+    /// What to say when a component has nothing to show.
+    fn empty_hint(&self, instance: &Instance) -> String {
+        match instance.binding.as_ref().map(|binding| &binding.source) {
+            Some(Source::Items { kind, .. }) => {
+                format!("No {} yet", humanize(kind).to_lowercase())
+            }
+            _ => "Nothing to show yet".to_owned(),
+        }
+    }
+
+    /// Check each pack's output against its catalog entry and hand what
+    /// is allowed to the host; whether a selection changed.
+    fn absorb(
+        &mut self,
+        instance: &Instance,
+        outputs: Vec<(usize, PackOutput)>,
+        out: &mut FrameOutput,
+    ) -> bool {
+        let mut changed: Vec<String> = Vec::new();
+        for (at, output) in outputs {
+            if output.is_empty() {
+                continue;
+            }
+            let pack = &instance.packs[at];
+            let Some(entry) = self.catalog.pack(&pack.id) else {
+                out.errors.push(PanelError::new(
+                    ErrorCode::UnknownPack,
+                    format!("there is no pack {:?}", pack.id),
+                ));
+                continue;
+            };
+            let (output, errors) = enforce(
+                &self.spec.panel_id,
+                &instance.id,
+                pack,
+                entry,
+                &self.spec.selections,
+                output,
+            );
+            out.errors.extend(errors);
+            for write in output.selection_writes {
+                let name = write.name.clone();
+                if apply_write(&mut self.state, write) {
+                    changed.push(name);
+                }
+            }
+            if !output.mutations.is_empty() {
+                out.submissions.push(Submission {
+                    origin: panel_origin(&self.spec.panel_id),
+                    component: instance.id.clone(),
+                    pack: pack.id.clone(),
+                    mutations: output.mutations,
+                });
+            }
+            out.invokes.extend(output.invoke);
+            out.runs.extend(output.run);
+            self.pending.extend(output.pending_create);
+        }
+        if changed.is_empty() {
+            return false;
+        }
+        self.mark_dependents(&changed);
+        out.selections_changed.extend(changed);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,54 @@
+//! panel-spec's egui renderer: the view and controller halves of
+//! PolyWright's model-view-controller panels, drawn with egui.
+//!
+//! - [`PanelView`] takes a validated [`panel_spec::PanelSpec`], lays it
+//!   out, renders each component's view from the [`panel_spec::ModelSlice`]
+//!   its binding resolves to, runs the attached controller packs after it,
+//!   enforces each pack's `emits` whitelist, and keeps the named
+//!   selections. Each frame it returns a [`FrameOutput`]: mutation
+//!   batches, agent and run requests, errors, and whether the
+//!   [`panel_spec::ViewState`] changed. It does no I/O.
+//! - [`PanelHost`] is what the host gives it: bindings resolved to slices,
+//!   kind schemas, pictures ([`ViewHost::image`]), tombstones.
+//! - [`ViewComponent`] and [`ControllerPack`] are the two traits a
+//!   catalog entry is drawn with; [`Registry`] maps catalog ids to them.
+//!   [`Registry::builtin`] has this crate's views (field grid, item card,
+//!   table, gallery, text doc, tree, chart, log, graph, diagram, agent
+//!   status, command) and packs (navigate, select, field edit, text edit,
+//!   annotate, invoke, create, arrange, run); the media views and packs
+//!   are added by the crate that draws them.
+//!
+//! Views never hold a store; packs never write one. Nothing here blocks:
+//! pictures come from the host as textures, and a panel never overflows
+//! sideways.
+
+pub mod controls;
+pub mod enforce;
+pub mod fields;
+pub mod fit;
+pub mod host;
+pub mod mdparse;
+pub mod pack;
+pub mod packs;
+pub mod panel;
+pub mod registry;
+pub mod selection;
+pub mod states;
+pub mod theme;
+pub mod view;
+pub mod views;
+
+pub use host::{FrameOutput, PanelHost, Submission};
+pub use pack::{
+    ControllerPack, InvokeRequest, PackCx, PackOutput, PendingCreate, RunRequest, SelectionWrite,
+};
+pub use panel::PanelView;
+pub use registry::Registry;
+pub use theme::Theme;
+pub use view::{
+    ComponentState, FieldEdit, Props, Reorder, ViewComponent, ViewCx, ViewHost, ViewNeeds,
+    ViewResponse,
+};
+
+#[cfg(test)]
+mod tests;

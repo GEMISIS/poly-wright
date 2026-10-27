@@ -1,0 +1,458 @@
+//! [`PanelView`]: one panel, from a validated [`PanelSpec`].
+//!
+//! It lays the spec out (a template from the presets, or a raw
+//! split/tabs/grid tree, with the header row on top), renders each
+//! component's view from the slice its binding resolves to, runs the
+//! attached controller packs after it, and enforces each pack's `emits`
+//! whitelist. It keeps the panel's named selections: defaults, re-picking
+//! by key when a collection changes, clearing (or following a tombstone)
+//! when an item goes, and re-resolving only the bindings that depend on a
+//! selection that changed. What it keeps is the [`ViewState`], which the
+//! host persists (debounced, off the frame, loss-tolerant).
+//!
+//! It is sans-IO: [`PanelView::show`] returns a [`FrameOutput`] and the
+//! host does the rest.
+
+mod draw;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use egui::Ui;
+use panel_spec::slice::{ModelSlice, SelectionValue, ViewState};
+use panel_spec::spec::{Layout, PanelSpec};
+use panel_spec::{
+    Binding, Catalog, ErrorCode, PackRef, PanelError, Source, Where, presets::PresetLayers,
+};
+use serde_json::{Map, Value};
+
+use crate::enforce;
+use crate::host::{FrameOutput, PanelHost};
+use crate::pack::PendingCreate;
+use crate::registry::Registry;
+use crate::selection::{self, Pools};
+use crate::states;
+use crate::theme::Theme;
+
+/// The most a named binding may chain through other named bindings.
+const MAX_ALIASES: usize = 8;
+/// The most times one frame re-resolves after selections moved.
+const MAX_SETTLE: usize = 4;
+
+/// One component (or header controller) of the spec, prepared.
+pub(crate) struct Instance {
+    /// A unique id: its slot, or its place in the spec.
+    pub id: String,
+    /// The slot it fills, if any.
+    pub slot: Option<String>,
+    /// Whether it is in the header row.
+    pub header: bool,
+    /// The catalog component, if the instance has one.
+    pub component: Option<String>,
+    /// Its binding with named bindings expanded.
+    pub binding: Option<Binding>,
+    /// Its props.
+    pub props: Map<String, Value>,
+    /// The packs attached that this build can run.
+    pub packs: Vec<PackRef>,
+    /// What stops it rendering at all.
+    pub fatal: Option<PanelError>,
+    /// What is wrong but does not stop it (a pack this build lacks).
+    pub problems: Vec<PanelError>,
+}
+
+/// One panel.
+pub struct PanelView {
+    spec: PanelSpec,
+    layout: Result<Arc<Layout>, PanelError>,
+    catalog: Arc<Catalog>,
+    registry: Arc<Registry>,
+    instances: Vec<Arc<Instance>>,
+    state: ViewState,
+    slices: BTreeMap<String, Arc<ModelSlice>>,
+    stale: BTreeSet<String>,
+    pending: Vec<PendingCreate>,
+    theme: Arc<Theme>,
+    resolves: usize,
+}
+
+/// A name for the instance at `index` in its list: its slot, else its
+/// place, made unique among `taken`.
+fn instance_id(slot: Option<&str>, place: String, taken: &BTreeSet<String>) -> String {
+    let base = slot.map_or(place, str::to_owned);
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        id = format!("{base}#{n}");
+        n += 1;
+    }
+    id
+}
+
+impl PanelView {
+    /// A view of `spec` (already validated), with its catalog, presets and
+    /// renderers, starting from `saved` view state when there is some.
+    pub fn new(
+        spec: PanelSpec,
+        catalog: Arc<Catalog>,
+        presets: &PresetLayers,
+        registry: Arc<Registry>,
+        saved: Option<ViewState>,
+    ) -> Self {
+        let layout = presets
+            .expand_layout(&spec.layout)
+            .map(Arc::new)
+            .map_err(|error| error.at(Where::new().panel(&spec.panel_id)));
+        let mut taken = BTreeSet::new();
+        let mut instances = Vec::new();
+        for (header, list) in [(true, &spec.header), (false, &spec.components)] {
+            for (index, component) in list.iter().enumerate() {
+                let place = format!("{}[{index}]", if header { "header" } else { "components" });
+                let id = instance_id(component.slot.as_deref(), place, &taken);
+                taken.insert(id.clone());
+                instances.push(Arc::new(prepare(
+                    &spec, &catalog, &registry, id, header, component,
+                )));
+            }
+        }
+        Self {
+            spec,
+            layout,
+            catalog,
+            registry,
+            instances,
+            state: saved.unwrap_or_default(),
+            slices: BTreeMap::new(),
+            stale: BTreeSet::new(),
+            pending: Vec::new(),
+            theme: Arc::new(Theme::default()),
+            resolves: 0,
+        }
+    }
+
+    /// The look to draw with (dark by default).
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = Arc::new(theme);
+    }
+
+    /// The panel's id.
+    pub fn panel_id(&self) -> &str {
+        &self.spec.panel_id
+    }
+
+    /// The panel's title.
+    pub fn title(&self) -> &str {
+        &self.spec.title
+    }
+
+    /// The view state, for the host to persist.
+    pub fn view_state(&self) -> &ViewState {
+        &self.state
+    }
+
+    /// Restore saved view state (selections, scroll, folds): what comes
+    /// back is reconciled with the items there are at the next frame.
+    pub fn restore(&mut self, saved: ViewState) {
+        self.state = saved;
+        self.refresh();
+    }
+
+    /// Select `keys` in the declared selection `name`, as the open action
+    /// does to seed a panel. Returns whether it was declared and changed.
+    pub fn seed_selection(&mut self, name: &str, keys: Vec<String>) -> bool {
+        if !self.spec.selections.contains_key(name) {
+            return false;
+        }
+        let changed = enforce::apply_write(
+            &mut self.state,
+            crate::pack::SelectionWrite {
+                name: name.to_owned(),
+                value: SelectionValue::Items { items: keys },
+            },
+        );
+        if changed {
+            self.mark_dependents(&[name.to_owned()]);
+        }
+        changed
+    }
+
+    /// The model changed (the host's change bus fired): resolve every
+    /// binding again at the next frame.
+    pub fn refresh(&mut self) {
+        self.slices.clear();
+    }
+
+    /// The host confirmed that creating a `kind` made `key`: select it into
+    /// the selection the creating pack named. Returns whether a pending
+    /// creation of that kind was waiting.
+    pub fn item_created(&mut self, kind: &str, key: &str) -> bool {
+        let Some(at) = self.pending.iter().position(|pending| pending.kind == kind) else {
+            return false;
+        };
+        let pending = self.pending.remove(at);
+        self.refresh();
+        if let Some(name) = pending.select {
+            self.seed_selection(&name, vec![key.to_owned()]);
+        }
+        true
+    }
+
+    /// How many times a binding has been resolved so far, for tests and
+    /// diagnostics: only bindings that depend on a changed selection (or
+    /// all, after [`PanelView::refresh`]) are resolved again.
+    pub fn resolve_count(&self) -> usize {
+        self.resolves
+    }
+
+    /// The slice a component instance last resolved to.
+    pub fn slice_of(&self, instance: &str) -> Option<&ModelSlice> {
+        self.slices.get(instance).map(Arc::as_ref)
+    }
+
+    /// Draw the panel into `ui`, never wider than the room it has, and
+    /// return what it asks of the host.
+    pub fn show(&mut self, ui: &mut Ui, host: &dyn PanelHost) -> FrameOutput {
+        let before = self.state.clone();
+        let mut out = FrameOutput::default();
+        self.sync(host);
+        self.draw(ui, host, &mut out);
+        out.state_changed = self.state != before;
+        out
+    }
+
+    /// Resolve what needs it and reconcile the selections, until they
+    /// settle.
+    fn sync(&mut self, host: &dyn PanelHost) {
+        for _ in 0..MAX_SETTLE {
+            self.resolve_stale(host);
+            let pools = self.pools();
+            let changed =
+                selection::reconcile(&self.spec.selections, &mut self.state, &pools, &|key| {
+                    host.tombstone(key)
+                });
+            if changed.is_empty() {
+                break;
+            }
+            self.mark_dependents(&changed);
+        }
+    }
+
+    /// Resolve the instances with no slice (new, refreshed, or depending
+    /// on a selection that changed).
+    fn resolve_stale(&mut self, host: &dyn PanelHost) {
+        for instance in self.instances.clone() {
+            let id = &instance.id;
+            if self.slices.contains_key(id) && !self.stale.contains(id) {
+                continue;
+            }
+            let slice = match (&instance.binding, &instance.fatal) {
+                (_, Some(_)) | (None, _) => ModelSlice::Empty {
+                    hint: String::new(),
+                },
+                (Some(binding), None) => self.resolve_binding(host, binding),
+            };
+            self.slices.insert(id.clone(), Arc::new(slice));
+            self.stale.remove(id);
+        }
+    }
+
+    /// One binding's slice: the empty state with a hint when it names a
+    /// selection with nothing in it, else the host's answer.
+    fn resolve_binding(&mut self, host: &dyn PanelHost, binding: &Binding) -> ModelSlice {
+        for name in binding.selections() {
+            if self.state.selected(name).is_empty() && self.state.region(name).is_none() {
+                let kind = self
+                    .spec
+                    .selections
+                    .get(name)
+                    .and_then(|decl| decl.kind.as_deref());
+                return ModelSlice::Empty {
+                    hint: states::select_hint(name, kind),
+                };
+            }
+        }
+        self.resolves += 1;
+        host.resolve(binding, &self.state)
+    }
+
+    /// The items that feed each item selection: the collections of the
+    /// components whose packs write it with `into:`.
+    fn pools(&self) -> Pools {
+        let mut pools = Pools::new();
+        for instance in &self.instances {
+            for pack in &instance.packs {
+                let Some(name) = pack.param_str("into") else {
+                    continue;
+                };
+                let entry = pools.entry(name.to_owned()).or_insert_with(|| None);
+                // Not a collection, or still pending: not known.
+                if let Some(ModelSlice::Collection { items }) =
+                    self.slices.get(&instance.id).map(Arc::as_ref)
+                {
+                    let keys = entry.get_or_insert_with(Vec::new);
+                    for item in items {
+                        if !keys.contains(&item.key) {
+                            keys.push(item.key.clone());
+                        }
+                    }
+                }
+            }
+        }
+        pools
+    }
+
+    /// Mark the bindings that read a selection in `changed` to be resolved
+    /// again, and clear the region selections that were on what they show.
+    fn mark_dependents(&mut self, changed: &[String]) {
+        let mut hit: Vec<String> = Vec::new();
+        for instance in &self.instances {
+            let depends = instance.binding.as_ref().is_some_and(|binding| {
+                binding
+                    .selections()
+                    .iter()
+                    .any(|name| changed.iter().any(|c| c == name))
+            });
+            if depends {
+                hit.push(instance.id.clone());
+            }
+        }
+        let regions: Vec<String> = self
+            .spec
+            .selections
+            .iter()
+            .filter(|(_, decl)| {
+                decl.of.as_ref().is_some_and(|slot| {
+                    hit.iter().any(|id| {
+                        self.instances
+                            .iter()
+                            .any(|i| &i.id == id && i.slot.as_ref() == Some(slot))
+                    })
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in regions {
+            self.state.selections.remove(&name);
+        }
+        self.stale.extend(hit);
+    }
+}
+
+/// Prepare one spec component: its binding with aliases expanded, and the
+/// problems this build has with it.
+fn prepare(
+    spec: &PanelSpec,
+    catalog: &Catalog,
+    registry: &Registry,
+    id: String,
+    header: bool,
+    component: &panel_spec::ComponentInstance,
+) -> Instance {
+    let here = Where::new().panel(&spec.panel_id).component(&id);
+    let mut fatal = None;
+    let mut problems = Vec::new();
+    if let Some(name) = &component.component {
+        if catalog.component(name).is_none() {
+            let near = catalog.near_components(name);
+            fatal = Some(
+                PanelError::new(
+                    ErrorCode::UnknownComponent,
+                    format!("there is no component {name:?}"),
+                )
+                .at(here.clone())
+                .suggest(near),
+            );
+        } else if registry.view(name).is_none() {
+            fatal = Some(
+                PanelError::new(
+                    ErrorCode::UnknownComponent,
+                    format!("this build cannot draw {name} yet"),
+                )
+                .at(here.clone()),
+            );
+        }
+    }
+    let binding = component.bind.clone().and_then(|bind| {
+        let mut bind = bind;
+        for _ in 0..MAX_ALIASES {
+            let Source::Named(name) = &bind.source else {
+                return Some(bind);
+            };
+            match spec.bindings.get(name) {
+                Some(named) => bind = named.clone(),
+                None => {
+                    let names: Vec<&str> = spec.bindings.keys().map(String::as_str).collect();
+                    fatal.get_or_insert_with(|| {
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!("there is no named binding {name:?}"),
+                        )
+                        .at(here.clone().binding(name.clone()))
+                        .suggest(panel_spec::suggest::near(name, &names))
+                    });
+                    return None;
+                }
+            }
+        }
+        fatal.get_or_insert_with(|| {
+            PanelError::new(
+                ErrorCode::BindingUnresolvable,
+                "named bindings point at each other in a loop",
+            )
+            .at(here.clone())
+        });
+        None
+    });
+    let mut packs = Vec::new();
+    for pack in &component.controllers {
+        let problem = |code: ErrorCode, message: String| {
+            PanelError::new(code, message).at(here.clone().pack(pack.id.clone()))
+        };
+        match catalog.pack(&pack.id) {
+            None => problems.push(
+                problem(
+                    ErrorCode::UnknownPack,
+                    format!("there is no pack {:?}", pack.id),
+                )
+                .suggest(catalog.near_packs(&pack.id)),
+            ),
+            Some(entry) => {
+                let applies = component
+                    .component
+                    .as_deref()
+                    .is_none_or(|name| entry.applies_to.includes(name));
+                if !applies {
+                    problems.push(problem(
+                        ErrorCode::PackNotApplicable,
+                        format!(
+                            "{} does not apply to {}",
+                            pack.id,
+                            component.component.as_deref().unwrap_or("this")
+                        ),
+                    ));
+                } else if registry.pack(&pack.id).is_none() {
+                    problems.push(problem(
+                        ErrorCode::UnknownPack,
+                        format!("this build cannot run {} yet", pack.id),
+                    ));
+                } else {
+                    packs.push(pack.clone());
+                }
+            }
+        }
+    }
+    Instance {
+        id,
+        slot: component.slot.clone(),
+        header,
+        component: component.component.clone(),
+        binding,
+        props: component.props.clone(),
+        packs,
+        fatal,
+        problems,
+    }
+}
+
+#[cfg(test)]
+mod tests;

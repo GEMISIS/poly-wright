@@ -1,0 +1,311 @@
+//! The fields of a kind, as a form edits them: read from the kind's JSON
+//! Schema subset (an object of string, enum, number, integer, boolean,
+//! array and ref properties), or, for a kind with no schema, guessed from
+//! the item's own values so every kind still renders. Pure and unit-tested
+//! without a window.
+
+use serde_json::{Map, Value};
+
+/// What a field edits.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldKind {
+    /// A string.
+    Text,
+    /// One of these values.
+    Choice(Vec<Value>),
+    /// Any number.
+    Number,
+    /// A whole number.
+    Integer,
+    /// True or false.
+    Bool,
+    /// A list of strings.
+    Strings,
+    /// Any number of these values, picked as chips (a list whose items are
+    /// an `enum`).
+    Chips(Vec<Value>),
+    /// An item of this kind, picked from the kind's items (a string whose
+    /// `format` is `ref:<kind>`), or a list of them when `many`.
+    Item {
+        /// The kind it links to.
+        kind: String,
+        /// Whether it is a list of items rather than one.
+        many: bool,
+    },
+    /// A nested object's fields (one level deep).
+    Object(Vec<Field>),
+    /// Something the form can't edit; it is shown as it is.
+    Unsupported,
+}
+
+/// One form field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    /// Its property name.
+    pub key: String,
+    /// Its JSON Pointer in the item's fields.
+    pub pointer: String,
+    /// What it is called.
+    pub label: String,
+    /// A line of help under it.
+    pub help: Option<String>,
+    /// What it edits.
+    pub kind: FieldKind,
+    /// Whether it is prose, edited in a tall, growing box: the schema says
+    /// `format: "textarea"` or `x-multiline: true`, or allows more than
+    /// [`MULTILINE_OVER`] characters.
+    pub multiline: bool,
+    /// The least number, or the fewest characters.
+    pub min: Option<f64>,
+    /// The most.
+    pub max: Option<f64>,
+    /// What a number counts, from a `format` of `unit:<unit>`.
+    pub unit: Option<String>,
+    /// Whether a number is shown as a slider: the schema asks for it with
+    /// `x-widget: "slider"`, and it has both bounds.
+    pub slider: bool,
+}
+
+/// A text field whose `maxLength` is over this many characters is multiline.
+pub const MULTILINE_OVER: f64 = 200.0;
+
+/// The fields of an object `schema`, in the order they are shown.
+pub fn from_schema(schema: &Value) -> Vec<Field> {
+    object_fields(schema, "", 0)
+}
+
+/// The fields of an item with no schema, guessed from its `values`: text,
+/// numbers, booleans and lists of strings are shown, anything else as it
+/// is.
+pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
+    values
+        .iter()
+        .map(|(key, value)| Field {
+            key: key.clone(),
+            pointer: format!("/{key}"),
+            label: humanize(key),
+            help: None,
+            kind: match value {
+                Value::String(_) => FieldKind::Text,
+                Value::Number(_) => FieldKind::Number,
+                Value::Bool(_) => FieldKind::Bool,
+                Value::Array(items) if items.iter().all(Value::is_string) => FieldKind::Strings,
+                _ => FieldKind::Unsupported,
+            },
+            multiline: value.as_str().is_some_and(|text| text.contains('\n')),
+            min: None,
+            max: None,
+            unit: None,
+            slider: false,
+        })
+        .collect()
+}
+
+/// The fields of the object `schema` at `pointer`, `depth` levels down.
+fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
+    let empty = Map::new();
+    let properties = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    ordered(schema, properties)
+        .into_iter()
+        .map(|(key, property)| {
+            let at = format!("{pointer}/{key}");
+            let text = |name: &str| {
+                property
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            let bound = |names: [&str; 2]| {
+                names
+                    .iter()
+                    .find_map(|name| property.get(*name).and_then(Value::as_f64))
+            };
+            let min = bound(["minimum", "minLength"]);
+            let max = bound(["maximum", "maxLength"]);
+            let kind = kind(property, &at, depth);
+            let numeric = matches!(kind, FieldKind::Number | FieldKind::Integer);
+            let slider = numeric
+                && slides(
+                    property.get("x-widget") == Some(&Value::from("slider")),
+                    min,
+                    max,
+                );
+            Field {
+                key: key.clone(),
+                label: text("title").unwrap_or_else(|| humanize(key)),
+                help: text("description"),
+                unit: property
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .and_then(|format| format.strip_prefix("unit:"))
+                    .map(str::to_owned),
+                slider,
+                kind,
+                multiline: multiline(property),
+                min,
+                max,
+                pointer: at,
+            }
+        })
+        .collect()
+}
+
+/// The properties of `schema` in the order its fields are shown: the
+/// schema's `x-order` (a list of names) first, then the `required` ones in
+/// the order they are listed, then the rest by name.
+fn ordered<'a>(schema: &Value, properties: &'a Map<String, Value>) -> Vec<(&'a String, &'a Value)> {
+    let names = |key: &str| -> Vec<&str> {
+        schema
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let mut first: Vec<&str> = names("x-order");
+    first.extend(names("required"));
+    let mut out: Vec<(&String, &Value)> = Vec::new();
+    for name in first {
+        let seen = out.iter().any(|(key, _)| key.as_str() == name);
+        if let Some(entry) = properties.get_key_value(name).filter(|_| !seen) {
+            out.push(entry);
+        }
+    }
+    for entry in properties {
+        if !out.iter().any(|(key, _)| *key == entry.0) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// A property name as a label: `movement_speed` and `movementSpeed` as
+/// "Movement speed".
+pub fn humanize(key: &str) -> String {
+    let mut words = String::new();
+    let mut before = ' ';
+    for letter in key.chars() {
+        match letter {
+            '_' | '-' | ' ' => words.push(' '),
+            upper if upper.is_uppercase() && before.is_lowercase() => {
+                words.push(' ');
+                words.extend(upper.to_lowercase());
+            }
+            other => words.push(other),
+        }
+        before = letter;
+    }
+    let words = words.trim();
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => key.to_owned(),
+    }
+}
+
+/// Whether a number is a slider: it asked for one and has a range to slide
+/// over.
+fn slides(asked: bool, min: Option<f64>, max: Option<f64>) -> bool {
+    match (asked, min, max) {
+        (true, Some(low), Some(high)) => high > low,
+        _ => false,
+    }
+}
+
+/// The step of a slider over a fractional number from `low` to `high`: a
+/// power of ten giving about a hundred stops, so it reads `0.25`, not
+/// `0.2500000001`.
+pub fn slider_step(low: f64, high: f64) -> f64 {
+    let stops = ((high - low) / 100.0).log10() + 1e-9;
+    10f64.powf(stops.floor())
+}
+
+/// The kind a `format` of `ref:<kind>` names.
+fn ref_kind(schema: &Value) -> Option<String> {
+    let format = schema.get("format")?.as_str()?;
+    format.strip_prefix("ref:").map(str::to_owned)
+}
+
+/// Whether a string property is prose.
+fn multiline(property: &Value) -> bool {
+    property.get("format").and_then(Value::as_str) == Some("textarea")
+        || property.get("x-multiline") == Some(&Value::Bool(true))
+        || property
+            .get("maxLength")
+            .and_then(Value::as_f64)
+            .is_some_and(|limit| limit > MULTILINE_OVER)
+}
+
+/// What a property edits.
+fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
+    if let Some(options) = property.get("enum").and_then(Value::as_array) {
+        return FieldKind::Choice(options.clone());
+    }
+    let type_name = property.get("type").and_then(Value::as_str);
+    if type_name == Some("array")
+        && let Some(options) = property.pointer("/items/enum").and_then(Value::as_array)
+    {
+        return FieldKind::Chips(options.clone());
+    }
+    if type_name == Some("array")
+        && let Some(kind) = property.get("items").and_then(ref_kind)
+    {
+        return FieldKind::Item { kind, many: true };
+    }
+    if type_name == Some("string")
+        && let Some(kind) = ref_kind(property)
+    {
+        return FieldKind::Item { kind, many: false };
+    }
+    match type_name {
+        Some("string") => FieldKind::Text,
+        Some("number") => FieldKind::Number,
+        Some("integer") => FieldKind::Integer,
+        Some("boolean") => FieldKind::Bool,
+        Some("array") if property.pointer("/items/type") == Some(&Value::from("string")) => {
+            FieldKind::Strings
+        }
+        Some("object") if depth == 0 => FieldKind::Object(object_fields(property, pointer, 1)),
+        _ => FieldKind::Unsupported,
+    }
+}
+
+/// A JSON value as the text a person reads: a string as itself, a list of
+/// strings one per line, anything else as JSON.
+pub fn json_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        Value::Array(items) if !items.is_empty() && items.iter().all(Value::is_string) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Array(_) | Value::Object(_) => value.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// The value at the JSON Pointer `pointer` in an item's `fields`.
+pub fn lookup<'a>(fields: &'a Map<String, Value>, pointer: &str) -> Option<&'a Value> {
+    let mut tokens = pointer.strip_prefix('/')?.split('/');
+    let mut here = fields.get(tokens.next()?)?;
+    for token in tokens {
+        here = here.get(token)?;
+    }
+    Some(here)
+}
+
+/// A number as JSON, whole numbers as integers.
+pub fn number_json(number: f64) -> Value {
+    if number.fract() == 0.0 && number.abs() < 9.0e15 {
+        Value::from(number as i64)
+    } else {
+        serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+    }
+}
+
+#[cfg(test)]
+mod tests;
