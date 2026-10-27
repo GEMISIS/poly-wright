@@ -1,4 +1,4 @@
-//! Where the pipeui ports' blocking work runs: the service's blocking pool,
+//! Where the panel host's blocking work runs: the service's blocking pool,
 //! each job behind a catch. A bug in one (a panic) ends just that job, and
 //! the user is told, as for any other piece of the service's work
 //! ([`crate::service`]); the thread goes on to the next.
@@ -7,7 +7,7 @@ use polywright_core::contain;
 use polywright_core::worker::{Event, EventSender, NoticeLevel};
 use tokio::runtime::Handle;
 
-/// Runs blocking jobs for the pipeui ports, telling `events` of a bug.
+/// Runs the panel host's blocking jobs, telling `events` of a bug.
 #[derive(Clone)]
 pub(crate) struct Jobs {
     /// The service's runtime.
@@ -32,7 +32,7 @@ impl Jobs {
     }
 
     /// Jobs on `runtime`'s blocking pool whose bugs are told to no one: for
-    /// tests of the ports alone.
+    /// tests of the host's parts alone.
     #[cfg(test)]
     pub(crate) fn untold(runtime: Handle) -> Self {
         let (_link, endpoint) = polywright_core::channel(std::sync::Arc::new(|| {}));
@@ -92,7 +92,7 @@ mod tests {
         };
         assert_eq!(seen, [notice]);
         assert!(format!("{jobs:?}").starts_with("Jobs { runtime: "));
-        // Ports tested alone tell their bugs to no one; the runtime's end
+        // Parts tested alone tell their bugs to no one; the runtime's end
         // waits for the job.
         let untold = Jobs::untold(runtime.handle().clone());
         untold.run("reading the items", || panic!("told to no one"));

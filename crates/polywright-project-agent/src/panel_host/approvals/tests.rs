@@ -25,12 +25,12 @@ fn an_always_allow_is_remembered_per_panel_and_template() {
 
 #[test]
 fn a_broken_file_remembers_nothing_and_a_failed_write_says_so() {
-    let temp = TempProject::named("t").with_file(".polywright/local/pipeui/approvals.json", "{");
+    let temp = TempProject::named("t").with_file(".polywright/local/approvals.json", "{");
     let approvals = Approvals::new(temp.path());
     assert!(!approvals.remembered("tests", ContentHash(1)));
-    let blocked = TempProject::named("b").with_file(".polywright/local/pipeui", "a file");
+    let blocked = TempProject::named("b").with_file(".polywright/local", "a file");
     let error = Approvals::new(blocked.path())
         .remember("tests", ContentHash(1))
         .unwrap_err();
-    assert!(!error.message.is_empty());
+    assert!(!error.to_string().is_empty());
 }
