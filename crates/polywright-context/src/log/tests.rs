@@ -13,6 +13,7 @@ fn mutation(seq: u64, at: DateTime<Utc>, actor: Actor, keys: &[&str], kinds: &[&
         origin: Origin::System,
         mutation: Mutation::DeleteItem { item: "a/b".into() },
         effects: vec![],
+        commit: None,
         inverse: vec![],
         keys: keys.iter().map(|k| (*k).to_owned()).collect(),
         kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),

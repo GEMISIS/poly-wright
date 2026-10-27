@@ -36,8 +36,9 @@ const MAX_NAMED_DEPTH: usize = 8;
 /// How many tombstones a reference follows to reach its survivor.
 const MAX_TOMBSTONES: usize = 8;
 
-/// `record` as a view sees it, its parts' status read from the project at
-/// `root` when it is on disk.
+/// `record` as a view sees it, its parts' status and working copies read
+/// from the project at `root` when it is on disk. A part whose file
+/// changed under its working copy is stale.
 pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path>) -> SliceItem {
     let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for link in &record.refs {
@@ -45,20 +46,40 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
             .or_default()
             .push(link.key().to_string());
     }
+    let key = record.key();
     let parts = record
         .parts
         .iter()
-        .map(|part| SlicePart {
-            slot: part.slot.clone(),
-            path: Some(part.path.to_string()),
-            mime: Some(part.blob.mime_type.to_string()),
-            sha256: Some(part.blob.sha256.clone()),
-            status: match root.map(|root| part.status(root)) {
-                None | Some(FileStatus::Present) => PartStatus::Made,
-                Some(FileStatus::Changed { .. }) => PartStatus::Stale,
-                Some(FileStatus::Missing) => PartStatus::Missing,
-            },
-            working: None,
+        .map(|part| {
+            let file = root.map(|root| part.status(root));
+            let (mut status, now) = match file {
+                None | Some(FileStatus::Present) => {
+                    (PartStatus::Made, Some(part.blob.sha256.clone()))
+                }
+                Some(FileStatus::Changed { sha256 }) => (PartStatus::Stale, Some(sha256)),
+                Some(FileStatus::Missing) => (PartStatus::Missing, None),
+            };
+            // A copy that does not load is left out here; the store
+            // reports it when it is changed.
+            let working = crate::working::load(root, &key, &part.slot)
+                .ok()
+                .flatten()
+                .map(|copy| {
+                    let mut info = copy.info();
+                    info.stale = copy.stale || now.as_deref() != Some(copy.base_sha256.as_str());
+                    if info.stale {
+                        status = PartStatus::Stale;
+                    }
+                    info
+                });
+            SlicePart {
+                slot: part.slot.clone(),
+                path: Some(part.path.to_string()),
+                mime: Some(part.blob.mime_type.to_string()),
+                sha256: Some(part.blob.sha256.clone()),
+                status,
+                working,
+            }
         })
         .collect();
     let policy = catalog

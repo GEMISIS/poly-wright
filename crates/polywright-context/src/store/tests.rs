@@ -657,7 +657,7 @@ fn notes_marks_and_deletes_are_applied() {
 }
 
 #[test]
-fn working_copy_changes_are_not_applied_yet() {
+fn working_copy_changes_need_the_item() {
     let store = memory();
     let layer = EditLayer {
         id: "l".into(),
@@ -699,10 +699,8 @@ fn working_copy_changes_are_not_applied_yet() {
             slot: slot(),
         },
     ] {
-        let op = mutation.kind();
         let refused = store.apply(env(mutation)).unwrap_err();
-        assert_eq!(refused, Refusal::Unsupported { op });
-        assert_eq!(code(&refused), ErrorCode::MutationNotPermitted);
+        assert_eq!(code(&refused), ErrorCode::BindingUnresolvable);
     }
 }
 
@@ -1575,6 +1573,7 @@ fn undoing_reports_what_it_could_not_read_or_restore() {
                 origin: Origin::System,
                 mutation: Mutation::DeleteItem { item: "x".into() },
                 effects: vec![],
+                commit: None,
                 inverse: vec![prior],
                 keys: vec![],
                 kinds: vec![],

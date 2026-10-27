@@ -2,7 +2,9 @@
 //! duplicate had that it lacks (its own values win, and fields both had
 //! differently are returned as conflicts, never dropped), every link to
 //! the duplicate is pointed at the survivor, and the duplicate becomes a
-//! tombstone that names it.
+//! tombstone that names it. The duplicate's working copies go to the
+//! survivor where they sit on the survivor's file (see
+//! [`super::working::merge_copies`]).
 
 use panel_spec::error::ErrorCode;
 use panel_spec::slice::MutationKind;
@@ -42,7 +44,9 @@ pub(super) fn merge(ctx: &Ctx<'_>, survivor: &str, duplicate: &str) -> Result<Pl
     ctx.fits(&merged)?;
     let mut tomb = ctx.touched(&dup);
     tomb.tombstone = Some(kept_key.clone());
+    let (copies, kept_working) = super::working::merge_copies(ctx, &merged, &dup)?;
     let mut writes = vec![Write::Item(Box::new(merged)), Write::Item(Box::new(tomb))];
+    writes.extend(copies);
     for other in ctx.backend.load_all_items()? {
         let key = other.key();
         if key == kept_key || key == dup_key || !other.refs.iter().any(|r| r.key() == dup_key) {
@@ -54,6 +58,7 @@ pub(super) fn merge(ctx: &Ctx<'_>, survivor: &str, duplicate: &str) -> Result<Pl
     }
     let mut plan = Plan::new(writes);
     plan.applied.conflicts = conflicts;
+    plan.applied.kept_working = kept_working;
     Ok(plan)
 }
 
