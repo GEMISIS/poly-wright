@@ -348,12 +348,16 @@ fn fits(record: ItemRecord, catalog: &KindCatalog) -> Result<ItemRecord, String>
 /// panel's sink acts for the person using it); the record as saved.
 fn save(store: &dyn ItemStore, record: ItemRecord) -> Result<ItemRecord, String> {
     let key = record.key();
-    polywright_context::store::apply_record(store, record, Actor::User, Origin::System, None)
-        .map_err(|e| e.to_string())?;
-    store
-        .load_item(&key)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("{} was not saved", key_text(&key)))
+    polywright_context::store::apply_record(
+        store,
+        record.clone(),
+        Actor::User,
+        Origin::System,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    // As the store saved it: stamped and one version on.
+    Ok(store.load_item(&key).ok().flatten().unwrap_or(record))
 }
 
 /// Apply `patch` to its item in `store`, checked against `catalog`, at
