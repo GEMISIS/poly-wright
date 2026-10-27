@@ -173,6 +173,42 @@ fn navigate_pans_zooms_and_picks_into_a_selection() {
 }
 
 #[test]
+fn fit_puts_the_view_back() {
+    let theme = crate::theme::Theme::default();
+    let host = FakeHost::default();
+    let decls = std::collections::BTreeMap::new();
+    let attached = panel_spec::PackRef::new("ctl.navigate");
+    let cx = crate::tests::pack_cx(&theme, &host, &attached, &decls, None);
+    let mut state = ViewState::default();
+    state
+        .components
+        .insert("main".into(), json!({"pan": [5.0, 5.0], "zoom": 2.0}));
+    let fit = crate::view::ViewResponse {
+        fit: true,
+        ..Default::default()
+    };
+    Navigate.handle_input(
+        &cx,
+        &mut state,
+        &panel_spec::slice::ModelSlice::Pending,
+        &fit,
+    );
+    assert_eq!(
+        state.components["main"],
+        json!({"pan": [0.0, 0.0], "zoom": 1.0})
+    );
+    // A view with no state yet gets one.
+    let mut fresh = ViewState::default();
+    Navigate.handle_input(
+        &cx,
+        &mut fresh,
+        &panel_spec::slice::ModelSlice::Pending,
+        &fit,
+    );
+    assert_eq!(fresh.components["main"]["zoom"], json!(1.0));
+}
+
+#[test]
 fn navigate_without_into_only_moves_the_view() {
     let yaml = GRAPH.replace("{ pack: ctl.navigate, into: node }", "ctl.navigate");
     let mut harness = run(&yaml, host_with_extras(), None);
@@ -572,6 +608,8 @@ fn the_state_key_names_the_instance_and_the_pack() {
         id: egui::Id::unique("x"),
         attached: &attached,
         decls: &no_decls,
+        binding: None,
+        playback: Default::default(),
     };
     assert_eq!(cx.state_key(), "list/ctl.select");
     let mut state = ViewState::default();
@@ -590,6 +628,8 @@ fn the_state_key_names_the_instance_and_the_pack() {
     );
     let cx = PackCx {
         decls: &decls,
+        binding: None,
+        playback: Default::default(),
         ..cx
     };
     state.select("many", vec!["a".into()]);
@@ -603,7 +643,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
 fn every_pack_this_crate_runs_is_in_the_catalog() {
     let catalog = panel_spec::Catalog::builtin();
     let packs = builtin();
-    assert_eq!(packs.len(), 9);
+    assert_eq!(packs.len(), 14);
     for pack in packs {
         assert!(catalog.pack(pack.id()).is_some(), "{}", pack.id());
     }

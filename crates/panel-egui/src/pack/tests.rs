@@ -130,6 +130,8 @@ fn a_pack_that_does_nothing_draws_nothing_and_emits_nothing() {
                 id: egui::Id::unique("p"),
                 attached: &attached,
                 decls: &decls,
+                binding: None,
+                playback: Default::default(),
             };
             let slice = ModelSlice::Pending;
             assert!(!pack.has_affordances(&cx, &slice));

@@ -1,0 +1,92 @@
+use std::collections::BTreeMap;
+
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::*;
+use crate::tests::media_panels::sprite_host;
+use crate::tests::{FakeHost, pack_cx, panel_harness, view_of};
+use crate::theme::Theme;
+use crate::view::Timeline;
+
+const STRIP: &str = r#"
+panel_id: hero
+title: "Hero"
+layout: { single: strip }
+components:
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+    controllers: [ctl.transport]
+"#;
+
+fn playback(harness: &egui_kittest::Harness<'static, crate::tests::Bench>) -> Playback {
+    harness.state().view.view_state().playback["strip"]
+}
+
+#[test]
+fn play_pause_step_and_scrub_move_only_the_playhead() {
+    let mut harness = panel_harness(
+        view_of(STRIP, None),
+        sprite_host(),
+        egui::vec2(600.0, 500.0),
+    );
+    harness.get_by_label(FORWARD).click();
+    harness.run_ok();
+    assert_eq!(playback(&harness).position_ms, 100);
+    harness.get_by_label(BACK).click();
+    harness.run_ok();
+    harness.get_by_label(BACK).click();
+    harness.run_ok();
+    // Back from the start wraps to the last step.
+    assert_eq!(playback(&harness).position_ms, 200);
+    harness.get_by_label(PLAY).click();
+    harness.run_ok();
+    assert!(playback(&harness).playing);
+    harness.get_by_label(PAUSE).click();
+    harness.run_ok();
+    assert!(!playback(&harness).playing);
+    let slider = harness.get_by_role(egui::Role::Slider).rect();
+    crate::tests::media_panels::drag(&mut harness, slider.center(), slider.left_center());
+    assert!(playback(&harness).position_ms < 200);
+    assert!(harness.state_mut().taken().submissions.is_empty());
+}
+
+#[test]
+fn with_nothing_to_play_the_controls_are_off() {
+    let mut host = FakeHost::default();
+    host.items.insert(
+        "sprite/hero".into(),
+        crate::tests::item("sprite", "hero", serde_json::json!({})),
+    );
+    let harness = panel_harness(view_of(STRIP, None), host, egui::vec2(600.0, 500.0));
+    // An empty strip reports no length: nothing to play.
+    assert!(harness.get_by_label(PLAY).accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_seek_moves_the_playhead_and_a_timeline_is_remembered_once() {
+    let theme = Theme::default();
+    let host = FakeHost::default();
+    let decls = BTreeMap::new();
+    let attached = PackRef::new("ctl.transport");
+    let cx = pack_cx(&theme, &host, &attached, &decls, None);
+    let mut state = ViewState::default();
+    let response = ViewResponse {
+        timeline: Some(Timeline {
+            duration_ms: 1000,
+            step_ms: 40,
+        }),
+        seek: Some(300),
+        ..ViewResponse::default()
+    };
+    Transport.handle_input(&cx, &mut state, &ModelSlice::Pending, &response);
+    assert_eq!(state.playback["main"].position_ms, 300);
+    assert_eq!(state.components["main/ctl.transport"]["step"], json!(40));
+    // The same length again changes nothing.
+    state.components.get_mut("main/ctl.transport").unwrap()["step"] = json!(1);
+    Transport.handle_input(&cx, &mut state, &ModelSlice::Pending, &response);
+    assert_eq!(state.components["main/ctl.transport"]["step"], json!(1));
+    let mut needs = ViewNeeds::default();
+    Transport.configure(&attached, &mut needs);
+    assert!(needs.transport);
+}

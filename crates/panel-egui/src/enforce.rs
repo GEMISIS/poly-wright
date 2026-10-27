@@ -8,7 +8,8 @@
 //! - a selection write needs a pack that writes selections, a declared
 //!   selection (`UnknownSelection`), and a value of the selection's shape
 //!   (a region only for a region selection, by a pack that selects
-//!   regions); a `one` selection takes one item;
+//!   regions, which may also clear one with an empty write); a `one`
+//!   selection takes one item;
 //! - a pending create is kept only with its `CreateItem`.
 //!
 //! The store re-checks every mutation against the edit policy; this is the
@@ -113,6 +114,10 @@ fn check_write(
         ));
     };
     match (&mut write.value, decl.is_region()) {
+        // Clearing a region selection: no items at all.
+        (SelectionValue::Items { items }, true) if items.is_empty() && spec.selects_region => {
+            Ok(write)
+        }
         (SelectionValue::Region(_), false) | (SelectionValue::Items { .. }, true) => refuse(
             ErrorCode::ShapeMismatch,
             format!(

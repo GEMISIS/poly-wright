@@ -417,8 +417,18 @@ fn an_unmade_picture_says_not_made_yet_in_the_table() {
 #[test]
 fn a_component_this_build_cannot_draw_says_so_inline() {
     let yaml = BRAND.replace("view.item_card", "view.image_canvas");
+    // A build without the canvas.
+    let mut registry = Registry::new();
+    for view in crate::views::builtin() {
+        if view.id() != "view.image_canvas" {
+            registry.add_view(view);
+        }
+    }
+    for pack in crate::packs::builtin() {
+        registry.add_pack(pack);
+    }
     let harness = panel_harness(
-        view_of(&yaml, None),
+        view_with(&yaml, None, registry),
         FakeHost::brand(),
         egui::vec2(1000.0, 800.0),
     );

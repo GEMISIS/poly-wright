@@ -9,12 +9,69 @@
 //! mutations, selections and requests. With no pack attached, a view is
 //! read-only, and says nothing back.
 
-use egui::{Id, TextureId, Ui};
-use panel_spec::slice::{ModelSlice, Region};
+use std::sync::Arc;
+
+use egui::{Id, Rect, TextureId, Ui};
+use panel_spec::raster::Raster;
+use panel_spec::slice::{ModelSlice, Playback, Region};
 use panel_spec::{EditPolicy, Origin};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
+
+/// What sort of surface a view leaves for the host to fill or overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceKind {
+    /// A video's frames.
+    Video,
+    /// A 3D model's viewer.
+    Model,
+    /// A live view of the running product.
+    Preview,
+    /// A web page (the escape hatch).
+    Web,
+}
+
+/// A frame a view asks the host for: a video's frame at a time, a 3D
+/// model's thumbnail, a live preview's latest frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameRequest<'a> {
+    /// What it is a frame of.
+    pub kind: SurfaceKind,
+    /// The item's key, or for a preview its command (or bound item).
+    pub source: &'a str,
+    /// The asset slot, for an item's file.
+    pub slot: Option<&'a str>,
+    /// Where the playhead is, for a video.
+    pub position_ms: u64,
+    /// The most pixels it needs on a side.
+    pub max_side: u32,
+}
+
+/// A rectangle a view reserved for the host to draw into or put a native
+/// surface over (a webview, a video player, a 3D viewer).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfacePlacement {
+    /// The component instance it belongs to (the panel fills this in).
+    pub component: String,
+    /// What goes there.
+    pub kind: SurfaceKind,
+    /// The item's key, a preview's command, or a web view's entry.
+    pub source: String,
+    /// The asset slot, for an item's file.
+    pub slot: Option<String>,
+    /// Where, in points.
+    pub rect: Rect,
+}
+
+/// How long a timeline view's content runs, for the transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeline {
+    /// Its whole length.
+    pub duration_ms: u64,
+    /// One step (a frame), for stepping.
+    pub step_ms: u64,
+}
 
 /// A component's own, disposable view state (a fold, a sort, a pan, a
 /// draft), kept in [`panel_spec::ViewState::components`] under its
@@ -48,6 +105,42 @@ pub trait ViewHost {
     fn kind_policy(&self, _kind: &str) -> EditPolicy {
         EditPolicy::Authored
     }
+
+    /// The decoded pixels of the file in `slot` of `item`, for a canvas
+    /// that composites a working copy's layers over it. `None` while there
+    /// are none: the canvas then shows [`ViewHost::image`] as it is.
+    fn raster(&self, _item: &str, _slot: &str) -> Option<Arc<Raster>> {
+        None
+    }
+
+    /// The decoded pixels of the image layer `layer` of that working copy.
+    fn layer_raster(&self, _item: &str, _slot: &str, _layer: &str) -> Option<Arc<Raster>> {
+        None
+    }
+
+    /// The picture's true size in pixels, `[width, height]` (a texture may
+    /// be scaled down to fit the GPU). `None` falls back to the raster's
+    /// size, then the texture's.
+    fn image_size(&self, _item: &str, _slot: &str) -> Option<[u32; 2]> {
+        None
+    }
+
+    /// The loudness of the sound in `slot` of `item` in `buckets` equal
+    /// spans, each 0 to 1, or `None` while it is not analyzed.
+    fn waveform(&self, _item: &str, _slot: &str, _buckets: usize) -> Option<Vec<f32>> {
+        None
+    }
+
+    /// How long the sound or video in `slot` of `item` runs.
+    fn duration_ms(&self, _item: &str, _slot: &str) -> Option<u64> {
+        None
+    }
+
+    /// A frame for a surface view: a video's frame, a model's thumbnail, a
+    /// preview's latest frame. `None` draws a placeholder.
+    fn frame(&self, _request: &FrameRequest<'_>) -> Option<TextureId> {
+        None
+    }
 }
 
 /// What the attached controller packs ask of a view, so a view with none
@@ -62,6 +155,14 @@ pub struct ViewNeeds {
     pub reorder: bool,
     /// Pan and zoom are reported.
     pub navigate: bool,
+    /// Painting is reported: strokes and taps in the picture's pixels.
+    pub paint: bool,
+    /// Dragging out a region is reported, in the view's selector shape.
+    pub region: bool,
+    /// Painting cells is reported.
+    pub cells: bool,
+    /// The playhead can be moved (a click on the timeline seeks).
+    pub transport: bool,
 }
 
 /// What a view is given besides the slice.
@@ -79,6 +180,11 @@ pub struct ViewCx<'a> {
     pub selected: &'a [String],
     /// The hint shown when there is nothing to show.
     pub empty_hint: &'a str,
+    /// The region selected in the selection this component's region pack
+    /// writes, to draw over it.
+    pub region: Option<&'a Region>,
+    /// Where its playhead is now (advancing while it plays).
+    pub playback: Playback,
 }
 
 /// A component instance's `props:` map, with typed readers.
@@ -156,6 +262,24 @@ pub struct ViewResponse {
     pub pan: Option<[f32; 2]>,
     /// The zoom factor the user asked for this frame (1.0 is none).
     pub zoom: Option<f32>,
+    /// The user asked to fit the content again (no pan, no zoom).
+    pub fit: bool,
+    /// A finished paint stroke, the pointer's path in the picture's
+    /// pixels, when painting is wanted.
+    pub stroke: Option<Vec<[i64; 2]>>,
+    /// A click on the picture, in its pixels, when painting is wanted.
+    pub tap: Option<[i64; 2]>,
+    /// The cell `[row, column]` painted this frame, when cells are wanted.
+    pub cell: Option<[u32; 2]>,
+    /// Where the user asked the playhead to go, when transport is wanted.
+    pub seek: Option<u64>,
+    /// How long the content runs, from a timeline view, for the transport.
+    pub timeline: Option<Timeline>,
+    /// An item dragged to a new place in time or space: its position
+    /// field's new value, when arranging is wanted.
+    pub placed: Option<FieldEdit>,
+    /// A rectangle left for the host (a webview, a video player).
+    pub surface: Option<SurfacePlacement>,
 }
 
 impl ViewResponse {

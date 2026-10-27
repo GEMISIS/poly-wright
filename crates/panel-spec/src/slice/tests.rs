@@ -172,13 +172,8 @@ fn the_wire_format_is_pinned() {
 #[test]
 fn slices() {
     let mut item = SliceItem::new("k", "1");
-    item.parts.push(SlicePart {
-        slot: "content".into(),
-        path: Some("a.png".into()),
-        mime: Some("image/png".into()),
-        sha256: None,
-        status: PartStatus::Made,
-    });
+    item.parts
+        .push(SlicePart::made("content", "a.png", "image/png"));
     assert_eq!(item.key, "k/1");
     assert_eq!(item.part("content").unwrap().status, PartStatus::Made);
     assert!(item.part("nope").is_none());
@@ -302,4 +297,40 @@ fn view_state() {
             value
         );
     }
+}
+
+#[test]
+fn working_copies() {
+    let mut part = SlicePart::made("content", "a.png", "image/png");
+    assert!(!part.is_stale());
+    let layer: LayerInfo =
+        serde_json::from_value(json!({"id": "user-1", "kind": "strokes"})).unwrap();
+    assert_eq!(layer.actor, Actor::User);
+    assert!(layer.visible);
+    assert_eq!(
+        json!(layer),
+        json!({"id": "user-1", "kind": "strokes", "actor": {"type": "user"}, "visible": true})
+    );
+    let hidden = LayerInfo {
+        id: "agent-1".into(),
+        visible: false,
+        ..layer.clone()
+    };
+    part.working = Some(WorkingInfo {
+        base_sha256: Some("abc".into()),
+        layers: vec![layer.clone(), hidden],
+        stale: false,
+    });
+    let working = part.working.as_ref().unwrap();
+    assert_eq!(working.visible().count(), 1);
+    assert_eq!(working.layer("agent-1").unwrap().id, "agent-1");
+    assert!(working.layer("nope").is_none());
+    let back: SlicePart = serde_json::from_value(json!(part)).unwrap();
+    assert_eq!(back, part);
+    part.working.as_mut().unwrap().stale = true;
+    assert!(part.is_stale());
+    part.working = None;
+    part.status = PartStatus::Stale;
+    assert!(part.is_stale());
+    assert_eq!(json!(WorkingInfo::default()), json!({}));
 }

@@ -9,14 +9,22 @@
 //!   batches, agent and run requests, errors, and whether the
 //!   [`panel_spec::ViewState`] changed. It does no I/O.
 //! - [`PanelHost`] is what the host gives it: bindings resolved to slices,
-//!   kind schemas, pictures ([`ViewHost::image`]), tombstones.
+//!   kind schemas, pictures ([`ViewHost::image`], and decoded pixels with
+//!   [`ViewHost::raster`] for compositing working copies), waveforms,
+//!   durations, surface frames ([`ViewHost::frame`]), tombstones.
 //! - [`ViewComponent`] and [`ControllerPack`] are the two traits a
 //!   catalog entry is drawn with; [`Registry`] maps catalog ids to them.
 //!   [`Registry::builtin`] has this crate's views (field grid, item card,
 //!   table, gallery, text doc, tree, chart, log, graph, diagram, agent
-//!   status, command) and packs (navigate, select, field edit, text edit,
-//!   annotate, invoke, create, arrange, run); the media views and packs
-//!   are added by the crate that draws them.
+//!   status, command, and the [`media`] views: image canvas, sprite sheet,
+//!   animation, tile grid, lanes, audio, video, 3D model, preview frame,
+//!   web) and packs (navigate, select, field edit, text edit, annotate,
+//!   invoke, create, arrange, run, pixel edit, select region, sprite
+//!   frames, tile paint, transport). `ctl.web_bridge` is the web host's,
+//!   added with [`Registry::add_pack`].
+//! - Rectangles left for native surfaces (a webview, a player) come back
+//!   in [`FrameOutput::surfaces`]; playback is view state
+//!   ([`panel_spec::ViewState::playback`]), advanced by [`playback`].
 //!
 //! Views never hold a store; packs never write one. Nothing here blocks:
 //! pictures come from the host as textures, and a panel never overflows
@@ -28,9 +36,11 @@ pub mod fields;
 pub mod fit;
 pub mod host;
 pub mod mdparse;
+pub mod media;
 pub mod pack;
 pub mod packs;
 pub mod panel;
+pub mod playback;
 pub mod registry;
 pub mod selection;
 pub mod states;
@@ -46,8 +56,8 @@ pub use panel::PanelView;
 pub use registry::Registry;
 pub use theme::Theme;
 pub use view::{
-    ComponentState, FieldEdit, Props, Reorder, ViewComponent, ViewCx, ViewHost, ViewNeeds,
-    ViewResponse,
+    ComponentState, FieldEdit, FrameRequest, Props, Reorder, SurfaceKind, SurfacePlacement,
+    Timeline, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 
 #[cfg(test)]

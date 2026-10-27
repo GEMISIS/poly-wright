@@ -9,6 +9,7 @@ use egui::TextureId;
 use egui_kittest::Harness;
 use panel_spec::binding::ItemRef;
 use panel_spec::model::MemoryModel;
+use panel_spec::raster::Raster;
 use panel_spec::slice::{
     LogEntry, ModelSlice, Mutation, PartStatus, SliceItem, SlicePart, ViewState,
 };
@@ -27,6 +28,7 @@ use crate::view::{
 };
 
 mod master_detail;
+pub(crate) mod media_panels;
 mod overflow;
 
 /// The plan's Brand Assets panel, with a card where the image canvas goes
@@ -92,6 +94,18 @@ pub(crate) struct FakeHost {
     pub images: BTreeMap<String, TextureId>,
     pub policies: BTreeMap<String, EditPolicy>,
     pub pending: bool,
+    /// Decoded pictures, by item key.
+    pub rasters: BTreeMap<String, Arc<Raster>>,
+    /// Decoded image layers, by layer id.
+    pub layer_rasters: BTreeMap<String, Arc<Raster>>,
+    /// True picture sizes, by item key.
+    pub sizes: BTreeMap<String, [u32; 2]>,
+    /// Waveforms, by item key.
+    pub waves: BTreeMap<String, Vec<f32>>,
+    /// Lengths, by item key.
+    pub durations: BTreeMap<String, u64>,
+    /// Surface frames, by source.
+    pub frames: BTreeMap<String, TextureId>,
 }
 
 impl FakeHost {
@@ -111,6 +125,7 @@ impl FakeHost {
             mime: Some("image/png".into()),
             sha256: None,
             status: PartStatus::Made,
+            working: None,
         });
         let logo = item(
             "brand_asset",
@@ -155,8 +170,50 @@ impl FakeHost {
             Mutation::DeleteItem { item } => {
                 self.items.remove(item);
             }
+            Mutation::AddEditLayer { item, slot, layer } => {
+                self.working(item, slot, |working| {
+                    working.layers.push(panel_spec::slice::LayerInfo {
+                        id: layer.id.clone(),
+                        kind: layer.kind,
+                        actor: panel_spec::Actor::User,
+                        visible: layer.visible,
+                        payload: layer.payload.clone(),
+                    });
+                });
+            }
+            Mutation::UpdateLayer {
+                item,
+                slot,
+                layer,
+                payload,
+            } => {
+                self.working(item, slot, |working| {
+                    for one in &mut working.layers {
+                        if one.id == *layer {
+                            one.payload = payload.clone();
+                        }
+                    }
+                });
+            }
             _ => {}
         }
+    }
+
+    /// Change the working copy of `slot` of `item`, bumping its version.
+    fn working(
+        &mut self,
+        item: &str,
+        slot: &str,
+        change: impl FnOnce(&mut panel_spec::slice::WorkingInfo),
+    ) {
+        let one = self.items.get_mut(item).expect("the item is there");
+        let part = one
+            .parts
+            .iter_mut()
+            .find(|part| part.slot == slot)
+            .expect("the part is there");
+        change(part.working.get_or_insert_with(Default::default));
+        one.version += 1;
     }
 
     /// The key an item reference names, given the selections.
@@ -187,6 +244,34 @@ impl ViewHost for FakeHost {
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
         self.policies.get(kind).copied().unwrap_or_default()
+    }
+
+    fn raster(&self, item: &str, _slot: &str) -> Option<Arc<Raster>> {
+        self.rasters.get(item).cloned()
+    }
+
+    fn layer_raster(&self, _item: &str, _slot: &str, layer: &str) -> Option<Arc<Raster>> {
+        self.layer_rasters.get(layer).cloned()
+    }
+
+    fn image_size(&self, item: &str, _slot: &str) -> Option<[u32; 2]> {
+        self.sizes.get(item).copied()
+    }
+
+    fn waveform(&self, item: &str, _slot: &str, buckets: usize) -> Option<Vec<f32>> {
+        let wave = self.waves.get(item)?;
+        if wave.is_empty() {
+            return Some(Vec::new());
+        }
+        Some((0..buckets).map(|at| wave[at % wave.len()]).collect())
+    }
+
+    fn duration_ms(&self, item: &str, _slot: &str) -> Option<u64> {
+        self.durations.get(item).copied()
+    }
+
+    fn frame(&self, request: &crate::view::FrameRequest<'_>) -> Option<TextureId> {
+        self.frames.get(request.source).copied()
     }
 }
 
@@ -381,6 +466,8 @@ pub(crate) struct ViewBench {
     pub selected: Vec<String>,
     pub state: ComponentState,
     pub responses: Vec<ViewResponse>,
+    pub region: Option<panel_spec::slice::Region>,
+    pub playback: panel_spec::slice::Playback,
 }
 
 impl ViewBench {
@@ -394,6 +481,8 @@ impl ViewBench {
             selected: Vec::new(),
             state: Value::Null,
             responses: Vec::new(),
+            region: None,
+            playback: Default::default(),
         }
     }
 
@@ -425,6 +514,8 @@ pub(crate) fn view_harness(
                     needs: &bench.needs,
                     selected: &bench.selected,
                     empty_hint: "Nothing here",
+                    region: bench.region.as_ref(),
+                    playback: bench.playback,
                 };
                 let props = Props::new(&bench.props);
                 let response = view.render(ui, &cx, &bench.slice, &props, &mut bench.state);
@@ -502,5 +593,25 @@ pub(crate) fn entry(seq: u64, mutation: Mutation) -> LogEntry {
         actor: Actor::User,
         origin: Origin::Watcher,
         mutation,
+    }
+}
+
+/// What a pack is given, for calling one directly.
+pub(crate) fn pack_cx<'a>(
+    theme: &'a Theme,
+    host: &'a FakeHost,
+    attached: &'a panel_spec::PackRef,
+    decls: &'a BTreeMap<String, panel_spec::SelectionDecl>,
+    binding: Option<&'a Binding>,
+) -> crate::pack::PackCx<'a> {
+    crate::pack::PackCx {
+        theme,
+        host,
+        instance: "main",
+        id: egui::Id::unique(("pack", &attached.id)),
+        attached,
+        decls,
+        binding,
+        playback: Default::default(),
     }
 }
