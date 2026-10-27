@@ -32,7 +32,6 @@ mod slices;
 mod watch;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -188,7 +187,7 @@ impl Service {
 
     /// Note what the UI is told that the host must know: a changed
     /// workspace may add, change or remove panels.
-    pub(crate) fn panels_observe(self: &Arc<Self>, event: &Event) {
+    pub(crate) fn panels_observe(&self, event: &Event) {
         let Event::Workspace(workspace) = event else {
             return;
         };
@@ -197,8 +196,10 @@ impl Service {
             shown.0 = Some(workspace.clone());
             shown.1.as_ref() != Some(workspace)
         };
-        if changed && self.panels.service.get().is_some() {
-            self.spawn(Box::new(|service| service.sync_panels()));
+        if let (true, Some(weak)) = (changed, self.panels.service.get().cloned()) {
+            self.panels.jobs.run("checking the panels", move || {
+                with_service(&weak, |service| service.sync_panels());
+            });
         }
     }
 
@@ -422,7 +423,7 @@ impl Service {
     /// The root-relative paths under `.polywright/` the host watches, for
     /// tests: where a panel's view state goes.
     #[cfg(test)]
-    pub(crate) fn session_file(&self, panel: &str) -> Option<PathBuf> {
+    pub(crate) fn session_file(&self, panel: &str) -> Option<std::path::PathBuf> {
         self.panels.sessions.file(panel)
     }
 }

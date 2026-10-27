@@ -466,11 +466,9 @@ impl Service {
             let why = format!("{ESCAPED} {}.", escaped.join(", "));
             return hold_back(record, result, why);
         }
-        let shown = self.maintained_files();
-        let kept = |path: &String| panel_asset(path) && shown.contains_key(path);
         let back = paths
             .into_iter()
-            .filter(|path| below_floor_in(&workspace.dir, path, cfg!(windows)) && !kept(path));
+            .filter(|path| below_floor_in(&workspace.dir, path, cfg!(windows)));
         let (mut put_back, mut stuck) = (Vec::new(), Vec::new());
         for path in back {
             match self.lander.revert(&workspace, std::slice::from_ref(&path)) {

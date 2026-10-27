@@ -46,7 +46,7 @@ impl Service {
         let on_disk = [PanelStorage::Committed, PanelStorage::Local]
             .into_iter()
             .find_map(|storage| panel_versions::read_state(root, storage, id))
-            .filter(|state| panel::from_json(&state.panel).is_ok());
+            .filter(|state| panel::from_text(&state.panel).is_ok());
         on_disk.or_else(|| {
             let workspace = self.store.load_workspace().ok()?;
             let view = workspace
@@ -55,7 +55,7 @@ impl Service {
                 .find(|view| view.id == id && view.error.is_none())?;
             Some(PanelState {
                 storage: view.storage,
-                panel: panel::to_json(&view.panel_file()),
+                panel: panel::to_text(&view.panel_file()),
                 assets: panel_versions::read_assets(root, view.storage, id),
             })
         })
@@ -179,7 +179,7 @@ impl Service {
             .find(|version| version.seq == seq)
             .ok_or_else(|| no_version(id, seq))?;
         let state = panel_versions::load(root, id, seq).ok_or_else(|| no_version(id, seq))?;
-        let file = panel::from_json(&state.panel)
+        let file = panel::from_text(&state.panel)
             .ok()
             .filter(|file| file.id == id)
             .ok_or_else(|| format!("Version {seq} of the panel \"{id}\" is not a panel file."))?;

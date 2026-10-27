@@ -72,7 +72,7 @@ impl Service {
         work: &Path,
     ) -> Result<Smoke, (String, String)> {
         let world = self.smoke_world(Some(work));
-        let runner = Arc::clone(&self.pipeui.transforms);
+        let runner = Arc::clone(&self.transforms);
         let smoke = smoke_document(&panel.doc, assets, runner.as_ref(), &world);
         match smoke.report.is_ok() {
             true => Ok(smoke),

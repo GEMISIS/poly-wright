@@ -177,6 +177,7 @@ impl Service {
         workspace: &Workspace,
         landing: Landing,
     ) {
+        self.record_landed(&record.id, &record.specialist, &landing);
         // What landed earlier, a panel at a time while the task built them,
         // is in the lander's history, not in this landing: it counts too.
         let earlier: Vec<String> = self

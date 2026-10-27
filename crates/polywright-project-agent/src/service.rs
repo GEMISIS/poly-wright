@@ -55,9 +55,8 @@ use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
-use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
-use crate::pipeui::Pipeui;
+use crate::panel_host::{Jobs, PanelHost};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
@@ -75,8 +74,8 @@ pub(crate) enum Target {
     Turn(ConversationId),
     /// A specialist task.
     Task(TaskId),
-    /// A pipeui panel's command run: the panel and the run.
-    Pipe(String, pipeui_core::engine::RunId),
+    /// A panel's command run: the panel and the run.
+    PanelRun(String, u64),
 }
 
 /// Everything the service tracks in memory.
@@ -191,13 +190,12 @@ pub(crate) struct Service {
     /// How many times a browser sign-in is checked for.
     pub(crate) sign_in_tries: AtomicU32,
     /// What the panels' watcher knows.
-    pub(crate) panels: Watch,
-    /// How often the panels' watcher looks, in milliseconds.
-    pub(crate) panel_poll_ms: AtomicU64,
+    pub(crate) panels: PanelHost,
+    /// Runs the retired pipeui panels' JS and wasm transforms, for the
+    /// builder's smoke test only.
+    pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
     /// Where to look for evidence of how the user works.
     pub(crate) surroundings: Surroundings,
-    /// The project's pipeui driver and its host ports.
-    pub(crate) pipeui: Pipeui,
     /// Setting the project up, while it runs: kept apart from [`State`] so
     /// a step can be recorded with the state's lock held.
     pub(crate) record: Mutex<Option<CreationRecord>>,
@@ -256,13 +254,11 @@ impl Service {
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         let busy = Arc::new(AtomicUsize::new(0));
-        let mut pipeui = Pipeui::new(
+        let panels = PanelHost::new(
             &parts.project.root,
-            Arc::clone(&parts.transforms),
-            crate::pipeui::Jobs::new(runtime.clone(), events.clone()),
+            Jobs::new(runtime.clone(), events.clone()),
         );
-        pipeui.live_gpu = parts.live_gpu;
-        pipeui.poll = Mutex::new(parts.watch_poll);
+        *crate::panel_host::lock(&panels.poll) = parts.watch_poll;
         let browser = Browser::new(&parts.project.root, events.clone());
         let actions = Actions::new(
             events.clone(),
@@ -302,10 +298,9 @@ impl Service {
             meta_preference: Mutex::new(ProviderPreference::Unknown),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
-            panels: Watch::default(),
-            panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            panels,
+            transforms: parts.transforms,
             surroundings: parts.surroundings,
-            pipeui,
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
             editor: Editor::default(),
@@ -363,9 +358,8 @@ impl Service {
 
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
-        self.panels.observe(&event);
+        self.panels_observe(&event);
         self.editor.observe(&event);
-        self.pipe_observe(&event);
         self.events.emit(event);
     }
 
@@ -516,18 +510,13 @@ impl Service {
             }
             Command::LoadWorkspace => {
                 self.load_workspace();
-                self.watch_panels();
-                self.start_pipeui();
+                self.start_panels();
             }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
             Command::MoveView { view, index } => self.move_view(&view, index),
-            Command::MovePanel {
-                view,
-                storage,
-                files,
-            } => self.move_panel(&view, storage, &files),
+            Command::MovePanel { view, storage } => self.move_panel(&view, storage),
             Command::LoadPanelVersions(panel) => self.load_panel_versions(panel),
             Command::LoadPanelVersion { panel, seq } => self.load_panel_version(panel, seq),
             Command::RestorePanelVersion { panel, seq } => self.restore_command(&panel, seq),
@@ -569,7 +558,21 @@ impl Service {
                 file,
                 attachments,
             } => self.send_attached(&conversation, text, None, Some(file), attachments),
-            Command::Pipe(command) => self.pipe(command),
+            Command::Panel(command) => self.panel(command),
+            Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
+            Command::UndoEntry { seq, force } => {
+                self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
+            }
+            Command::LoadInbox => self.spawn(Box::new(|service| service.emit_inbox())),
+            Command::InboxAccept(id) => {
+                self.spawn(Box::new(move |service| service.inbox_accept(&id)));
+            }
+            Command::InboxReject(id) => {
+                self.spawn(Box::new(move |service| service.inbox_reject(&id)));
+            }
+            Command::InboxRetarget { id, target } => {
+                self.spawn(Box::new(move |service| service.inbox_retarget(&id, &target)));
+            }
             Command::Browse(command) => self.browse(command),
             Command::AgentPage(command) => self.agent_page(command),
         }
@@ -900,7 +903,7 @@ impl Service {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
             Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
-            Some(Target::Pipe(panel, run)) => self.pipe_cancel(&panel, run),
+            Some(Target::PanelRun(panel, run)) => self.cancel_run(&panel, run),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {
