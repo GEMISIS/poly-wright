@@ -11,8 +11,9 @@ use crate::packs::pick;
 use crate::view::{ViewNeeds, ViewResponse};
 use crate::views::flow;
 
-/// `ctl.navigate`: pan and zoom where the view has a canvas, and, with
-/// `into:`, a click that writes the picked item to a selection.
+/// `ctl.navigate`: pan and zoom where the view has a canvas (and fit it
+/// again), and, with `into:`, a click that writes the picked item to a
+/// selection.
 pub struct Navigate;
 
 /// `ctl.select`: a click on a row, tile, node or thumbnail writes the
@@ -36,6 +37,13 @@ impl ControllerPack for Navigate {
         response: &ViewResponse,
     ) -> PackOutput {
         let mut out = PackOutput::default();
+        if response.fit {
+            let here = state
+                .components
+                .entry(cx.instance.to_owned())
+                .or_insert(serde_json::Value::Null);
+            flow::save_view(here, [0.0, 0.0], 1.0);
+        }
         if response.pan.is_some() || response.zoom.is_some() {
             let here = state
                 .components

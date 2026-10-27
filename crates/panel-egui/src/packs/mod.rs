@@ -1,16 +1,21 @@
 //! The controller packs of the catalog this crate draws: one
 //! [`ControllerPack`] per catalog id, plus the small things they share.
 //!
-//! The media packs (`ctl.pixel_edit`, `ctl.sprite_frames`,
-//! `ctl.tile_paint`, `ctl.transport`, `ctl.select_region`,
-//! `ctl.web_bridge`) are registered the same way by the crate that draws
-//! them: [`crate::Registry::add_pack`].
+//! The media packs are here too: `ctl.pixel_edit`, `ctl.select_region`,
+//! `ctl.sprite_frames`, `ctl.tile_paint` and `ctl.transport`.
+//! `ctl.web_bridge` is the host's (it speaks to a web page), added with
+//! [`crate::Registry::add_pack`].
 
 mod arrange;
 mod create;
 mod edit;
+pub mod frames;
 pub(crate) mod invoke;
+pub mod pixel;
+pub mod region;
 mod select;
+pub mod tiles;
+pub mod transport;
 
 use panel_spec::slice::{SelectionValue, ViewState};
 use panel_spec::spec::Cardinality;
@@ -21,8 +26,13 @@ use crate::pack::{ControllerPack, PackCx, SelectionWrite};
 pub use arrange::Arrange;
 pub use create::Create;
 pub use edit::{Annotate, FieldEdit, TextEdit};
+pub use frames::{SpriteFrames, duplicate, sprite};
 pub use invoke::{Invoke, Run};
+pub use pixel::{PixelEdit, layer_mutation, target};
+pub use region::{SelectRegion, describe, whole};
 pub use select::{Navigate, Select};
+pub use tiles::TilePaint;
+pub use transport::Transport;
 
 /// Every pack this crate draws.
 pub fn builtin() -> Vec<Box<dyn ControllerPack>> {
@@ -36,6 +46,11 @@ pub fn builtin() -> Vec<Box<dyn ControllerPack>> {
         Box::new(Create),
         Box::new(Arrange),
         Box::new(Run),
+        Box::new(PixelEdit),
+        Box::new(SelectRegion),
+        Box::new(SpriteFrames),
+        Box::new(TilePaint),
+        Box::new(Transport),
     ]
 }
 

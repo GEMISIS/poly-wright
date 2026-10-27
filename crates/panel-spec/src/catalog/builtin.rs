@@ -164,7 +164,15 @@ pub fn components() -> Vec<ComponentSpec> {
             "view.tile_grid",
             "A tile map: cells drawn from linked tiles",
             one_of(vec![Shape::Grid, record()]),
-            object(json!({"cell_size": {"type": "integer", "minimum": 1}}), &[]),
+            object(
+                json!({
+                    "cell_size": {"type": "integer", "minimum": 1},
+                    "cells_from": {"type": "string"},
+                    "tiles_via_link": {"type": "string"},
+                    "tile_asset": {"type": "string"}
+                }),
+                &[],
+            ),
             &[CellRange],
             true,
         ),

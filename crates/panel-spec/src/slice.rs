@@ -34,8 +34,60 @@ pub enum PartStatus {
     Stale,
 }
 
+/// One layer of a part's working copy, as a slice shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerInfo {
+    /// The layer's id, unique within its working copy.
+    pub id: String,
+    /// What sort of layer.
+    pub kind: LayerKind,
+    /// Who added it.
+    #[serde(default = "user")]
+    pub actor: Actor,
+    /// Whether it shows in the composite.
+    #[serde(default = "yes")]
+    pub visible: bool,
+    /// Its data (see [`crate::raster`] for what each kind holds). An
+    /// image layer's pixels are not in it: the host supplies them decoded.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub payload: Value,
+}
+
+/// [`Actor::User`], for serde defaults.
+fn user() -> Actor {
+    Actor::User
+}
+
+/// A part's working copy: edits staged in layers over the file, which
+/// stays untouched until a `CommitAsset` flattens them into it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkingInfo {
+    /// The fingerprint of the file the layers were made over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha256: Option<String>,
+    /// The layers, bottom first: order is the whole semantics.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<LayerInfo>,
+    /// Whether the file changed under the layers (an external edit), so
+    /// the working copy waits on the conflict resolver.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+}
+
+impl WorkingInfo {
+    /// The layers that show in the composite, bottom first.
+    pub fn visible(&self) -> impl Iterator<Item = &LayerInfo> {
+        self.layers.iter().filter(|layer| layer.visible)
+    }
+
+    /// The layer `id`.
+    pub fn layer(&self, id: &str) -> Option<&LayerInfo> {
+        self.layers.iter().find(|layer| layer.id == id)
+    }
+}
+
 /// One asset part of a resolved item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SlicePart {
     /// The asset slot (`content`, `frames`).
     pub slot: String,
@@ -51,6 +103,27 @@ pub struct SlicePart {
     /// Whether it exists yet.
     #[serde(default)]
     pub status: PartStatus,
+    /// Its working copy, when edits are staged over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<WorkingInfo>,
+}
+
+impl SlicePart {
+    /// A made part in `slot` at `path`, of media type `mime`.
+    pub fn made(slot: &str, path: &str, mime: &str) -> Self {
+        Self {
+            slot: slot.to_owned(),
+            path: Some(path.to_owned()),
+            mime: Some(mime.to_owned()),
+            status: PartStatus::Made,
+            ..Self::default()
+        }
+    }
+
+    /// Whether its file changed under its working copy.
+    pub fn is_stale(&self) -> bool {
+        self.status == PartStatus::Stale || self.working.as_ref().is_some_and(|w| w.stale)
+    }
 }
 
 /// One resolved item.

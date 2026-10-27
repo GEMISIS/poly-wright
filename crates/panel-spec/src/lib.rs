@@ -23,6 +23,7 @@ pub mod model;
 pub mod path;
 pub mod pointer;
 pub mod presets;
+pub mod raster;
 pub mod schema;
 pub mod shape;
 pub mod slice;

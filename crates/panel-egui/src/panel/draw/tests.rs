@@ -194,7 +194,11 @@ components:
   - slot: a
     component: view.table
     bind: { items: [brand_asset] }
-    controllers: [ctl.nonesuch, ctl.field_edit, ctl.select_region]
+    controllers: [ctl.nonesuch, ctl.field_edit]
+  - slot: a
+    component: view.web
+    props: { entry: page.html }
+    controllers: [{ pack: ctl.web_bridge, emits: [SetField] }]
 ";
     let harness = run(yaml, 800.0);
     for text in [
@@ -203,7 +207,7 @@ components:
         "BindingUnresolvable: named bindings point at each other in a loop",
         "UnknownPack: there is no pack \"ctl.nonesuch\"",
         "PackNotApplicable: ctl.field_edit does not apply to view.table",
-        "UnknownPack: this build cannot run ctl.select_region yet",
+        "UnknownPack: this build cannot run ctl.web_bridge yet",
     ] {
         assert!(harness.query_by_label(text).is_some(), "{text}");
     }

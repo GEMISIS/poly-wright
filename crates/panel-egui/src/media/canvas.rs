@@ -1,0 +1,431 @@
+//! `view.image_canvas`: one picture, fitted in a dark well, with the
+//! working copy's layers composited over it.
+//!
+//! Under it, a row with the picture's true size ("2048 x 1157 px") and,
+//! with `ctl.navigate`, Zoom out / Zoom in / Fit. What a drag does
+//! follows the packs attached and the tool in hand (kept in the
+//! instance's view state by `ctl.pixel_edit`): with a painting tool it is
+//! a stroke, reported in the picture's pixels when it ends; else, with
+//! `ctl.select_region`, it drags out a rectangle; else, with
+//! `ctl.navigate`, it pans. A secondary drag always pans and a pinch (or
+//! a ctrl-scroll) zooms. The selected region is drawn over the picture,
+//! and a badge says when the working copy is out of date or has edits.
+
+use egui::{
+    Color32, PointerButton, Pos2, Rect, Response, Sense, Stroke, TextureId, Ui, pos2, vec2,
+};
+use panel_spec::raster::parse_hex;
+use panel_spec::slice::{ModelSlice, Region};
+use serde_json::Value;
+
+use crate::controls::{self, ButtonStyle};
+use crate::media::{
+    NO_PICTURE, aspect, badge, composite, contained, file_name, file_of, is_made, note,
+    picture_size, well,
+};
+use crate::states;
+use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::views::flow;
+
+/// The tallest the well gets.
+pub const MAX_HEIGHT: f32 = 480.0;
+/// The shortest.
+pub const MIN_HEIGHT: f32 = 180.0;
+/// The space between the well's edge and a fitted picture.
+pub const PAD: f32 = 8.0;
+/// How much one press of Zoom in zooms.
+pub const ZOOM_STEP: f32 = 1.25;
+/// What the zoom buttons say.
+pub const ZOOM_OUT: &str = "Zoom out";
+/// What the zoom buttons say.
+pub const ZOOM_IN: &str = "Zoom in";
+/// What the fit button says.
+pub const FIT: &str = "Fit";
+/// What a picture says while its texture loads.
+pub const LOADING: &str = "Loading...";
+/// The badge of a working copy whose file changed under it.
+pub const STALE: &str = "Out of date: the file changed outside";
+
+/// `view.image_canvas`.
+pub struct ImageCanvas;
+
+/// Where a picture `size` pixels big is drawn in a well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    /// The well.
+    pub well: Rect,
+    /// Where the whole picture lands (it may spill past the well).
+    pub shown: Rect,
+    /// The picture's size in pixels.
+    pub size: [u32; 2],
+}
+
+impl Viewport {
+    /// The picture fitted in `well`, then panned by `pan` points and
+    /// zoomed by `zoom` about its center.
+    pub fn new(well: Rect, size: [u32; 2], pan: [f32; 2], zoom: f32) -> Self {
+        let shape = aspect(vec2(size[0] as f32, size[1] as f32));
+        let fitted = contained(shape, well.shrink(PAD));
+        let shown =
+            Rect::from_center_size(fitted.center() + vec2(pan[0], pan[1]), fitted.size() * zoom);
+        Self { well, shown, size }
+    }
+
+    /// The picture's pixel coordinates under `pos`, unclamped.
+    pub fn to_pixel(&self, pos: Pos2) -> [f64; 2] {
+        let scale = |at: f32, min: f32, len: f32, px: u32| {
+            f64::from((at - min) / len.max(f32::EPSILON)) * f64::from(px)
+        };
+        [
+            scale(pos.x, self.shown.left(), self.shown.width(), self.size[0]),
+            scale(pos.y, self.shown.top(), self.shown.height(), self.size[1]),
+        ]
+    }
+
+    /// The pixel under `pos`.
+    pub fn pixel(&self, pos: Pos2) -> [i64; 2] {
+        self.to_pixel(pos).map(|v| v.floor() as i64)
+    }
+
+    /// Where the picture's point `at` lands on screen.
+    pub fn to_screen(&self, [x, y]: [f64; 2]) -> Pos2 {
+        pos2(
+            self.shown.left() + (x / f64::from(self.size[0].max(1))) as f32 * self.shown.width(),
+            self.shown.top() + (y / f64::from(self.size[1].max(1))) as f32 * self.shown.height(),
+        )
+    }
+
+    /// Whether `at` is on the picture.
+    pub fn holds(&self, [x, y]: [i64; 2]) -> bool {
+        x >= 0 && y >= 0 && x < i64::from(self.size[0]) && y < i64::from(self.size[1])
+    }
+
+    /// The rectangle dragged from `a` to `b`, in whole pixels on the
+    /// picture, or `None` when it is less than a pixel either way.
+    pub fn rect(&self, a: [f64; 2], b: [f64; 2]) -> Option<Region> {
+        let side = |p: f64, q: f64, max: u32| {
+            let low = p.min(q).floor().clamp(0.0, f64::from(max));
+            let high = p.max(q).ceil().clamp(0.0, f64::from(max));
+            (high - low >= 1.0).then_some((low, high - low))
+        };
+        let (x, w) = side(a[0], b[0], self.size[0])?;
+        let (y, h) = side(a[1], b[1], self.size[1])?;
+        Some(Region::Rect { x, y, w, h })
+    }
+}
+
+/// A drag in progress, kept in egui's memory for the instance.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Gesture {
+    /// The pixels a stroke passed, in order.
+    points: Vec<[i64; 2]>,
+    /// Where it started, in pixels.
+    from: [f64; 2],
+    /// Where it is now, in pixels.
+    to: [f64; 2],
+}
+
+/// What a primary drag does on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// It paints a stroke.
+    Paint,
+    /// It drags out a region.
+    Region,
+    /// It pans.
+    Pan,
+    /// Nothing.
+    Still,
+}
+
+/// The tool in hand, as `ctl.pixel_edit` keeps it in the instance's state.
+pub fn tool(state: &ComponentState) -> &str {
+    state
+        .get("tool")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// Draw a well `ui.available_width()` wide with the picture (or a note),
+/// labelled `label` for screen readers.
+pub(crate) fn show_picture(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    picture: (Option<TextureId>, Option<[u32; 2]>),
+    view: ([f32; 2], f32),
+    label: &str,
+    missing: &str,
+) -> (Response, Option<Viewport>) {
+    let (texture, size) = picture;
+    let width = ui.available_width();
+    let shape = size.map_or(4.0 / 3.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
+    let height = (width / shape).clamp(MIN_HEIGHT, MAX_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
+    well(ui, cx.theme, rect);
+    let viewport = match (texture, size) {
+        (Some(texture), Some(size)) => {
+            let viewport = Viewport::new(rect, size, view.0, view.1);
+            let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter()
+                .with_clip_rect(rect)
+                .image(texture, viewport.shown, full, Color32::WHITE);
+            Some(viewport)
+        }
+        _ => {
+            note(ui, cx.theme, rect, missing);
+            None
+        }
+    };
+    let name = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
+    (response, viewport)
+}
+
+/// Pan with a secondary drag and zoom with a pinch, when navigation is
+/// wanted.
+pub(crate) fn navigate(ui: &Ui, cx: &ViewCx<'_>, response: &Response, out: &mut ViewResponse) {
+    if !cx.needs.navigate {
+        return;
+    }
+    if response.dragged_by(PointerButton::Secondary) || response.dragged_by(PointerButton::Middle) {
+        let delta = response.drag_delta();
+        out.pan = Some([delta.x, delta.y]);
+    }
+    let zoom = ui.input(|input| input.zoom_delta());
+    if response.hovered() && zoom != 1.0 {
+        out.zoom = Some(zoom);
+    }
+}
+
+/// The row under a picture: a readout (its size) and, with navigation,
+/// the zoom buttons.
+pub(crate) fn controls_row(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    readout: Option<String>,
+    out: &mut ViewResponse,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if let Some(readout) = readout {
+            ui.label(
+                egui::RichText::new(readout)
+                    .size(cx.theme.caption_size)
+                    .color(cx.theme.text_secondary),
+            );
+        }
+        if !cx.needs.navigate {
+            return;
+        }
+        if controls::button(ui, ZOOM_OUT, ButtonStyle::Secondary, true).clicked() {
+            out.zoom = Some(1.0 / ZOOM_STEP);
+        }
+        if controls::button(ui, ZOOM_IN, ButtonStyle::Secondary, true).clicked() {
+            out.zoom = Some(ZOOM_STEP);
+        }
+        if controls::button(ui, FIT, ButtonStyle::Secondary, true).clicked() {
+            out.fit = true;
+        }
+    });
+}
+
+/// Draw `region` over the picture.
+pub(crate) fn draw_region(ui: &Ui, cx: &ViewCx<'_>, viewport: &Viewport, region: &Region) {
+    let Region::Rect { x, y, w, h } = region else {
+        return;
+    };
+    let rect = Rect::from_min_max(
+        viewport.to_screen([*x, *y]),
+        viewport.to_screen([x + w, y + h]),
+    );
+    let painter = ui.painter().with_clip_rect(viewport.well);
+    painter.rect_filled(rect, 0.0, cx.theme.accent.gamma_multiply(0.15));
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(2.0, cx.theme.accent),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// Follow a primary drag or a click on the picture.
+fn gesture(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    response: &Response,
+    viewport: &Viewport,
+    state: &ComponentState,
+    out: &mut ViewResponse,
+) {
+    let tool = match tool(state) {
+        "" if cx.needs.paint => "pencil",
+        tool => tool,
+    };
+    let mode = match () {
+        _ if cx.needs.paint && matches!(tool, "pencil" | "eraser") => Mode::Paint,
+        _ if cx.needs.region => Mode::Region,
+        _ if cx.needs.navigate => Mode::Pan,
+        _ => Mode::Still,
+    };
+    let key = cx.id.with("gesture");
+    let at = response.interact_pointer_pos();
+    if let Some(at) = at.filter(|_| response.drag_started_by(PointerButton::Primary)) {
+        let from = viewport.to_pixel(at);
+        let start = Gesture {
+            points: vec![viewport.pixel(at)],
+            from,
+            to: from,
+        };
+        ui.ctx().data_mut(|data| data.insert_temp(key, start));
+    }
+    let mut now = ui.ctx().data(|data| data.get_temp::<Gesture>(key));
+    if let (Some(at), Some(drag)) = (at, now.as_mut())
+        && response.dragged_by(PointerButton::Primary)
+    {
+        let pixel = viewport.pixel(at);
+        if drag.points.last() != Some(&pixel) {
+            drag.points.push(pixel);
+        }
+        drag.to = viewport.to_pixel(at);
+        if mode == Mode::Pan {
+            let delta = response.drag_delta();
+            out.pan = Some([delta.x, delta.y]);
+        }
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(key, drag.clone()));
+    }
+    if let Some(drag) = &now {
+        preview(ui, cx, viewport, state, mode, drag);
+    }
+    if response.drag_stopped_by(PointerButton::Primary) {
+        ui.ctx().data_mut(|data| data.remove::<Gesture>(key));
+        match (mode, now) {
+            (Mode::Paint, Some(drag)) => out.stroke = Some(drag.points),
+            (Mode::Region, Some(drag)) => out.region = viewport.rect(drag.from, drag.to),
+            _ => {}
+        }
+    }
+    let taps = cx.needs.paint && matches!(tool, "pencil" | "eraser" | "fill" | "picker");
+    if let Some(at) = at.filter(|_| response.clicked() && taps) {
+        out.tap = Some(viewport.pixel(at)).filter(|pixel| viewport.holds(*pixel));
+    }
+}
+
+/// Draw the drag in progress: the stroke so far, or the rectangle.
+fn preview(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    viewport: &Viewport,
+    state: &ComponentState,
+    mode: Mode,
+    drag: &Gesture,
+) {
+    let painter = ui.painter().with_clip_rect(viewport.well);
+    match mode {
+        Mode::Paint => {
+            let color = state
+                .get("color")
+                .and_then(Value::as_str)
+                .and_then(parse_hex)
+                .map_or(cx.theme.accent, |[r, g, b, a]| {
+                    Color32::from_rgba_unmultiplied(r, g, b, a)
+                });
+            let scale = viewport.shown.width() / viewport.size[0].max(1) as f32;
+            let size = state.get("size").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let points: Vec<Pos2> = drag
+                .points
+                .iter()
+                .map(|[x, y]| viewport.to_screen([*x as f64 + 0.5, *y as f64 + 0.5]))
+                .collect();
+            painter.line(points, Stroke::new((size * scale).max(1.0), color));
+        }
+        Mode::Region => {
+            if let Some(region) = viewport.rect(drag.from, drag.to) {
+                draw_region(ui, cx, viewport, &region);
+            }
+        }
+        Mode::Pan | Mode::Still => {}
+    }
+}
+
+impl ViewComponent for ImageCanvas {
+    fn id(&self) -> &'static str {
+        "view.image_canvas"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        _props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        let mut out = ViewResponse::default();
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return out;
+        }
+        let Some((item, part)) = file_of(slice, "image/") else {
+            if matches!(slice, ModelSlice::Asset { .. }) {
+                // An item with no such part yet: nothing made.
+                show_picture(
+                    ui,
+                    cx,
+                    (None, None),
+                    ([0.0, 0.0], 1.0),
+                    NO_PICTURE,
+                    NO_PICTURE,
+                );
+            } else {
+                states::unsupported(ui, cx.theme, self.id(), slice);
+            }
+            return out;
+        };
+        let layers = part
+            .working
+            .as_ref()
+            .map_or(0, |working| working.layers.len());
+        if part.is_stale() || layers > 0 {
+            ui.horizontal_wrapped(|ui| {
+                if part.is_stale() {
+                    badge(ui, cx.theme, STALE, cx.theme.warn);
+                }
+                if layers > 0 {
+                    let text = match layers {
+                        1 => "Unsaved edits: 1 layer".to_owned(),
+                        n => format!("Unsaved edits: {n} layers"),
+                    };
+                    badge(ui, cx.theme, &text, cx.theme.info);
+                }
+            });
+        }
+        let made = is_made(part);
+        let texture = made
+            .then(|| composite::picture(ui, cx, item, part))
+            .flatten();
+        let size = made
+            .then(|| picture_size(ui, cx, &item.key, &part.slot, texture))
+            .flatten();
+        let missing = if made { LOADING } else { NO_PICTURE };
+        let label = format!("{} ({})", crate::views::item_title(item), file_name(part));
+        let (response, viewport) = show_picture(
+            ui,
+            cx,
+            (texture, size),
+            flow::view_of(state),
+            &label,
+            missing,
+        );
+        if let Some(viewport) = &viewport {
+            if let Some(region) = cx.region {
+                draw_region(ui, cx, viewport, region);
+            }
+            gesture(ui, cx, &response, viewport, state, &mut out);
+        }
+        navigate(ui, cx, &response, &mut out);
+        controls_row(ui, cx, size.map(|[w, h]| format!("{w} x {h} px")), &mut out);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -454,13 +454,20 @@ fn prepare(
             }
         }
     }
+    // A binding's extras (`cells_from: grid`) are props too; the
+    // component's own props win.
+    let mut props: Map<String, Value> = binding
+        .iter()
+        .flat_map(|binding| binding.props.clone())
+        .collect();
+    props.extend(component.props.clone());
     Instance {
         id,
         slot: component.slot.clone(),
         header,
         component: component.component.clone(),
         binding,
-        props: component.props.clone(),
+        props,
         packs,
         fatal,
         problems,

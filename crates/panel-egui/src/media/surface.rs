@@ -1,0 +1,262 @@
+//! The views the host fills: `view.video`, `view.model3d`,
+//! `view.preview_frame` and `view.web`.
+//!
+//! Each draws what it can from a frame the host hands over
+//! ([`crate::ViewHost::frame`]: a video's frame at the playhead, a
+//! model's thumbnail, a live preview's latest frame), or a quiet
+//! placeholder, and reports its rectangle ([`ViewResponse::surface`]) so
+//! the host can put a native surface over it (a player, a 3D viewer, a
+//! webview, the running product). Nothing here speaks a surface protocol.
+
+use egui::{Rect, Sense, Ui, vec2};
+use panel_spec::slice::ModelSlice;
+
+use crate::media::canvas::{controls_row, navigate, show_picture};
+use crate::media::timeline::{duration_of, strip};
+use crate::media::{file_name, file_of, is_made, note, picture_size, well};
+use crate::pack::single_item;
+use crate::states;
+use crate::view::{
+    ComponentState, FrameRequest, Props, SurfaceKind, SurfacePlacement, ViewComponent, ViewCx,
+    ViewResponse,
+};
+use crate::views::flow;
+
+/// A video's shape.
+pub const WIDESCREEN: f32 = 16.0 / 9.0;
+/// The tallest a surface gets when the room has no end.
+pub const SURFACE_HEIGHT: f32 = 360.0;
+/// A video's scrub strip's height.
+pub const STRIP: f32 = 24.0;
+
+/// `view.video`.
+pub struct Video;
+
+/// `view.model3d`.
+pub struct Model3d;
+
+/// `view.preview_frame`.
+pub struct PreviewFrame;
+
+/// `view.web`.
+pub struct Web;
+
+/// The placement of `rect` for `kind` showing `source`.
+fn placed(
+    kind: SurfaceKind,
+    source: &str,
+    slot: Option<&str>,
+    rect: Rect,
+) -> Option<SurfacePlacement> {
+    Some(SurfacePlacement {
+        component: String::new(),
+        kind,
+        source: source.to_owned(),
+        slot: slot.map(str::to_owned),
+        rect,
+    })
+}
+
+/// A well of `shape` as wide as the room, with the frame (or `missing`).
+fn framed(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    texture: Option<egui::TextureId>,
+    shape: f32,
+    label: &str,
+    missing: &str,
+) -> Rect {
+    let width = ui.available_width();
+    let height = (width / shape).min(SURFACE_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    well(ui, cx.theme, rect);
+    match texture {
+        Some(texture) => {
+            let at = crate::media::contained(shape, rect);
+            let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(texture, at, full, egui::Color32::WHITE);
+        }
+        None => note(ui, cx.theme, rect, missing),
+    }
+    let name = label.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
+    rect
+}
+
+impl ViewComponent for Video {
+    fn id(&self) -> &'static str {
+        "view.video"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        _props: &Props<'_>,
+        _state: &mut ComponentState,
+    ) -> ViewResponse {
+        let mut out = ViewResponse::default();
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return out;
+        }
+        let Some((item, part)) = file_of(slice, "video/") else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return out;
+        };
+        let made = is_made(part);
+        let width = ui.available_width();
+        let texture = made
+            .then(|| {
+                cx.host.frame(&FrameRequest {
+                    kind: SurfaceKind::Video,
+                    source: &item.key,
+                    slot: Some(&part.slot),
+                    position_ms: cx.playback.position_ms,
+                    max_side: (width * 2.0) as u32,
+                })
+            })
+            .flatten();
+        let missing = if made {
+            file_name(part)
+        } else {
+            "No video yet"
+        };
+        let label = format!("Video {}", file_name(part));
+        let rect = framed(ui, cx, texture, WIDESCREEN, &label, missing);
+        if made {
+            out.surface = placed(SurfaceKind::Video, &item.key, Some(&part.slot), rect);
+            let duration = duration_of(cx, item, &part.slot);
+            strip(ui, cx, (&item.key, &part.slot), duration, STRIP, &mut out);
+        }
+        out
+    }
+}
+
+impl ViewComponent for Model3d {
+    fn id(&self) -> &'static str {
+        "view.model3d"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        _props: &Props<'_>,
+        _state: &mut ComponentState,
+    ) -> ViewResponse {
+        let mut out = ViewResponse::default();
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return out;
+        }
+        let Some((item, part)) = file_of(slice, "model/") else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return out;
+        };
+        if !is_made(part) {
+            framed(ui, cx, None, WIDESCREEN, "3D model", "No model yet");
+            return out;
+        }
+        let side = (ui.available_width() * 2.0) as u32;
+        let texture = cx
+            .host
+            .frame(&FrameRequest {
+                kind: SurfaceKind::Model,
+                source: &item.key,
+                slot: Some(&part.slot),
+                position_ms: 0,
+                max_side: side,
+            })
+            .or_else(|| cx.host.image(&item.key, &part.slot, side));
+        let missing = format!("3D model {}", file_name(part));
+        let rect = framed(ui, cx, texture, WIDESCREEN, &missing, &missing);
+        out.surface = placed(SurfaceKind::Model, &item.key, Some(&part.slot), rect);
+        out
+    }
+}
+
+impl ViewComponent for PreviewFrame {
+    fn id(&self) -> &'static str {
+        "view.preview_frame"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        let mut out = ViewResponse::default();
+        let bound = single_item(slice).map(|(item, _)| item.key.clone());
+        let source = props
+            .str("command")
+            .map(str::to_owned)
+            .or(bound)
+            .unwrap_or_default();
+        let texture = cx.host.frame(&FrameRequest {
+            kind: SurfaceKind::Preview,
+            source: &source,
+            slot: None,
+            position_ms: cx.playback.position_ms,
+            max_side: (ui.available_width() * 2.0) as u32,
+        });
+        let size = picture_size(ui, cx, &source, "", texture);
+        let (response, viewport) = show_picture(
+            ui,
+            cx,
+            (texture, size),
+            flow::view_of(state),
+            "Live preview",
+            "Not running: start it to see it here",
+        );
+        out.surface = placed(
+            SurfaceKind::Preview,
+            &source,
+            None,
+            viewport.map_or(response.rect, |v| v.shown),
+        );
+        navigate(ui, cx, &response, &mut out);
+        if cx.needs.navigate && response.dragged_by(egui::PointerButton::Primary) {
+            let delta = response.drag_delta();
+            out.pan = Some([delta.x, delta.y]);
+        }
+        controls_row(ui, cx, None, &mut out);
+        out
+    }
+}
+
+impl ViewComponent for Web {
+    fn id(&self) -> &'static str {
+        "view.web"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        _slice: &ModelSlice,
+        props: &Props<'_>,
+        _state: &mut ComponentState,
+    ) -> ViewResponse {
+        let entry = props.str("entry").unwrap_or_default();
+        let room = ui.available_height();
+        let height = if room.is_finite() && room >= 200.0 {
+            room
+        } else {
+            SURFACE_HEIGHT
+        };
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        well(ui, cx.theme, rect);
+        note(ui, cx.theme, rect, &format!("Web view: {entry}"));
+        ViewResponse {
+            surface: placed(SurfaceKind::Web, entry, None, rect),
+            ..ViewResponse::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

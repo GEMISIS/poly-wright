@@ -12,7 +12,7 @@ use panel_spec::slice::{ModelSlice, Mutation, ViewState};
 use panel_spec::{Binding, Origin, PanelError};
 
 use crate::pack::{InvokeRequest, RunRequest};
-use crate::view::ViewHost;
+use crate::view::{SurfacePlacement, ViewHost};
 
 /// The host side of a panel: everything a view needs that is not in the
 /// spec, behind one trait.
@@ -61,6 +61,9 @@ pub struct FrameOutput {
     pub selections_changed: Vec<String>,
     /// Whether the view state changed, for the host to save (debounced).
     pub state_changed: bool,
+    /// The rectangles views left this frame for the host to fill or put a
+    /// native surface over (a webview, a video player, a live preview).
+    pub surfaces: Vec<SurfacePlacement>,
 }
 
 impl FrameOutput {
