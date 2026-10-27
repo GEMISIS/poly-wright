@@ -47,6 +47,12 @@
 //! - A collected stream whose type the consumer doesn't take is labelled
 //!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
 //!   collected into an `application/json` input is parsed as JSON).
+//! - A port only the user may send to
+//!   ([`crate::catalog::PortSpec::user_only`]) has [`ResolvedPort::user_only`]
+//!   set, as does an edit, external, spending or destructive command's
+//!   `run`. An edge into one that something besides the user could send
+//!   on ([`unasked`]) is a `not-by-user` warning; [`check`] makes it an
+//!   error, and the engine never delivers what it carries.
 //! - [`Compiled::order`] lists node ids so that every edge goes forward,
 //!   except edges into a `state` or `file` sink, which close a cycle
 //!   through storage and are delivered on the next tick, and edges into an
@@ -56,6 +62,7 @@
 //!   that command's `state` as `busy`.
 
 mod assets;
+mod by_user;
 mod commands;
 mod graph;
 mod prepare;
@@ -80,6 +87,7 @@ use crate::open::OpenTarget;
 use crate::payload::PortMode;
 
 pub use assets::{TEXT_CAP, WASM_CAP};
+pub use by_user::{Unasked, set_off, unasked};
 
 /// A document that passed every check, as a graph the engine runs.
 #[derive(Debug, Clone, PartialEq)]
@@ -184,6 +192,9 @@ pub struct ResolvedPort {
     pub mode: PortMode,
     /// The schema (from `schemas`) its JSON must follow, if any.
     pub schema: Option<String>,
+    /// Whether only what the user does may reach it
+    /// ([`crate::catalog::PortSpec::user_only`]); an accepted port only.
+    pub user_only: bool,
 }
 
 /// One hop of a pipe.
@@ -241,6 +252,7 @@ pub fn compile(
     let order = graph::order(&mut ctx);
     assets::check(&mut ctx, assets);
     usage::check(&mut ctx);
+    by_user::check(&mut ctx);
     if !ctx.report.is_ok() {
         return Err(ctx.report);
     }
@@ -256,7 +268,10 @@ pub fn compile(
 
 /// Everything wrong with `doc`: [`compile`]'s diagnostics, plus each
 /// transform's `prepare` errors and inline test failures when `transforms`
-/// is given (builtins are always checked).
+/// is given (builtins are always checked). A pipe that would set off work
+/// on its own ([`crate::diag::Code::NotByUser`]) is an error here: a panel
+/// that has one still compiles, so one already saved keeps running with
+/// the engine dropping what it sends, but none passes the check.
 pub fn check(
     doc: &Value,
     catalog: &Catalog,
@@ -266,6 +281,13 @@ pub fn check(
     match compile(doc, catalog, assets) {
         Ok(compiled) => {
             let mut report = compiled.warnings.clone();
+            let (unasked, warnings) = std::mem::take(&mut report.warnings)
+                .into_iter()
+                .partition(|warning| warning.code == crate::diag::Code::NotByUser);
+            report.warnings = warnings;
+            for diagnostic in unasked {
+                report.error(diagnostic);
+            }
             prepare::check(&compiled, assets, transforms, &mut report);
             report
         }

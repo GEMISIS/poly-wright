@@ -6,7 +6,7 @@ use std::mem;
 use std::sync::Arc;
 
 use super::{Effect, Engine, MAX_ROUNDS, NodeState, Update};
-use crate::compile::{Edge, NodeKind};
+use crate::compile::{Edge, NodeKind, set_off, unasked};
 use crate::diag::{Code, Diagnostic};
 use crate::doc::PortRef;
 use crate::mime::{Mime, MimePattern};
@@ -55,6 +55,21 @@ impl Engine {
             .iter()
             .enumerate()
             .map(|(rank, id)| (id.clone(), rank))
+            .collect();
+        self.user_only = nodes
+            .iter()
+            .flat_map(|(id, node)| {
+                let ports = node.accepts.iter().filter(|port| port.user_only);
+                ports.map(move |port| PortRef::new(id, &port.name))
+            })
+            .collect();
+        let edges = &self.compiled.edges;
+        self.unasked = unasked(nodes, edges)
+            .into_iter()
+            .map(|found| {
+                let edge = &edges[found.edge];
+                (edge.from.clone(), edge.to.clone())
+            })
             .collect();
     }
 
@@ -165,8 +180,22 @@ impl Engine {
         }
     }
 
-    /// The last hop: the loop guard (`min_interval_ms`), then delivery.
+    /// The last hop: what only the user may send (see the module docs of
+    /// [`super`]), the loop guard (`min_interval_ms`), then delivery.
     pub(super) fn pass(&mut self, edge: &Edge, signal: Signal) {
+        if self.user_only.contains(&edge.to) {
+            // A value the port already has (a replay after a reload) would
+            // be dropped below anyway: nothing tried to act.
+            if let Signal::Value(payload) = &signal
+                && same(self.inputs.get(&edge.to), payload)
+            {
+                return;
+            }
+            let unasked = self.unasked.contains(&(edge.from.clone(), edge.to.clone()));
+            if unasked || !self.by_user {
+                return self.stop(edge);
+            }
+        }
         if let Some(min) = edge.min_interval_ms {
             let now = self.now_ms;
             let recent = |at: Option<u64>| at.is_some_and(|at| now < at.saturating_add(min));
@@ -178,6 +207,24 @@ impl Engine {
             state.last_pass = Some(now);
         }
         self.deliver(edge.to.clone(), signal);
+    }
+
+    /// Drop what `edge` carries into a port only the user may send to,
+    /// saying so on its node's strip the first time.
+    fn stop(&mut self, edge: &Edge) {
+        let node = &edge.to.node;
+        if !self.stopped.insert(node.clone()) {
+            return;
+        }
+        let message = format!(
+            "This panel tried to set off {} on its own (from {}), and it was stopped: only \
+             something the user does, such as a click, may.",
+            set_off(&self.compiled.nodes, &edge.to),
+            edge.from,
+        );
+        let pointer = self.compiled.nodes[node].pointer.clone();
+        let diagnostic = Diagnostic::new(Code::NotByUser, &pointer, message);
+        self.raise(node, diagnostic);
     }
 
     /// Hand `signal` to `to`'s node, this round or (for a node this round
@@ -254,7 +301,11 @@ impl Engine {
     /// Show `message` on `node`'s error strip, and report it.
     pub(super) fn issue(&mut self, node: &str, message: String) {
         let pointer = self.compiled.nodes[node].pointer.clone();
-        let diagnostic = Diagnostic::new(Code::Runtime, &pointer, message);
+        self.raise(node, Diagnostic::new(Code::Runtime, &pointer, message));
+    }
+
+    /// Show `diagnostic` on `node`'s error strip, and report it.
+    fn raise(&mut self, node: &str, diagnostic: Diagnostic) {
         self.issues.insert(node.to_owned(), diagnostic.clone());
         self.updates.push(Update::Issue {
             node: node.to_owned(),

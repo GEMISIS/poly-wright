@@ -255,6 +255,22 @@ impl World {
     }
 }
 
+impl World {
+    /// What the `items` source `call` sends when its items change with
+    /// nothing pressed (a task lands, an agent edits one): each item as
+    /// [`World::subscribe`] sends it, marked changed.
+    pub(crate) fn refreshed(&self, call: &HostCall) -> Vec<Named> {
+        let kind = call.config.get("of").and_then(Value::as_str);
+        let kind = kind.unwrap_or_default();
+        let none = json!({"kind": kind, "items": []});
+        let mut value = self.items.get(kind).unwrap_or(&none).clone();
+        for item in value["items"].as_array_mut().into_iter().flatten() {
+            item["refreshed"] = json!(true);
+        }
+        items_named(&value)
+    }
+}
+
 /// [`SAMPLES`] sample items of `kind`, as an `items` source sends them:
 /// each field a sample of its type, each part a file of the type its slot
 /// takes.
@@ -339,4 +355,29 @@ fn extension(mime: &str) -> &str {
         "text/plain" => "txt",
         _ => "bin",
     }
+}
+
+/// Where, in a panel builder's workspace, PolyWright leaves the project's
+/// agents and how each stands, for the check to tell a missing one.
+pub(crate) const AGENTS_FILE: &str = ".polywright/local/panel-check/agents.json";
+
+/// Leave `agents` in the workspace at `work` ([`AGENTS_FILE`]); one that
+/// can't be written is only logged, and the check then calls no agent
+/// missing.
+pub(crate) fn write_agents(work: &std::path::Path, agents: &BTreeMap<String, AgentState>) {
+    let file = work.join(AGENTS_FILE);
+    let text = serde_json::to_string_pretty(agents).unwrap_or_default();
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, text));
+    if let Err(error) = written {
+        tracing::warn!(%error, "the panel check has no list of the project's agents");
+    }
+}
+
+/// The agents left in the workspace at `work`, when they were.
+pub(crate) fn read_agents(work: &std::path::Path) -> Option<BTreeMap<String, AgentState>> {
+    let text = std::fs::read_to_string(work.join(AGENTS_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
 }

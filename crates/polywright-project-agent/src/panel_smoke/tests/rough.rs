@@ -103,7 +103,13 @@ fn cut_feeds_its_bar_a_run_the_renderer_draws_nothing_for_while_idle() {
     // the run starts. What is refused is another defect the run showed.
     let lines = found("cut", &[]);
     assert!(said(&lines, Rule::StaticBadge).is_empty(), "{lines:?}");
-    assert_eq!(said(&lines, Rule::IllFormed).len(), 1, "{lines:?}");
+    // Its lanes-to-refs fires on the open cut's key as well as on an edit,
+    // so picking a cut (or a refresh of the cuts) would update one: the
+    // engine stops it, and the panel is told it acts on its own.
+    let alone = said(&lines, Rule::OnItsOwn);
+    assert_eq!(alone.len(), 1, "{lines:?}");
+    assert!(alone[0].contains("from lanes-to-refs.update"), "{alone:?}");
+    assert!(said(&lines, Rule::IllFormed).is_empty(), "{lines:?}");
 }
 
 #[test]

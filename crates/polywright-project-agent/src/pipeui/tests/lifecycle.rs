@@ -112,6 +112,38 @@ fn a_mock_s_change_request_reaches_the_agent_framed_as_one() {
 }
 
 #[test]
+fn what_a_panel_tried_on_its_own_is_logged_and_shown() {
+    let unit = rig(
+        Vec::new(),
+        AutonomyLevel::Balanced,
+        vec![view(talk_doc(), true)],
+    )
+    .unit();
+    let mut report = pipeui_core::Report::new();
+    let message = "This panel tried to set off \"Paint\" (paint.dispatch) on its own";
+    report.error(Diagnostic::new(Code::NotByUser, "/sinks/paint", message));
+    report.error(Diagnostic::new(
+        Code::Runtime,
+        "/sinks/save",
+        "the disk is full",
+    ));
+    unit.service.pipe_event(DriverEvent::Diagnostics {
+        panel: "talk".to_owned(),
+        report: report.clone(),
+    });
+    let shown = unit.events().into_iter().any(|event| {
+        matches!(&event, Event::Pipe(DriverEvent::Diagnostics { panel, report: said })
+            if panel == "talk" && *said == report)
+    });
+    assert!(shown);
+    unit.service.pipe_event(DriverEvent::ApprovalClosed {
+        panel: "talk".to_owned(),
+        run: RunId(1),
+    });
+    assert!(!unit.events().is_empty());
+}
+
+#[test]
 fn the_driver_starts_once_and_stays_stopped() {
     let unit = rig(
         Vec::new(),

@@ -72,6 +72,25 @@ pub struct PortSpec {
     pub mode: PortMode,
     /// What it is for, one sentence, for the guide.
     pub doc: &'static str,
+    /// Whether only what the user does may reach it: an accepted port that
+    /// starts work or changes things (a sink's write, send or dispatch).
+    /// Something an element sent (a click, a submit, a key, an editor's
+    /// save) reaches it, directly or through transforms it alone fires and
+    /// host sinks it set off; a value a source, a timer, a command or a
+    /// refresh sends on its own never does. The compiler warns of a pipe
+    /// that could ([`crate::diag::Code::NotByUser`]), [`crate::check`]
+    /// refuses it, and the engine drops what reaches it otherwise.
+    pub user_only: bool,
+}
+
+impl PortSpec {
+    /// This port, taking only what the user does ([`PortSpec::user_only`]).
+    pub const fn only_by_user(self) -> Self {
+        Self {
+            user_only: true,
+            ..self
+        }
+    }
 }
 
 /// What a prop takes.

@@ -82,6 +82,19 @@
 //! is emitted on the sink's ports; a failure or a denial is an issue on
 //! the sink. A preview engine subscribes but never sends.
 //!
+//! # Only the user starts work
+//!
+//! A port only the user may send to
+//! ([`crate::catalog::PortSpec::user_only`]: a dispatch, an agent message,
+//! a file write, an edit or costly command's run) takes a signal only
+//! while the engine handles something the user did: an
+//! [`Input::Element`], or a transform's result or a host sink's answer
+//! that one set off. Nor does it take one by a pipe the compiler found
+//! could carry what the user didn't do ([`crate::compile::unasked`]), such
+//! as a selection's `item`, which also follows an items refresh. Anything
+//! else is dropped, and the sink's strip says once that the panel tried to
+//! set it off on its own ([`crate::diag::Code::NotByUser`]).
+//!
 //! # Opening
 //!
 //! An `open` sink asks with [`Effect::Open`] only while the engine handles
@@ -575,14 +588,22 @@ pub struct Engine {
     commands: BTreeMap<String, commands::CommandState>,
     /// `file` sinks.
     file_sinks: BTreeMap<String, sinks::FileSinkState>,
-    /// Host sinks' calls not yet done: their sink, and whether they were
-    /// allowed (a call waiting for approval can still be cancelled).
-    host_runs: BTreeMap<RunId, (String, bool)>,
+    /// Host sinks' calls not yet done.
+    host_runs: BTreeMap<RunId, hosted::HostRun>,
     /// Elements that said they have unsaved edits ([`DIRTY_PORT`]).
     dirty: BTreeSet<String>,
     /// Whether the input being handled is the user's doing: an element
-    /// event, or a transform's result when one ran it.
+    /// event, or a transform's result or a host sink's answer when one ran
+    /// it.
     by_user: bool,
+    /// The ports only the user may send to
+    /// ([`crate::catalog::PortSpec::user_only`]).
+    user_only: BTreeSet<PortRef>,
+    /// The edges into them that could carry what the user didn't do
+    /// ([`crate::compile::unasked`]), by their ends: never delivered.
+    unasked: BTreeSet<(PortRef, PortRef)>,
+    /// The nodes this engine already said it stopped, so it says so once.
+    stopped: BTreeSet<String>,
     /// The error strip on each node that has one.
     issues: BTreeMap<String, Diagnostic>,
     /// Each node's state, for the Pipeline drawer.
@@ -628,6 +649,9 @@ impl Engine {
             host_runs: BTreeMap::new(),
             dirty: BTreeSet::new(),
             by_user: false,
+            user_only: BTreeSet::new(),
+            unasked: BTreeSet::new(),
+            stopped: BTreeSet::new(),
             issues: BTreeMap::new(),
             states: BTreeMap::new(),
             timer_at: None,

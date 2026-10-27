@@ -13,6 +13,7 @@ use crate::doc;
 use crate::mime::{Mime, MimePattern};
 use crate::payload::{PortMode, StreamEnd};
 
+mod by_user;
 mod commands;
 pub(crate) mod hosted;
 mod lifecycle;
@@ -60,6 +61,7 @@ pub(crate) fn port(name: &str, mime: &str, mode: PortMode) -> ResolvedPort {
         mimes: vec![MimePattern::parse(mime).unwrap()],
         mode,
         schema: None,
+        user_only: false,
     }
 }
 

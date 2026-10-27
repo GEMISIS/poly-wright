@@ -123,6 +123,12 @@ pub enum Code {
     /// A command's declared `ports` without `surface`, or one that reuses a
     /// command port's name.
     CommandPorts,
+    /// Something that sends on its own (a source, a refresh, a timer, a
+    /// command's output) reaches a port only the user may send to, so the
+    /// panel would start work or change things by itself
+    /// ([`crate::catalog::PortSpec::user_only`]); or, at run time, the
+    /// engine stopped such a signal.
+    NotByUser,
 }
 
 impl Code {
@@ -173,6 +179,7 @@ impl Code {
             Self::SurfaceOrigin => "surface-origin",
             Self::SurfaceInput => "surface-input",
             Self::CommandPorts => "command-ports",
+            Self::NotByUser => "not-by-user",
         }
     }
 }

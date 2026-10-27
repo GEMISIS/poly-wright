@@ -1,0 +1,83 @@
+id = "social_post"
+name = "Social Post"
+description = "One ready-to-review social media post with its visuals, video, and caption."
+
+[fields]
+type = "object"
+x-order = [
+    "title",
+    "format",
+    "status",
+    "caption",
+    "platforms",
+]
+
+[fields.properties.caption]
+description = "Full caption/copy, including call to action and hashtags."
+format = "textarea"
+type = "string"
+
+[fields.properties.format]
+description = "Main format of the post."
+enum = [
+    "image",
+    "carousel",
+    "video",
+]
+type = "string"
+
+[fields.properties.platforms]
+description = "Platforms this post is made for."
+type = "array"
+uniqueItems = true
+
+[fields.properties.platforms.items]
+enum = [
+    "instagram",
+    "tiktok",
+    "facebook",
+]
+type = "string"
+
+[fields.properties.status]
+default = "draft"
+description = "Where the post is in review and manual posting."
+enum = [
+    "draft",
+    "review",
+    "approved",
+    "posted",
+]
+type = "string"
+
+[fields.properties.title]
+description = "Post title/hook name."
+type = "string"
+
+[[parts]]
+name = "visuals"
+accepts = ["image/*"]
+many = true
+description = "Generated or supplied still images/carousel frames for the post."
+
+[[parts]]
+name = "video"
+accepts = ["video/*"]
+many = false
+description = "Short vertical video for TikTok/Reels/Facebook where the format calls for it."
+
+[[refs]]
+name = "deal"
+kind = "flight_deal"
+many = false
+description = "The flight deal this post promotes."
+
+[[refs]]
+name = "brand_assets"
+kind = "brand_asset"
+many = true
+description = "Supplied assets this post's visuals should stay consistent with."
+
+[layout]
+folder = "posts"
+file = "{id}-{slot}.{ext}"

@@ -26,18 +26,21 @@ pub(crate) const RECORDS: HostKind = HostKind {
             mimes: &[RECORDS_MIME],
             mode: PortMode::Value,
             doc: "The records.",
+            user_only: false,
         },
         PortSpec {
             name: "changed",
             mimes: &[EVENT],
             mode: PortMode::Event,
             doc: "They changed.",
+            user_only: false,
         },
         PortSpec {
             name: "log",
             mimes: &["text/plain"],
             mode: PortMode::Stream,
             doc: "What it did.",
+            user_only: false,
         },
     ],
     category: None,
@@ -53,12 +56,14 @@ pub(crate) const SAVE: HostKind = HostKind {
         mimes: &["application/json"],
         mode: PortMode::Event,
         doc: "The record.",
+        user_only: false,
     }],
     emits: &[PortSpec {
         name: "saved",
         mimes: &["application/json"],
         mode: PortMode::Event,
         doc: "What was saved.",
+        user_only: false,
     }],
     category: None,
 };
@@ -74,23 +79,67 @@ pub(crate) const REMOVE: HostKind = HostKind {
             mimes: &["*/*"],
             mode: PortMode::Event,
             doc: "Which record.",
+            user_only: false,
         },
         PortSpec {
             name: "open",
             mimes: &["*/*"],
             mode: PortMode::Value,
             doc: "The record open in the panel.",
+            user_only: false,
         },
     ],
     emits: &[],
     category: Some(CommandCategory::Destructive),
 };
 
+/// A test host's sink that starts work (such as an agent), taking only
+/// what the user does.
+pub(crate) const START: HostKind = HostKind {
+    kind: "start",
+    summary: "Starts work on records.",
+    fields: &[opt("title", Ty::Text, "What it starts.")],
+    accepts: &[
+        PortSpec {
+            name: "go",
+            mimes: &["*/*"],
+            mode: PortMode::Event,
+            doc: "Start it.",
+            user_only: false,
+        }
+        .only_by_user(),
+        PortSpec {
+            name: "open",
+            mimes: &["*/*"],
+            mode: PortMode::Value,
+            doc: "The record open in the panel.",
+            user_only: false,
+        },
+    ],
+    emits: &[
+        PortSpec {
+            name: "started",
+            mimes: &["application/json"],
+            mode: PortMode::Event,
+            doc: "What it started.",
+            user_only: false,
+        },
+        PortSpec {
+            name: "state",
+            mimes: &["application/json"],
+            mode: PortMode::Value,
+            doc: "How it stands.",
+            user_only: false,
+        },
+    ],
+    category: None,
+};
+
 /// The baseline with the test host's nodes.
 pub(crate) fn host_catalog() -> Catalog {
     let mut catalog = Catalog::baseline();
     catalog.add_host_sources(&[RECORDS]);
-    catalog.add_host_sinks(&[SAVE, REMOVE]);
+    catalog.add_host_sinks(&[SAVE, REMOVE, START]);
     catalog
 }
 
@@ -184,6 +233,7 @@ fn a_host_source_subscribes_at_open_and_ends_like_a_watch() {
         kind: "records".to_owned(),
         config: json!({"of": "shot"}).as_object().cloned().unwrap(),
         bound: Vec::new(),
+        by_user: false,
     };
     assert_eq!(asks(&effects), vec![Effect::Subscribe(call)]);
     let effects = engine.input(Input::Close);

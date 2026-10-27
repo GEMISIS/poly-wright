@@ -10,6 +10,19 @@ use crate::doc::{HostNode, Sink};
 use crate::host::{Approval, HostCall, Named, PortError, ResolvedCommand};
 use crate::payload::{ContentHash, Payload, PortMode, Signal};
 
+/// A host sink's call not yet done.
+#[derive(Debug, Clone)]
+pub(super) struct HostRun {
+    /// Its sink.
+    node: String,
+    /// Whether it was allowed: a call waiting for approval can still be
+    /// cancelled.
+    allowed: bool,
+    /// Whether the user's doing made it: what it answers is then the
+    /// user's doing too.
+    by_user: bool,
+}
+
 /// The most characters of a value an approval strip shows.
 pub(super) const SHOWN: usize = 200;
 
@@ -45,6 +58,7 @@ impl Engine {
             kind: host.kind.clone(),
             config: host.config.clone(),
             bound,
+            by_user: self.by_user,
         }
     }
 
@@ -96,8 +110,12 @@ impl Engine {
                 Some(_) => NodeState::Waiting,
                 None => NodeState::Running(run),
             };
-            self.host_runs
-                .insert(run, (node.to_owned(), approval.is_none()));
+            let pending = HostRun {
+                node: node.to_owned(),
+                allowed: approval.is_none(),
+                by_user: self.by_user,
+            };
+            self.host_runs.insert(run, pending);
             self.set_state(node, state);
             let input = Named { port, payload };
             self.out.push(Effect::HostSend {
@@ -112,14 +130,14 @@ impl Engine {
     /// The runner or the user decided on a host sink's call; `false` when
     /// `run` is not one.
     pub(super) fn host_approval(&mut self, run: RunId, approval: &Approval) -> bool {
-        let Some((node, allowed)) = self.host_runs.get_mut(&run) else {
+        let Some(pending) = self.host_runs.get_mut(&run) else {
             return false;
         };
-        let node = node.clone();
+        let node = pending.node.clone();
         match approval {
             Approval::Ask => self.set_state(&node, NodeState::AwaitingApproval(run)),
             Approval::Allow => {
-                *allowed = true;
+                pending.allowed = true;
                 self.set_state(&node, NodeState::Running(run));
             }
             Approval::Deny { reason } => {
@@ -132,10 +150,12 @@ impl Engine {
         true
     }
 
-    /// A host sink's call finished.
+    /// A host sink's call finished: what it answers is the user's doing
+    /// when the call was.
     pub(super) fn host_done(&mut self, run: RunId, result: Result<Vec<Named>, PortError>) {
-        if let Some((node, _)) = self.host_runs.remove(&run) {
-            self.host_emitted(&node, result);
+        if let Some(done) = self.host_runs.remove(&run) {
+            self.by_user = done.by_user;
+            self.host_emitted(&done.node, result);
         }
     }
 
@@ -197,7 +217,7 @@ impl Engine {
     /// call already allowed runs to its end.
     pub(super) fn cancel_host(&mut self, node: &str) {
         self.cancel_waiting(node);
-        if !self.host_runs.values().any(|(sink, _)| sink == node) {
+        if !self.host_runs.values().any(|pending| pending.node == node) {
             self.set_state(node, NodeState::Idle);
         }
     }
@@ -206,7 +226,7 @@ impl Engine {
     /// cancelled, and what the others return is dropped.
     pub(super) fn drop_host(&mut self, node: &str) {
         self.cancel_waiting(node);
-        self.host_runs.retain(|_, (sink, _)| sink != node);
+        self.host_runs.retain(|_, pending| pending.node != node);
     }
 
     /// Cancel `node`'s host calls still waiting for approval.
@@ -214,7 +234,7 @@ impl Engine {
         let waiting: Vec<RunId> = self
             .host_runs
             .iter()
-            .filter(|(_, (sink, allowed))| sink == node && !allowed)
+            .filter(|(_, pending)| pending.node == node && !pending.allowed)
             .map(|(run, _)| *run)
             .collect();
         for run in waiting {

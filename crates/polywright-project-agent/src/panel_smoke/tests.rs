@@ -474,6 +474,7 @@ mod effects;
 mod parts;
 mod rough;
 mod service;
+mod social;
 mod templates;
 
 #[test]

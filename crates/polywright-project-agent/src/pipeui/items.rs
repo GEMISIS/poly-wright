@@ -23,7 +23,6 @@ use pipeui_core::host::{
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
 use pipeui_core::wellknown::{STATUS, SUBJECT_PARAM, Subject};
-use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemRecord, PartRef, PartStatus};
 use polywright_core::kind::KindCatalog;
 use polywright_core::pipe_items::{
@@ -31,6 +30,7 @@ use polywright_core::pipe_items::{
 };
 use polywright_core::pipe_status::{AgentStatus, DispatchState};
 use polywright_core::store::{ITEMS_DIR, ItemStore};
+use polywright_core::{MARKER_DIR, pipe_catalog};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
@@ -415,6 +415,10 @@ impl HostNodes for PolyItems {
     }
 
     fn send(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError> {
+        // The engine never sends one; this holds even if one did.
+        if !call.by_user && pipe_catalog::user_only(&call.kind, &input.port) {
+            return Err(on_its_own(call));
+        }
         if call.kind == "item_part" {
             return self.part(call, input);
         }
@@ -512,6 +516,15 @@ pub(crate) fn nothing_picked(value: &Value) -> bool {
         },
         _ => false,
     }
+}
+
+/// Why the sink `call` refused to act on something the user didn't do:
+/// starting an agent or changing items is only ever the user's doing.
+pub(crate) fn on_its_own(call: &HostCall) -> PortError {
+    let title = text(call, "title").unwrap_or(&call.node);
+    let message = format!("This panel tried to set off {title} on its own; PolyWright stopped it.");
+    tracing::warn!(panel = %call.panel, node = %call.node, "{message}");
+    PortError::new(PortErrorKind::Denied, message)
 }
 
 /// Lock `mutex`; a poisoned one is still used.

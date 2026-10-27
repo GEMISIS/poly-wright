@@ -79,6 +79,16 @@ the consumer's. Otherwise values are checked when they arrive; file sinks always
 output. \"debounce_ms\" waits for quiet before passing a value on.
 - Cycles are allowed only through storage: a state or file sink and the source that reads it \
 back. Anything else that feeds itself is an error.
+- Only the user starts work or changes things. A port marked user only (a file sink's write, \
+an agent or notify sink's send, a host sink's action such as a dispatch, an edit, external, \
+spending or destructive command's run) takes only what the user does: an element's event or \
+value, straight or through transforms whose \"fire\" inputs (all of them, when it names \
+none) are fed only so, or the event a host sink answers such an action with (item_create's \
+created). A pipe into one from anything that sends on its own is an error: a source, a \
+selection's item or rows (they follow every refresh of the list), a timer, a command's \
+output, a debounced pipe, or a transform any of them fires. It would act whenever the panel \
+opens or its data changes. Pipe the button's click to it, through a transform that fires \
+only on the click (\"fire\": [\"click\"]) and reads the open item from another input.
 - Buttons do things by piping click to a command's run; never route actions through chat. \
 The agent sink is the one explicit way to message the agent. Its mode says what the message \
 is: ask (the default), a message for chat; change, a change for the agent to make to the \
@@ -98,9 +108,12 @@ value that doesn't fully match is refused, and the command doesn't run.
 or convert locally), edit (change the project's files) and run (run something locally) follow \
 the project's autonomy (the user may \"always allow\" them); external (anything that leaves \
 the machine: publish, upload, deploy, send), spending and destructive always ask.
-- Anything can run a command: a click, a trigger (a file change, a timer, another command's \
-exit). Triggers from anything but an element wait min_interval_ms (default 1000) between \
-runs, so a command that rewrites the files that trigger it can't loop.
+- A check, make or run command can run from anything: a click, a trigger (a file change, a \
+timer, another command's exit, the panel opening). Triggers from anything but an element wait \
+min_interval_ms (default 1000) between runs, so a command that rewrites the files that \
+trigger it can't loop. An edit, external, spending or destructive command runs only from \
+what the user does (see Pipes and types): a trigger or pipe that sends on its own is an \
+error.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe \
 state to a button's busy or a progress element.
 - With \"surface\" (see Live views) it also emits surface, title and cursor, accepts \
@@ -331,9 +344,16 @@ pub(super) fn short_mime(mime: &str) -> &str {
     }
 }
 
-/// `name (types)`, with its mode before the types unless it is a value.
+/// `name (types)`, with its mode before the types unless it is a value,
+/// and `user only` after them for a port only the user may send to.
 fn port_name(port: &PortSpec) -> String {
-    let types: Vec<&str> = port.mimes.iter().map(|mime| short_mime(mime)).collect();
+    let mut types: Vec<&str> = port.mimes.iter().map(|mime| short_mime(mime)).collect();
+    let last = types.pop().unwrap_or_default();
+    let last = match port.user_only {
+        true => format!("{last}, user only"),
+        false => last.to_owned(),
+    };
+    types.push(&last);
     match port.mode {
         crate::payload::PortMode::Value => format!("{} ({})", port.name, types.join(", ")),
         mode => format!("{} ({} {})", port.name, mode.as_str(), types.join(", ")),

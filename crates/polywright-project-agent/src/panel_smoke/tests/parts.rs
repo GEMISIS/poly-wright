@@ -135,6 +135,7 @@ fn a_part_sink_sends_nothing_for_what_it_can_t_read() {
             .cloned()
             .unwrap(),
         bound: Vec::new(),
+        by_user: false,
     };
     let sent = |world: &World, value: Value| world.part(&call(Some("sprite")), Some(&value));
     // The slot a target names is the one read; the sink's, else.

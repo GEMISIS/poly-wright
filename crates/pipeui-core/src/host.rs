@@ -215,6 +215,16 @@ impl CommandCategory {
         matches!(self, Self::External | Self::Spending | Self::Destructive)
     }
 
+    /// Whether only what the user does may run it: it changes the project
+    /// or the world, or costs. A check, a build or a local app may also run
+    /// on its own (a file change, the panel opening); these never do.
+    pub fn user_only(self) -> bool {
+        matches!(
+            self,
+            Self::Edit | Self::External | Self::Spending | Self::Destructive
+        )
+    }
+
     /// The lowercase name the document uses.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -528,6 +538,13 @@ pub struct HostCall {
     /// tell a port it is bound through (such as `subject`) from one left
     /// unwired.
     pub bound: Vec<String>,
+    /// For a sink's call, whether the user's own doing sent the value: an
+    /// element event, or what a transform or another host sink it set off
+    /// sent. The engine never sends a port only the user may send to
+    /// ([`crate::catalog::PortSpec::user_only`]) a value that isn't, so a
+    /// host can refuse one that claims otherwise. Always false for a
+    /// source's subscription.
+    pub by_user: bool,
 }
 
 /// Where a host source delivers what it emits, or why it failed. It may be
