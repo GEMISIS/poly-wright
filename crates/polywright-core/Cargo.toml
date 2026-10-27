@@ -27,6 +27,9 @@ pipeui-core = { workspace = true }
 # Kinds, items and the model store moved here from this crate; re-exported
 # at their old paths.
 polywright-context = { workspace = true }
+# Panel specs (YAML), and the slices, mutations and errors the worker
+# protocol carries.
+panel-spec = { workspace = true }
 # The live app views' registry the worker shares with the window.
 pipeui-surface = { workspace = true }
 # Mime types, parts and the layered mime registry that kinds and items use.

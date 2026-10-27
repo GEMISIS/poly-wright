@@ -2,12 +2,11 @@
 //! pages.
 //!
 //! Each panel is a file of its own (see [`crate::panel`]), committed with
-//! the project or kept on this machine only. `.polywright/workspace.toml`
+//! the project or kept on this machine only. `.polywright/workspace.yaml`
 //! keeps what the files do not: the panels' order, and whether the user
-//! accepted each one. Panels a workspace from before pipeui held inline,
-//! as `views`, are no longer read.
+//! accepted each one. An older `workspace.toml` is no longer read.
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use crate::MARKER_DIR;
 use crate::panel::{PanelError, PanelFile, PanelStorage};
@@ -30,10 +29,9 @@ pub struct ViewSpec {
     /// What the view is for.
     #[serde(default)]
     pub description: String,
-    /// The view's pipeui document, checked by pipeui-core before it runs.
-    /// Serialized as JSON text, so any JSON value (including `null`, which
-    /// TOML cannot represent) survives.
-    #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
+    /// The view's panel spec, as its file holds it (see
+    /// [`PanelFile::doc`]), checked against the catalog and the model before
+    /// it is shown.
     pub doc: serde_json::Value,
     /// Whether the user accepted it. Proposed views are shown, marked as
     /// proposals, until accepted or removed.
@@ -73,7 +71,7 @@ impl ViewSpec {
         }
     }
 
-    /// The panel whose file, `<id>.json` in `storage`, could not be read for
+    /// The panel whose file, `<id>.yaml` in `storage`, could not be read for
     /// `error`. It is titled by its id, which is all that is known of it.
     pub fn broken(id: &str, storage: PanelStorage, error: &PanelError, accepted: bool) -> Self {
         Self {
@@ -88,9 +86,8 @@ impl ViewSpec {
     }
 }
 
-/// `.polywright/workspace.toml` as it is kept: each panel's place in the
-/// list and whether it is accepted, the panels themselves being files. The
-/// older `views`, every panel inline, is passed over.
+/// `.polywright/workspace.yaml` as it is kept: each panel's place in the
+/// list and whether it is accepted, the panels themselves being files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorkspaceFile {
     /// The panels, in display order.
@@ -107,12 +104,12 @@ pub(crate) struct PanelEntry {
     pub(crate) accepted: bool,
 }
 
-/// A panel file as it was found: its name (without `.json`), where it is
+/// A panel file as it was found: its name (without `.yaml`), where it is
 /// kept, and the panel, or why it could not be read.
 pub(crate) type FoundPanel = (String, PanelStorage, Result<PanelFile, PanelError>);
 
 impl WorkspaceFile {
-    /// What `workspace.toml` keeps of `workspace`.
+    /// What `workspace.yaml` keeps of `workspace`.
     pub(crate) fn of(workspace: &WorkspaceManifest) -> Self {
         Self {
             panels: workspace
@@ -181,7 +178,7 @@ pub const LOCAL_FILES: &str = ".polywright/local/";
 /// The committed file of the panel `id`, relative to the project root and
 /// written with `/` on every system, as git names it in a task's changes.
 pub fn panel_file(id: &str) -> String {
-    format!("{MARKER_DIR}/panels/{id}.json")
+    format!("{MARKER_DIR}/panels/{id}.{}", crate::panel::PANEL_EXTENSION)
 }
 
 /// The folders in `.polywright/` that are PolyWright's own: nothing a panel
@@ -223,22 +220,6 @@ pub fn moved_file(path: &str, storage: PanelStorage) -> Option<String> {
 fn movable(rest: &str) -> bool {
     rest.split_once('/')
         .is_some_and(|(folder, name)| !name.is_empty() && !OWN_FOLDERS.contains(&folder))
-}
-
-/// Serialize a JSON value as JSON text, for a TOML file.
-pub(crate) fn json_text<S: Serializer>(
-    value: &serde_json::Value,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&value.to_string())
-}
-
-/// Read a JSON value stored as JSON text by [`json_text`].
-pub(crate) fn from_json_text<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<serde_json::Value, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    serde_json::from_str(&text).map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]
