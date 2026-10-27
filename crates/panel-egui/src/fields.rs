@@ -290,12 +290,17 @@ pub fn json_text(value: &Value) -> String {
 
 /// The value at the JSON Pointer `pointer` in an item's `fields`.
 pub fn lookup<'a>(fields: &'a Map<String, Value>, pointer: &str) -> Option<&'a Value> {
-    let mut tokens = pointer.strip_prefix('/')?.split('/');
-    let mut here = fields.get(tokens.next()?)?;
-    for token in tokens {
-        here = here.get(token)?;
+    let path = pointer.strip_prefix('/')?;
+    let (head, rest) = path
+        .split_once('/')
+        .map_or((path, None), |(head, rest)| (head, Some(rest)));
+    let first = fields.get(head)?;
+    match rest {
+        None => Some(first),
+        Some(rest) => rest
+            .split('/')
+            .try_fold(first, |here, token| here.get(token)),
     }
-    Some(here)
 }
 
 /// A number as JSON, whole numbers as integers.

@@ -1,1 +1,121 @@
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
 
+use super::*;
+use crate::tests::{ViewBench, item, view_harness};
+
+fn size() -> egui::Vec2 {
+    egui::vec2(420.0, 300.0)
+}
+
+fn agent(fields: serde_json::Value) -> ModelSlice {
+    ModelSlice::Item {
+        item: item("agent", "maker", fields),
+    }
+}
+
+#[test]
+fn an_agent_shows_its_name_its_status_and_what_it_is_doing() {
+    let harness = view_harness(
+        AgentStatus,
+        ViewBench::new(agent(
+            json!({"name": "Brand Asset Maker", "status": "working", "now": "Making the logo"}),
+        )),
+        size(),
+    );
+    assert!(harness.query_by_label("Brand Asset Maker:").is_some());
+    assert!(harness.query_by_label("working").is_some());
+    assert!(harness.query_by_label("Making the logo").is_some());
+    // Its activity may be under another name, and a status may be missing.
+    let harness = view_harness(
+        AgentStatus,
+        ViewBench::new(agent(json!({"state": "ready", "activity": "Idle"}))),
+        size(),
+    );
+    assert!(harness.query_by_label("ready").is_some());
+    assert!(harness.query_by_label("Idle").is_some());
+    let harness = view_harness(AgentStatus, ViewBench::new(agent(json!({}))), size());
+    assert!(harness.query_by_label("unknown").is_some());
+}
+
+#[test]
+fn a_command_shows_what_it_runs_and_how_it_last_went() {
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "test",
+            json!({"title": "Run the tests", "argv": ["cargo", "test", 3], "last_status": "passed"}),
+        ),
+    };
+    let harness = view_harness(Command, ViewBench::new(slice), size());
+    assert!(harness.query_by_label("Run the tests").is_some());
+    assert!(harness.query_by_label("passed").is_some());
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "lint",
+            json!({"name": "Lint", "command": "cargo clippy", "last_run": {"status": "failed"}}),
+        ),
+    };
+    let harness = view_harness(Command, ViewBench::new(slice), size());
+    assert!(harness.query_by_label("Lint").is_some());
+    assert!(harness.query_by_label("failed").is_some());
+    let slice = ModelSlice::Item {
+        item: item("command", "bare", json!({"title": "Bare"})),
+    };
+    let harness = view_harness(Command, ViewBench::new(slice), size());
+    assert!(harness.query_by_label(NEVER_RUN).is_some());
+}
+
+#[test]
+fn the_summary_and_last_status_read_the_usual_fields() {
+    let one = item(
+        "command",
+        "x",
+        json!({"argv": ["a", "b"], "run": "ignored"}),
+    );
+    assert_eq!(argv_summary(&one), "a b");
+    let two = item("command", "y", json!({"run": "make"}));
+    assert_eq!(argv_summary(&two), "make");
+    assert_eq!(argv_summary(&item("command", "z", json!({}))), "");
+    assert_eq!(
+        last_status(&item("c", "a", json!({"last_status": "ok"}))),
+        Some("ok")
+    );
+    assert_eq!(
+        last_status(&item("c", "a", json!({"last_run": {"status": "failed"}}))),
+        Some("failed")
+    );
+    assert_eq!(last_status(&item("c", "a", json!({"last_run": {}}))), None);
+}
+
+#[test]
+fn pending_empty_and_wrong_slices_say_so() {
+    for view in [0, 1] {
+        let bench = |slice| ViewBench::new(slice);
+        let pending = if view == 0 {
+            view_harness(AgentStatus, bench(ModelSlice::Pending), size())
+        } else {
+            view_harness(Command, bench(ModelSlice::Pending), size())
+        };
+        assert!(pending.query_by_label("Working on it...").is_some());
+        let wrong = if view == 0 {
+            view_harness(
+                AgentStatus,
+                bench(ModelSlice::Value { value: json!(1) }),
+                size(),
+            )
+        } else {
+            view_harness(
+                Command,
+                bench(ModelSlice::Value { value: json!(1) }),
+                size(),
+            )
+        };
+        assert!(
+            wrong
+                .query_by_label_contains("cannot show a value")
+                .is_some()
+        );
+    }
+}

@@ -21,6 +21,10 @@ pub enum ButtonStyle {
 /// What screen readers call a dropdown with no label.
 pub const CHOICE: &str = "Choice";
 
+/// What screen readers call a text field with neither a label nor a
+/// placeholder.
+pub const UNNAMED_TEXT: &str = "Text";
+
 /// Whether an edit is finished: focus left the field, or a drag ended.
 /// Text, number and slider edits are committed when they settle, never on
 /// every keystroke.
@@ -136,7 +140,11 @@ pub fn text_field(
         match name {
             Some(name) => response.labelled_by(name.id),
             None => {
-                let text = placeholder.to_owned();
+                let text = if placeholder.is_empty() {
+                    UNNAMED_TEXT.to_owned()
+                } else {
+                    placeholder.to_owned()
+                };
                 response.widget_info(move || {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, text.clone())
                 });

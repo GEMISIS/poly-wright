@@ -444,6 +444,40 @@ pub(crate) fn view_harness(
     harness
 }
 
+/// A harness drawing `draw` into a `size` window with `state`.
+pub(crate) fn ui_harness<S: 'static>(
+    state: S,
+    size: egui::Vec2,
+    mut draw: impl FnMut(&mut egui::Ui, &mut S) + 'static,
+) -> Harness<'static, S> {
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_max_steps(64)
+        .build_ui_state(move |ui, state: &mut S| draw(ui, state), state);
+    harness.run_ok();
+    harness
+}
+
+/// A collection slice of the brand assets.
+pub(crate) fn brand_collection() -> ModelSlice {
+    let host = FakeHost::brand();
+    ModelSlice::Collection {
+        items: host
+            .items
+            .values()
+            .filter(|item| item.kind == "brand_asset")
+            .cloned()
+            .collect(),
+    }
+}
+
+/// One brand asset as a slice.
+pub(crate) fn brand_item(id: &str) -> ModelSlice {
+    ModelSlice::Item {
+        item: FakeHost::brand().items[&format!("brand_asset/{id}")].clone(),
+    }
+}
+
 /// Finding the input that holds a value (a label can say the same text).
 pub(crate) trait Inputs {
     /// The input whose value is `value`, if there is one.

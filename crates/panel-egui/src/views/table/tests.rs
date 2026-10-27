@@ -1,1 +1,252 @@
+use egui::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::slice::PartStatus;
+use serde_json::json;
 
+use super::*;
+use crate::tests::{ViewBench, brand_collection, item, view_harness};
+use crate::view::ViewNeeds;
+
+fn size() -> egui::Vec2 {
+    egui::vec2(520.0, 400.0)
+}
+
+fn props(value: serde_json::Value) -> Props<'static> {
+    // Leaked: a test's props live as long as the test.
+    Props::new(Box::leak(Box::new(
+        value.as_object().cloned().unwrap_or_default(),
+    )))
+}
+
+fn items() -> Vec<SliceItem> {
+    let ModelSlice::Collection { items } = brand_collection() else {
+        unreachable!()
+    };
+    items
+}
+
+#[test]
+fn cells_show_fields_keys_kinds_statuses_and_gaps() {
+    let mut one = item(
+        "brand_asset",
+        "a",
+        json!({"title": "A", "ok": true, "off": false, "n": 3, "tags": ["x", "y"]}),
+    );
+    assert_eq!(cell(&one, "title"), "A");
+    assert_eq!(cell(&one, "ok"), "Yes");
+    assert_eq!(cell(&one, "off"), "No");
+    assert_eq!(cell(&one, "n"), "3");
+    assert_eq!(cell(&one, "tags"), "x, y");
+    assert_eq!(cell(&one, "absent"), "");
+    assert_eq!(cell(&one, "key"), "brand_asset/a");
+    assert_eq!(cell(&one, "kind"), "brand_asset");
+    assert_eq!(cell(&one, "part_status:content"), "not made yet");
+    one.parts.push(panel_spec::slice::SlicePart {
+        slot: "content".into(),
+        path: None,
+        mime: None,
+        sha256: None,
+        status: PartStatus::Made,
+    });
+    assert_eq!(cell(&one, "part_status:content"), "made");
+    // A title column of an item with no title field falls back to its name.
+    let bare = item("brand_asset", "b", json!({"name": "Bee"}));
+    assert_eq!(cell(&bare, "title"), "Bee");
+}
+
+#[test]
+fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
+    let host = crate::tests::FakeHost::brand();
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("t"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+    };
+    let items = items();
+    let named = columns_for(
+        &props(json!({"columns": ["title", "part_status:content"]})),
+        &cx,
+        &items,
+    );
+    assert_eq!(named[0].header, "Title");
+    assert_eq!(named[1].header, "Content status");
+    // From the schema: required first, then by name; at most five.
+    let auto = columns_for(&props(json!({})), &cx, &items);
+    let specs: Vec<&str> = auto.iter().map(|c| c.spec.as_str()).collect();
+    assert_eq!(specs, ["title", "type", "approved", "rights_notes", "tags"]);
+    // From the values when the kind has no schema.
+    let mut bare = crate::tests::FakeHost::brand();
+    bare.schemas.clear();
+    let cx = ViewCx { host: &bare, ..cx };
+    let auto = columns_for(&props(json!({})), &cx, &items);
+    assert!(auto.iter().any(|c| c.spec == "title"));
+    // Nothing to go on: the key.
+    let blank = vec![item("brand_asset", "z", json!({}))];
+    let auto = columns_for(&props(json!({})), &cx, &blank);
+    assert_eq!(auto[0].spec, "key");
+    assert!(columns_for(&props(json!({})), &cx, &[]).is_empty());
+}
+
+#[test]
+fn rows_sort_by_a_column_texts_or_numbers() {
+    let rows = vec![
+        item("k", "a", json!({"n": 10, "t": "banana"})),
+        item("k", "b", json!({"n": 9, "t": "Apple"})),
+        item("k", "c", json!({"n": 100, "t": "cherry"})),
+    ];
+    let columns = vec![
+        Column {
+            spec: "n".into(),
+            header: "N".into(),
+        },
+        Column {
+            spec: "t".into(),
+            header: "T".into(),
+        },
+    ];
+    assert_eq!(sorted(&rows, &columns, None), [0, 1, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((9, false))), [0, 1, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((0, false))), [1, 0, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((0, true))), [2, 0, 1]);
+    assert_eq!(sorted(&rows, &columns, Some((1, false))), [1, 0, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((1, true))), [2, 0, 1]);
+}
+
+#[test]
+fn a_table_shows_its_rows_and_reports_a_click() {
+    let mut harness = view_harness(Table, ViewBench::new(brand_collection()), size());
+    for title in ["Honolulu shoreline reference", "App icon", "Primary logo"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, title)
+                .is_some()
+        );
+    }
+    harness
+        .get_by_role_and_label(Role::Button, "App icon")
+        .click();
+    harness.run_ok();
+    let clicked: Vec<_> = harness
+        .state()
+        .responses
+        .iter()
+        .filter_map(|r| r.clicked.clone())
+        .collect();
+    assert_eq!(clicked, ["brand_asset/icon"]);
+    assert!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .any(|r| r.hovered.as_deref() == Some("brand_asset/icon"))
+    );
+}
+
+#[test]
+fn the_selected_rows_are_marked() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.selected = vec!["brand_asset/logo".into()];
+    let harness = view_harness(Table, bench, size());
+    let on = harness.get_by_role_and_label(Role::Button, "Primary logo");
+    assert_eq!(
+        on.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+}
+
+#[test]
+fn a_header_click_sorts_and_a_second_click_reverses() {
+    let bench = ViewBench::new(brand_collection()).props(json!({"columns": ["title"]}));
+    let mut harness = view_harness(Table, bench, size());
+    let first_row = |harness: &egui_kittest::Harness<'static, ViewBench>| {
+        let mut rows: Vec<_> = harness
+            .query_all_by_role(Role::Button)
+            .filter(|node| node.accesskit_node().toggled().is_some())
+            .map(|node| {
+                (
+                    node.rect().top() as i32,
+                    node.accesskit_node().label().unwrap(),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows[0].1.clone()
+    };
+    assert_eq!(first_row(&harness), "Honolulu shoreline reference");
+    harness.get_by_role_and_label(Role::Button, "Title").click();
+    harness.run_ok();
+    assert_eq!(first_row(&harness), "App icon");
+    harness.get_by_role_and_label(Role::Button, "Title").click();
+    harness.run_ok();
+    assert_eq!(first_row(&harness), "Primary logo");
+}
+
+#[test]
+fn an_empty_table_unsupported_pending_and_empty_slices_say_so() {
+    let harness = view_harness(
+        Table,
+        ViewBench::new(ModelSlice::Collection { items: Vec::new() }),
+        size(),
+    );
+    assert!(harness.query_by_label("Nothing here").is_some());
+    let harness = view_harness(
+        Table,
+        ViewBench::new(ModelSlice::Value { value: json!(1) }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.table cannot show a value")
+            .is_some()
+    );
+    let harness = view_harness(Table, ViewBench::new(ModelSlice::Pending), size());
+    assert!(harness.query_by_label("Working on it...").is_some());
+}
+
+#[test]
+fn a_row_drags_to_a_new_place_when_arranging_is_attached() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.needs.reorder = true;
+    let mut harness = view_harness(Table, bench, size());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect()
+        .center();
+    let to = harness
+        .get_by_role_and_label(Role::Button, "Primary logo")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run_ok();
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_ok();
+    }
+    harness.drop_at(to);
+    harness.run_ok();
+    let reorder = harness
+        .state()
+        .responses
+        .iter()
+        .find_map(|response| response.reorder.clone())
+        .expect("a reorder was reported");
+    assert_eq!(reorder.key, "brand_asset/honolulu");
+    assert_eq!(reorder.to, 2);
+}
+
+#[test]
+fn a_narrow_table_cuts_its_cells_instead_of_overflowing() {
+    let bench = ViewBench::new(brand_collection());
+    let harness = view_harness(Table, bench, egui::vec2(180.0, 300.0));
+    let right = harness
+        .query_all_by_role(Role::Button)
+        .map(|node| node.rect().right())
+        .fold(0.0_f32, f32::max);
+    assert!(right <= 181.0, "{right}");
+}

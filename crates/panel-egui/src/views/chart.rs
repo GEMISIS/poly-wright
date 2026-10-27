@@ -113,7 +113,7 @@ impl ViewComponent for Chart {
             states::empty(ui, cx.theme, NO_SERIES);
             return ViewResponse::default();
         };
-        let plot = Plot::new(Kind::parse(props.str("kind")), false, &labels, series);
+        let plot = Plot::new(Kind::parse(props.str("kind")), &labels, series);
         if plot.names.len() > 1 {
             plot::legend(ui, cx.theme, &plot);
         }

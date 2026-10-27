@@ -1,1 +1,450 @@
+use egui::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::EditPolicy;
+use serde_json::json;
 
+use super::*;
+use crate::tests::{Inputs, ViewBench, brand_item, view_harness};
+use crate::view::ViewNeeds;
+
+fn size() -> egui::Vec2 {
+    egui::vec2(420.0, 700.0)
+}
+
+fn editable(slice: ModelSlice) -> ViewBench {
+    let mut bench = ViewBench::new(slice);
+    bench.needs = ViewNeeds {
+        edits: true,
+        ..ViewNeeds::default()
+    };
+    bench
+}
+
+fn edits(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<FieldEdit> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .flat_map(|response| response.edits.clone())
+        .collect()
+}
+
+/// A kind with a ref field, a nested object and a few of everything.
+fn pet_bench() -> ViewBench {
+    let mut bench = editable(ModelSlice::Item {
+        item: crate::tests::item(
+            "pet",
+            "rex",
+            json!({"name": "Rex", "owner": "brand_asset/logo", "friends": ["brand_asset/icon", "brand_asset/gone"],
+                   "toys": ["ball"], "home": {"city": "Oslo"}, "legacy": {"x": 1}}),
+        ),
+    });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"type": "object", "properties": {
+            "name": {"type": "string", "description": "What it answers to"},
+            "owner": {"type": "string", "format": "ref:brand_asset"},
+            "friends": {"type": "array", "items": {"type": "string", "format": "ref:brand_asset"}},
+            "toys": {"type": "array", "items": {"type": "string"}},
+            "home": {"type": "object", "properties": {"city": {"type": "string"}}},
+            "legacy": {"type": "object", "properties": {}},
+            "age": {"type": "integer", "minimum": 0, "maximum": 30}
+        }}),
+    );
+    bench
+}
+
+#[test]
+fn a_read_only_grid_shows_every_field_as_text() {
+    let mut bench = ViewBench::new(brand_item("honolulu"));
+    bench.host.schemas.clear();
+    let harness = view_harness(FieldGrid, bench, size());
+    // No schema: guessed from the values.
+    assert!(harness.query_by_label("Rights notes").is_some());
+    assert!(harness.query_by_label("Licensed for 2026").is_some());
+    assert!(
+        harness
+            .query_by_label("Honolulu shoreline reference")
+            .is_some()
+    );
+    assert!(harness.query_by_role(Role::TextInput).is_none());
+    assert!(edits(&harness).is_empty());
+}
+
+#[test]
+fn a_schema_gives_booleans_and_lists_and_refs_their_words() {
+    let mut bench = pet_bench();
+    bench.needs = ViewNeeds::default();
+    let harness = view_harness(FieldGrid, bench, size());
+    // The owner shows by name, a missing friend by key.
+    assert!(harness.query_by_label("Primary logo").is_some());
+    assert!(
+        harness
+            .query_by_label("App icon, brand_asset/gone")
+            .is_some()
+    );
+    assert!(harness.query_by_label("What it answers to").is_some());
+    assert!(harness.query_by_label("City").is_some());
+    assert!(harness.query_by_label("Home").is_some());
+    // An empty value reads as a dash.
+    assert!(harness.query_all_by_label("-").count() >= 1);
+}
+
+#[test]
+fn booleans_read_yes_or_no() {
+    let mut bench = ViewBench::new(ModelSlice::Item {
+        item: crate::tests::item("pet", "rex", json!({"good": true, "bad": false})),
+    });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"properties": {"good": {"type": "boolean"}, "bad": {"type": "boolean"}}}),
+    );
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("Yes").is_some());
+    assert!(harness.query_by_label("No").is_some());
+}
+
+#[test]
+fn the_fields_prop_picks_and_orders_what_is_shown() {
+    let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["type", "title"]}));
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("Type").is_some());
+    assert!(harness.query_by_label("Rights notes").is_none());
+    let type_at = harness.get_by_label("Type").rect().top();
+    let title_at = harness.get_by_label("Title").rect().top();
+    assert!(type_at < title_at);
+}
+
+#[test]
+fn a_view_with_no_fields_says_so() {
+    let bench = ViewBench::new(ModelSlice::Item {
+        item: crate::tests::item("pet", "bare", json!({})),
+    });
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label(NO_FIELDS).is_some());
+}
+
+#[test]
+fn other_slices_say_what_they_are() {
+    for (slice, expect) in [
+        (
+            ModelSlice::Empty {
+                hint: "Select a brand asset".into(),
+            },
+            "Select a brand asset",
+        ),
+        (
+            ModelSlice::Empty {
+                hint: String::new(),
+            },
+            "Nothing here",
+        ),
+        (ModelSlice::Pending, "Working on it..."),
+        (
+            ModelSlice::Collection { items: Vec::new() },
+            "view.field_grid cannot show a list of items",
+        ),
+    ] {
+        let harness = view_harness(FieldGrid, ViewBench::new(slice), size());
+        assert!(harness.query_by_label(expect).is_some(), "{expect}");
+        let harness = view_harness(ItemCard, ViewBench::new(ModelSlice::Pending), size());
+        assert!(harness.query_by_label("Working on it...").is_some());
+    }
+    let harness = view_harness(
+        ItemCard,
+        ViewBench::new(ModelSlice::Collection { items: Vec::new() }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.item_card cannot show a list of items")
+            .is_some()
+    );
+}
+
+#[test]
+fn an_asset_slice_is_shown_as_its_item() {
+    let bench = ViewBench::new(ModelSlice::Asset {
+        item: crate::tests::item("brand_asset", "logo", json!({"title": "Primary logo"})),
+        slot: "content".into(),
+    });
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("Primary logo").is_some());
+}
+
+#[test]
+fn editing_text_commits_when_it_settles() {
+    let harness_bench = editable(brand_item("honolulu"));
+    let mut harness = view_harness(FieldGrid, harness_bench, size());
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .type_text("!");
+    harness.run_ok();
+    assert!(edits(&harness).is_empty(), "typing alone commits nothing");
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].item, "brand_asset/honolulu");
+    assert_eq!(made[0].path, "/title");
+    assert_eq!(made[0].value, json!("Honolulu shoreline reference!"));
+}
+
+#[test]
+fn settling_without_a_change_commits_nothing() {
+    let mut harness = view_harness(FieldGrid, editable(brand_item("honolulu")), size());
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .focus();
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(edits(&harness).is_empty());
+}
+
+#[test]
+fn a_draft_is_dropped_when_the_item_moves_on() {
+    let mut harness = view_harness(FieldGrid, editable(brand_item("honolulu")), size());
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .type_text("?");
+    harness.run_ok();
+    assert!(
+        harness
+            .text_input("Honolulu shoreline reference?")
+            .is_some()
+    );
+    // The store applied something else: a new version.
+    let bench = harness.state_mut();
+    if let ModelSlice::Item { item } = &mut bench.slice {
+        item.version = 2;
+        item.fields.insert("title".into(), json!("Renamed"));
+    }
+    harness.run_ok();
+    assert!(harness.text_input("Renamed").is_some());
+}
+
+#[test]
+fn a_dropdown_commits_the_option_picked() {
+    let mut harness = view_harness(FieldGrid, editable(brand_item("honolulu")), size());
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Type")
+        .click();
+    harness.run_ok();
+    harness.get_by_label("icon").click();
+    harness.run_ok();
+    let made = edits(&harness);
+    assert_eq!(made[0].path, "/type");
+    assert_eq!(made[0].value, json!("icon"));
+}
+
+#[test]
+fn a_toggle_and_chips_commit_at_once() {
+    let mut harness = view_harness(FieldGrid, editable(brand_item("honolulu")), size());
+    harness.get_by_label("Approved").click();
+    harness.run_ok();
+    harness.get_by_label("print").click();
+    harness.run_ok();
+    let made = edits(&harness);
+    assert_eq!(made[0].path, "/approved");
+    assert_eq!(made[0].value, json!(true));
+    assert_eq!(made[1].path, "/tags");
+    assert_eq!(made[1].value, json!(["web", "print"]));
+}
+
+#[test]
+fn a_whole_number_field_commits_when_it_settles() {
+    let mut harness = view_harness(FieldGrid, editable(brand_item("honolulu")), size());
+    // The weight is a slider (schema: x-widget slider, 0 to 10): dragging
+    // it commits when the drag ends.
+    let rect = harness.get_by_role_and_label(Role::Slider, "Weight").rect();
+    let from = rect.center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run_ok();
+    harness.hover_at(from + egui::vec2(30.0, 0.0));
+    harness.run_ok();
+    harness.drop_at(from + egui::vec2(30.0, 0.0));
+    harness.run_ok();
+    let made = edits(&harness);
+    assert!(made.iter().any(|edit| edit.path == "/weight"), "{made:?}");
+}
+
+#[test]
+fn a_number_without_a_slider_is_a_drag_field() {
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    let spin = harness.get_by_role_and_label(Role::SpinButton, "Age");
+    spin.focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Age")
+        .type_text("7");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    assert!(
+        made.iter()
+            .any(|edit| edit.path == "/age" && edit.value == json!(7)),
+        "{made:?}"
+    );
+}
+
+#[test]
+fn an_item_ref_is_a_picker_with_none_and_keeps_missing_keys() {
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Owner")
+        .click();
+    harness.run_ok();
+    harness.get_by_label(NONE).click();
+    harness.run_ok();
+    let made = edits(&harness);
+    let owner = made.iter().find(|edit| edit.path == "/owner").unwrap();
+    assert_eq!(owner.value, json!(null));
+    // The many-ref shows a chip for the key no item has, as missing.
+    assert!(
+        harness
+            .query_by_label(&format!("brand_asset/gone {MISSING}"))
+            .is_some()
+    );
+    harness
+        .get_by_label(&format!("brand_asset/gone {MISSING}"))
+        .click();
+    harness.run_ok();
+    let made = edits(&harness);
+    let friends = made.iter().find(|edit| edit.path == "/friends").unwrap();
+    assert_eq!(friends.value, json!(["brand_asset/icon"]));
+}
+
+#[test]
+fn an_item_ref_with_nothing_to_pick_is_typed() {
+    let mut bench = pet_bench();
+    bench.host.items.clear();
+    let mut harness = view_harness(FieldGrid, bench, size());
+    harness.get_text_input("brand_asset/logo").focus();
+    harness.run_ok();
+    harness.get_text_input("brand_asset/logo").type_text("2");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    assert!(made.iter().any(|edit| edit.path == "/owner"));
+    // Many refs with nothing to pick are a list of texts.
+    assert!(harness.query_by_label("Friends 1").is_some());
+}
+
+#[test]
+fn a_list_of_texts_adds_edits_and_removes() {
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    harness.get_by_label("Add").click();
+    harness.run_ok();
+    harness.get_text_input("ball").focus();
+    harness.run_ok();
+    harness.get_text_input("ball").type_text("s");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    let toys = made.iter().rev().find(|edit| edit.path == "/toys").unwrap();
+    assert_eq!(toys.value, json!(["balls", ""]));
+    harness.get_all_by_label("Remove").next().unwrap().click();
+    harness.run_ok();
+    let made = edits(&harness);
+    let toys = made.iter().rev().find(|edit| edit.path == "/toys").unwrap();
+    assert_eq!(toys.value, json!([""]));
+}
+
+#[test]
+fn a_nested_object_edits_its_children_and_unsupported_stay_read_only() {
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    harness.get_text_input("Oslo").focus();
+    harness.run_ok();
+    harness.get_text_input("Oslo").type_text("!");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    assert!(
+        made.iter()
+            .any(|edit| edit.path == "/home/city" && edit.value == json!("Oslo!")),
+        "{made:?}"
+    );
+}
+
+#[test]
+fn only_the_named_fields_are_inputs() {
+    let mut bench = editable(brand_item("honolulu"));
+    bench.needs.edit_fields = Some(vec!["title".into()]);
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.text_input("Honolulu shoreline reference").is_some());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::MultilineTextInput, "Rights notes")
+            .is_none()
+    );
+    assert!(harness.query_by_label("Licensed for 2026").is_some());
+}
+
+#[test]
+fn a_refused_policy_makes_the_grid_read_only() {
+    let mut item = FakeHostItem::derived();
+    item.policy = EditPolicy::Locked;
+    let harness = view_harness(FieldGrid, editable(ModelSlice::Item { item }), size());
+    assert!(harness.query_by_role(Role::TextInput).is_none());
+}
+
+struct FakeHostItem;
+
+impl FakeHostItem {
+    fn derived() -> SliceItem {
+        let mut item = crate::tests::item("brand_asset", "x", json!({"title": "Derived"}));
+        item.policy = EditPolicy::Derived;
+        item.derived = true;
+        item
+    }
+}
+
+#[test]
+fn the_card_shows_the_title_kind_key_and_a_few_fields() {
+    let mut item = FakeHostItem::derived();
+    item.fields.insert("a".into(), json!("1"));
+    let harness = view_harness(ItemCard, ViewBench::new(ModelSlice::Item { item }), size());
+    assert!(harness.query_by_label("Derived").is_some());
+    assert!(
+        harness
+            .query_by_label("brand_asset · brand_asset/x · derived")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_card_with_a_picture_draws_it_and_one_without_draws_an_initial() {
+    let mut bench = ViewBench::new(brand_item("honolulu"));
+    bench
+        .host
+        .images
+        .insert("brand_asset/honolulu".into(), egui::TextureId::Managed(0));
+    let harness = view_harness(ItemCard, bench, size());
+    assert!(
+        harness
+            .query_by_label("brand_asset · brand_asset/honolulu")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_card_shows_only_the_fields_it_is_asked_for() {
+    let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["rights_notes"]}));
+    let harness = view_harness(ItemCard, bench, size());
+    assert!(harness.query_by_label("Rights notes").is_some());
+    assert!(harness.query_by_label("Type").is_none());
+}

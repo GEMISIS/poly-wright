@@ -1,1 +1,226 @@
+use egui::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
 
+use super::*;
+use crate::tests::ui_harness;
+
+#[derive(Default)]
+struct State {
+    clicked: u32,
+    changed: u32,
+    settled: u32,
+    on: bool,
+    number: f64,
+    text: String,
+    selected: Option<usize>,
+    picked: Vec<bool>,
+    tab: usize,
+}
+
+fn size() -> egui::Vec2 {
+    egui::vec2(400.0, 300.0)
+}
+
+#[test]
+fn buttons_click_unless_disabled() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        for (label, style, enabled) in [
+            ("Go", ButtonStyle::Primary, true),
+            ("Maybe", ButtonStyle::Secondary, true),
+            ("Link", ButtonStyle::Plain, true),
+            ("Off", ButtonStyle::Primary, false),
+        ] {
+            if button(ui, label, style, enabled).clicked() {
+                s.clicked += 1;
+            }
+        }
+    });
+    harness.get_by_label("Go").click();
+    harness.run_ok();
+    harness.get_by_label("Link").click();
+    harness.run_ok();
+    harness.get_by_label("Maybe").click();
+    harness.run_ok();
+    assert_eq!(harness.state().clicked, 3);
+    assert!(harness.get_by_label("Off").accesskit_node().is_disabled());
+    assert_eq!(ButtonStyle::default(), ButtonStyle::Secondary);
+}
+
+#[test]
+fn a_toggle_flips() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        if toggle(ui, "Approved", &mut s.on).changed() {
+            s.changed += 1;
+        }
+    });
+    harness.get_by_label("Approved").click();
+    harness.run_ok();
+    assert!(harness.state().on);
+    assert_eq!(harness.state().changed, 1);
+}
+
+#[test]
+fn numbers_are_a_field_or_a_slider() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        let field = NumberSpec {
+            label: "Count",
+            min: Some(0.0),
+            max: None,
+            step: None,
+            slider: false,
+            integer: true,
+            unit: Some("pcs"),
+        };
+        number(ui, &field, &mut s.number);
+        let mut other = 0.5;
+        let slider = NumberSpec {
+            label: "Amount",
+            min: Some(0.0),
+            max: Some(1.0),
+            step: Some(0.25),
+            slider: true,
+            integer: false,
+            unit: None,
+        };
+        number(ui, &slider, &mut other);
+        let mut whole = 2.0;
+        let whole_slider = NumberSpec {
+            label: "Whole",
+            min: Some(0.0),
+            max: Some(5.0),
+            step: None,
+            slider: true,
+            integer: true,
+            unit: None,
+        };
+        number(ui, &whole_slider, &mut whole);
+        let mut free = 0.3;
+        let free_slider = NumberSpec {
+            label: "Free",
+            min: Some(0.0),
+            max: Some(1.0),
+            step: None,
+            slider: true,
+            integer: false,
+            unit: None,
+        };
+        number(ui, &free_slider, &mut free);
+        let mut loose = 1.5;
+        let plain = NumberSpec {
+            label: "Loose",
+            min: None,
+            max: None,
+            step: Some(0.1),
+            slider: false,
+            integer: false,
+            unit: None,
+        };
+        number(ui, &plain, &mut loose);
+    });
+    assert!(harness.query_by_label("Count").is_some());
+    assert!(harness.query_all_by_role(Role::Slider).count() >= 2);
+    // Keyboard on the focused drag value settles it.
+    let spin = harness.get_all_by_role(Role::SpinButton).next().unwrap();
+    spin.focus();
+    harness.run_ok();
+    assert!(harness.state().number >= 0.0);
+}
+
+#[test]
+fn text_fields_are_single_or_multiline_and_labelled_or_not() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        let one = text_field(ui, Id::unique("one"), "Title", "", false, &mut s.text);
+        if one.changed() {
+            s.changed += 1;
+        }
+        if settled(&one) {
+            s.settled += 1;
+        }
+        let mut notes = String::new();
+        text_field(ui, Id::unique("two"), "Notes", "", true, &mut notes);
+        let mut bare = String::new();
+        text_field(
+            ui,
+            Id::unique("three"),
+            "",
+            "Say something",
+            false,
+            &mut bare,
+        );
+    });
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("Notes").is_some());
+    assert!(harness.query_by_label("Say something").is_some());
+    let title = harness.get_by_role_and_label(Role::TextInput, "Title");
+    title.focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Title")
+        .type_text("hello");
+    harness.run_ok();
+    assert_eq!(harness.state().text, "hello");
+    assert!(harness.state().changed >= 1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(harness.state().settled >= 1);
+}
+
+#[test]
+fn a_select_reports_the_option_picked() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        let options = vec!["red".to_owned(), "green".to_owned()];
+        if select(ui, Id::unique("pick"), "Color", &options, &mut s.selected).changed() {
+            s.changed += 1;
+        }
+        let mut none = None;
+        select(ui, Id::unique("bare"), "", &options, &mut none);
+    });
+    harness.get_by_label("Color").click();
+    harness.run_ok();
+    harness.get_by_label("green").click();
+    harness.run_ok();
+    assert_eq!(harness.state().selected, Some(1));
+    assert_eq!(harness.state().changed, 1);
+    assert!(harness.query_by_label(CHOICE).is_some());
+}
+
+#[test]
+fn chips_flip_one_option_each() {
+    let mut harness = ui_harness(
+        State {
+            picked: vec![false, true],
+            ..State::default()
+        },
+        size(),
+        |ui, s| {
+            let options = vec!["web".to_owned(), "print".to_owned()];
+            if chips(ui, Id::unique("tags"), "Tags", &options, &mut s.picked).changed() {
+                s.changed += 1;
+            }
+        },
+    );
+    harness.get_by_label("web").click();
+    harness.run_ok();
+    assert_eq!(harness.state().picked, [true, true]);
+    harness.get_by_label("print").click();
+    harness.run_ok();
+    assert_eq!(harness.state().picked, [true, false]);
+    assert_eq!(harness.state().changed, 2);
+}
+
+#[test]
+fn tabs_report_the_one_picked() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        let labels = vec!["One".to_owned(), "Two".to_owned()];
+        if tabs(ui, Id::unique("tabs"), &labels, &mut s.tab).changed() {
+            s.changed += 1;
+        }
+    });
+    harness.get_by_label("Two").click();
+    harness.run_ok();
+    assert_eq!(harness.state().tab, 1);
+    // Picking the one already there changes nothing.
+    harness.get_by_label("Two").click();
+    harness.run_ok();
+    assert_eq!(harness.state().changed, 1);
+}

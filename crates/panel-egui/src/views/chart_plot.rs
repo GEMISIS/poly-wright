@@ -1,5 +1,5 @@
 //! The plot a chart draws: line, bar or area charts of named series,
-//! optionally stacked. Hairline gridlines at clean ticks, quiet axis text,
+//! Hairline gridlines at clean ticks, quiet axis text,
 //! bars no thicker than 24 points, lines 2 points wide with ringed markers
 //! on short series, a legend for two or more series, and a tooltip with
 //! every series' value at the hovered label. [`draw`] returns the mark
@@ -32,7 +32,7 @@ const X_AXIS: f32 = 22.0;
 pub enum Kind {
     /// Lines through the values.
     Line,
-    /// Grouped (or stacked) bars.
+    /// Grouped bars.
     Bar,
     /// Lines with a wash beneath.
     Area,
@@ -49,32 +49,23 @@ impl Kind {
     }
 }
 
-/// What a chart draws: each series' plotted values (running totals when
-/// stacked) over its labels.
+/// What a chart draws: each series' values over its labels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plot {
     /// The type.
     pub kind: Kind,
-    /// Whether stacked.
-    pub stacked: bool,
     /// The x labels.
     pub labels: Vec<String>,
     /// The series' names.
     pub names: Vec<String>,
-    /// The values as given.
+    /// Each series' values; `None` is a gap.
     pub values: Vec<Vec<Option<f64>>>,
-    /// The values as plotted (running totals when stacked).
-    pub tops: Vec<Vec<Option<f64>>>,
 }
 
 impl Plot {
-    /// The plot of `series`.
-    pub fn new(
-        kind: Kind,
-        stacked: bool,
-        labels: &[String],
-        series: Vec<(String, Vec<Option<f64>>)>,
-    ) -> Self {
+    /// The plot of the named `series` over `labels`; a label missing for a
+    /// point is its number.
+    pub fn new(kind: Kind, labels: &[String], series: Vec<(String, Vec<Option<f64>>)>) -> Self {
         let (names, values): (Vec<String>, Vec<Vec<Option<f64>>>) = series.into_iter().unzip();
         let points = values
             .iter()
@@ -90,53 +81,13 @@ impl Plot {
                     .unwrap_or_else(|| (at + 1).to_string())
             })
             .collect();
-        let tops = match stacked {
-            true => running(&values),
-            false => values.clone(),
-        };
         Self {
             kind,
-            stacked,
             labels,
             names,
             values,
-            tops,
         }
     }
-
-    /// Where series `series`'s mark at `index` starts: the series under it
-    /// when stacked, else zero.
-    fn base(&self, series: usize, index: usize) -> f64 {
-        match (self.stacked, series.checked_sub(1)) {
-            (true, Some(below)) => (0..=below)
-                .rev()
-                .find_map(|at| self.tops[at].get(index).copied().flatten())
-                .unwrap_or(0.0),
-            _ => 0.0,
-        }
-    }
-}
-
-/// Running totals per label; a gap stays a gap and adds nothing.
-pub fn running(values: &[Vec<Option<f64>>]) -> Vec<Vec<Option<f64>>> {
-    let mut sums: Vec<f64> = Vec::new();
-    values
-        .iter()
-        .map(|one| {
-            one.iter()
-                .enumerate()
-                .map(|(at, value)| {
-                    if sums.len() <= at {
-                        sums.resize(at + 1, 0.0);
-                    }
-                    value.map(|value| {
-                        sums[at] += value;
-                        sums[at]
-                    })
-                })
-                .collect()
-        })
-        .collect()
 }
 
 /// What screen readers call a chart.
@@ -192,22 +143,17 @@ impl Axes {
 
 /// The bars of one label: each series' rect, by series.
 fn bar_rects(axes: &Axes, plot: &Plot, index: usize) -> Vec<(usize, Rect)> {
-    let count = if plot.stacked {
-        1.0
-    } else {
-        plot.tops.len().max(1) as f32
-    };
+    let count = plot.values.len().max(1) as f32;
     let group = axes.band * GROUP_SHARE;
     let width = ((group - BAR_GAP * (count - 1.0)) / count).clamp(1.0, BAR_MAX);
     let total = width * count + BAR_GAP * (count - 1.0);
     let mut out = Vec::new();
-    for (series, tops) in plot.tops.iter().enumerate() {
+    for (series, tops) in plot.values.iter().enumerate() {
         let Some(top) = tops.get(index).copied().flatten() else {
             continue;
         };
-        let slot = if plot.stacked { 0.0 } else { series as f32 };
-        let left = axes.x(index) - total / 2.0 + slot * (width + BAR_GAP);
-        let base = axes.y(plot.base(series, index).clamp(axes.low, axes.high));
+        let left = axes.x(index) - total / 2.0 + series as f32 * (width + BAR_GAP);
+        let base = axes.y(0.0_f64.clamp(axes.low, axes.high));
         let top = axes.y(top);
         let rect = Rect::from_x_y_ranges(
             left..=left + width,
@@ -229,7 +175,7 @@ pub fn draw(
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let name = summary(plot);
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
-    let (low, high, ticks) = scale(&plot.tops);
+    let (low, high, ticks) = scale(&plot.values);
     let font = theme.font(theme.caption_size);
     let tick_labels: Vec<String> = ticks.iter().map(|tick| compact(*tick)).collect();
     let axis = tick_labels
@@ -349,7 +295,7 @@ fn lines(
     }
     let base = axes.y(0.0_f64.clamp(axes.low, axes.high));
     let mut hit: Option<(f32, usize, usize)> = None;
-    for (series, tops) in plot.tops.iter().enumerate() {
+    for (series, tops) in plot.values.iter().enumerate() {
         let color = theme.series(series);
         let points: Vec<Option<Pos2>> = tops
             .iter()

@@ -181,7 +181,7 @@ fn draw_fields(
 fn sync_drafts(state: &mut ComponentState, item: &SliceItem) {
     let here = json!({"key": item.key, "version": item.version});
     if state.get("base") != Some(&here) {
-        *state = json!({"base": here, "draft": {}});
+        *state = json!({"base": here, "draft": {}, "sent": {}});
     }
 }
 
@@ -226,7 +226,17 @@ impl Grid<'_> {
         if let Some(draft) = self.state.get_mut("draft").and_then(Value::as_object_mut) {
             draft.insert(field.pointer.clone(), value.clone());
         }
-        if commit && value != original {
+        // What was sent for this version of the item is not sent again, so
+        // a settle that lasts two frames makes one edit.
+        let sent = self
+            .state
+            .get("sent")
+            .and_then(|sent| sent.get(&field.pointer))
+            == Some(&value);
+        if commit && value != original && !sent {
+            if let Some(sent) = self.state.get_mut("sent").and_then(Value::as_object_mut) {
+                sent.insert(field.pointer.clone(), value.clone());
+            }
             self.out.edits.push(FieldEdit {
                 item: self.item.key.clone(),
                 path: field.pointer.clone(),
@@ -490,7 +500,7 @@ impl Grid<'_> {
             items.push(String::new());
             changed = true;
         }
-        if changed {
+        if changed || commit {
             let value = Value::Array(items.into_iter().map(Value::String).collect());
             self.edited(field, value, commit);
         }
