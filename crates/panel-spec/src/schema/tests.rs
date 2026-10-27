@@ -526,3 +526,11 @@ fn subsets_say_what_they_cannot_prove() {
     let deep_wide = json!({"$defs": {"d": {"properties": {"a": {"$ref": "#/$defs/d"}}, "required": []}}, "$ref": "#/$defs/d"});
     assert!(not_subset(deep, deep_wide).1.contains("nest too deeply"));
 }
+
+#[test]
+fn arrays_without_item_schemas_take_anything() {
+    assert_eq!(
+        validate(&json!({"type": "array"}), &json!([1, "a"])),
+        vec![]
+    );
+}

@@ -148,7 +148,11 @@ impl Check<'_> {
                 })
             }
             Source::Field { item, path } => {
-                if let Err(why) = pointer::check(path) {
+                let problem = match path.chars().next() {
+                    Some(first) if first != '/' => Err("it doesn't start with \"/\""),
+                    _ => pointer::check(path),
+                };
+                if let Err(why) = problem {
                     self.push(
                         PanelError::new(
                             ErrorCode::SchemaViolation,
@@ -318,7 +322,7 @@ impl Check<'_> {
             .as_deref()
             .and_then(|kind| self.model.kind(kind));
         let asset = match &info {
-            None => Shape::asset("*/*"),
+            None => Shape::Any,
             Some(info) => match info.parts.get(slot) {
                 Some(mime) => Shape::asset(mime),
                 None => {

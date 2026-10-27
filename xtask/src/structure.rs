@@ -10,10 +10,10 @@
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
 //!    `cargo run -p <member>` still knows which one to start.
-//! 5. No `pipeui-*` crate depends on a `polywright-*` crate, in any
-//!    dependency table: pipeui is reusable outside PolyWright. And
-//!    `pipeui-core` depends on none of [`PIPEUI_CORE_DENYLIST`]: it is
-//!    UI-agnostic and sans-IO.
+//! 5. No `pipeui-*` or `panel-*` crate depends on a `polywright-*` crate,
+//!    in any dependency table: pipeui and the panel crates are reusable
+//!    outside PolyWright. And `pipeui-core` and `panel-spec` depend on none
+//!    of [`PIPEUI_CORE_DENYLIST`]: they are UI-agnostic and sans-IO.
 //!
 //! Outside CI, a passing check also warns, without failing, when the
 //! pre-commit hook git runs is missing or differs from
@@ -60,6 +60,13 @@ pub const UI_DENYLIST: &[&str] = &["tokio", "reqwest", "rodio", "cpal", "ureq"];
 
 /// The prefix of the reusable pipeui crates.
 pub const PIPEUI_PREFIX: &str = "pipeui-";
+
+/// The prefix of the reusable panel crates (`panel-spec`, `panel-egui`,
+/// `panel-web`), held to the same rule as pipeui.
+pub const PANEL_PREFIX: &str = "panel-";
+
+/// The UI-agnostic panel spec crate, held to [`PIPEUI_CORE_DENYLIST`].
+pub const PANEL_SPEC: &str = "panel-spec";
 
 /// The prefix of PolyWright's own crates, which pipeui must never name.
 pub const POLYWRIGHT_PREFIX: &str = "polywright-";
@@ -503,27 +510,31 @@ fn all_dependencies(table: &toml::Table) -> Vec<(String, String)> {
     found
 }
 
-/// Every `pipeui-*` member that names a `polywright-*` crate, and every
-/// [`PIPEUI_CORE_DENYLIST`] crate `pipeui-core` names, in any dependency
-/// table.
+/// Every `pipeui-*` or `panel-*` member that names a `polywright-*`
+/// crate, and every [`PIPEUI_CORE_DENYLIST`] crate `pipeui-core` or
+/// `panel-spec` names, in any dependency table.
 pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    for member in members.iter().filter(|m| m.name.starts_with(PIPEUI_PREFIX)) {
+    let generic =
+        |m: &&Member| m.name.starts_with(PIPEUI_PREFIX) || m.name.starts_with(PANEL_PREFIX);
+    for member in members.iter().filter(generic) {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         for (section, name) in all_dependencies(&table) {
             if name.starts_with(POLYWRIGHT_PREFIX) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: pipeui crates never depend on a \
+                    "{path} has `{name}` in {section}: pipeui and panel crates never depend on a \
                      polywright-* crate, so they stay reusable. Put the PolyWright side behind \
-                     a pipeui-core host trait and implement it in PolyWright."
+                     a host trait (in pipeui-core or panel-spec) and implement it in PolyWright."
                 ));
             }
-            if member.name == PIPEUI_CORE && PIPEUI_CORE_DENYLIST.contains(&name.as_str()) {
+            let core = member.name == PIPEUI_CORE || member.name == PANEL_SPEC;
+            if core && PIPEUI_CORE_DENYLIST.contains(&name.as_str()) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: pipeui-core is UI-agnostic and \
-                     sans-IO, so {} stay out of it. Rendering goes in pipeui-egui or \
-                     pipeui-web, async I/O in the host's ports.",
+                    "{path} has `{name}` in {section}: {} is UI-agnostic and \
+                     sans-IO, so {} stay out of it. Rendering goes in the egui or \
+                     web crate, async I/O in the host.",
+                    member.name,
                     PIPEUI_CORE_DENYLIST.join(", ")
                 ));
             }

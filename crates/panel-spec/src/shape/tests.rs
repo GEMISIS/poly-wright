@@ -151,3 +151,22 @@ fn shapes_serialize_compactly() {
     assert_eq!(Shape::ItemRef(Some("k".into())).to_string(), "item_ref(k)");
     assert_eq!(Shape::Any.to_string(), "any");
 }
+
+#[test]
+fn every_shape_displays() {
+    let names: Vec<String> = [
+        Shape::Bool,
+        Shape::Grid,
+        Shape::Series,
+        Shape::Document,
+        Shape::Number,
+        Shape::Text,
+    ]
+    .iter()
+    .map(Shape::to_string)
+    .collect();
+    assert_eq!(
+        names,
+        ["bool", "grid", "series", "document", "number", "text"]
+    );
+}

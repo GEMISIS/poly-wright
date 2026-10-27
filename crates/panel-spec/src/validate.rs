@@ -706,7 +706,8 @@ impl Check<'_> {
             let Some(text) = value.as_str() else { continue };
             let writes = pack.writes_selection && (key == "into" || key == "select");
             let name = match text.strip_prefix('$') {
-                Some(name) => name,
+                Some(name) if is_selection_name(name) => name,
+                Some(_) => continue,
                 None if writes => text,
                 None => continue,
             };
@@ -774,6 +775,15 @@ impl Check<'_> {
             }
         }
     }
+}
+
+/// Whether `name` (after a `$`) reads as a selection name: letters,
+/// digits, `_` and `-`, so `"$ is fine"` in a prompt is just text.
+fn is_selection_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
 /// `title` lowercased with runs of whitespace collapsed, for comparing.

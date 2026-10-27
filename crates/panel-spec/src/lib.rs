@@ -31,6 +31,9 @@ pub mod suggest;
 pub mod validate;
 pub mod yaml;
 
+#[cfg(test)]
+mod fixture_tests;
+
 pub use binding::{Binding, ItemRef, Source, TransformStep};
 pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
 pub use error::{ErrorCode, PanelError, Where};

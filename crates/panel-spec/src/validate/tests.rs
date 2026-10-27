@@ -1,1 +1,674 @@
-//! Tests.
+//! Tests for spec validation: the plan's examples pass clean, and every
+//! error code comes from some bad spec.
+
+use super::*;
+use crate::fixture_tests::{BRAND_ASSETS, SPRITE_EDITOR, model};
+use crate::model::MemoryModel;
+use crate::presets::Layer;
+use crate::yaml::parse_panel;
+
+/// Every problem with the spec in `yaml`, against the fixture model.
+fn errors(yaml: &str) -> Vec<PanelError> {
+    let spec = parse_panel(yaml).unwrap();
+    validate(&spec, &Catalog::builtin(), &model())
+}
+
+/// The codes and messages of `errors(yaml)`.
+fn problems(yaml: &str) -> Vec<(ErrorCode, String)> {
+    errors(yaml)
+        .into_iter()
+        .map(|e| (e.code, e.message))
+        .collect()
+}
+
+/// A one-component spec around `component` (YAML of one list entry,
+/// indented by four spaces), in slot `main` of a single layout.
+fn single(component: &str) -> String {
+    format!("panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n{component}")
+}
+
+/// [`single`] with `selections` first.
+fn with_selections(selections: &str, component: &str) -> String {
+    format!(
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{selections}\ncomponents:\n  - slot: main\n{component}"
+    )
+}
+
+/// The one error of `yaml`.
+fn only(yaml: &str) -> PanelError {
+    let mut all = errors(yaml);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    all.remove(0)
+}
+
+#[test]
+fn the_plans_examples_validate_clean() {
+    assert_eq!(errors(SPRITE_EDITOR), vec![]);
+    assert_eq!(errors(BRAND_ASSETS), vec![]);
+}
+
+#[test]
+fn options_hold_the_write_fence_and_custom_presets() {
+    let spec = parse_panel(SPRITE_EDITOR).unwrap();
+    let allowed = ["other".to_owned()];
+    let presets = PresetLayers::builtin();
+    let options = ValidateOptions {
+        presets: Some(&presets),
+        allowed_panels: Some(&allowed),
+    };
+    let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].code, ErrorCode::OutOfScope);
+    assert_eq!(out[0].suggestions, vec!["other"]);
+    let fine = ["sprite-editor".to_owned()];
+    let options = ValidateOptions {
+        presets: None,
+        allowed_panels: Some(&fine),
+    };
+    assert_eq!(
+        validate_with(&spec, &Catalog::builtin(), &model(), &options),
+        vec![]
+    );
+    let mut none = PresetLayers::empty();
+    none.add_layer(Layer::Project, "templates: {}").unwrap();
+    let options = ValidateOptions {
+        presets: Some(&none),
+        allowed_panels: None,
+    };
+    let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
+    assert_eq!(out[0].code, ErrorCode::LayoutSlotMismatch);
+}
+
+#[test]
+fn the_spec_itself() {
+    let yaml = single("    component: view.field_grid\n    bind: { item: \"task/x\" }\n")
+        .replace("panel_id: p", "panel_id: Bad_Id")
+        .replace("title: P", "title: \"  \"");
+    let found = problems(&yaml);
+    assert_eq!(found[0].0, ErrorCode::SchemaViolation);
+    assert_eq!(found[0].1, "panel_id is not a valid panel id");
+    assert_eq!(
+        found[1],
+        (
+            ErrorCode::SchemaViolation,
+            "the panel needs a title".to_owned()
+        )
+    );
+    let spec = parse_panel(SPRITE_EDITOR).unwrap();
+    let dupes = model()
+        .with_panel("old-sprite", "hero  SPRITE")
+        .with_panel("sprite-editor", "Hero sprite");
+    let out = validate(&spec, &Catalog::builtin(), &dupes);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].code, ErrorCode::PossibleDuplicate);
+    assert_eq!(out[0].suggestions, vec!["old-sprite"]);
+}
+
+#[test]
+fn layouts_and_slots() {
+    let base = "panel_id: p\ntitle: P\n";
+    let grid = "  - slot: a\n    component: view.web\n    props: { entry: a.html }\n";
+    let bad_tree = format!(
+        "{base}layout:\n  split:\n    direction: vertical\n    ratio: 1.5\n    a: {{ tabs: [] }}\n    b: {{ grid: {{ rows: 1, cols: 1, cells: [a, b] }} }}\ncomponents:\n{grid}"
+    );
+    let found = problems(&bad_tree);
+    assert_eq!(
+        found,
+        vec![
+            (
+                ErrorCode::SchemaViolation,
+                "a split's ratio is between 0 and 1, not 1.5".to_owned()
+            ),
+            (
+                ErrorCode::SchemaViolation,
+                "tabs needs at least one tab".to_owned()
+            ),
+            (
+                ErrorCode::SchemaViolation,
+                "a 1x1 grid holds 1 to 1 cells, not 2".to_owned()
+            ),
+            (
+                ErrorCode::LayoutSlotMismatch,
+                "no component fills the layout's slot \"b\"".to_owned()
+            ),
+        ]
+    );
+    let tabs = format!(
+        "{base}layout: {{ tabs: [{{ title: A, content: a }}, {{ title: B, content: a }}] }}\ncomponents:\n{grid}  - component: view.web\n    props: {{ entry: b.html }}\n  - slot: a\n    component: view.web\n    props: {{ entry: c.html }}\n  - slot: z\n    component: view.web\n    props: {{ entry: d.html }}\n"
+    );
+    let found = problems(&tabs);
+    assert_eq!(
+        found.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>(),
+        vec![
+            "the layout names slot \"a\" twice",
+            "this component has no slot",
+            "two components fill slot \"a\"",
+            "the layout has no slot \"z\"",
+        ]
+    );
+    let template = format!("{base}layout: {{ template: editr, main: a }}\ncomponents:\n{grid}");
+    let error = only(&template);
+    assert_eq!(error.code, ErrorCode::LayoutSlotMismatch);
+    assert_eq!(error.suggestions, vec!["editor"]);
+}
+
+#[test]
+fn a_well_formed_grid_is_clean() {
+    let yaml = "panel_id: p\ntitle: P\nlayout: { grid: { rows: 1, cols: 2, cells: [a, b] } }\ncomponents:\n  - slot: a\n    component: view.web\n    props: { entry: x }\n  - slot: b\n    component: view.web\n    props: { entry: y }\n";
+    assert_eq!(errors(yaml), vec![]);
+}
+
+#[test]
+fn a_slotless_component_is_told_the_open_slots() {
+    let yaml = "panel_id: p\ntitle: P\nlayout: { split: { direction: horizontal, a: a, b: b } }\ncomponents:\n  - slot: a\n    component: view.web\n    props: { entry: x }\n  - component: view.web\n    props: { entry: y }\n";
+    let all = errors(yaml);
+    assert_eq!(all[0].message, "this component has no slot");
+    assert_eq!(all[0].suggestions, vec!["b"]);
+}
+
+#[test]
+fn selections_are_declared_well() {
+    let found = problems(&with_selections(
+        "  both: { kind: task, of: main }\n  ghost: { kind: tsk }\n  r1: { of: nowhere }\n  r2: { of: main, shape: cell_range }\n",
+        "    component: view.image_canvas\n    bind: { item: \"brand_asset/honolulu-shoreline-reference\", asset: content }\n",
+    ));
+    assert_eq!(
+        found,
+        vec![
+            (
+                ErrorCode::SchemaViolation,
+                "a selection has a kind (items) or of (a region), not both".to_owned()
+            ),
+            (
+                ErrorCode::BindingUnresolvable,
+                "there is no kind \"tsk\"".to_owned()
+            ),
+            (
+                ErrorCode::LayoutSlotMismatch,
+                "no component is in slot \"nowhere\"".to_owned()
+            ),
+            (
+                ErrorCode::ShapeMismatch,
+                "view.image_canvas selects rect or mask, not cell_range".to_owned()
+            ),
+        ]
+    );
+    let no_selector = only(&with_selections(
+        "  r: { of: main }\n",
+        "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n",
+    ));
+    assert_eq!(
+        no_selector.message,
+        "view.field_grid has no region selector"
+    );
+    let unknown_component = problems(&with_selections(
+        "  r: { of: main }\n",
+        "    component: view.nope\n",
+    ));
+    assert_eq!(unknown_component[0].0, ErrorCode::UnknownComponent);
+    assert_eq!(unknown_component.len(), 1);
+    let header_slot = "panel_id: p\ntitle: P\nlayout: main\nselections:\n  r: { of: top }\nheader:\n  - slot: top\n    component: view.image_canvas\n    bind: { item: \"game.sprite/hero\", asset: frames }\ncomponents:\n  - slot: main\n    component: view.web\n    props: { entry: x }\n";
+    assert_eq!(errors(header_slot), vec![]);
+}
+
+#[test]
+fn named_bindings() {
+    let yaml = "panel_id: p\ntitle: P\nlayout: main\nbindings:\n  a: { item: \"task/missing\" }\n  b: c\n  good: { item: \"game.sprite/hero\" }\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: a\n    controllers: [ctl.field_edit]\n  - slot: x\n    component: view.field_grid\n    bind: goood\n  - slot: y\n    component: view.field_grid\n    bind: good\n";
+    let found = errors(yaml);
+    let messages: Vec<&str> = found.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        vec![
+            "the layout has no slot \"x\"",
+            "the layout has no slot \"y\"",
+            "there is no item \"task/missing\"",
+            "a named binding can't name another (\"c\"); use a YAML anchor",
+            "there is no named binding \"goood\"",
+        ]
+    );
+    assert_eq!(found[4].suggestions, vec!["good"]);
+}
+
+#[test]
+fn components_and_their_props() {
+    let unknown = only(&single("    component: view.tabel\n"));
+    assert_eq!(unknown.code, ErrorCode::UnknownComponent);
+    assert_eq!(unknown.suggestions[0], "view.table");
+    assert_eq!(unknown.at.component.as_deref(), Some("main"));
+    let header = "panel_id: p\ntitle: P\nlayout: main\nheader:\n  - props: { a: 1 }\ncomponents:\n  - slot: main\n    component: view.web\n    props: { entry: x, bogus: 1 }\n";
+    let found = problems(header);
+    assert_eq!(
+        found,
+        vec![
+            (
+                ErrorCode::SchemaViolation,
+                "an entry needs a component, controllers, or both".to_owned()
+            ),
+            (
+                ErrorCode::SchemaViolation,
+                "props belong to a component; this entry has none".to_owned()
+            ),
+            (
+                ErrorCode::SchemaViolation,
+                "props/bogus: the property \"bogus\" is not allowed".to_owned()
+            ),
+        ]
+    );
+    let unbound = only(&single("    component: view.table\n"));
+    assert_eq!(unbound.code, ErrorCode::BindingUnresolvable);
+    assert_eq!(unbound.message, "view.table needs a bind");
+}
+
+#[test]
+fn shapes_must_fit() {
+    let error = only(&single(
+        "    component: view.image_canvas\n    bind: { item: \"brand_asset/honolulu-shoreline-reference\" }\n",
+    ));
+    assert_eq!(error.code, ErrorCode::ShapeMismatch);
+    assert_eq!(error.suggestions, vec!["asset: content"]);
+    assert_eq!(error.expected.as_deref(), Some("asset(image/*)"));
+    let error = only(&single(
+        "    component: view.gallery\n    bind: { item: \"game.sprite/hero\" }\n",
+    ));
+    assert_eq!(error.suggestions, Vec::<String>::new());
+    let error = only(
+        &single("    component: view.image_canvas\n    bind: { selection: s }\n")
+            .replace("components:", "selections:\n  s: {}\ncomponents:"),
+    );
+    assert_eq!(error.suggestions, Vec::<String>::new());
+}
+
+#[test]
+fn bindings_resolve_through_the_model() {
+    let cases: Vec<(&str, ErrorCode, &str)> = vec![
+        (
+            "{ item: \"game.sprite/heroo\" }",
+            ErrorCode::BindingUnresolvable,
+            "there is no item \"game.sprite/heroo\"",
+        ),
+        (
+            "{ item: level_1 }",
+            ErrorCode::BindingUnresolvable,
+            "there is no item \"level_1\"; an item key is kind/id",
+        ),
+        (
+            "{ item: \"ghost/x\" }",
+            ErrorCode::BindingUnresolvable,
+            "there is no kind \"ghost\"",
+        ),
+        (
+            "{ items: [tsk] }",
+            ErrorCode::BindingUnresolvable,
+            "there is no kind \"tsk\"",
+        ),
+        (
+            "{ items: [task, { stats: open }] }",
+            ErrorCode::BindingUnresolvable,
+            "task has no field \"stats\" to filter on",
+        ),
+        (
+            "{ linked: [\"game.sprite/hero\", frame] }",
+            ErrorCode::BindingUnresolvable,
+            "game.sprite has no link \"frame\"",
+        ),
+        (
+            "{ linked: [\"game.sprite/nope\", frames] }",
+            ErrorCode::BindingUnresolvable,
+            "there is no item \"game.sprite/nope\"",
+        ),
+        (
+            "{ field: [\"game.sprite/hero\", nope] }",
+            ErrorCode::SchemaViolation,
+            "field path \"nope\": it doesn't start with \"/\"",
+        ),
+        (
+            "{ field: [\"game.sprite/hero\", /nmae] }",
+            ErrorCode::BindingUnresolvable,
+            "there is no field \"/nmae\"",
+        ),
+        (
+            "{ field: [\"game.sprite/hero\", \"/a~2\"] }",
+            ErrorCode::SchemaViolation,
+            "field path \"/a~2\": every \"~\" must be followed by 0 or 1 (\"~0\" means \"~\" and \"~1\" means \"/\")",
+        ),
+        (
+            "{ field: [\"game.sprite/nope\", /name] }",
+            ErrorCode::BindingUnresolvable,
+            "there is no item \"game.sprite/nope\"",
+        ),
+        (
+            "{ log: { item: \"task/nope\" } }",
+            ErrorCode::BindingUnresolvable,
+            "there is no item \"task/nope\"",
+        ),
+        (
+            "{ log: { kind: tsk } }",
+            ErrorCode::BindingUnresolvable,
+            "there is no kind \"tsk\"",
+        ),
+        (
+            "{ item: \"game.sprite/hero\", asset: frmes }",
+            ErrorCode::AssetUnavailable,
+            "game.sprite has no asset slot \"frmes\"",
+        ),
+        (
+            "{ field: [\"game.sprite/hero\", /name], asset: frames }",
+            ErrorCode::ShapeMismatch,
+            "asset: narrows an item to one of its parts; this binding is text",
+        ),
+        (
+            "{ field: [\"doc/readme\", /tags], asset: text }",
+            ErrorCode::ShapeMismatch,
+            "asset: narrows an item to one of its parts; this binding is collection(text)",
+        ),
+        (
+            "{ item: \"game.sprite/hero\", transform: [tf.nope] }",
+            ErrorCode::UnknownTransform,
+            "there is no transform \"tf.nope\"",
+        ),
+        (
+            "{ item: \"game.sprite/hero\", transform: [tf.ocr] }",
+            ErrorCode::ShapeMismatch,
+            "tf.ocr can't take this: expected asset(image/*), got record{fps: number, name: text, size: record{h: number, w: number}}",
+        ),
+    ];
+    for (bind, code, message) in cases {
+        let yaml = single(&format!(
+            "    component: view.web\n    props: {{ entry: x }}\n    bind: {bind}\n"
+        ));
+        let found = errors(&yaml);
+        assert_eq!(found.len(), 1, "{bind}: {found:#?}");
+        assert_eq!(
+            (found[0].code, found[0].message.as_str()),
+            (code, message),
+            "{bind}"
+        );
+    }
+    let near = only(&single(
+        "    component: view.field_grid\n    bind: { field: [\"game.sprite/hero\", /nmae] }\n",
+    ));
+    assert_eq!(near.suggestions, vec!["/name"]);
+}
+
+#[test]
+fn bindings_that_resolve() {
+    let good = [
+        ("view.table", "{ items: [task, { status: open }] }"),
+        ("view.table", "{ items: [tile, { anything: 1 }] }"),
+        ("view.text_doc", "{ field: [\"report/weekly\", /summary] }"),
+        (
+            "view.log",
+            "{ log: { item: \"command/test\", kind: command, limit: 5 } }",
+        ),
+        ("view.log", "{ log: }"),
+        (
+            "view.gallery",
+            "{ linked: [\"level/level-1\", tiles], asset: image }",
+        ),
+        (
+            "view.gallery",
+            "{ linked: [\"brand_asset/honolulu-shoreline-reference\", related] }",
+        ),
+        (
+            "view.table",
+            "{ items: [task], transform: [{ tf: tf.tabulate, columns: [title] }] }",
+        ),
+        (
+            "view.chart",
+            "{ items: [task], transform: [{ tf: tf.series_extract, x: title, y: status }] }",
+        ),
+        (
+            "view.gallery",
+            "{ item: \"game.sprite/hero\", asset: frames, transform: [tf.sprite_frames_split] }",
+        ),
+    ];
+    for (component, bind) in good {
+        let yaml = single(&format!("    component: {component}\n    bind: {bind}\n"));
+        assert_eq!(errors(&yaml), vec![], "{component} {bind}");
+    }
+    let bad_params = only(&single(
+        "    component: view.chart\n    bind: { items: [task], transform: [{ tf: tf.series_extract, x: title }] }\n",
+    ));
+    assert_eq!(bad_params.message, "params: it needs the property \"y\"");
+}
+
+#[test]
+fn selection_bindings() {
+    let decls = "  one: { kind: game.sprite }\n  many: { kind: task, cardinality: many }\n  any: {}\n  region: { of: main }\n";
+    let good = [
+        ("view.field_grid", "{ item: $one }"),
+        ("view.table", "{ selection: many }"),
+        ("view.field_grid", "{ selection: one }"),
+        ("view.image_canvas", "{ item: $one, asset: frames }"),
+        ("view.image_canvas", "{ item: $any, asset: whatever }"),
+        ("view.gallery", "{ selection: many, asset: nope }"),
+        ("view.gallery", "{ linked: [$any, frames] }"),
+        ("view.web", "{ field: [$any, /deep/path] }"),
+        ("view.gallery", "{ linked: [$one, frames] }"),
+    ];
+    for (component, bind) in good {
+        let props = if component == "view.web" {
+            "    props: { entry: x }\n"
+        } else {
+            ""
+        };
+        let yaml = with_selections(
+            decls,
+            &format!("    component: {component}\n{props}    bind: {bind}\n"),
+        );
+        let found: Vec<PanelError> = errors(&yaml)
+            .into_iter()
+            .filter(|e| {
+                e.code != ErrorCode::ShapeMismatch || !e.message.contains("region selector")
+            })
+            .collect();
+        let relevant: Vec<&PanelError> = found
+            .iter()
+            .filter(|e| e.code != ErrorCode::AssetUnavailable)
+            .collect();
+        if bind.contains("asset: nope") {
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].code, ErrorCode::AssetUnavailable);
+        } else {
+            assert_eq!(relevant, Vec::<&PanelError>::new(), "{component} {bind}");
+        }
+    }
+    let bad = [
+        (
+            "{ item: $nope }",
+            ErrorCode::UnknownSelection,
+            "$nope is not a declared selection",
+        ),
+        (
+            "{ item: $region }",
+            ErrorCode::UnknownSelection,
+            "$region is a region selection; bind its item, and pass $region to a pack as its slice",
+        ),
+        (
+            "{ item: $many }",
+            ErrorCode::ShapeMismatch,
+            "$many holds many items; item: needs one",
+        ),
+        (
+            "{ selection: nope }",
+            ErrorCode::UnknownSelection,
+            "$nope is not a declared selection",
+        ),
+    ];
+    for (bind, code, message) in bad {
+        let yaml = with_selections(
+            decls,
+            &format!("    component: view.image_canvas\n    bind: {bind}\n"),
+        );
+        let error = only(&yaml);
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (code, message),
+            "{bind}"
+        );
+    }
+}
+
+#[test]
+fn packs_exist_and_apply() {
+    let unknown = only(&single("    component: view.field_grid\n    bind: { item: \"task/x\" }\n    controllers: [ctl.feild_edit]\n").replace("task/x", "game.sprite/hero"));
+    assert_eq!(unknown.code, ErrorCode::UnknownPack);
+    assert_eq!(unknown.suggestions[0], "ctl.field_edit");
+    assert_eq!(unknown.at.pack.as_deref(), Some("ctl.feild_edit"));
+    let wrong = only(&single(
+        "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    controllers: [ctl.tile_paint]\n",
+    ));
+    assert_eq!(wrong.code, ErrorCode::PackNotApplicable);
+    assert_eq!(
+        wrong.suggestions,
+        vec!["ctl.annotate", "ctl.create", "ctl.field_edit"]
+    );
+    let near = only(&single(
+        "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    controllers: [ctl.text_edit]\n",
+    ));
+    assert_eq!(near.suggestions, vec!["ctl.field_edit"]);
+    let header = "panel_id: p\ntitle: P\nlayout: main\nheader:\n  - controllers: [ctl.navigate]\ncomponents:\n  - slot: main\n    component: view.web\n    props: { entry: x }\n";
+    let error = only(header);
+    assert_eq!(error.code, ErrorCode::PackNotApplicable);
+    assert_eq!(
+        error.suggestions,
+        vec!["ctl.create", "ctl.invoke", "ctl.run"]
+    );
+    let on_unknown = problems(&single(
+        "    component: view.nope\n    controllers: [ctl.navigate]\n",
+    ));
+    assert_eq!(on_unknown.len(), 1);
+}
+
+#[test]
+fn pack_params_requires_and_emits() {
+    let params = only(&single(
+        "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    controllers: [{ pack: ctl.field_edit, fields: 3 }]\n",
+    ));
+    assert_eq!(
+        params.message,
+        "params/fields: a number 3 is not of type array"
+    );
+    let requires = only(&single(
+        "    component: view.text_doc\n    bind: { item: \"doc/readme\", asset: text }\n    controllers: [ctl.text_edit]\n",
+    ));
+    assert_eq!(requires.code, ErrorCode::ShapeMismatch);
+    assert!(
+        requires
+            .message
+            .starts_with("ctl.text_edit needs a different binding")
+    );
+    let derived = only(&single(
+        "    component: view.field_grid\n    bind: { item: \"report/weekly\" }\n    controllers: [ctl.field_edit, ctl.annotate]\n",
+    ));
+    assert_eq!(derived.code, ErrorCode::MutationNotPermitted);
+    assert_eq!(
+        derived.message,
+        "ctl.field_edit emits SetField, which derived report items refuse"
+    );
+    let web = problems(&single(
+        "    component: view.web\n    bind: { item: \"archive/old\" }\n    props: { entry: x }\n    controllers: [{ pack: ctl.web_bridge, emits: [SetField, Nonsense] }]\n",
+    ));
+    assert_eq!(web.len(), 2, "{web:#?}");
+    assert_eq!(web[1].0, ErrorCode::MutationNotPermitted);
+    let web_ok = single(
+        "    component: view.web\n    bind: { item: \"archive/old\" }\n    props: { entry: x }\n    controllers: [{ pack: ctl.web_bridge, emits: [Annotate] }, ctl.navigate]\n",
+    );
+    assert_eq!(problems(&web_ok).len(), 1);
+    let unknown_kind = only(&single(
+        "    component: view.web\n    props: { entry: x }\n    controllers: [{ pack: ctl.create, kind: tsk }]\n",
+    ));
+    assert_eq!(unknown_kind.code, ErrorCode::BindingUnresolvable);
+    assert_eq!(unknown_kind.suggestions, vec!["task"]);
+    let locked = only(&single(
+        "    component: view.web\n    props: { entry: x }\n    controllers: [{ pack: ctl.create, kind: archive }]\n",
+    ));
+    assert_eq!(locked.code, ErrorCode::MutationNotPermitted);
+    let no_kind_bound = single(
+        "    component: view.web\n    props: { entry: x }\n    controllers: [ctl.annotate, { pack: ctl.invoke, agent: a, label: Go }]\n",
+    );
+    assert_eq!(errors(&no_kind_bound), vec![]);
+}
+
+#[test]
+fn packs_name_declared_selections() {
+    let decls = "  asset: { kind: brand_asset }\n  task: { kind: task }\n  region: { of: main }\n  elsewhere: { of: other }\n";
+    let canvas = "    component: view.image_canvas\n    bind: { item: \"brand_asset/honolulu-shoreline-reference\", asset: content }\n";
+    let table = "    component: view.table\n    bind: { items: [brand_asset] }\n";
+    let cases: Vec<(&str, &str, ErrorCode, &str)> = vec![
+        (
+            table,
+            "{ pack: ctl.select, into: nope }",
+            ErrorCode::UnknownSelection,
+            "into: names no declared selection \"nope\"",
+        ),
+        (
+            table,
+            "{ pack: ctl.select, into: region }",
+            ErrorCode::UnknownSelection,
+            "ctl.select writes items, but region holds a region",
+        ),
+        (
+            table,
+            "{ pack: ctl.select, into: task }",
+            ErrorCode::ShapeMismatch,
+            "task holds task items, but this writes brand_asset items",
+        ),
+        (
+            canvas,
+            "{ pack: ctl.select_region, into: asset }",
+            ErrorCode::UnknownSelection,
+            "ctl.select_region writes a region, but asset holds items",
+        ),
+        (
+            canvas,
+            "{ pack: ctl.select_region, into: elsewhere }",
+            ErrorCode::UnknownSelection,
+            "elsewhere selects in other, not here",
+        ),
+        (
+            canvas,
+            "{ pack: ctl.invoke, agent: a, slice: $nope }",
+            ErrorCode::UnknownSelection,
+            "slice: names no declared selection \"nope\"",
+        ),
+        (
+            canvas,
+            "{ pack: ctl.create, kind: brand_asset, select: task }",
+            ErrorCode::ShapeMismatch,
+            "task holds brand_asset items, but this writes brand_asset items",
+        ),
+    ];
+    for (component, pack, code, message) in cases {
+        let yaml = format!(
+            "panel_id: p\ntitle: P\nlayout: {{ split: {{ direction: horizontal, a: main, b: other }} }}\nselections:\n{decls}components:\n  - slot: main\n{component}    controllers: [{pack}]\n  - slot: other\n    component: view.image_canvas\n    bind: {{ item: \"game.sprite/hero\", asset: frames }}\n"
+        );
+        let found: Vec<(ErrorCode, String)> = problems(&yaml);
+        let message = message.replace("task holds brand_asset items", "task holds task items");
+        assert_eq!(found, vec![(code, message.clone())], "{pack}");
+    }
+    let fine = format!(
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.select_region, into: region }}, {{ pack: ctl.navigate, into: asset }}, {{ pack: ctl.invoke, agent: a, slice: $region, prompt: \"$ is fine\" }}, {{ pack: ctl.create, kind: brand_asset, select: asset }}]\n"
+    )
+    .replace("  elsewhere: { of: other }\n", "");
+    assert_eq!(errors(&fine), vec![]);
+    let unknown_kind_written = single("    component: view.table\n    bind: { items: [task] }\n    controllers: [{ pack: ctl.select, into: any }]\n")
+        .replace("components:", "selections:\n  any: {}\ncomponents:");
+    assert_eq!(errors(&unknown_kind_written), vec![]);
+}
+
+#[test]
+fn an_empty_model_suggests_nothing() {
+    let spec = parse_panel(SPRITE_EDITOR).unwrap();
+    let out = validate(&spec, &Catalog::builtin(), &MemoryModel::new());
+    assert!(
+        out.iter().all(|e| e.code == ErrorCode::BindingUnresolvable),
+        "{out:#?}"
+    );
+    assert_eq!(out.len(), 4);
+}
+
+#[test]
+fn normalized_titles() {
+    assert_eq!(normalize("  Hero   Sprite "), "hero sprite");
+}

@@ -1,5 +1,5 @@
-//! Media types: what a port carries ([`Mime`]) and what a port accepts
-//! ([`MimePattern`]).
+//! Media types: what an asset is ([`Mime`]) and what a component, pack or
+//! transform accepts ([`MimePattern`]).
 //!
 //! A [`Mime`] is always concrete and normalized: type, subtype, structured
 //! suffix and parameter names are lowercase, parameters are sorted, and the
@@ -9,9 +9,10 @@
 //!
 //! A [`MimePattern`] is `*/*`, `type/*` or a concrete type. Matching
 //! ignores the `schema` parameter: whether two schemas fit is a separate,
-//! structural check. An accepted
-//! type with no suffix also matches a producer whose suffix names it, so an
-//! accepted `application/json` takes `application/vnd.pipeui.table+json`.
+//! structural check. An accepted type with no suffix also matches a
+//! producer whose suffix names it, so an accepted `application/json` takes
+//! `application/vnd.pipeui.table+json`. [`MimePattern::covers`] says
+//! whether one pattern takes everything another does.
 
 use std::collections::BTreeMap;
 use std::fmt;

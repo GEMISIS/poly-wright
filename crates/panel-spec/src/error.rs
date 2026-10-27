@@ -261,11 +261,11 @@ impl PanelError {
 
 impl fmt::Display for PanelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.code)?;
+        let mut line = self.code.name().to_owned();
         if !self.at.is_empty() {
-            write!(f, " at {}", self.at)?;
+            line.push_str(&format!(" at {}", self.at));
         }
-        write!(f, ": {}", self.message)?;
+        line.push_str(&format!(": {}", self.message));
         let mut tail = Vec::new();
         if let Some(expected) = &self.expected {
             tail.push(format!("expected {expected}"));
@@ -278,9 +278,9 @@ impl fmt::Display for PanelError {
             tail.push(format!("did you mean {}?", quoted.join(" or ")));
         }
         if !tail.is_empty() {
-            write!(f, " ({})", tail.join("; "))?;
+            line.push_str(&format!(" ({})", tail.join("; ")));
         }
-        Ok(())
+        f.write_str(&line)
     }
 }
 

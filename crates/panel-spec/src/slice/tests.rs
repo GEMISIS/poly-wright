@@ -1,1 +1,303 @@
-//! Tests.
+//! Tests for slices, view state and mutations: their JSON forms are the
+//! wire format, so they are pinned here.
+
+use serde_json::json;
+
+use super::*;
+
+/// Every mutation, one of each kind, in [`MutationKind::ALL`] order.
+fn every_mutation() -> Vec<Mutation> {
+    let item = || "k/1".to_owned();
+    let slot = || "content".to_owned();
+    vec![
+        Mutation::CreateItem {
+            kind: "k".into(),
+            id: Some("1".into()),
+            fields: Map::new(),
+        },
+        Mutation::SetField {
+            item: item(),
+            path: "/a".into(),
+            value: json!(1),
+        },
+        Mutation::SetAsset {
+            item: item(),
+            slot: slot(),
+            path: "a.png".into(),
+        },
+        Mutation::AddLink {
+            from: item(),
+            link: "l".into(),
+            to: "k/2".into(),
+        },
+        Mutation::RemoveLink {
+            from: item(),
+            link: "l".into(),
+            to: "k/2".into(),
+        },
+        Mutation::DeleteItem { item: item() },
+        Mutation::Annotate {
+            item: item(),
+            note: "n".into(),
+            region: Some(Region::TextRange { start: 0, end: 2 }),
+        },
+        Mutation::RegisterType {
+            kind: "k".into(),
+            definition: json!({}),
+        },
+        Mutation::MergeItems {
+            survivor: item(),
+            duplicate: "k/2".into(),
+        },
+        Mutation::MarkDuplicate {
+            item: "k/2".into(),
+            of: item(),
+        },
+        Mutation::AddEditLayer {
+            item: item(),
+            slot: slot(),
+            layer: EditLayer {
+                id: "l1".into(),
+                kind: LayerKind::Strokes,
+                payload: json!([]),
+                visible: true,
+            },
+        },
+        Mutation::UpdateLayer {
+            item: item(),
+            slot: slot(),
+            layer: "l1".into(),
+            payload: json!([1]),
+        },
+        Mutation::RemoveLayer {
+            item: item(),
+            slot: slot(),
+            layer: "l1".into(),
+        },
+        Mutation::SetLayerVisibility {
+            item: item(),
+            slot: slot(),
+            layer: "l1".into(),
+            visible: false,
+        },
+        Mutation::CommitAsset {
+            item: item(),
+            slot: slot(),
+        },
+        Mutation::DiscardWorkingCopy {
+            item: item(),
+            slot: slot(),
+        },
+    ]
+}
+
+#[test]
+fn mutations_know_their_kind_and_subject() {
+    let all = every_mutation();
+    let kinds: Vec<MutationKind> = all.iter().map(Mutation::kind).collect();
+    assert_eq!(kinds, MutationKind::ALL.to_vec());
+    let subjects: Vec<&str> = all.iter().map(Mutation::subject).collect();
+    assert_eq!(subjects[0], "k");
+    assert_eq!(subjects[7], "k");
+    assert_eq!(subjects[9], "k/2");
+    assert!(
+        subjects
+            .iter()
+            .enumerate()
+            .all(|(i, s)| matches!(i, 0 | 7 | 9) || *s == "k/1")
+    );
+    for (mutation, kind) in all.iter().zip(MutationKind::ALL) {
+        let value = serde_json::to_value(mutation).unwrap();
+        assert_eq!(value["op"], json!(kind), "{value}");
+        assert_eq!(
+            serde_json::from_value::<Mutation>(value).unwrap(),
+            *mutation
+        );
+    }
+    let authored: Vec<MutationKind> = MutationKind::ALL
+        .into_iter()
+        .filter(|k| k.edits_authored())
+        .collect();
+    assert_eq!(authored.len(), 8);
+}
+
+#[test]
+fn the_wire_format_is_pinned() {
+    let set = Mutation::SetField {
+        item: "k/1".into(),
+        path: "/a".into(),
+        value: json!(true),
+    };
+    assert_eq!(
+        serde_json::to_value(&set).unwrap(),
+        json!({"op": "SetField", "item": "k/1", "path": "/a", "value": true})
+    );
+    let layer: EditLayer =
+        serde_json::from_value(json!({"id": "l", "kind": "transform_op"})).unwrap();
+    assert!(layer.visible);
+    assert_eq!(layer.payload, Value::Null);
+    assert_eq!(
+        json!(Actor::Agent {
+            id: "a".into(),
+            run: None
+        }),
+        json!({"type": "agent", "id": "a"})
+    );
+    for actor in [
+        Actor::User,
+        Actor::External,
+        Actor::System,
+        Actor::Agent {
+            id: "a".into(),
+            run: Some("r".into()),
+        },
+    ] {
+        let value = json!(actor);
+        assert_eq!(serde_json::from_value::<Actor>(value).unwrap(), actor);
+    }
+    for origin in [
+        Origin::Panel { id: "p".into() },
+        Origin::Run { id: "r".into() },
+        Origin::Watcher,
+        Origin::Placement { run: "r".into() },
+    ] {
+        let value = json!(origin);
+        assert_eq!(serde_json::from_value::<Origin>(value).unwrap(), origin);
+    }
+    assert_eq!(json!(Origin::Watcher), json!({"type": "watcher"}));
+}
+
+#[test]
+fn slices() {
+    let mut item = SliceItem::new("k", "1");
+    item.parts.push(SlicePart {
+        slot: "content".into(),
+        path: Some("a.png".into()),
+        mime: Some("image/png".into()),
+        sha256: None,
+        status: PartStatus::Made,
+    });
+    assert_eq!(item.key, "k/1");
+    assert_eq!(item.part("content").unwrap().status, PartStatus::Made);
+    assert!(item.part("nope").is_none());
+    let entry = LogEntry {
+        seq: 1,
+        at: "2026-10-27T00:00:00Z".into(),
+        actor: Actor::User,
+        origin: Origin::Panel { id: "p".into() },
+        mutation: Mutation::DeleteItem { item: "k/1".into() },
+    };
+    for slice in [
+        ModelSlice::Empty {
+            hint: "Select an asset".into(),
+        },
+        ModelSlice::Pending,
+        ModelSlice::Item { item: item.clone() },
+        ModelSlice::Asset {
+            item: item.clone(),
+            slot: "content".into(),
+        },
+        ModelSlice::Collection {
+            items: vec![item.clone()],
+        },
+        ModelSlice::Field {
+            item: "k/1".into(),
+            path: "/a".into(),
+            value: json!(1),
+        },
+        ModelSlice::Log {
+            entries: vec![entry],
+        },
+        ModelSlice::Value { value: json!([1]) },
+    ] {
+        let value = serde_json::to_value(&slice).unwrap();
+        assert_eq!(serde_json::from_value::<ModelSlice>(value).unwrap(), slice);
+    }
+    let derived: SliceItem = serde_json::from_value(json!({
+        "key": "k/2", "kind": "k", "version": 3, "policy": "derived", "derived": true, "pending": true,
+        "parts": [{"slot": "s"}]
+    }))
+    .unwrap();
+    assert_eq!(derived.policy, EditPolicy::Derived);
+    assert_eq!(derived.parts[0].status, PartStatus::Missing);
+    assert_eq!(json!(PartStatus::Pending), json!("pending"));
+    assert_eq!(json!(PartStatus::Stale), json!("stale"));
+}
+
+#[test]
+fn view_state() {
+    let mut state = ViewState::default();
+    assert_eq!(state.selected("asset"), &[] as &[String]);
+    state.select("asset", vec!["k/1".into()]);
+    assert_eq!(state.selected("asset"), &["k/1".to_owned()]);
+    assert_eq!(state.region("asset"), None);
+    state.selections.insert(
+        "region".into(),
+        SelectionValue::Region(Region::Rect {
+            x: 1.0,
+            y: 2.0,
+            w: 3.0,
+            h: 4.0,
+        }),
+    );
+    assert_eq!(state.region("region").unwrap().shape(), RegionShape::Rect);
+    assert_eq!(state.selected("region"), &[] as &[String]);
+    assert_eq!(state.region("nope"), None);
+    state.scroll.insert("main".into(), [0.0, 10.0]);
+    state.playback.insert(
+        "main".into(),
+        Playback {
+            position_ms: 5,
+            playing: true,
+        },
+    );
+    state.components.insert("main".into(), json!({"zoom": 2}));
+    let value = serde_json::to_value(&state).unwrap();
+    assert_eq!(value["selections"]["asset"], json!({"items": ["k/1"]}));
+    assert_eq!(value["selections"]["region"]["shape"], json!("rect"));
+    assert_eq!(serde_json::from_value::<ViewState>(value).unwrap(), state);
+    let regions = [
+        Region::Mask {
+            width: 2,
+            height: 1,
+            runs: vec![1, 1],
+        },
+        Region::CellRange {
+            row0: 0,
+            col0: 0,
+            row1: 1,
+            col1: 1,
+        },
+        Region::TextRange { start: 0, end: 1 },
+        Region::TimeRange {
+            start_ms: 0,
+            end_ms: 1,
+        },
+        Region::Subset {
+            items: vec!["k/1".into()],
+        },
+        Region::NodeSet {
+            nodes: vec!["n".into()],
+        },
+    ];
+    let shapes: Vec<RegionShape> = regions.iter().map(Region::shape).collect();
+    assert_eq!(
+        shapes,
+        [
+            RegionShape::Mask,
+            RegionShape::CellRange,
+            RegionShape::TextRange,
+            RegionShape::TimeRange,
+            RegionShape::Subset,
+            RegionShape::NodeSet
+        ]
+    );
+    for region in regions {
+        let value = SelectionValue::Region(region);
+        let json = serde_json::to_value(&value).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SelectionValue>(json).unwrap(),
+            value
+        );
+    }
+}

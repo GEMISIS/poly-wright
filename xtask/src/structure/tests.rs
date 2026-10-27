@@ -628,6 +628,20 @@ fn pipeui_core_stays_ui_agnostic_and_sans_io() {
 }
 
 #[test]
+fn panel_crates_follow_the_pipeui_rules() {
+    let spec = named(
+        "panel-spec",
+        "[dependencies]\negui = \"0.37\"\npolywright-core = { workspace = true }\n",
+    );
+    let found = pipeui_violations(&[spec]).unwrap();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains("panel-spec is UI-agnostic"), "{found:?}");
+    assert!(found[1].contains("stay reusable"), "{found:?}");
+    let egui = named("panel-egui", "[dependencies]\negui = \"0.37\"\n");
+    assert!(pipeui_violations(&[egui]).unwrap().is_empty());
+}
+
+#[test]
 fn a_malformed_pipeui_manifest_is_an_error() {
     let broken = Member {
         path: "crates/pipeui-core".to_owned(),
