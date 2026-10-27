@@ -68,6 +68,22 @@ fn a_command_shows_what_it_runs_and_how_it_last_went() {
 }
 
 #[test]
+fn an_asset_slice_is_the_item_it_came_from() {
+    let slice = ModelSlice::Asset {
+        item: item(
+            "agent",
+            "maker",
+            json!({"name": "Maker", "status": "ready"}),
+        ),
+        slot: "avatar".into(),
+    };
+    let harness = view_harness(AgentStatus, ViewBench::new(slice.clone()), size());
+    assert!(harness.query_by_label("Maker:").is_some());
+    let harness = view_harness(Command, ViewBench::new(slice), size());
+    assert!(harness.query_by_label("Maker").is_some());
+}
+
+#[test]
 fn the_summary_and_last_status_read_the_usual_fields() {
     let one = item(
         "command",

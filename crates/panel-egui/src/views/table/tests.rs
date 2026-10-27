@@ -148,6 +148,47 @@ fn a_table_shows_its_rows_and_reports_a_click() {
 }
 
 #[test]
+fn a_garbled_saved_sort_is_no_sort() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.state = json!({"sort": ["not a column"]});
+    let harness = view_harness(Table, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "App icon")
+            .is_some()
+    );
+}
+
+#[test]
+fn dropping_a_dragged_row_over_nothing_reorders_nothing() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.needs.reorder = true;
+    let mut harness = view_harness(Table, bench, size());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run_ok();
+    // Away from every row, then released.
+    let away = egui::pos2(from.x, from.y + 300.0);
+    for step in 1..=4 {
+        harness.hover_at(from + (away - from) * (step as f32 / 4.0));
+        harness.run_ok();
+    }
+    harness.drop_at(away);
+    harness.run_ok();
+    assert!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .all(|response| response.reorder.is_none())
+    );
+}
+
+#[test]
 fn the_selected_rows_are_marked() {
     let mut bench = ViewBench::new(brand_collection());
     bench.selected = vec!["brand_asset/logo".into()];

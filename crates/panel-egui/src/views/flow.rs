@@ -266,9 +266,6 @@ fn edge_line(
     at: &dyn Fn(pipeui_graph::Point) -> Pos2,
 ) {
     let points: Vec<Pos2> = route.points.iter().map(|point| at(*point)).collect();
-    if points.len() < 2 {
-        return;
-    }
     let width = if edge.stroke == EdgeStroke::Thick {
         2.5
     } else {
@@ -280,12 +277,16 @@ fn edge_line(
     } else {
         painter.line(points.clone(), stroke);
     }
-    let last = points.len() - 1;
+    // The first and last segments, if the route has any.
     if edge.arrows != Arrows::None {
-        arrowhead(painter, stroke, points[last], points[last - 1]);
+        for end in points.windows(2).last().into_iter() {
+            arrowhead(painter, stroke, end[1], end[0]);
+        }
     }
     if edge.arrows == Arrows::Both {
-        arrowhead(painter, stroke, points[0], points[1]);
+        for start in points.windows(2).next().into_iter() {
+            arrowhead(painter, stroke, start[0], start[1]);
+        }
     }
     if let Some(label) = route.label.filter(|_| edge.label.is_some()) {
         let rect = Rect::from_min_max(at(label.min), at(label.max));
@@ -303,9 +304,6 @@ fn edge_line(
 /// An arrowhead at `tip`, pointing away from `from`.
 fn arrowhead(painter: &egui::Painter, stroke: Stroke, tip: Pos2, from: Pos2) {
     let direction = (tip - from).normalized();
-    if !direction.x.is_finite() {
-        return;
-    }
     let side = vec2(-direction.y, direction.x);
     let back = tip - direction * 8.0;
     painter.add(egui::Shape::convex_polygon(

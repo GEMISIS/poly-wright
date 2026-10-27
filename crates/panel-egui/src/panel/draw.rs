@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
 use panel_spec::Source;
-use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
 use serde_json::{Value, json};
 
@@ -277,11 +276,12 @@ impl PanelView {
                 return;
             }
             let registry = Arc::clone(&self.registry);
+            // Every instance was resolved before drawing; the placeholder
+            // is only what a lookup falls back to.
             let slice = self
                 .slices
                 .get(&instance.id)
-                .cloned()
-                .unwrap_or_else(|| Arc::new(ModelSlice::Pending));
+                .map_or(Arc::clone(&self.placeholder), Arc::clone);
             let mut needs = ViewNeeds::default();
             for attached in &instance.packs {
                 registry

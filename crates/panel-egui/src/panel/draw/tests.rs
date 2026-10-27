@@ -99,6 +99,13 @@ fn tabs_show_one_content_at_a_time_and_remember_which() {
 }
 
 #[test]
+fn tabs_with_no_tabs_draw_nothing() {
+    let yaml = spec("{ tabs: [] }", &[("a", "logo")]);
+    let harness = run(&yaml, 800.0);
+    assert!(harness.query_by_label("Primary logo").is_some());
+}
+
+#[test]
 fn a_grid_drops_columns_when_the_room_is_short() {
     let yaml = spec(
         "{ grid: { rows: 2, cols: 2, cells: [a, b, c, d] } }",

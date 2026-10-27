@@ -129,6 +129,23 @@ fn the_selected_item_is_marked_and_the_path_prop_is_followed() {
 }
 
 #[test]
+fn an_asset_slice_is_a_one_node_tree() {
+    let harness = view_harness(
+        Tree,
+        ViewBench::new(ModelSlice::Asset {
+            item: item("file", "a/b.txt", json!({})),
+            slot: "content".into(),
+        }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TreeItem, "b.txt")
+            .is_some()
+    );
+}
+
+#[test]
 fn one_item_is_a_one_node_tree_and_the_wrong_slices_say_so() {
     let harness = view_harness(
         Tree,

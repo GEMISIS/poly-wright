@@ -112,6 +112,23 @@ fn markdown_blocks_draw_and_code_draws_as_code() {
 }
 
 #[test]
+fn an_asset_slice_shows_its_items_text_and_a_field_that_is_not_text_shows_as_json() {
+    let asset = ModelSlice::Asset {
+        item: item("doc", "readme", json!({"body": "From the asset"})),
+        slot: "text".into(),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(asset), size());
+    assert!(harness.query_by_label("From the asset").is_some());
+    let number = ModelSlice::Field {
+        item: "doc/x".into(),
+        path: "/n".into(),
+        value: json!(42),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(number), size());
+    assert!(harness.query_by_label("42").is_some());
+}
+
+#[test]
 fn a_read_only_document_has_no_tabs_or_inputs() {
     let harness = view_harness(
         TextDoc,

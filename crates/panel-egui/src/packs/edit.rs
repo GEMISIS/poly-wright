@@ -59,7 +59,8 @@ fn set_fields(response: &ViewResponse) -> PackOutput {
 
 /// The caption that tells why editing is off.
 fn show_reason(ui: &mut Ui, cx: &PackCx<'_>, slice: &ModelSlice) -> PackOutput {
-    if let Some(why) = why_not(slice, MutationKind::SetField) {
+    // Only drawn when there is a reason to give.
+    for why in why_not(slice, MutationKind::SetField).into_iter() {
         reason(ui, cx, &format!("Read-only. {why}."));
     }
     PackOutput::default()

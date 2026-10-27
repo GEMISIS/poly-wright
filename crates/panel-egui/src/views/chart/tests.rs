@@ -163,6 +163,23 @@ fn bars_and_areas_draw_and_a_click_on_a_bar_reports_its_item() {
 }
 
 #[test]
+fn a_gap_is_skipped_in_bars_and_shown_as_a_dash_in_the_tooltip() {
+    let bars = ViewBench::new(ModelSlice::Value { value: series() }).props(json!({"kind": "bar"}));
+    let harness = view_harness(Chart, bars, size());
+    assert!(harness.query_by_label("Bar chart of pass, fail").is_some());
+    let mut harness = view_harness(
+        Chart,
+        ViewBench::new(ModelSlice::Value { value: series() }),
+        size(),
+    );
+    let rect = harness.get_by_label("Line chart of pass, fail").rect();
+    // The last label has no value for `pass`.
+    harness.hover_at(egui::pos2(rect.right() - 20.0, rect.center().y));
+    harness.run_ok();
+    assert!(harness.query_by_label("pass: -").is_some());
+}
+
+#[test]
 fn a_long_series_has_no_markers_and_gaps_break_the_line() {
     let values: Vec<f64> = (0..40).map(|n| f64::from(n % 7)).collect();
     let harness = view_harness(

@@ -174,12 +174,14 @@ pub fn drag_item(
         state["drag"] = Value::String(key.to_owned());
     }
     let dragging = state.get("drag").and_then(Value::as_str).is_some();
+    let pass = ui.ctx().cumulative_pass_nr();
     let over = ui
         .ctx()
         .pointer_latest_pos()
         .is_some_and(|at| response.rect.contains(at));
     if dragging && over {
         state["over"] = Value::from(index);
+        state["over_pass"] = Value::from(pass);
     }
     if dragging && state.get("over") == Some(&Value::from(index)) {
         let y = response.rect.top();
@@ -190,17 +192,19 @@ pub fn drag_item(
         );
     }
     if response.drag_stopped() && state.get("drag").and_then(Value::as_str) == Some(key) {
-        let to = state.get("over").and_then(Value::as_u64);
-        if let Some(to) = to {
-            out.reorder = Some(Reorder {
-                key: key.to_owned(),
-                to: to as usize,
-            });
-        }
-        if let Some(map) = state.as_object_mut() {
-            map.remove("drag");
-            map.remove("over");
-        }
+        // Only a place the pointer was over just now is where it dropped.
+        let fresh = state
+            .get("over_pass")
+            .and_then(Value::as_u64)
+            .is_some_and(|then| pass.saturating_sub(then) <= 1);
+        let to = state.get("over").and_then(Value::as_u64).filter(|_| fresh);
+        out.reorder = to.map(|to| Reorder {
+            key: key.to_owned(),
+            to: to as usize,
+        });
+        // Over nothing, nothing was dropped.
+        state["drag"] = Value::Null;
+        state["over"] = Value::Null;
     }
 }
 

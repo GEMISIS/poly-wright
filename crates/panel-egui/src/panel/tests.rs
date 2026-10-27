@@ -101,6 +101,50 @@ fn the_first_frame_asks_each_binding_once_and_a_refresh_asks_again() {
 }
 
 #[test]
+fn two_lists_that_feed_one_selection_pool_their_items() {
+    let yaml = r#"
+panel_id: two
+title: Two
+layout: { split: { direction: horizontal, a: left, b: right } }
+selections:
+  asset: { kind: brand_asset, default: none }
+components:
+  - slot: left
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: right
+    component: view.gallery
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/icon".into()]);
+    let harness = panel_harness(
+        view_of(yaml, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    // The item is in both lists, once in the pool: it stays selected.
+    assert_eq!(
+        harness.state().view.view_state().selected("asset"),
+        ["brand_asset/icon"]
+    );
+}
+
+#[test]
+fn a_click_on_what_is_already_selected_changes_nothing() {
+    let mut harness = harness(None);
+    harness.state_mut().taken();
+    harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .click();
+    harness.run_ok();
+    assert!(harness.state_mut().taken().selections_changed.is_empty());
+}
+
+#[test]
 fn a_view_state_that_did_not_change_says_so() {
     let mut harness = harness(None);
     harness.state_mut().taken();

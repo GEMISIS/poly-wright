@@ -116,6 +116,108 @@ fn the_fields_prop_picks_and_orders_what_is_shown() {
 }
 
 #[test]
+fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
+    let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["ghost", "title"]}));
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("Ghost").is_none());
+}
+
+#[test]
+fn a_field_the_form_cannot_edit_is_never_an_input() {
+    let theme = crate::theme::Theme::default();
+    let host = crate::tests::FakeHost::brand();
+    let needs = ViewNeeds {
+        edits: true,
+        ..ViewNeeds::default()
+    };
+    let item = crate::tests::item("pet", "rex", json!({"legacy": {"x": 1}}));
+    let fields = crate::fields::from_schema(&json!({"properties": {
+        "legacy": {"type": "null"},
+        "home": {"type": "object", "properties": {}}
+    }}));
+    let harness =
+        crate::tests::ui_harness((fields, Value::Null), size(), move |ui, (fields, state)| {
+            let cx = ViewCx {
+                theme: &theme,
+                host: &host,
+                id: egui::Id::unique("g"),
+                needs: &needs,
+                selected: &[],
+                empty_hint: "",
+            };
+            let mut out = ViewResponse::default();
+            sync_drafts(state, &item);
+            let mut grid = Grid {
+                cx: &cx,
+                item: &item,
+                editable: true,
+                state,
+                out: &mut out,
+            };
+            for field in fields.iter() {
+                // Called as if it were editable: it is shown, not edited.
+                grid.input(ui, field, &Value::Null);
+            }
+            assert!(out.edits.is_empty());
+        });
+    assert!(harness.query_by_role(Role::TextInput).is_none());
+}
+
+#[test]
+fn numbers_with_and_without_a_slider_commit_whole_or_fractional() {
+    let mut bench = editable(ModelSlice::Item {
+        item: crate::tests::item("pet", "rex", json!({"ratio": 0.5, "free": 1.5})),
+    });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"type": "object", "properties": {
+            "ratio": {"type": "number", "minimum": 0, "maximum": 1, "x-widget": "slider"},
+            "free": {"type": "number"}
+        }}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    let spin = harness.get_by_role_and_label(Role::SpinButton, "Free");
+    spin.focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Free")
+        .type_text("2.5");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let made = edits(&harness);
+    assert!(
+        made.iter()
+            .any(|edit| edit.path == "/free" && edit.value.is_number()),
+        "{made:?}"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Slider, "Ratio")
+            .is_some()
+    );
+}
+
+#[test]
+fn picking_an_item_for_a_ref_commits_its_key() {
+    let mut harness = view_of_pet();
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Owner")
+        .click();
+    harness.run_ok();
+    harness.get_all_by_label("App icon").last().unwrap().click();
+    harness.run_ok();
+    let made = edits(&harness);
+    let owner = made.iter().find(|edit| edit.path == "/owner").unwrap();
+    assert_eq!(owner.value, json!("brand_asset/icon"));
+}
+
+fn view_of_pet() -> egui_kittest::Harness<'static, ViewBench> {
+    view_harness(FieldGrid, pet_bench(), size())
+}
+
+#[test]
 fn a_view_with_no_fields_says_so() {
     let bench = ViewBench::new(ModelSlice::Item {
         item: crate::tests::item("pet", "bare", json!({})),

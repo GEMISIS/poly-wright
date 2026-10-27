@@ -223,9 +223,7 @@ impl Grid<'_> {
         let original = lookup(&self.item.fields, &field.pointer)
             .cloned()
             .unwrap_or(Value::Null);
-        if let Some(draft) = self.state.get_mut("draft").and_then(Value::as_object_mut) {
-            draft.insert(field.pointer.clone(), value.clone());
-        }
+        self.state["draft"][&field.pointer] = value.clone();
         // What was sent for this version of the item is not sent again, so
         // a settle that lasts two frames makes one edit.
         let sent = self
@@ -234,9 +232,7 @@ impl Grid<'_> {
             .and_then(|sent| sent.get(&field.pointer))
             == Some(&value);
         if commit && value != original && !sent {
-            if let Some(sent) = self.state.get_mut("sent").and_then(Value::as_object_mut) {
-                sent.insert(field.pointer.clone(), value.clone());
-            }
+            self.state["sent"][&field.pointer] = value.clone();
             self.out.edits.push(FieldEdit {
                 item: self.item.key.clone(),
                 path: field.pointer.clone(),

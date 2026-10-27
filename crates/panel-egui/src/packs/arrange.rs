@@ -78,7 +78,8 @@ impl ControllerPack for Arrange {
         _state: &mut ViewState,
         slice: &ModelSlice,
     ) -> PackOutput {
-        if let Some(why) = refused(slice) {
+        // Only drawn when there is a reason to give.
+        for why in refused(slice).into_iter() {
             reason(ui, cx, &why);
         }
         PackOutput::default()

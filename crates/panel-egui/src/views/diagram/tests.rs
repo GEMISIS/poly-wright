@@ -151,6 +151,40 @@ fn a_pan_and_zoom_in_the_state_move_and_scale_the_drawing() {
 }
 
 #[test]
+fn a_garbled_pan_is_no_pan_and_an_empty_group_is_not_framed() {
+    let mut bench = ViewBench::new(text(
+        "flowchart TD\nsubgraph Empty\nend\nA[First] --> B[Second]",
+    ));
+    bench.state = json!({"pan": [1.0], "zoom": "big"});
+    let harness = view_harness(Diagram, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "First")
+            .is_some()
+    );
+    let mut bench = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
+    bench.state = json!({"pan": ["x", "y"]});
+    let harness = view_harness(Diagram, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "First")
+            .is_some()
+    );
+}
+
+#[test]
+fn nodes_panned_out_of_view_are_not_clickable() {
+    let mut bench = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
+    bench.state = json!({"pan": [-5000.0, -5000.0]});
+    let harness = view_harness(Diagram, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "First")
+            .is_none()
+    );
+}
+
+#[test]
 fn a_source_that_cannot_be_drawn_says_why() {
     let harness = view_harness(
         Diagram,
