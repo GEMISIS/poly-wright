@@ -31,6 +31,7 @@ pub mod mdparse;
 pub mod pack;
 pub mod packs;
 pub mod panel;
+pub mod playback;
 pub mod registry;
 pub mod selection;
 pub mod states;
@@ -46,8 +47,8 @@ pub use panel::PanelView;
 pub use registry::Registry;
 pub use theme::Theme;
 pub use view::{
-    ComponentState, FieldEdit, Props, Reorder, ViewComponent, ViewCx, ViewHost, ViewNeeds,
-    ViewResponse,
+    ComponentState, FieldEdit, FrameRequest, Props, Reorder, SurfaceKind, SurfacePlacement,
+    Timeline, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 
 #[cfg(test)]

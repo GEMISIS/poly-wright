@@ -47,6 +47,7 @@ fn cells_show_fields_keys_kinds_statuses_and_gaps() {
         mime: None,
         sha256: None,
         status: PartStatus::Made,
+        working: None,
     });
     assert_eq!(cell(&one, "part_status:content"), "made");
     // A title column of an item with no title field falls back to its name.
@@ -66,6 +67,8 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         needs: &needs,
         selected: &[],
         empty_hint: "",
+        region: None,
+        playback: Default::default(),
     };
     let items = items();
     let named = columns_for(

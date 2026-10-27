@@ -572,6 +572,8 @@ fn the_state_key_names_the_instance_and_the_pack() {
         id: egui::Id::unique("x"),
         attached: &attached,
         decls: &no_decls,
+        binding: None,
+        playback: Default::default(),
     };
     assert_eq!(cx.state_key(), "list/ctl.select");
     let mut state = ViewState::default();
@@ -590,6 +592,8 @@ fn the_state_key_names_the_instance_and_the_pack() {
     );
     let cx = PackCx {
         decls: &decls,
+        binding: None,
+        playback: Default::default(),
         ..cx
     };
     state.select("many", vec!["a".into()]);

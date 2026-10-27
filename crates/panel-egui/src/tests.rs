@@ -111,6 +111,7 @@ impl FakeHost {
             mime: Some("image/png".into()),
             sha256: None,
             status: PartStatus::Made,
+            working: None,
         });
         let logo = item(
             "brand_asset",
@@ -425,6 +426,8 @@ pub(crate) fn view_harness(
                     needs: &bench.needs,
                     selected: &bench.selected,
                     empty_hint: "Nothing here",
+                    region: None,
+                    playback: Default::default(),
                 };
                 let props = Props::new(&bench.props);
                 let response = view.render(ui, &cx, &bench.slice, &props, &mut bench.state);

@@ -12,8 +12,10 @@
 use std::collections::BTreeMap;
 
 use egui::{Id, Ui};
-use panel_spec::slice::{ModelSlice, Mutation, MutationKind, Region, SelectionValue, ViewState};
-use panel_spec::{EditPolicy, PackRef, SelectionDecl};
+use panel_spec::slice::{
+    ModelSlice, Mutation, MutationKind, Playback, Region, SelectionValue, ViewState,
+};
+use panel_spec::{Binding, EditPolicy, PackRef, SelectionDecl};
 
 use crate::theme::Theme;
 use crate::view::{ViewHost, ViewNeeds, ViewResponse};
@@ -99,6 +101,11 @@ pub struct PackCx<'a> {
     pub attached: &'a PackRef,
     /// The panel's declared selections.
     pub decls: &'a BTreeMap<String, SelectionDecl>,
+    /// The component's binding (named bindings expanded), for a pack that
+    /// edits what it points through (the sprite whose frames are shown).
+    pub binding: Option<&'a Binding>,
+    /// Where the component's playhead is now.
+    pub playback: Playback,
 }
 
 impl PackCx<'_> {
