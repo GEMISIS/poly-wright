@@ -1,6 +1,7 @@
 //! Changing an agent on its page: the overview and the picked stage as
 //! fields, a stage's models picked from those that fit, a change the
-//! design check refused, and the agent's kept versions.
+//! design check refused, the agent's kept versions, its whole definition
+//! as JSON (and one that doesn't read), and Reset's confirmation.
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -22,6 +23,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("agent-editing-models", Launch::Project, models),
         Scene::app("agent-editing-refused", Launch::Project, refused),
         Scene::app("agent-versions", Launch::Project, versions),
+        Scene::app("agent-definition", Launch::Project, definition),
+        Scene::app("agent-definition-broken", Launch::Project, definition_broken),
+        Scene::app("agent-reset", Launch::Project, reset),
     ]
 }
 
@@ -144,5 +148,35 @@ fn refused(stage: &mut Stage) {
 fn versions(stage: &mut Stage) {
     opened(stage);
     stage.harness.get_by_label("Version 1").scroll_to_me();
+    stage.settle();
+}
+
+fn definition(stage: &mut Stage) {
+    opened(stage);
+    stage.click("Edit Campaign video maker");
+    stage.click("Definition");
+    stage.settle();
+}
+
+fn definition_broken(stage: &mut Stage) {
+    definition(stage);
+    let field = "The agent's definition";
+    stage
+        .harness
+        .get_by_role_and_label(Role::MultilineTextInput, field)
+        .focus();
+    stage.harness.key_press(eframe::egui::Key::ArrowDown);
+    stage.harness.key_press(eframe::egui::Key::ArrowDown);
+    stage
+        .harness
+        .get_by_role_and_label(Role::MultilineTextInput, field)
+        .type_text("  \"stray\",\n");
+    stage.settle();
+}
+
+fn reset(stage: &mut Stage) {
+    opened(stage);
+    stage.click("Campaign video maker actions");
+    stage.click("Reset to PolyWright's design…");
     stage.settle();
 }

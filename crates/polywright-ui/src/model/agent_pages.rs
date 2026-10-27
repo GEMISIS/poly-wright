@@ -8,6 +8,7 @@
 //! design check refused can be fixed and sent again.
 
 pub(crate) mod edit;
+pub(crate) mod raw;
 
 use std::collections::BTreeMap;
 

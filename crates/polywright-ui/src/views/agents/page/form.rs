@@ -16,6 +16,9 @@ pub(crate) const NO_CHANGES: &str = "No changes yet.";
 /// What the save bar says while there are changes to save.
 pub(crate) const UNSAVED: &str = "Unsaved changes. Saving checks the agent first.";
 
+/// What the save bar says while the definition doesn't read.
+pub(crate) const FIX_DEFINITION: &str = "Fix the definition to save it.";
+
 /// What the save bar says over the problems the design check found.
 pub(crate) const CANT_SAVE: &str = "PolyWright can't save this yet:";
 
@@ -66,8 +69,10 @@ pub(crate) fn overview(ui: &mut Ui, draft: &mut ProjectSpecialist) {
 }
 
 /// The save bar: whether there is anything to save, what the design check
-/// found the last time, and Discard and Save. Returns what was asked.
-pub(crate) fn bar(ui: &mut Ui, state: &PageState) -> Option<Bar> {
+/// found the last time, and Discard and Save, which waits while the
+/// definition being written doesn't read (`blocked`). Returns what was
+/// asked.
+pub(crate) fn bar(ui: &mut Ui, state: &PageState, blocked: bool) -> Option<Bar> {
     let p = colors(ui);
     let mut asked = None;
     egui::Frame::NONE
@@ -83,17 +88,18 @@ pub(crate) fn bar(ui: &mut Ui, state: &PageState) -> Option<Bar> {
             }
             ui.horizontal(|ui| {
                 let changed = state.changed();
-                let said = match (state.saving, changed) {
-                    (true, _) => "Checking and saving…",
-                    (false, true) => UNSAVED,
-                    (false, false) => NO_CHANGES,
+                let said = match (state.saving, blocked, changed) {
+                    (true, ..) => "Checking and saving…",
+                    (false, true, _) => FIX_DEFINITION,
+                    (false, false, true) => UNSAVED,
+                    (false, false, false) => NO_CHANGES,
                 };
                 ui.label(Text::Callout.color(said, p.text_secondary));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let save = Button::primary("Save changes")
                         .size(Size::Small)
                         .loading(state.saving)
-                        .enabled(changed && !state.saving);
+                        .enabled(changed && !state.saving && !blocked);
                     if save.show(ui).clicked() {
                         asked = Some(Bar::Save);
                     }

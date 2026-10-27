@@ -70,6 +70,9 @@ pub(crate) struct AgentsUi {
     /// The stage each agent's page shows, by agent, once the user picked
     /// one.
     pub(crate) stages: BTreeMap<String, String>,
+    /// The definition being written on each agent's page that shows it,
+    /// as text, by agent.
+    pub(crate) definitions: BTreeMap<String, String>,
 }
 
 /// How the conversation's list lays items out: whether one came before and
