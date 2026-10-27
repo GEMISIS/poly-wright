@@ -149,9 +149,9 @@ fn a_panel_reads_as_a_panel_item_whose_doc_is_its_file() {
     );
     let doc = &item.parts[0];
     assert_eq!(doc.slot, "doc");
-    assert_eq!(doc.path.as_str(), ".polywright/panels/open-todos.json");
-    assert_eq!(doc.blob.mime_type.as_str(), PIPEUI_MIME);
-    let text = panel::to_json(&committed.panel_file());
+    assert_eq!(doc.path.as_str(), ".polywright/panels/open-todos.yaml");
+    assert_eq!(doc.blob.mime_type.as_str(), PANEL_MIME);
+    let text = panel::to_text(&committed.panel_file());
     assert_eq!(doc.blob.sha256, sha256_hex(text.as_bytes()));
 
     let temp = TempProject::new();
@@ -168,7 +168,7 @@ fn a_panel_reads_as_a_panel_item_whose_doc_is_its_file() {
     assert_eq!(local.fields["storage"], "local");
     assert_eq!(
         local.parts[0].path.as_str(),
-        ".polywright/local/panels/drafts.json"
+        ".polywright/local/panels/drafts.yaml"
     );
 }
 

@@ -107,7 +107,7 @@ fn workspace() -> WorkspaceManifest {
             title: "Open todos".to_string(),
             description: "What is left".to_string(),
             doc: serde_json::json!({
-                "pipeui": 1, "id": "open-todos", "title": "Open todos",
+                "panel_id": "open-todos", "title": "Open todos",
                 "description": "What is left",
                 "ui": {"kind": "text", "text": "Hi", "size": 1.5},
                 "sources": {"count": {"kind": "state", "initial": {"done": false, "tags": []}}},
@@ -646,7 +646,7 @@ fn a_task_whose_workdir_is_not_unicode_is_invalid() {
 }
 
 #[test]
-fn the_workspace_round_trips_through_toml() {
+fn the_workspace_round_trips_through_yaml() {
     let (_temp, store) = initialized();
     store.save_workspace(&workspace()).unwrap();
     assert_eq!(store.load_workspace().unwrap(), workspace());
@@ -662,7 +662,7 @@ fn any_json_in_a_view_survives_a_save() {
     let (_temp, store) = initialized();
     let mut workspace = workspace();
     workspace.views[0].doc = serde_json::json!({
-        "pipeui": 1, "id": "open-todos", "title": "Open todos", "description": "What is left",
+        "panel_id": "open-todos", "title": "Open todos", "description": "What is left",
         "data": {"selected": null, "big": u64::MAX},
     });
     store.save_workspace(&workspace).unwrap();
@@ -672,14 +672,14 @@ fn any_json_in_a_view_survives_a_save() {
 #[test]
 fn a_workspace_that_does_not_parse_is_invalid() {
     let (_temp, store) = initialized();
-    std::fs::write(store.dir().join("workspace.toml"), "panels = 1").unwrap();
+    std::fs::write(store.dir().join("workspace.yaml"), "panels: 1").unwrap();
     assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
 }
 
 #[test]
 fn an_unusable_workspace_file_is_an_io_error() {
     let (_temp, store) = initialized();
-    replace_with_dir(&store.dir().join("workspace.toml"));
+    replace_with_dir(&store.dir().join("workspace.yaml"));
     assert_eq!(variant(&store.load_workspace().unwrap_err()), "Io");
     assert_eq!(
         variant(&store.save_workspace(&workspace()).unwrap_err()),

@@ -51,9 +51,13 @@ pub const DECISION: &str = "decision";
 pub const CONVERSATION: &str = "conversation";
 /// The core kind of something added to a conversation, before it is kept.
 pub const ATTACHMENT: &str = "attachment";
+/// The core kind of a command a panel can run.
+pub const COMMAND: &str = "command";
+/// The core kind of one run of a command.
+pub const RUN: &str = "run";
 
 /// Every core kind's id, in the order [`core_kinds`] lists them.
-pub const CORE_KINDS: [&str; 8] = [
+pub const CORE_KINDS: [&str; 10] = [
     FILE,
     COLLECTION,
     PANEL,
@@ -62,6 +66,8 @@ pub const CORE_KINDS: [&str; 8] = [
     DECISION,
     CONVERSATION,
     ATTACHMENT,
+    COMMAND,
+    RUN,
 ];
 
 /// The source name a project's own mime rows are layered under, as a
@@ -487,11 +493,11 @@ pub fn core_kinds() -> Vec<KindDef> {
             vec![link("members", None, true, "The items it groups.")],
         ),
         KindDef {
-            layout: Some(Layout::new(".polywright/panels", "{id}.json")),
+            layout: Some(Layout::new(".polywright/panels", "{id}.yaml")),
             ..core(
                 PANEL,
                 "Panel",
-                "A panel in the project's workspace, built from a pipeui document.",
+                "A panel in the project's workspace: a spec of views bound to the model.",
                 Some(json!({"type": "object", "properties": {
                     "title": string(),
                     "description": string(),
@@ -501,9 +507,9 @@ pub fn core_kinds() -> Vec<KindDef> {
                 }})),
                 vec![slot(
                     "doc",
-                    &["application/vnd.pipeui+json"],
+                    &["application/yaml"],
                     false,
-                    "The panel's pipeui document.",
+                    "The panel's spec.",
                 )],
                 vec![],
             )
@@ -610,6 +616,42 @@ pub fn core_kinds() -> Vec<KindDef> {
                 false,
                 "The conversation it was added to.",
             )],
+        ),
+        core(
+            COMMAND,
+            "Command",
+            "Something a panel can run on the user's say: a program and its arguments, never \
+             a shell.",
+            Some(json!({"type": "object", "required": ["argv"], "properties": {
+                "title": string(),
+                "argv": {"type": "array", "items": {"type": "string"}},
+                "cwd": string(),
+                "env": {"type": "object"},
+                "params": {"type": "object"},
+                "category": {"enum": ["check", "make", "edit", "run", "external", "spending",
+                                      "destructive"]},
+                "timeout_s": {"type": "integer", "minimum": 1},
+            }})),
+            vec![],
+            vec![],
+        ),
+        core(
+            RUN,
+            "Run",
+            "One run of a command: when it ran, how it ended, and what it said.",
+            Some(json!({"type": "object", "properties": {
+                "title": string(),
+                "status": {"enum": ["waiting", "running", "succeeded", "failed", "cancelled",
+                                    "timed_out"]},
+                "exit": {"type": "integer"},
+                "started": string(),
+                "ended": string(),
+                "stdout": string(),
+                "stderr": string(),
+                "log": string(),
+            }})),
+            vec![],
+            vec![link("command", Some(COMMAND), false, "The command it ran.")],
         ),
     ]
 }

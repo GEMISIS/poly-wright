@@ -6,7 +6,7 @@
 //! wakes the UI through a [`Repaint`] callback after every event so results
 //! appear on the next frame instead of waiting for the next input.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -37,10 +37,15 @@ use crate::{
 };
 
 mod browse;
-mod pipe;
+mod media;
+mod panels;
 
 pub use browse::{BrowseCommand, BrowseEvent};
-pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeSurfaces, PipeVerdict};
+pub use media::{DecodedImage, PipeSurfaces};
+pub use panels::{
+    HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk, RunVerdict,
+    SliceRequest, selections_for, slice_key,
+};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -49,7 +54,7 @@ pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeSurfaces, 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
 
 /// A request from the UI to the worker.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Read the project's summary.
     LoadSummary,
@@ -248,18 +253,13 @@ pub enum Command {
         index: usize,
     },
     /// Keep a panel's file committed with the project, or on this machine
-    /// only, moving it there. `files` are those of the files it binds the
-    /// user chose to move with it, each from under `docs/` or `.polywright/`
-    /// to the same place under `.polywright/local/`, or back; the panel then
-    /// binds them where they went. Answers with [`Event::Workspace`], or
-    /// refuses with [`Subject::View`].
+    /// only, moving it there. Answers with [`Event::Workspace`], or refuses
+    /// with [`Subject::View`].
     MovePanel {
         /// The panel.
         view: String,
         /// Where its file goes.
         storage: PanelStorage,
-        /// The bound files to move with it, as the panel names them.
-        files: Vec<String>,
     },
     /// Read a panel's kept versions; answers with [`Event::PanelVersions`].
     LoadPanelVersions(String),
@@ -390,8 +390,33 @@ pub enum Command {
         /// What they attached, as for [`Command::SendMessage`].
         attachments: Vec<StagedAttachment>,
     },
-    /// A request to the project's pipeui driver.
-    Pipe(PipeCommand),
+    /// A request to the project's panel host, from a panel on screen.
+    Panel(PanelCommand),
+    /// Read History's timeline; answers with [`Event::Timeline`].
+    LoadTimeline,
+    /// Undo the timeline entry `seq`: a change to the model, or a task's
+    /// landing. A change whose items changed again since is held unless
+    /// `force`. Answers with [`Event::Timeline`], or refuses.
+    UndoEntry {
+        /// The entry.
+        seq: u64,
+        /// Undo it even though what it changed changed again since.
+        force: bool,
+    },
+    /// Read the outputs inbox; answers with [`Event::Inbox`].
+    LoadInbox,
+    /// Accept an inbox entry: apply its proposal through the store.
+    /// Answers with [`Event::Inbox`], or refuses.
+    InboxAccept(String),
+    /// Reject an inbox entry: drop it. Answers with [`Event::Inbox`].
+    InboxReject(String),
+    /// Point an inbox entry at another item. Answers with [`Event::Inbox`].
+    InboxRetarget {
+        /// The entry.
+        id: String,
+        /// The item it goes to now (`kind/id`).
+        target: String,
+    },
     /// A request from the file browser.
     Browse(BrowseCommand),
     /// A request from an agent's page.
@@ -650,35 +675,6 @@ pub enum Event {
     DecisionRecorded(DecisionRecord),
     /// The generated workspace.
     Workspace(WorkspaceManifest),
-    /// The project files a panel binds, read again because one of them (or
-    /// the panel) changed. A file that does not exist is left out; one too
-    /// large to show is named in `too_large`, with its size in bytes,
-    /// instead.
-    PanelFiles {
-        /// The panel.
-        view: String,
-        /// Each file's text, by its path relative to the project root.
-        files: BTreeMap<String, String>,
-        /// The files too large to show, by path, with their sizes.
-        too_large: BTreeMap<String, u64>,
-    },
-    /// A running task's workspace has its own version of a panel's files,
-    /// or of the panel itself: the panel's files as the task is leaving
-    /// them, to preview ("Being changed by “Add auth”"). Sent again when
-    /// that changes; empty `files` means the task no longer changes the
-    /// panel (it landed or stopped, say).
-    PanelPending {
-        /// The panel. A panel the task adds is not in the workspace yet.
-        view: String,
-        /// The task.
-        task: TaskId,
-        /// The task's title, such as "Add auth".
-        title: String,
-        /// Each bound file's text, by path, and the panel file's own text
-        /// when the task changes it, under the committed panel file's path
-        /// (`.polywright/panels/<id>.json`) wherever the panel is kept.
-        files: BTreeMap<String, String>,
-    },
     /// A panel's kept versions, newest first.
     PanelVersions {
         /// The panel.
@@ -869,28 +865,14 @@ pub enum Event {
     Browse(BrowseEvent),
     /// News for an agent's page.
     AgentPage(AgentPageEvent),
-    /// What the project's pipeui driver reports: updates, approvals,
-    /// diagnostics, agent messages and notifications.
-    Pipe(pipeui_core::driver::DriverEvent),
-    /// Every pipeui panel, on project open and whenever a panel file
-    /// changes.
-    PipePanels(Vec<PipePanel>),
-    /// The answer to a [`PipeCommand::DecodeImage`].
-    PipeImage {
-        /// The panel.
-        panel: String,
-        /// The renderer's key for the image.
-        key: String,
-        /// The pixels, or why there are none.
-        image: Result<DecodedImage, String>,
-    },
-    /// Project files changed, relative to the project root: web surfaces
-    /// serving them reload.
-    PipeFilesChanged {
-        /// The files.
-        paths: Vec<String>,
-    },
-    /// The project's live app views, once, when its pipeui starts.
+    /// News from the project's panel host.
+    Panel(PanelEvent),
+    /// History's timeline, newest first: every change to the model and
+    /// every landing.
+    Timeline(Vec<crate::timeline::TimelineEntry>),
+    /// The outputs inbox, oldest first.
+    Inbox(Vec<crate::inbox::InboxEntry>),
+    /// The project's live app views, once, when its panel host starts.
     PipeSurfaces(PipeSurfaces),
 }
 
@@ -1480,21 +1462,9 @@ mod tests {
     }
 
     #[test]
-    fn panel_files_and_their_pending_versions_reach_the_ui() {
+    fn panel_building_and_moves_reach_the_ui() {
         let (link, endpoint) = channel(noop());
-        let files = BTreeMap::from([("docs/a.md".to_string(), "# A".to_string())]);
         let events = [
-            Event::PanelFiles {
-                view: "arch".to_string(),
-                files: files.clone(),
-                too_large: BTreeMap::from([("docs/big.md".to_string(), 2_300_000)]),
-            },
-            Event::PanelPending {
-                view: "arch".to_string(),
-                task: TaskId("task_1".to_string()),
-                title: "Add auth".to_string(),
-                files,
-            },
             Event::PanelsBuilding {
                 task: TaskId("task_2".to_string()),
                 planned: 4,
@@ -1511,7 +1481,6 @@ mod tests {
         let command = Command::MovePanel {
             view: "arch".to_string(),
             storage: PanelStorage::Local,
-            files: vec!["docs/a.md".to_string()],
         };
         assert!(link.send(command.clone()));
         assert!(link.send(Command::SetPanelStorage(PanelStorage::Local)));

@@ -108,7 +108,7 @@ fn the_core_kinds_are_all_listed_and_valid() {
     }
     assert!(!KindCatalog::is_core("character"));
     let panel = catalog.get(PANEL).unwrap();
-    let doc = MimeType::parse("application/vnd.pipeui+json").unwrap();
+    let doc = MimeType::parse("application/yaml").unwrap();
     assert!(catalog.accepts(PANEL, "doc", &doc));
     assert_eq!(
         panel
@@ -116,7 +116,7 @@ fn the_core_kinds_are_all_listed_and_valid() {
             .as_ref()
             .unwrap()
             .path_for("todo", "doc", 1, "json"),
-        ProjectPath::new(".polywright/panels/todo.json")
+        ProjectPath::new(".polywright/panels/todo.yaml")
     );
     assert_eq!(catalog.reference(COLLECTION, "members").unwrap().kind, None);
 }

@@ -13,7 +13,7 @@
 
 use chrono::{DateTime, Utc};
 use leviath_core::mime::{MimeRegistry, MimeType};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use crate::kind::{KindCatalog, KindRef};
@@ -109,8 +109,8 @@ pub struct ProjectSpecialist {
     /// JSON text, like [`crate::workspace::ViewSpec::doc`], so any JSON value
     /// survives a save.
     #[serde(
-        serialize_with = "crate::workspace::json_text",
-        deserialize_with = "crate::workspace::from_json_text"
+        serialize_with = "json_text",
+        deserialize_with = "from_json_text"
     )]
     pub graph: serde_json::Value,
     /// When it was accepted.
@@ -277,6 +277,23 @@ pub struct StageStatus {
     /// The types it reads that its model doesn't take: Leviath hands them
     /// over as text standing in, so the stage still runs.
     pub stand_in_reads: Vec<String>,
+}
+
+
+/// Serialize a JSON value as JSON text, for a TOML file.
+pub(crate) fn json_text<S: Serializer>(
+    value: &serde_json::Value,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
+/// Read a JSON value stored as JSON text by [`json_text`].
+pub(crate) fn from_json_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Value, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    serde_json::from_str(&text).map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]
