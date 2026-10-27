@@ -32,6 +32,7 @@ pub mod staging;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+pub mod transforms;
 pub mod walk;
 
 #[cfg(test)]

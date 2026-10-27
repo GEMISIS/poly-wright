@@ -147,6 +147,7 @@ fn an_item_round_trips_through_yaml_with_leviath_s_blob_metadata() {
             item: link("cast", "character", "mira").key(),
             version: 2,
         }],
+        config: Default::default(),
     });
     item.tombstone = Some(link("cast", "shot", "s2").key());
     let text = yaml::to_yaml(&item);
@@ -334,6 +335,7 @@ fn a_derivation_is_stale_once_an_input_moves_on() {
             item: input.clone(),
             version: 2,
         }],
+        config: Default::default(),
     };
     assert!(!derivation.is_stale(&|_| Some(2)));
     assert!(derivation.is_stale(&|_| Some(3)));

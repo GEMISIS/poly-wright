@@ -12,8 +12,9 @@
 //! | `log` | mutation log entries, newest first |
 //! | `selection` | the items a selection holds |
 //!
-//! Transform steps are not run here yet: a binding with any resolves to
-//! [`ModelSlice::Pending`].
+//! Transform steps run only through [`Store::resolve_with`] (see
+//! [`crate::transforms`]); [`Store::resolve`] leaves a binding with any
+//! pending ([`ModelSlice::Pending`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,6 +29,7 @@ use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
 use crate::kind::KindCatalog;
 use crate::log::LogQuery;
 use crate::store::Store;
+use crate::transforms::Transforms;
 
 /// How many named bindings deep a binding may refer before it is taken
 /// for a cycle.
@@ -93,6 +95,8 @@ struct Resolver<'a> {
     view: &'a ViewState,
     /// The spec's named bindings.
     named: &'a BTreeMap<String, Binding>,
+    /// Runs transform steps; without it a binding with steps is pending.
+    transforms: Option<&'a Transforms>,
 }
 
 impl Resolver<'_> {
@@ -143,7 +147,13 @@ impl Resolver<'_> {
     /// `binding` resolved, `depth` named bindings down.
     fn resolve(&self, binding: &Binding, depth: usize) -> Result<ModelSlice, PanelError> {
         if !binding.transform.is_empty() {
-            return Ok(ModelSlice::Pending);
+            let Some(transforms) = self.transforms else {
+                return Ok(ModelSlice::Pending);
+            };
+            let mut base = binding.clone();
+            base.transform.clear();
+            let slice = self.resolve(&base, depth)?;
+            return transforms.apply(self.store, &self.catalog, &base, slice, &binding.transform);
         }
         match &binding.source {
             Source::Named(name) => {
@@ -302,12 +312,35 @@ impl Store {
         view: &ViewState,
         named: &BTreeMap<String, Binding>,
     ) -> Result<ModelSlice, PanelError> {
+        self.resolve_via(binding, view, named, None)
+    }
+
+    /// [`Store::resolve`], its transform steps run by `transforms`.
+    pub fn resolve_with(
+        &self,
+        binding: &Binding,
+        view: &ViewState,
+        named: &BTreeMap<String, Binding>,
+        transforms: &Transforms,
+    ) -> Result<ModelSlice, PanelError> {
+        self.resolve_via(binding, view, named, Some(transforms))
+    }
+
+    /// The resolution both entry points share.
+    fn resolve_via(
+        &self,
+        binding: &Binding,
+        view: &ViewState,
+        named: &BTreeMap<String, Binding>,
+        transforms: Option<&Transforms>,
+    ) -> Result<ModelSlice, PanelError> {
         let catalog = self.catalog().map_err(|e| unresolvable(e.to_string()))?;
         let resolver = Resolver {
             store: self,
             catalog,
             view,
             named,
+            transforms,
         };
         resolver.resolve(binding, 0)
     }

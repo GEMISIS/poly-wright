@@ -352,7 +352,7 @@ fn every_change_meets_every_failure_whole() {
 }
 
 /// The seeded project's store over a [`Faulty`] backend.
-fn faulty(p: &Project) -> (Arc<Faulty>, Store) {
+pub(crate) fn faulty(p: &Project) -> (Arc<Faulty>, Store) {
     let faulty = Arc::new(Faulty {
         inner: FsItems::new(p.root()),
         budget: Mutex::default(),
