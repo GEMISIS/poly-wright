@@ -33,6 +33,7 @@ pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod walk;
+pub mod working;
 
 #[cfg(test)]
 mod faulty_tests;

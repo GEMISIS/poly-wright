@@ -20,6 +20,7 @@ pub(super) mod items;
 mod kinds;
 mod merge;
 pub(super) mod record;
+pub(super) mod working;
 
 /// What judging one change reads.
 pub(super) struct Ctx<'a> {
@@ -124,15 +125,26 @@ impl<'a> Ctx<'a> {
                 duplicate,
             } => merge::merge(self, survivor, duplicate),
             Mutation::MarkDuplicate { item, of } => items::mark_duplicate(self, item, of),
-            // Working copies are not kept here yet.
-            Mutation::AddEditLayer { .. }
-            | Mutation::UpdateLayer { .. }
-            | Mutation::RemoveLayer { .. }
-            | Mutation::SetLayerVisibility { .. }
-            | Mutation::CommitAsset { .. }
-            | Mutation::DiscardWorkingCopy { .. } => Err(Refusal::Unsupported {
-                op: mutation.kind(),
-            }),
+            Mutation::AddEditLayer { item, slot, layer } => {
+                working::add_layer(self, item, slot, layer)
+            }
+            Mutation::UpdateLayer {
+                item,
+                slot,
+                layer,
+                payload,
+            } => working::update_layer(self, item, slot, layer, payload),
+            Mutation::RemoveLayer { item, slot, layer } => {
+                working::remove_layer(self, item, slot, layer)
+            }
+            Mutation::SetLayerVisibility {
+                item,
+                slot,
+                layer,
+                visible,
+            } => working::set_visibility(self, item, slot, layer, *visible),
+            Mutation::CommitAsset { item, slot } => working::commit_asset(self, item, slot),
+            Mutation::DiscardWorkingCopy { item, slot } => working::discard(self, item, slot),
         }
     }
 

@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use leviath_core::mime::sha256_hex;
+use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Mutation, Origin};
 
 use super::{Applied, Refusal};
@@ -12,8 +14,8 @@ use crate::backend::{ItemStore, StoreError, WriteToken};
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
-
 use crate::log::{Entry, Log, MutationEntry, Prior};
+use crate::working::{CommitRecord, WorkingCopy};
 
 /// One record a change writes.
 #[derive(Debug, Clone)]
@@ -26,6 +28,24 @@ pub(super) enum Write {
     Kind(Box<KindDef>),
     /// Remove this project kind.
     RemoveKind(KindId),
+    /// Write this item's working copy of an asset slot, or remove it.
+    Working {
+        /// The item.
+        key: ItemKey,
+        /// The asset slot.
+        slot: String,
+        /// The copy; `None` removes it.
+        copy: Option<Box<WorkingCopy>>,
+    },
+    /// Replace a project file's bytes (a committed working copy). The
+    /// bytes it replaces go to the blob cache first, so undo can put them
+    /// back.
+    File {
+        /// The file.
+        path: ProjectPath,
+        /// Its new bytes.
+        bytes: Vec<u8>,
+    },
 }
 
 /// What a checked change writes, and what it says it did besides.
@@ -37,6 +57,8 @@ pub(super) struct Plan {
     pub applied: Applied,
     /// For a whole record saved at once, each change it made.
     pub effects: Vec<Mutation>,
+    /// For a committed working copy, what it wrote.
+    pub commit: Option<CommitRecord>,
 }
 
 impl Plan {
@@ -56,12 +78,13 @@ struct Touched {
     prior: Prior,
     /// The write that puts it back.
     restore: Write,
-    /// The item, when it was one.
+    /// The item, when it was one (or its working copy).
     key: Option<String>,
-    /// The kind.
-    kind: String,
-    /// The item's version after (`None` when removed, or a kind).
-    version: Option<u64>,
+    /// The kind, when it was one or an item's.
+    kind: Option<String>,
+    /// The item's version after, when the write sets it: `Some(None)`
+    /// when it removes the item.
+    version: Option<Option<u64>>,
 }
 
 /// Do `write` in `backend`.
@@ -72,6 +95,10 @@ fn put(backend: &dyn ItemStore, write: &Write) -> Result<(), StoreError> {
         Write::RemoveItem(key) => backend.delete_item(key, token),
         Write::Kind(def) => backend.write_kind(def, token),
         Write::RemoveKind(id) => backend.delete_kind(id, token),
+        Write::Working { key, slot, copy } => {
+            backend.write_working(key, slot, copy.as_deref(), token)
+        }
+        Write::File { path, bytes } => backend.write_file(path, bytes, token),
     }
 }
 
@@ -82,6 +109,45 @@ fn touches(backend: &dyn ItemStore, write: &Write) -> Result<Touched, StoreError
         Write::RemoveItem(key) => item_touched(backend, key, None),
         Write::Kind(def) => kind_touched(backend, &def.id),
         Write::RemoveKind(id) => kind_touched(backend, id),
+        Write::Working { key, slot, copy } => {
+            let before = backend.load_working(key, slot)?;
+            Ok(Touched {
+                prior: Prior::Working {
+                    key: key.to_string(),
+                    slot: slot.clone(),
+                    copy: before.clone().map(Box::new),
+                    after_rev: copy.as_ref().map(|copy| copy.rev),
+                },
+                restore: Write::Working {
+                    key: key.clone(),
+                    slot: slot.clone(),
+                    copy: before.map(Box::new),
+                },
+                key: Some(key.to_string()),
+                kind: Some(key.kind.to_string()),
+                version: None,
+            })
+        }
+        Write::File { path, bytes } => {
+            // A file that is not there is kept as an empty one.
+            let before = backend.read_file(path)?.unwrap_or_default();
+            let sha256 = sha256_hex(&before);
+            backend.put_blob(&sha256, &before)?;
+            Ok(Touched {
+                prior: Prior::File {
+                    path: path.to_string(),
+                    sha256,
+                    after_sha256: sha256_hex(bytes),
+                },
+                restore: Write::File {
+                    path: path.clone(),
+                    bytes: before,
+                },
+                key: None,
+                kind: None,
+                version: None,
+            })
+        }
     }
 }
 
@@ -103,8 +169,8 @@ fn item_touched(
         },
         restore,
         key: Some(key.to_string()),
-        kind: key.kind.to_string(),
-        version,
+        kind: Some(key.kind.to_string()),
+        version: Some(version),
     })
 }
 
@@ -125,7 +191,7 @@ fn kind_touched(backend: &dyn ItemStore, id: &KindId) -> Result<Touched, StoreEr
         },
         restore,
         key: None,
-        kind: id.to_string(),
+        kind: Some(id.to_string()),
         version: None,
     })
 }
@@ -172,14 +238,16 @@ pub(super) fn commit(
         {
             keys.push(key.clone());
         }
-        if !kinds.contains(&done.kind) {
-            kinds.push(done.kind.clone());
+        if let Some(kind) = &done.kind
+            && !kinds.contains(kind)
+        {
+            kinds.push(kind.clone());
         }
         match (&done.key, done.version) {
-            (Some(key), Some(version)) => {
+            (Some(key), Some(Some(version))) => {
                 versions.insert(key.clone(), version);
             }
-            (Some(key), None) => {
+            (Some(key), Some(None)) => {
                 versions.remove(key);
             }
             _ => {}
@@ -194,6 +262,7 @@ pub(super) fn commit(
             origin: origin.clone(),
             mutation: mutation.clone(),
             effects: plan.effects.clone(),
+            commit: plan.commit.clone(),
             inverse: inverse.clone(),
             keys: keys.clone(),
             kinds: kinds.clone(),
