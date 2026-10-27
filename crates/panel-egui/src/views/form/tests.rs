@@ -1,5 +1,5 @@
 use egui::Role;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use panel_spec::EditPolicy;
 use serde_json::json;
 

@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
+use panel_spec::Source;
 use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
-use panel_spec::{ErrorCode, PanelError, Source};
 use serde_json::{Value, json};
 
 use super::{Instance, PanelView};
@@ -283,23 +283,22 @@ impl PanelView {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(ModelSlice::Pending));
             let mut needs = ViewNeeds::default();
-            for pack in &instance.packs {
-                if let Some(behavior) = registry.pack(&pack.id) {
-                    behavior.configure(pack, &mut needs);
-                }
+            for attached in &instance.packs {
+                registry
+                    .pack_or_none(&attached.spec.id)
+                    .configure(&attached.pack, &mut needs);
             }
             let selected: Vec<String> = instance
                 .packs
                 .iter()
-                .filter_map(|pack| pack.param_str("into"))
+                .filter_map(|attached| attached.pack.param_str("into"))
                 .flat_map(|name| self.state.selected(name).to_vec())
                 .collect();
             let hint = self.empty_hint(instance);
             let id = Id::unique((&self.spec.panel_id, &instance.id));
             let mut response = ViewResponse::default();
-            if let Some(component) = &instance.component
-                && let Some(view) = registry.view(component)
-            {
+            if let Some(component) = &instance.component {
+                let view = registry.view_or_none(component);
                 let mut state = self
                     .state
                     .components
@@ -319,18 +318,16 @@ impl PanelView {
                 }
             }
             let mut outputs: Vec<(usize, PackOutput)> = Vec::new();
-            for (at, pack) in instance.packs.iter().enumerate() {
-                let Some(behavior) = registry.pack(&pack.id) else {
-                    continue;
-                };
+            for (at, attached) in instance.packs.iter().enumerate() {
                 let cx = PackCx {
                     theme,
                     host,
                     instance: &instance.id,
-                    id: id.with(&pack.id),
-                    attached: pack,
+                    id: id.with(&attached.spec.id),
+                    attached: &attached.pack,
                     decls: &self.spec.selections,
                 };
+                let behavior = registry.pack_or_none(&attached.spec.id);
                 outputs.push((
                     at,
                     behavior.handle_input(&cx, &mut self.state, &slice, &response),
@@ -340,18 +337,18 @@ impl PanelView {
                 .packs
                 .iter()
                 .enumerate()
-                .filter(|(_, pack)| {
-                    registry.pack(&pack.id).is_some_and(|behavior| {
-                        let cx = PackCx {
-                            theme,
-                            host,
-                            instance: &instance.id,
-                            id: id.with(&pack.id),
-                            attached: pack,
-                            decls: &self.spec.selections,
-                        };
-                        behavior.has_affordances(&cx, &slice)
-                    })
+                .filter(|(_, attached)| {
+                    let cx = PackCx {
+                        theme,
+                        host,
+                        instance: &instance.id,
+                        id: id.with(&attached.spec.id),
+                        attached: &attached.pack,
+                        decls: &self.spec.selections,
+                    };
+                    registry
+                        .pack_or_none(&attached.spec.id)
+                        .has_affordances(&cx, &slice)
                 })
                 .map(|(at, _)| at)
                 .collect();
@@ -359,19 +356,21 @@ impl PanelView {
                 ui.add_space(theme.gap);
                 ui.vertical(|ui| {
                     for at in wanted {
-                        let pack = &instance.packs[at];
-                        let Some(behavior) = registry.pack(&pack.id) else {
-                            continue;
-                        };
+                        let attached = &instance.packs[at];
                         let cx = PackCx {
                             theme,
                             host,
                             instance: &instance.id,
-                            id: id.with((&pack.id, "affordance")),
-                            attached: pack,
+                            id: id.with((&attached.spec.id, "affordance")),
+                            attached: &attached.pack,
                             decls: &self.spec.selections,
                         };
-                        let output = behavior.affordances(ui, &cx, &mut self.state, &slice);
+                        let output = registry.pack_or_none(&attached.spec.id).affordances(
+                            ui,
+                            &cx,
+                            &mut self.state,
+                            &slice,
+                        );
                         outputs.push((at, output));
                     }
                 });
@@ -406,19 +405,12 @@ impl PanelView {
             if output.is_empty() {
                 continue;
             }
-            let pack = &instance.packs[at];
-            let Some(entry) = self.catalog.pack(&pack.id) else {
-                out.errors.push(PanelError::new(
-                    ErrorCode::UnknownPack,
-                    format!("there is no pack {:?}", pack.id),
-                ));
-                continue;
-            };
+            let attached = &instance.packs[at];
             let (output, errors) = enforce(
                 &self.spec.panel_id,
                 &instance.id,
-                pack,
-                entry,
+                &attached.pack,
+                &attached.spec,
                 &self.spec.selections,
                 output,
             );
@@ -433,7 +425,7 @@ impl PanelView {
                 out.submissions.push(Submission {
                     origin: panel_origin(&self.spec.panel_id),
                     component: instance.id.clone(),
-                    pack: pack.id.clone(),
+                    pack: attached.spec.id.clone(),
                     mutations: output.mutations,
                 });
             }

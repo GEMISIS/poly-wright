@@ -33,3 +33,31 @@ fn a_response_is_idle_until_the_user_does_something() {
 fn mutations_come_from_the_panel_by_id() {
     assert_eq!(panel_origin("brand"), Origin::Panel { id: "brand".into() });
 }
+
+#[test]
+fn a_view_that_draws_nothing_reports_nothing() {
+    let props = Map::new();
+    let theme = crate::theme::Theme::default();
+    let host = crate::tests::FakeHost::brand();
+    let needs = ViewNeeds::default();
+    let _harness = crate::tests::ui_harness((), egui::vec2(100.0, 100.0), move |ui, _| {
+        let cx = ViewCx {
+            theme: &theme,
+            host: &host,
+            id: egui::Id::unique("v"),
+            needs: &needs,
+            selected: &[],
+            empty_hint: "",
+        };
+        let mut state = serde_json::Value::Null;
+        let response = NoView.render(
+            ui,
+            &cx,
+            &ModelSlice::Pending,
+            &Props::new(&props),
+            &mut state,
+        );
+        assert!(response.is_idle());
+    });
+    assert_eq!(NoView.id(), "");
+}

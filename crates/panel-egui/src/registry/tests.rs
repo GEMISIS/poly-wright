@@ -26,3 +26,13 @@ fn another_crate_adds_its_own_by_catalog_id() {
     registry.add_view(Box::new(Table));
     assert_eq!(registry.view_ids().len(), 1);
 }
+
+#[test]
+fn a_missing_id_falls_back_to_something_that_does_nothing() {
+    let registry = Registry::new();
+    assert_eq!(registry.view_or_none("view.nothing").id(), "");
+    assert_eq!(registry.pack_or_none("ctl.nothing").id(), "");
+    let builtin = Registry::builtin();
+    assert_eq!(builtin.view_or_none("view.table").id(), "view.table");
+    assert_eq!(builtin.pack_or_none("ctl.select").id(), "ctl.select");
+}

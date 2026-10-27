@@ -182,6 +182,28 @@ pub trait ViewComponent: Send + Sync {
     ) -> ViewResponse;
 }
 
+/// The view that draws nothing, for an id the registry has no view for: a
+/// component is checked when the panel is prepared, so this is only what a
+/// lookup falls back to.
+pub struct NoView;
+
+impl ViewComponent for NoView {
+    fn id(&self) -> &'static str {
+        ""
+    }
+
+    fn render(
+        &self,
+        _ui: &mut Ui,
+        _cx: &ViewCx<'_>,
+        _slice: &ModelSlice,
+        _props: &Props<'_>,
+        _state: &mut ComponentState,
+    ) -> ViewResponse {
+        ViewResponse::default()
+    }
+}
+
 /// Where a panel's mutations came from: the panel, by id.
 pub fn panel_origin(panel_id: &str) -> Origin {
     Origin::Panel {

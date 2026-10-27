@@ -404,14 +404,6 @@ impl ViewBench {
         }
         self
     }
-
-    /// Every reported response that was not idle, merged into the last.
-    pub fn last(&self) -> Option<&ViewResponse> {
-        self.responses
-            .iter()
-            .rev()
-            .find(|response| !response.is_idle())
-    }
 }
 
 /// A harness drawing `view` through a bench.

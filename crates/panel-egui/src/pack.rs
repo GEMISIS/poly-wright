@@ -187,5 +187,16 @@ pub trait ControllerPack: Send + Sync {
     }
 }
 
+/// The pack that does nothing, for an id the registry has no pack for: an
+/// attached pack is checked when the panel is prepared, so this is only
+/// what a lookup falls back to.
+pub struct NoPack;
+
+impl ControllerPack for NoPack {
+    fn id(&self) -> &'static str {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests;

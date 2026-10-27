@@ -110,3 +110,37 @@ fn an_output_with_nothing_in_it_is_empty() {
     };
     assert!(!busy.is_empty());
 }
+
+#[test]
+fn a_pack_that_does_nothing_draws_nothing_and_emits_nothing() {
+    let pack = NoPack;
+    assert_eq!(pack.id(), "");
+    let theme = crate::theme::Theme::default();
+    let host = crate::tests::FakeHost::brand();
+    let decls = std::collections::BTreeMap::new();
+    let attached = panel_spec::PackRef::new("ctl.none");
+    let _harness = crate::tests::ui_harness(
+        panel_spec::slice::ViewState::default(),
+        egui::vec2(200.0, 100.0),
+        move |ui, state| {
+            let cx = PackCx {
+                theme: &theme,
+                host: &host,
+                instance: "i",
+                id: egui::Id::unique("p"),
+                attached: &attached,
+                decls: &decls,
+            };
+            let slice = ModelSlice::Pending;
+            assert!(!pack.has_affordances(&cx, &slice));
+            assert!(pack.affordances(ui, &cx, state, &slice).is_empty());
+            assert!(
+                pack.handle_input(&cx, state, &slice, &crate::view::ViewResponse::default())
+                    .is_empty()
+            );
+            let mut needs = crate::view::ViewNeeds::default();
+            pack.configure(&attached, &mut needs);
+            assert_eq!(needs, crate::view::ViewNeeds::default());
+        },
+    );
+}

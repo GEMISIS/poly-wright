@@ -22,7 +22,8 @@ use egui::Ui;
 use panel_spec::slice::{ModelSlice, SelectionValue, ViewState};
 use panel_spec::spec::{Layout, PanelSpec};
 use panel_spec::{
-    Binding, Catalog, ErrorCode, PackRef, PanelError, Source, Where, presets::PresetLayers,
+    Binding, Catalog, ErrorCode, PackRef, PackSpec, PanelError, Source, Where,
+    presets::PresetLayers,
 };
 use serde_json::{Map, Value};
 
@@ -39,6 +40,15 @@ const MAX_ALIASES: usize = 8;
 /// The most times one frame re-resolves after selections moved.
 const MAX_SETTLE: usize = 4;
 
+/// A pack as attached to an instance: the spec's reference with its
+/// params, and the catalog entry it was checked against.
+pub(crate) struct Attached {
+    /// The pack and its params.
+    pub pack: PackRef,
+    /// Its catalog entry, which its output is enforced against.
+    pub spec: PackSpec,
+}
+
 /// One component (or header controller) of the spec, prepared.
 pub(crate) struct Instance {
     /// A unique id: its slot, or its place in the spec.
@@ -54,7 +64,7 @@ pub(crate) struct Instance {
     /// Its props.
     pub props: Map<String, Value>,
     /// The packs attached that this build can run.
-    pub packs: Vec<PackRef>,
+    pub packs: Vec<Attached>,
     /// What stops it rendering at all.
     pub fatal: Option<PanelError>,
     /// What is wrong but does not stop it (a pack this build lacks).
@@ -65,7 +75,6 @@ pub(crate) struct Instance {
 pub struct PanelView {
     spec: PanelSpec,
     layout: Result<Arc<Layout>, PanelError>,
-    catalog: Arc<Catalog>,
     registry: Arc<Registry>,
     instances: Vec<Arc<Instance>>,
     state: ViewState,
@@ -118,7 +127,6 @@ impl PanelView {
         Self {
             spec,
             layout,
-            catalog,
             registry,
             instances,
             state: saved.unwrap_or_default(),
@@ -281,7 +289,7 @@ impl PanelView {
         let mut pools = Pools::new();
         for instance in &self.instances {
             for pack in &instance.packs {
-                let Some(name) = pack.param_str("into") else {
+                let Some(name) = pack.pack.param_str("into") else {
                     continue;
                 };
                 let entry = pools.entry(name.to_owned()).or_insert_with(|| None);
@@ -436,7 +444,10 @@ fn prepare(
                         format!("this build cannot run {} yet", pack.id),
                     ));
                 } else {
-                    packs.push(pack.clone());
+                    packs.push(Attached {
+                        pack: pack.clone(),
+                        spec: entry.clone(),
+                    });
                 }
             }
         }

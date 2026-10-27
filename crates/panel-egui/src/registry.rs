@@ -7,9 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::pack::ControllerPack;
+use crate::pack::{ControllerPack, NoPack};
 use crate::packs;
-use crate::view::ViewComponent;
+use crate::view::{NoView, ViewComponent};
 use crate::views;
 
 /// The renderers, by catalog id.
@@ -55,6 +55,16 @@ impl Registry {
     /// The pack for the catalog pack `id`.
     pub fn pack(&self, id: &str) -> Option<&dyn ControllerPack> {
         self.packs.get(id).map(Box::as_ref)
+    }
+
+    /// The renderer for `id`, or one that draws nothing.
+    pub fn view_or_none(&self, id: &str) -> &dyn ViewComponent {
+        self.view(id).unwrap_or(&NoView)
+    }
+
+    /// The pack for `id`, or one that does nothing.
+    pub fn pack_or_none(&self, id: &str) -> &dyn ControllerPack {
+        self.pack(id).unwrap_or(&NoPack)
     }
 
     /// The ids of the views drawn.

@@ -198,6 +198,25 @@ components:
 }
 
 #[test]
+fn a_template_that_was_never_expanded_draws_nothing() {
+    use panel_spec::spec::Layout;
+    let template = Layout::Template {
+        template: "editor".into(),
+        slots: std::collections::BTreeMap::new(),
+    };
+    let view = view_of(&spec("a", &[("a", "logo")]), None);
+    let theme = crate::theme::Theme::default();
+    let harness = crate::tests::ui_harness(
+        (view, FakeHost::brand(), FrameOutput::default()),
+        egui::vec2(400.0, 300.0),
+        move |ui, (view, host, out)| {
+            view.layout(ui, host, &template, "root", &theme, out);
+        },
+    );
+    assert!(harness.query_by_label("Primary logo").is_none());
+}
+
+#[test]
 fn a_named_binding_is_the_binding_it_names() {
     let yaml = "panel_id: p
 title: P
