@@ -16,10 +16,10 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
-mod items;
+pub(super) mod items;
 mod kinds;
 mod merge;
-mod record;
+pub(super) mod record;
 
 /// The working-copy changes the store does not apply yet.
 const WORKING_COPY: [MutationKind; 6] = [

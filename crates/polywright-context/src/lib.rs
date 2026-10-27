@@ -34,6 +34,9 @@ pub mod store;
 pub mod testing;
 pub mod walk;
 
+#[cfg(test)]
+mod fixture_tests;
+
 pub use backend::{FsItems, ItemStore, MemoryItems, StoreError, WriteToken};
 /// The change types every writer names, from `panel-spec`.
 pub use panel_spec::slice::{Actor, Mutation, MutationKind, Origin};

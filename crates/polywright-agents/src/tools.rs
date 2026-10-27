@@ -643,7 +643,7 @@ fn propose_project() -> ToolSpec {
                 "kinds": {
                     "type": "array",
                     "items": proposed_kind(),
-                    "description": "The kinds of things the project keeps and makes, one each, such as a character with its picture, a level with its tile map, a recipe with its photo, or a chapter with its text. Each becomes .polywright/kinds/<id>.toml: what the panels edit and the agents take in and hand back. Leave it out for work that is only files the user keeps as they are."
+                    "description": "The kinds of things the project keeps and makes, one each, such as a character with its picture, a level with its tile map, a recipe with its photo, or a chapter with its text. Each becomes .polywright/kinds/<id>.yaml: what the panels edit and the agents take in and hand back. Leave it out for work that is only files the user keeps as they are."
                 },
                 "workflow": {
                     "type": "array",

@@ -45,7 +45,10 @@ mod tests {
         std::fs::create_dir_all(workspace.dir()).unwrap();
         let record = ItemRecord::new(KindId::new("shot").unwrap(), ItemId("a".into()));
         stage_record(&workspace, temp.path(), &record).unwrap();
-        assert_eq!(workspace.load_item(&record.key()).unwrap(), Some(record.clone()));
+        assert_eq!(
+            workspace.load_item(&record.key()).unwrap(),
+            Some(record.clone())
+        );
         let elsewhere = temp.path().join("other");
         assert!(stage_record(&workspace, &elsewhere, &record).is_err());
         assert!(stage_record(&MemoryItems::default(), temp.path(), &record).is_err());
