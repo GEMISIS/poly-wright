@@ -216,8 +216,8 @@ fn the_service_knows_its_agents_and_its_project_as_a_world() {
     let blank: polywright_core::kind::KindDef =
         toml::from_str("id = \"blank\"\nname = \"Blank\"\n").unwrap();
     let store = &unit.rig.store.inner;
-    polywright_core::store::ItemStore::save_kind(store, &card).unwrap();
-    polywright_core::store::ItemStore::save_kind(store, &blank).unwrap();
+    polywright_context::testing::Seed::save_kind(store, &card).unwrap();
+    polywright_context::testing::Seed::save_kind(store, &blank).unwrap();
     let mut item = polywright_core::item::ItemRecord::new(
         polywright_core::kind::KindId::new("card").unwrap(),
         polywright_core::ItemId("real".to_owned()),
@@ -229,7 +229,7 @@ fn the_service_knows_its_agents_and_its_project_as_a_world() {
         }))
         .unwrap(),
     ];
-    polywright_core::store::ItemStore::save_item(store, &item).unwrap();
+    polywright_context::testing::Seed::save_item(store, &item).unwrap();
     let world = service.smoke_world(Some(work.path()));
     let call = |of: &str| pipeui_core::host::HostCall {
         panel: "p".to_owned(),

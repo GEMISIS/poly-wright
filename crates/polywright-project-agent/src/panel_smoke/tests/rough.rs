@@ -22,8 +22,8 @@ fn world(agents: &[&str]) -> World {
     let items = ["character", "cut", "level", "shot", "sprite"]
         .iter()
         .map(|id| {
-            let text = std::fs::read_to_string(rough().join(format!("kinds/{id}.toml"))).unwrap();
-            let kind: KindDef = toml::from_str(&text).unwrap();
+            let text = std::fs::read_to_string(rough().join(format!("kinds/{id}.yaml"))).unwrap();
+            let kind: KindDef = panel_spec::yaml::from_yaml(&text).unwrap();
             (id.to_string(), samples(&kind))
         })
         .collect();

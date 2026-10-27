@@ -326,7 +326,7 @@ fn a_panel_never_starts_an_agent_twice_on_the_same_items() {
     let again = service.dispatch_once("board", dispatch("coder", &[]));
     assert_eq!(again, Ok(Dispatched::Going(first.clone(), title)));
     // Another item set is another run.
-    polywright_core::store::ItemStore::save_kind(
+    polywright_context::testing::Seed::save_kind(
         &unit.rig.store.inner,
         &toml::from_str("id = \"card\"\nname = \"Card\"\n").unwrap(),
     )
@@ -336,7 +336,7 @@ fn a_panel_never_starts_an_agent_twice_on_the_same_items() {
         polywright_core::ItemId("a".to_owned()),
     );
     card.fields = serde_json::Map::new();
-    polywright_core::store::ItemStore::save_item(&unit.rig.store.inner, &card).unwrap();
+    polywright_context::testing::Seed::save_item(&unit.rig.store.inner, &card).unwrap();
     let other = service.dispatch_once("board", dispatch("coder", &["card/a"]));
     assert!(matches!(other, Ok(Dispatched::Started(..))), "{other:?}");
     // Once the first has ended, it may start again.

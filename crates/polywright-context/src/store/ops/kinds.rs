@@ -1,7 +1,9 @@
-//! Registering a kind: a new one, or a new definition for one the project
-//! has. Core kinds can't be replaced.
+//! Registering kinds: a new one, a new definition for one the project
+//! has, or several at once that may link to each other. Core kinds can't
+//! be replaced.
 
 use panel_spec::error::{ErrorCode, PanelError};
+use panel_spec::slice::Mutation;
 use serde_json::Value;
 
 use super::super::Refusal;
@@ -34,33 +36,43 @@ pub(super) fn register(ctx: &Ctx<'_>, kind: &str, definition: &Value) -> Result<
             format!("the definition is of {:?}, not {kind:?}", def.id.as_str()),
         ));
     }
+    register_all(ctx, vec![def])
+}
+
+/// Register every one of `defs` together: each checked on its own, and
+/// all of them against the project's other kinds and each other, so
+/// kinds that link to each other register at once.
+pub(super) fn register_all(ctx: &Ctx<'_>, defs: Vec<KindDef>) -> Result<Plan, Refusal> {
     let project = ctx.backend.load_kinds()?;
-    let known = project.iter().any(|other| other.id == def.id);
-    if let Some(scope) = ctx.envelope.and_then(|envelope| envelope.scope.as_ref()) {
-        let allowed =
-            scope.mutate_kinds.contains(kind) || (!known && scope.create_kinds.contains(kind));
-        if !allowed {
-            return Err(Refusal::Rejected(
-                PanelError::new(
-                    ErrorCode::OutOfScope,
-                    format!("this run may not register the kind {kind:?}"),
-                )
-                .actual(kind.to_owned()),
-            ));
+    for def in &defs {
+        let kind = def.id.as_str();
+        let known = project.iter().any(|other| other.id == def.id);
+        if let Some(scope) = ctx.envelope.and_then(|envelope| envelope.scope.as_ref()) {
+            let allowed =
+                scope.mutate_kinds.contains(kind) || (!known && scope.create_kinds.contains(kind));
+            if !allowed {
+                return Err(Refusal::Rejected(
+                    PanelError::new(
+                        ErrorCode::OutOfScope,
+                        format!("this run may not register the kind {kind:?}"),
+                    )
+                    .actual(kind.to_owned()),
+                ));
+            }
         }
+        lint::reserved(def).map_err(|message| {
+            Refusal::rejected(
+                ErrorCode::SchemaViolation,
+                format!("the kind {kind:?} can't be used: {message}"),
+            )
+        })?;
     }
-    lint::reserved(&def).map_err(|message| {
-        Refusal::rejected(
-            ErrorCode::SchemaViolation,
-            format!("the kind {kind:?} can't be used: {message}"),
-        )
-    })?;
     let (_, before) = KindCatalog::with_project(project.clone());
     let mut after: Vec<KindDef> = project
         .into_iter()
-        .filter(|other| other.id != def.id)
+        .filter(|other| defs.iter().all(|def| def.id != other.id))
         .collect();
-    after.push(def.clone());
+    after.extend(defs.iter().cloned());
     let (_, problems) = KindCatalog::with_project(after);
     let new: Vec<&KindProblem> = problems.iter().filter(|p| !before.contains(p)).collect();
     if !new.is_empty() {
@@ -70,5 +82,21 @@ pub(super) fn register(ctx: &Ctx<'_>, kind: &str, definition: &Value) -> Result<
             text.join("; "),
         ));
     }
-    Ok(Plan::new(vec![Write::Kind(Box::new(def))]))
+    let mut plan = Plan::new(
+        defs.iter()
+            .map(|def| Write::Kind(Box::new(def.clone())))
+            .collect(),
+    );
+    if defs.len() > 1 {
+        plan.effects = defs.iter().map(registration).collect();
+    }
+    Ok(plan)
+}
+
+/// The mutation that registers `def`.
+pub(super) fn registration(def: &KindDef) -> Mutation {
+    Mutation::RegisterType {
+        kind: def.id.to_string(),
+        definition: serde_json::to_value(def).unwrap_or(Value::Null),
+    }
 }

@@ -1,7 +1,7 @@
 //! An item's record, merged by what it holds rather than line by line.
 //!
 //! Two tasks on one item (its icon drawn by one, its effect by another)
-//! each write the item's record, `.polywright/items/<kind>/<id>.toml`, with
+//! each write the item's record, `.polywright/items/<kind>/<id>.yaml`, with
 //! their own part added. As lines, both changes land at the record's end,
 //! and do not merge; as a record, they touch different slots, and do. A
 //! slot, a link or a field one side changed and the other left as it was
@@ -16,12 +16,12 @@
 
 use std::collections::BTreeSet;
 
-use polywright_core::item::{ItemRecord, ItemRef, PartRef, Provenance};
+use polywright_core::item::{Annotation, ItemRecord, ItemRef, PartRef, Provenance};
 use polywright_core::project::MARKER_DIR;
 use polywright_core::store::ITEMS_DIR;
 use serde_json::{Map, Value};
 
-/// Whether `path` is an item's record: `.polywright/items/<kind>/<id>.toml`.
+/// Whether `path` is an item's record: `.polywright/items/<kind>/<id>.yaml`.
 pub(crate) fn is_record(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     matches!(
@@ -30,8 +30,8 @@ pub(crate) fn is_record(path: &str) -> bool {
             if *marker == MARKER_DIR
                 && *items == ITEMS_DIR
                 && !kind.is_empty()
-                && file.len() > ".toml".len()
-                && file.ends_with(".toml")
+                && file.len() > ".yaml".len()
+                && file.ends_with(".yaml")
     )
 }
 
@@ -42,7 +42,7 @@ pub(crate) fn is_record(path: &str) -> bool {
 pub(crate) fn merged(base: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
     let read = |bytes: &[u8]| {
         let text = std::str::from_utf8(bytes).ok()?;
-        toml::from_str::<ItemRecord>(text).ok()
+        panel_spec::yaml::from_yaml::<ItemRecord>(text).ok()
     };
     let (ours, theirs) = (read(ours)?, read(theirs)?);
     if (&ours.kind, &ours.id) != (&theirs.kind, &theirs.id) {
@@ -68,10 +68,16 @@ pub(crate) fn merged(base: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Option<
             None::<fn(&ItemRef, &ItemRef) -> bool>,
         )?,
         provenance: provenance(&base.provenance, &ours.provenance, &theirs.provenance),
+        // Both sides changed it from the base: it is past either.
+        version: ours.version.max(theirs.version),
+        annotations: grouped(
+            (&base.annotations, &ours.annotations, &theirs.annotations),
+            |_| String::new(),
+            Some(|one: &Annotation, other: &Annotation| one == other),
+        )?,
         ..ours
     };
-    let text = toml::to_string_pretty(&item).ok()?;
-    Some(text.into_bytes())
+    Some(panel_spec::yaml::to_yaml(&item).into_bytes())
 }
 
 /// `ours` and `theirs` of one thing `base` was: the side that changed it,

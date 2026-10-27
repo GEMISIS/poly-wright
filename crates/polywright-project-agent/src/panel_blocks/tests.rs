@@ -2,8 +2,9 @@
 //! the tool, checked as PolyWright checks a panel that lands and used by
 //! its smoke test.
 
+use polywright_context::testing::Seed;
 use polywright_core::kind::KindDef;
-use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::store::FsStateStore;
 use serde_json::json;
 
 use super::*;

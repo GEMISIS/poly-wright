@@ -9,6 +9,7 @@
 //! links to an item that isn't there, or its text would replace a file the
 //! item doesn't own.
 
+use polywright_context::{Actor, Origin};
 use std::collections::BTreeSet;
 
 use chrono::Utc;
@@ -23,6 +24,14 @@ use crate::service::Service;
 /// The text types a text part is written as, best first, when its slot
 /// names no text type of its own.
 pub(crate) const TEXT_TYPES: [&str; 2] = ["text/markdown", "text/plain"];
+
+/// The Project Agent, as the actor of the changes its tools make.
+pub(crate) fn project_agent() -> Actor {
+    Actor::Agent {
+        id: "project-agent".to_owned(),
+        run: None,
+    }
+}
 
 impl Service {
     /// save_item: make or change the item `args` names, and say what was
@@ -96,9 +105,14 @@ impl Service {
                 .and_then(|()| files::write_atomic(&full, bytes))
                 .map_err(|error| format!("PolyWright couldn't write {}: {error}", part.path))?;
         }
-        self.store
-            .save_item(&record)
-            .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
+        polywright_context::store::apply_record(
+            self.store.as_ref(),
+            record,
+            project_agent(),
+            Origin::System,
+            None,
+        )
+        .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
         let verb = if made { "Made" } else { "Saved" };
         let file = written.map_or(String::new(), |(part, _)| {
             format!(" Its {} is {}.", part.slot, part.path)

@@ -33,6 +33,7 @@ use serde_json::Value;
 use crate::backend::{ItemStore, StoreError};
 use crate::bus::{Bus, Changed};
 use crate::item::ItemRecord;
+use crate::kind::KindDef;
 use crate::log::{LandingUndo, Log};
 use crate::registry::Candidate;
 
@@ -391,6 +392,22 @@ impl Store {
         Ok(applied)
     }
 
+    /// Register `defs` together, as `actor` from `origin`: kinds that
+    /// link to each other register at once (see
+    /// [`Mutation::RegisterType`] for one).
+    pub fn register_kinds(
+        &self,
+        defs: Vec<KindDef>,
+        actor: Actor,
+        origin: Origin,
+    ) -> Result<Applied, Refusal> {
+        let _writing = write_lock();
+        let (applied, changed) =
+            ops::register_kinds(self.backend(), &self.inner.log, defs, &actor, &origin)?;
+        self.inner.bus.send(changed);
+        Ok(applied)
+    }
+
     /// Undo the log entry `seq` as `actor`: put back what it changed, as a
     /// new entry from [`Origin::Undo`]. Held when something it changed
     /// changed again since, unless `force`. A landing is undone by the
@@ -525,6 +542,21 @@ pub fn apply_record(
     let _writing = write_lock();
     let (applied, changed) =
         ops::apply_record(backend, &log, record, &actor, &origin, base_version)?;
+    Bus::for_root(root.as_deref()).send(changed);
+    Ok(applied)
+}
+
+/// [`Store::register_kinds`] on a borrowed `backend` (see [`apply`]).
+pub fn register_kinds(
+    backend: &dyn ItemStore,
+    defs: Vec<KindDef>,
+    actor: Actor,
+    origin: Origin,
+) -> Result<Applied, Refusal> {
+    let root = backend.project_root();
+    let log = Log::for_root(root.as_deref());
+    let _writing = write_lock();
+    let (applied, changed) = ops::register_kinds(backend, &log, defs, &actor, &origin)?;
     Bus::for_root(root.as_deref()).send(changed);
     Ok(applied)
 }

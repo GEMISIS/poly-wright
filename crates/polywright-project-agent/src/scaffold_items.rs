@@ -92,6 +92,7 @@ impl Service {
                 task: Some(record.id.clone()),
                 from: Vec::new(),
                 prompt: Some(STARTING_SETUP.to_string()),
+                ..Provenance::default()
             });
             item.created = Some(now);
             item.updated = Some(now);
@@ -101,7 +102,9 @@ impl Service {
                 result
                     .notes
                     .push(format!("{key} wasn't recorded as an item: {problems}."));
-            } else if let Err(error) = store.save_item(&item) {
+            } else if let Err(error) =
+                polywright_context::staging::stage_record(&store, &workspace.dir, &item)
+            {
                 result
                     .notes
                     .push(format!("PolyWright couldn't record {key}: {error}"));

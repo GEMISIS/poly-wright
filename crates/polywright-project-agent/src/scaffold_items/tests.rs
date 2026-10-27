@@ -1,5 +1,6 @@
 //! The files the starting setup made in a kind's folder, kept as items.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use polywright_core::TaskId;

@@ -389,7 +389,7 @@ impl HostNodes for PolyItems {
             Some(_) => return Err(invalid(format!("{}'s query is an object", call.node))),
         };
         let records = format!("{MARKER_DIR}/{ITEMS_DIR}/{kind}/");
-        let globs = vec![format!("{records}*.toml"), "**".to_owned()];
+        let globs = vec![format!("{records}*.yaml"), "**".to_owned()];
         let reader = Arc::new(Reader {
             root: self.root.clone(),
             store: Arc::clone(&self.store),

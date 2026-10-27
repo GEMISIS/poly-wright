@@ -2,6 +2,7 @@
 //! interview, the map reaches the creator, and its domains decide whether
 //! version control comes up at all.
 
+use polywright_context::testing::Seed;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 

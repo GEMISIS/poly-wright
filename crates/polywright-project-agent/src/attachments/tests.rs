@@ -1,6 +1,7 @@
 //! Staging what the user attaches, sending it as attachment items, and
 //! keeping one as part of the project.
 
+use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
 use image::{Rgba, RgbaImage};

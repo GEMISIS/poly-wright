@@ -1,6 +1,7 @@
 //! Setting up slice first, called directly: what each step does when
 //! something it needs is missing or fails.
 
+use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
 use chrono::Utc;

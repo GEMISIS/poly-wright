@@ -246,4 +246,3 @@ fn the_ignore_file_gains_local_once() {
         "Io"
     );
 }
-

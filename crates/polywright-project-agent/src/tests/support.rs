@@ -107,12 +107,20 @@ impl ItemStore for TestStore {
         self.check("load_kinds")?;
         self.inner.load_kinds()
     }
-    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
+    fn write_kind(
+        &self,
+        kind: &KindDef,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_kind")?;
-        self.inner.save_kind(kind)
+        self.inner.write_kind(kind, token)
     }
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
-        self.inner.remove_kind(id)
+    fn delete_kind(
+        &self,
+        id: &KindId,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         self.check("load_item")?;
@@ -124,12 +132,20 @@ impl ItemStore for TestStore {
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         self.inner.load_all_items()
     }
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+    fn write_item(
+        &self,
+        item: &ItemRecord,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_item")?;
-        self.inner.save_item(item)
+        self.inner.write_item(item, token)
     }
-    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
-        self.inner.remove_item(key)
+    fn delete_item(
+        &self,
+        key: &ItemKey,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_item(key, token)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
         self.check("put_blob")?;

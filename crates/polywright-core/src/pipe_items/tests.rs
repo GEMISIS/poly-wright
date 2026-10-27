@@ -1,7 +1,7 @@
-use polywright_context::testing::Seed;
 use chrono::TimeZone;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use pipeui_core::path::ProjectPath;
+use polywright_context::testing::Seed;
 use serde_json::json;
 
 use super::*;
@@ -103,10 +103,18 @@ impl ItemStore for Failing {
     fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
         self.0.load_kinds()
     }
-    fn write_kind(&self, kind: &KindDef, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+    fn write_kind(
+        &self,
+        kind: &KindDef,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.0.write_kind(kind, token)
     }
-    fn delete_kind(&self, id: &KindId, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+    fn delete_kind(
+        &self,
+        id: &KindId,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.0.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
@@ -120,11 +128,19 @@ impl ItemStore for Failing {
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         self.0.load_all_items()
     }
-    fn write_item(&self, item: &ItemRecord, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+    fn write_item(
+        &self,
+        item: &ItemRecord,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_item")?;
         self.0.write_item(item, token)
     }
-    fn delete_item(&self, key: &ItemKey, token: polywright_context::WriteToken) -> Result<(), StoreError> {
+    fn delete_item(
+        &self,
+        key: &ItemKey,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("remove_item")?;
         self.0.delete_item(key, token)
     }

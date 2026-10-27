@@ -14,7 +14,7 @@
 //! item's files, the project's and those given to other tasks' files not
 //! landed yet, so two tasks filling one slot side by side both land. A
 //! file the run added somewhere else in the workspace moves there. The item's
-//! record is written beside it, `.polywright/items/<kind>/<id>.toml`, saying
+//! record is written beside it, `.polywright/items/<kind>/<id>.yaml`, saying
 //! which agent made it, in which task, from which items and on what
 //! request. All of it lands with the task's other changes, through the same
 //! workspace, so History can undo it.
@@ -924,6 +924,7 @@ fn record(
         task: Some(landing.record.id.clone()),
         from: plan.from.clone(),
         prompt: Some(plan.prompt.clone()),
+        ..Provenance::default()
     });
     if item.created.is_none() {
         fill_title(&mut item, &landing.catalog);
@@ -939,7 +940,8 @@ fn record(
         ));
         return false;
     }
-    match landing.store.save_item(&item) {
+    // The workspace's record lands with the task, through the Lander.
+    match polywright_context::staging::stage_record(&landing.store, &landing.workspace.dir, &item) {
         Ok(()) => true,
         Err(error) => {
             notes.push(format!("PolyWright couldn't record {key}: {error}"));

@@ -13,7 +13,7 @@ use super::{Applied, Envelope, Refusal};
 use crate::backend::ItemStore;
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
-use crate::kind::{KindCatalog, project_registry};
+use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
 mod items;
@@ -66,6 +66,24 @@ pub(super) fn apply(
         &envelope.actor,
         &envelope.origin,
     )
+}
+
+/// Check `defs` against `backend` and register them together (see
+/// [`super::Store::register_kinds`]).
+pub(super) fn register_kinds(
+    backend: &dyn ItemStore,
+    log: &Log,
+    defs: Vec<KindDef>,
+    actor: &Actor,
+    origin: &Origin,
+) -> Result<(Applied, Changed), Refusal> {
+    let Some(first) = defs.first() else {
+        return Ok((Applied::default(), Changed::default()));
+    };
+    let mutation = kinds::registration(first);
+    let ctx = Ctx::new(backend, actor, None)?;
+    let plan = kinds::register_all(&ctx, defs)?;
+    commit(backend, log, plan, &mutation, actor, origin)
 }
 
 /// Check `record` against `backend` and save it whole (see

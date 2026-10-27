@@ -1,5 +1,6 @@
 //! A file a task wrote at an item's layout path becomes its part.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use polywright_core::item::ItemRecord;

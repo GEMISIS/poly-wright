@@ -1,6 +1,7 @@
 //! What a dispatch's items hand its task: attachments, the `items` context
 //! and the plan its run's files land by.
 
+use polywright_context::testing::Seed;
 use polywright_core::store::{ItemStore, StateStore};
 use serde_json::json;
 

@@ -1,5 +1,6 @@
 //! Landing a run's files as items, in the task's workspace.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use polywright_core::landing::Lander;
@@ -153,6 +154,7 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
             task: Some(task()),
             from: vec![key("character/mira")],
             prompt: Some("Draw it".to_string()),
+            ..Provenance::default()
         })
     );
     assert!(item.created.is_some() && item.updated.is_some());
@@ -462,8 +464,8 @@ fn what_goes_wrong_is_a_note_on_the_result() {
     );
     std::fs::remove_file(dir.join("art")).unwrap();
     // Its item's record can't be read.
-    let opening = dir.join(".polywright/items/shot/opening.toml");
-    std::fs::write(&opening, b"not = [toml").unwrap();
+    let opening = dir.join(".polywright/items/shot/opening.yaml");
+    std::fs::write(&opening, b"not: [yaml").unwrap();
     let notes = keep(&unit, &record, frame());
     assert!(
         notes[0].starts_with("PolyWright couldn't read shot/opening"),
@@ -636,7 +638,7 @@ fn named_in(
         .collect();
     let mut ids: Vec<String> = ids
         .into_iter()
-        .map(|file| file.trim_end_matches(".toml").to_string())
+        .map(|file| file.trim_end_matches(".yaml").to_string())
         .filter(|id| id != "opening")
         .collect();
     ids.sort();

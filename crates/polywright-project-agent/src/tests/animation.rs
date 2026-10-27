@@ -2,13 +2,14 @@
 //! and the agent that draws it, and a dispatch running on the frames'
 //! graph built from that agent's design.
 
+use polywright_context::testing::Seed;
 use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use serde_json::{Value, json};
 
 use super::kinds::*;
