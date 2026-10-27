@@ -1,8 +1,8 @@
 //! Undoing a log entry: what it changed is put back as it was, as a new
 //! entry, so the undo is itself undoable and History reads in order.
 
-use panel_spec::error::ErrorCode;
 use leviath_core::mime::sha256_hex;
+use panel_spec::error::ErrorCode;
 use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use serde_json::Value;

@@ -1,36 +1,41 @@
 //! Working copies: edits staged over an item's asset file, which stays
 //! untouched until they are committed.
 //!
-//! A part's working copy is an ordered stack of edit [`Layer`]s (brush
-//! strokes, placed images, masks, transforms), each made by someone, shown
-//! or hidden, over the file version it was started on (its base). Panels
-//! render the [composite](crate::Store::composite), the base with the
-//! visible layers on top; agents read the composite or the
-//! [layer stack](crate::Store::layers). [`Mutation::CommitAsset`] flattens
-//! the visible layers into a new file version (the old bytes go to the blob
-//! cache, so the commit can be undone), resets the base, and keeps the
-//! hidden layers. When the file changes under a copy, the copy is stale and
-//! a commit is held for the conflict resolver.
+//! A part's working copy is an ordered stack of edit layers (brush
+//! strokes, placed images, masks, transforms; see [`panel_spec::raster`]
+//! for what each holds and does), each made by someone, shown or hidden,
+//! over the file version it was started on (its base). Panels render the
+//! [composite](crate::Store::composite), the base with the visible layers
+//! on top, computed by [`panel_spec::raster::composite`], the same function
+//! the canvas uses, so a commit saves exactly what the canvas showed.
+//! Agents read the composite or the [layer stack](crate::Store::layers).
+//! [`Mutation::CommitAsset`] flattens the visible layers into a new file
+//! version (the old bytes go to the blob cache, so the commit can be
+//! undone), resets the base, and keeps the hidden layers. When the file
+//! changes under a copy, the copy is stale and a commit is held for the
+//! conflict resolver.
 //!
 //! ```text
 //! .polywright/local/working/<kind>/<id>/<slot>/copy.yaml
-//! .polywright/local/blobs/<sha256>   each layer's payload (JSON), and
+//! .polywright/local/blobs/<sha256>   each image layer's picture, and
 //!                                    every file version a commit replaced
 //! ```
 //!
 //! `copy.yaml` holds the base's SHA-256, the stale flag, a revision that
 //! every write bumps (so undo can tell a copy changed since), and the
-//! layers in order: id, kind, actor, visible, and the SHA-256 of the
-//! layer's payload in the blob cache. Payloads are content addressed, so a
-//! log entry's record of a copy is enough to put it back. Working copies
-//! belong to this machine (`local/` is not committed).
+//! layers in order: id, kind, actor, visible and payload. An image layer's
+//! payload names its picture by SHA-256 (`{"blob": .., "x", "y",
+//! "region"}`); a writer may give the picture as `{"base64": ..}`
+//! instead, which the store moves to the blob cache. Working copies belong
+//! to this machine (`local/` is not committed).
 //!
 //! [`Mutation::CommitAsset`]: panel_spec::slice::Mutation::CommitAsset
 
 use std::path::{Path, PathBuf};
 
 use panel_spec::path::ProjectPath;
-use panel_spec::slice::{Actor, EditLayer, LayerInfo, LayerKind, WorkingInfo};
+use panel_spec::raster::Raster;
+use panel_spec::slice::{LayerInfo, WorkingInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,15 +43,13 @@ use crate::backend::{StoreError, ignore_local, invalid, io, is_record_id};
 use crate::files;
 use crate::item::ItemKey;
 
-pub mod raster;
-
 /// The working copies' directory in `.polywright/`, on this machine only.
 pub const WORKING_DIR: &str = "local/working";
 /// A working copy's file in its slot's folder.
 pub const COPY_FILE: &str = "copy.yaml";
 
 /// One part's working copy.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkingCopy {
     /// The SHA-256 of the file version the layers sit on.
     pub base_sha256: String,
@@ -56,33 +59,9 @@ pub struct WorkingCopy {
     /// One more on every write, so undo can tell it changed since.
     #[serde(default)]
     pub rev: u64,
-    /// Its layers, bottom first.
+    /// Its layers, bottom first, payloads and all.
     #[serde(default)]
-    pub layers: Vec<Layer>,
-}
-
-/// One layer of a working copy, its payload kept in the blob cache.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Layer {
-    /// Its id, unique within the copy.
-    pub id: String,
-    /// What sort of layer.
-    pub kind: LayerKind,
-    /// Who added it.
-    pub actor: Actor,
-    /// Whether it shows in the composite.
-    pub visible: bool,
-    /// The SHA-256 of its payload's JSON in the blob cache.
-    pub payload_sha256: String,
-}
-
-/// A layer with its payload, as an agent reads the stack.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StackLayer {
-    /// The layer, payload and all.
-    pub layer: EditLayer,
-    /// Who added it.
-    pub actor: Actor,
+    pub layers: Vec<LayerInfo>,
 }
 
 /// What a commit wrote, as its log entry records it.
@@ -112,8 +91,8 @@ impl WorkingCopy {
     /// The copy as a view sees it.
     pub fn info(&self) -> WorkingInfo {
         WorkingInfo {
-            base_sha256: self.base_sha256.clone(),
-            layers: self.layers.iter().map(Layer::info).collect(),
+            base_sha256: Some(self.base_sha256.clone()),
+            layers: self.layers.clone(),
             stale: self.stale,
         }
     }
@@ -124,21 +103,40 @@ impl WorkingCopy {
     }
 }
 
-impl Layer {
-    /// The layer as a view lists it.
-    pub fn info(&self) -> LayerInfo {
-        LayerInfo {
-            id: self.id.clone(),
-            kind: self.kind,
-            actor: self.actor.clone(),
-            visible: self.visible,
-        }
-    }
+/// The SHA-256 an image layer's payload names its picture by.
+pub fn picture_sha256(layer: &LayerInfo) -> Option<&str> {
+    layer.payload.get("blob").and_then(Value::as_str)
 }
 
-/// A payload's JSON, as the blob cache keeps it.
-pub fn payload_bytes(payload: &Value) -> Vec<u8> {
-    serde_json::to_vec(payload).expect("a JSON value always serializes")
+/// `bytes`, decoded as a picture.
+pub fn decode(bytes: &[u8]) -> Result<Raster, String> {
+    let picture = image::load_from_memory(bytes)
+        .map_err(|error| format!("not a picture the store reads: {error}"))?
+        .to_rgba8();
+    let (width, height) = picture.dimensions();
+    Ok(Raster::from_rgba(width, height, picture.as_raw())
+        .expect("a decoded picture's bytes fit it"))
+}
+
+/// `picture` encoded as `like` was (PNG when `like` is not a picture the
+/// store writes): what a commit writes to the file.
+pub fn encode(picture: &Raster, like: &[u8]) -> Vec<u8> {
+    let format = image::guess_format(like).unwrap_or(image::ImageFormat::Png);
+    let pixels = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba())
+        .expect("a raster's bytes fit it");
+    let whole = image::DynamicImage::ImageRgba8(pixels);
+    let written = match format {
+        image::ImageFormat::Jpeg => image::DynamicImage::ImageRgb8(whole.to_rgb8()),
+        _ => whole,
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    if written.write_to(&mut out, format).is_err() {
+        out = std::io::Cursor::new(Vec::new());
+        written
+            .write_to(&mut out, image::ImageFormat::Png)
+            .expect("a picture always encodes as PNG in memory");
+    }
+    out.into_inner()
 }
 
 /// The working copy file of `key`'s `slot` in the project at `root`; the
@@ -160,7 +158,11 @@ pub fn copy_path(root: &Path, key: &ItemKey, slot: &str) -> Result<PathBuf, Stor
 
 /// The working copy of `key`'s `slot` in the project at `root`; none for
 /// a project not on disk.
-pub fn load(root: Option<&Path>, key: &ItemKey, slot: &str) -> Result<Option<WorkingCopy>, StoreError> {
+pub fn load(
+    root: Option<&Path>,
+    key: &ItemKey,
+    slot: &str,
+) -> Result<Option<WorkingCopy>, StoreError> {
     let Some(root) = root else {
         return Ok(None);
     };
@@ -188,7 +190,7 @@ pub fn save(
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
             _ => {
                 // The slot's folder goes too, when nothing else is in it.
-                let _ignored = std::fs::remove_dir(path.parent().unwrap_or(root));
+                let _ignored = std::fs::remove_dir(path.with_file_name(""));
                 Ok(())
             }
         };
@@ -221,4 +223,4 @@ pub fn write_file(root: Option<&Path>, path: &ProjectPath, bytes: &[u8]) -> Resu
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

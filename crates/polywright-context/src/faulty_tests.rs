@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use panel_spec::path::ProjectPath;
-use panel_spec::slice::{Actor, Mutation, Origin};
+use panel_spec::slice::{Actor, EditLayer, LayerKind, Mutation, Origin};
 use serde_json::json;
 
 use crate::backend::{FsItems, ItemStore, StoreError, WriteToken};
@@ -15,6 +15,7 @@ use crate::fixture_tests::{Project, character, create, env, fields, project};
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
 use crate::store::{OnDuplicate, Relation, Store};
+use crate::working::WorkingCopy;
 
 /// A backend that fails chosen operations: each named one succeeds a set
 /// number of times, then fails.
@@ -46,7 +47,7 @@ impl Faulty {
 }
 
 /// Every operation [`Faulty`] can fail.
-const OPS: [&str; 9] = [
+const OPS: [&str; 14] = [
     "load_kinds",
     "write_kind",
     "delete_kind",
@@ -56,6 +57,11 @@ const OPS: [&str; 9] = [
     "delete_item",
     "load_mime_rows",
     "put_blob",
+    "load_blob",
+    "load_working",
+    "write_working",
+    "read_file",
+    "write_file",
 ];
 
 impl ItemStore for Faulty {
@@ -95,7 +101,35 @@ impl ItemStore for Faulty {
         self.inner.put_blob(sha256, bytes)
     }
     fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.check("load_blob")?;
         self.inner.load_blob(sha256)
+    }
+    fn load_working(&self, key: &ItemKey, slot: &str) -> Result<Option<WorkingCopy>, StoreError> {
+        self.check("load_working")?;
+        self.inner.load_working(key, slot)
+    }
+    fn write_working(
+        &self,
+        key: &ItemKey,
+        slot: &str,
+        copy: Option<&WorkingCopy>,
+        token: WriteToken,
+    ) -> Result<(), StoreError> {
+        self.check("write_working")?;
+        self.inner.write_working(key, slot, copy, token)
+    }
+    fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
+        self.check("read_file")?;
+        self.inner.read_file(path)
+    }
+    fn write_file(
+        &self,
+        path: &ProjectPath,
+        bytes: &[u8],
+        token: WriteToken,
+    ) -> Result<(), StoreError> {
+        self.check("write_file")?;
+        self.inner.write_file(path, bytes, token)
     }
     fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
         self.check("load_mime_rows")?;
@@ -131,8 +165,56 @@ fn seeded() -> Project {
             }))
             .unwrap();
     }
-    p.file("a.png", &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    p.file(
+        "a.png",
+        &crate::working::tests::png(4, 4, [255, 255, 255, 255]),
+    );
+    // Mira's sheet has a working copy with a stroke and an image layer.
+    p.store
+        .apply(env(Mutation::SetAsset {
+            item: "character/mira".into(),
+            slot: "sheet".into(),
+            path: "a.png".into(),
+        }))
+        .unwrap();
+    for (id, kind, payload) in [
+        ("s", LayerKind::Strokes, strokes()),
+        ("i", LayerKind::Image, picture()),
+    ] {
+        p.store.apply(env(layer(id, kind, payload))).unwrap();
+    }
     p
+}
+
+/// A strokes payload painting one red pixel.
+fn strokes() -> serde_json::Value {
+    json!({"ops": [{"op": "set", "points": [[0, 0]], "color": "#ff0000"}]})
+}
+
+/// An image payload of a blue 2 by 2 picture, given as base64.
+fn picture() -> serde_json::Value {
+    use base64::Engine;
+    let bytes = crate::working::tests::png(2, 2, [0, 0, 255, 255]);
+    json!({"base64": base64::engine::general_purpose::STANDARD.encode(bytes), "x": 1, "y": 1})
+}
+
+/// Add the layer `id` to Mira's sheet.
+fn layer(id: &str, kind: LayerKind, payload: serde_json::Value) -> Mutation {
+    Mutation::AddEditLayer {
+        item: "character/mira".into(),
+        slot: "sheet".into(),
+        layer: EditLayer {
+            id: id.into(),
+            kind,
+            payload,
+            visible: true,
+        },
+    }
+}
+
+/// A change to the layer `s` of Mira's sheet.
+fn sheet(make: fn(String, String) -> Mutation) -> Mutation {
+    make("character/mira".into(), "sheet".into())
 }
 
 /// Whether applying `mutation` worked.
@@ -290,6 +372,73 @@ fn changes() -> Vec<(&'static str, Change)> {
                 s.apply_record(record, Actor::User, Origin::System, None)
                     .is_ok()
             })
+        }),
+        ("add a stroke layer", |s| {
+            applies(s, layer("t", LayerKind::Strokes, strokes()))
+        }),
+        ("add an image layer", |s| {
+            applies(s, layer("j", LayerKind::Image, picture()))
+        }),
+        ("update a layer", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::UpdateLayer {
+                    item,
+                    slot,
+                    layer: "s".into(),
+                    payload: json!({"ops": []}),
+                }),
+            )
+        }),
+        ("remove a layer", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::RemoveLayer {
+                    item,
+                    slot,
+                    layer: "s".into(),
+                }),
+            )
+        }),
+        ("hide a layer", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::SetLayerVisibility {
+                    item,
+                    slot,
+                    layer: "s".into(),
+                    visible: false,
+                }),
+            )
+        }),
+        ("commit", |s| {
+            applies(s, sheet(|item, slot| Mutation::CommitAsset { item, slot }))
+        }),
+        ("discard", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::DiscardWorkingCopy { item, slot }),
+            )
+        }),
+        ("undo a commit", |s| {
+            let committed = s
+                .apply(env(sheet(|item, slot| Mutation::CommitAsset {
+                    item,
+                    slot,
+                })))
+                .ok()
+                .and_then(|applied| applied.seq);
+            // The commit is logged whatever its undo meets.
+            committed.is_some_and(|seq| {
+                let _undone = s.undo(seq, Actor::User, false);
+                true
+            })
+        }),
+        ("composite", |s| {
+            s.composite("character/mira", "sheet").is_ok()
+        }),
+        ("mark stale", |s| {
+            s.mark_stale_if_changed("character/mira", "sheet").is_ok()
         }),
         ("undo a link", |s| s.undo(5, Actor::User, false).is_ok()),
         ("undo a create", |s| s.undo(3, Actor::User, true).is_ok()),

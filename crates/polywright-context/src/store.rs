@@ -36,7 +36,9 @@ use crate::item::ItemRecord;
 use crate::kind::KindDef;
 use crate::log::{LandingUndo, Log};
 use crate::registry::Candidate;
-use crate::working::StackLayer;
+use crate::working::WorkingCopy;
+use panel_spec::raster::Raster;
+use panel_spec::slice::LayerInfo;
 
 mod commit;
 mod ops;
@@ -467,15 +469,29 @@ impl Store {
     /// working copy on top, as panels render it (the file alone when it
     /// has no copy). The file itself is untouched until
     /// [`Mutation::CommitAsset`].
-    pub fn composite(&self, item: &str, slot: &str) -> Result<image::RgbaImage, Refusal> {
+    pub fn composite(&self, item: &str, slot: &str) -> Result<Raster, Refusal> {
         ops::working::composite(self.backend(), item, slot)
     }
 
     /// The layers of `item`'s working copy of `slot`, bottom first,
     /// payloads and all, for an agent that asks for the stack rather than
     /// the composite; none when it has no copy.
-    pub fn layers(&self, item: &str, slot: &str) -> Result<Vec<StackLayer>, Refusal> {
-        ops::working::stack(self.backend(), item, slot)
+    pub fn layers(&self, item: &str, slot: &str) -> Result<Vec<LayerInfo>, Refusal> {
+        let copy = ops::working::copy(self.backend(), item, slot)?;
+        Ok(copy.map(|copy| copy.layers).unwrap_or_default())
+    }
+
+    /// `item`'s working copy of `slot` whole (base, stale flag, layers);
+    /// `None` when it has none.
+    pub fn working_copy(&self, item: &str, slot: &str) -> Result<Option<WorkingCopy>, Refusal> {
+        ops::working::copy(self.backend(), item, slot)
+    }
+
+    /// The decoded picture of the image layer `layer` (from a slice's
+    /// [`LayerInfo`]), from the blob cache: what a canvas hands
+    /// [`panel_spec::raster::composite`] for it.
+    pub fn layer_picture(&self, layer: &LayerInfo) -> Result<Raster, Refusal> {
+        ops::working::picture(self.backend(), layer)
     }
 
     /// For the file watcher: mark `item`'s working copy of `slot` stale

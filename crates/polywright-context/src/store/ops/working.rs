@@ -2,14 +2,20 @@
 //! add, update, remove, show or hide a layer, commit the visible layers to
 //! a new file version, and discard the copy; and merging a duplicate's
 //! copies into its survivor. Also the reads that go with them: the
-//! composite, the layer stack, and whether a copy went stale.
+//! composite, the layer stack, an image layer's picture, and whether a
+//! copy went stale.
+//!
+//! Every change to a copy also moves its item one version on, so a panel
+//! can tell its slice caught up with the edit it sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use image::RgbaImage;
+use base64::Engine;
 use leviath_core::mime::sha256_hex;
 use panel_spec::error::{ErrorCode, PanelError};
-use panel_spec::slice::{Actor, EditLayer, LayerKind, MutationKind};
+use panel_spec::raster::{self, ImagePayload, MaskPayload, Raster, TransformPayload, coverage};
+use panel_spec::slice::{Actor, EditLayer, LayerInfo, LayerKind, MutationKind};
 use panel_spec::suggest;
 use serde_json::Value;
 
@@ -18,8 +24,7 @@ use super::super::commit::{Plan, Write};
 use super::Ctx;
 use crate::backend::{ItemStore, WriteToken};
 use crate::item::{ItemKey, ItemRecord, PartRef};
-use crate::working::raster::{self, Paint};
-use crate::working::{CommitRecord, Layer, StackLayer, WorkingCopy, payload_bytes};
+use crate::working::{self, CommitRecord, WorkingCopy, picture_sha256};
 
 /// `record`'s file in `slot` (the first, for a slot that holds many) and
 /// its place among the parts.
@@ -75,49 +80,102 @@ fn layer_at(copy: &WorkingCopy, key: &ItemKey, slot: &str, id: &str) -> Result<u
     })
 }
 
-/// Read pictures from `backend`'s blob cache, for [`raster::paint`].
-fn blobs(backend: &dyn ItemStore) -> impl Fn(&str) -> Result<Option<Vec<u8>>, String> + '_ {
-    move |sha| backend.load_blob(sha).map_err(|error| error.to_string())
+/// The picture an image layer names, from the blob cache, decoded.
+pub(crate) fn picture(backend: &dyn ItemStore, layer: &LayerInfo) -> Result<Raster, Refusal> {
+    let unavailable = |message: String| Refusal::rejected(ErrorCode::AssetUnavailable, message);
+    let sha = picture_sha256(layer)
+        .ok_or_else(|| unavailable(format!("image layer {} names no picture", layer.id)))?;
+    let bytes = backend.load_blob(sha)?.ok_or_else(|| {
+        unavailable(format!(
+            "the blob cache has no {sha}, layer {}'s picture",
+            layer.id
+        ))
+    })?;
+    working::decode(&bytes).map_err(unavailable)
 }
 
-/// Keep `payload`, which must read as a layer of `kind`, in the blob
-/// cache; its SHA-256 there.
-fn keep_payload(ctx: &Ctx<'_>, kind: LayerKind, payload: &Value) -> Result<String, Refusal> {
-    raster::paint(kind, payload, &blobs(ctx.backend))
-        .map_err(|message| Refusal::rejected(ErrorCode::SchemaViolation, message))?;
-    let bytes = payload_bytes(payload);
-    let sha = sha256_hex(&bytes);
-    ctx.backend.put_blob(&sha, &bytes)?;
-    Ok(sha)
-}
-
-/// The payload of `layer`, from the blob cache.
-fn payload(backend: &dyn ItemStore, layer: &Layer) -> Result<Value, Refusal> {
-    let missing = || {
-        Refusal::rejected(
-            ErrorCode::AssetUnavailable,
-            format!(
-                "layer {}'s payload {} is not in the blob cache",
-                layer.id, layer.payload_sha256
-            ),
-        )
+/// `payload` as a layer of `kind` keeps it, or why it can't be one: an
+/// image given as `base64` is moved to the blob cache and named by
+/// `blob`.
+fn checked_payload(
+    ctx: &Ctx<'_>,
+    id: &str,
+    kind: LayerKind,
+    payload: &Value,
+) -> Result<Value, Refusal> {
+    let mut payload = payload.clone();
+    let wrong = |message: String| Refusal::rejected(ErrorCode::SchemaViolation, message);
+    let fits = |what: &str, ok: bool| match ok {
+        true => Ok(()),
+        false => Err(wrong(format!("layer {id}'s payload is not {what}"))),
     };
-    let bytes = backend.load_blob(&layer.payload_sha256)?.ok_or_else(missing)?;
-    serde_json::from_slice(&bytes).map_err(|_| missing())
+    match kind {
+        LayerKind::Strokes => fits(
+            "a strokes payload, {\"ops\": [..]}",
+            payload.get("ops").is_some_and(Value::is_array),
+        )?,
+        LayerKind::Image => {
+            if let Some(text) = payload.get("base64").and_then(Value::as_str) {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(text.trim())
+                    .map_err(|error| {
+                        wrong(format!("layer {id}'s base64 doesn't decode: {error}"))
+                    })?;
+                let sha = sha256_hex(&bytes);
+                ctx.backend.put_blob(&sha, &bytes)?;
+                payload["blob"] = Value::String(sha);
+                payload
+                    .as_object_mut()
+                    .map(|object| object.remove("base64"));
+            }
+            fits(
+                "an image payload, {\"blob\", \"x\", \"y\", \"region\"}",
+                serde_json::from_value::<ImagePayload>(payload.clone()).is_ok(),
+            )?;
+            let layer = LayerInfo {
+                id: id.to_owned(),
+                kind,
+                actor: Actor::User,
+                visible: true,
+                payload: payload.clone(),
+            };
+            picture(ctx.backend, &layer)?;
+        }
+        LayerKind::Mask => fits(
+            "a mask payload over an area, {\"region\": ..}",
+            serde_json::from_value::<MaskPayload>(payload.clone())
+                .is_ok_and(|mask| coverage(&mask.region, 1, 1).is_some()),
+        )?,
+        LayerKind::TransformOp => fits(
+            "a transform payload, {\"op\": \"flip_h\" | \"flip_v\"}",
+            serde_json::from_value::<TransformPayload>(payload.clone())
+                .is_ok_and(|op| matches!(op.op.as_str(), "flip_h" | "flip_v")),
+        )?,
+    }
+    Ok(payload)
 }
 
-/// A plan that writes `copy` as `key`'s working copy of `slot` (one
+/// The write that sets `key`'s working copy of `slot` to `copy` (one
 /// revision on), or removes it for `None`.
-fn rewrite(key: ItemKey, slot: &str, copy: Option<WorkingCopy>) -> Plan {
+fn copy_write(key: ItemKey, slot: &str, copy: Option<WorkingCopy>) -> Write {
     let copy = copy.map(|mut copy| {
         copy.rev += 1;
         Box::new(copy)
     });
-    Plan::new(vec![Write::Working {
+    Write::Working {
         key,
         slot: slot.to_owned(),
         copy,
-    }])
+    }
+}
+
+/// A plan that moves `record` one version on and writes `copy` as its
+/// working copy of `slot` (see [`copy_write`]).
+fn rewrite(ctx: &Ctx<'_>, record: &ItemRecord, slot: &str, copy: Option<WorkingCopy>) -> Plan {
+    Plan::new(vec![
+        Write::Item(Box::new(ctx.touched(record))),
+        copy_write(record.key(), slot, copy),
+    ])
 }
 
 /// Append `layer` to `item`'s working copy of `slot`, starting one over
@@ -144,15 +202,15 @@ pub(super) fn add_layer(
             ),
         ));
     }
-    let payload_sha256 = keep_payload(ctx, layer.kind, &layer.payload)?;
-    copy.layers.push(Layer {
+    let payload = checked_payload(ctx, &layer.id, layer.kind, &layer.payload)?;
+    copy.layers.push(LayerInfo {
         id: layer.id.clone(),
         kind: layer.kind,
         actor: ctx.actor.clone(),
         visible: layer.visible,
-        payload_sha256,
+        payload,
     });
-    Ok(rewrite(key, slot, Some(copy)))
+    Ok(rewrite(ctx, &record, slot, Some(copy)))
 }
 
 /// The item, its working copy of `slot`, and the place of its layer `id`,
@@ -163,11 +221,12 @@ fn layer_target(
     slot: &str,
     id: &str,
     op: MutationKind,
-) -> Result<(ItemKey, WorkingCopy, usize), Refusal> {
-    let key = ctx.changeable(item, op)?.key();
+) -> Result<(ItemRecord, WorkingCopy, usize), Refusal> {
+    let record = ctx.changeable(item, op)?;
+    let key = record.key();
     let copy = copy_of(ctx.backend, &key, slot)?;
     let at = layer_at(&copy, &key, slot, id)?;
-    Ok((key, copy, at))
+    Ok((record, copy, at))
 }
 
 /// Replace the payload of `item`'s layer `id` in its working copy of
@@ -179,9 +238,9 @@ pub(super) fn update_layer(
     id: &str,
     payload: &Value,
 ) -> Result<Plan, Refusal> {
-    let (key, mut copy, at) = layer_target(ctx, item, slot, id, MutationKind::UpdateLayer)?;
-    copy.layers[at].payload_sha256 = keep_payload(ctx, copy.layers[at].kind, payload)?;
-    Ok(rewrite(key, slot, Some(copy)))
+    let (record, mut copy, at) = layer_target(ctx, item, slot, id, MutationKind::UpdateLayer)?;
+    copy.layers[at].payload = checked_payload(ctx, id, copy.layers[at].kind, payload)?;
+    Ok(rewrite(ctx, &record, slot, Some(copy)))
 }
 
 /// Remove `item`'s layer `id` from its working copy of `slot`.
@@ -191,9 +250,9 @@ pub(super) fn remove_layer(
     slot: &str,
     id: &str,
 ) -> Result<Plan, Refusal> {
-    let (key, mut copy, at) = layer_target(ctx, item, slot, id, MutationKind::RemoveLayer)?;
+    let (record, mut copy, at) = layer_target(ctx, item, slot, id, MutationKind::RemoveLayer)?;
     copy.layers.remove(at);
-    Ok(rewrite(key, slot, Some(copy)))
+    Ok(rewrite(ctx, &record, slot, Some(copy)))
 }
 
 /// Show or hide `item`'s layer `id` in its working copy of `slot`.
@@ -204,18 +263,18 @@ pub(super) fn set_visibility(
     id: &str,
     visible: bool,
 ) -> Result<Plan, Refusal> {
-    let (key, mut copy, at) =
+    let (record, mut copy, at) =
         layer_target(ctx, item, slot, id, MutationKind::SetLayerVisibility)?;
     copy.layers[at].visible = visible;
-    Ok(rewrite(key, slot, Some(copy)))
+    Ok(rewrite(ctx, &record, slot, Some(copy)))
 }
 
 /// Drop `item`'s working copy of `slot`, hidden layers and all; nothing
 /// to write when it has none.
 pub(super) fn discard(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan, Refusal> {
-    let key = ctx.changeable(item, MutationKind::DiscardWorkingCopy)?.key();
-    match ctx.backend.load_working(&key, slot)? {
-        Some(_) => Ok(rewrite(key, slot, None)),
+    let record = ctx.changeable(item, MutationKind::DiscardWorkingCopy)?;
+    match ctx.backend.load_working(&record.key(), slot)? {
+        Some(_) => Ok(rewrite(ctx, &record, slot, None)),
         None => Ok(Plan::default()),
     }
 }
@@ -250,12 +309,12 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
             .actual(format!("sha256 {old_sha256}")),
         ));
     }
-    let (shown, hidden): (Vec<Layer>, Vec<Layer>) =
+    let (shown, hidden): (Vec<LayerInfo>, Vec<LayerInfo>) =
         copy.layers.iter().cloned().partition(|layer| layer.visible);
     if shown.is_empty() {
         return Ok(Plan::default());
     }
-    let after = raster::encode(&flatten(ctx.backend, &before, &shown)?, &before);
+    let after = working::encode(&flatten(ctx.backend, &before, &copy)?, &before);
     let new_sha256 = sha256_hex(&after);
     let mut changed = ctx.touched(&record);
     changed.parts[at] = PartRef::detect(slot, part.path.clone(), after.clone(), &ctx.registry()?);
@@ -269,8 +328,8 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
             bytes: after,
         },
         Write::Item(Box::new(changed)),
+        copy_write(key, slot, kept),
     ]);
-    plan.writes.extend(rewrite(key, slot, kept).writes);
     plan.commit = Some(CommitRecord {
         slot: slot.to_owned(),
         path: part.path.to_string(),
@@ -281,17 +340,22 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
     Ok(plan)
 }
 
-/// The picture `base` with the visible ones of `layers` on top.
-fn flatten(backend: &dyn ItemStore, base: &[u8], layers: &[Layer]) -> Result<RgbaImage, Refusal> {
-    let unavailable = |message: String| Refusal::rejected(ErrorCode::AssetUnavailable, message);
-    let picture = raster::decode(base).map_err(unavailable)?.to_rgba8();
-    let read = blobs(backend);
-    let mut paints: Vec<Paint> = Vec::new();
-    for layer in layers.iter().filter(|layer| layer.visible) {
-        let value = payload(backend, layer)?;
-        paints.push(raster::paint(layer.kind, &value, &read).map_err(unavailable)?);
+/// The picture `base` with the visible layers of `copy` on top, by
+/// [`raster::composite`], the canvas's own function.
+fn flatten(backend: &dyn ItemStore, base: &[u8], copy: &WorkingCopy) -> Result<Raster, Refusal> {
+    let base = working::decode(base)
+        .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))?;
+    let info = copy.info();
+    let mut pictures: BTreeMap<String, Arc<Raster>> = BTreeMap::new();
+    for layer in info
+        .visible()
+        .filter(|layer| layer.kind == LayerKind::Image)
+    {
+        pictures.insert(layer.id.clone(), Arc::new(picture(backend, layer)?));
     }
-    Ok(raster::composite(picture, &paints))
+    Ok(raster::composite(&base, &info, &|layer| {
+        pictures.get(&layer.id).cloned()
+    }))
 }
 
 /// Give `merged` (the survivor, as the merge leaves it) the working
@@ -331,8 +395,8 @@ pub(super) fn merge_copies(
             }
             ours.layers.push(layer);
         }
-        writes.extend(rewrite(kept_key.clone(), slot, Some(ours)).writes);
-        writes.extend(rewrite(dup_key.clone(), slot, None).writes);
+        writes.push(copy_write(kept_key.clone(), slot, Some(ours)));
+        writes.push(copy_write(dup_key.clone(), slot, None));
     }
     Ok((writes, kept))
 }
@@ -343,39 +407,26 @@ pub(crate) fn composite(
     backend: &dyn ItemStore,
     item: &str,
     slot: &str,
-) -> Result<RgbaImage, Refusal> {
+) -> Result<Raster, Refusal> {
     let ctx = Ctx::new(backend, &Actor::System, None)?;
     let record = ctx.existing(item)?;
     let (_, part) = part_of(&record, slot)?;
     let bytes = file_bytes(backend, &part)?;
-    let copy = backend.load_working(&record.key(), slot)?.unwrap_or_default();
-    flatten(backend, &bytes, &copy.layers)
+    let copy = backend
+        .load_working(&record.key(), slot)?
+        .unwrap_or_default();
+    flatten(backend, &bytes, &copy)
 }
 
-/// The layers of `item`'s working copy of `slot`, bottom first, payloads
-/// and all; none when it has no copy.
-pub(crate) fn stack(
+/// `item`'s working copy of `slot`; `None` when it has none.
+pub(crate) fn copy(
     backend: &dyn ItemStore,
     item: &str,
     slot: &str,
-) -> Result<Vec<StackLayer>, Refusal> {
+) -> Result<Option<WorkingCopy>, Refusal> {
     let ctx = Ctx::new(backend, &Actor::System, None)?;
     let key = ctx.existing(item)?.key();
-    let copy = backend.load_working(&key, slot)?.unwrap_or_default();
-    copy.layers
-        .iter()
-        .map(|layer| {
-            Ok(StackLayer {
-                layer: EditLayer {
-                    id: layer.id.clone(),
-                    kind: layer.kind,
-                    payload: payload(backend, layer)?,
-                    visible: layer.visible,
-                },
-                actor: layer.actor.clone(),
-            })
-        })
-        .collect()
+    Ok(backend.load_working(&key, slot)?)
 }
 
 /// Mark `item`'s working copy of `slot` stale when its file is no longer
@@ -387,8 +438,8 @@ pub(crate) fn sync_stale(
     item: &str,
     slot: &str,
 ) -> Result<(bool, bool), Refusal> {
-    let key =
-        ItemKey::parse(item).map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
+    let key = ItemKey::parse(item)
+        .map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
     let Some(mut copy) = backend.load_working(&key, slot)? else {
         return Ok((false, false));
     };
@@ -396,7 +447,9 @@ pub(crate) fn sync_stale(
         .load_item(&key)?
         .and_then(|record| record.parts.into_iter().find(|part| part.slot == slot));
     let now = match part {
-        Some(part) => backend.read_file(&part.path)?.map(|bytes| sha256_hex(&bytes)),
+        Some(part) => backend
+            .read_file(&part.path)?
+            .map(|bytes| sha256_hex(&bytes)),
         None => None,
     };
     let stale = now.as_deref() != Some(copy.base_sha256.as_str());
@@ -407,3 +460,6 @@ pub(crate) fn sync_stale(
     backend.write_working(&key, slot, Some(&copy), WriteToken::new())?;
     Ok((stale, true))
 }
+
+#[cfg(test)]
+mod tests;
