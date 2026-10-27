@@ -259,6 +259,13 @@ fn series_extract_pairs_two_numeric_fields_in_order() {
         )
         .unwrap();
     }
+    p.store
+        .apply(env(Mutation::SetField {
+            item: "character/a".into(),
+            path: "/score".into(),
+            value: json!(1.5),
+        }))
+        .unwrap();
     create(&p.store, "character", "d", json!({"name": "d"})).unwrap();
     let t = Transforms::default();
     let series = bind(
@@ -272,6 +279,13 @@ fn series_extract_pairs_two_numeric_fields_in_order() {
         out.fields["points"],
         json!([[10.0, 10.0], [20.0, 20.0], [30.0, 30.0]])
     );
+    let scored = bind(
+        characters(),
+        None,
+        &[("tf.series_extract", json!({"x": "age", "y": "score"}))],
+    );
+    let out = one(resolve(&t, &p, &scored).unwrap());
+    assert_eq!(out.fields["points"], json!([[30.0, 1.5]]));
     let missing = bind(
         characters(),
         None,
@@ -279,6 +293,13 @@ fn series_extract_pairs_two_numeric_fields_in_order() {
     );
     let error = resolve(&t, &p, &missing).unwrap_err();
     assert!(error.message.contains("\"y\""), "{error:?}");
+    let missing = bind(
+        characters(),
+        None,
+        &[("tf.series_extract", json!({"y": "age"}))],
+    );
+    let error = resolve(&t, &p, &missing).unwrap_err();
+    assert!(error.message.contains("\"x\""), "{error:?}");
 }
 
 #[test]
@@ -955,39 +976,130 @@ fn custom_transforms_register_by_id_and_odd_ones_are_refused_cleanly() {
 
 #[test]
 fn a_failing_store_fails_the_binding_not_the_app() {
-    let p = project();
-    sheet(&p, "mira", 4, 4);
-    let (backend, store) = faulty(&p);
     let t = Transforms::default();
-    let binding = bind(
-        item("character/mira"),
-        Some("sheet"),
-        &[("tf.thumbnail", json!({}))],
-    );
     let view = ViewState::default();
-    // Reading the kinds fails.
-    backend.fail("load_kinds", 1);
-    assert!(t.resolve(&store, &binding, &view, &none()).is_err());
-    // Writing the derived item (or reading it back) fails.
-    for op in [
+    let bindings = [
+        bind(
+            item("character/mira"),
+            Some("sheet"),
+            &[("tf.thumbnail", json!({}))],
+        ),
+        bind(
+            item("character/mira"),
+            Some("sheet"),
+            &[(
+                "tf.sprite_frames_split",
+                json!({"cols": 2, "rows": 2, "x": 1}),
+            )],
+        ),
+        bind(characters(), None, &[("tf.tabulate", json!({}))]),
+    ];
+    let ops = [
+        "load_kinds",
         "write_kind",
+        "load_item",
         "write_item",
         "put_blob",
         "load_mime_rows",
-        "load_item",
-    ] {
-        for after in 0..8 {
-            let (backend, store) = faulty(&p);
-            backend.fail(op, after);
-            let _ = t.resolve(&store, &binding, &view, &none());
+    ];
+    for binding in &bindings {
+        for op in ops {
+            // Fail the operation after more and more calls, until the
+            // binding gets through: whatever fails, it is refused or
+            // answered, never a panic.
+            for after in 0.. {
+                let p = project();
+                sheet(&p, "mira", 4, 4);
+                let (backend, store) = faulty(&p);
+                backend.fail(op, after);
+                let _ = t.freshness(&store, binding, &view, &none());
+                if t.resolve(&store, binding, &view, &none()).is_ok() {
+                    break;
+                }
+            }
         }
     }
-    // Reading the items a gallery is made of.
+    // A gallery that shrinks while a frame can't be removed still answers.
+    let p = project();
+    sheet(&p, "mira", 4, 4);
+    let split = |cols: u64| {
+        bind(
+            item("character/mira"),
+            Some("sheet"),
+            &[("tf.sprite_frames_split", json!({"cols": cols, "rows": 1}))],
+        )
+    };
+    assert_eq!(many(resolve(&t, &p, &split(4)).unwrap()).len(), 4);
     let (backend, store) = faulty(&p);
-    backend.fail("load_kinds", 3);
-    let _ = t.resolve(&store, &binding, &view, &none());
-    let _ = t.freshness(&store, &binding, &view, &none());
-    let _ = Transforms::writer();
+    backend.fail("delete_item", 0);
+    let shrunk = t.resolve(&store, &split(2), &view, &none()).unwrap();
+    assert_eq!(many(shrunk).len(), 4);
+}
+
+#[test]
+fn local_transforms_refuse_what_they_cannot_read() {
+    let p = project();
+    sheet(&p, "mira", 4, 4);
+    character(&p.store, "tomas", "Tomas");
+    let t = Transforms::default();
+    let mira = record(&p, "character/mira");
+    let tomas = record(&p, "character/tomas");
+    let catalog = crate::kind::KindCatalog::core();
+    let config = Map::new();
+    let run = |id: &str, items: &[ItemRecord], slot: Option<&str>| {
+        let cx = Context {
+            items,
+            config: &config,
+            slot,
+            catalog: &catalog,
+            backend: p.store.backend(),
+        };
+        t.registry[id].run(&cx)
+    };
+    for id in ["tf.thumbnail", "tf.sprite_frames_split"] {
+        // No item, two items, an item with no picture, the wrong slot.
+        assert!(
+            run(id, &[], None)
+                .unwrap_err()
+                .to_string()
+                .contains("takes one item")
+        );
+        let two = [mira.clone(), mira.clone()];
+        assert!(run(id, &two, None).is_err());
+        let error = run(id, std::slice::from_ref(&tomas), None).unwrap_err();
+        assert!(error.to_string().contains("no image/*"), "{error}");
+        let error = run(id, std::slice::from_ref(&mira), Some("extras")).unwrap_err();
+        assert!(error.to_string().contains("no image/*"), "{error}");
+    }
+    // Pictures the encoder can't write fail instead of making a file.
+    let wide = DynamicImage::ImageRgb32F(image::Rgb32FImage::new(1, 1));
+    let error = local::png(&wide).unwrap_err();
+    assert!(error.to_string().contains("picture"), "{error}");
+    let members = vec![(json!({}), "a.png".to_owned(), wide)];
+    assert!(local::pictures(members).is_err());
+    let part = &mira.parts[0];
+    let cx = Context {
+        items: std::slice::from_ref(&mira),
+        config: &config,
+        slot: None,
+        catalog: &catalog,
+        backend: p.store.backend(),
+    };
+    assert!(!cx.bytes(part).unwrap().is_empty());
+}
+
+#[test]
+fn refreshing_or_inspecting_a_binding_that_cannot_resolve_says_why() {
+    let p = project();
+    let t = Transforms::default();
+    let view = ViewState::default();
+    let gone = bind(
+        item("character/ghost"),
+        None,
+        &[("tf.thumbnail", json!({}))],
+    );
+    assert!(t.refresh(&p.store, &gone, &view, &none()).is_err());
+    assert!(t.freshness(&p.store, &gone, &view, &none()).is_err());
 }
 
 #[test]

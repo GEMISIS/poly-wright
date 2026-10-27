@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageFormat};
 use serde_json::{Map, Value, json};
 
 use super::{Context, Output, OutputFile, OutputItem, Transform, TransformError};
+use crate::item::ItemRecord;
 use crate::kind::PartSlot;
 
 impl From<image::ImageError> for TransformError {
@@ -61,26 +62,38 @@ fn count(config: &Map<String, Value>, name: &str) -> Option<u32> {
 }
 
 /// `image` as PNG bytes.
-fn png(image: &DynamicImage) -> Result<Vec<u8>, TransformError> {
+pub(super) fn png(image: &DynamicImage) -> Result<Vec<u8>, TransformError> {
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 
-/// A PNG output file in the `image` slot.
-fn image_file(name: &str, image: &DynamicImage) -> Result<OutputFile, TransformError> {
-    Ok(OutputFile {
-        slot: "image".to_owned(),
-        name: name.to_owned(),
-        bytes: png(image)?,
-    })
+/// One output item per `(fields, file name, picture)`, each picture a PNG
+/// in the `image` slot.
+pub(super) fn pictures(
+    members: Vec<(Value, String, DynamicImage)>,
+) -> Result<Output, TransformError> {
+    let mut items = Vec::new();
+    for (fields, name, image) in members {
+        let mut out = item(fields);
+        out.files.push(OutputFile {
+            slot: "image".to_owned(),
+            name,
+            bytes: png(&image)?,
+        });
+        items.push(out);
+    }
+    Ok(Output { items })
 }
 
 /// The picture of the one input item.
-fn picture(cx: &Context<'_>, what: &str) -> Result<DynamicImage, TransformError> {
+pub(super) fn picture<'a>(
+    cx: &'a Context<'a>,
+    what: &str,
+) -> Result<(&'a ItemRecord, DynamicImage), TransformError> {
     let item = cx.one(what)?;
     let part = cx.part(item, "image/*")?;
-    Ok(image::load_from_memory(&cx.bytes(part)?)?)
+    Ok((item, image::load_from_memory(&cx.bytes(part)?)?))
 }
 
 /// `tf.tabulate`: items as a table, a column per field.
@@ -181,15 +194,14 @@ impl Transform for Thumbnail {
 
     fn run(&self, cx: &Context<'_>) -> Result<Output, TransformError> {
         let size = count(cx.config, "size").unwrap_or(64);
-        let full = picture(cx, "tf.thumbnail")?;
+        let (_, full) = picture(cx, "tf.thumbnail")?;
         // A picture already within the size is kept as it is, not enlarged.
         let small = match full.width() <= size && full.height() <= size {
             true => full,
             false => full.thumbnail(size, size),
         };
-        let mut out = item(json!({"width": small.width(), "height": small.height()}));
-        out.files.push(image_file("thumbnail.png", &small)?);
-        Ok(Output { items: vec![out] })
+        let fields = json!({"width": small.width(), "height": small.height()});
+        pictures(vec![(fields, "thumbnail.png".to_owned(), small)])
     }
 }
 
@@ -200,7 +212,12 @@ impl SpriteFramesSplit {
     /// The frames' rectangles (`[x, y, w, h]`) in a sheet `width` by
     /// `height`: a grid (`cols` and `rows`, or `frame_width` and
     /// `frame_height`), else the sheet item's own `frames` index.
-    fn rects(cx: &Context<'_>, width: u32, height: u32) -> Result<Vec<[u32; 4]>, TransformError> {
+    fn rects(
+        cx: &Context<'_>,
+        sheet: &ItemRecord,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<[u32; 4]>, TransformError> {
         let cfg = cx.config;
         let grid = match (
             count(cfg, "cols"),
@@ -216,7 +233,7 @@ impl SpriteFramesSplit {
             Some((cols, rows, w, h)) => (0..rows)
                 .flat_map(|row| (0..cols).map(move |col| [col * w, row * h, w, h]))
                 .collect(),
-            None => Self::indexed(cx)?,
+            None => Self::indexed(sheet)?,
         };
         let outside = rects.iter().any(|[x, y, w, h]| {
             *w == 0 || *h == 0 || x.saturating_add(*w) > width || y.saturating_add(*h) > height
@@ -230,9 +247,8 @@ impl SpriteFramesSplit {
     }
 
     /// The `frames` index (`[{x, y, w, h}]`) the sheet item carries.
-    fn indexed(cx: &Context<'_>) -> Result<Vec<[u32; 4]>, TransformError> {
-        let index = cx
-            .one("tf.sprite_frames_split")?
+    fn indexed(sheet: &ItemRecord) -> Result<Vec<[u32; 4]>, TransformError> {
+        let index = sheet
             .fields
             .get("frames")
             .and_then(Value::as_array)
@@ -276,20 +292,19 @@ impl Transform for SpriteFramesSplit {
     }
 
     fn run(&self, cx: &Context<'_>) -> Result<Output, TransformError> {
-        let sheet = picture(cx, "tf.sprite_frames_split")?;
-        let mut items = Vec::new();
-        for (index, [x, y, w, h]) in Self::rects(cx, sheet.width(), sheet.height())?
-            .into_iter()
-            .enumerate()
-        {
-            let mut frame = item(json!({"index": index, "x": x, "y": y, "w": w, "h": h}));
-            let name = format!("frame-{:04}.png", index + 1);
-            frame
-                .files
-                .push(image_file(&name, &sheet.crop_imm(x, y, w, h))?);
-            items.push(frame);
-        }
-        Ok(Output { items })
+        let (item, sheet) = picture(cx, "tf.sprite_frames_split")?;
+        let rects = Self::rects(cx, item, sheet.width(), sheet.height())?;
+        pictures(
+            rects
+                .into_iter()
+                .enumerate()
+                .map(|(index, [x, y, w, h])| {
+                    let fields = json!({"index": index, "x": x, "y": y, "w": w, "h": h});
+                    let name = format!("frame-{:04}.png", index + 1);
+                    (fields, name, sheet.crop_imm(x, y, w, h))
+                })
+                .collect(),
+        )
     }
 }
 

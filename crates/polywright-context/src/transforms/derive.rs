@@ -91,24 +91,31 @@ impl Target {
         })
     }
 
+    /// The key of the `n`th derived item (from 1): a gallery's frames are
+    /// numbered, a lone item is the group itself.
+    fn key(&self, n: usize) -> ItemKey {
+        let id = match self.transform.many() {
+            true => format!("{}-{n:04}", self.group),
+            false => self.group.clone(),
+        };
+        ItemKey {
+            kind: self.kind.clone(),
+            id: ItemId(id),
+        }
+    }
+
     /// The derived items now, in order.
     pub fn existing(&self) -> Result<Vec<ItemRecord>, TransformError> {
-        let backend = self.store.backend();
-        if !self.transform.many() {
-            let key = ItemKey {
-                kind: self.kind.clone(),
-                id: ItemId(self.group.clone()),
-            };
-            return Ok(backend
-                .load_item(&key)?
-                .filter(|item| item.tombstone.is_none())
-                .into_iter()
-                .collect());
+        let mut items = Vec::new();
+        for n in 1.. {
+            match self.store.backend().load_item(&self.key(n))? {
+                Some(item) if item.tombstone.is_none() => items.push(item),
+                _ => break,
+            }
+            if !self.transform.many() {
+                break;
+            }
         }
-        let prefix = format!("{}-", self.group);
-        let mut items = backend.load_items(&self.kind)?;
-        items.retain(|item| item.id.0.starts_with(&prefix));
-        items.sort_by(|a, b| a.id.0.cmp(&b.id.0));
         Ok(items)
     }
 
@@ -143,13 +150,9 @@ impl Target {
         let rows = backend.load_mime_rows()?;
         let builtin = MimeRegistry::builtin();
         let registry = project_registry(&builtin, &rows).unwrap_or(builtin);
-        let many = self.transform.many();
         for (n, out) in output.items.iter().enumerate() {
-            let id = match many {
-                true => format!("{}-{:04}", self.group, n + 1),
-                false => self.group.clone(),
-            };
-            let mut record = ItemRecord::new(self.kind.clone(), ItemId(id));
+            let key = self.key(n + 1);
+            let mut record = ItemRecord::new(key.kind, key.id);
             record.fields = out.fields.clone();
             record.derivation = Some(self.derivation.clone());
             record.refs = sources

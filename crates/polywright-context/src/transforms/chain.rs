@@ -8,7 +8,7 @@ use panel_spec::binding::{Binding, TransformStep};
 use panel_spec::catalog::TransformSpec;
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::shape::{Shape, matches};
-use panel_spec::slice::{ModelSlice, ViewState};
+use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
 
 use super::derive::{Freshness, Target, kinds};
 use super::{Context, HeavyRequest, JobId, TransformError, Transforms};
@@ -69,48 +69,53 @@ pub(super) fn inspect(
     )
 }
 
-/// What the shapes of `slice` are, as inputs.
-fn candidates(slice: &ModelSlice) -> Vec<Shape> {
-    match slice {
+/// What a step reads from a slice.
+struct Input<'a> {
+    /// The items it reads.
+    items: Vec<&'a SliceItem>,
+    /// The asset slot the binding named.
+    slot: Option<&'a str>,
+    /// The shapes the slice can be taken as.
+    shapes: Vec<Shape>,
+}
+
+/// What `slice` offers a step: nothing, for a slice that is no items.
+fn classify(slice: &ModelSlice) -> Input<'_> {
+    let (items, slot, shapes) = match slice {
         ModelSlice::Item { item } => {
             let mut shapes = vec![Shape::any_record(), Shape::collection(Shape::any_record())];
-            shapes.extend(
-                item.parts
-                    .iter()
-                    .filter_map(|p| p.mime.as_deref())
-                    .map(Shape::asset),
-            );
-            shapes
+            let pictures = item.parts.iter().filter_map(|p| p.mime.as_deref());
+            shapes.extend(pictures.map(Shape::asset));
+            (vec![item], None, shapes)
         }
-        ModelSlice::Asset { item, slot } => item
-            .part(slot)
-            .and_then(|p| p.mime.as_deref())
-            .map(Shape::asset)
-            .into_iter()
-            .collect(),
-        ModelSlice::Collection { .. } => vec![Shape::collection(Shape::any_record())],
-        _ => Vec::new(),
+        ModelSlice::Asset { item, slot } => {
+            let mime = item.part(slot).and_then(|p| p.mime.as_deref());
+            let shapes = mime.map(Shape::asset).into_iter().collect();
+            (vec![item], Some(slot.as_str()), shapes)
+        }
+        ModelSlice::Collection { items } => (
+            items.iter().collect(),
+            None,
+            vec![Shape::collection(Shape::any_record())],
+        ),
+        _ => (Vec::new(), None, Vec::new()),
+    };
+    Input {
+        items,
+        slot,
+        shapes,
     }
 }
 
-/// The input records of `slice` and the asset slot it names.
-fn inputs(
-    store: &Store,
-    slice: &ModelSlice,
-) -> Result<(Vec<ItemRecord>, Option<String>), PanelError> {
-    let (items, slot) = match slice {
-        ModelSlice::Item { item } => (vec![item], None),
-        ModelSlice::Asset { item, slot } => (vec![item], Some(slot.clone())),
-        ModelSlice::Collection { items } => (items.iter().collect(), None),
-        _ => (Vec::new(), None),
-    };
+/// The records of `items`.
+fn load(store: &Store, items: &[&SliceItem]) -> Result<Vec<ItemRecord>, PanelError> {
     let mut records = Vec::new();
     for item in items {
         let key = crate::item::ItemKey::parse(&item.key).map_err(unresolvable)?;
         let record = store.backend().load_item(&key)?;
         records.push(record.ok_or_else(|| unresolvable(format!("there is no item {key}")))?);
     }
-    Ok((records, slot))
+    Ok(records)
 }
 
 /// The error for a step whose input is not what it takes.
@@ -195,14 +200,16 @@ pub(super) fn walk(
             .registry
             .get(&step.id)
             .ok_or_else(|| unresolvable(format!("{} has no implementation", step.id)))?;
+        let input = classify(&slice);
         let shapes = match &previous {
             Some(shape) => vec![shape.clone()],
-            None => candidates(&slice),
+            None => input.shapes,
         };
         if !shapes.iter().any(|s| matches(&spec.input, s).is_ok()) {
             return Err(mismatch(transforms, spec, &shapes));
         }
-        let (records, slot) = inputs(store, &slice)?;
+        let slot = input.slot.map(str::to_owned);
+        let records = load(store, &input.items)?;
         if let [only] = records.as_slice()
             && previous.is_none()
         {
@@ -223,7 +230,13 @@ pub(super) fn walk(
             continue;
         }
         let outcome = if transform.heavy() {
-            transforms.heavy_step(&target, &state, &records, step, slot, mode)?
+            let request = HeavyRequest {
+                transform: step.id.clone(),
+                inputs: records.clone(),
+                config: step.params.clone(),
+                slot,
+            };
+            transforms.heavy_step(&target, &state, existing, request, mode)?
         } else {
             let cx = Context {
                 items: &records,
@@ -297,24 +310,16 @@ impl Transforms {
         &self,
         target: &Target,
         state: &Freshness,
-        records: &[ItemRecord],
-        step: &TransformStep,
-        slot: Option<String>,
+        existing: Vec<ItemRecord>,
+        request: HeavyRequest,
         mode: Mode,
     ) -> Result<Heavy, PanelError> {
-        let existing = target.existing()?;
         match (state, mode) {
             (Freshness::Fresh, _) => Ok(Heavy::Ready(existing, false)),
             (Freshness::Running, _) => Ok(Heavy::Waiting(existing)),
             (Freshness::Failed(message), Mode::Resolve) => Err(unresolvable(message.clone())),
             (Freshness::Stale, Mode::Resolve) => Ok(Heavy::Ready(existing, false)),
             (_, Mode::Refresh) => {
-                let request = HeavyRequest {
-                    transform: step.id.clone(),
-                    inputs: records.to_vec(),
-                    config: step.params.clone(),
-                    slot,
-                };
                 let job = self.start(target, request)?;
                 Ok(Heavy::Started(job, existing))
             }
