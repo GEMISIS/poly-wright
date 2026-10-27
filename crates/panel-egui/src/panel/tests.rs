@@ -134,6 +134,27 @@ components:
 }
 
 #[test]
+fn a_selection_is_left_alone_while_what_feeds_it_is_pending() {
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/icon".into()]);
+    let mut host = FakeHost::brand();
+    host.pending = true;
+    let harness = panel_harness(
+        crate::tests::view_with(
+            WITH_REGION,
+            Some(saved),
+            crate::registry::Registry::builtin(),
+        ),
+        host,
+        egui::vec2(900.0, 600.0),
+    );
+    assert_eq!(
+        harness.state().view.view_state().selected("asset"),
+        ["brand_asset/icon"]
+    );
+}
+
+#[test]
 fn a_click_on_what_is_already_selected_changes_nothing() {
     let mut harness = harness(None);
     harness.state_mut().taken();

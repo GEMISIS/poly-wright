@@ -89,6 +89,17 @@ fn tabs_show_one_content_at_a_time_and_remember_which() {
     saved
         .components
         .insert("layout".into(), json!({"tabs": {"root": 9}}));
+    // Layout state with no tabs in it means the first tab.
+    let mut other = panel_spec::slice::ViewState::default();
+    other
+        .components
+        .insert("layout".into(), json!({"unrelated": 1}));
+    let harness = panel_harness(
+        view_of(&yaml, Some(other)),
+        FakeHost::brand(),
+        egui::vec2(800.0, 900.0),
+    );
+    assert!(harness.query_by_label("Primary logo").is_some());
     // A saved tab that is gone is clamped to the last.
     let harness = panel_harness(
         view_of(&yaml, Some(saved)),

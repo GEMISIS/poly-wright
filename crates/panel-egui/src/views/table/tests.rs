@@ -149,14 +149,21 @@ fn a_table_shows_its_rows_and_reports_a_click() {
 
 #[test]
 fn a_garbled_saved_sort_is_no_sort() {
-    let mut bench = ViewBench::new(brand_collection());
-    bench.state = json!({"sort": ["not a column"]});
-    let harness = view_harness(Table, bench, size());
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "App icon")
-            .is_some()
-    );
+    for garbled in [
+        json!([]),
+        json!(["not a column"]),
+        json!([0]),
+        json!([0, "up"]),
+    ] {
+        let mut bench = ViewBench::new(brand_collection());
+        bench.state = json!({ "sort": garbled });
+        let harness = view_harness(Table, bench, size());
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "App icon")
+                .is_some()
+        );
+    }
 }
 
 #[test]

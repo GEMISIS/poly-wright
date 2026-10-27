@@ -165,6 +165,20 @@ fn a_garbled_pan_is_no_pan_and_an_empty_group_is_not_framed() {
     let mut bench = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
     bench.state = json!({"pan": ["x", "y"]});
     let harness = view_harness(Diagram, bench, size());
+    let mut none = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
+    none.state = json!({"pan": []});
+    assert!(
+        view_harness(Diagram, none, size())
+            .query_by_role_and_label(Role::Button, "First")
+            .is_some()
+    );
+    let mut half = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
+    half.state = json!({"pan": [1.0, "y"]});
+    assert!(
+        view_harness(Diagram, half, size())
+            .query_by_role_and_label(Role::Button, "First")
+            .is_some()
+    );
     assert!(
         harness
             .query_by_role_and_label(Role::Button, "First")
