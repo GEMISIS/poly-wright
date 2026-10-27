@@ -10,7 +10,11 @@ publish.workspace = true
 description = "The Project Agent: PolyWright's judgment loop, decision policy, and Project Creator"
 
 [dependencies]
+# Panel specs and the YAML kinds and items are written in.
+panel-spec = { workspace = true }
 polywright-core = { workspace = true }
+# The model store: every item and kind write goes through it.
+polywright-context = { workspace = true }
 polywright-backend = { workspace = true }
 # The panel guide, whose topics the read_guide tool serves a builder.
 polywright-agents = { workspace = true }
@@ -43,6 +47,7 @@ leviath-core = { workspace = true }
 leviath-runtime = { workspace = true }
 
 [dev-dependencies]
+polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.

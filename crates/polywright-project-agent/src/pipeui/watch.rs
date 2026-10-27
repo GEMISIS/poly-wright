@@ -437,7 +437,7 @@ impl HubWatcher {
     }
 
     /// A watch of PolyWright's own, like a panel's but also seeing items'
-    /// records (`.polywright/items/<kind>/<id>.toml`), which a panel's
+    /// records (`.polywright/items/<kind>/<id>.yaml`), which a panel's
     /// never does: for the `items` sources.
     pub(crate) fn watch_owned(&self, globs: &[String], sink: ChangeSink) -> Box<dyn Subscription> {
         self.add(globs, sink, true)

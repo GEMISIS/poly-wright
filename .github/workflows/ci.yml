@@ -189,7 +189,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        package: [polywright-core, polywright-audio, polywright-ui, polywright-backend, polywright-leviath, polywright-llm, polywright-agents, polywright-project-agent, polywright-landing, panel-spec, panel-egui, pipeui-core, pipeui-egui, pipeui-graph, pipeui-wasm, pipeui-web, pipeui-surface, pipeui-sys, polywright]
+        package: [polywright-core, polywright-context, polywright-audio, polywright-ui, polywright-backend, polywright-leviath, polywright-llm, polywright-agents, polywright-project-agent, polywright-landing, panel-spec, panel-egui, pipeui-core, pipeui-egui, pipeui-graph, pipeui-wasm, pipeui-web, pipeui-surface, pipeui-sys, polywright]
         # pipeui-sys's Windows code (the `dxgi` profile's D3D11 side) has never
         # run on real Windows: it is compile-checked by Clippy and its logic is
         # tested through fakes on every OS, so it is left unmeasured there

@@ -160,6 +160,8 @@ fn the_wire_format_is_pinned() {
         Origin::Run { id: "r".into() },
         Origin::Watcher,
         Origin::Placement { run: "r".into() },
+        Origin::Undo { seq: 7 },
+        Origin::System,
     ] {
         let value = json!(origin);
         assert_eq!(serde_json::from_value::<Origin>(value).unwrap(), origin);

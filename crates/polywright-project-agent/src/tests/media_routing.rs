@@ -3,6 +3,7 @@
 //! have problems, the routing tables, every file landing whatever its type,
 //! and spending under each autonomy level.
 
+use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
 use chrono::Utc;
@@ -13,7 +14,7 @@ use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::specialist::{Continuation, ProjectSpecialist};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{Command, Event, MARKER_DIR, Subject, TaskId};
 use serde_json::{Value, json};

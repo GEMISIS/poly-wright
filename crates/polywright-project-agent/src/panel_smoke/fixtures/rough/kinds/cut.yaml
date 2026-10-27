@@ -1,0 +1,25 @@
+id: cut
+name: Cut
+description: "The assembled cut: ordered shots plus the ffmpeg edit list you export from."
+fields:
+  type: object
+  properties:
+    title:
+      description: Cut title.
+      type: string
+parts:
+- name: editlist
+  accepts:
+  - text/plain
+  - text/csv
+  - application/json
+  many: false
+  description: Shot order and durations for ffmpeg.
+refs:
+- name: shots
+  kind: shot
+  many: true
+  description: Shots in this cut.
+layout:
+  folder: cut
+  file: "{id}-{slot}.{ext}"

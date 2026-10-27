@@ -108,7 +108,10 @@ impl Service {
             }
             item.updated = Some(Utc::now());
             let key = item.key();
-            if let Err(error) = store.save_item(&item) {
+            // The workspace's record lands with the task, through the Lander.
+            if let Err(error) =
+                polywright_context::staging::stage_record(&store, &workspace.dir, &item)
+            {
                 let problem = format!("PolyWright couldn't record {key}: {error}");
                 result.notes.push(problem);
             }

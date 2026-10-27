@@ -624,6 +624,7 @@ fn a_task_id_that_could_escape_is_refused() {
 
 #[cfg(unix)]
 fn not_unicode() -> PathBuf {
+    use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(OsStr::from_bytes(b"/work/\xff"))
 }

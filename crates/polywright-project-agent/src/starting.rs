@@ -34,6 +34,7 @@
 //!   panel naming an agent that failed; a panel naming an agent the project
 //!   neither has nor is setting up is refused by its smoke test instead.
 
+use polywright_context::{Actor, Origin};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -316,9 +317,16 @@ impl Service {
         folders: bool,
     ) -> Result<(), StoreError> {
         let defs = kind_defs(kinds).0;
-        for kind in &defs {
-            self.store.save_kind(kind)?;
-        }
+        polywright_context::store::register_kinds(
+            self.store.as_ref(),
+            defs.clone(),
+            Actor::System,
+            Origin::System,
+        )
+        .map_err(|refusal| StoreError::Invalid {
+            path: self.project.root.join(polywright_context::MARKER_DIR),
+            message: refusal.to_string(),
+        })?;
         let made = defs
             .iter()
             .filter(|_| folders)
@@ -634,6 +642,9 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
         parts,
         refs,
         layout: layout(kind, folder.filter(|folder| !folder.is_empty())),
+        identity: Vec::new(),
+        policy: Default::default(),
+        internal: false,
     })
 }
 

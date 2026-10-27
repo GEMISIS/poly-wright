@@ -1,5 +1,6 @@
 //! An animated part's staged frames, landed on its item.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
@@ -413,7 +414,7 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
     // A record that can't be read.
     let records = dir.join(".polywright/items/hero");
     std::fs::create_dir_all(&records).unwrap();
-    std::fs::write(records.join("knight.toml"), "not = [toml").unwrap();
+    std::fs::write(records.join("knight.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);
     let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
     assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));

@@ -141,12 +141,12 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
     let frame = root.join("art/shots/opening-frame.png");
-    let record = root.join(".polywright/items/shot/opening.toml");
+    let record = root.join(".polywright/items/shot/opening.yaml");
     assert_eq!(std::fs::read(&frame).unwrap(), b"\x89PNG\r\n\x1a\n");
     let text = std::fs::read_to_string(&record).unwrap();
-    assert!(text.contains("agent = \"storyboard-artist\""), "{text}");
+    assert!(text.contains("agent: storyboard-artist"), "{text}");
     assert!(
-        text.contains("prompt = \"Draw the opening shot's frame\""),
+        text.contains("prompt: \"Draw the opening shot's frame\""),
         "{text}"
     );
     h.send(Command::UndoTask(task.clone()));
@@ -209,7 +209,7 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
     );
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
-    assert!(root.join(".polywright/items/shot/opening.toml").exists());
+    assert!(root.join(".polywright/items/shot/opening.yaml").exists());
     assert!(root.join("art/shots/opening-frame.png").exists());
     assert!(root.join("notes.md").exists());
     assert!(!root.join(".polywright/agents/helper.toml").exists());

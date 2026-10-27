@@ -5276,6 +5276,7 @@ name = "pipeui-core"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "panel-spec",
  "pipeui-graph",
  "regex",
  "serde",
@@ -5507,6 +5508,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "polywright-context"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "ignore",
+ "image",
+ "leviath-core",
+ "panel-spec",
+ "polywright-testkit",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "polywright-core"
 version = "0.1.0"
 dependencies = [
@@ -5519,6 +5541,7 @@ dependencies = [
  "leviath-core",
  "pipeui-core",
  "pipeui-surface",
+ "polywright-context",
  "polywright-testkit",
  "serde",
  "serde_json",
@@ -5539,6 +5562,7 @@ dependencies = [
  "dunce",
  "ignore",
  "memchr",
+ "panel-spec",
  "polywright-core",
  "polywright-testkit",
  "reflink-copy",
@@ -5600,12 +5624,14 @@ dependencies = [
  "leviath-runtime",
  "notify",
  "notify-debouncer-full",
+ "panel-spec",
  "pipeui-core",
  "pipeui-surface",
  "pipeui-sys",
  "pipeui-wasm",
  "polywright-agents",
  "polywright-backend",
+ "polywright-context",
  "polywright-core",
  "polywright-landing",
  "polywright-testkit",

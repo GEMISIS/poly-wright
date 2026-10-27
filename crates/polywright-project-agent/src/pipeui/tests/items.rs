@@ -2,6 +2,7 @@
 //! reaching an element, an `item_update` saving a record, and a `dispatch`
 //! asking under the autonomy level, then starting a task on the items.
 
+use polywright_context::testing::Seed;
 use polywright_core::ItemId;
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindId};

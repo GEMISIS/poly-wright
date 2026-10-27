@@ -216,7 +216,7 @@ fn a_batch_reaches_the_watches_that_match_and_says_what_else_changed() {
 
 #[test]
 fn items_records_reach_only_polywright_s_own_watches() {
-    assert_eq!(classify(".polywright/items/shot/a.toml"), Class::Item);
+    assert_eq!(classify(".polywright/items/shot/a.yaml"), Class::Item);
     assert_eq!(classify(".polywright/items/shot"), Class::Ignored);
     let (on_seen, seens) = recorder();
     let shared = shared(Path::new("/p"), on_seen);
@@ -227,7 +227,7 @@ fn items_records_reach_only_polywright_s_own_watches() {
     let _own = watcher.watch_owned(&["**".to_owned()], own_sink);
     shared.deliver(vec![
         (
-            ".polywright/items/shot/a.toml".to_owned(),
+            ".polywright/items/shot/a.yaml".to_owned(),
             RawKind::Modified,
         ),
         ("art/a.png".to_owned(), RawKind::Modified),
@@ -239,7 +239,7 @@ fn items_records_reach_only_polywright_s_own_watches() {
             .collect()
     };
     assert_eq!(paths(&panel), ["art/a.png"]);
-    assert_eq!(paths(&own), [".polywright/items/shot/a.toml", "art/a.png"]);
+    assert_eq!(paths(&own), [".polywright/items/shot/a.yaml", "art/a.png"]);
     // A record isn't a project file for the web surfaces.
     assert_eq!(seens.lock().unwrap()[0].files, ["art/a.png"]);
 }
@@ -247,16 +247,16 @@ fn items_records_reach_only_polywright_s_own_watches() {
 #[test]
 fn a_polling_hub_sees_items_records() {
     let _trace = tracing_guard();
-    let temp = TempProject::named("t").with_file(".polywright/items/shot/a.toml", "id = 'a'");
+    let temp = TempProject::named("t").with_file(".polywright/items/shot/a.yaml", "id: a");
     let (on_seen, _) = recorder();
     let hub = Hub::start(temp.path(), on_seen, Some(Duration::from_millis(20)));
     let (sink, got) = batches();
     let _watch = hub
         .watcher()
-        .watch_owned(&[".polywright/items/shot/*.toml".to_owned()], sink);
+        .watch_owned(&[".polywright/items/shot/*.yaml".to_owned()], sink);
     std::thread::sleep(Duration::from_millis(80));
     std::fs::write(
-        temp.path().join(".polywright/items/shot/a.toml"),
+        temp.path().join(".polywright/items/shot/a.yaml"),
         "id = 'a'\nkind = 'shot'",
     )
     .unwrap();

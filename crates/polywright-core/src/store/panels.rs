@@ -5,14 +5,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use super::{GITIGNORE, GITIGNORE_FILE, StoreError, file_stem, io, list_files};
+use super::{StoreError, file_stem, io, list_files};
 use crate::files;
 use crate::panel::{self, PanelError, PanelStorage};
 use crate::workspace::{FoundPanel, WorkspaceManifest};
 
-/// What `.polywright/.gitignore` lists so local panels stay on this
-/// machine.
-pub(crate) const LOCAL_IGNORE: &str = "local/";
+pub(crate) use polywright_context::backend::ignore_local;
 
 /// Every panel file in the project at `root`, committed then local, each
 /// folder sorted by name: the panel, or why it cannot be read. A panel in
@@ -76,32 +74,6 @@ pub(crate) fn write(root: &Path, workspace: &WorkspaceManifest) -> Result<(), St
         }
     }
     Ok(())
-}
-
-/// Make sure the `.gitignore` in the state directory `dir` lists
-/// [`LOCAL_IGNORE`], adding it to one from before there were local panels,
-/// or writing the whole file when there is none.
-pub(crate) fn ignore_local(dir: &Path) -> Result<(), StoreError> {
-    let path = dir.join(GITIGNORE_FILE);
-    let text = match files::read_if_exists(&path).map_err(io(&path))? {
-        Some(text) if ignores_local(&text) => return Ok(()),
-        Some(mut text) => {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(LOCAL_IGNORE);
-            text.push('\n');
-            text
-        }
-        None => GITIGNORE.to_string(),
-    };
-    files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
-}
-
-/// Whether the ignore file `text` already keeps `local/` out of git.
-fn ignores_local(text: &str) -> bool {
-    text.lines()
-        .any(|line| matches!(line.trim(), "local/" | "local" | "/local/" | "/local"))
 }
 
 #[cfg(test)]

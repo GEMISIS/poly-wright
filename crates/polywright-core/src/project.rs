@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The directory PolyWright keeps its per-project state in.
-pub const MARKER_DIR: &str = ".polywright";
+/// The directory at a project's root that holds PolyWright's state.
+pub use polywright_context::MARKER_DIR;
 
 /// The most top-level entries a summary lists. A folder with more is reported
 /// as truncated rather than making the shell lay out an unbounded list.

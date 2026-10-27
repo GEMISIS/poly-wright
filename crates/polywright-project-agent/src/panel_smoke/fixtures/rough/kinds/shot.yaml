@@ -1,0 +1,34 @@
+id: shot
+name: Shot
+description: "One of the 3 shots: its beat, its board frame, and a slot for a future draft clip."
+fields:
+  type: object
+  properties:
+    beat:
+      description: What happens in this shot.
+      type: string
+    duration:
+      description: Planned length in seconds.
+      type: number
+    order:
+      description: Order in the film.
+      type: integer
+parts:
+- name: frame
+  accepts:
+  - image/*
+  many: false
+  description: Storyboard frame for this shot.
+- name: clip
+  accepts:
+  - video/*
+  many: false
+  description: Draft clip when a provider can make it; empty for now.
+refs:
+- name: cast
+  kind: character
+  many: false
+  description: The character appearing in this shot.
+layout:
+  folder: shots
+  file: "{id}-{slot}.{ext}"

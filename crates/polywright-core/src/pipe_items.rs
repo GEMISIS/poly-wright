@@ -25,6 +25,7 @@ use crate::kind::animation::files;
 use crate::kind::animation::job::AnimationAsk;
 use crate::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, KindCatalog, KindId, Layout};
 use crate::store::ItemStore;
+use polywright_context::{Actor, Envelope, Mutation, Origin};
 
 /// What an `items` source emits: one kind's items ([`Items`]).
 pub const ITEMS: &str = "application/vnd.polywright.items+json";
@@ -343,10 +344,20 @@ fn fits(record: ItemRecord, catalog: &KindCatalog) -> Result<ItemRecord, String>
     }
 }
 
-/// Save `record` in `store`.
+/// Save `record` in `store` through the model store, as the user's (a
+/// panel's sink acts for the person using it); the record as saved.
 fn save(store: &dyn ItemStore, record: ItemRecord) -> Result<ItemRecord, String> {
-    store.save_item(&record).map_err(|e| e.to_string())?;
-    Ok(record)
+    let key = record.key();
+    polywright_context::store::apply_record(
+        store,
+        record.clone(),
+        Actor::User,
+        Origin::System,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    // As the store saved it: stamped and one version on.
+    Ok(store.load_item(&key).ok().flatten().unwrap_or(record))
 }
 
 /// Apply `patch` to its item in `store`, checked against `catalog`, at
@@ -438,7 +449,11 @@ pub fn delete(store: &dyn ItemStore, key: &str, of: Option<&str>) -> Result<Item
         .load_item(&parsed)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("there is no item {key}"))?;
-    store.remove_item(&parsed).map_err(|e| e.to_string())?;
+    let delete = Mutation::DeleteItem {
+        item: key_text(&parsed),
+    };
+    polywright_context::store::apply(store, Envelope::new(delete, Actor::User, Origin::System))
+        .map_err(|e| e.to_string())?;
     Ok(record)
 }
 

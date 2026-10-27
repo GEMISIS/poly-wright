@@ -26,8 +26,8 @@ fn world() -> World {
     let items = ["social_post", "flight_deal", "brand_asset"]
         .iter()
         .map(|id| {
-            let text = std::fs::read_to_string(social().join(format!("kinds/{id}.toml"))).unwrap();
-            let kind: KindDef = toml::from_str(&text).unwrap();
+            let text = std::fs::read_to_string(social().join(format!("kinds/{id}.yaml"))).unwrap();
+            let kind: KindDef = panel_spec::yaml::from_yaml(&text).unwrap();
             (id.to_string(), samples(&kind))
         })
         .collect();

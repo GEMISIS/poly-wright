@@ -2,13 +2,14 @@
 //! by PolyWright's real panel check (the catalog, and transforms' inline
 //! tests in the wasm sandbox), and used by its smoke test.
 
+use polywright_context::testing::Seed;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use polywright_core::panel::PanelStorage;
 use polywright_core::pipe_status::AgentState;
-use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::store::FsStateStore;
 use serde_json::{Value, json};
 
 use super::*;

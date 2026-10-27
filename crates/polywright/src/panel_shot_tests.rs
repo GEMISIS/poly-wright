@@ -241,10 +241,9 @@ fn sprite_project(root: &std::path::Path) {
         std::fs::write(file, bytes).unwrap();
     };
     put(
-        ".polywright/kinds/hero.toml",
-        b"id = \"hero\"\nname = \"Hero\"\n[[parts]]\nname = \"sprite\"\naccepts = [\"image/*\"]\n\
-          [parts.animation]\nframe_size = \"8x8\"\nstorage = \"sheet\"\n\
-          states = [{ name = \"idle\", frames = 2 }]\n",
+        ".polywright/kinds/hero.yaml",
+        b"id: hero\nname: Hero\nparts:\n  - name: sprite\n    accepts: [\"image/*\"]\n\
+          \x20   animation: { frame_size: 8x8, storage: sheet, states: [{ name: idle, frames: 2 }] }\n",
     );
     let index = json!({"frame_size": "8x8", "fps": 8, "storage": "sheet",
         "sheet": "knight-sprite.png", "key": "knight-sprite-key.png",
@@ -261,12 +260,11 @@ fn sprite_project(root: &std::path::Path) {
         ),
         ("characters/knight-sprite.png", painted(&["mm"], 8, magenta)),
     ];
-    let mut record = String::from("id = \"knight\"\nkind = \"hero\"\n[fields]\n");
+    let mut record = String::from("id: knight\nkind: hero\nparts:\n");
     for (path, bytes) in &parts {
         put(path, bytes);
         record.push_str(&format!(
-            "[[parts]]\nslot = \"sprite\"\npath = \"{path}\"\nsha256 = \"{}\"\n\
-             mime_type = \"{}\"\nsize = {}\n",
+            "  - {{ slot: sprite, path: {path}, sha256: \"{}\", mime_type: {}, size: {} }}\n",
             "0".repeat(64),
             if path.ends_with(".json") {
                 "application/json"
@@ -276,7 +274,7 @@ fn sprite_project(root: &std::path::Path) {
             bytes.len()
         ));
     }
-    put(".polywright/items/hero/knight.toml", record.as_bytes());
+    put(".polywright/items/hero/knight.yaml", record.as_bytes());
 }
 
 #[test]

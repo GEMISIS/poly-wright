@@ -1,6 +1,7 @@
 use chrono::TimeZone;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use pipeui_core::path::ProjectPath;
+use polywright_context::testing::Seed;
 use serde_json::json;
 
 use super::*;
@@ -49,8 +50,19 @@ fn picture(file: &str) -> PartRef {
     )
 }
 
+/// Keep `catalog`'s project kinds in `store`, which checks what it saves
+/// against its own kinds.
+pub(super) fn with_kinds<S: Seed>(store: S, catalog: &KindCatalog) -> S {
+    for kind in catalog.kinds() {
+        if !KindCatalog::is_core(kind.id.as_str()) {
+            store.save_kind(kind).unwrap();
+        }
+    }
+    store
+}
+
 fn store() -> MemoryStateStore {
-    let store = MemoryStateStore::default();
+    let store = with_kinds(MemoryStateStore::default(), &catalog());
     let mut b = card("b", "Second");
     b.parts = vec![picture("art/b.png")];
     b.refs = vec![ItemRef {
@@ -63,6 +75,7 @@ fn store() -> MemoryStateStore {
         task: Some(TaskId("t1".to_owned())),
         from: vec![card("a", "").key()],
         prompt: Some("paint it".to_owned()),
+        ..Provenance::default()
     });
     b.created = Some(now());
     store.save_item(&b).unwrap();
@@ -90,11 +103,19 @@ impl ItemStore for Failing {
     fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
         self.0.load_kinds()
     }
-    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
-        self.0.save_kind(kind)
+    fn write_kind(
+        &self,
+        kind: &KindDef,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.0.write_kind(kind, token)
     }
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
-        self.0.remove_kind(id)
+    fn delete_kind(
+        &self,
+        id: &KindId,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.0.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         self.check("load_item")?;
@@ -107,13 +128,21 @@ impl ItemStore for Failing {
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
         self.0.load_all_items()
     }
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+    fn write_item(
+        &self,
+        item: &ItemRecord,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_item")?;
-        self.0.save_item(item)
+        self.0.write_item(item, token)
     }
-    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
+    fn delete_item(
+        &self,
+        key: &ItemKey,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("remove_item")?;
-        self.0.remove_item(key)
+        self.0.delete_item(key, token)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
         self.0.put_blob(sha256, bytes)
@@ -406,8 +435,8 @@ fn a_part_holds_text_when_its_slot_takes_only_text() {
 #[test]
 fn a_part_s_file_is_named_read_and_written_and_recorded() {
     let root = tempfile::tempdir().unwrap();
-    let store = MemoryStateStore::default();
     let catalog = maps();
+    let store = with_kinds(MemoryStateStore::default(), &catalog);
     let level = ItemRecord::new(KindId::new("level").unwrap(), ItemId("one".to_owned()));
     store.save_item(&level).unwrap();
     // A part is named by key and slot, or by an item.
@@ -543,8 +572,8 @@ fn a_part_s_file_is_named_read_and_written_and_recorded() {
 #[test]
 fn a_part_that_can_t_be_written_says_why() {
     let root = tempfile::tempdir().unwrap();
-    let store = MemoryStateStore::default();
     let catalog = maps();
+    let store = with_kinds(MemoryStateStore::default(), &catalog);
     for (kind, id) in [("level", "one"), ("note", "n"), ("blank", "b")] {
         let record = ItemRecord::new(KindId::new(kind).unwrap(), ItemId(id.to_owned()));
         store.save_item(&record).unwrap();

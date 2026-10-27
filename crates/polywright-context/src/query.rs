@@ -1,0 +1,436 @@
+//! Binding queries: a panel-spec [`Binding`], with the panel's selections,
+//! resolved to the [`ModelSlice`] its view renders
+//! ([`Store::resolve`]); and which bindings a change touches
+//! ([`Subscriptions`]), so only those are resolved again.
+//!
+//! | Source | Resolves to |
+//! |---|---|
+//! | `item` | the item (following a tombstone to its survivor), or one of its files with `asset` |
+//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's |
+//! | `linked` | the items `from` links through `link`; when its kind has no such link, the items linking to it through one of that name |
+//! | `field` | one field's value |
+//! | `log` | mutation log entries, newest first |
+//! | `selection` | the items a selection holds |
+//!
+//! Transform steps are not run here yet: a binding with any resolves to
+//! [`ModelSlice::Pending`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use panel_spec::binding::{Binding, ItemRef, LogFilter, Source};
+use panel_spec::error::{ErrorCode, PanelError};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart, ViewState};
+use serde_json::Value;
+
+use crate::bus::Changed;
+use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
+use crate::kind::KindCatalog;
+use crate::log::LogQuery;
+use crate::store::Store;
+
+/// How many named bindings deep a binding may refer before it is taken
+/// for a cycle.
+const MAX_NAMED_DEPTH: usize = 8;
+
+/// How many tombstones a reference follows to reach its survivor.
+const MAX_TOMBSTONES: usize = 8;
+
+/// `record` as a view sees it, its parts' status read from the project at
+/// `root` when it is on disk.
+pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path>) -> SliceItem {
+    let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for link in &record.refs {
+        refs.entry(link.name.clone())
+            .or_default()
+            .push(link.key().to_string());
+    }
+    let parts = record
+        .parts
+        .iter()
+        .map(|part| SlicePart {
+            slot: part.slot.clone(),
+            path: Some(part.path.to_string()),
+            mime: Some(part.blob.mime_type.to_string()),
+            sha256: Some(part.blob.sha256.clone()),
+            status: match root.map(|root| part.status(root)) {
+                None | Some(FileStatus::Present) => PartStatus::Made,
+                Some(FileStatus::Changed { .. }) => PartStatus::Stale,
+                Some(FileStatus::Missing) => PartStatus::Missing,
+            },
+        })
+        .collect();
+    let policy = catalog
+        .get(record.kind.as_str())
+        .map(|kind| kind.policy)
+        .unwrap_or_default();
+    SliceItem {
+        key: record.key().to_string(),
+        kind: record.kind.to_string(),
+        version: record.version,
+        fields: record.fields.clone(),
+        parts,
+        refs,
+        policy,
+        derived: record.derivation.is_some(),
+        pending: false,
+    }
+}
+
+/// A binding that can't be resolved, saying `message`.
+fn unresolvable(message: impl Into<String>) -> PanelError {
+    PanelError::new(ErrorCode::BindingUnresolvable, message)
+}
+
+/// What one resolution reads.
+struct Resolver<'a> {
+    /// The store.
+    store: &'a Store,
+    /// The kinds.
+    catalog: KindCatalog,
+    /// The panel's view state, for selections.
+    view: &'a ViewState,
+    /// The spec's named bindings.
+    named: &'a BTreeMap<String, Binding>,
+}
+
+impl Resolver<'_> {
+    /// The key `item` refers to now; `None` for an empty selection.
+    fn key(&self, item: &ItemRef) -> Option<String> {
+        match item {
+            ItemRef::Key(key) => Some(key.clone()),
+            ItemRef::Selection(name) => self.view.selected(name).first().cloned(),
+        }
+    }
+
+    /// The item `key`, following tombstones to the survivor.
+    fn item(&self, key: &str) -> Result<ItemRecord, PanelError> {
+        let mut key = ItemKey::parse(key).map_err(unresolvable)?;
+        for _ in 0..MAX_TOMBSTONES {
+            let record = self
+                .store
+                .backend()
+                .load_item(&key)
+                .map_err(|e| unresolvable(e.to_string()))?
+                .ok_or_else(|| unresolvable(format!("there is no item {key}")))?;
+            match record.tombstone {
+                Some(survivor) => key = survivor,
+                None => return Ok(record),
+            }
+        }
+        Err(unresolvable(format!("{key} is merged in a loop")))
+    }
+
+    /// Every live item.
+    fn all(&self) -> Result<Vec<ItemRecord>, PanelError> {
+        let items = self
+            .store
+            .backend()
+            .load_all_items()
+            .map_err(|e| unresolvable(e.to_string()))?;
+        Ok(items
+            .into_iter()
+            .filter(|i| i.tombstone.is_none())
+            .collect())
+    }
+
+    /// `record` as a view sees it.
+    fn slice(&self, record: &ItemRecord) -> SliceItem {
+        slice_item(record, &self.catalog, self.store.root().as_deref())
+    }
+
+    /// `binding` resolved, `depth` named bindings down.
+    fn resolve(&self, binding: &Binding, depth: usize) -> Result<ModelSlice, PanelError> {
+        if !binding.transform.is_empty() {
+            return Ok(ModelSlice::Pending);
+        }
+        match &binding.source {
+            Source::Named(name) => {
+                let Some(named) = self.named.get(name) else {
+                    let names: Vec<String> = self.named.keys().cloned().collect();
+                    return Err(unresolvable(format!("there is no binding named {name:?}"))
+                        .suggest(panel_spec::suggest::near_owned(name, &names)));
+                };
+                if depth >= MAX_NAMED_DEPTH {
+                    return Err(unresolvable(format!(
+                        "the binding {name:?} refers to itself"
+                    )));
+                }
+                let mut inner = named.clone();
+                inner.asset = binding.asset.clone().or(inner.asset);
+                self.resolve(&inner, depth + 1)
+            }
+            Source::Item(item) => {
+                let Some(key) = self.key(item) else {
+                    return Ok(empty(item));
+                };
+                let record = self.item(&key)?;
+                let item = self.slice(&record);
+                match &binding.asset {
+                    None => Ok(ModelSlice::Item { item }),
+                    Some(slot) if self.catalog.slot(record.kind.as_str(), slot).is_some() => {
+                        Ok(ModelSlice::Asset {
+                            item,
+                            slot: slot.clone(),
+                        })
+                    }
+                    Some(slot) => Err(unresolvable(format!(
+                        "a {} has no asset slot {slot:?}",
+                        record.kind
+                    ))),
+                }
+            }
+            Source::Items { kind, filter } => {
+                if self.catalog.get(kind).is_none() {
+                    let ids: Vec<String> = self
+                        .catalog
+                        .kinds()
+                        .iter()
+                        .map(|k| k.id.to_string())
+                        .collect();
+                    return Err(unresolvable(format!("there is no kind {kind:?}"))
+                        .suggest(panel_spec::suggest::near_owned(kind, &ids)));
+                }
+                let items = self
+                    .all()?
+                    .into_iter()
+                    .filter(|i| self.catalog.is_a(i.kind.as_str(), kind))
+                    .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
+                    .map(|i| self.slice(&i))
+                    .collect();
+                Ok(ModelSlice::Collection { items })
+            }
+            Source::Linked { from, link } => {
+                let Some(key) = self.key(from) else {
+                    return Ok(empty(from));
+                };
+                let record = self.item(&key)?;
+                let items = self.linked(&record, link)?;
+                Ok(ModelSlice::Collection {
+                    items: items.iter().map(|i| self.slice(i)).collect(),
+                })
+            }
+            Source::Field { item, path } => {
+                let Some(key) = self.key(item) else {
+                    return Ok(empty(item));
+                };
+                let record = self.item(&key)?;
+                let value = Value::Object(record.fields.clone())
+                    .pointer(path)
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                Ok(ModelSlice::Field {
+                    item: record.key().to_string(),
+                    path: path.clone(),
+                    value,
+                })
+            }
+            Source::Log(filter) => self.log(filter),
+            Source::Selection(name) => {
+                let mut items = Vec::new();
+                for key in self.view.selected(name) {
+                    items.push(self.slice(&self.item(key)?));
+                }
+                Ok(ModelSlice::Collection { items })
+            }
+        }
+    }
+
+    /// The items `record` links through `link`, or, when its kind has no
+    /// such link, the items that link to it through one of that name.
+    fn linked(&self, record: &ItemRecord, link: &str) -> Result<Vec<ItemRecord>, PanelError> {
+        let key = record.key();
+        if self.catalog.reference(record.kind.as_str(), link).is_some()
+            || record.refs.iter().any(|r| r.name == link)
+        {
+            let mut out = Vec::new();
+            for target in record.refs.iter().filter(|r| r.name == link) {
+                out.push(self.item(&target.key().to_string())?);
+            }
+            return Ok(out);
+        }
+        Ok(self
+            .all()?
+            .into_iter()
+            .filter(|other| other.refs.iter().any(|r| r.name == link && r.key() == key))
+            .collect())
+    }
+
+    /// The log entries `filter` wants, newest first.
+    fn log(&self, filter: &LogFilter) -> Result<ModelSlice, PanelError> {
+        let item = match &filter.item {
+            Some(item) => match self.key(item) {
+                Some(key) => Some(key),
+                None => return Ok(empty(item)),
+            },
+            None => None,
+        };
+        let query = LogQuery {
+            item,
+            kind: filter.kind.clone(),
+            actor: filter.actor.clone(),
+            after: None,
+            limit: filter.limit.and_then(|limit| usize::try_from(limit).ok()),
+        };
+        let entries = self
+            .store
+            .log()
+            .query(&query)
+            .map_err(|e| unresolvable(e.to_string()))?;
+        Ok(ModelSlice::Log {
+            entries: entries.iter().filter_map(|e| e.as_slice_entry()).collect(),
+        })
+    }
+}
+
+/// The empty slice of a reference to an empty selection.
+fn empty(item: &ItemRef) -> ModelSlice {
+    let hint = match item.selection() {
+        Some(name) => format!("Select {name}"),
+        None => "Nothing to show".to_owned(),
+    };
+    ModelSlice::Empty { hint }
+}
+
+impl Store {
+    /// `binding` resolved against the model, reading selections from
+    /// `view` and named bindings from `named`.
+    pub fn resolve(
+        &self,
+        binding: &Binding,
+        view: &ViewState,
+        named: &BTreeMap<String, Binding>,
+    ) -> Result<ModelSlice, PanelError> {
+        let catalog = self.catalog().map_err(|e| unresolvable(e.to_string()))?;
+        let resolver = Resolver {
+            store: self,
+            catalog,
+            view,
+            named,
+        };
+        resolver.resolve(binding, 0)
+    }
+}
+
+/// What a resolved binding depends on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Deps {
+    /// These items.
+    pub keys: BTreeSet<String>,
+    /// Any item of these kinds (a collection, a backlink).
+    pub kinds: BTreeSet<String>,
+    /// The log: any change at all.
+    pub log: bool,
+}
+
+impl Deps {
+    /// What resolving `binding` to `slice` depends on, given the spec's
+    /// `named` bindings.
+    pub fn of(binding: &Binding, slice: &ModelSlice, named: &BTreeMap<String, Binding>) -> Self {
+        let mut deps = Deps::default();
+        let mut source = &binding.source;
+        for _ in 0..MAX_NAMED_DEPTH {
+            match source {
+                Source::Named(name) => match named.get(name) {
+                    Some(inner) => source = &inner.source,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        match source {
+            Source::Item(ItemRef::Key(key))
+            | Source::Field {
+                item: ItemRef::Key(key),
+                ..
+            }
+            | Source::Linked {
+                from: ItemRef::Key(key),
+                ..
+            } => {
+                deps.keys.insert(key.clone());
+            }
+            Source::Items { kind, .. } => {
+                deps.kinds.insert(kind.clone());
+            }
+            Source::Log(_) => deps.log = true,
+            _ => {}
+        }
+        if let Source::Linked { .. } = source {
+            // A backlink appears when any item links to it.
+            for item in slice_items(slice) {
+                deps.kinds.insert(item.kind.clone());
+            }
+        }
+        for item in slice_items(slice) {
+            deps.keys.insert(item.key.clone());
+            for targets in item.refs.values() {
+                deps.keys.extend(targets.iter().cloned());
+            }
+        }
+        if let ModelSlice::Field { item, .. } = slice {
+            deps.keys.insert(item.clone());
+        }
+        deps
+    }
+
+    /// Whether `changed` touches what it depends on.
+    pub fn touched_by(&self, changed: &Changed) -> bool {
+        (self.log && changed.seq.is_some())
+            || changed.keys.iter().any(|key| self.keys.contains(key))
+            || changed.kinds.iter().any(|kind| self.kinds.contains(kind))
+    }
+}
+
+/// The items in `slice`.
+fn slice_items(slice: &ModelSlice) -> Vec<&SliceItem> {
+    match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item],
+        ModelSlice::Collection { items } => items.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Which of a panel's bindings each change touches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Subscriptions {
+    /// Binding name (a component slot, a named binding) → what it
+    /// depends on.
+    bindings: BTreeMap<String, Deps>,
+}
+
+impl Subscriptions {
+    /// None yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Track `name`, last resolved from `binding` to `slice`.
+    pub fn track(
+        &mut self,
+        name: &str,
+        binding: &Binding,
+        slice: &ModelSlice,
+        named: &BTreeMap<String, Binding>,
+    ) {
+        self.bindings
+            .insert(name.to_owned(), Deps::of(binding, slice, named));
+    }
+
+    /// Stop tracking `name`.
+    pub fn untrack(&mut self, name: &str) {
+        self.bindings.remove(name);
+    }
+
+    /// The tracked bindings `changed` touches, by name.
+    pub fn affected(&self, changed: &Changed) -> Vec<String> {
+        self.bindings
+            .iter()
+            .filter(|(_, deps)| deps.touched_by(changed))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

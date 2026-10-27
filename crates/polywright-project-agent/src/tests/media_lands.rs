@@ -8,12 +8,13 @@ use leviath_runtime::spec::issues::SpecPath;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{RunFile, TaskEvent};
+use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::task::{MADE_REGION, RunOutput, TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::{Event, TaskId};
 use serde_json::{Value, json};
@@ -239,9 +240,9 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
         MP3
     );
     let item =
-        std::fs::read_to_string(root.join(".polywright/items/sound/whispering-gate-theme.toml"))
+        std::fs::read_to_string(root.join(".polywright/items/sound/whispering-gate-theme.yaml"))
             .unwrap();
-    assert!(item.contains("agent = \"composer\""), "{item}");
+    assert!(item.contains("agent: composer"), "{item}");
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::RunFile {
         run_id: "Music-Composer-1793005905-57702a5df581".to_string(),
         file: RunFile::Blob(SHA.to_string()),

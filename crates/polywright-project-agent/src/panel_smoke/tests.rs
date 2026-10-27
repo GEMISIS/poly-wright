@@ -35,8 +35,8 @@ fn kinds() -> Vec<KindDef> {
     ["level", "spell", "sprite"]
         .iter()
         .map(|id| {
-            let text = std::fs::read_to_string(fixtures().join(format!("kinds/{id}.toml")));
-            toml::from_str(&text.unwrap()).unwrap()
+            let text = std::fs::read_to_string(fixtures().join(format!("kinds/{id}.yaml")));
+            panel_spec::yaml::from_yaml(&text.unwrap()).unwrap()
         })
         .collect()
 }

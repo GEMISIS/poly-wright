@@ -1,6 +1,7 @@
 //! The project's items as pipeui's host nodes, over a real project folder
 //! and a polling watch.
 
+use polywright_context::testing::Seed;
 use std::time::Duration;
 
 use std::sync::mpsc::{self, Receiver};
@@ -235,7 +236,7 @@ fn a_source_wakes_for_its_records_and_parts_only() {
         path: ProjectPath::new(path).unwrap(),
         kind,
     };
-    assert!(reader.touched(&[change(".polywright/items/card/x.toml", ChangeKind::Created)]));
+    assert!(reader.touched(&[change(".polywright/items/card/x.yaml", ChangeKind::Created)]));
     assert!(reader.touched(&[change("art/a.png", ChangeKind::Modified)]));
     let moved = ChangeKind::Renamed {
         from: ProjectPath::new("art/a.png").unwrap(),

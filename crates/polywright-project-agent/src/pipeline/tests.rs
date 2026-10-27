@@ -754,7 +754,7 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
         "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frames\"\naccepts = [\"image/*\"]\n",
     )
     .unwrap();
-    polywright_core::store::ItemStore::save_kind(&unit.rig.store.inner, &sprite).unwrap();
+    polywright_context::testing::Seed::save_kind(&unit.rig.store.inner, &sprite).unwrap();
     track(&unit, plan(), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     assert!(request.workdir.exists());

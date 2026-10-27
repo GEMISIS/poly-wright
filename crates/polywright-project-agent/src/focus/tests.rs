@@ -80,7 +80,7 @@ fn a_reader_s_focus_asks_for_no_report_of_changes() {
 fn the_floor_is_polywright_s_state_and_git_in_any_case() {
     for path in [
         ".polywright/agents/coder.toml",
-        ".PolyWright/kinds/shot.toml",
+        ".PolyWright/kinds/shot.yaml",
         ".git/config",
         "vendor/lib/.GIT/hooks/pre-commit",
         // Windows reads a name without its trailing dots and spaces.
