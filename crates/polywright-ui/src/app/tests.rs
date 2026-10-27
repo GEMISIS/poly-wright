@@ -1401,6 +1401,23 @@ fn a_stopped_worker_is_reported_instead_of_waiting_forever() {
     assert!(rig.has_label(&message));
 }
 
+/// The project's service thread ended without a word, between commands:
+/// once everything it sent is read, the window says so, and reopening the
+/// project starts it a new one.
+#[test]
+fn a_worker_that_dies_is_shown_and_the_project_can_be_reopened() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    assert!(!rig.has_label(crate::views::notices::WORKER_GONE));
+    rig.endpoint().clear();
+    rig.harness.run();
+    assert!(rig.has_label(crate::views::notices::WORKER_GONE));
+    rig.click(crate::views::notices::REOPEN);
+    rig.harness.run();
+    assert_eq!(rig.opened.lock().expect("opened").len(), 2);
+    assert!(!rig.has_label(crate::views::notices::WORKER_GONE));
+}
+
 #[test]
 fn a_cancel_the_worker_never_got_is_withdrawn() {
     let _trace = tracing_guard();

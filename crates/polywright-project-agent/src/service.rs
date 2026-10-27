@@ -11,6 +11,10 @@
 //! driven from those threads with [`Handle::block_on`]. Events go straight to
 //! the UI through the service's [`EventSender`], from whichever thread has
 //! them.
+//!
+//! A panic in one command or one job is a bug in PolyWright, and is
+//! contained ([`contain`]): it fails just that command or job, the user is
+//! told in a notice, and the thread goes on to the next.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -20,6 +24,7 @@ use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::agents::AgentTree;
+use polywright_core::contain;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
@@ -254,7 +259,7 @@ impl Service {
         let mut pipeui = Pipeui::new(
             &parts.project.root,
             Arc::clone(&parts.transforms),
-            runtime.clone(),
+            crate::pipeui::Jobs::new(runtime.clone(), events.clone()),
         );
         pipeui.live_gpu = parts.live_gpu;
         pipeui.poll = Mutex::new(parts.watch_poll);
@@ -330,14 +335,29 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Run `job` on its own blocking task, counted as work in flight.
+    /// Run `job` on its own blocking task, counted as work in flight. A
+    /// panic in it is a bug in PolyWright: it ends just this job, and the
+    /// user is told.
     pub(crate) fn spawn(self: &Arc<Self>, job: Job) {
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
         let service = Arc::clone(self);
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
-            job(&service);
+            if let Err(panic) = contain::catch(|| job(&service)) {
+                service.hit_bug("working in the background", &panic);
+            }
+        });
+    }
+
+    /// PolyWright hit a bug while `doing` something, which `panic` said, and
+    /// stopped just that: log it, and tell the user. The crash recorder
+    /// already wrote the report.
+    pub(crate) fn hit_bug(&self, doing: &str, panic: &str) {
+        tracing::error!(doing, panic, "a bug in background work was contained");
+        self.emit(Event::Notice {
+            level: NoticeLevel::Error,
+            text: contain::bug(doing, panic),
         });
     }
 
@@ -395,8 +415,18 @@ impl Service {
         }
     }
 
-    /// Handle one command.
+    /// Handle one command. A panic while handling it is a bug in PolyWright:
+    /// it fails just this command, the user is told, and the next command
+    /// is handled as usual.
     pub(crate) fn handle(self: &Arc<Self>, command: Command) {
+        let named = contain::named(&command);
+        if let Err(panic) = contain::catch(|| self.handle_uncaught(command)) {
+            self.hit_bug(&format!("handling “{named}”"), &panic);
+        }
+    }
+
+    /// Handle one command, uncaught.
+    fn handle_uncaught(self: &Arc<Self>, command: Command) {
         match command {
             Command::LoadSummary => self.load_summary(),
             Command::Cancel(id) => self.cancel(id),

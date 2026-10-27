@@ -12,6 +12,7 @@ pub mod agent_versions;
 pub mod agents;
 pub mod attachment;
 pub mod capability;
+pub mod contain;
 pub mod conversation;
 pub mod creation;
 pub mod decision;

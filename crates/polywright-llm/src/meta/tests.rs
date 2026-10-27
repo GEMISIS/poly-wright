@@ -1050,12 +1050,13 @@ fn every_error_is_scrubbed_of_the_key() {
     let leaked = "saw k3y twice: k3y".to_string();
     let scrubbed = "saw [redacted] twice: [redacted]".to_string();
     type Variant = fn(String) -> ReasonerError;
-    let variants: [Variant; 5] = [
+    let variants: [Variant; 6] = [
         ReasonerError::NoCredentials,
         ReasonerError::Unauthorized,
         ReasonerError::RateLimited,
         ReasonerError::Transport,
         ReasonerError::Protocol,
+        ReasonerError::Bug,
     ];
     for variant in variants {
         assert_eq!(
@@ -1063,6 +1064,41 @@ fn every_error_is_scrubbed_of_the_key() {
             variant(scrubbed.clone())
         );
     }
+}
+
+/// A blocking job that panicked comes back as a bug in the call, never as
+/// a panic of the turn's own.
+#[tokio::test]
+async fn a_blocking_job_that_panicked_is_a_bug_not_a_panic() {
+    assert_eq!(joined(Ok::<u8, _>(1)), Ok(1));
+    let panicked = tokio::task::spawn_blocking(|| -> u8 { panic!("a picture went missing") });
+    let text = joined(panicked.await).unwrap_err().to_string();
+    let bug = "PolyWright hit a bug: building the request failed";
+    assert!(text.starts_with(bug), "{text}");
+    assert!(text.contains("a picture went missing"), "{text}");
+}
+
+/// A bug while the request is built (here, in reading a picture it sends)
+/// fails the turn as a bug, before anything is sent.
+#[tokio::test]
+async fn a_bug_building_the_request_fails_the_turn_as_a_bug() {
+    use leviath_core::mime::{Blob, MimeRegistry, Part};
+    let blob = Blob::new("image/png".parse().unwrap(), b"png".to_vec()).named("cat.png");
+    let cat = Part::stored(blob.describe(&MimeRegistry::builtin())).named("cat.png");
+    let mut asked = request();
+    asked.history = vec![TurnItem::User {
+        text: "What is this?".to_string(),
+        parts: vec![cat],
+    }];
+    asked.input_types = vec!["text/*".to_string(), "image/*".to_string()];
+    asked.blobs = BlobSource::new(|_| panic!("a bug in reading a picture"));
+    let (sink, _) = recorder();
+    let error = reasoner("http://127.0.0.1:9", Some(KEY))
+        .turn(asked, sink)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("a bug in reading a picture"), "{error}");
 }
 
 #[test]

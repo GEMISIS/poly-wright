@@ -110,6 +110,10 @@ fn model_failures_say_what_to_do() {
             ReasonerError::Protocol("json".to_string()),
             "check for a PolyWright update",
         ),
+        (
+            ReasonerError::Bug("unwrap on None".to_string()),
+            "Help > Report a Bug… can include it",
+        ),
     ];
     for (error, hint) in cases {
         let text = explain(&error);

@@ -91,6 +91,7 @@ fn crash_at(id: &str, at: DateTime<Utc>) -> CrashReport {
         message: "boom".to_string(),
         backtrace: String::new(),
         unclean_exit: false,
+        contained: false,
         thread: None,
         location: None,
         log_tail: Vec::new(),
@@ -326,6 +327,22 @@ fn a_draft_from_the_project_agent_opens_the_dialog_filled_in() {
     }));
     rig.harness.run();
     assert_eq!(report(&rig).title, "Login spins");
+}
+
+/// A bug PolyWright caught and went on from is offered too, as the bug it
+/// recovered from, not as PolyWright quitting.
+#[test]
+fn a_bug_polywright_recovered_from_is_offered_as_one() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.launched_by_screen();
+    let mut bug = crash_at("c1", Utc::now() - Duration::minutes(5));
+    bug.contained = true;
+    rig.launcher.emit(LauncherEvent::Crashes(vec![bug]));
+    rig.harness.run();
+    assert!(rig.app().crash_prompt_open());
+    assert!(rig.has_label(crash::RECOVERED));
+    assert!(!rig.has_label(crash::TITLE));
 }
 
 #[test]

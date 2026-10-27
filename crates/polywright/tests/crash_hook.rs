@@ -115,6 +115,27 @@ fn panics_are_recorded_without_stopping_the_process() {
     let messages: Vec<String> = reports(&dir).into_iter().map(|r| r.message).collect();
     assert!(messages.contains(&"Meta refused [redacted]".to_string()));
 
+    // A bug PolyWright contains, failing just the work it was in, is
+    // reported as contained, and leaves the session as it was: the window
+    // is still open. A panic on the Project Agent's async runtime is one:
+    // tokio fails just that task.
+    fs::remove_file(marker.with_extension(CRASHED_EXTENSION)).unwrap();
+    let caught = std::thread::spawn(|| {
+        polywright_core::contain::catch(|| -> u8 { panic!("a contained bug") })
+    });
+    assert_eq!(caught.join().unwrap(), Err("a contained bug".to_string()));
+    panic_on(polywright_project_agent::IO_THREAD, || {
+        panic!("a task's bug")
+    });
+    assert!(!marker.with_extension(CRASHED_EXTENSION).exists());
+    let contained: Vec<(String, bool)> = reports(&dir)
+        .into_iter()
+        .map(|report| (report.message, report.contained))
+        .collect();
+    assert!(contained.contains(&("a contained bug".to_string(), true)));
+    assert!(contained.contains(&("a task's bug".to_string(), true)));
+    assert!(contained.contains(&("plain words".to_string(), false)));
+
     // A clean exit takes the marker, and the mark, away.
     drop(session);
     assert!(!marker.exists());

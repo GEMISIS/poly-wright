@@ -17,7 +17,6 @@ use pipeui_core::payload::{ContentHash, MAX_COLLECT};
 use pipeui_core::wellknown::FileRef;
 use polywright_core::files::write_atomic;
 use polywright_core::{MARKER_DIR, project_file};
-use tokio::runtime::Handle;
 
 /// Folders a listing never enters: version control, dependencies, and
 /// PolyWright's own state.
@@ -282,16 +281,17 @@ impl FileSystem for PolyFs {
 }
 
 /// Runs the driver's blocking jobs on the service's blocking pool.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct BlockingSpawner {
-    /// The service's runtime.
-    pub(crate) runtime: Handle,
+    /// Where they run.
+    pub(crate) jobs: super::Jobs,
 }
 
 impl Spawner for BlockingSpawner {
     fn spawn(&self, name: &str, job: Box<dyn FnOnce() + Send>) {
         tracing::trace!(name, "a pipeui job starts");
-        self.runtime.spawn_blocking(job);
+        self.jobs
+            .run(&format!("running a panel's job ({name})"), job);
     }
 }
 

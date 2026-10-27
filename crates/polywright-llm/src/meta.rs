@@ -196,9 +196,7 @@ impl MetaReasoner {
         // Built on the blocking pool: the body reads the bytes of the
         // pictures and files it sends.
         let owned = request.clone();
-        let body = tokio::task::spawn_blocking(move || crate::request::body(&owned))
-            .await
-            .expect("building a request body does not panic");
+        let body = joined(tokio::task::spawn_blocking(move || crate::request::body(&owned)).await)?;
         let response = self
             .client
             .post(self.endpoint())
@@ -304,6 +302,12 @@ fn no_credentials(error: CredentialError) -> ReasonerError {
     }
 }
 
+/// What a blocking job came back with; one that panicked is a bug, said
+/// as one, never passed on as a panic of this task's own.
+fn joined<T>(joined: Result<T, tokio::task::JoinError>) -> Result<T, ReasonerError> {
+    joined.map_err(|error| ReasonerError::Bug(format!("building the request failed: {error}")))
+}
+
 /// `error` with every copy of the key scrubbed out.
 fn redacted(error: ReasonerError, key: &Secret) -> ReasonerError {
     let scrub = |text: String| text.replace(key.expose(), REDACTED);
@@ -313,6 +317,7 @@ fn redacted(error: ReasonerError, key: &Secret) -> ReasonerError {
         ReasonerError::RateLimited(text) => ReasonerError::RateLimited(scrub(text)),
         ReasonerError::Transport(text) => ReasonerError::Transport(scrub(text)),
         ReasonerError::Protocol(text) => ReasonerError::Protocol(scrub(text)),
+        ReasonerError::Bug(text) => ReasonerError::Bug(scrub(text)),
     }
 }
 

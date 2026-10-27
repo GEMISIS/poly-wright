@@ -171,10 +171,16 @@ impl ProjectScreen {
     }
 
     /// Apply what the worker sent since the last frame, and on the first
-    /// frame ask for everything.
+    /// frame ask for everything. A worker that stopped is shown as such,
+    /// with a way to reopen the project, as soon as everything it sent is
+    /// read.
     pub(crate) fn update(&mut self, now: f64) {
         for event in self.worker.drain() {
             self.model.apply(event, now);
+        }
+        if self.worker.stopped() && !self.model.worker_stopped {
+            tracing::warn!(project = %self.project.name, "the project service has stopped");
+            self.model.send_failed();
         }
         self.outbox.extend(self.model.take_follow_ups());
         conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);

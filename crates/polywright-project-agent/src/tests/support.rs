@@ -87,6 +87,8 @@ fn store_error(op: &str) -> StoreError {
 
 impl TestStore {
     fn check(&self, op: &'static str) -> Result<(), StoreError> {
+        // A bug in PolyWright, where a test asks for one.
+        assert!(!self.fail.has(&format!("panic:{op}")), "a bug in {op}");
         if self.fail.has(op) {
             Err(store_error(op))
         } else {
@@ -550,6 +552,7 @@ impl Backend for TestBackend {
         request: TaskRequest,
         sink: TaskSink,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
+        assert!(!self.fail.has("panic:start"), "a bug in starting the task");
         if self.fail.has("lose") {
             drop(sink);
             return Box::pin(async { Ok(()) });
@@ -711,6 +714,8 @@ pub(crate) enum Gate {
     Permit,
     /// Wait until the turn is cancelled.
     Cancel,
+    /// Panic: a bug in PolyWright while the model is called.
+    Panic,
 }
 
 /// One scripted turn.
@@ -781,6 +786,7 @@ impl Reasoner for TestReasoner {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     }
                 }
+                Gate::Panic => panic!("a bug while the model was called"),
             }
             for event in step.events {
                 sink(event);
@@ -872,6 +878,15 @@ pub(crate) fn fails(error: ReasonerError) -> Step {
         gate: Gate::Open,
         events: Vec::new(),
         outcome: Err(error),
+    }
+}
+
+/// A turn that hits a bug in PolyWright: it panics.
+pub(crate) fn panics() -> Step {
+    Step {
+        gate: Gate::Panic,
+        events: Vec::new(),
+        outcome: Err(ReasonerError::Protocol("never reached".to_string())),
     }
 }
 

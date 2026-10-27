@@ -8,7 +8,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agent_page::{AgentPageCommand, AgentPageEvent};
@@ -897,6 +898,8 @@ pub enum Event {
 pub struct WorkerLink {
     commands: Sender<Command>,
     events: Receiver<Event>,
+    /// Raised once every event sender is gone: the worker stopped.
+    gone: AtomicBool,
 }
 
 impl WorkerLink {
@@ -908,7 +911,23 @@ impl WorkerLink {
     /// Every event that has arrived since the last call, without waiting.
     /// Returns an empty `Vec` (which does not allocate) when nothing is pending.
     pub fn drain(&self) -> Vec<Event> {
-        self.events.try_iter().collect()
+        let mut events = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => events.push(event),
+                Err(TryRecvError::Empty) => return events,
+                Err(TryRecvError::Disconnected) => {
+                    self.gone.store(true, Ordering::Relaxed);
+                    return events;
+                }
+            }
+        }
+    }
+
+    /// Whether the worker has stopped, as the last [`WorkerLink::drain`]
+    /// found: everything it sent was read, and it can send no more.
+    pub fn stopped(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
     }
 }
 
@@ -1006,6 +1025,7 @@ pub fn channel(repaint: Repaint) -> (WorkerLink, WorkerEndpoint) {
     let link = WorkerLink {
         commands: command_tx,
         events: event_rx,
+        gone: AtomicBool::new(false),
     };
     let endpoint = WorkerEndpoint {
         commands: command_rx,
@@ -1123,6 +1143,17 @@ mod tests {
     }
 
     #[test]
+    fn a_link_finds_the_worker_stopped_once_it_has_read_all_it_sent() {
+        let (link, endpoint) = channel(noop());
+        endpoint.emit(Event::ProjectStateReady);
+        assert!(!link.stopped());
+        drop(endpoint);
+        assert_eq!(link.drain(), vec![Event::ProjectStateReady]);
+        assert!(link.stopped());
+        assert!(!link.send(Command::LoadSummary));
+    }
+
+    #[test]
     fn an_event_sender_wakes_the_ui_without_an_event() {
         let (repaint, count) = counting_repaint();
         let (link, endpoint) = channel(repaint);
@@ -1139,7 +1170,9 @@ mod tests {
         let project = Project::open(temp.path()).unwrap();
         let (repaint, repaints) = counting_repaint();
         let (link, endpoint) = channel(repaint);
-        let WorkerLink { commands, events } = link;
+        let WorkerLink {
+            commands, events, ..
+        } = link;
 
         commands.send(Command::LoadSummary).unwrap();
         commands.send(Command::Cancel(ActivityId(42))).unwrap();
@@ -1547,7 +1580,9 @@ mod tests {
         let temp = TempProject::named("big").with_file("a", "");
         let project = Project::open(temp.path()).unwrap();
         let (link, endpoint) = channel(noop());
-        let WorkerLink { commands, events } = link;
+        let WorkerLink {
+            commands, events, ..
+        } = link;
 
         commands.send(Command::LoadSummary).unwrap();
         commands.send(Command::Cancel(ActivityId(1))).unwrap();
@@ -1572,7 +1607,9 @@ mod tests {
         let temp = TempProject::named("queued").with_file("a", "");
         let project = Project::open(temp.path()).unwrap();
         let (link, endpoint) = channel(noop());
-        let WorkerLink { commands, events } = link;
+        let WorkerLink {
+            commands, events, ..
+        } = link;
 
         commands.send(Command::LoadSummary).unwrap();
         commands.send(Command::LoadSummary).unwrap();

@@ -165,6 +165,11 @@ pub struct CrashReport {
     /// Whether this is a session that ended without a clean exit (an abort,
     /// a kill, a power cut) rather than a panic.
     pub unclean_exit: bool,
+    /// Whether PolyWright caught the panic and kept going: a bug in one
+    /// piece of background work, which failed just that
+    /// ([`crate::contain`]), rather than a crash.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contained: bool,
     /// The thread that panicked, such as `main`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,

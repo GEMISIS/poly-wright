@@ -184,6 +184,33 @@ fn the_driver_starts_once_and_stays_stopped() {
     });
 }
 
+/// A bug in syncing the panels ends just that sync and is told; the sync
+/// is no longer marked running, so the next ask syncs.
+#[test]
+fn a_bug_in_a_sync_is_told_and_the_next_sync_still_runs() {
+    let unit = rig(
+        Vec::new(),
+        AutonomyLevel::Balanced,
+        vec![view(talk_doc(), true)],
+    )
+    .unit();
+    let service = &unit.service;
+    unit.rig.store.fail.set("panic:load_workspace");
+    service.start_pipeui();
+    let mut seen = Vec::new();
+    polywright_testkit::wait_until("the bug's notice", &mut || {
+        seen.extend(unit.link.drain());
+        seen.iter().any(|event| {
+            matches!(event, Event::Notice { text, .. } if text.contains("while syncing the panels"))
+        })
+    });
+    assert!(!service.pipeui.dirty.lock().unwrap().running);
+    unit.rig.store.fail.clear("panic:load_workspace");
+    service.pipe_sync(BTreeSet::new());
+    wait_until_panels(&unit);
+    service.stop_pipeui();
+}
+
 fn wait_until_panels(unit: &crate::tests::support::Unit) {
     let mut seen = Vec::new();
     polywright_testkit::wait_until("the panels", &mut || {

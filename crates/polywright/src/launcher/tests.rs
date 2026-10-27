@@ -965,6 +965,145 @@ fn unchecked() -> BackendStatus {
     BackendStatus::Unknown
 }
 
+/// Recent projects that can't be read for a bug in reading them.
+struct BrokenRecents;
+
+impl RecentsStore for BrokenRecents {
+    fn load(&self) -> Vec<RecentEntry> {
+        panic!("a bug in reading the recent projects")
+    }
+
+    fn save(&self, _: &[RecentEntry]) -> Result<(), RecentsError> {
+        Ok(())
+    }
+}
+
+/// A task runner whose check has a bug.
+fn broken_check() -> BackendStatus {
+    panic!("a bug in checking the task runner")
+}
+
+/// A bug while handling one command, on the launcher's thread or a slow
+/// command's own, fails just that command, as a refusal of what it was
+/// about, and the next is answered as usual.
+#[test]
+fn a_bug_in_one_command_fails_just_that_command() {
+    let _trace = tracing_guard();
+    let Rig {
+        settings,
+        picker,
+        spawner,
+        ..
+    } = Rig::new();
+    let parts = LauncherParts {
+        recents: Arc::new(BrokenRecents),
+        settings,
+        picker,
+        spawner,
+        exe: PathBuf::from("/apps/polywright"),
+        os: "linux",
+        now: stamp,
+        credentials: Arc::new(FakeCredentials::new(None)),
+        task_runner: Arc::new(broken_check),
+        share_key: Arc::new(shares),
+        meta_preference: Arc::new(unread),
+        prefer_meta: Arc::new(prefers),
+        profile: real(),
+        report: crate::report::tests::idle(),
+    };
+    let (link, endpoint) = launcher_channel(Arc::new(|| {}));
+    let thread = std::thread::spawn(move || run_launcher(parts, &endpoint));
+    let answer = |command: LauncherCommand| {
+        assert!(link.send(command));
+        let mut got = Vec::new();
+        wait_until("an answer", &mut || {
+            got.extend(link.drain());
+            !got.is_empty()
+        });
+        got
+    };
+    for (command, subject) in [
+        (LauncherCommand::LoadRecents, LauncherSubject::Recents),
+        (LauncherCommand::CheckTaskRunner, LauncherSubject::UserSetup),
+    ] {
+        let named = polywright_core::contain::named(&command);
+        let events = answer(command);
+        let (about, message) = refusal(&events);
+        assert_eq!(about, &subject);
+        assert!(
+            message.contains(&format!("while handling “{named}”")),
+            "{message}"
+        );
+        assert!(message.contains("crash report was saved"), "{message}");
+    }
+    let picked = answer(LauncherCommand::PickFolder(PickPurpose::OpenProject));
+    assert!(
+        matches!(picked[..], [LauncherEvent::FolderPicked { .. }]),
+        "{picked:?}"
+    );
+    drop(link);
+    thread.join().unwrap();
+}
+
+#[test]
+fn a_failed_command_is_refused_as_what_it_was_about() {
+    use LauncherCommand as C;
+    use LauncherSubject as S;
+    let path = PathBuf::from("/work/x");
+    let cases = [
+        (C::LoadRecents, S::Recents),
+        (C::Touch(path.clone()), S::Recents),
+        (C::Forget(path.clone()), S::Recents),
+        (C::ClearRecents, S::Recents),
+        (C::ListBundleItems { project: None }, S::Recents),
+        (C::LoadCrashes, S::Recents),
+        (C::DismissCrash("1".to_string()), S::Recents),
+        (C::PickFolder(PickPurpose::OpenProject), S::Picker),
+        (C::OpenProject(path.clone()), S::Open(path.clone())),
+        (
+            C::CreateProject {
+                parent: path.clone(),
+                name: "x".to_string(),
+            },
+            S::Create,
+        ),
+        (C::OpenWindow(WindowRequest::Start), S::Window),
+        (C::Reveal(path.clone()), S::Reveal),
+        (C::SetProjectsFolder(path.clone()), S::Settings),
+        (
+            C::StoreApiKey {
+                key: polywright_core::Secret::new("k".to_string()),
+                share: false,
+            },
+            S::ApiKey,
+        ),
+        (C::LetSpecialistsUseMeta, S::MetaPreference),
+        (C::LoadUserSetup, S::UserSetup),
+        (C::CheckTaskRunner, S::UserSetup),
+        (
+            C::SetAutonomy(polywright_core::decision::AutonomyLevel::default()),
+            S::UserSetup,
+        ),
+        (C::SetRunWithoutAsking(true), S::UserSetup),
+        (C::SetOnboarding(1), S::UserSetup),
+    ];
+    for (command, subject) in cases {
+        assert_eq!(bug_subject(&command), Some(subject), "{command:?}");
+    }
+    let bundle = polywright_core::diagnostics::BundleRequest {
+        project: None,
+        items: Vec::new(),
+        title: String::new(),
+        description: String::new(),
+        display_scale: None,
+    };
+    assert_eq!(bug_subject(&C::BuildBundle(bundle)), None);
+    assert_eq!(
+        bug_event(None, "a bug".to_string()),
+        LauncherEvent::BundleBuilt(Err("a bug".to_string()))
+    );
+}
+
 #[test]
 fn recents_and_settings_are_files_when_the_system_has_a_config_directory() {
     let temp = TempProject::new();

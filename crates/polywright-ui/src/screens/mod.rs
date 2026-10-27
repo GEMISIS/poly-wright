@@ -36,6 +36,9 @@ pub(crate) enum Screen {
 pub(crate) enum ShellRequest {
     /// Close the project and show the start page in this window.
     CloseProject,
+    /// Close this project, whose service stopped, and open it again with a
+    /// service of its own.
+    ReopenProject(polywright_core::Project),
     /// Show this file in the system's file manager.
     Reveal(std::path::PathBuf),
 }

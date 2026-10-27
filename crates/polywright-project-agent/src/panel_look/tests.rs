@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::look_desk::{LOOK_DIR, read_verdict};
-use crate::tests::support::{Gate, Rig, Step, fails, reply};
+use crate::tests::support::{Gate, Rig, Step, fails, panics, reply};
 
 /// A camera that draws `bytes` for every panel, or fails, and counts.
 struct FakeCamera {
@@ -40,6 +40,21 @@ impl PanelCamera for FakeCamera {
             true => self.picture.clone(),
             false => Ok(b"png".to_vec()),
         }
+    }
+}
+
+/// A camera with a bug in it: it panics.
+struct BrokenCamera;
+
+impl PanelCamera for BrokenCamera {
+    fn shoot(
+        &self,
+        _: &Compiled,
+        _: &[Update],
+        _: [u32; 2],
+        _: &ProjectFiles,
+    ) -> Result<Vec<u8>, String> {
+        panic!("a bug in the camera")
     }
 }
 
@@ -377,6 +392,36 @@ fn a_preview_that_can_t_be_written_is_only_logged() {
     assert_eq!(unit.rig.reasoner.request_count(), 1);
     let verdict = read_verdict(work.path(), "board").unwrap();
     assert_eq!(verdict.judged, Judged::Repair);
+}
+
+/// A bug while looking at a panel, in drawing it or in asking Muse, still
+/// answers the check that asked, so it never waits on it; a preview's is
+/// only logged.
+#[test]
+fn a_bug_in_a_look_still_answers_its_check() {
+    let _t = polywright_testkit::tracing_guard();
+    let (rig, _) = rig(Ok(b"png".to_vec()), vec![panics()]);
+    let unit = rig.unit();
+    let work = workspace();
+    let (board, smoke) = panel();
+    let camera = unit.rig.camera.clone().unwrap();
+    unit.service
+        .look(camera, work.path(), board, smoke, Some("h".to_owned()));
+    unit.events();
+    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert_eq!(
+        verdict,
+        LookVerdict::unjudged(
+            "h",
+            "PolyWright hit a bug looking at it: a bug while the model was called"
+        )
+    );
+    let (board, smoke) = panel();
+    let work = workspace();
+    unit.service
+        .look(Arc::new(BrokenCamera), work.path(), board, smoke, None);
+    unit.events();
+    assert_eq!(read_verdict(work.path(), "board"), None);
 }
 
 #[test]

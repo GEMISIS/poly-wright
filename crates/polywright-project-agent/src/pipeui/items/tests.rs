@@ -89,7 +89,7 @@ accepts = ["text/markdown"]
         root: temp.path().to_path_buf(),
         store,
         watcher: hub.watcher(),
-        runtime: runtime.handle().clone(),
+        jobs: crate::pipeui::Jobs::untold(runtime.handle().clone()),
         host: host.clone(),
         statuses: Arc::default(),
         targets: Mutex::default(),

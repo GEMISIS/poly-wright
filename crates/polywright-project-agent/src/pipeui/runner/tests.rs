@@ -67,7 +67,7 @@ fn rig(autonomy: AutonomyLevel, activities: bool) -> Rig {
     let noted = Arc::clone(&launched);
     let runner = PolyRunner {
         root: temp.path().to_path_buf(),
-        runtime: runtime.handle().clone(),
+        jobs: crate::pipeui::Jobs::untold(runtime.handle().clone()),
         host: host.clone(),
         approvals: Arc::new(Approvals::new(temp.path())),
         nodes: Arc::default(),

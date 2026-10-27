@@ -122,6 +122,35 @@ fn a_task_the_backend_loses_track_of_fails() {
     h.stop();
 }
 
+/// A bug in following a task fails just the task, and stops its run in
+/// Leviath, so it doesn't go on spending; one whose run can't be stopped
+/// says so.
+#[test]
+fn a_bug_in_following_a_task_fails_just_the_task_and_stops_its_run() {
+    for (refuses, said) in [
+        (false, "so it failed and its run was stopped."),
+        (true, "but its run couldn't be stopped"),
+    ] {
+        let rig = dispatching(Vec::new());
+        rig.backend.fail.set("panic:start");
+        if refuses {
+            rig.backend.fail.set("cancel");
+        }
+        let (mut h, task) = started(rig);
+        let (text, is_error) = report(&mut h);
+        assert!(is_error);
+        assert!(text.contains(crate::task_bug::BUG_IN_TASK), "{text}");
+        assert!(text.contains(said), "{text}");
+        let cancelled = h
+            .rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(task));
+        assert!(cancelled, "its run is stopped through the backend's cancel");
+        h.stop();
+    }
+}
+
 #[test]
 fn changes_that_cannot_be_listed_are_noted_in_its_result_and_report() {
     let rig = dispatching(Vec::new());

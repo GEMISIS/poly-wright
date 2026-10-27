@@ -470,6 +470,8 @@ fn without_a_worker_the_diff_can_be_asked_for_again() {
     let _trace = tracing_guard();
     let mut rig = history_with(vec![landed_task("t1", "Add a footer", &["a"])], Vec::new());
     rig.endpoint().clear();
+    // The window sees the worker gone, and says so above the page.
+    rig.harness.run();
     rig.click("Add a footer");
     assert!(rig.has_label("Load changes"));
     rig.click("Load changes");

@@ -32,7 +32,6 @@ use polywright_core::pipe_status::{AgentStatus, DispatchState};
 use polywright_core::store::{ITEMS_DIR, ItemStore};
 use polywright_core::{MARKER_DIR, pipe_catalog};
 use serde_json::{Map, Value, json};
-use tokio::runtime::Handle;
 
 use super::status::{Dispatched, StatusHub};
 use super::watch::HubWatcher;
@@ -71,7 +70,7 @@ pub(crate) struct PolyItems {
     /// The project's watch.
     pub(crate) watcher: HubWatcher,
     /// Where a source's first read runs.
-    pub(crate) runtime: Handle,
+    pub(crate) jobs: super::Jobs,
     /// The service, for `dispatch` and `agent_status`.
     pub(crate) host: Arc<dyn ItemHost>,
     /// The live `agent_status` sources.
@@ -158,7 +157,7 @@ impl PolyItems {
         let agent = needed(call, "agent")?;
         let (subscription, watch) = self.statuses.watch(agent, output);
         let host = Arc::clone(&self.host);
-        self.runtime.spawn_blocking(move || {
+        self.jobs.run("reading an agent's status", move || {
             let status = host.agent_status(watch.agent());
             watch.first(status);
         });
@@ -410,7 +409,7 @@ impl HostNodes for PolyItems {
         });
         let watch = self.watcher.watch_owned(&globs, sink);
         let first = Arc::clone(&reader);
-        self.runtime.spawn_blocking(move || first.read());
+        self.jobs.run("reading the items", move || first.read());
         Ok(Box::new(Items { watch, reader }))
     }
 

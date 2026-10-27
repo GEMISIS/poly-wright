@@ -128,6 +128,7 @@ mod slice_build;
 mod slice_wait;
 mod specialists;
 mod starting;
+mod task_bug;
 mod task_messages;
 mod task_report;
 mod task_tools;
@@ -200,6 +201,12 @@ pub type PanelValidator = Arc<
         + Sync,
 >;
 
+/// What the Project Agent's async runtime calls its threads, the workers and
+/// the blocking pool's alike. Tokio runs each task and blocking job behind a
+/// catch of its own, so a panic on one of these threads fails just that
+/// one: the crash recorder reports it as contained.
+pub const IO_THREAD: &str = "polywright-agent-io";
+
 /// Serve `endpoint` with `parts` on the current thread until the UI drops its
 /// link. Builds its own async runtime. When the link is gone it finishes the
 /// commands already sent, notes the tasks still running (they keep running
@@ -208,7 +215,7 @@ pub type PanelValidator = Arc<
 pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_name("polywright-agent-io")
+        .thread_name(IO_THREAD)
         .build()
         .expect("the OS refused to start the Project Agent's async runtime");
     let (commands, events) = endpoint.split();
@@ -220,12 +227,16 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
         if urgent(&command) {
             service.handle(command);
         } else {
-            // Fails only if the dispatcher panicked, which the runtime reports.
+            // Never fails: the dispatcher contains a panic in any one
+            // command (`Service::handle`), so it ends only once `forward`
+            // is dropped below.
             let _ = forward.send(command);
         }
     }
     tracing::debug!("the UI closed its link; the Project Agent is shutting down");
     drop(forward);
+    // The dispatcher's own panics are contained, so it ends by itself; the
+    // only error left is the runtime cancelling it, which ends it as well.
     let _ = runtime.block_on(serving);
     service.close();
     runtime.block_on(service.backend.shutdown());

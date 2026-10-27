@@ -10,6 +10,7 @@ mod asking;
 mod budget;
 mod bug_report;
 mod capabilities;
+mod contain;
 mod control;
 mod conversations;
 mod creator;

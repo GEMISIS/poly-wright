@@ -60,6 +60,7 @@ fn a_crash_report_round_trips_and_leaves_out_what_it_lacks() {
         message: UNCLEAN_EXIT.to_string(),
         backtrace: String::new(),
         unclean_exit: true,
+        contained: false,
         thread: None,
         location: None,
         log_tail: Vec::new(),

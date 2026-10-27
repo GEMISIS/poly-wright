@@ -290,7 +290,7 @@ fn a_listing_never_follows_a_linked_folder() {
 fn jobs_run_on_the_blocking_pool() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let spawner = BlockingSpawner {
-        runtime: runtime.handle().clone(),
+        jobs: crate::pipeui::Jobs::untold(runtime.handle().clone()),
     };
     let (done, finished) = mpsc::channel();
     spawner.spawn("test", Box::new(move || done.send(()).unwrap()));
