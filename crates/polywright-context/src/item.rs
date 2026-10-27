@@ -105,6 +105,10 @@ pub struct ItemRecord {
     pub tombstone: Option<ItemKey>,
 }
 
+/// The links every item may have, whatever its kind declares: to a near
+/// duplicate it was made beside (see [`crate::store::Relation`]).
+pub const RELATIONS: [&str; 3] = ["variant_of", "derived_from", "related_to"];
+
 /// The version a new record starts at.
 pub const FIRST_VERSION: u64 = 1;
 
@@ -297,6 +301,7 @@ impl ItemRecord {
         for link in &self.refs {
             let name = &link.name;
             let want = match catalog.reference(kind, name) {
+                None if RELATIONS.contains(&name.as_str()) => continue,
                 None => {
                     out.push(format!("a {kind} has no ref {name:?}"));
                     continue;
@@ -313,6 +318,7 @@ impl ItemRecord {
         }
         let names: Vec<&str> = self.refs.iter().map(|r| r.name.as_str()).collect();
         let one_item = |name: &str| catalog.reference(kind, name).is_some_and(|r| !r.many);
+        // A relation links any number of items.
         for (name, held) in crowded(&names, &one_item) {
             out.push(format!("its ref {name:?} links {held} items but takes one"));
         }

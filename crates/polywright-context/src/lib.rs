@@ -20,15 +20,21 @@
 //! duplicates out (or merges them).
 
 pub mod backend;
+pub mod bus;
 pub mod files;
 pub mod ids;
 pub mod item;
 pub mod kind;
+pub mod log;
+pub mod query;
+pub mod registry;
+pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod walk;
 
 pub use backend::{FsItems, ItemStore, MemoryItems, StoreError, WriteToken};
+pub use store::{Applied, Envelope, Refusal, RunScope, Store};
 
 /// The directory at a project's root that holds PolyWright's state.
 pub const MARKER_DIR: &str = ".polywright";
