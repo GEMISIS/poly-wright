@@ -1,0 +1,236 @@
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use panel_spec::EditPolicy;
+use serde_json::json;
+
+use super::*;
+use crate::tests::{Inputs, ViewBench, item, view_harness};
+use crate::view::ViewNeeds;
+
+fn size() -> egui::Vec2 {
+    egui::vec2(480.0, 600.0)
+}
+
+fn doc(fields: Value) -> ModelSlice {
+    ModelSlice::Item {
+        item: item("doc", "readme", fields),
+    }
+}
+
+fn editable(slice: ModelSlice) -> ViewBench {
+    let mut bench = ViewBench::new(slice);
+    bench.needs = ViewNeeds {
+        edits: true,
+        ..ViewNeeds::default()
+    };
+    bench
+}
+
+fn edits(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<crate::view::FieldEdit> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .flat_map(|response| response.edits.clone())
+        .collect()
+}
+
+#[test]
+fn the_text_is_a_named_field_the_usual_one_or_the_first_string() {
+    let props = serde_json::Map::new();
+    let none = Props::new(&props);
+    assert_eq!(
+        text_of(&doc(json!({"body": "B", "text": "T"})), &none).unwrap(),
+        "T"
+    );
+    assert_eq!(text_of(&doc(json!({"notes": "N"})), &none).unwrap(), "N");
+    assert_eq!(
+        text_of(&doc(json!({"zzz": 1, "other": "O"})), &none).unwrap(),
+        "O"
+    );
+    assert!(text_of(&doc(json!({"zzz": 1})), &none).is_none());
+    let mut named = serde_json::Map::new();
+    named.insert("field".into(), json!("title"));
+    assert_eq!(
+        text_of(
+            &doc(json!({"title": "Hi", "text": "T"})),
+            &Props::new(&named)
+        )
+        .unwrap(),
+        "Hi"
+    );
+    // A named field the item lacks is empty text.
+    named.insert("field".into(), json!("missing"));
+    assert_eq!(
+        text_of(&doc(json!({"a": "b"})), &Props::new(&named)).unwrap(),
+        ""
+    );
+    assert_eq!(
+        text_of(
+            &ModelSlice::Field {
+                item: "doc/x".into(),
+                path: "/body".into(),
+                value: json!("from a field"),
+            },
+            &none
+        )
+        .unwrap(),
+        "from a field"
+    );
+    assert_eq!(
+        text_of(&ModelSlice::Value { value: json!(5) }, &none).unwrap(),
+        "5"
+    );
+    assert_eq!(
+        text_of(&ModelSlice::Value { value: json!("v") }, &none).unwrap(),
+        "v"
+    );
+    assert!(text_of(&ModelSlice::Pending, &none).is_none());
+}
+
+#[test]
+fn markdown_blocks_draw_and_code_draws_as_code() {
+    let text = "# Title\n\n## Sub\n\n### Third\n\nSome **bold**, *slanted*, `code`, [a link](http://x) and ![alt](a.png).\n\n- one\n- two\n\n1. first\n\n> quoted\n\n---\n\n```rust\nlet x = 1;\n```\n\n```mermaid\nflowchart LR\n A-->B\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let bench = ViewBench::new(doc(json!({"body": text})));
+    let harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("one").is_some());
+    assert!(harness.query_by_label("first").is_some());
+    assert!(harness.query_by_label("quoted").is_some());
+    assert!(harness.query_by_label("let x = 1;").is_some());
+    assert!(
+        harness.query_by_label("[alt]").is_some()
+            || harness.query_by_label_contains("[alt]").is_some()
+    );
+    assert!(harness.query_by_label("b").is_some());
+    assert!(harness.query_by_label("2").is_some());
+    // As code: verbatim, no Markdown.
+    let bench =
+        ViewBench::new(doc(json!({"body": "# not a heading"}))).props(json!({"language": "rust"}));
+    let harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("# not a heading").is_some());
+}
+
+#[test]
+fn an_asset_slice_shows_its_items_text_and_a_field_that_is_not_text_shows_as_json() {
+    let asset = ModelSlice::Asset {
+        item: item("doc", "readme", json!({"body": "From the asset"})),
+        slot: "text".into(),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(asset), size());
+    assert!(harness.query_by_label("From the asset").is_some());
+    let number = ModelSlice::Field {
+        item: "doc/x".into(),
+        path: "/n".into(),
+        value: json!(42),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(number), size());
+    assert!(harness.query_by_label("42").is_some());
+}
+
+#[test]
+fn a_read_only_document_has_no_tabs_or_inputs() {
+    let harness = view_harness(
+        TextDoc,
+        ViewBench::new(doc(json!({"body": "Words"}))),
+        size(),
+    );
+    assert!(harness.query_by_label("Edit").is_none());
+    assert!(harness.query_by_role(Role::MultilineTextInput).is_none());
+}
+
+#[test]
+fn an_editable_document_edits_and_previews() {
+    let mut harness = view_harness(TextDoc, editable(doc(json!({"body": "Words"}))), size());
+    assert!(harness.query_by_label("Edit").is_some());
+    harness.get_text_input("Words").focus();
+    harness.run_ok();
+    harness.get_text_input("Words").type_text("!");
+    harness.run_ok();
+    assert!(edits(&harness).is_empty());
+    // Leaving the box commits it.
+    harness.get_by_label("Preview").click();
+    harness.run_ok();
+    let made = edits(&harness);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].item, "doc/readme");
+    assert_eq!(made[0].path, "/body");
+    assert_eq!(made[0].value, json!("Words!"));
+    // The preview shows the text.
+    assert!(harness.query_by_role(Role::MultilineTextInput).is_none());
+    assert!(
+        harness.query_by_label("Words!").is_some() || harness.query_by_label("Words").is_some()
+    );
+}
+
+#[test]
+fn an_unchanged_document_commits_nothing_and_a_new_version_drops_the_draft() {
+    let mut harness = view_harness(TextDoc, editable(doc(json!({"body": "Words"}))), size());
+    harness.get_text_input("Words").focus();
+    harness.run_ok();
+    harness.get_by_label("Preview").click();
+    harness.run_ok();
+    assert!(edits(&harness).is_empty());
+    harness.get_by_label("Edit").click();
+    harness.run_ok();
+    harness.get_text_input("Words").focus();
+    harness.run_ok();
+    harness.get_text_input("Words").type_text("?");
+    harness.run_ok();
+    let bench = harness.state_mut();
+    if let ModelSlice::Item { item } = &mut bench.slice {
+        item.version = 2;
+        item.fields.insert("body".into(), json!("Changed"));
+    }
+    harness.run_ok();
+    assert!(harness.text_input("Changed").is_some());
+}
+
+#[test]
+fn a_field_slice_edits_its_item_and_a_plain_value_is_read_only() {
+    let slice = ModelSlice::Field {
+        item: "doc/x".into(),
+        path: "/body".into(),
+        value: json!("Field text"),
+    };
+    let mut harness = view_harness(TextDoc, editable(slice), size());
+    harness.get_text_input("Field text").focus();
+    harness.run_ok();
+    harness.get_text_input("Field text").type_text("!");
+    harness.run_ok();
+    harness.get_by_label("Preview").click();
+    harness.run_ok();
+    assert_eq!(edits(&harness)[0].item, "doc/x");
+    let harness = view_harness(
+        TextDoc,
+        editable(ModelSlice::Value {
+            value: json!("Only"),
+        }),
+        size(),
+    );
+    assert!(harness.query_by_label("Edit").is_none());
+}
+
+#[test]
+fn a_refused_policy_makes_a_document_read_only() {
+    let mut locked = item("doc", "readme", json!({"body": "Words"}));
+    locked.policy = EditPolicy::Locked;
+    let harness = view_harness(TextDoc, editable(ModelSlice::Item { item: locked }), size());
+    assert!(harness.query_by_label("Edit").is_none());
+}
+
+#[test]
+fn empty_pending_and_wrong_slices_say_so() {
+    let harness = view_harness(TextDoc, ViewBench::new(ModelSlice::Pending), size());
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = view_harness(
+        TextDoc,
+        ViewBench::new(ModelSlice::Collection { items: Vec::new() }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.text_doc cannot show a list of items")
+            .is_some()
+    );
+}

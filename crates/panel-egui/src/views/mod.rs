@@ -1,0 +1,256 @@
+//! The view components of the catalog this crate draws: one
+//! [`ViewComponent`] per catalog id, plus the small things they share.
+//!
+//! The media views (image canvas, sprite sheet, animation, tile grid,
+//! lanes, audio, video, 3D model, preview frame, web) are registered the
+//! same way by the crate that draws them: [`crate::Registry::add_view`].
+
+mod chart;
+mod chart_plot;
+mod diagram;
+pub(crate) mod flow;
+mod form;
+mod gallery;
+mod graph;
+mod log;
+mod status;
+mod table;
+mod text_doc;
+mod tree;
+
+use egui::{Margin, Response, Sense, Stroke, Ui, vec2};
+use panel_spec::slice::{PartStatus, SliceItem};
+use serde_json::Value;
+
+use crate::theme::Theme;
+use crate::view::{ComponentState, Reorder, ViewComponent, ViewCx, ViewResponse};
+
+pub use chart::Chart;
+pub use diagram::Diagram;
+pub use form::{FieldGrid, ItemCard};
+pub use gallery::Gallery;
+pub use graph::GraphView;
+pub use log::Log;
+pub use status::{AgentStatus, Command};
+pub use table::{Table, cell as cell_text};
+pub use text_doc::TextDoc;
+pub use tree::Tree;
+
+/// Every view this crate draws.
+pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
+    vec![
+        Box::new(FieldGrid),
+        Box::new(ItemCard),
+        Box::new(Table),
+        Box::new(Gallery),
+        Box::new(TextDoc),
+        Box::new(Tree),
+        Box::new(Chart),
+        Box::new(Log),
+        Box::new(GraphView),
+        Box::new(Diagram),
+        Box::new(AgentStatus),
+        Box::new(Command),
+    ]
+}
+
+/// Field names that title an item, in the order they are tried.
+pub const TITLE_FIELDS: [&str; 4] = ["title", "name", "label", "summary"];
+
+/// What to call an item: its title-like field, else the id half of its key.
+pub fn item_title(item: &SliceItem) -> String {
+    TITLE_FIELDS
+        .iter()
+        .filter_map(|name| item.fields.get(*name).and_then(Value::as_str))
+        .find(|text| !text.trim().is_empty())
+        .map_or_else(
+            || {
+                item.key
+                    .split_once('/')
+                    .map_or(item.key.as_str(), |(_, id)| id)
+                    .to_owned()
+            },
+            str::to_owned,
+        )
+}
+
+/// What a part's status says in a table cell.
+pub fn part_status_text(status: PartStatus) -> &'static str {
+    match status {
+        PartStatus::Made => "made",
+        PartStatus::Missing => "not made yet",
+        PartStatus::Pending => "being made",
+        PartStatus::Stale => "out of date",
+    }
+}
+
+/// A picture of an item, `side` points square: the texture the host gave
+/// for `slot` (or, with no slot named, the item's first image part), else
+/// a quiet placeholder with the item's initial. Never blocks.
+pub fn thumbnail(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    slot: &str,
+    side: f32,
+) -> Response {
+    let part = item
+        .parts
+        .iter()
+        .find(|part| {
+            (slot.is_empty() || part.slot == slot)
+                && part
+                    .mime
+                    .as_deref()
+                    .is_none_or(|mime| mime.starts_with("image/"))
+        })
+        .filter(|part| part.status != PartStatus::Missing);
+    let texture = part.and_then(|part| {
+        cx.host
+            .image(&item.key, &part.slot, (side * 2.0).ceil() as u32)
+    });
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let theme = cx.theme;
+    match texture {
+        Some(id) => {
+            egui::Image::new(egui::load::SizedTexture::new(id, vec2(side, side)))
+                .corner_radius(theme.radius / 2)
+                .paint_at(ui, rect);
+        }
+        None => {
+            ui.painter()
+                .rect_filled(rect, theme.radius / 2, theme.inset);
+            let initial = item_title(item)
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_default();
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                initial,
+                theme.font(side * 0.4),
+                theme.text_tertiary,
+            );
+        }
+    }
+    response
+}
+
+/// A quiet raised card around `add`, as wide as the room.
+pub fn card(ui: &mut Ui, theme: &Theme, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE
+        .fill(theme.raised)
+        .stroke(Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius)
+        .inner_margin(Margin::same(theme.card_padding as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+/// Track dragging an item (a row or a tile) to a new place, when `enabled`
+/// (a pack that arranges is attached): `index` is the item's place among
+/// those shown, `rect`/`response` are its own. The dragged key and the
+/// place under the pointer live in the component's `state`; when the drag
+/// ends over a place, `out` carries the [`Reorder`].
+pub fn drag_item(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    state: &mut ComponentState,
+    key: &str,
+    index: usize,
+    response: &Response,
+    out: &mut ViewResponse,
+) {
+    if !cx.needs.reorder {
+        return;
+    }
+    if !state.is_object() {
+        *state = Value::Object(serde_json::Map::new());
+    }
+    if response.drag_started() {
+        state["drag"] = Value::String(key.to_owned());
+    }
+    let dragging = state.get("drag").and_then(Value::as_str).is_some();
+    let pass = ui.ctx().cumulative_pass_nr();
+    let over = ui
+        .ctx()
+        .pointer_latest_pos()
+        .is_some_and(|at| response.rect.contains(at));
+    if dragging && over {
+        state["over"] = Value::from(index);
+        state["over_pass"] = Value::from(pass);
+    }
+    if dragging && state.get("over") == Some(&Value::from(index)) {
+        let y = response.rect.top();
+        ui.painter().hline(
+            response.rect.x_range(),
+            y,
+            Stroke::new(2.0, cx.theme.accent),
+        );
+    }
+    if response.drag_stopped() && state.get("drag").and_then(Value::as_str) == Some(key) {
+        // Only a place the pointer was over just now is where it dropped.
+        let fresh = state
+            .get("over_pass")
+            .and_then(Value::as_u64)
+            .is_some_and(|then| pass.saturating_sub(then) <= 1);
+        let to = state.get("over").and_then(Value::as_u64).filter(|_| fresh);
+        out.reorder = to.map(|to| Reorder {
+            key: key.to_owned(),
+            to: to as usize,
+        });
+        // Over nothing, nothing was dropped.
+        state["drag"] = Value::Null;
+        state["over"] = Value::Null;
+    }
+}
+
+/// How columns of `natural` widths share `room`, never more than `room`
+/// in all: scaled up when they all fit; otherwise the narrow ones keep
+/// theirs and the wide ones share the rest in proportion, none narrower
+/// than `least` (or an equal share of `room`, when that is less).
+pub fn share(natural: &[f32], room: f32, least: f32) -> Vec<f32> {
+    let total: f32 = natural.iter().sum();
+    if natural.is_empty() || total <= 0.0 {
+        return natural.to_vec();
+    }
+    if total <= room {
+        return natural.iter().map(|width| width * room / total).collect();
+    }
+    let fair = room / natural.len() as f32;
+    let least = least.min(fair);
+    let mut pinned: Vec<Option<f32>> = natural
+        .iter()
+        .map(|width| (*width <= fair).then_some(*width))
+        .collect();
+    loop {
+        let kept: f32 = pinned.iter().flatten().sum();
+        let free: f32 = natural
+            .iter()
+            .zip(&pinned)
+            .filter(|(_, pin)| pin.is_none())
+            .map(|(width, _)| width)
+            .sum();
+        let scale = (room - kept).max(0.0) / free;
+        let mut more = false;
+        for (width, pin) in natural.iter().zip(&mut pinned) {
+            if pin.is_none() && width * scale < least {
+                *pin = Some(least);
+                more = true;
+            }
+        }
+        if !more {
+            return natural
+                .iter()
+                .zip(&pinned)
+                .map(|(width, pin)| pin.unwrap_or_else(|| width * scale))
+                .collect();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

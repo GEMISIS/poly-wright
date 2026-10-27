@@ -5008,6 +5008,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "panel-egui"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "panel-spec",
+ "pipeui-graph",
+ "serde_json",
+]
+
+[[package]]
 name = "panel-spec"
 version = "0.1.0"
 dependencies = [

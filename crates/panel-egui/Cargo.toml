@@ -1,0 +1,27 @@
+[package]
+name = "panel-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "panel-spec's egui renderer: view components, controller packs and the PanelView host"
+
+[dependencies]
+panel-spec = { workspace = true }
+pipeui-graph = { workspace = true }
+egui = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# egui_kittest's eframe feature needs eframe with a renderer, which the
+# workspace's eframe (default features) brings.
+eframe = { workspace = true }
+# An in-memory model to validate the specs the tests draw.
+panel-spec = { workspace = true, features = ["test-support"] }
+egui_kittest = { workspace = true }
+
+[lints]
+workspace = true

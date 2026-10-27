@@ -1,0 +1,168 @@
+use serde_json::{Map, json};
+
+use super::*;
+
+fn by_key(fields: &[Field], key: &str) -> Field {
+    fields.iter().find(|f| f.key == key).unwrap().clone()
+}
+
+#[test]
+fn each_schema_property_becomes_the_field_that_edits_it() {
+    let fields = from_schema(&json!({
+        "type": "object",
+        "required": ["age", "name", "ghost"],
+        "x-order": ["age"],
+        "properties": {
+            "zeta": {"type": "boolean"},
+            "age": {"type": "integer", "minimum": 0, "maximum": 120},
+            "name": {"type": "string", "title": "Full name", "description": "As on the card"},
+            "mood": {"enum": ["calm", "wild"]},
+            "tags": {"type": "array", "items": {"enum": ["a", "b"]}},
+            "friends": {"type": "array", "items": {"type": "string", "format": "ref:person"}},
+            "best": {"type": "string", "format": "ref:person"},
+            "notes": {"type": "array", "items": {"type": "string"}},
+            "ratio": {"type": "number", "format": "unit:kg"},
+            "blob": {"type": "array", "items": {"type": "object"}},
+            "weird": {"type": "null"},
+            "odd": {"type": "string", "format": 5},
+            "address": {"type": "object", "properties": {
+                "city": {"type": "string"},
+                "deep": {"type": "object", "properties": {"x": {"type": "string"}}}
+            }}
+        }
+    }));
+    let keys: Vec<&str> = fields.iter().map(|f| f.key.as_str()).collect();
+    // x-order first, then required, then the rest by name.
+    assert_eq!(&keys[..2], ["age", "name"]);
+    assert_eq!(by_key(&fields, "age").kind, FieldKind::Integer);
+    assert_eq!(by_key(&fields, "age").min, Some(0.0));
+    assert_eq!(by_key(&fields, "age").max, Some(120.0));
+    let name = by_key(&fields, "name");
+    assert_eq!(name.label, "Full name");
+    assert_eq!(name.help.as_deref(), Some("As on the card"));
+    assert_eq!(name.kind, FieldKind::Text);
+    assert_eq!(name.pointer, "/name");
+    assert_eq!(
+        by_key(&fields, "mood").kind,
+        FieldKind::Choice(vec![json!("calm"), json!("wild")])
+    );
+    assert_eq!(
+        by_key(&fields, "tags").kind,
+        FieldKind::Chips(vec![json!("a"), json!("b")])
+    );
+    assert_eq!(
+        by_key(&fields, "friends").kind,
+        FieldKind::Item {
+            kind: "person".into(),
+            many: true
+        }
+    );
+    assert_eq!(
+        by_key(&fields, "best").kind,
+        FieldKind::Item {
+            kind: "person".into(),
+            many: false
+        }
+    );
+    assert_eq!(by_key(&fields, "notes").kind, FieldKind::Strings);
+    assert_eq!(by_key(&fields, "zeta").kind, FieldKind::Bool);
+    assert_eq!(by_key(&fields, "ratio").kind, FieldKind::Number);
+    assert_eq!(by_key(&fields, "ratio").unit.as_deref(), Some("kg"));
+    assert_eq!(by_key(&fields, "blob").kind, FieldKind::Unsupported);
+    assert_eq!(by_key(&fields, "weird").kind, FieldKind::Unsupported);
+    let FieldKind::Object(children) = by_key(&fields, "address").kind else {
+        panic!("an object field");
+    };
+    assert_eq!(children[0].pointer, "/address/city");
+    // Only one level of nesting is edited.
+    assert_eq!(by_key(&children, "deep").kind, FieldKind::Unsupported);
+}
+
+#[test]
+fn prose_and_sliders_are_asked_for() {
+    let fields = from_schema(&json!({"properties": {
+        "a": {"type": "string", "format": "textarea"},
+        "b": {"type": "string", "x-multiline": true},
+        "c": {"type": "string", "maxLength": 500},
+        "d": {"type": "string", "maxLength": 20},
+        "e": {"type": "number", "minimum": 0, "maximum": 1, "x-widget": "slider"},
+        "f": {"type": "number", "minimum": 0, "x-widget": "slider"},
+        "g": {"type": "number", "minimum": 2, "maximum": 2, "x-widget": "slider"},
+        "h": {"type": "number", "minimum": 0, "maximum": 1}
+    }}));
+    let multiline: Vec<bool> = fields.iter().map(|f| f.multiline).collect();
+    assert_eq!(multiline[..4], [true, true, true, false]);
+    let sliders: Vec<bool> = fields.iter().map(|f| f.slider).collect();
+    assert_eq!(sliders[4..], [true, false, false, false]);
+}
+
+#[test]
+fn an_item_with_no_schema_gets_fields_from_its_values() {
+    let mut values = Map::new();
+    values.insert("name".into(), json!("Hero"));
+    values.insert("note".into(), json!("a\nb"));
+    values.insert("hp".into(), json!(3));
+    values.insert("alive".into(), json!(true));
+    values.insert("tags".into(), json!(["x"]));
+    values.insert("nested".into(), json!({"a": 1}));
+    values.insert("mixed".into(), json!([1, "x"]));
+    let fields = from_values(&values);
+    assert_eq!(by_key(&fields, "name").kind, FieldKind::Text);
+    assert!(!by_key(&fields, "name").multiline);
+    assert!(by_key(&fields, "note").multiline);
+    assert_eq!(by_key(&fields, "hp").kind, FieldKind::Number);
+    assert_eq!(by_key(&fields, "alive").kind, FieldKind::Bool);
+    assert_eq!(by_key(&fields, "tags").kind, FieldKind::Strings);
+    assert_eq!(by_key(&fields, "nested").kind, FieldKind::Unsupported);
+    assert_eq!(by_key(&fields, "mixed").kind, FieldKind::Unsupported);
+    assert_eq!(by_key(&fields, "alive").label, "Alive");
+}
+
+#[test]
+fn humanize_reads_snake_kebab_and_camel_case() {
+    assert_eq!(humanize("movement_speed"), "Movement speed");
+    assert_eq!(humanize("movementSpeed"), "Movement speed");
+    assert_eq!(humanize("brand-asset"), "Brand asset");
+    assert_eq!(humanize("x"), "X");
+    assert_eq!(humanize(""), "");
+}
+
+#[test]
+fn slider_steps_are_powers_of_ten() {
+    assert_eq!(slider_step(0.0, 1.0), 0.01);
+    assert_eq!(slider_step(0.0, 100.0), 1.0);
+    assert_eq!(slider_step(0.0, 10.0), 0.1);
+}
+
+#[test]
+fn lookup_follows_a_pointer_into_the_fields() {
+    let mut fields = Map::new();
+    fields.insert("a".into(), json!({"b": {"c": 5}}));
+    assert_eq!(lookup(&fields, "/a/b/c"), Some(&json!(5)));
+    assert_eq!(lookup(&fields, "/a"), Some(&json!({"b": {"c": 5}})));
+    assert_eq!(lookup(&fields, "/a/x"), None);
+    assert_eq!(lookup(&fields, "/z"), None);
+    assert_eq!(lookup(&fields, "a"), None);
+    assert_eq!(lookup(&fields, ""), None);
+}
+
+#[test]
+fn values_read_as_text_a_person_would() {
+    assert_eq!(json_text(&json!("hi")), "hi");
+    assert_eq!(json_text(&json!(null)), "");
+    assert_eq!(json_text(&json!(["a", "b"])), "a, b");
+    assert_eq!(json_text(&json!([1, 2])), "[1,2]");
+    assert_eq!(json_text(&json!([])), "[]");
+    assert_eq!(json_text(&json!({"a": 1})), "{\"a\":1}");
+    assert_eq!(json_text(&json!(3)), "3");
+    assert_eq!(json_text(&json!(true)), "true");
+}
+
+#[test]
+fn numbers_are_integers_when_they_are_whole() {
+    assert_eq!(number_json(3.0), json!(3));
+    assert_eq!(number_json(-2.0), json!(-2));
+    assert_eq!(number_json(2.5), json!(2.5));
+    assert_eq!(number_json(f64::NAN), json!(null));
+    assert_eq!(number_json(1.0e20), json!(1.0e20));
+}

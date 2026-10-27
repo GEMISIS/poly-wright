@@ -1,0 +1,202 @@
+//! The controller half of a component: [`ControllerPack`], what it is
+//! given ([`PackCx`], the slice, the view's [`ViewResponse`]) and what it
+//! returns ([`PackOutput`]).
+//!
+//! Packs run after the view renders, and they are for people only: agents
+//! never use them. A pack never writes to a store, never starts a run and
+//! never edits a selection directly. It returns mutations, selection
+//! writes and requests, and the host checks each against the pack's catalog
+//! entry (its `emits` whitelist, whether it may write a selection) before
+//! anything leaves the panel.
+
+use std::collections::BTreeMap;
+
+use egui::{Id, Ui};
+use panel_spec::slice::{ModelSlice, Mutation, MutationKind, Region, SelectionValue, ViewState};
+use panel_spec::{EditPolicy, PackRef, SelectionDecl};
+
+use crate::theme::Theme;
+use crate::view::{ViewHost, ViewNeeds, ViewResponse};
+
+/// A request to ask an agent to work on what the panel shows. Never a
+/// mutation: the host dispatches it (from this user gesture) and the
+/// agent's outputs come back through the store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvokeRequest {
+    /// The agent to ask.
+    pub agent: String,
+    /// What the user typed (or the pack's default prompt).
+    pub prompt: String,
+    /// The keys of the items the component is bound to.
+    pub items: Vec<String>,
+    /// The region the agent should work on, when one is selected.
+    pub region: Option<Region>,
+    /// How much read-only surround to give around the region, as a
+    /// fraction, from the pack's `halo` param.
+    pub halo: Option<f64>,
+}
+
+/// A request to run a command item. Never run by the panel: the host
+/// runs it behind its approvals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRequest {
+    /// The command item's key (the bound item, or the pack's `command`).
+    pub command: String,
+}
+
+/// A selection to write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionWrite {
+    /// The declared selection's name.
+    pub name: String,
+    /// What it becomes.
+    pub value: SelectionValue,
+}
+
+/// A creation waiting for the host's confirmation, so its result can be
+/// selected once it exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCreate {
+    /// The kind asked for.
+    pub kind: String,
+    /// The selection to point at the new item, when the pack names one.
+    pub select: Option<String>,
+}
+
+/// What a pack returns for one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PackOutput {
+    /// Mutations, one batch.
+    pub mutations: Vec<Mutation>,
+    /// Selections to write.
+    pub selection_writes: Vec<SelectionWrite>,
+    /// A request to ask an agent.
+    pub invoke: Option<InvokeRequest>,
+    /// A request to run a command.
+    pub run: Option<RunRequest>,
+    /// A creation to follow up once the host confirms it.
+    pub pending_create: Option<PendingCreate>,
+}
+
+impl PackOutput {
+    /// Whether it asks for nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What a pack is given besides the slice.
+pub struct PackCx<'a> {
+    /// The look.
+    pub theme: &'a Theme,
+    /// What the host offers.
+    pub host: &'a dyn ViewHost,
+    /// The component instance's id, which scopes the pack's state.
+    pub instance: &'a str,
+    /// An id unique to this pack on this instance, for egui state.
+    pub id: Id,
+    /// The pack as the spec attached it, with its params.
+    pub attached: &'a PackRef,
+    /// The panel's declared selections.
+    pub decls: &'a BTreeMap<String, SelectionDecl>,
+}
+
+impl PackCx<'_> {
+    /// This pack's own persisted state (a draft, a prompt), a JSON map
+    /// under the instance and pack ids in the view state.
+    pub fn state_key(&self) -> String {
+        format!("{}/{}", self.instance, self.attached.id)
+    }
+}
+
+/// The reason an item's edit policy refuses `kind`, in words, or `None`
+/// when it permits it. Disabled controls show this beside them.
+pub fn refusal(policy: EditPolicy, kind: MutationKind, what: &str) -> Option<String> {
+    if policy.permits(kind) {
+        return None;
+    }
+    Some(match policy {
+        EditPolicy::Derived => format!("{what} is derived: change what it is made from instead"),
+        EditPolicy::Referenced => format!("{what} points at something outside: edit it there"),
+        // An authored item permits everything, so this is a locked one.
+        EditPolicy::Locked | EditPolicy::Authored => format!("{what} is locked"),
+    })
+}
+
+/// The slice's items' keys and the first one's kind, for what a pack
+/// names: `("Brand asset", keys)`.
+pub fn bound_items(slice: &ModelSlice) -> Vec<String> {
+    match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item.key.clone()],
+        ModelSlice::Collection { items } => items.iter().map(|item| item.key.clone()).collect(),
+        ModelSlice::Field { item, .. } => vec![item.clone()],
+        ModelSlice::Empty { .. }
+        | ModelSlice::Pending
+        | ModelSlice::Log { .. }
+        | ModelSlice::Value { .. } => Vec::new(),
+    }
+}
+
+/// The edit policy and a name for the item a slice is about, for a pack
+/// that edits it: the item's policy and its kind, or `None` for a slice
+/// with no single item.
+pub fn single_item(slice: &ModelSlice) -> Option<(&panel_spec::slice::SliceItem, EditPolicy)> {
+    match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => Some((item, item.policy)),
+        _ => None,
+    }
+}
+
+/// A controller pack's behavior.
+pub trait ControllerPack: Send + Sync {
+    /// The catalog id, such as `ctl.select`.
+    fn id(&self) -> &'static str;
+
+    /// Tell the view what this pack needs of it (edits, reordering,
+    /// navigation).
+    fn configure(&self, _attached: &PackRef, _needs: &mut ViewNeeds) {}
+
+    /// Whether [`ControllerPack::affordances`] draws anything for `slice`,
+    /// so a strip is only made when some pack has controls (or a reason)
+    /// to show.
+    fn has_affordances(&self, _cx: &PackCx<'_>, _slice: &ModelSlice) -> bool {
+        false
+    }
+
+    /// Draw this pack's own controls (a button, a prompt box), a disabled
+    /// one with its reason, and return what pressing them asks for.
+    fn affordances(
+        &self,
+        _ui: &mut Ui,
+        _cx: &PackCx<'_>,
+        _state: &mut ViewState,
+        _slice: &ModelSlice,
+    ) -> PackOutput {
+        PackOutput::default()
+    }
+
+    /// Turn what the view reported into what the pack emits.
+    fn handle_input(
+        &self,
+        _cx: &PackCx<'_>,
+        _state: &mut ViewState,
+        _slice: &ModelSlice,
+        _response: &ViewResponse,
+    ) -> PackOutput {
+        PackOutput::default()
+    }
+}
+
+/// The pack that does nothing, for an id the registry has no pack for: an
+/// attached pack is checked when the panel is prepared, so this is only
+/// what a lookup falls back to.
+pub struct NoPack;
+
+impl ControllerPack for NoPack {
+    fn id(&self) -> &'static str {
+        ""
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,137 @@
+//! `view.log`: the mutation log, newest first.
+//!
+//! One line per entry: when, who, and what changed, in words. Long lines
+//! are cut with an ellipsis, never wrapped past the room. A click is
+//! reported as the key of the item the entry touched.
+
+use egui::{Sense, Ui, pos2, vec2};
+use panel_spec::slice::{Actor, ModelSlice, Mutation};
+
+use crate::fit;
+use crate::states;
+use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+
+/// A line's height.
+pub const ROW: f32 = 24.0;
+/// The tallest the log gets before it scrolls.
+pub const MAX_HEIGHT: f32 = 360.0;
+/// What an empty log says.
+pub const NO_ENTRIES: &str = "No changes yet";
+
+/// `view.log`.
+pub struct Log;
+
+/// Who made a change, in a word.
+pub fn actor_name(actor: &Actor) -> String {
+    match actor {
+        Actor::User => "You".to_owned(),
+        Actor::Agent { id, .. } => id.clone(),
+        Actor::External => "Outside edit".to_owned(),
+        Actor::System => "PolyWright".to_owned(),
+    }
+}
+
+/// What a mutation did, in words.
+pub fn describe(mutation: &Mutation) -> String {
+    match mutation {
+        Mutation::CreateItem { kind, id, .. } => match id {
+            Some(id) => format!("created {kind}/{id}"),
+            None => format!("created a {kind}"),
+        },
+        Mutation::SetField { item, path, .. } => format!("set {path} of {item}"),
+        Mutation::SetAsset { item, slot, .. } => format!("set the {slot} file of {item}"),
+        Mutation::AddLink { from, link, to } => format!("linked {from} {link} {to}"),
+        Mutation::RemoveLink { from, link, to } => format!("unlinked {from} {link} {to}"),
+        Mutation::DeleteItem { item } => format!("deleted {item}"),
+        Mutation::Annotate { item, note, .. } => format!("noted on {item}: {note}"),
+        Mutation::RegisterType { kind, .. } => format!("registered the {kind} type"),
+        Mutation::MergeItems {
+            survivor,
+            duplicate,
+        } => format!("merged {duplicate} into {survivor}"),
+        Mutation::MarkDuplicate { item, of } => format!("marked {item} a duplicate of {of}"),
+        Mutation::AddEditLayer { item, slot, .. } => format!("added a layer to {slot} of {item}"),
+        Mutation::UpdateLayer { item, slot, .. } => format!("changed a layer of {slot} of {item}"),
+        Mutation::RemoveLayer { item, slot, .. } => {
+            format!("removed a layer from {slot} of {item}")
+        }
+        Mutation::SetLayerVisibility { item, slot, .. } => {
+            format!("toggled a layer of {slot} of {item}")
+        }
+        Mutation::CommitAsset { item, slot } => format!("saved {slot} of {item} to its file"),
+        Mutation::DiscardWorkingCopy { item, slot } => {
+            format!("discarded the edits to {slot} of {item}")
+        }
+    }
+}
+
+impl ViewComponent for Log {
+    fn id(&self) -> &'static str {
+        "view.log"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        _props: &Props<'_>,
+        _state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let ModelSlice::Log { entries } = slice else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let theme = cx.theme;
+        if entries.is_empty() {
+            states::empty(ui, theme, NO_ENTRIES);
+            return ViewResponse::default();
+        }
+        let mut newest: Vec<_> = entries.iter().collect();
+        newest.sort_by_key(|entry| std::cmp::Reverse(entry.seq));
+        let mut out = ViewResponse::default();
+        egui::ScrollArea::vertical()
+            .id_salt(cx.id.with("entries"))
+            .max_height(MAX_HEIGHT)
+            .min_scrolled_height((newest.len() as f32 * ROW).min(MAX_HEIGHT))
+            .auto_shrink([false, true])
+            .show_rows(ui, ROW, newest.len(), |ui, shown| {
+                for at in shown {
+                    let entry = newest[at];
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                    if response.hovered() {
+                        ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
+                    }
+                    let text = format!(
+                        "{}  {}  {}",
+                        entry.at,
+                        actor_name(&entry.actor),
+                        describe(&entry.mutation)
+                    );
+                    let (galley, _) =
+                        fit::line(ui, &text, theme.font(theme.body_size), rect.width() - 16.0);
+                    ui.painter().galley(
+                        pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+                        galley,
+                        theme.text,
+                    );
+                    let name = text.clone();
+                    response.widget_info(move || {
+                        egui::WidgetInfo::labeled(egui::Role::ListItem, true, name.clone())
+                    });
+                    let subject = entry.mutation.subject();
+                    if response.clicked() && subject.contains('/') {
+                        out.clicked = Some(subject.to_owned());
+                    }
+                }
+            });
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,323 @@
+//! `view.table`: items as rows.
+//!
+//! Columns come from the `columns` prop, else from the kind's schema (its
+//! first few fields), else from the items' own values. A column named
+//! `part_status:<slot>` shows whether that file is "made" or "not made
+//! yet". The selected rows are highlighted; a click is reported (a
+//! `ctl.select` or `ctl.navigate` turns it into a selection), a header
+//! click sorts, and with `ctl.arrange` a row drags to a new place.
+
+use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
+use panel_spec::slice::{ModelSlice, SliceItem};
+use serde_json::{Value, json};
+
+use crate::fields::{from_schema, from_values, humanize, json_text};
+use crate::fit;
+use crate::states;
+use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::views::{drag_item, item_title, part_status_text, share};
+
+/// A row's height.
+pub const ROW: f32 = 30.0;
+/// The header's height.
+pub const HEADER: f32 = 30.0;
+/// The tallest the rows get before they scroll.
+pub const MAX_ROWS_HEIGHT: f32 = 400.0;
+/// A cell's side padding.
+pub const PAD: f32 = 8.0;
+/// The narrowest a column gets.
+pub const MIN_COLUMN: f32 = 56.0;
+/// The most columns a table makes by itself.
+pub const AUTO_COLUMNS: usize = 5;
+/// What marks the sorted column, ascending and descending.
+pub const SORT_MARKS: [&str; 2] = [" ^", " v"];
+/// The prefix of a column that shows a file's status.
+pub const PART_STATUS: &str = "part_status:";
+
+/// `view.table`.
+pub struct Table;
+
+/// One column: what it shows, and its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    /// A field name, `key`, `kind`, or `part_status:<slot>`.
+    pub spec: String,
+    /// What the header says.
+    pub header: String,
+}
+
+/// The columns for `items`: the prop's, else the schema's, else the
+/// values'.
+pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
+    let named = props.strings("columns");
+    let specs: Vec<String> = if named.is_empty() {
+        automatic(cx, items)
+    } else {
+        named
+    };
+    specs
+        .into_iter()
+        .map(|spec| Column {
+            header: match spec.strip_prefix(PART_STATUS) {
+                Some(slot) => format!("{} status", humanize(slot)),
+                None => humanize(&spec),
+            },
+            spec,
+        })
+        .collect()
+}
+
+/// The first few fields of the items' kind, else of their values.
+fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
+    let Some(first) = items.first() else {
+        return Vec::new();
+    };
+    let fields = match cx.host.kind_schema(&first.kind) {
+        Some(schema) => from_schema(&schema),
+        None => {
+            let mut all = serde_json::Map::new();
+            for item in items.iter().take(20) {
+                for (key, value) in &item.fields {
+                    all.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            from_values(&all)
+        }
+    };
+    let mut keys: Vec<String> = fields
+        .into_iter()
+        .filter(|field| !matches!(field.kind, crate::fields::FieldKind::Unsupported))
+        .map(|field| field.key)
+        .collect();
+    keys.truncate(AUTO_COLUMNS);
+    if keys.is_empty() {
+        keys.push("key".to_owned());
+    }
+    keys
+}
+
+/// What a column shows for `item`.
+pub fn cell(item: &SliceItem, spec: &str) -> String {
+    if let Some(slot) = spec.strip_prefix(PART_STATUS) {
+        return item
+            .part(slot)
+            .map_or("not made yet", |part| part_status_text(part.status))
+            .to_owned();
+    }
+    match spec {
+        "key" => item.key.clone(),
+        "kind" => item.kind.clone(),
+        "title" if !item.fields.contains_key("title") => item_title(item),
+        _ => match item.fields.get(spec) {
+            Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+            Some(value) => json_text(value),
+            None => String::new(),
+        },
+    }
+}
+
+/// The row order: by the sort's column (numbers as numbers), else as given.
+pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool)>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    let Some((column, descending)) = sort.filter(|(column, _)| *column < columns.len()) else {
+        return order;
+    };
+    let texts: Vec<String> = items
+        .iter()
+        .map(|item| cell(item, &columns[column].spec))
+        .collect();
+    let numbers: Vec<Option<f64>> = texts.iter().map(|text| text.trim().parse().ok()).collect();
+    let numeric = !texts.is_empty() && numbers.iter().all(Option::is_some);
+    order.sort_by(|a, b| {
+        let by = if numeric {
+            numbers[*a]
+                .partial_cmp(&numbers[*b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            texts[*a].to_lowercase().cmp(&texts[*b].to_lowercase())
+        };
+        if descending { by.reverse() } else { by }
+    });
+    order
+}
+
+impl ViewComponent for Table {
+    fn id(&self) -> &'static str {
+        "view.table"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let ModelSlice::Collection { items } = slice else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let theme = cx.theme;
+        if items.is_empty() {
+            states::empty(ui, theme, cx.empty_hint);
+            return ViewResponse::default();
+        }
+        let columns = columns_for(props, cx, items);
+        let sort = state
+            .get("sort")
+            .and_then(|sort| Some((sort.get(0)?.as_u64()? as usize, sort.get(1)?.as_bool()?)));
+        let order = sorted(items, &columns, sort);
+        let mut out = ViewResponse::default();
+        let mut header_hit = None;
+        egui::Frame::NONE
+            .fill(theme.raised)
+            .stroke(Stroke::new(1.0, theme.hairline))
+            .corner_radius(theme.radius)
+            .inner_margin(Margin::same(4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let widths = widths(ui, cx, items, &columns);
+                header_hit = header(ui, cx, &columns, &widths, sort);
+                let arrange = cx.needs.reorder && sort.is_none();
+                egui::ScrollArea::vertical()
+                    .id_salt(cx.id.with("rows"))
+                    .max_height(MAX_ROWS_HEIGHT)
+                    .min_scrolled_height((order.len() as f32 * ROW).min(MAX_ROWS_HEIGHT))
+                    .auto_shrink([false, true])
+                    .show_rows(ui, ROW, order.len(), |ui, shown| {
+                        for at in shown {
+                            let item = &items[order[at]];
+                            let response = row(ui, cx, item, &columns, &widths, at);
+                            if response.clicked() {
+                                out.clicked = Some(item.key.clone());
+                            }
+                            if response.hovered() {
+                                out.hovered = Some(item.key.clone());
+                            }
+                            if arrange {
+                                drag_item(ui, cx, state, &item.key, at, &response, &mut out);
+                            }
+                        }
+                    });
+            });
+        if let Some(column) = header_hit {
+            let descending = sort.is_some_and(|(have, down)| have == column && !down);
+            state["sort"] = json!([column, descending]);
+        }
+        out
+    }
+}
+
+/// Each column's width: as wide as its widest text, shared out to fit.
+fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
+    let font = cx.theme.font(cx.theme.body_size);
+    let natural: Vec<f32> = columns
+        .iter()
+        .map(|column| {
+            let heading = fit::natural(ui, &column.header, font.clone()) + 14.0;
+            items
+                .iter()
+                .take(200)
+                .map(|item| fit::natural(ui, &cell(item, &column.spec), font.clone()))
+                .fold(heading, f32::max)
+                .max(MIN_COLUMN - 2.0 * PAD)
+                + 2.0 * PAD
+        })
+        .collect();
+    share(&natural, ui.available_width(), MIN_COLUMN)
+}
+
+/// The header row; the column clicked, to sort by.
+fn header(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    columns: &[Column],
+    widths: &[f32],
+    sort: Option<(usize, bool)>,
+) -> Option<usize> {
+    let theme = cx.theme;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+    let mut left = rect.left();
+    let mut hit = None;
+    for (at, (column, width)) in columns.iter().zip(widths).enumerate() {
+        let cell = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(*width, HEADER));
+        let response = ui.interact(cell, cx.id.with(("header", at)), Sense::click());
+        let mut label = column.header.clone();
+        if let Some((have, descending)) = sort
+            && have == at
+        {
+            label.push_str(SORT_MARKS[usize::from(descending)]);
+        }
+        let (galley, _) = fit::line(
+            ui,
+            &label,
+            theme.font(theme.caption_size),
+            width - 2.0 * PAD,
+        );
+        let top = cell.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(cell.left() + PAD, top), galley, theme.text_secondary);
+        let name = column.header.clone();
+        response
+            .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+        if response.clicked() {
+            hit = Some(at);
+        }
+        left += width;
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom(),
+        Stroke::new(1.0, theme.hairline),
+    );
+    hit
+}
+
+/// One row; its response (click, hover, drag).
+fn row(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    columns: &[Column],
+    widths: &[f32],
+    at: usize,
+) -> egui::Response {
+    let theme = cx.theme;
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
+    let picked = cx.selected.contains(&item.key);
+    if picked {
+        ui.painter()
+            .rect_filled(rect, 6.0, theme.accent.gamma_multiply(0.22));
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
+    } else if at % 2 == 1 {
+        ui.painter()
+            .rect_filled(rect, 6.0, theme.raised_hover.gamma_multiply(0.4));
+    }
+    let mut left = rect.left();
+    for (column, width) in columns.iter().zip(widths) {
+        let text = cell(item, &column.spec);
+        let (galley, _) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
+        let top = rect.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(left + PAD, top), galley, theme.text);
+        left += width;
+    }
+    let label = columns
+        .first()
+        .map(|column| cell(item, &column.spec))
+        .unwrap_or_default();
+    response.widget_info(move || {
+        egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
+    });
+    response
+}
+
+#[cfg(test)]
+mod tests;

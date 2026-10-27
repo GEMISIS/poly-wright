@@ -1,0 +1,291 @@
+//! `view.text_doc`: prose or code.
+//!
+//! The text is a field of the bound item (the `field` prop, else the first
+//! of the usual names), a single field, or a plain value. With a
+//! `language` prop it is code, in mono on an inset well; otherwise it is
+//! Markdown. With `ctl.text_edit` attached, and an item whose edit policy
+//! permits it, it can be edited in a text area; the edit is committed
+//! when the area loses focus and reported, never written here.
+
+use egui::text::LayoutJob;
+use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
+use panel_spec::slice::{ModelSlice, MutationKind};
+use serde_json::{Value, json};
+
+use crate::controls::{self, settled};
+use crate::fields::lookup;
+use crate::mdparse::{self, Block, Span};
+use crate::states;
+use crate::theme::Theme;
+use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
+
+/// The fields a document is looked for in, when the `field` prop names none.
+pub const DOC_FIELDS: [&str; 5] = ["text", "body", "content", "description", "notes"];
+/// What the tabs of an editable document say.
+pub const MODES: [&str; 2] = ["Edit", "Preview"];
+
+/// `view.text_doc`.
+pub struct TextDoc;
+
+/// The text to show, and where it lives, if it can be edited.
+struct Source {
+    /// The text.
+    text: String,
+    /// The item and JSON Pointer to edit, when it is a field of an item.
+    target: Option<(String, String)>,
+    /// Whether the item's edit policy permits editing it.
+    permitted: bool,
+    /// Identifies what the text is now, so a draft is dropped when it moves.
+    base: Value,
+}
+
+/// Where `slice` keeps its text, or `None` if it has none.
+fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
+    match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => {
+            let field = props
+                .str("field")
+                .map(str::to_owned)
+                .or_else(|| {
+                    DOC_FIELDS
+                        .iter()
+                        .find(|name| item.fields.get(**name).is_some_and(Value::is_string))
+                        .map(|name| (*name).to_owned())
+                })
+                .or_else(|| {
+                    item.fields
+                        .iter()
+                        .find(|(_, value)| value.is_string())
+                        .map(|(name, _)| name.clone())
+                })?;
+            let pointer = format!("/{field}");
+            let text = lookup(&item.fields, &pointer)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            Some(Source {
+                base: json!({"key": item.key, "version": item.version, "field": field}),
+                target: Some((item.key.clone(), pointer)),
+                permitted: item.policy.permits(MutationKind::SetField),
+                text,
+            })
+        }
+        ModelSlice::Field { item, path, value } => Some(Source {
+            text: value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned),
+            target: Some((item.clone(), path.clone())),
+            permitted: true,
+            base: json!({"key": item, "path": path, "value": value}),
+        }),
+        ModelSlice::Value { value } => Some(Source {
+            text: value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned),
+            target: None,
+            permitted: false,
+            base: value.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// The text `slice` holds (for a view that shows it another way).
+pub fn text_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
+    source(slice, props).map(|source| source.text)
+}
+
+impl ViewComponent for TextDoc {
+    fn id(&self) -> &'static str {
+        "view.text_doc"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let Some(source) = source(slice, props) else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let mut out = ViewResponse::default();
+        let editable = cx.needs.edits && source.permitted && source.target.is_some();
+        if state.get("base") != Some(&source.base) {
+            *state = json!({"base": source.base, "mode": 0});
+        }
+        let mode = state.get("mode").and_then(Value::as_u64).unwrap_or(0);
+        if editable {
+            let mut at = mode as usize;
+            let labels: Vec<String> = MODES.iter().map(|m| (*m).to_owned()).collect();
+            if controls::tabs(ui, cx.id.with("mode"), &labels, &mut at).changed() {
+                state["mode"] = json!(at);
+            }
+            ui.add_space(cx.theme.gap);
+        }
+        if editable && mode == 0 {
+            let draft = state
+                .get("draft")
+                .and_then(Value::as_str)
+                .unwrap_or(&source.text)
+                .to_owned();
+            let mut text = draft;
+            let response = controls::text_field(ui, cx.id.with("edit"), "", "", true, &mut text);
+            if response.changed() || settled(&response) {
+                state["draft"] = json!(text);
+            }
+            if settled(&response)
+                && text != source.text
+                && let Some((item, path)) = source.target
+            {
+                out.edits.push(FieldEdit {
+                    item,
+                    path,
+                    value: Value::String(text),
+                });
+            }
+            return out;
+        }
+        match props.str("language") {
+            Some(_) => code_block(ui, cx.theme, &source.text),
+            None => markdown(ui, cx.theme, &source.text),
+        }
+        out
+    }
+}
+
+/// Source in mono, on the inset background, wrapped to the room.
+pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
+    egui::Frame::NONE
+        .fill(theme.inset)
+        .stroke(Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let text = egui::RichText::new(code)
+                .font(theme.mono())
+                .color(theme.text);
+            ui.add(egui::Label::new(text).wrap());
+        });
+}
+
+/// Rendered Markdown.
+pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for (index, block) in mdparse::parse(source).iter().enumerate() {
+            ui.push_id(index, |ui| self::block(ui, theme, block));
+        }
+    });
+}
+
+/// One block.
+fn block(ui: &mut Ui, theme: &Theme, block: &Block) {
+    let body = theme.font(theme.body_size);
+    match block {
+        Block::Paragraph(spans) => runs(ui, theme, spans, &body),
+        Block::Heading(level, spans) => {
+            let size = match level {
+                1 => theme.title_size,
+                2 => theme.heading_size,
+                _ => theme.body_size + 1.0,
+            };
+            runs(ui, theme, spans, &theme.font(size));
+        }
+        Block::Bullet(spans) => item(ui, theme, "-", spans),
+        Block::Numbered(number, spans) => item(ui, theme, number, spans),
+        Block::Code(code) | Block::Diagram(code) => code_block(ui, theme, code),
+        Block::Quote(spans) => {
+            let shown = egui::Frame::NONE
+                .inner_margin(Margin {
+                    left: 12,
+                    ..Margin::ZERO
+                })
+                .show(ui, |ui| runs(ui, theme, spans, &body));
+            let rect = shown.response.rect;
+            let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+            ui.painter().rect_filled(bar, 2.0, theme.border);
+        }
+        Block::Table { header, rows } => table(ui, theme, header, rows),
+        Block::Rule => {
+            ui.separator();
+        }
+    }
+}
+
+/// A table as equal columns, the cells' text wrapping within.
+fn table(ui: &mut Ui, theme: &Theme, header: &[String], rows: &[Vec<String>]) {
+    let count = header.len().max(1);
+    let width = ((ui.available_width() - 12.0 * count as f32) / count as f32).max(40.0);
+    egui::Grid::new(ui.scope_id().with("table"))
+        .spacing(vec2(12.0, 4.0))
+        .striped(true)
+        .show(ui, |ui| {
+            for cell in header {
+                ui.add_sized(
+                    [width, 0.0],
+                    egui::Label::new(egui::RichText::new(cell).strong().color(theme.text)).wrap(),
+                );
+            }
+            ui.end_row();
+            for row in rows {
+                for cell in row {
+                    ui.add_sized(
+                        [width, 0.0],
+                        egui::Label::new(egui::RichText::new(cell).color(theme.text)).wrap(),
+                    );
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// A list item: its marker in a hanging column, its text beside.
+fn item(ui: &mut Ui, theme: &Theme, marker: &str, spans: &[Span]) {
+    ui.horizontal_top(|ui| {
+        ui.label(egui::RichText::new(marker).color(theme.text_tertiary));
+        ui.vertical(|ui| runs(ui, theme, spans, &theme.font(theme.body_size)));
+    });
+}
+
+/// One wrapped block of runs: code in mono on a soft tint, bold brighter,
+/// italics slanted, links accented, images as their alt text.
+fn runs(ui: &mut Ui, theme: &Theme, spans: &[Span], font: &egui::FontId) {
+    let mut job = LayoutJob::default();
+    for span in spans {
+        let mut format = TextFormat::simple(font.clone(), theme.text);
+        let text = match span {
+            Span::Code(code) => {
+                format.font_id = egui::FontId::monospace(font.size - 1.0);
+                format.background = theme.hairline;
+                code.clone()
+            }
+            Span::Strong(text) => {
+                format.color = theme.text.gamma_multiply(1.1);
+                text.clone()
+            }
+            Span::Emphasis(text) => {
+                format.italics = true;
+                text.clone()
+            }
+            Span::Link { text, .. } => {
+                format.color = theme.accent;
+                text.clone()
+            }
+            Span::Image { alt, .. } => format!("[{alt}]"),
+            Span::Text(text) => text.clone(),
+        };
+        job.append(&text, 0.0, format);
+    }
+    ui.add(egui::Label::new(job).wrap());
+}
+
+#[cfg(test)]
+mod tests;

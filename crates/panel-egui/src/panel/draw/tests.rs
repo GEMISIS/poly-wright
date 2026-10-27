@@ -1,0 +1,307 @@
+//! Layouts: the raw tree (split, tabs, grid, single) and what a panel does
+//! with a component it cannot draw, a pack it cannot run and a layout it
+//! cannot expand.
+
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
+
+use super::*;
+use crate::tests::{Bench, FakeHost, panel_harness, view_of};
+
+fn run(yaml: &str, width: f32) -> egui_kittest::Harness<'static, Bench> {
+    panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(width, 900.0),
+    )
+}
+
+fn cell(slot: &str, kind: &str, id: &str) -> String {
+    format!(
+        "  - slot: {slot}\n    component: view.item_card\n    bind: {{ item: \"{kind}/{id}\" }}\n"
+    )
+}
+
+fn spec(layout: &str, slots: &[(&str, &str)]) -> String {
+    let mut yaml = format!("panel_id: p\ntitle: P\nlayout: {layout}\ncomponents:\n");
+    for (slot, id) in slots {
+        yaml.push_str(&cell(slot, "brand_asset", id));
+    }
+    yaml
+}
+
+#[test]
+fn the_columns_that_fit_never_exceed_what_was_asked_or_the_room() {
+    assert_eq!(columns_that_fit(3, 1000.0, 10.0, 220.0), 3);
+    assert_eq!(columns_that_fit(3, 500.0, 10.0, 220.0), 2);
+    assert_eq!(columns_that_fit(3, 100.0, 10.0, 220.0), 1);
+    assert_eq!(columns_that_fit(0, 1000.0, 10.0, 220.0), 1);
+}
+
+#[test]
+fn a_horizontal_split_puts_its_halves_side_by_side_and_stacks_when_narrow() {
+    let yaml = spec(
+        "{ split: { direction: horizontal, ratio: 0.5, a: a, b: b } }",
+        &[("a", "logo"), ("b", "icon")],
+    );
+    let wide = run(&yaml, 1000.0);
+    let left = wide.get_by_label("Primary logo").rect();
+    let right = wide.get_by_label("App icon").rect();
+    assert!(right.left() > left.right() - 1.0);
+    let narrow = run(&yaml, 400.0);
+    let top = narrow.get_by_label("Primary logo").rect();
+    let below = narrow.get_by_label("App icon").rect();
+    assert!(below.top() > top.bottom() - 1.0);
+}
+
+#[test]
+fn a_vertical_split_stacks() {
+    let yaml = spec(
+        "{ split: { direction: vertical, ratio: 0.3, a: a, b: b } }",
+        &[("a", "logo"), ("b", "icon")],
+    );
+    let harness = run(&yaml, 1000.0);
+    let top = harness.get_by_label("Primary logo").rect();
+    let below = harness.get_by_label("App icon").rect();
+    assert!(below.top() > top.bottom() - 1.0);
+}
+
+#[test]
+fn tabs_show_one_content_at_a_time_and_remember_which() {
+    let yaml = spec(
+        "{ tabs: [{ title: First, content: a }, { title: Second, content: b }] }",
+        &[("a", "logo"), ("b", "icon")],
+    );
+    let mut harness = run(&yaml, 800.0);
+    assert!(harness.query_by_label("Primary logo").is_some());
+    assert!(harness.query_by_label("App icon").is_none());
+    harness.get_by_label("Second").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("App icon").is_some());
+    assert!(harness.query_by_label("Primary logo").is_none());
+    assert_eq!(
+        harness.state().view.view_state().components["layout"]["tabs"]["root"],
+        json!(1)
+    );
+    // It comes back from saved state.
+    let mut saved = harness.state().view.view_state().clone();
+    saved
+        .components
+        .insert("layout".into(), json!({"tabs": {"root": 9}}));
+    // Layout state with no tabs in it means the first tab.
+    let mut other = panel_spec::slice::ViewState::default();
+    other
+        .components
+        .insert("layout".into(), json!({"unrelated": 1}));
+    let harness = panel_harness(
+        view_of(&yaml, Some(other)),
+        FakeHost::brand(),
+        egui::vec2(800.0, 900.0),
+    );
+    assert!(harness.query_by_label("Primary logo").is_some());
+    // A saved tab that is gone is clamped to the last.
+    let harness = panel_harness(
+        view_of(&yaml, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(800.0, 900.0),
+    );
+    assert!(harness.query_by_label("App icon").is_some());
+}
+
+#[test]
+fn tabs_with_no_tabs_draw_nothing() {
+    let yaml = spec("{ tabs: [] }", &[("a", "logo")]);
+    let harness = run(&yaml, 800.0);
+    assert!(harness.query_by_label("Primary logo").is_some());
+}
+
+#[test]
+fn a_grid_drops_columns_when_the_room_is_short() {
+    let yaml = spec(
+        "{ grid: { rows: 2, cols: 2, cells: [a, b, c, d] } }",
+        &[
+            ("a", "logo"),
+            ("b", "icon"),
+            ("c", "honolulu"),
+            ("d", "logo"),
+        ],
+    )
+    .replace(
+        "slot: d\n    component: view.item_card\n    bind: { item: \"brand_asset/logo\" }",
+        "slot: d\n    component: view.item_card\n    bind: { item: \"brand_asset/icon\" }",
+    );
+    let wide = run(&yaml, 1000.0);
+    let first = wide.get_by_label("Primary logo").rect();
+    let second = wide.get_all_by_label("App icon").next().unwrap().rect();
+    assert!(second.left() > first.right() - 1.0);
+    assert!(
+        wide.get_by_label("Honolulu shoreline reference")
+            .rect()
+            .top()
+            > first.bottom() - 1.0
+    );
+    let narrow = run(&yaml, 300.0);
+    let first = narrow.get_by_label("Primary logo").rect();
+    let second = narrow.get_all_by_label("App icon").next().unwrap().rect();
+    assert!(second.top() > first.bottom() - 1.0);
+}
+
+#[test]
+fn several_components_in_one_slot_stack_and_a_component_in_no_slot_is_still_drawn() {
+    let mut yaml = spec("a", &[("a", "logo"), ("a", "icon")]);
+    yaml.push_str(&cell("nowhere", "brand_asset", "honolulu"));
+    let harness = run(&yaml, 800.0);
+    let one = harness.get_by_label("Primary logo").rect();
+    let two = harness.get_by_label("App icon").rect();
+    assert!(two.top() > one.bottom() - 1.0);
+    assert!(
+        harness
+            .query_by_label("Honolulu shoreline reference")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_layout_that_cannot_be_expanded_says_why_and_the_components_still_show() {
+    let yaml = spec("{ template: nonesuch, main: a }", &[("a", "logo")]);
+    let harness = run(&yaml, 800.0);
+    assert!(
+        harness
+            .query_by_label_contains("there is no layout template")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Primary logo").is_some());
+}
+
+#[test]
+fn problems_with_a_component_and_its_packs_are_shown_inline() {
+    let yaml = "panel_id: p
+title: P
+layout: { single: a }
+bindings:
+  loop_a: loop_b
+  loop_b: loop_a
+components:
+  - slot: a
+    component: view.tabel
+  - slot: a
+    component: view.item_card
+    bind: nonesuch
+  - slot: a
+    component: view.item_card
+    bind: loop_a
+  - slot: a
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [ctl.nonesuch, ctl.field_edit, ctl.select_region]
+";
+    let harness = run(yaml, 800.0);
+    for text in [
+        "UnknownComponent: there is no component \"view.tabel\"",
+        "BindingUnresolvable: there is no named binding \"nonesuch\"",
+        "BindingUnresolvable: named bindings point at each other in a loop",
+        "UnknownPack: there is no pack \"ctl.nonesuch\"",
+        "PackNotApplicable: ctl.field_edit does not apply to view.table",
+        "UnknownPack: this build cannot run ctl.select_region yet",
+    ] {
+        assert!(harness.query_by_label(text).is_some(), "{text}");
+    }
+    // The table with the problem packs still draws.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Primary logo")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_template_that_was_never_expanded_draws_nothing() {
+    use panel_spec::spec::Layout;
+    let template = Layout::Template {
+        template: "editor".into(),
+        slots: std::collections::BTreeMap::new(),
+    };
+    let view = view_of(&spec("a", &[("a", "logo")]), None);
+    let theme = crate::theme::Theme::default();
+    let harness = crate::tests::ui_harness(
+        (view, FakeHost::brand(), FrameOutput::default()),
+        egui::vec2(400.0, 300.0),
+        move |ui, (view, host, out)| {
+            view.layout(ui, host, &template, "root", &theme, out);
+        },
+    );
+    assert!(harness.query_by_label("Primary logo").is_none());
+}
+
+#[test]
+fn a_named_binding_is_the_binding_it_names() {
+    let yaml = "panel_id: p
+title: P
+layout: { single: a }
+bindings:
+  logo: { item: \"brand_asset/logo\" }
+components:
+  - slot: a
+    component: view.item_card
+    bind: logo
+";
+    let harness = run(yaml, 800.0);
+    assert!(harness.query_by_label("Primary logo").is_some());
+}
+
+#[test]
+fn a_collection_with_nothing_says_what_there_is_none_of() {
+    let yaml = "panel_id: p
+title: P
+layout: { single: a }
+components:
+  - slot: a
+    component: view.table
+    bind: { items: [ghost_kind] }
+  - slot: a
+    component: view.table
+    bind: { log: {} }
+  - slot: a
+    component: view.field_grid
+    bind: { field: [\"brand_asset/logo\", /title] }
+";
+    let harness = run(yaml, 800.0);
+    assert!(harness.query_by_label("No ghost kind yet").is_some());
+    assert!(
+        harness
+            .query_by_label("view.table cannot show log entries")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label("view.field_grid cannot show one field")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_header_component_and_a_pending_slice_are_drawn() {
+    let yaml = "panel_id: p
+title: P
+layout: { single: a }
+header:
+  - component: view.agent_status
+    bind: { item: \"agent/brand-asset-maker\" }
+components:
+  - slot: a
+    component: view.table
+    bind: { items: [brand_asset] }
+";
+    let mut host = FakeHost::brand();
+    host.pending = true;
+    let harness = panel_harness(view_of(yaml, None), host, egui::vec2(800.0, 600.0));
+    assert!(harness.query_all_by_label("Working on it...").count() >= 2);
+    let harness = run(yaml, 800.0);
+    assert!(harness.query_by_label("Brand Asset Maker:").is_some());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "App icon")
+            .is_some()
+    );
+}

@@ -12,6 +12,7 @@ members = [
     "crates/polywright-project-agent",
     "crates/polywright-landing",
     "crates/polywright-testkit",
+    "crates/panel-egui",
     "crates/panel-spec",
     "crates/pipeui-core",
     "crates/pipeui-egui",
@@ -85,6 +86,8 @@ pipeui-core = { path = "crates/pipeui-core" }
 # Declarative panel specs (pipeui-core's successor). Generic, like pipeui:
 # it never depends on a polywright-* crate.
 panel-spec = { path = "crates/panel-spec" }
+# panel-spec's egui renderer (pipeui-egui's successor); generic too.
+panel-egui = { path = "crates/panel-egui" }
 pipeui-egui = { path = "crates/pipeui-egui" }
 pipeui-graph = { path = "crates/pipeui-graph" }
 pipeui-wasm = { path = "crates/pipeui-wasm" }

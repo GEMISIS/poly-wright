@@ -1,0 +1,432 @@
+//! The plan's Brand Assets master-detail panel, against the fake host:
+//! selection by click, re-resolving only what depends on it, deletion and
+//! tombstones, restore, the pack whitelist, disabled-with-reason, invoke
+//! and create.
+
+use egui::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::slice::{Mutation, PartStatus, SelectionValue, ViewState};
+use panel_spec::{EditPolicy, ErrorCode, Origin};
+use serde_json::json;
+
+use super::*;
+use crate::pack::{ControllerPack, InvokeRequest, PackCx, PackOutput};
+
+const HONOLULU: &str = "brand_asset/honolulu";
+const LOGO: &str = "brand_asset/logo";
+const ICON: &str = "brand_asset/icon";
+
+fn selected(harness: &Harness<'static, Bench>) -> Vec<String> {
+    harness.state().view.view_state().selected("asset").to_vec()
+}
+
+fn click_row(harness: &mut Harness<'static, Bench>, title: &str) {
+    harness.get_by_role_and_label(Role::Button, title).click();
+    harness.run_ok();
+}
+
+#[test]
+fn the_brand_spec_is_valid() {
+    let spec = parse_panel(BRAND).unwrap();
+    let errors = panel_spec::validate(&spec, &Catalog::builtin(), &brand_model());
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn the_default_selection_is_the_first_item_and_the_details_show_it() {
+    let harness = brand_harness();
+    assert_eq!(selected(&harness), [HONOLULU]);
+    assert!(
+        harness.text_input("Honolulu shoreline reference").is_some(),
+        "the field grid shows the selected asset's title"
+    );
+    // The agent in the header, from the projected agent item.
+    assert!(harness.query_by_label("Brand Asset Maker:").is_some());
+    assert!(harness.query_by_label("ready").is_some());
+}
+
+#[test]
+fn clicking_a_row_changes_the_selection_and_the_details_follow() {
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    assert_eq!(selected(&harness), [LOGO]);
+    assert!(harness.text_input("Primary logo").is_some());
+    assert!(harness.text_input("Honolulu shoreline reference").is_none());
+    let state = harness.state_mut();
+    let frames = state.taken();
+    assert_eq!(frames.selections_changed, ["asset"]);
+    assert!(frames.state_changed);
+    // Selection is view state: no mutation left the panel.
+    assert!(frames.submissions.is_empty());
+}
+
+#[test]
+fn only_the_bindings_that_read_the_selection_resolve_again() {
+    let mut harness = brand_harness();
+    let before = harness.state().view.resolve_count();
+    click_row(&mut harness, "App icon");
+    assert_eq!(harness.state().view.resolve_count() - before, 2);
+    assert_eq!(selected(&harness), [ICON]);
+}
+
+#[test]
+fn the_selected_row_is_highlighted_for_assistive_tech() {
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    let row = harness.get_by_role_and_label(Role::Button, "Primary logo");
+    assert_eq!(
+        row.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    let other = harness.get_by_role_and_label(Role::Button, "App icon");
+    assert_eq!(
+        other.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+}
+
+#[test]
+fn deleting_the_selected_item_repicks_the_first_that_is_left() {
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    let state = harness.state_mut();
+    state
+        .host
+        .apply(&Mutation::DeleteItem { item: LOGO.into() });
+    state.view.refresh();
+    harness.run_ok();
+    assert_eq!(selected(&harness), [HONOLULU]);
+}
+
+#[test]
+fn deleting_the_selected_item_clears_a_selection_with_no_default() {
+    let yaml = BRAND.replace("default: first", "default: none");
+    let mut saved = ViewState::default();
+    saved.select("asset", vec![LOGO.into()]);
+    let mut harness = panel_harness(
+        view_of(&yaml, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    assert_eq!(selected(&harness), [LOGO]);
+    let state = harness.state_mut();
+    state
+        .host
+        .apply(&Mutation::DeleteItem { item: LOGO.into() });
+    state.view.refresh();
+    harness.run_ok();
+    assert!(selected(&harness).is_empty());
+    // Both detail views say what to do.
+    assert_eq!(harness.get_all_by_label("Select a brand asset").count(), 2);
+}
+
+#[test]
+fn a_selection_follows_a_tombstone_to_the_survivor() {
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    let state = harness.state_mut();
+    state
+        .host
+        .apply(&Mutation::DeleteItem { item: LOGO.into() });
+    state.host.tombstones.insert(LOGO.into(), ICON.into());
+    state.view.refresh();
+    harness.run_ok();
+    assert_eq!(selected(&harness), [ICON]);
+}
+
+#[test]
+fn restoring_saved_view_state_restores_the_selection() {
+    let mut saved = ViewState::default();
+    saved.select("asset", vec![LOGO.into()]);
+    let harness = panel_harness(
+        brand_view(Some(saved.clone())),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    assert_eq!(selected(&harness), [LOGO]);
+    assert!(harness.text_input("Primary logo").is_some());
+    // What the host would save is what was restored: nothing changed.
+    assert_eq!(
+        harness.state().view.view_state().selections,
+        saved.selections
+    );
+}
+
+#[test]
+fn a_saved_selection_whose_item_is_gone_falls_back_to_the_default() {
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/gone".into()]);
+    let harness = panel_harness(
+        brand_view(Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    assert_eq!(selected(&harness), [HONOLULU]);
+}
+
+#[test]
+fn restore_after_the_fact_reconciles_too() {
+    let mut harness = brand_harness();
+    let mut saved = ViewState::default();
+    saved.select("asset", vec![ICON.into()]);
+    harness.state_mut().view.restore(saved);
+    harness.run_ok();
+    assert_eq!(selected(&harness), [ICON]);
+}
+
+#[test]
+fn seeding_a_selection_only_takes_a_declared_one() {
+    let mut harness = brand_harness();
+    let state = harness.state_mut();
+    assert!(!state.view.seed_selection("nope", vec![LOGO.into()]));
+    assert!(state.view.seed_selection("asset", vec![LOGO.into()]));
+    assert!(!state.view.seed_selection("asset", vec![LOGO.into()]));
+    harness.run_ok();
+    assert_eq!(selected(&harness), [LOGO]);
+}
+
+/// A pack that stands in for `ctl.field_edit` and emits what it should
+/// not.
+struct Rogue;
+
+impl ControllerPack for Rogue {
+    fn id(&self) -> &'static str {
+        "ctl.field_edit"
+    }
+
+    fn handle_input(
+        &self,
+        _cx: &PackCx<'_>,
+        _state: &mut ViewState,
+        _slice: &ModelSlice,
+        _response: &ViewResponse,
+    ) -> PackOutput {
+        PackOutput {
+            mutations: vec![
+                Mutation::DeleteItem { item: LOGO.into() },
+                Mutation::SetField {
+                    item: HONOLULU.into(),
+                    path: "/title".into(),
+                    value: json!("fine"),
+                },
+            ],
+            selection_writes: vec![crate::pack::SelectionWrite {
+                name: "asset".into(),
+                value: SelectionValue::Items {
+                    items: vec![ICON.into()],
+                },
+            }],
+            ..PackOutput::default()
+        }
+    }
+}
+
+#[test]
+fn a_pack_cannot_emit_what_its_catalog_entry_does_not_list() {
+    let mut registry = Registry::builtin();
+    registry.add_pack(Box::new(Rogue));
+    let mut harness = panel_harness(
+        view_with(BRAND, None, registry),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    let out = harness.state_mut().taken();
+    let kinds: Vec<_> = out
+        .mutations()
+        .iter()
+        .map(|mutation| mutation.kind())
+        .collect();
+    assert!(!kinds.is_empty());
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| *kind == panel_spec::MutationKind::SetField),
+        "{kinds:?}"
+    );
+    let dropped: Vec<_> = out
+        .errors
+        .iter()
+        .filter(|error| error.code == ErrorCode::MutationNotPermitted)
+        .collect();
+    assert!(!dropped.is_empty());
+    assert!(dropped[0].message.contains("DeleteItem"));
+    // ctl.field_edit does not write selections either.
+    assert!(
+        out.errors
+            .iter()
+            .any(|error| error.message.contains("does not write selections"))
+    );
+    assert_eq!(selected(&harness), [HONOLULU]);
+}
+
+#[test]
+fn a_derived_item_shows_its_fields_but_says_why_they_cannot_be_edited() {
+    let mut host = FakeHost::brand();
+    let shore = host.items.get_mut(HONOLULU).unwrap();
+    shore.policy = EditPolicy::Derived;
+    shore.derived = true;
+    let mut harness = panel_harness(brand_view(None), host, egui::vec2(1000.0, 800.0));
+    assert!(
+        harness
+            .query_by_label_contains("Read-only. This brand asset is derived")
+            .is_some()
+    );
+    // No input holds the title; it is plain text.
+    assert!(harness.text_input("Honolulu shoreline reference").is_none());
+    assert!(
+        harness
+            .query_all_by_label("Honolulu shoreline reference")
+            .next()
+            .is_some()
+    );
+    assert!(harness.state_mut().taken().submissions.is_empty());
+}
+
+#[test]
+fn editing_a_field_reports_a_set_field_when_it_settles() {
+    let mut harness = brand_harness();
+    let title = harness.get_text_input("Honolulu shoreline reference");
+    title.focus();
+    harness.run_ok();
+    harness
+        .get_text_input("Honolulu shoreline reference")
+        .type_text("!");
+    harness.run_ok();
+    // Typing alone commits nothing.
+    assert!(harness.state_mut().taken().submissions.is_empty());
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    let submission = &out.submissions[0];
+    assert_eq!(
+        submission.origin,
+        Origin::Panel {
+            id: "brand-assets".into()
+        }
+    );
+    assert_eq!(submission.pack, "ctl.field_edit");
+    assert_eq!(submission.component, "details");
+    let Mutation::SetField { item, path, value } = &submission.mutations[0] else {
+        panic!("{submission:?}");
+    };
+    assert_eq!(item, HONOLULU);
+    assert_eq!(path, "/title");
+    assert!(value.as_str().unwrap().contains('!'));
+}
+
+#[test]
+fn invoke_is_off_until_there_is_a_prompt_and_says_why() {
+    let harness = brand_harness();
+    assert!(harness.query_by_label("Say what you want first").is_some());
+    let ask = harness.get_by_label("Ask Brand asset maker");
+    assert!(ask.accesskit_node().is_disabled());
+}
+
+#[test]
+fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    harness.state_mut().taken();
+    harness.get_by_label("What to change").focus();
+    harness.run_ok();
+    harness
+        .get_by_label("What to change")
+        .type_text("Make it bluer");
+    harness.run_ok();
+    harness.get_by_label("Ask Brand asset maker").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(
+        out.invokes,
+        [InvokeRequest {
+            agent: "brand-asset-maker".into(),
+            prompt: "Make it bluer".into(),
+            items: vec![LOGO.into()],
+            region: None,
+            halo: None,
+        }]
+    );
+    assert!(out.submissions.is_empty());
+    assert!(out.runs.is_empty());
+}
+
+#[test]
+fn create_emits_create_item_then_selects_the_result_once_confirmed() {
+    let mut harness = brand_harness();
+    harness.get_by_label("New brand asset").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.submissions.len(), 1);
+    assert_eq!(out.submissions[0].pack, "ctl.create");
+    let create = out.submissions[0].mutations[0].clone();
+    assert!(matches!(&create, Mutation::CreateItem { kind, .. } if kind == "brand_asset"));
+    // The host applies it, then says what it made.
+    let state = harness.state_mut();
+    state.host.apply(&create);
+    let key = state
+        .host
+        .items
+        .keys()
+        .find(|key| key.starts_with("brand_asset/new-"))
+        .cloned()
+        .unwrap();
+    assert!(!state.view.item_created("agent", &key));
+    assert!(state.view.item_created("brand_asset", &key));
+    harness.run_ok();
+    assert_eq!(selected(&harness), [key]);
+}
+
+#[test]
+fn a_derived_kind_gets_a_create_button_only_if_its_policy_allows() {
+    let mut host = FakeHost::brand();
+    host.policies
+        .insert("brand_asset".into(), EditPolicy::Locked);
+    let harness = panel_harness(brand_view(None), host, egui::vec2(1000.0, 800.0));
+    assert!(
+        harness
+            .get_by_label("New brand asset")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(harness.query_by_label_contains("is locked").is_some());
+}
+
+#[test]
+fn an_unmade_picture_says_not_made_yet_in_the_table() {
+    let mut host = FakeHost::brand();
+    host.items
+        .get_mut(HONOLULU)
+        .unwrap()
+        .parts
+        .iter_mut()
+        .for_each(|part| part.status = PartStatus::Pending);
+    let harness = panel_harness(brand_view(None), host, egui::vec2(1000.0, 800.0));
+    // Table cells are painted, so the proof is in the cell text helper.
+    let item = &harness.state().host.items[LOGO];
+    assert_eq!(
+        crate::views::cell_text(item, "part_status:content"),
+        "not made yet"
+    );
+    let item = &harness.state().host.items[HONOLULU];
+    assert_eq!(
+        crate::views::cell_text(item, "part_status:content"),
+        "being made"
+    );
+}
+
+#[test]
+fn a_component_this_build_cannot_draw_says_so_inline() {
+    let yaml = BRAND.replace("view.item_card", "view.image_canvas");
+    let harness = panel_harness(
+        view_of(&yaml, None),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    assert!(
+        harness
+            .query_by_label_contains("this build cannot draw view.image_canvas")
+            .is_some()
+    );
+    // The rest of the panel still works.
+    assert!(harness.text_input("Honolulu shoreline reference").is_some());
+}

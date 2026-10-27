@@ -1,0 +1,166 @@
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
+
+use super::*;
+use crate::tests::{ViewBench, brand_collection, view_harness};
+
+fn size() -> egui::Vec2 {
+    egui::vec2(520.0, 500.0)
+}
+
+#[test]
+fn tiles_reflow_to_the_width_and_never_past_it() {
+    assert_eq!(tiles_across(100.0, 8.0).0, 1);
+    let (across, side) = tiles_across(520.0, 8.0);
+    assert_eq!(across, 4);
+    assert!(side >= MIN_TILE - 1.0 && across as f32 * side + 8.0 * 3.0 <= 520.5);
+    // A wide gallery's tiles stop growing at the most.
+    let (_, side) = tiles_across(MAX_TILE * 1.5, 8.0);
+    assert!(side <= MAX_TILE);
+}
+
+#[test]
+fn a_gallery_shows_a_captioned_tile_per_item_and_reports_a_click() {
+    let mut harness = view_harness(Gallery, ViewBench::new(brand_collection()), size());
+    for title in ["Honolulu shoreline reference", "App icon", "Primary logo"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, title)
+                .is_some()
+        );
+    }
+    harness
+        .get_by_role_and_label(Role::Button, "App icon")
+        .click();
+    harness.run_ok();
+    let responses = &harness.state().responses;
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.clicked.as_deref() == Some("brand_asset/icon"))
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.hovered.as_deref() == Some("brand_asset/icon"))
+    );
+}
+
+#[test]
+fn the_caption_prop_names_the_field_that_captions() {
+    let bench = ViewBench::new(brand_collection()).props(json!({"caption": "type"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "photo")
+            .is_some()
+    );
+    // An item without that field falls back to its title.
+    let bench = ViewBench::new(brand_collection()).props(json!({"caption": "nope"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "App icon")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_picture_the_host_has_is_drawn_and_the_selected_tile_is_ringed() {
+    let mut bench = ViewBench::new(brand_collection()).props(json!({"asset": "content"}));
+    bench
+        .host
+        .images
+        .insert("brand_asset/honolulu".into(), egui::TextureId::Managed(0));
+    bench.selected = vec!["brand_asset/honolulu".into()];
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+            .is_some()
+    );
+}
+
+#[test]
+fn many_tiles_wrap_onto_rows() {
+    let ModelSlice::Collection { items } = brand_collection() else {
+        unreachable!()
+    };
+    let mut many = Vec::new();
+    for at in 0..9 {
+        let mut copy = items[0].clone();
+        copy.key = format!("brand_asset/copy-{at}");
+        copy.fields
+            .insert("title".into(), json!(format!("Copy {at}")));
+        many.push(copy);
+    }
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Collection { items: many }),
+        egui::vec2(300.0, 500.0),
+    );
+    let top = harness
+        .get_by_role_and_label(Role::Button, "Copy 0")
+        .rect()
+        .top();
+    let later = harness
+        .get_by_role_and_label(Role::Button, "Copy 4")
+        .rect()
+        .top();
+    assert!(later > top);
+}
+
+#[test]
+fn a_tile_drags_to_a_new_place_when_arranging_is_attached() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.needs.reorder = true;
+    let mut harness = view_harness(Gallery, bench, size());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect()
+        .center();
+    let to = harness
+        .get_by_role_and_label(Role::Button, "Primary logo")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run_ok();
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_ok();
+    }
+    harness.drop_at(to);
+    harness.run_ok();
+    let reorder = harness
+        .state()
+        .responses
+        .iter()
+        .find_map(|response| response.reorder.clone())
+        .expect("a reorder was reported");
+    assert_eq!(reorder.key, "brand_asset/honolulu");
+    assert_eq!(reorder.to, 2);
+}
+
+#[test]
+fn empty_pending_and_wrong_slices_say_so() {
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Collection { items: Vec::new() }),
+        size(),
+    );
+    assert!(harness.query_by_label("Nothing here").is_some());
+    let harness = view_harness(Gallery, ViewBench::new(ModelSlice::Pending), size());
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Value { value: json!(1) }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.gallery cannot show a value")
+            .is_some()
+    );
+}

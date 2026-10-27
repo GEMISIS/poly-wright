@@ -1,0 +1,252 @@
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use panel_spec::slice::{EditLayer, LayerKind, Region};
+use serde_json::{Map, json};
+
+use super::*;
+use crate::tests::{ViewBench, entry, view_harness};
+
+fn size() -> egui::Vec2 {
+    egui::vec2(640.0, 400.0)
+}
+
+#[test]
+fn every_actor_has_a_name() {
+    assert_eq!(actor_name(&Actor::User), "You");
+    assert_eq!(
+        actor_name(&Actor::Agent {
+            id: "maker".into(),
+            run: None
+        }),
+        "maker"
+    );
+    assert_eq!(actor_name(&Actor::External), "Outside edit");
+    assert_eq!(actor_name(&Actor::System), "PolyWright");
+}
+
+#[test]
+fn every_mutation_reads_in_words() {
+    let layer = EditLayer {
+        id: "l".into(),
+        kind: LayerKind::Strokes,
+        payload: json!(null),
+        visible: true,
+    };
+    let cases: Vec<(Mutation, &str)> = vec![
+        (
+            Mutation::CreateItem {
+                kind: "k".into(),
+                id: Some("a".into()),
+                fields: Map::new(),
+            },
+            "created k/a",
+        ),
+        (
+            Mutation::CreateItem {
+                kind: "k".into(),
+                id: None,
+                fields: Map::new(),
+            },
+            "created a k",
+        ),
+        (
+            Mutation::SetField {
+                item: "k/a".into(),
+                path: "/t".into(),
+                value: json!(1),
+            },
+            "set /t of k/a",
+        ),
+        (
+            Mutation::SetAsset {
+                item: "k/a".into(),
+                slot: "s".into(),
+                path: "p".into(),
+            },
+            "set the s file of k/a",
+        ),
+        (
+            Mutation::AddLink {
+                from: "k/a".into(),
+                link: "l".into(),
+                to: "k/b".into(),
+            },
+            "linked k/a l k/b",
+        ),
+        (
+            Mutation::RemoveLink {
+                from: "k/a".into(),
+                link: "l".into(),
+                to: "k/b".into(),
+            },
+            "unlinked k/a l k/b",
+        ),
+        (Mutation::DeleteItem { item: "k/a".into() }, "deleted k/a"),
+        (
+            Mutation::Annotate {
+                item: "k/a".into(),
+                note: "hi".into(),
+                region: Some(Region::TextRange { start: 0, end: 1 }),
+            },
+            "noted on k/a: hi",
+        ),
+        (
+            Mutation::RegisterType {
+                kind: "k".into(),
+                definition: json!({}),
+            },
+            "registered the k type",
+        ),
+        (
+            Mutation::MergeItems {
+                survivor: "k/a".into(),
+                duplicate: "k/b".into(),
+            },
+            "merged k/b into k/a",
+        ),
+        (
+            Mutation::MarkDuplicate {
+                item: "k/a".into(),
+                of: "k/b".into(),
+            },
+            "marked k/a a duplicate of k/b",
+        ),
+        (
+            Mutation::AddEditLayer {
+                item: "k/a".into(),
+                slot: "s".into(),
+                layer,
+            },
+            "added a layer to s of k/a",
+        ),
+        (
+            Mutation::UpdateLayer {
+                item: "k/a".into(),
+                slot: "s".into(),
+                layer: "l".into(),
+                payload: json!(null),
+            },
+            "changed a layer of s of k/a",
+        ),
+        (
+            Mutation::RemoveLayer {
+                item: "k/a".into(),
+                slot: "s".into(),
+                layer: "l".into(),
+            },
+            "removed a layer from s of k/a",
+        ),
+        (
+            Mutation::SetLayerVisibility {
+                item: "k/a".into(),
+                slot: "s".into(),
+                layer: "l".into(),
+                visible: false,
+            },
+            "toggled a layer of s of k/a",
+        ),
+        (
+            Mutation::CommitAsset {
+                item: "k/a".into(),
+                slot: "s".into(),
+            },
+            "saved s of k/a to its file",
+        ),
+        (
+            Mutation::DiscardWorkingCopy {
+                item: "k/a".into(),
+                slot: "s".into(),
+            },
+            "discarded the edits to s of k/a",
+        ),
+    ];
+    for (mutation, words) in cases {
+        assert_eq!(describe(&mutation), words);
+    }
+}
+
+#[test]
+fn the_log_lists_newest_first_and_reports_the_item_clicked() {
+    let entries = vec![
+        entry(
+            1,
+            Mutation::SetField {
+                item: "k/old".into(),
+                path: "/t".into(),
+                value: json!(1),
+            },
+        ),
+        entry(
+            2,
+            Mutation::DeleteItem {
+                item: "k/new".into(),
+            },
+        ),
+        entry(
+            3,
+            Mutation::RegisterType {
+                kind: "kind".into(),
+                definition: json!({}),
+            },
+        ),
+    ];
+    let mut harness = view_harness(Log, ViewBench::new(ModelSlice::Log { entries }), size());
+    let newest = harness
+        .get_by_role_and_label(Role::ListItem, "10:03  You  registered the kind type")
+        .rect()
+        .top();
+    let oldest = harness
+        .get_by_role_and_label(Role::ListItem, "10:01  You  set /t of k/old")
+        .rect()
+        .top();
+    assert!(newest < oldest);
+    harness
+        .get_by_role_and_label(Role::ListItem, "10:02  You  deleted k/new")
+        .click();
+    harness.run_ok();
+    assert!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .any(|r| r.clicked.as_deref() == Some("k/new"))
+    );
+    // An entry about no particular item reports nothing.
+    harness
+        .get_by_role_and_label(Role::ListItem, "10:03  You  registered the kind type")
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .filter(|r| r.clicked.is_some())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_empty_log_and_the_other_slices_say_so() {
+    let harness = view_harness(
+        Log,
+        ViewBench::new(ModelSlice::Log {
+            entries: Vec::new(),
+        }),
+        size(),
+    );
+    assert!(harness.query_by_label(NO_ENTRIES).is_some());
+    let harness = view_harness(Log, ViewBench::new(ModelSlice::Pending), size());
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = view_harness(
+        Log,
+        ViewBench::new(ModelSlice::Value { value: json!(1) }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.log cannot show a value")
+            .is_some()
+    );
+}

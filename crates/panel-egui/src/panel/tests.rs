@@ -1,0 +1,189 @@
+//! The panel's own API: identity, theme, restore and seed, refresh, and
+//! what a changed selection clears.
+
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use panel_spec::slice::{ModelSlice, Region, SelectionValue, ViewState};
+
+use crate::tests::{Bench, FakeHost, panel_harness, view_of};
+use crate::theme::Theme;
+
+/// A list feeding `asset`, a card that shows it and a region on the card.
+const WITH_REGION: &str = r#"
+panel_id: with-region
+title: With region
+layout: { template: browser, list: assets, detail: preview }
+selections:
+  asset: { kind: brand_asset, default: first }
+  region: { of: preview, shape: rect }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.item_card
+    bind: { item: $asset }
+"#;
+
+fn region() -> SelectionValue {
+    SelectionValue::Region(Region::Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 5.0,
+        h: 5.0,
+    })
+}
+
+fn harness(saved: Option<ViewState>) -> egui_kittest::Harness<'static, Bench> {
+    panel_harness(
+        crate::tests::view_with(WITH_REGION, saved, crate::registry::Registry::builtin()),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    )
+}
+
+#[test]
+fn a_panel_knows_its_id_title_and_what_each_component_resolved_to() {
+    let mut harness = harness(None);
+    let view = &harness.state().view;
+    assert_eq!(view.panel_id(), "with-region");
+    assert_eq!(view.title(), "With region");
+    assert!(matches!(
+        view.slice_of("preview"),
+        Some(ModelSlice::Item { .. })
+    ));
+    assert!(matches!(
+        view.slice_of("assets"),
+        Some(ModelSlice::Collection { .. })
+    ));
+    assert!(view.slice_of("nowhere").is_none());
+    // The theme is the host's to set.
+    harness.state_mut().view.set_theme(Theme::light());
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "App icon")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_region_on_what_was_selected_is_cleared_when_the_selection_moves() {
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/icon".into()]);
+    saved.selections.insert("region".into(), region());
+    let mut harness = harness(Some(saved));
+    // Restored as it was saved.
+    assert!(harness.state().view.view_state().region("region").is_some());
+    harness
+        .get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        harness.state().view.view_state().selected("asset"),
+        ["brand_asset/logo"]
+    );
+    // A rectangle on one picture means nothing on another.
+    assert!(harness.state().view.view_state().region("region").is_none());
+}
+
+#[test]
+fn the_first_frame_asks_each_binding_once_and_a_refresh_asks_again() {
+    let mut harness = harness(None);
+    let once = harness.state().view.resolve_count();
+    harness.run_ok();
+    assert_eq!(harness.state().view.resolve_count(), once);
+    harness.state_mut().view.refresh();
+    harness.run_ok();
+    assert!(harness.state().view.resolve_count() > once);
+}
+
+#[test]
+fn two_lists_that_feed_one_selection_pool_their_items() {
+    let yaml = r#"
+panel_id: two
+title: Two
+layout: { split: { direction: horizontal, a: left, b: right } }
+selections:
+  asset: { kind: brand_asset, default: none }
+components:
+  - slot: left
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: right
+    component: view.gallery
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/icon".into()]);
+    let harness = panel_harness(
+        view_of(yaml, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    // The item is in both lists, once in the pool: it stays selected.
+    assert_eq!(
+        harness.state().view.view_state().selected("asset"),
+        ["brand_asset/icon"]
+    );
+}
+
+#[test]
+fn a_selection_is_left_alone_while_what_feeds_it_is_pending() {
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/icon".into()]);
+    let mut host = FakeHost::brand();
+    host.pending = true;
+    let harness = panel_harness(
+        crate::tests::view_with(
+            WITH_REGION,
+            Some(saved),
+            crate::registry::Registry::builtin(),
+        ),
+        host,
+        egui::vec2(900.0, 600.0),
+    );
+    assert_eq!(
+        harness.state().view.view_state().selected("asset"),
+        ["brand_asset/icon"]
+    );
+}
+
+#[test]
+fn a_click_on_what_is_already_selected_changes_nothing() {
+    let mut harness = harness(None);
+    harness.state_mut().taken();
+    harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .click();
+    harness.run_ok();
+    assert!(harness.state_mut().taken().selections_changed.is_empty());
+}
+
+#[test]
+fn a_view_state_that_did_not_change_says_so() {
+    let mut harness = harness(None);
+    harness.state_mut().taken();
+    harness.run_ok();
+    harness.run_ok();
+    assert!(!harness.state_mut().taken().state_changed);
+}
+
+#[test]
+fn an_unknown_panel_key_restores_nothing_odd() {
+    // View state names a selection the spec does not declare: it is kept
+    // as saved, harmlessly.
+    let mut saved = ViewState::default();
+    saved.select("ghost", vec!["x".into()]);
+    let harness = harness(Some(saved));
+    assert_eq!(harness.state().view.view_state().selected("ghost"), ["x"]);
+    assert_eq!(
+        view_of(WITH_REGION, None).view_state(),
+        &ViewState::default()
+    );
+}

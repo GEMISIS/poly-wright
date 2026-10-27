@@ -1,0 +1,82 @@
+//! What a host gives a [`crate::PanelView`], and what the view gives back.
+//!
+//! The panel is sans-IO. The host resolves bindings to slices and keeps
+//! them live ([`PanelHost`]); each frame the view returns a
+//! [`FrameOutput`]: the mutation batches to apply (as the user, with the
+//! panel as origin), the agent and run requests to dispatch, the errors to
+//! show, and whether the view state changed (for the host to debounce into
+//! the session file). The view never writes, dispatches or runs anything
+//! itself.
+
+use panel_spec::slice::{ModelSlice, Mutation, ViewState};
+use panel_spec::{Binding, Origin, PanelError};
+
+use crate::pack::{InvokeRequest, RunRequest};
+use crate::view::ViewHost;
+
+/// The host side of a panel: everything a view needs that is not in the
+/// spec, behind one trait.
+pub trait PanelHost: ViewHost {
+    /// Resolve `binding` to a slice. `state` holds the selections the
+    /// binding may name (`$asset`), each non-empty (an empty selection is
+    /// answered by the panel with its empty state, without asking). A
+    /// binding that cannot resolve answers `Empty` with a hint, or
+    /// `Pending` while a transform runs.
+    fn resolve(&self, binding: &Binding, state: &ViewState) -> ModelSlice;
+
+    /// Where `key` went when it was merged into another item: the
+    /// survivor. A selection on a merged item follows it. `None` when the
+    /// item is simply gone.
+    fn tombstone(&self, _key: &str) -> Option<String> {
+        None
+    }
+}
+
+/// One interaction's mutations, as one batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Submission {
+    /// Where it came from: this panel.
+    pub origin: Origin,
+    /// The component instance whose pack emitted it.
+    pub component: String,
+    /// The pack that emitted it.
+    pub pack: String,
+    /// The mutations, already checked against the pack's `emits`.
+    pub mutations: Vec<Mutation>,
+}
+
+/// What one frame of a panel asks of its host.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FrameOutput {
+    /// Mutation batches to apply, as the user.
+    pub submissions: Vec<Submission>,
+    /// Agents to ask, from a button press.
+    pub invokes: Vec<InvokeRequest>,
+    /// Commands to run (behind the host's approvals), from a button press.
+    pub runs: Vec<RunRequest>,
+    /// Things the panel dropped or refused: a pack output outside its
+    /// whitelist, a write to an undeclared selection.
+    pub errors: Vec<PanelError>,
+    /// The selections that changed this frame.
+    pub selections_changed: Vec<String>,
+    /// Whether the view state changed, for the host to save (debounced).
+    pub state_changed: bool,
+}
+
+impl FrameOutput {
+    /// Whether the frame asked for nothing.
+    pub fn is_quiet(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Every mutation of every submission, in order.
+    pub fn mutations(&self) -> Vec<&Mutation> {
+        self.submissions
+            .iter()
+            .flat_map(|submission| submission.mutations.iter())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;
