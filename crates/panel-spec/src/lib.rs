@@ -1,0 +1,42 @@
+//! Declarative panel specs: the view and controller halves of PolyWright's
+//! model-view-controller panels, with no PolyWright types and no UI
+//! toolkit.
+//!
+//! A panel is a small YAML [`spec`]: components from the [`catalog`] laid
+//! out in slots, each bound ([`binding`]) to a query over the model, with
+//! controller packs attached that turn input into typed [`slice::Mutation`]s.
+//! Bindings resolve to [`shape`]s that must fit what a component accepts;
+//! [`validate()`] checks a spec against the catalog and a [`model::ModelInfo`]
+//! the host implements, returning agent-legible [`error::PanelError`]s.
+//! [`presets`] hold layout templates and component bundles, layered
+//! built-in < team < user < project, and [`yaml`] parses and canonically
+//! formats every file.
+//!
+//! The reusable [`schema`] (a JSON Schema subset), [`mime`], [`path`] and
+//! [`mod@pointer`] modules are shared by the crates built on this one.
+
+pub mod binding;
+pub mod catalog;
+pub mod error;
+pub mod mime;
+pub mod model;
+pub mod path;
+pub mod pointer;
+pub mod presets;
+pub mod schema;
+pub mod shape;
+pub mod slice;
+pub mod spec;
+pub mod suggest;
+pub mod validate;
+pub mod yaml;
+
+pub use binding::{Binding, ItemRef, Source, TransformStep};
+pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
+pub use error::{ErrorCode, PanelError, Where};
+pub use model::{EditPolicy, KindInfo, ModelInfo};
+pub use shape::Shape;
+pub use slice::{Actor, ModelSlice, Mutation, MutationKind, Origin, ViewState};
+pub use spec::{ComponentInstance, Layout, PackRef, PanelSpec, SelectionDecl};
+pub use validate::{ValidateOptions, validate, validate_with};
+pub use yaml::{from_yaml, parse_panel, to_canonical_yaml};

@@ -12,6 +12,7 @@ members = [
     "crates/polywright-project-agent",
     "crates/polywright-landing",
     "crates/polywright-testkit",
+    "crates/panel-spec",
     "crates/pipeui-core",
     "crates/pipeui-egui",
     "crates/pipeui-graph",
@@ -81,6 +82,9 @@ polywright-testkit = { path = "crates/polywright-testkit" }
 # pipeui: dynamic, pipe-based agent UIs. Generic crates that never depend on
 # a polywright-* crate (`cargo xtask structure` enforces it).
 pipeui-core = { path = "crates/pipeui-core" }
+# Declarative panel specs (pipeui-core's successor). Generic, like pipeui:
+# it never depends on a polywright-* crate.
+panel-spec = { path = "crates/panel-spec" }
 pipeui-egui = { path = "crates/pipeui-egui" }
 pipeui-graph = { path = "crates/pipeui-graph" }
 pipeui-wasm = { path = "crates/pipeui-wasm" }
@@ -117,6 +121,10 @@ crossbeam-channel = "0.5"
 # `jsonschema`, whose resolver, format and HTTP machinery a panel never uses.
 regex = "1"
 toml = "1"
+# YAML for panel specs, kinds and items: the maintained fork of serde_yaml
+# (MIT/Apache-2.0), with anchors, aliases and `<<` merge keys through
+# `Value::apply_merge`.
+serde_norway = "0.9.42"
 toml_edit = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it

@@ -1,0 +1,366 @@
+//! Resolving a binding to its shape: items, kinds, links, fields, asset
+//! slots and transform steps, each checked against the model and catalog.
+
+use serde_json::Value;
+
+use super::Check;
+use crate::binding::{Binding, ItemRef, Source};
+use crate::catalog::log_entry_shape;
+use crate::error::{ErrorCode, PanelError, Where};
+use crate::pointer;
+use crate::schema;
+use crate::shape::{self, Shape};
+use crate::spec::Cardinality;
+use crate::suggest;
+
+/// What a binding resolved to.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Resolved {
+    /// Its shape.
+    pub shape: Shape,
+    /// The kind of the item(s) it binds, when known; edit policies come
+    /// from it.
+    pub kind: Option<String>,
+}
+
+impl Check<'_> {
+    /// `binding`'s shape, reporting every problem at `at`; `None` when it
+    /// does not resolve.
+    pub(super) fn resolve(&mut self, binding: &Binding, at: &Where) -> Option<Resolved> {
+        let mut resolved = self.source(&binding.source, at)?;
+        if let Some(slot) = &binding.asset {
+            resolved = self.asset(resolved, slot, at)?;
+        }
+        for step in &binding.transform {
+            let at = at.clone().pack(step.id.clone());
+            let Some(transform) = self.catalog.transform(&step.id) else {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::UnknownTransform,
+                        format!("there is no transform {:?}", step.id),
+                    )
+                    .actual(step.id.clone())
+                    .suggest(self.catalog.near_transforms(&step.id)),
+                    at,
+                );
+                return None;
+            };
+            for problem in schema::validate(&transform.params, &Value::Object(step.params.clone()))
+            {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::SchemaViolation,
+                        format!("params{}: {}", problem.pointer, problem.message),
+                    ),
+                    at.clone(),
+                );
+            }
+            if let Err(miss) = shape::matches(&transform.input, &resolved.shape) {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::ShapeMismatch,
+                        format!("{} can't take this: {miss}", transform.id),
+                    )
+                    .expected(transform.input.to_string())
+                    .actual(resolved.shape.to_string()),
+                    at,
+                );
+                return None;
+            }
+            resolved = Resolved {
+                shape: transform.output.clone(),
+                kind: None,
+            };
+        }
+        Some(resolved)
+    }
+
+    /// The shape of `source`.
+    fn source(&mut self, source: &Source, at: &Where) -> Option<Resolved> {
+        match source {
+            Source::Named(name) => match self.named.get(name) {
+                Some(resolved) => resolved.clone(),
+                None => {
+                    let names: Vec<&str> = self.spec.bindings.keys().map(String::as_str).collect();
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!("there is no named binding {name:?}"),
+                        )
+                        .expected(format!("one of bindings: {}", names.join(", ")))
+                        .suggest(suggest::near(name, &names)),
+                        at.clone(),
+                    );
+                    None
+                }
+            },
+            Source::Item(item) => {
+                let kind = self.item(item, at)?;
+                Some(Resolved {
+                    shape: self.record(kind.as_deref()),
+                    kind,
+                })
+            }
+            Source::Items { kind, filter } => {
+                let record = self.kind_record(kind, at)?;
+                let names = record.field_names();
+                for field in filter.keys() {
+                    if !names.is_empty() && !names.contains(field) {
+                        self.push(
+                            PanelError::new(
+                                ErrorCode::BindingUnresolvable,
+                                format!("{kind} has no field {field:?} to filter on"),
+                            )
+                            .suggest(suggest::near_owned(field, &names)),
+                            at.clone(),
+                        );
+                    }
+                }
+                Some(Resolved {
+                    shape: Shape::collection(record),
+                    kind: Some(kind.clone()),
+                })
+            }
+            Source::Linked { from, link } => {
+                let kind = self.item(from, at)?;
+                let Some(info) = kind.as_deref().and_then(|kind| self.model.kind(kind)) else {
+                    return Some(Resolved {
+                        shape: Shape::collection(Shape::any_record()),
+                        kind: None,
+                    });
+                };
+                let Some(target) = info.links.get(link) else {
+                    let names: Vec<String> = info.links.keys().cloned().collect();
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!("{} has no link {link:?}", kind.unwrap_or_default()),
+                        )
+                        .expected(format!("one of its links: {}", names.join(", ")))
+                        .suggest(suggest::near_owned(link, &names)),
+                        at.clone(),
+                    );
+                    return None;
+                };
+                Some(Resolved {
+                    shape: Shape::collection(self.record(target.target.as_deref())),
+                    kind: target.target.clone(),
+                })
+            }
+            Source::Field { item, path } => {
+                if let Err(why) = pointer::check(path) {
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::SchemaViolation,
+                            format!("field path {path:?}: {why}"),
+                        )
+                        .expected("a JSON Pointer such as /size/width"),
+                        at.clone(),
+                    );
+                    return None;
+                }
+                let kind = self.item(item, at)?;
+                let record = match kind.as_deref() {
+                    Some(kind) => self.record(Some(kind)),
+                    None => Shape::Any,
+                };
+                let Some(shape) = record.field(path) else {
+                    let names = record.field_names();
+                    let first = path.split('/').nth(1).unwrap_or_default();
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!("there is no field {path:?}"),
+                        )
+                        .suggest(
+                            suggest::near_owned(first, &names)
+                                .into_iter()
+                                .map(|n| format!("/{n}")),
+                        ),
+                        at.clone(),
+                    );
+                    return None;
+                };
+                Some(Resolved { shape, kind })
+            }
+            Source::Log(filter) => {
+                if let Some(item) = &filter.item {
+                    self.item(item, at)?;
+                }
+                if let Some(kind) = &filter.kind {
+                    self.kind_record(kind, at)?;
+                }
+                Some(Resolved {
+                    shape: Shape::collection(log_entry_shape()),
+                    kind: None,
+                })
+            }
+            Source::Selection(name) => {
+                let decl = self.declared(name, at)?;
+                let record = self.record(decl.kind.as_deref());
+                let shape = match decl.cardinality {
+                    Cardinality::One => record,
+                    Cardinality::Many => Shape::collection(record),
+                };
+                Some(Resolved {
+                    shape,
+                    kind: decl.kind,
+                })
+            }
+        }
+    }
+
+    /// The kind of the item `item` names (`None` inside when unknown, for
+    /// a selection of any kind); `None` when it does not resolve.
+    fn item(&mut self, item: &ItemRef, at: &Where) -> Option<Option<String>> {
+        match item {
+            ItemRef::Key(key) => {
+                let Some(kind) = self.model.item_kind(key) else {
+                    let hint = if key.contains('/') {
+                        ""
+                    } else {
+                        "; an item key is kind/id"
+                    };
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!("there is no item {key:?}{hint}"),
+                        )
+                        .actual(key.clone())
+                        .suggest(self.model.near_items(key)),
+                        at.clone(),
+                    );
+                    return None;
+                };
+                self.kind_record(&kind, at)?;
+                Some(Some(kind))
+            }
+            ItemRef::Selection(name) => {
+                let decl = self.declared(name, at)?;
+                if decl.cardinality == Cardinality::Many {
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::ShapeMismatch,
+                            format!("${name} holds many items; item: needs one"),
+                        )
+                        .expected("cardinality: one")
+                        .actual("cardinality: many")
+                        .suggest([format!("selection: {name}")]),
+                        at.clone(),
+                    );
+                    return None;
+                }
+                Some(decl.kind)
+            }
+        }
+    }
+
+    /// The item selection `name`; `None` (reported) when undeclared or a
+    /// region.
+    fn declared(&mut self, name: &str, at: &Where) -> Option<crate::spec::SelectionDecl> {
+        let Some(decl) = self.spec.selections.get(name) else {
+            let names: Vec<&str> = self.spec.selections.keys().map(String::as_str).collect();
+            self.push(
+                PanelError::new(
+                    ErrorCode::UnknownSelection,
+                    format!("${name} is not a declared selection"),
+                )
+                .expected(format!("one of selections: {}", names.join(", ")))
+                .actual(name.to_owned())
+                .suggest(suggest::near(name, &names)),
+                at.clone(),
+            );
+            return None;
+        };
+        if decl.is_region() {
+            self.push(
+                PanelError::new(
+                    ErrorCode::UnknownSelection,
+                    format!("${name} is a region selection; bind its item, and pass ${name} to a pack as its slice"),
+                ),
+                at.clone(),
+            );
+            return None;
+        }
+        Some(decl.clone())
+    }
+
+    /// The record shape of `kind`, any record when unknown.
+    fn record(&self, kind: Option<&str>) -> Shape {
+        kind.and_then(|kind| self.model.kind(kind))
+            .map_or_else(Shape::any_record, |info| info.record)
+    }
+
+    /// The record shape of the kind `kind`, reported when it does not
+    /// exist.
+    fn kind_record(&mut self, kind: &str, at: &Where) -> Option<Shape> {
+        match self.model.kind(kind) {
+            Some(info) => Some(info.record),
+            None => {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::BindingUnresolvable,
+                        format!("there is no kind {kind:?}"),
+                    )
+                    .actual(kind.to_owned())
+                    .suggest(self.model.near_kinds(kind)),
+                    at.clone(),
+                );
+                None
+            }
+        }
+    }
+
+    /// `resolved` narrowed to asset slot `slot`.
+    fn asset(&mut self, resolved: Resolved, slot: &str, at: &Where) -> Option<Resolved> {
+        let info = resolved
+            .kind
+            .as_deref()
+            .and_then(|kind| self.model.kind(kind));
+        let asset = match &info {
+            None => Shape::asset("*/*"),
+            Some(info) => match info.parts.get(slot) {
+                Some(mime) => Shape::asset(mime),
+                None => {
+                    let names: Vec<String> = info.parts.keys().cloned().collect();
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::AssetUnavailable,
+                            format!(
+                                "{} has no asset slot {slot:?}",
+                                resolved.kind.clone().unwrap_or_default()
+                            ),
+                        )
+                        .expected(format!("one of its parts: {}", names.join(", ")))
+                        .actual(slot.to_owned())
+                        .suggest(suggest::near_owned(slot, &names)),
+                        at.clone(),
+                    );
+                    return None;
+                }
+            },
+        };
+        let shape = match resolved.shape {
+            Shape::Record(_) => asset,
+            Shape::Collection(inner) if matches!(*inner, Shape::Record(_)) => {
+                Shape::collection(asset)
+            }
+            other => {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::ShapeMismatch,
+                        format!(
+                            "asset: narrows an item to one of its parts; this binding is {other}"
+                        ),
+                    ),
+                    at.clone(),
+                );
+                return None;
+            }
+        };
+        Some(Resolved {
+            shape,
+            kind: resolved.kind,
+        })
+    }
+}

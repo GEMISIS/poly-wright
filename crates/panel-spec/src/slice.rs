@@ -1,0 +1,666 @@
+//! What crosses between the model and a panel: the [`ModelSlice`] a view
+//! renders, the [`ViewState`] it keeps, and the [`Mutation`]s packs emit.
+//!
+//! Views never hold a store. A binding resolves to a slice; packs turn
+//! input into mutations, each one tagged with its [`MutationKind`] so a
+//! host can enforce a pack's `emits` whitelist; the store applies them as
+//! an [`Actor`] from an [`Origin`]. View state (selections, scroll,
+//! playback) is local to a panel and never a mutation.
+//!
+//! Tags follow the owner spec: mutations are tagged `op` with the spec's
+//! names (`{"op": "SetField", ..}`); actors and origins `type` in
+//! snake_case.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::model::EditPolicy;
+use crate::spec::RegionShape;
+
+/// Whether one asset part exists yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStatus {
+    /// Its file exists and matches its fingerprint.
+    Made,
+    /// Not made yet.
+    #[default]
+    Missing,
+    /// Being made (a transform or task is running).
+    Pending,
+    /// Its file changed under a working copy.
+    Stale,
+}
+
+/// One asset part of a resolved item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlicePart {
+    /// The asset slot (`content`, `frames`).
+    pub slot: String,
+    /// The project-relative file, once made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Its media type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    /// Its content fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Whether it exists yet.
+    #[serde(default)]
+    pub status: PartStatus,
+}
+
+/// One resolved item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SliceItem {
+    /// `kind/id`.
+    pub key: String,
+    /// Its kind.
+    pub kind: String,
+    /// Its version, bumped by every applied mutation.
+    pub version: u64,
+    /// Its field values (a JSON object).
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+    /// Its asset parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<SlicePart>,
+    /// Link name → the keys it points at.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub refs: BTreeMap<String, Vec<String>>,
+    /// What edits its kind allows.
+    #[serde(default)]
+    pub policy: EditPolicy,
+    /// Whether it is computed from other items (by a transform).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived: bool,
+    /// Whether it is still being computed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+}
+
+impl SliceItem {
+    /// A version-1 authored item `kind/id` with no fields.
+    pub fn new(kind: &str, id: &str) -> Self {
+        Self {
+            key: format!("{kind}/{id}"),
+            kind: kind.to_owned(),
+            version: 1,
+            fields: Map::new(),
+            parts: Vec::new(),
+            refs: BTreeMap::new(),
+            policy: EditPolicy::Authored,
+            derived: false,
+            pending: false,
+        }
+    }
+
+    /// The part in `slot`.
+    pub fn part(&self, slot: &str) -> Option<&SlicePart> {
+        self.parts.iter().find(|part| part.slot == slot)
+    }
+}
+
+/// One mutation log entry, as a log binding shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogEntry {
+    /// Its position in the log.
+    pub seq: u64,
+    /// When it was applied (RFC 3339).
+    pub at: String,
+    /// Who made it.
+    pub actor: Actor,
+    /// From where.
+    pub origin: Origin,
+    /// What it did.
+    pub mutation: Mutation,
+}
+
+/// What a binding resolved to, handed to a view to render.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ModelSlice {
+    /// Nothing to show yet: an empty selection, or no binding. The hint
+    /// says what to do ("Select an asset").
+    Empty {
+        /// What would fill it.
+        hint: String,
+    },
+    /// Still resolving or computing (a heavy transform).
+    Pending,
+    /// One item.
+    Item {
+        /// The item.
+        item: SliceItem,
+    },
+    /// One asset part of an item.
+    Asset {
+        /// The item.
+        item: SliceItem,
+        /// The part's slot.
+        slot: String,
+    },
+    /// Many items.
+    Collection {
+        /// The items, in binding order.
+        items: Vec<SliceItem>,
+    },
+    /// One field's value.
+    Field {
+        /// The item's key.
+        item: String,
+        /// The JSON Pointer into its fields.
+        path: String,
+        /// The value there (null when absent).
+        value: Value,
+    },
+    /// Mutation log entries, newest first.
+    Log {
+        /// The entries.
+        entries: Vec<LogEntry>,
+    },
+    /// A transform's result that is not an item (a table, a series).
+    Value {
+        /// The value.
+        value: Value,
+    },
+}
+
+// ── View state ──────────────────────────────────────────────────────────────
+
+/// A region within one item, the value of a region selection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "shape", rename_all = "snake_case")]
+pub enum Region {
+    /// A rectangle in pixels.
+    Rect {
+        /// Left edge.
+        x: f64,
+        /// Top edge.
+        y: f64,
+        /// Width.
+        w: f64,
+        /// Height.
+        h: f64,
+    },
+    /// A mask: run lengths over a `width` x `height` bitmap, row by row,
+    /// alternating unset and set and starting with unset.
+    Mask {
+        /// Bitmap width.
+        width: u32,
+        /// Bitmap height.
+        height: u32,
+        /// The run lengths.
+        runs: Vec<u32>,
+    },
+    /// Cells from `(row0, col0)` to `(row1, col1)` inclusive.
+    CellRange {
+        /// First row.
+        row0: u32,
+        /// First column.
+        col0: u32,
+        /// Last row.
+        row1: u32,
+        /// Last column.
+        col1: u32,
+    },
+    /// Characters `start..end` of a document.
+    TextRange {
+        /// First character.
+        start: u64,
+        /// One past the last.
+        end: u64,
+    },
+    /// Milliseconds `start_ms..end_ms` of a timeline.
+    TimeRange {
+        /// Start.
+        start_ms: u64,
+        /// End.
+        end_ms: u64,
+    },
+    /// Some items of a collection.
+    Subset {
+        /// Their keys.
+        items: Vec<String>,
+    },
+    /// Some nodes of a graph.
+    NodeSet {
+        /// Their ids.
+        nodes: Vec<String>,
+    },
+}
+
+impl Region {
+    /// The region's shape.
+    pub fn shape(&self) -> RegionShape {
+        match self {
+            Region::Rect { .. } => RegionShape::Rect,
+            Region::Mask { .. } => RegionShape::Mask,
+            Region::CellRange { .. } => RegionShape::CellRange,
+            Region::TextRange { .. } => RegionShape::TextRange,
+            Region::TimeRange { .. } => RegionShape::TimeRange,
+            Region::Subset { .. } => RegionShape::Subset,
+            Region::NodeSet { .. } => RegionShape::NodeSet,
+        }
+    }
+}
+
+/// What a selection holds now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SelectionValue {
+    /// A region of the selecting component's item (tried first: it is
+    /// tagged by `shape`, and a subset also has `items`).
+    Region(Region),
+    /// Selected items, by key.
+    Items {
+        /// Their keys; empty when nothing is selected.
+        items: Vec<String>,
+    },
+}
+
+impl SelectionValue {
+    /// The selected keys of an item selection (none for a region).
+    pub fn keys(&self) -> &[String] {
+        match self {
+            SelectionValue::Items { items } => items,
+            SelectionValue::Region(_) => &[],
+        }
+    }
+}
+
+/// Where a timeline view is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Playback {
+    /// The playhead.
+    pub position_ms: u64,
+    /// Whether it is playing.
+    pub playing: bool,
+}
+
+/// A panel's view state: local, disposable, never a mutation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ViewState {
+    /// Selection name → what it holds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub selections: BTreeMap<String, SelectionValue>,
+    /// Component slot → scroll offset `[x, y]`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scroll: BTreeMap<String, [f64; 2]>,
+    /// Component slot → playback position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub playback: BTreeMap<String, Playback>,
+    /// Component slot → whatever else the component keeps (zoom, open
+    /// rows), opaque here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Value>,
+}
+
+impl ViewState {
+    /// The keys selection `name` holds (empty when none).
+    pub fn selected(&self, name: &str) -> &[String] {
+        self.selections.get(name).map_or(&[], SelectionValue::keys)
+    }
+
+    /// Select `keys` in the item selection `name`.
+    pub fn select(&mut self, name: &str, keys: Vec<String>) {
+        self.selections
+            .insert(name.to_owned(), SelectionValue::Items { items: keys });
+    }
+
+    /// The region selection `name` holds, if any.
+    pub fn region(&self, name: &str) -> Option<&Region> {
+        match self.selections.get(name)? {
+            SelectionValue::Region(region) => Some(region),
+            SelectionValue::Items { .. } => None,
+        }
+    }
+}
+
+// ── Mutations ───────────────────────────────────────────────────────────────
+
+/// The kind of working-copy edit layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerKind {
+    /// Brush strokes.
+    Strokes,
+    /// A placed image.
+    Image,
+    /// A mask over the layers below.
+    Mask,
+    /// A geometric operation (crop, flip, resize).
+    TransformOp,
+}
+
+/// One working-copy edit layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditLayer {
+    /// The layer's id, unique within its working copy.
+    pub id: String,
+    /// What sort of layer.
+    pub kind: LayerKind,
+    /// Its data, opaque here (strokes, a blob ref, a mask).
+    #[serde(default)]
+    pub payload: Value,
+    /// Whether it shows in the composite.
+    #[serde(default = "yes")]
+    pub visible: bool,
+}
+
+/// `true`, for serde defaults.
+fn yes() -> bool {
+    true
+}
+
+/// A typed change to the model: the one way anything is written.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+pub enum Mutation {
+    /// Create an item (under the duplicate protocol).
+    CreateItem {
+        /// Its kind.
+        kind: String,
+        /// Its id; the store picks one when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// Its initial fields.
+        #[serde(default)]
+        fields: Map<String, Value>,
+    },
+    /// Set one field.
+    SetField {
+        /// The item's key.
+        item: String,
+        /// A JSON Pointer into its fields.
+        path: String,
+        /// The new value.
+        value: Value,
+    },
+    /// Point an asset slot at a file.
+    SetAsset {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The project-relative file.
+        path: String,
+    },
+    /// Add a link.
+    AddLink {
+        /// The linking item.
+        from: String,
+        /// The link name.
+        link: String,
+        /// The linked item.
+        to: String,
+    },
+    /// Remove a link.
+    RemoveLink {
+        /// The linking item.
+        from: String,
+        /// The link name.
+        link: String,
+        /// The linked item.
+        to: String,
+    },
+    /// Delete an item.
+    DeleteItem {
+        /// The item's key.
+        item: String,
+    },
+    /// Attach a note to an item, optionally to a region of it.
+    Annotate {
+        /// The item's key.
+        item: String,
+        /// The note.
+        note: String,
+        /// The region it is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<Region>,
+    },
+    /// Register (or replace) a kind.
+    RegisterType {
+        /// The kind id.
+        kind: String,
+        /// Its definition, as the host's kind format has it.
+        definition: Value,
+    },
+    /// Merge `duplicate` into `survivor`, leaving a tombstone.
+    MergeItems {
+        /// The item that stays.
+        survivor: String,
+        /// The item that becomes a tombstone.
+        duplicate: String,
+    },
+    /// Record that `item` duplicates `of`, without merging.
+    MarkDuplicate {
+        /// The duplicate.
+        item: String,
+        /// The original.
+        of: String,
+    },
+    /// Append a layer to an asset's working copy.
+    AddEditLayer {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer.
+        layer: EditLayer,
+    },
+    /// Replace a layer's payload.
+    UpdateLayer {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer id.
+        layer: String,
+        /// The new payload.
+        payload: Value,
+    },
+    /// Remove a layer.
+    RemoveLayer {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer id.
+        layer: String,
+    },
+    /// Show or hide a layer.
+    SetLayerVisibility {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer id.
+        layer: String,
+        /// Whether it shows.
+        visible: bool,
+    },
+    /// Flatten the visible layers into a new file version.
+    CommitAsset {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+    /// Drop an asset's working copy.
+    DiscardWorkingCopy {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+}
+
+/// A mutation's kind, for `emits` whitelists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MutationKind {
+    /// [`Mutation::CreateItem`].
+    CreateItem,
+    /// [`Mutation::SetField`].
+    SetField,
+    /// [`Mutation::SetAsset`].
+    SetAsset,
+    /// [`Mutation::AddLink`].
+    AddLink,
+    /// [`Mutation::RemoveLink`].
+    RemoveLink,
+    /// [`Mutation::DeleteItem`].
+    DeleteItem,
+    /// [`Mutation::Annotate`].
+    Annotate,
+    /// [`Mutation::RegisterType`].
+    RegisterType,
+    /// [`Mutation::MergeItems`].
+    MergeItems,
+    /// [`Mutation::MarkDuplicate`].
+    MarkDuplicate,
+    /// [`Mutation::AddEditLayer`].
+    AddEditLayer,
+    /// [`Mutation::UpdateLayer`].
+    UpdateLayer,
+    /// [`Mutation::RemoveLayer`].
+    RemoveLayer,
+    /// [`Mutation::SetLayerVisibility`].
+    SetLayerVisibility,
+    /// [`Mutation::CommitAsset`].
+    CommitAsset,
+    /// [`Mutation::DiscardWorkingCopy`].
+    DiscardWorkingCopy,
+}
+
+impl MutationKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [MutationKind; 16] = [
+        MutationKind::CreateItem,
+        MutationKind::SetField,
+        MutationKind::SetAsset,
+        MutationKind::AddLink,
+        MutationKind::RemoveLink,
+        MutationKind::DeleteItem,
+        MutationKind::Annotate,
+        MutationKind::RegisterType,
+        MutationKind::MergeItems,
+        MutationKind::MarkDuplicate,
+        MutationKind::AddEditLayer,
+        MutationKind::UpdateLayer,
+        MutationKind::RemoveLayer,
+        MutationKind::SetLayerVisibility,
+        MutationKind::CommitAsset,
+        MutationKind::DiscardWorkingCopy,
+    ];
+
+    /// Whether it edits an item's authored content (fields or assets),
+    /// which derived and referenced items refuse.
+    pub fn edits_authored(self) -> bool {
+        matches!(
+            self,
+            MutationKind::SetField
+                | MutationKind::SetAsset
+                | MutationKind::AddEditLayer
+                | MutationKind::UpdateLayer
+                | MutationKind::RemoveLayer
+                | MutationKind::SetLayerVisibility
+                | MutationKind::CommitAsset
+                | MutationKind::DiscardWorkingCopy
+        )
+    }
+}
+
+impl Mutation {
+    /// The mutation's kind.
+    pub fn kind(&self) -> MutationKind {
+        match self {
+            Mutation::CreateItem { .. } => MutationKind::CreateItem,
+            Mutation::SetField { .. } => MutationKind::SetField,
+            Mutation::SetAsset { .. } => MutationKind::SetAsset,
+            Mutation::AddLink { .. } => MutationKind::AddLink,
+            Mutation::RemoveLink { .. } => MutationKind::RemoveLink,
+            Mutation::DeleteItem { .. } => MutationKind::DeleteItem,
+            Mutation::Annotate { .. } => MutationKind::Annotate,
+            Mutation::RegisterType { .. } => MutationKind::RegisterType,
+            Mutation::MergeItems { .. } => MutationKind::MergeItems,
+            Mutation::MarkDuplicate { .. } => MutationKind::MarkDuplicate,
+            Mutation::AddEditLayer { .. } => MutationKind::AddEditLayer,
+            Mutation::UpdateLayer { .. } => MutationKind::UpdateLayer,
+            Mutation::RemoveLayer { .. } => MutationKind::RemoveLayer,
+            Mutation::SetLayerVisibility { .. } => MutationKind::SetLayerVisibility,
+            Mutation::CommitAsset { .. } => MutationKind::CommitAsset,
+            Mutation::DiscardWorkingCopy { .. } => MutationKind::DiscardWorkingCopy,
+        }
+    }
+
+    /// The item it touches first (the new item's kind for a create, the
+    /// kind id for a registration).
+    pub fn subject(&self) -> &str {
+        match self {
+            Mutation::CreateItem { kind, .. } | Mutation::RegisterType { kind, .. } => kind,
+            Mutation::AddLink { from, .. } | Mutation::RemoveLink { from, .. } => from,
+            Mutation::MergeItems { survivor, .. } => survivor,
+            Mutation::SetField { item, .. }
+            | Mutation::SetAsset { item, .. }
+            | Mutation::DeleteItem { item }
+            | Mutation::Annotate { item, .. }
+            | Mutation::MarkDuplicate { item, .. }
+            | Mutation::AddEditLayer { item, .. }
+            | Mutation::UpdateLayer { item, .. }
+            | Mutation::RemoveLayer { item, .. }
+            | Mutation::SetLayerVisibility { item, .. }
+            | Mutation::CommitAsset { item, .. }
+            | Mutation::DiscardWorkingCopy { item, .. } => item,
+        }
+    }
+}
+
+/// Who made a mutation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Actor {
+    /// The person at the keyboard.
+    User,
+    /// An agent, in a run when it has one.
+    Agent {
+        /// The agent's id.
+        id: String,
+        /// The run it acted in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+    },
+    /// Another program (an external edit to a file).
+    External,
+    /// PolyWright itself (a transform refresh, a migration).
+    System,
+}
+
+/// Where a mutation came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Origin {
+    /// A panel's controller pack.
+    Panel {
+        /// The panel id.
+        id: String,
+    },
+    /// An agent run's proposal.
+    Run {
+        /// The run id.
+        id: String,
+    },
+    /// The file watcher.
+    Watcher,
+    /// Placement of a run's staged outputs.
+    Placement {
+        /// The run whose outputs were placed.
+        run: String,
+    },
+}
+
+#[cfg(test)]
+mod tests;
