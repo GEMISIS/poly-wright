@@ -464,6 +464,18 @@ fn bad_layer_changes_are_refused() {
         refused(strokes("a", json!({"ops": []}))),
         ErrorCode::SchemaViolation
     );
+    let update = Mutation::UpdateLayer {
+        item: MIRA.into(),
+        slot: SHEET.into(),
+        layer: "a".into(),
+        payload: json!(3),
+    };
+    assert_eq!(refused(update), ErrorCode::SchemaViolation);
+    let elsewhere = Mutation::CommitAsset {
+        item: MIRA.into(),
+        slot: "extras".into(),
+    };
+    assert_eq!(refused(elsewhere), ErrorCode::AssetUnavailable);
     let unknown = refused(Mutation::RemoveLayer {
         item: MIRA.into(),
         slot: SHEET.into(),

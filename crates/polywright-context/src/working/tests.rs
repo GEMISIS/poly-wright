@@ -99,6 +99,7 @@ fn copies_that_cannot_be_read_or_written_are_errors() {
     assert!(save(root, &key(), "sheet", None).is_err());
     assert!(save(root, &key(), "sheet", Some(&WorkingCopy::default())).is_err());
     assert!(load(root, &key(), "a/b").is_err());
+    assert!(save(root, &key(), "a/b", None).is_err());
     // The marker folder is a file: local state can't be kept.
     let other = tempfile::tempdir().unwrap();
     std::fs::write(other.path().join(crate::MARKER_DIR), "").unwrap();

@@ -437,6 +437,7 @@ fn changes() -> Vec<(&'static str, Change)> {
         ("composite", |s| {
             s.composite("character/mira", "sheet").is_ok()
         }),
+        ("layers", |s| s.layers("character/mira", "sheet").is_ok()),
         ("mark stale", |s| {
             s.mark_stale_if_changed("character/mira", "sheet").is_ok()
         }),
@@ -542,6 +543,19 @@ fn a_backlink_that_cannot_be_listed_is_an_error() {
     assert!(
         store
             .resolve(&backlinks, &view, &Default::default())
+            .is_err()
+    );
+}
+
+#[test]
+fn a_stale_mark_that_cannot_be_written_is_an_error() {
+    let p = seeded();
+    let (faulty, store) = faulty(&p);
+    p.file("a.png", &crate::working::tests::png(4, 4, [0, 0, 0, 255]));
+    faulty.fail("write_working", 0);
+    assert!(
+        store
+            .mark_stale_if_changed("character/mira", "sheet")
             .is_err()
     );
 }
