@@ -118,8 +118,8 @@ pub fn refusal(policy: EditPolicy, kind: MutationKind, what: &str) -> Option<Str
     Some(match policy {
         EditPolicy::Derived => format!("{what} is derived: change what it is made from instead"),
         EditPolicy::Referenced => format!("{what} points at something outside: edit it there"),
-        EditPolicy::Locked => format!("{what} is locked"),
-        EditPolicy::Authored => format!("{what} cannot be changed"),
+        // An authored item permits everything, so this is a locked one.
+        EditPolicy::Locked | EditPolicy::Authored => format!("{what} is locked"),
     })
 }
 

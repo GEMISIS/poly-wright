@@ -31,7 +31,11 @@ fn host_with_extras() -> FakeHost {
     host
 }
 
-fn run(yaml: &str, host: FakeHost, saved: Option<ViewState>) -> egui_kittest::Harness<'static, Bench> {
+fn run(
+    yaml: &str,
+    host: FakeHost,
+    saved: Option<ViewState>,
+) -> egui_kittest::Harness<'static, Bench> {
     panel_harness(view_of(yaml, saved), host, size())
 }
 
@@ -57,7 +61,12 @@ components:
 fn many_selections_flip_one_item_each_click() {
     let mut harness = run(MANY, FakeHost::brand(), None);
     let chosen = |harness: &egui_kittest::Harness<'static, Bench>| {
-        harness.state().view.view_state().selected("chosen").to_vec()
+        harness
+            .state()
+            .view
+            .view_state()
+            .selected("chosen")
+            .to_vec()
     };
     row(&harness, "App icon");
     harness.run_ok();
@@ -217,7 +226,12 @@ fn with_region() -> ViewState {
 fn annotate_leaves_a_note_on_the_item_and_its_region() {
     let mut harness = run(ANNOTATE, FakeHost::brand(), Some(with_region()));
     // Nothing to send until something is typed.
-    assert!(harness.get_by_label(ADD_NOTE_LABEL).accesskit_node().is_disabled());
+    assert!(
+        harness
+            .get_by_label(ADD_NOTE_LABEL)
+            .accesskit_node()
+            .is_disabled()
+    );
     harness.get_by_label(NOTE_LABEL).focus();
     harness.run_ok();
     harness.get_by_label(NOTE_LABEL).type_text("  too blue ");
@@ -235,7 +249,12 @@ fn annotate_leaves_a_note_on_the_item_and_its_region() {
         }]
     );
     // The box is empty again.
-    assert!(harness.get_by_label(ADD_NOTE_LABEL).accesskit_node().is_disabled());
+    assert!(
+        harness
+            .get_by_label(ADD_NOTE_LABEL)
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 const NOTE_LABEL: &str = "Add a note";
@@ -257,7 +276,9 @@ fn annotate_without_a_region_notes_the_whole_item_and_needs_an_item() {
     ));
     // An empty slice has nowhere to put a note.
     let mut empty = FakeHost::brand();
-    empty.items.retain(|key, _| !key.starts_with("brand_asset/"));
+    empty
+        .items
+        .retain(|key, _| !key.starts_with("brand_asset/"));
     let harness = run(ANNOTATE, empty, Some(with_asset()));
     assert!(harness.query_by_label(NOTE_LABEL).is_none());
 }
@@ -307,15 +328,28 @@ fn invoke_says_why_it_is_off() {
     // No agent named.
     let yaml = INVOKE.replace("agent: maker, ", "");
     let harness = run(&yaml, FakeHost::brand(), None);
-    assert!(harness.query_by_label("This button names no agent").is_some());
+    assert!(
+        harness
+            .query_by_label("This button names no agent")
+            .is_some()
+    );
     // Nothing bound.
     let mut empty = FakeHost::brand();
-    empty.items.retain(|key, _| !key.starts_with("brand_asset/"));
+    empty
+        .items
+        .retain(|key, _| !key.starts_with("brand_asset/"));
     let harness = run(INVOKE, empty, None);
-    assert!(harness
-        .query_by_label(crate::packs::invoke::NOTHING_TO_ASK)
-        .is_some());
-    assert!(harness.get_by_label("Make it").accesskit_node().is_disabled());
+    assert!(
+        harness
+            .query_by_label(crate::packs::invoke::NOTHING_TO_ASK)
+            .is_some()
+    );
+    assert!(
+        harness
+            .get_by_label("Make it")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 #[test]
@@ -358,7 +392,11 @@ fn run_can_name_its_command_and_its_label_and_says_when_there_is_none() {
     harness.run_ok();
     assert_eq!(harness.state_mut().taken().runs[0].command, "command/other");
     let harness = run(RUN, FakeHost::brand(), None);
-    assert!(harness.query_by_label(crate::packs::invoke::NOTHING_TO_RUN).is_some());
+    assert!(
+        harness
+            .query_by_label(crate::packs::invoke::NOTHING_TO_RUN)
+            .is_some()
+    );
     assert!(harness.get_by_label("Run").accesskit_node().is_disabled());
 }
 
@@ -383,7 +421,12 @@ fn create_emits_one_create_item_and_no_selection_without_a_select_param() {
     assert_eq!(out.submissions.len(), 1);
     // Nothing was waiting to select: the host's confirmation finds nothing
     // to do.
-    assert!(harness.state_mut().view.item_created("brand_asset", "brand_asset/x"));
+    assert!(
+        harness
+            .state_mut()
+            .view
+            .item_created("brand_asset", "brand_asset/x")
+    );
     assert!(harness.state().view.view_state().selections.is_empty());
 }
 
@@ -391,7 +434,11 @@ fn create_emits_one_create_item_and_no_selection_without_a_select_param() {
 fn create_without_a_kind_says_so() {
     let yaml = CREATE.replace("kind: brand_asset, ", "");
     let harness = run(&yaml, FakeHost::brand(), None);
-    assert!(harness.query_by_label("This button names no kind").is_some());
+    assert!(
+        harness
+            .query_by_label("This button names no kind")
+            .is_some()
+    );
 }
 
 const ARRANGE: &str = r#"
@@ -450,9 +497,11 @@ fn arrange_is_off_with_a_reason_when_an_item_refuses_the_field() {
     let mut host = FakeHost::brand();
     host.items.get_mut("brand_asset/logo").unwrap().policy = EditPolicy::Derived;
     let mut harness = run(ARRANGE, host, None);
-    assert!(harness
-        .query_by_label_contains("Cannot reorder: some brand asset items are derived")
-        .is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Cannot reorder: some brand asset items are derived")
+            .is_some()
+    );
     drag_first_row_to_last(&mut harness);
     assert!(harness.state_mut().taken().mutations().is_empty());
 }
@@ -492,9 +541,11 @@ fn the_edit_packs_name_the_fields_they_edit_and_explain_a_refusal() {
     let harness = run(EDIT, FakeHost::brand(), Some(with_asset()));
     // Only the title is an input in the grid; the document is editable.
     assert!(harness.text_input("Primary logo").is_some());
-    assert!(harness
-        .query_by_role_and_label(Role::MultilineTextInput, "Rights notes")
-        .is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::MultilineTextInput, "Rights notes")
+            .is_none()
+    );
     assert!(harness.text_input("Ours").is_some());
     // A derived item is read-only, and both packs say why.
     let mut host = FakeHost::brand();
@@ -537,7 +588,10 @@ fn the_state_key_names_the_instance_and_the_pack() {
             ..SelectionDecl::default()
         },
     );
-    let cx = PackCx { decls: &decls, ..cx };
+    let cx = PackCx {
+        decls: &decls,
+        ..cx
+    };
     state.select("many", vec!["a".into()]);
     let flip = pick(&cx, &state, "many", "b");
     assert_eq!(flip.value.keys(), ["a", "b"]);
