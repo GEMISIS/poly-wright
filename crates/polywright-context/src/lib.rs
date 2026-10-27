@@ -4,7 +4,7 @@
 //! [items](item) (the things), kept as YAML in `.polywright/kinds/` and
 //! `.polywright/items/<kind>/`. Everything that changes them (people
 //! through panels, agents through their proposals, placement, transforms,
-//! the file watcher) does it with a typed [`Mutation`](panel_spec::slice::Mutation)
+//! the file watcher) does it with a typed [`Mutation`]
 //! through one door, [`Store::apply`], which:
 //!
 //! 1. checks it: the kind's schema, the kind's edit policy, the run's

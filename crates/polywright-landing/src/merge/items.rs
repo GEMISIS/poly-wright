@@ -70,11 +70,7 @@ pub(crate) fn merged(base: Option<&[u8]>, ours: &[u8], theirs: &[u8]) -> Option<
         provenance: provenance(&base.provenance, &ours.provenance, &theirs.provenance),
         // Both sides changed it from the base: it is past either.
         version: ours.version.max(theirs.version),
-        annotations: grouped(
-            (&base.annotations, &ours.annotations, &theirs.annotations),
-            |_| String::new(),
-            Some(|one: &Annotation, other: &Annotation| one == other),
-        )?,
+        annotations: notes(&ours.annotations, &theirs.annotations),
         ..ours
     };
     Some(panel_spec::yaml::to_yaml(&item).into_bytes())
@@ -170,6 +166,14 @@ fn added_both<T: PartialEq + Clone>(
     let mut merged = ours.to_vec();
     merged.extend(theirs_added.into_iter().cloned());
     Some(merged)
+}
+
+/// Both sides' notes: ours, then those only theirs has. A note is only
+/// ever added, so neither side's is lost.
+fn notes(ours: &[Annotation], theirs: &[Annotation]) -> Vec<Annotation> {
+    let mut merged = ours.to_vec();
+    merged.extend(theirs.iter().filter(|note| !ours.contains(note)).cloned());
+    merged
 }
 
 /// What made the item: the side that changed it, and the landing side's

@@ -169,3 +169,20 @@ fn what_both_changed_differently_or_isn_t_one_item_does_not_merge() {
     let b = BASE.replace("\"Ember Spark\"", "\"B\"");
     assert_eq!(merged(base, a.as_bytes(), b.as_bytes()), None);
 }
+
+#[test]
+fn notes_both_sides_added_are_all_kept_and_the_version_is_the_later() {
+    let note = |text: &str| {
+        format!(
+            "annotations:\n  - {{ note: {text}, by: {{ type: user }}, at: \"2026-10-26T14:00:00Z\" }}\n"
+        )
+    };
+    let ours = format!("{BASE}{}version: 3\n", note("ours"));
+    let theirs = format!("{BASE}{}version: 5\n", note("theirs"));
+    let both = record(&merged(Some(BASE.as_bytes()), ours.as_bytes(), theirs.as_bytes()).unwrap());
+    let notes: Vec<&str> = both.annotations.iter().map(|n| n.note.as_str()).collect();
+    assert_eq!(notes, ["ours", "theirs"]);
+    assert_eq!(both.version, 5);
+    let same = record(&merged(Some(BASE.as_bytes()), ours.as_bytes(), ours.as_bytes()).unwrap());
+    assert_eq!(same.annotations.len(), 1);
+}
