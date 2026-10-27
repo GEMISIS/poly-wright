@@ -32,7 +32,7 @@ pub use gallery::Gallery;
 pub use graph::GraphView;
 pub use log::Log;
 pub use status::{AgentStatus, Command};
-pub use table::Table;
+pub use table::{Table, cell as cell_text};
 pub use text_doc::TextDoc;
 pub use tree::Tree;
 

@@ -19,6 +19,8 @@ serde_json = { workspace = true }
 # egui_kittest's eframe feature needs eframe with a renderer, which the
 # workspace's eframe (default features) brings.
 eframe = { workspace = true }
+# An in-memory model to validate the specs the tests draw.
+panel-spec = { workspace = true, features = ["test-support"] }
 egui_kittest = { workspace = true }
 
 [lints]

@@ -54,12 +54,10 @@ impl PanelView {
                     .filter(|instance| instance.header)
                     .cloned()
                     .collect();
-                if !header.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for instance in &header {
-                            self.instance(ui, host, instance, theme, false, out);
-                        }
-                    });
+                // One line each: a wrapped row of them would squeeze a
+                // control into what the last one left over.
+                for instance in &header {
+                    self.instance(ui, host, instance, theme, false, out);
                 }
                 let body: Vec<Arc<Instance>> = self
                     .instances
@@ -182,7 +180,7 @@ impl PanelView {
             .state
             .components
             .get("layout")
-            .and_then(|layout| layout.pointer(&format!("/tabs/{}", path.replace('/', "~1"))))
+            .and_then(|layout| layout.get("tabs")?.get(path))
             .and_then(Value::as_u64)
             .map_or(0, |at| at as usize)
             .min(tabs.len().saturating_sub(1));
@@ -194,7 +192,7 @@ impl PanelView {
                 .components
                 .entry("layout".to_owned())
                 .or_insert_with(|| json!({}));
-            layout["tabs"][path.replace('/', "~1")] = json!(at);
+            layout["tabs"][path] = json!(at);
         }
         ui.add_space(theme.gap);
         if let Some(tab) = tabs.get(at) {

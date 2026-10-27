@@ -70,6 +70,7 @@ impl ViewComponent for Gallery {
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("tiles"))
             .max_height(MAX_HEIGHT)
+            .min_scrolled_height((rows as f32 * row_height).min(MAX_HEIGHT))
             .auto_shrink([false, true])
             .show_rows(ui, row_height, rows, |ui, shown| {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);

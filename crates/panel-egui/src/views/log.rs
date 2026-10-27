@@ -96,6 +96,7 @@ impl ViewComponent for Log {
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("entries"))
             .max_height(MAX_HEIGHT)
+            .min_scrolled_height((newest.len() as f32 * ROW).min(MAX_HEIGHT))
             .auto_shrink([false, true])
             .show_rows(ui, ROW, newest.len(), |ui, shown| {
                 for at in shown {

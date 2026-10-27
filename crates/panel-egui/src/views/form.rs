@@ -198,7 +198,8 @@ impl Grid<'_> {
     /// The value to show for `field`: the draft if the user is editing it.
     fn current(&self, field: &Field) -> Value {
         self.state
-            .pointer(&format!("/draft/{}", escape(&field.pointer)))
+            .get("draft")
+            .and_then(|draft| draft.get(&field.pointer))
             .or_else(|| lookup(&self.item.fields, &field.pointer))
             .cloned()
             .unwrap_or(Value::Null)
@@ -223,7 +224,7 @@ impl Grid<'_> {
             .cloned()
             .unwrap_or(Value::Null);
         if let Some(draft) = self.state.get_mut("draft").and_then(Value::as_object_mut) {
-            draft.insert(escape(&field.pointer), value.clone());
+            draft.insert(field.pointer.clone(), value.clone());
         }
         if commit && value != original {
             self.out.edits.push(FieldEdit {
@@ -494,11 +495,6 @@ impl Grid<'_> {
             self.edited(field, value, commit);
         }
     }
-}
-
-/// A JSON Pointer as a key: its slashes would read as a path in `pointer()`.
-fn escape(pointer: &str) -> String {
-    pointer.replace('/', "~1")
 }
 
 #[cfg(test)]

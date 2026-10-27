@@ -187,6 +187,7 @@ impl ViewComponent for Table {
                 egui::ScrollArea::vertical()
                     .id_salt(cx.id.with("rows"))
                     .max_height(MAX_ROWS_HEIGHT)
+                    .min_scrolled_height((order.len() as f32 * ROW).min(MAX_ROWS_HEIGHT))
                     .auto_shrink([false, true])
                     .show_rows(ui, ROW, order.len(), |ui, shown| {
                         for at in shown {

@@ -167,6 +167,7 @@ impl ViewComponent for Tree {
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("rows"))
             .max_height(MAX_HEIGHT)
+            .min_scrolled_height((list.len() as f32 * ROW).min(MAX_HEIGHT))
             .auto_shrink([false, true])
             .show_rows(ui, ROW, list.len(), |ui, shown| {
                 for at in shown {
