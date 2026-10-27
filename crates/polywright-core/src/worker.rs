@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
+use crate::agent_page::{AgentPageCommand, AgentPageEvent};
 use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
@@ -392,6 +393,8 @@ pub enum Command {
     Pipe(PipeCommand),
     /// A request from the file browser.
     Browse(BrowseCommand),
+    /// A request from an agent's page.
+    AgentPage(AgentPageCommand),
 }
 
 pub use crate::creation::{CreationProgress, CreationStep, StepState};
@@ -863,6 +866,8 @@ pub enum Event {
     },
     /// News for the file browser.
     Browse(BrowseEvent),
+    /// News for an agent's page.
+    AgentPage(AgentPageEvent),
     /// What the project's pipeui driver reports: updates, approvals,
     /// diagnostics, agent messages and notifications.
     Pipe(pipeui_core::driver::DriverEvent),

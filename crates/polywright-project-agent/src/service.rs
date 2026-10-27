@@ -541,6 +541,7 @@ impl Service {
             } => self.send_attached(&conversation, text, None, Some(file), attachments),
             Command::Pipe(command) => self.pipe(command),
             Command::Browse(command) => self.browse(command),
+            Command::AgentPage(command) => self.agent_page(command),
         }
     }
 

@@ -7,6 +7,7 @@
 //! [`Cue::Error`] when one fails. The shell plays them only while the window
 //! is in the background and the user turned the chime on.
 
+pub(crate) mod agent_pages;
 pub(crate) mod agents;
 pub(crate) mod alerts;
 pub(crate) mod attachments;
@@ -92,6 +93,8 @@ pub(crate) struct Model {
     pub(crate) panel_versions: panel_versions::PanelVersions,
     /// What the worker said about attachments.
     pub(crate) attachments: attachments::Attachments,
+    /// The agents' pages the user opened.
+    pub(crate) agent_pages: agent_pages::AgentPages,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -131,6 +134,7 @@ impl Default for Model {
             pipes: pipe::Pipes::default(),
             panel_versions: panel_versions::PanelVersions::default(),
             attachments: attachments::Attachments::default(),
+            agent_pages: agent_pages::AgentPages::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
@@ -278,6 +282,7 @@ impl Model {
             Event::PipePanels(panels) => self.pipes.listed(panels),
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
+            Event::AgentPage(event) => self.agent_pages.apply(event),
             Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
             Event::AttachmentStaged { id, attachment } => self.attachments.staged(id, attachment),
             Event::AttachmentPicture { sha256, picture } => {
@@ -529,7 +534,8 @@ impl Model {
             | Command::StageAttachment { .. }
             | Command::LoadAttachmentPicture { .. }
             | Command::Pipe(_)
-            | Command::Browse(_) => {}
+            | Command::Browse(_)
+            | Command::AgentPage(_) => {}
         }
     }
 
@@ -627,6 +633,7 @@ impl Model {
             Command::StageAttachment { .. } => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
+            Command::AgentPage(command) => self.agent_pages.sent(command),
         }
     }
 
@@ -645,6 +652,7 @@ impl Model {
         self.ledger.loading = false;
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
+        self.agent_pages.worker_stopped(WORKER_STOPPED);
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
         self.browse.worker_stopped();

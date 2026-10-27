@@ -440,6 +440,7 @@ impl ChatState {
             | Event::PanelVersionPreview { .. }
             | Event::PanelsBuilding { .. }
             | Event::Browse(_)
+            | Event::AgentPage(_)
             | Event::AttachmentStaged { .. }
             | Event::AttachmentPicture { .. }
             | Event::Pipe(_)

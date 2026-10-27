@@ -86,6 +86,15 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
         Page::History => built_in("History", HISTORY_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
         Page::Agents => built_in("Agents", agents::INTRO, shell::READING_WIDTH),
+        // An agent's page draws its own hero under a breadcrumb.
+        Page::Agent(_) => PageFrame {
+            title: None,
+            description: None,
+            tag: None,
+            panel: None,
+            ask_about: None,
+            max_width: shell::READING_WIDTH,
+        },
         Page::File(path) => PageFrame {
             title: Some(editor::file_name(path).to_owned()),
             description: Some(path.clone()),
@@ -357,6 +366,7 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::History => history::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out, ctx.wall),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
+        Page::Agent(id) => agents::page::show(ui, &id, ctx.model, ctx.ui_state, &mut out, ctx.wall),
         Page::Panel(id) => panel_body(ui, ctx, &id),
         Page::File(path) => editor::show(ui, ctx, &path),
     }

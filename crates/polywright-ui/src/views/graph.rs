@@ -58,6 +58,25 @@ pub(crate) fn show(ui: &mut Ui, key: Id, source: &str, root: &Path) -> Vec<OpenR
     show_element(ui, key, &graph, root)
 }
 
+/// Draw the pipeui graph `graph` (a [`pipeui_core::wellknown::GRAPH`]
+/// value), `height` points tall, keeping its view under `key`. Returns the
+/// node the user clicked this frame, by id.
+pub(crate) fn show_graph(ui: &mut Ui, key: Id, graph: &Value, height: u32) -> Option<String> {
+    let element = json!({"kind": "graph", "fit": true, "height": height});
+    let value = Payload::json_as(
+        pipeui_egui::decode::mime(pipeui_core::wellknown::GRAPH),
+        graph,
+    );
+    let values = [("shown", "value", value)];
+    let events = show_panel(ui, key, &document(&element), Path::new(""), &values, None);
+    events
+        .into_iter()
+        .filter(|event| event.port == "click")
+        .filter_map(|event| event.signal.from_json::<Value>().ok())
+        .filter(|click| click["value"]["on"] == "node")
+        .find_map(|click| click["hit"].as_str().map(str::to_owned))
+}
+
 /// Draw the pipeui `element` (one whose `open` the panel pipes to an open
 /// sink, such as a graph or a tree), keeping its view under `key`, with
 /// paths under `root`. Returns what the user asked to open this frame.
