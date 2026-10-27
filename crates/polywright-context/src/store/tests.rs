@@ -482,6 +482,7 @@ fn edit_policies_hold_derived_referenced_and_locked_items() {
     mira.derivation = Some(Derivation {
         transform: "tf.x".into(),
         inputs: vec![],
+        config: Default::default(),
     });
     backend.save_item(&mira).unwrap();
     let computed = store

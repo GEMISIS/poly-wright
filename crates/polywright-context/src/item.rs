@@ -140,6 +140,9 @@ pub struct Derivation {
     /// Its inputs, in order.
     #[serde(default)]
     pub inputs: Vec<DerivationInput>,
+    /// The params it ran with (`{"size": 64}`); empty when it took none.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub config: Map<String, Value>,
 }
 
 /// One input of a [`Derivation`].
