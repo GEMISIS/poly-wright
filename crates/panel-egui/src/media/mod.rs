@@ -1,0 +1,158 @@
+//! The media views: pictures, frames, tiles, timelines and surfaces.
+//!
+//! - [`ImageCanvas`] (`view.image_canvas`): a picture fitted in a dark
+//!   well, with its working copy's layers composited over it, pan and
+//!   zoom, and the strokes and regions the user drags out.
+//! - [`SpriteSheet`] and [`Animation`] (`view.sprite_sheet`,
+//!   `view.animation`): a sprite's frames as a strip, and played.
+//! - [`TileGrid`] (`view.tile_grid`): cells drawn from linked tiles.
+//! - [`Lanes`] and [`Audio`] (`view.lanes`, `view.audio`): clips on lanes
+//!   over time, and a sound's waveform, with a playhead.
+//! - [`Video`], [`Model3d`], [`PreviewFrame`] and [`Web`]: rectangles the
+//!   host fills with frames ([`crate::ViewHost::frame`]) or puts a native
+//!   surface over ([`crate::FrameOutput::surfaces`]).
+//!
+//! Every picture comes from the host, decoded off the frame; nothing here
+//! blocks or reads a file.
+
+mod canvas;
+mod composite;
+mod frames;
+mod surface;
+mod tiles;
+mod timeline;
+
+use egui::{Rect, Ui, Vec2, vec2};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
+
+use crate::theme::Theme;
+use crate::view::{ViewComponent, ViewCx};
+
+pub use canvas::{ImageCanvas, MAX_HEIGHT, MIN_HEIGHT, STALE, Viewport};
+pub use composite::{fitted_size, shrink};
+pub use frames::{Animation, Frame, SpriteSheet, frame_at, frames_of};
+pub use surface::{Model3d, PreviewFrame, Video, Web};
+pub use tiles::TileGrid;
+pub use timeline::{Audio, Lanes};
+
+/// Every media view.
+pub fn views() -> Vec<Box<dyn ViewComponent>> {
+    vec![
+        Box::new(ImageCanvas),
+        Box::new(SpriteSheet),
+        Box::new(Animation),
+        Box::new(TileGrid),
+        Box::new(Lanes),
+        Box::new(Audio),
+        Box::new(Video),
+        Box::new(Model3d),
+        Box::new(PreviewFrame),
+        Box::new(Web),
+    ]
+}
+
+/// What a picture says when it has no file yet.
+pub const NO_PICTURE: &str = "No picture yet";
+
+/// The item and part a slice shows a file of: an asset slice's part, or an
+/// item's first part whose media type starts with `mime` (any part when
+/// the item has no typed ones). The part may not be made yet.
+pub fn file_of<'a>(slice: &'a ModelSlice, mime: &str) -> Option<(&'a SliceItem, &'a SlicePart)> {
+    match slice {
+        ModelSlice::Asset { item, slot } => Some((item, item.part(slot)?)),
+        ModelSlice::Item { item } => item
+            .parts
+            .iter()
+            .find(|part| {
+                part.mime
+                    .as_deref()
+                    .is_none_or(|have| have.starts_with(mime))
+            })
+            .map(|part| (item, part)),
+        _ => None,
+    }
+}
+
+/// Whether a part's file is there to show.
+pub fn is_made(part: &SlicePart) -> bool {
+    !matches!(part.status, PartStatus::Missing)
+}
+
+/// The file's name, for captions: the last piece of its path, else its
+/// slot.
+pub fn file_name(part: &SlicePart) -> &str {
+    part.path
+        .as_deref()
+        .and_then(|path| path.rsplit('/').next())
+        .unwrap_or(&part.slot)
+}
+
+/// The true pixel size of the picture in `slot` of `item`: the host's
+/// word, else its decoded pixels', else the texture's.
+pub fn picture_size(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    item: &str,
+    slot: &str,
+    texture: Option<egui::TextureId>,
+) -> Option<[u32; 2]> {
+    cx.host
+        .image_size(item, slot)
+        .or_else(|| cx.host.raster(item, slot).map(|r| [r.width, r.height]))
+        .or_else(|| {
+            let id = texture?;
+            let manager = ui.ctx().tex_manager();
+            let size = manager.read().meta(id)?.size;
+            Some([size[0] as u32, size[1] as u32])
+        })
+}
+
+/// The largest rect of aspect `shape` (width over height) centered in
+/// `rect`.
+pub fn contained(shape: f32, rect: Rect) -> Rect {
+    let fits = rect.width().max(1.0) / rect.height().max(1.0);
+    let size = if shape > fits {
+        vec2(rect.width(), rect.width() / shape)
+    } else {
+        vec2(rect.height() * shape, rect.height())
+    };
+    Rect::from_center_size(rect.center(), size)
+}
+
+/// A size's shape, width over height.
+pub fn aspect(size: Vec2) -> f32 {
+    size.x.max(1.0) / size.y.max(1.0)
+}
+
+/// The dark, rounded well pictures are shown in.
+pub fn well(ui: &Ui, theme: &Theme, rect: Rect) {
+    ui.painter()
+        .rect_filled(rect, theme.radius, theme.inset.gamma_multiply(0.6));
+}
+
+/// A quiet note centered in `rect`, readable by screen readers.
+pub fn note(ui: &mut Ui, theme: &Theme, rect: Rect, text: &str) {
+    let inner = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 24.0));
+    ui.put(
+        inner,
+        egui::Label::new(egui::RichText::new(text).color(theme.text_tertiary)).truncate(),
+    );
+}
+
+/// A small colored pill with `text`, in a row of badges.
+pub fn badge(ui: &mut Ui, theme: &Theme, text: &str, color: egui::Color32) {
+    egui::Frame::NONE
+        .fill(color.gamma_multiply(0.18))
+        .corner_radius(theme.radius)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(theme.caption_size)
+                    .color(color),
+            );
+        });
+}
+
+#[cfg(test)]
+mod tests;

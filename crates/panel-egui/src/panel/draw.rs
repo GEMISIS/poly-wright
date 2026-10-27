@@ -19,6 +19,7 @@ use crate::enforce::{apply_write, enforce};
 use crate::fields::humanize;
 use crate::host::{FrameOutput, PanelHost, Submission};
 use crate::pack::{PackCx, PackOutput};
+use crate::playback;
 use crate::states;
 use crate::theme::Theme;
 use crate::view::{Props, ViewCx, ViewNeeds, ViewResponse, panel_origin};
@@ -296,6 +297,23 @@ impl PanelView {
                 .collect();
             let hint = self.empty_hint(instance);
             let id = Id::unique((&self.spec.panel_id, &instance.id));
+            let region = instance
+                .packs
+                .iter()
+                .filter(|attached| attached.spec.selects_region)
+                .filter_map(|attached| attached.pack.param_str("into"))
+                .find_map(|name| self.state.region(name).cloned());
+            let saved = self
+                .state
+                .playback
+                .get(&instance.id)
+                .copied()
+                .unwrap_or_default();
+            let playback = playback::live(ui.ctx(), id.with("clock"), saved);
+            if playback.playing {
+                ui.ctx().request_repaint();
+            }
+            let binding = instance.binding.as_ref();
             let mut response = ViewResponse::default();
             if let Some(component) = &instance.component {
                 let view = registry.view_or_none(component);
@@ -311,11 +329,17 @@ impl PanelView {
                     needs: &needs,
                     selected: &selected,
                     empty_hint: &hint,
+                    region: region.as_ref(),
+                    playback,
                 };
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
                 if !state.is_null() {
                     self.state.components.insert(instance.id.clone(), state);
                 }
+            }
+            if let Some(mut surface) = response.surface.clone() {
+                surface.component = instance.id.clone();
+                out.surfaces.push(surface);
             }
             let mut outputs: Vec<(usize, PackOutput)> = Vec::new();
             for (at, attached) in instance.packs.iter().enumerate() {
@@ -326,6 +350,8 @@ impl PanelView {
                     id: id.with(&attached.spec.id),
                     attached: &attached.pack,
                     decls: &self.spec.selections,
+                    binding,
+                    playback,
                 };
                 let behavior = registry.pack_or_none(&attached.spec.id);
                 outputs.push((
@@ -345,6 +371,8 @@ impl PanelView {
                         id: id.with(&attached.spec.id),
                         attached: &attached.pack,
                         decls: &self.spec.selections,
+                        binding,
+                        playback,
                     };
                     registry
                         .pack_or_none(&attached.spec.id)
@@ -364,6 +392,8 @@ impl PanelView {
                             id: id.with((&attached.spec.id, "affordance")),
                             attached: &attached.pack,
                             decls: &self.spec.selections,
+                            binding,
+                            playback,
                         };
                         let output = registry.pack_or_none(&attached.spec.id).affordances(
                             ui,

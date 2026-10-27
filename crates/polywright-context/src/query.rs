@@ -58,6 +58,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
                 Some(FileStatus::Changed { .. }) => PartStatus::Stale,
                 Some(FileStatus::Missing) => PartStatus::Missing,
             },
+            working: None,
         })
         .collect();
     let policy = catalog

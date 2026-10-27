@@ -2,8 +2,10 @@
 //!
 //! Dragging a row or tile to a new place writes the new order into the
 //! order field the pack names (`field:`, `order` by default), one
-//! `SetField` for each item whose place changed, as one batch. It is off,
-//! with its reason, when an item's edit policy refuses the field.
+//! `SetField` for each item whose place changed, as one batch. On a
+//! timeline, dragging a clip writes its new start (the field the view
+//! reports). It is off, with its reason, when an item's edit policy
+//! refuses the field.
 
 use egui::Ui;
 use panel_spec::PackRef;
@@ -12,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::pack::{ControllerPack, PackCx, PackOutput};
 use crate::packs::reason;
-use crate::view::{Reorder, ViewNeeds, ViewResponse};
+use crate::view::{FieldEdit, Reorder, ViewNeeds, ViewResponse};
 
 /// The field the order is kept in when the pack names none.
 pub const ORDER_FIELD: &str = "order";
@@ -58,6 +60,30 @@ pub fn moves(keys: &[(String, Option<i64>)], reorder: &Reorder, field: &str) -> 
         .collect()
 }
 
+/// The `SetField` that puts an item where it was dragged (a clip to its
+/// new start), unless its edit policy refuses.
+fn place(slice: &ModelSlice, placed: &FieldEdit) -> PackOutput {
+    let policy = match slice {
+        ModelSlice::Collection { items } => items
+            .iter()
+            .find(|item| item.key == placed.item)
+            .map(|item| item.policy),
+        ModelSlice::Item { item } => Some(item.policy),
+        _ => None,
+    };
+    if !policy.is_some_and(|policy| policy.permits(MutationKind::SetField)) {
+        return PackOutput::default();
+    }
+    PackOutput {
+        mutations: vec![Mutation::SetField {
+            item: placed.item.clone(),
+            path: placed.path.clone(),
+            value: placed.value.clone(),
+        }],
+        ..PackOutput::default()
+    }
+}
+
 impl ControllerPack for Arrange {
     fn id(&self) -> &'static str {
         "ctl.arrange"
@@ -92,6 +118,9 @@ impl ControllerPack for Arrange {
         slice: &ModelSlice,
         response: &ViewResponse,
     ) -> PackOutput {
+        if let Some(placed) = &response.placed {
+            return place(slice, placed);
+        }
         let (ModelSlice::Collection { items }, Some(reorder)) = (slice, &response.reorder) else {
             return PackOutput::default();
         };

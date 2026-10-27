@@ -145,6 +145,8 @@ fn a_field_the_form_cannot_edit_is_never_an_input() {
                 needs: &needs,
                 selected: &[],
                 empty_hint: "",
+                region: None,
+                playback: Default::default(),
             };
             let mut out = ViewResponse::default();
             sync_drafts(state, &item);

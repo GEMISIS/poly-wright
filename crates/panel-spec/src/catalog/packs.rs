@@ -205,11 +205,14 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         pack(
             "ctl.sprite_frames",
-            "Add, remove, reorder and retime frames",
+            "Add, remove, reorder and retime frames (a duplicate shares its frame's picture)",
             &["view.sprite_sheet", "view.animation"],
-            &[SetField, AddLink, RemoveLink, CreateItem],
+            &[SetField, AddLink, RemoveLink, CreateItem, SetAsset],
             None,
-            none(),
+            object(
+                json!({"asset": {"type": "string"}, "duration_field": {"type": "string"}, "order_field": {"type": "string"}}),
+                &[],
+            ),
         ),
         pack(
             "ctl.transport",
@@ -232,7 +235,10 @@ pub fn packs() -> Vec<PackSpec> {
             &["view.tile_grid"],
             &[SetField],
             Some(one_of(vec![Shape::Grid, record()])),
-            field(),
+            object(
+                json!({"field": {"type": "string"}, "link": {"type": "string"}, "asset": {"type": "string"}}),
+                &[],
+            ),
         ),
         standalone(pack(
             "ctl.run",

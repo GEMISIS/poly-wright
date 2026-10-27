@@ -2,8 +2,8 @@
 //! [`ViewComponent`] per catalog id, plus the small things they share.
 //!
 //! The media views (image canvas, sprite sheet, animation, tile grid,
-//! lanes, audio, video, 3D model, preview frame, web) are registered the
-//! same way by the crate that draws them: [`crate::Registry::add_view`].
+//! lanes, audio, video, 3D model, preview frame, web) are in
+//! [`crate::media`] and listed here too.
 
 mod chart;
 mod chart_plot;
@@ -38,7 +38,7 @@ pub use tree::Tree;
 
 /// Every view this crate draws.
 pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
-    vec![
+    let mut all: Vec<Box<dyn ViewComponent>> = vec![
         Box::new(FieldGrid),
         Box::new(ItemCard),
         Box::new(Table),
@@ -51,7 +51,9 @@ pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
         Box::new(Diagram),
         Box::new(AgentStatus),
         Box::new(Command),
-    ]
+    ];
+    all.extend(crate::media::views());
+    all
 }
 
 /// Field names that title an item, in the order they are tried.
