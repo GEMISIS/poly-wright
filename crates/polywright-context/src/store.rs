@@ -36,6 +36,7 @@ use crate::item::ItemRecord;
 use crate::kind::KindDef;
 use crate::log::{LandingUndo, Log};
 use crate::registry::Candidate;
+use crate::working::StackLayer;
 
 mod commit;
 mod ops;
@@ -188,6 +189,11 @@ pub struct Applied {
     pub reused: Option<String>,
     /// For a merge, the fields both items had differently.
     pub conflicts: Vec<FieldConflict>,
+    /// For a merge, the duplicate's working copies left on it, as
+    /// `kind/id#slot`: they sit on another version of the file than the
+    /// survivor's, so the conflict resolver offers a rebase.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_working: Vec<String>,
 }
 
 /// Why a change was not made.
@@ -353,9 +359,8 @@ impl Store {
     /// Check `envelope`'s change and apply it, or say why not.
     pub fn apply(&self, envelope: Envelope) -> Result<Applied, Refusal> {
         let _writing = write_lock();
-        let (applied, changed) = ops::apply(self.backend(), &self.inner.log, &envelope)?;
-        self.inner.bus.send(changed);
-        Ok(applied)
+        let result = ops::apply(self.backend(), &self.inner.log, &envelope);
+        announced(&self.inner.bus, &envelope, result)
     }
 
     /// Check each of `envelopes` and apply it, in order, as one batch from
@@ -458,6 +463,37 @@ impl Store {
             .unwrap_or_else(PoisonError::into_inner) = Some(handler);
     }
 
+    /// `item`'s file in the asset `slot` with the visible layers of its
+    /// working copy on top, as panels render it (the file alone when it
+    /// has no copy). The file itself is untouched until
+    /// [`Mutation::CommitAsset`].
+    pub fn composite(&self, item: &str, slot: &str) -> Result<image::RgbaImage, Refusal> {
+        ops::working::composite(self.backend(), item, slot)
+    }
+
+    /// The layers of `item`'s working copy of `slot`, bottom first,
+    /// payloads and all, for an agent that asks for the stack rather than
+    /// the composite; none when it has no copy.
+    pub fn layers(&self, item: &str, slot: &str) -> Result<Vec<StackLayer>, Refusal> {
+        ops::working::stack(self.backend(), item, slot)
+    }
+
+    /// For the file watcher: mark `item`'s working copy of `slot` stale
+    /// when its file is no longer the version the copy sits on (and not
+    /// stale once it is again), announcing the item when that changed.
+    /// Whether the copy is stale now (`false` when there is none).
+    pub fn mark_stale_if_changed(&self, item: &str, slot: &str) -> Result<bool, Refusal> {
+        let _writing = write_lock();
+        let (stale, changed) = ops::working::sync_stale(self.backend(), item, slot)?;
+        if changed {
+            self.inner.bus.send(Changed {
+                keys: vec![item.to_owned()],
+                ..Changed::default()
+            });
+        }
+        Ok(stale)
+    }
+
     /// Hear about every change from now on.
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<Changed> {
         self.inner.bus.subscribe()
@@ -475,6 +511,33 @@ impl Store {
             self.inner.bus.send(changed.clone());
         }
         changed
+    }
+}
+
+/// Announce what `result` changed on `bus`: what it applied, or for a
+/// commit refused as stale, the item (its copy was just marked stale).
+fn announced(
+    bus: &Bus,
+    envelope: &Envelope,
+    result: Result<(Applied, Changed), Refusal>,
+) -> Result<Applied, Refusal> {
+    match result {
+        Ok((applied, changed)) => {
+            bus.send(changed);
+            Ok(applied)
+        }
+        Err(refusal) => {
+            if let (Refusal::Rejected(error), Mutation::CommitAsset { item, .. }) =
+                (&refusal, &envelope.mutation)
+                && error.code == ErrorCode::StaleWorkingCopy
+            {
+                bus.send(Changed {
+                    keys: vec![item.clone()],
+                    ..Changed::default()
+                });
+            }
+            Err(refusal)
+        }
     }
 }
 
@@ -524,9 +587,8 @@ pub fn apply(backend: &dyn ItemStore, envelope: Envelope) -> Result<Applied, Ref
     let root = backend.project_root();
     let log = Log::for_root(root.as_deref());
     let _writing = write_lock();
-    let (applied, changed) = ops::apply(backend, &log, &envelope)?;
-    Bus::for_root(root.as_deref()).send(changed);
-    Ok(applied)
+    let result = ops::apply(backend, &log, &envelope);
+    announced(&Bus::for_root(root.as_deref()), &envelope, result)
 }
 
 /// [`Store::apply_record`] on a borrowed `backend` (see [`apply`]).

@@ -9,6 +9,7 @@
 //!   mime_types.toml          the project's own mime rows, `[mime_types]`
 //!   local/blobs/<sha256>     bytes not yet kept as a project file
 //!   local/log/<yyyy-mm>.jsonl the mutation log (see [`crate::log`])
+//!   local/working/<kind>/<id>/<slot>/copy.yaml a working copy (see [`crate::working`])
 //! ```
 //!
 //! Reading is open to anyone. Writing a kind or an item takes a
@@ -24,6 +25,7 @@ use panel_spec::path::ProjectPath;
 use crate::files;
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
+use crate::working::{self, WorkingCopy};
 
 mod adopted;
 mod fs;
@@ -135,6 +137,40 @@ pub trait ItemStore: Send + Sync {
     /// parts' files are, and the mutation log.
     fn project_root(&self) -> Option<PathBuf> {
         None
+    }
+    /// The working copy of `key`'s asset `slot`, or `None` when it has
+    /// none. Kept in the project's `local/working/` (see
+    /// [`crate::working`]); a store not on disk keeps none.
+    fn load_working(&self, key: &ItemKey, slot: &str) -> Result<Option<WorkingCopy>, StoreError> {
+        working::load(self.project_root().as_deref(), key, slot)
+    }
+    /// Write the working copy of `key`'s asset `slot`, or remove it for
+    /// `None`.
+    fn write_working(
+        &self,
+        key: &ItemKey,
+        slot: &str,
+        copy: Option<&WorkingCopy>,
+        token: WriteToken,
+    ) -> Result<(), StoreError> {
+        let _ = token;
+        working::save(self.project_root().as_deref(), key, slot, copy)
+    }
+    /// The bytes of the project file `path`, or `None` when it is not
+    /// there (or the store is not on disk).
+    fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
+        working::read_file(self.project_root().as_deref(), path)
+    }
+    /// Replace the project file `path` with `bytes`, atomically: a
+    /// committed working copy's new version.
+    fn write_file(
+        &self,
+        path: &ProjectPath,
+        bytes: &[u8],
+        token: WriteToken,
+    ) -> Result<(), StoreError> {
+        let _ = token;
+        working::write_file(self.project_root().as_deref(), path, bytes)
     }
 }
 

@@ -2,6 +2,8 @@
 //! entry, so the undo is itself undoable and History reads in order.
 
 use panel_spec::error::ErrorCode;
+use leviath_core::mime::sha256_hex;
+use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use serde_json::Value;
 
@@ -12,6 +14,7 @@ use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::KindId;
 use crate::log::{Entry, LandingUndo, LandingUndoneEntry, Log, MutationEntry, Prior};
+use crate::working::WorkingCopy;
 
 /// Undo the entry `seq` of `log` as `actor` (see [`super::Store::undo`]).
 pub(super) fn undo(
@@ -107,9 +110,83 @@ fn restore(
                     return Err(Refusal::rejected(ErrorCode::SchemaViolation, message));
                 }
             },
+            Prior::Working {
+                key,
+                slot,
+                copy,
+                after_rev,
+            } => writes.push(working_back(backend, key, slot, copy, *after_rev, force)?),
+            Prior::File {
+                path,
+                sha256,
+                after_sha256,
+            } => writes.push(file_back(backend, path, sha256, after_sha256, force)?),
         }
     }
     Ok((undoing(entry), Plan::new(writes)))
+}
+
+/// The write that puts `key`'s working copy of `slot` back to `copy`, one
+/// revision past whatever it is at now. Held when it changed since the
+/// entry left it at `after_rev`, unless `force`.
+fn working_back(
+    backend: &dyn ItemStore,
+    key: &str,
+    slot: &str,
+    copy: &Option<Box<WorkingCopy>>,
+    after_rev: Option<u64>,
+    force: bool,
+) -> Result<Write, Refusal> {
+    let parsed = ItemKey::parse(key)
+        .map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
+    let now = backend.load_working(&parsed, slot)?.map(|copy| copy.rev);
+    if !force && now != after_rev {
+        return Err(Refusal::Held {
+            item: key.to_owned(),
+            base: after_rev.unwrap_or(0),
+            current: now.unwrap_or(0),
+        });
+    }
+    let copy = copy.clone().map(|mut back| {
+        back.rev = now.unwrap_or(0).max(back.rev) + 1;
+        back
+    });
+    Ok(Write::Working {
+        key: parsed,
+        slot: slot.to_owned(),
+        copy,
+    })
+}
+
+/// The write that puts the bytes the blob cache keeps as `sha256` back in
+/// the file `path`. Refused as stale when the file changed since the entry
+/// left it at `after_sha256`, unless `force`.
+fn file_back(
+    backend: &dyn ItemStore,
+    path: &str,
+    sha256: &str,
+    after_sha256: &str,
+    force: bool,
+) -> Result<Write, Refusal> {
+    let parsed = ProjectPath::new(path)
+        .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))?;
+    let now = backend.read_file(&parsed)?.map(|bytes| sha256_hex(&bytes));
+    if !force && now.as_deref() != Some(after_sha256) {
+        return Err(Refusal::rejected(
+            ErrorCode::StaleWorkingCopy,
+            format!("{path} changed since; undoing would lose that change"),
+        ));
+    }
+    match backend.load_blob(sha256)? {
+        Some(bytes) => Ok(Write::File {
+            path: parsed,
+            bytes,
+        }),
+        None => Err(Refusal::rejected(
+            ErrorCode::AssetUnavailable,
+            format!("the version of {path} to put back ({sha256}) is not in the blob cache"),
+        )),
+    }
 }
 
 /// The prior record of `key` in `entry`, when it had one.

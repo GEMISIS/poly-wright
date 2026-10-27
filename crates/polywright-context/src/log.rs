@@ -29,6 +29,7 @@ use crate::backend::{LOG_DIR, StoreError, io, list_files};
 use crate::files;
 use crate::item::ItemRecord;
 use crate::kind::KindDef;
+use crate::working::{CommitRecord, WorkingCopy};
 
 /// A log file's extension.
 const LOG_EXTENSION: &str = "jsonl";
@@ -51,6 +52,27 @@ pub enum Prior {
         /// Its definition before.
         def: Option<Box<KindDef>>,
     },
+    /// An item's working copy of an asset slot; `None` when it had none.
+    Working {
+        /// The item, `kind/id`.
+        key: String,
+        /// The asset slot.
+        slot: String,
+        /// The copy before.
+        copy: Option<Box<WorkingCopy>>,
+        /// The copy's revision after (`None` when removed), so undo can
+        /// tell it changed since.
+        after_rev: Option<u64>,
+    },
+    /// A project file's bytes, kept in the blob cache.
+    File {
+        /// The file.
+        path: String,
+        /// The SHA-256 of its bytes before, in the blob cache.
+        sha256: String,
+        /// The SHA-256 of its bytes after.
+        after_sha256: String,
+    },
 }
 
 impl Prior {
@@ -59,7 +81,10 @@ impl Prior {
     pub fn item(&self, key: &str) -> Option<&ItemRecord> {
         match self {
             Prior::Item { key: own, record } if own == key => record.as_deref(),
-            Prior::Item { .. } | Prior::Kind { .. } => None,
+            Prior::Item { .. }
+            | Prior::Kind { .. }
+            | Prior::Working { .. }
+            | Prior::File { .. } => None,
         }
     }
 }
@@ -80,6 +105,10 @@ pub struct MutationEntry {
     /// For a whole record saved at once, each change it made, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Mutation>,
+    /// For a committed working copy: the file, its old and new SHA-256
+    /// (the old bytes are in the blob cache) and the layers flattened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<CommitRecord>,
     /// Every record it touched, as it was before.
     pub inverse: Vec<Prior>,
     /// The items it touched, by `kind/id`.
