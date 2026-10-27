@@ -33,7 +33,9 @@
 //! accepted; each panel is critiqued once, so a repair costs one more
 //! check. A panel accepted after that is drawn again for its preview only
 //! ([`Service::preview_panel`]). The look runs off the builder's polling
-//! thread, so a slow model never holds up the other panels.
+//! thread, so a slow model never holds up the other panels. A bug in it,
+//! the camera's or another, is contained: the check is still answered,
+//! with the look unjudged.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -45,6 +47,7 @@ use leviath_core::mime::{Blob, MimeRegistry, Part};
 use pipeui_core::compile::Compiled;
 use pipeui_core::engine::Update;
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
+use polywright_core::contain;
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde::Deserialize;
 use serde_json::json;
@@ -390,7 +393,16 @@ impl Service {
         let runtime = self.runtime.clone();
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
-            look.run(&runtime);
+            let (work, id, judge) = (look.work.clone(), look.panel.id.clone(), look.judge.clone());
+            // A bug in the look, the camera's or another, still answers the
+            // check, so it never waits on it.
+            if let Err(panic) = contain::catch(|| look.run(&runtime)) {
+                tracing::error!(panel = %id, %panic, "a bug in a panel's look was contained");
+                if let Some(hash) = judge {
+                    let why = format!("PolyWright hit a bug looking at it: {panic}");
+                    look_desk::write_verdict(&work, &id, &LookVerdict::unjudged(&hash, &why));
+                }
+            }
         });
     }
 }

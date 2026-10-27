@@ -79,7 +79,7 @@ pub(crate) struct PolyRunner {
     /// The project root.
     pub(crate) root: PathBuf,
     /// Where processes are awaited.
-    pub(crate) runtime: Handle,
+    pub(crate) jobs: super::Jobs,
     /// The service.
     pub(crate) host: Arc<dyn RunHost>,
     /// What the user always allowed.
@@ -124,7 +124,7 @@ impl CommandRunner for PolyRunner {
         // A crashed live app's restart spawns under its first run's
         // approval, never asking: note its node here too.
         self.nodes.note(run, &command.panel, &command.node);
-        let mut child = start(&self.root, command, &self.runtime)?;
+        let mut child = start(&self.root, command, self.jobs.runtime())?;
         let pid = child.id().expect("a child that just started has an id");
         (self.launched)(run, pid);
         let stop = Arc::new(Stop {
@@ -137,11 +137,11 @@ impl CommandRunner for PolyRunner {
         let (host, nodes, runtime) = (
             Arc::clone(&self.host),
             Arc::clone(&self.nodes),
-            self.runtime.clone(),
+            self.jobs.runtime().clone(),
         );
         let timeout = command.timeout_ms.map(Duration::from_millis);
         let stopping = Arc::clone(&stop);
-        self.runtime.spawn_blocking(move || {
+        self.jobs.run("running a panel's command", move || {
             let stdout = child.stdout.take().expect("stdout is piped");
             let stderr = child.stderr.take().expect("stderr is piped");
             let exit = runtime.block_on(async move {

@@ -20,6 +20,7 @@ use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
 use polywright_core::attachment::StagedAttachment;
+use polywright_core::contain;
 use polywright_core::conversation::{
     Answer, Attachment, FileContext, Message, MessageContent, NoticeTone, Question, Role,
 };
@@ -105,6 +106,8 @@ pub(crate) enum End {
     Cancelled,
     /// The model call failed.
     Failed(ReasonerError),
+    /// PolyWright hit a bug driving it, which the panic said.
+    Bug(String),
 }
 
 impl Service {
@@ -473,7 +476,8 @@ impl Service {
     fn run_loop(self: &Arc<Self>, id: &ConversationId, first: Turn) {
         let mut next = Some(first);
         while let Some(turn) = next {
-            let end = self.drive(id, &turn);
+            // A bug in driving the turn ends just the turn.
+            let end = contain::catch(|| self.drive(id, &turn)).unwrap_or_else(End::Bug);
             next = self.end_turn(id, &turn, end);
         }
     }
@@ -599,6 +603,12 @@ impl Service {
             End::Failed(error) => {
                 let message = error.to_string();
                 (Some(explain(&error)), ActivityOutcome::Failed { message })
+            }
+            End::Bug(panic) => {
+                tracing::error!(%panic, "a bug in a turn was contained");
+                let notice = contain::bug("the agent was working", "");
+                let message = format!("PolyWright hit a bug: {panic}");
+                (Some(notice), ActivityOutcome::Failed { message })
             }
         };
         let conversation = conversation(&mut state, id);
@@ -732,6 +742,10 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
         ReasonerError::Protocol(detail) => format!(
             "The model API answered with something PolyWright did not understand ({detail}). \
              Try again; if it keeps happening, check for a PolyWright update."
+        ),
+        ReasonerError::Bug(detail) => format!(
+            "PolyWright hit a bug while calling the model ({detail}). Try again; a crash report \
+             was saved, and Help > Report a Bug… can include it."
         ),
     }
 }

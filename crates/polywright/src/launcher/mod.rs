@@ -365,7 +365,8 @@ impl Launcher {
 }
 
 /// Serve `endpoint` until the UI's link is dropped. A slow command runs on
-/// a thread of its own and answers when it is done.
+/// a thread of its own and answers when it is done. A panic while handling
+/// one command fails just that command ([`Launcher::contained`]).
 pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
     let launcher = Arc::new(Launcher::new(parts));
     while let Some(command) = endpoint.recv() {
@@ -373,17 +374,76 @@ pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
             let launcher = Arc::clone(&launcher);
             let emitter = endpoint.emitter();
             std::thread::spawn(move || {
-                for event in launcher.handle(command) {
+                for event in launcher.contained(command) {
                     emitter.emit(event);
                 }
             });
             continue;
         }
-        for event in launcher.handle(command) {
+        for event in launcher.contained(command) {
             endpoint.emit(event);
         }
     }
     tracing::debug!("the launcher stopped: the UI closed its link");
+}
+
+impl Launcher {
+    /// [`Launcher::handle`]. A panic while handling `command` is a bug in
+    /// PolyWright: it fails just this command, as a refusal of what it was
+    /// about (a bug report's bundle as one that wasn't built), and the
+    /// launcher goes on to the next.
+    pub fn contained(&self, command: LauncherCommand) -> Vec<LauncherEvent> {
+        let (about, named) = (
+            bug_subject(&command),
+            polywright_core::contain::named(&command),
+        );
+        let handled = polywright_core::contain::catch(|| self.handle(command));
+        handled.unwrap_or_else(|panic| {
+            tracing::error!(command = %named, %panic, "a bug in the launcher was contained");
+            let message = polywright_core::contain::bug(&format!("handling “{named}”"), "");
+            vec![bug_event(about, message)]
+        })
+    }
+}
+
+/// What tells the window a command failed with `message`: a refusal of what
+/// it was `about`, or with nothing, a bug report's bundle that wasn't built.
+fn bug_event(about: Option<LauncherSubject>, message: String) -> LauncherEvent {
+    match about {
+        Some(about) => refused(about, message),
+        None => LauncherEvent::BundleBuilt(Err(message)),
+    }
+}
+
+/// What a failure of `command` is about, as the window clears its pending
+/// state: `None` for building a bug report's bundle, whose failure is a
+/// bundle that wasn't built.
+fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
+    use LauncherCommand as C;
+    use LauncherSubject as S;
+    Some(match command {
+        C::BuildBundle(_) => return None,
+        C::LoadRecents
+        | C::Touch(_)
+        | C::Forget(_)
+        | C::ClearRecents
+        | C::ListBundleItems { .. }
+        | C::LoadCrashes
+        | C::DismissCrash(_) => S::Recents,
+        C::PickFolder(_) => S::Picker,
+        C::OpenProject(path) => S::Open(path.clone()),
+        C::CreateProject { .. } => S::Create,
+        C::OpenWindow(_) => S::Window,
+        C::Reveal(_) => S::Reveal,
+        C::SetProjectsFolder(_) => S::Settings,
+        C::StoreApiKey { .. } => S::ApiKey,
+        C::LetSpecialistsUseMeta => S::MetaPreference,
+        C::LoadUserSetup
+        | C::CheckTaskRunner
+        | C::SetAutonomy(_)
+        | C::SetRunWithoutAsking(_)
+        | C::SetOnboarding(_) => S::UserSetup,
+    })
 }
 
 /// What the log says when recents or settings cannot be saved.

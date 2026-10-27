@@ -111,7 +111,7 @@ pub(crate) struct Model {
 
 /// What the shell says when the worker has gone away.
 pub(crate) const WORKER_STOPPED: &str = "PolyWright's background worker has stopped, so the \
-    project cannot be read. Restart PolyWright to try again.";
+    project cannot be read. Reopen the project to try again.";
 
 impl Default for Model {
     fn default() -> Self {

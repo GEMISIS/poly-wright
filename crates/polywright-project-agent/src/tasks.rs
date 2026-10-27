@@ -23,6 +23,7 @@ use polywright_backend::{
     BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
     TaskSink,
 };
+use polywright_core::contain;
 use polywright_core::conversation::{
     MessageContent, Question, QuestionOption, Role, shown_summary,
 };
@@ -577,17 +578,20 @@ impl Service {
     }
 
     /// Follow the live task `task` on its own blocking task, beginning with
-    /// `begin`.
+    /// `begin`. A bug in following it fails just the task.
     pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
             let _ = sender.send(event);
         });
         self.spawn(Box::new(move |service| {
-            match service.begin(&task, begin, sink) {
+            let followed = contain::catch(|| match service.begin(&task, begin, sink) {
                 Begun::Running => service.follow_events(&task, &events),
                 Begun::Ended(status) => service.task_finished(&task, status, None),
                 Begun::Unfollowed(reason) => service.unfollowed(&task, reason),
+            });
+            if let Err(panic) = followed {
+                service.task_hit_bug(&task, &panic);
             }
         }));
     }

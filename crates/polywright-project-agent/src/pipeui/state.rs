@@ -26,7 +26,6 @@ use polywright_core::MARKER_DIR;
 use polywright_core::files::write_atomic;
 use polywright_core::panel::valid_panel_id;
 use serde_json::Value;
-use tokio::runtime::Handle;
 
 use super::ports::port_error;
 
@@ -45,18 +44,18 @@ fn lock(waiting: &Mutex<Waiting>) -> MutexGuard<'_, Waiting> {
 pub(crate) struct Debounced {
     /// What waits, shared with the jobs that write it.
     waiting: Arc<Mutex<Waiting>>,
-    /// Where the waits run.
-    runtime: Handle,
+    /// Where the waits and the writes run.
+    jobs: super::Jobs,
     /// How long a write waits, in milliseconds.
     pub(crate) wait_ms: AtomicU64,
 }
 
 impl Debounced {
-    /// Writes waiting on `runtime`'s blocking pool.
-    pub(crate) fn new(runtime: Handle) -> Self {
+    /// Writes waiting, run by `jobs`.
+    pub(crate) fn new(jobs: super::Jobs) -> Self {
         Self {
             waiting: Arc::default(),
-            runtime,
+            jobs,
             wait_ms: AtomicU64::new(DEBOUNCE_MS),
         }
     }
@@ -69,13 +68,13 @@ impl Debounced {
         }
         let waiting = Arc::clone(&self.waiting);
         let wait = Duration::from_millis(self.wait_ms.load(Ordering::SeqCst));
-        let runtime = self.runtime.clone();
-        self.runtime.spawn(async move {
+        let jobs = self.jobs.clone();
+        self.jobs.runtime().spawn(async move {
             tokio::time::sleep(wait).await;
             // Gone when a flush wrote it first.
             let data = lock(&waiting).remove(&path);
             if let Some(data) = data {
-                runtime.spawn_blocking(move || apply(&path, data));
+                jobs.run("saving a panel's state", move || apply(&path, data));
             }
         });
     }

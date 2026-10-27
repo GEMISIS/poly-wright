@@ -11,6 +11,13 @@
 //! window's own GPU device when it shares one, else on a device of its own
 //! made the first time a panel is drawn. Each picture has an egui context
 //! and renderer of its own, so pictures never share state with the window.
+//!
+//! A bug in drawing a panel (a picture too big for the GPU, once) fails
+//! just that picture: [`OffscreenCamera::shoot`] catches the panic and
+//! says it couldn't draw the panel. What the frames left to apply is held
+//! in `Deltas`, which clears it on every way out, a panic included: egui
+//! panics when a texture change is dropped unapplied, and a panic while
+//! unwinding from another ends the process.
 
 use std::io::Cursor;
 use std::sync::{Mutex, PoisonError};
@@ -71,6 +78,8 @@ impl OffscreenCamera {
 }
 
 impl PanelCamera for OffscreenCamera {
+    /// [`PanelCamera::shoot`]; a panic while drawing is a bug in
+    /// PolyWright, and fails just this picture.
     fn shoot(
         &self,
         compiled: &Compiled,
@@ -78,23 +87,70 @@ impl PanelCamera for OffscreenCamera {
         size: [u32; 2],
         files: &ProjectFiles,
     ) -> Result<Vec<u8>, String> {
+        let drawn = polywright_core::contain::catch(|| self.draw(compiled, updates, size, files));
+        drawn.unwrap_or_else(|panic| Err(format!("PolyWright couldn't draw the panel: {panic}")))
+    }
+}
+
+impl OffscreenCamera {
+    /// [`PanelCamera::shoot`], uncaught.
+    fn draw(
+        &self,
+        compiled: &Compiled,
+        updates: &[Update],
+        size: [u32; 2],
+        files: &ProjectFiles,
+    ) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
-        let mut page = lay_out(compiled, updates, (size, gpu.max_texture_side()), files);
+        let page = lay_out(compiled, updates, (size, gpu.max_texture_side()), files);
         let strips: Result<Vec<Vec<u8>>, String> = page
             .strips
             .iter()
             .map(|strip| {
-                let textures = page.textures[..strip.textures].to_vec();
-                render(&gpu, &strip.shapes, textures, size)
+                render(
+                    &gpu,
+                    &strip.shapes,
+                    page.textures.first(strip.textures),
+                    size,
+                )
             })
             .collect();
-        for delta in &mut page.textures {
-            delta.clear();
-        }
         strips.and_then(|strips| {
             let (height, rgba) = stitch(size, &page, strips);
             png([size[0], height], rgba)
         })
+    }
+}
+
+/// Texture changes egui made that are still to be applied, in order:
+/// cleared when dropped, however that happens. egui panics (in a debug
+/// build) when a change is dropped unapplied, and a panic while unwinding
+/// from another, one in [`supply`] say, ends the process.
+#[derive(Default)]
+struct Deltas(Vec<egui::TexturesDelta>);
+
+impl Deltas {
+    /// Add `delta`, the next frame's.
+    fn push(&mut self, delta: egui::TexturesDelta) {
+        self.0.push(delta);
+    }
+
+    /// How many there are.
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The first `count`, or all of them when there are fewer.
+    fn first(&self, count: usize) -> &[egui::TexturesDelta] {
+        self.0.get(..count).unwrap_or(&self.0)
+    }
+}
+
+impl Drop for Deltas {
+    fn drop(&mut self) {
+        for delta in &mut self.0 {
+            delta.clear();
+        }
     }
 }
 
@@ -104,7 +160,7 @@ struct Page {
     /// Each window of the page, top first.
     strips: Vec<Strip>,
     /// Every texture change, in order.
-    textures: Vec<egui::TexturesDelta>,
+    textures: Deltas,
     /// The first row of a window that shows the page, in pixels: what is
     /// above it is the window's own margin.
     top: u32,
@@ -147,11 +203,11 @@ fn lay_out(
         max_texture_side: Some(largest),
         ..egui::RawInput::default()
     };
-    let mut textures = Vec::new();
+    let mut textures = Deltas::default();
     // One host for every frame, in the theme just installed, so the
     // pictures decoded between frames stay.
     let mut host = StandaloneHost::new(Theme::for_visuals(&ctx.global_style().visuals));
-    let mut frame = |offset: u32, textures: &mut Vec<egui::TexturesDelta>| {
+    let mut frame = |offset: u32, textures: &mut Deltas| {
         let mut scrolled = Scrolled {
             content_height: 0.0,
             viewport: rect,
@@ -260,20 +316,20 @@ fn supply(ctx: &egui::Context, images: &mut ImageCache, files: &ProjectFiles) {
 fn render(
     gpu: &Gpu,
     shapes: &[egui::epaint::ClippedPrimitive],
-    textures: Vec<egui::TexturesDelta>,
+    textures: &[egui::TexturesDelta],
     size: [u32; 2],
 ) -> Result<Vec<u8>, String> {
     let (device, queue) = (&gpu.device, &gpu.queue);
     let mut renderer = Renderer::new(device, TARGET_FORMAT, RendererOptions::default());
-    // Each delta is applied whole, in order: the font atlas comes first.
-    for mut delta in textures {
-        for (id, images) in delta.set.drain() {
-            for image in &images {
-                renderer.update_texture(device, queue, id, image);
+    // Each delta is applied whole, in order: the font atlas comes first. A
+    // picture's renderer goes with it, and every texture in it, so nothing
+    // is freed.
+    for delta in textures {
+        for (id, images) in &delta.set {
+            for image in images {
+                renderer.update_texture(device, queue, *id, image);
             }
         }
-        // A picture's renderer goes with it, and every texture in it.
-        delta.clear();
     }
     let screen = ScreenDescriptor {
         size_in_pixels: size,

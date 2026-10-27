@@ -356,8 +356,8 @@ impl Service {
         };
         if moves_agents(event) && self.pipeui.statuses.want() {
             self.pipeui
-                .runtime
-                .spawn_blocking(move || refresh_with(&weak));
+                .jobs
+                .run("refreshing an agent's status", move || refresh_with(&weak));
         }
     }
 

@@ -1,4 +1,5 @@
-//! The prompt a launch after a crash shows: "PolyWright quit unexpectedly",
+//! The prompt a launch after a crash shows: "PolyWright quit unexpectedly"
+//! ("PolyWright hit a bug and recovered" when it went on from each one),
 //! with Create crash report, Not now, and Don't ask for this crash.
 //!
 //! Nothing is ever sent from here: creating a report opens the Report
@@ -19,6 +20,10 @@ pub(crate) const WIDTH: f32 = 460.0;
 
 /// The prompt's title.
 pub(crate) const TITLE: &str = "PolyWright quit unexpectedly";
+
+/// The prompt's title when every crash was a bug PolyWright caught and went
+/// on from, failing just what it was doing.
+pub(crate) const RECOVERED: &str = "PolyWright hit a bug and recovered";
 
 /// What the prompt explains.
 pub(crate) const BODY: &str = "A crash report helps fix it. You choose what goes in, and \
@@ -48,6 +53,15 @@ pub(crate) enum Choice {
     NotNow,
     /// Never ask about these crashes again.
     Dismiss,
+}
+
+/// The prompt's title for `crashes`: [`RECOVERED`] when PolyWright went on
+/// from every one, otherwise [`TITLE`].
+pub(crate) fn title(crashes: &[CrashReport]) -> &'static str {
+    match crashes.iter().all(|crash| crash.contained) {
+        true => RECOVERED,
+        false => TITLE,
+    }
 }
 
 /// When the newest of `crashes` happened, and how many there were, as the
@@ -117,7 +131,7 @@ fn contents(ui: &mut Ui, crashes: &[CrashReport], wall: SystemTime) -> Option<Ch
         let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(26.0));
         crate::icons::paint(ui.painter(), glyph, crate::icons::Icon::Warning, p.warning);
         ui.add_space(space::S16);
-        ui.label(Text::Title.color(TITLE, p.text));
+        ui.label(Text::Title.color(title(crashes), p.text));
         ui.add_space(space::S4);
         ui.label(Text::Callout.color(when(crashes, wall), p.text_tertiary));
         ui.add_space(space::S16);

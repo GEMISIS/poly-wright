@@ -31,6 +31,7 @@ mod assets;
 mod dispatch;
 mod image;
 mod items;
+mod jobs;
 mod panels;
 mod ports;
 mod runner;
@@ -57,7 +58,6 @@ use polywright_core::worker::{
     Event, NoticeLevel, PipeCommand, PipeSurfaces, PipeVerdict, Subject,
 };
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
-use tokio::runtime::Handle;
 
 use crate::policy::EffectivePreferences;
 use crate::service::{Service, Target};
@@ -66,6 +66,7 @@ use assets::PanelAssets;
 pub(crate) use items::PanelDispatch;
 use items::{ItemHost, PolyItems};
 pub(crate) use items::{nothing_picked, part_content, part_status};
+pub(crate) use jobs::Jobs;
 use panels::{Known, Step};
 use polywright_core::pipe_status::AgentStatus;
 use polywright_core::store::ItemStore;
@@ -82,6 +83,20 @@ use web_files::WebFiles;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// While the panels' sync loop runs. Dropped as a panic unwinds out of
+/// it, it marks the loop as no longer running, so the next ask for a sync
+/// starts a new one; a loop that ends as it should marks that itself, under
+/// the same lock that saw nothing more wanted.
+struct Syncing<'a>(&'a Mutex<Dirty>);
+
+impl Drop for Syncing<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            lock(self.0).running = false;
+        }
+    }
 }
 
 /// Syncs asked for and not yet done.
@@ -134,7 +149,7 @@ pub(crate) struct Pipeui {
     /// the OS (tests poll).
     pub(crate) poll: Mutex<Option<std::time::Duration>>,
     /// Where jobs run.
-    runtime: Handle,
+    pub(crate) jobs: Jobs,
     /// The window's GPU, for live views' GPU profiles.
     pub(crate) live_gpu: Option<LiveGpu>,
     /// The live `agent_status` sources.
@@ -144,9 +159,10 @@ pub(crate) struct Pipeui {
 }
 
 impl Pipeui {
-    /// pipeui for the project at `root`, with `transforms`, on `runtime`.
-    pub(crate) fn new(root: &Path, transforms: Arc<dyn TransformRunner>, runtime: Handle) -> Self {
-        let writes = Arc::new(Debounced::new(runtime.clone()));
+    /// pipeui for the project at `root`, with `transforms`, its jobs run by
+    /// `jobs`.
+    pub(crate) fn new(root: &Path, transforms: Arc<dyn TransformRunner>, jobs: Jobs) -> Self {
+        let writes = Arc::new(Debounced::new(jobs.clone()));
         Self {
             transforms,
             fence: Arc::default(),
@@ -165,7 +181,7 @@ impl Pipeui {
             dirty: Mutex::default(),
             stopped: AtomicBool::new(false),
             poll: Mutex::new(None),
-            runtime,
+            jobs,
             live_gpu: None,
             statuses: Arc::default(),
             going: Going::default(),
@@ -264,7 +280,7 @@ impl Service {
         let launched = Arc::clone(&surfaces);
         let runner = PolyRunner {
             root: root.clone(),
-            runtime: pipeui.runtime.clone(),
+            jobs: pipeui.jobs.clone(),
             host: Arc::new(ServiceHost(weak.clone())),
             approvals: Arc::clone(&pipeui.approvals),
             nodes: Arc::clone(&pipeui.nodes),
@@ -274,7 +290,7 @@ impl Service {
             root: root.clone(),
             store: Arc::clone(&self.store) as Arc<dyn ItemStore>,
             watcher: hub.watcher(),
-            runtime: pipeui.runtime.clone(),
+            jobs: pipeui.jobs.clone(),
             host: Arc::new(ServiceHost(weak.clone())),
             statuses: Arc::clone(&pipeui.statuses),
             targets: Mutex::default(),
@@ -288,7 +304,7 @@ impl Service {
             clock: Arc::new(SystemClock::new()),
             transforms: Arc::clone(&pipeui.transforms),
             spawner: Arc::new(BlockingSpawner {
-                runtime: pipeui.runtime.clone(),
+                jobs: pipeui.jobs.clone(),
             }),
             assets: pipeui.assets.clone(),
             surfaces: surfaces.clone(),
@@ -377,13 +393,15 @@ impl Service {
                 return;
             }
         }
-        self.pipeui.runtime.spawn_blocking(move || {
+        self.pipeui.jobs.run("syncing the panels", move || {
             with_service(&weak, |service| service.pipe_sync_loop());
         });
     }
 
-    /// Sync until no more are wanted.
+    /// Sync until no more are wanted. A bug in a sync ends the loop, and
+    /// `Syncing` marks it as no longer running, so the next ask starts one.
     fn pipe_sync_loop(&self) {
+        let _syncing = Syncing(&self.pipeui.dirty);
         loop {
             let touched = {
                 let mut dirty = lock(&self.pipeui.dirty);

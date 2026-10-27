@@ -359,6 +359,10 @@ pub enum ReasonerError {
     /// The provider answered with something this client does not understand.
     #[error("unexpected response from the model: {0}")]
     Protocol(String),
+    /// PolyWright hit a bug making the call, which it contained: what the
+    /// panic said.
+    #[error("PolyWright hit a bug: {0}")]
+    Bug(String),
 }
 
 /// Runs the Project Agent's turns.
@@ -605,6 +609,10 @@ mod tests {
             (
                 ReasonerError::Protocol("bad json".to_string()),
                 "unexpected response from the model: bad json",
+            ),
+            (
+                ReasonerError::Bug("index out of bounds".to_string()),
+                "PolyWright hit a bug: index out of bounds",
             ),
         ];
         for (error, text) in cases {

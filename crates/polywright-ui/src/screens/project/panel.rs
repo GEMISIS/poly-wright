@@ -20,6 +20,7 @@ use polywright_core::{Command, Project};
 
 use super::{Ctx, nav};
 use crate::model::workspace::Workspace;
+use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::{
     Out, Page, Unsent, agents, decisions, editor, history, notices, panel_frame, project_start,
@@ -202,7 +203,10 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             centered(ui, frame.max_width, |ui| {
                 header(ui, ctx, &frame);
-                notices::show(ui, &mut ctx.model.notices, ctx.model.worker_stopped);
+                if notices::show(ui, &mut ctx.model.notices, ctx.model.worker_stopped) {
+                    ctx.requests
+                        .push(ShellRequest::ReopenProject(ctx.project.clone()));
+                }
                 body(ui, ctx);
             });
         });

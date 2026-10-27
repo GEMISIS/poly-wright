@@ -278,6 +278,17 @@ impl PolyWrightApp {
         self.leave(left);
     }
 
+    /// Open `project`, on screen, again with a new service: the one it had
+    /// stopped. Its window goes first, and with it the stopped service's
+    /// link, so it is never kept in the background; the window comes back on
+    /// the project, as opening it does.
+    fn reopen_project(&mut self, project: Project) {
+        tracing::info!(project = %project.name, "reopening the project");
+        let start = Screen::Start(StartScreen::opened(false));
+        drop(std::mem::replace(&mut self.screen, start));
+        self.open_project(project, false);
+    }
+
     /// Open the Settings dialog, at `section` or where it was left (General
     /// at first). Menus and links call this.
     pub fn open_settings(&mut self, section: Option<SettingsSection>) {
@@ -352,6 +363,7 @@ impl PolyWrightApp {
         for request in requests {
             match request {
                 ShellRequest::CloseProject => self.close_project(),
+                ShellRequest::ReopenProject(project) => self.reopen_project(project),
                 ShellRequest::Reveal(path) => {
                     self.shell.launcher.push(LauncherCommand::Reveal(path));
                 }

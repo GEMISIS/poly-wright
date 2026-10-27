@@ -418,3 +418,45 @@ fn a_panel_is_drawn_whole_with_what_sits_below_the_fold() {
     let tall = shoot(5000);
     assert_eq!(tall.dimensions(), (SHOT_SIZE[0], MAX_SHOT_HEIGHT));
 }
+
+/// A picture too big for the GPU once panicked in egui while a panel was
+/// drawn, and egui's texture changes, dropped unapplied as that unwound,
+/// panicked again, which ends the process. A bug while drawing fails just
+/// that picture, with what it said, and the next is drawn as usual.
+#[test]
+fn a_panic_while_drawing_fails_just_that_picture() {
+    let doc = json!({"pipeui": 1, "id": "art", "title": "Art",
+                     "ui": {"kind": "image", "id": "view", "src": "art/a.png",
+                            "height": 240, "alt": "Sprite"}});
+    let compiled =
+        pipeui_core::compile(&doc, &polywright_core::pipe_catalog::catalog(), &NoAssets).unwrap();
+    let broken =
+        |_: &str| -> Option<std::sync::Arc<[u8]>> { panic!("the picture is too big for the GPU") };
+    let camera = OffscreenCamera::new(None);
+    let error = camera
+        .shoot(&compiled, &[], SHOT_SIZE, &broken)
+        .unwrap_err();
+    assert!(
+        error.starts_with("PolyWright couldn't draw the panel: "),
+        "{error}"
+    );
+    assert!(error.contains("too big for the GPU"), "{error}");
+    let png = camera.shoot(&compiled, &[], SHOT_SIZE, &pictures).unwrap();
+    assert!(image::load_from_memory(&png).is_ok());
+}
+
+/// Texture changes still to be applied are cleared when a panic unwinds
+/// past them: dropped unapplied, egui would panic again, and end the
+/// process (this test with it).
+#[test]
+fn texture_changes_are_cleared_when_a_panic_drops_them() {
+    let caught = std::panic::catch_unwind(|| {
+        let mut deltas = Deltas::default();
+        let mut delta = egui::TexturesDelta::default();
+        delta.free.insert(egui::TextureId::Managed(1));
+        deltas.push(delta);
+        assert_eq!((deltas.len(), deltas.first(5).len()), (1, 1));
+        panic!("a bug while they wait");
+    });
+    assert!(caught.is_err());
+}

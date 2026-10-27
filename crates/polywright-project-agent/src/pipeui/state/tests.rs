@@ -4,7 +4,7 @@ use serde_json::json;
 use super::*;
 
 fn writes(runtime: &tokio::runtime::Runtime, wait_ms: u64) -> Arc<Debounced> {
-    let writes = Debounced::new(runtime.handle().clone());
+    let writes = Debounced::new(crate::pipeui::Jobs::untold(runtime.handle().clone()));
     writes.wait_ms.store(wait_ms, Ordering::SeqCst);
     Arc::new(writes)
 }

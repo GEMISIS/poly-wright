@@ -7,7 +7,9 @@
 //!   `<logs>/crashes/<id>.json`: the version, the OS, the thread, the
 //!   panic's message and place, a backtrace, and the log's last
 //!   [`TAIL_LINES`] lines, all redacted. Then it hands the panic to the hook
-//!   that was there before, so the usual message still prints.
+//!   that was there before, so the usual message still prints. A panic in
+//!   background work that PolyWright catches, failing just that work, is
+//!   reported too, marked as contained ([`contained`]).
 //! - **A session marker** ([`Session`]): a file in `crashes/sessions/` that
 //!   the process holds an exclusive lock on while it runs and removes when
 //!   it exits cleanly. A marker nobody holds belongs to a process that ended
@@ -31,6 +33,7 @@ use std::sync::{Arc, OnceLock};
 use chrono::{DateTime, Utc};
 use polywright_core::Secret;
 use polywright_core::diagnostics::{CrashReport, Redactor, UNCLEAN_EXIT};
+use polywright_project_agent::IO_THREAD;
 
 /// The folder beside the log file that holds crash reports.
 pub const CRASHES_DIR: &str = "crashes";
@@ -165,6 +168,7 @@ impl Recorder {
             message: redactor.redact(message),
             backtrace: redactor.redact(backtrace),
             unclean_exit: false,
+            contained: false,
             thread,
             location: location.map(|location| redactor.redact(&location)),
             log_tail: self.tail(&redactor),
@@ -184,6 +188,7 @@ impl Recorder {
             message: UNCLEAN_EXIT.to_string(),
             backtrace: String::new(),
             unclean_exit: true,
+            contained: false,
             thread: None,
             location: None,
             log_tail: self.tail(&redactor),
@@ -208,20 +213,18 @@ impl Recorder {
 
     /// Record the panic `info` describes: write its report, and mark this
     /// session's panic as reported so the next launch does not report the
-    /// same end again as an unclean exit.
+    /// same end again as an unclean exit. A panic PolyWright catches and
+    /// goes on from ([`contained`]) is marked so in its report, and leaves
+    /// the session as it was: the window is still open.
     pub fn record_panic(&self, info: &PanicHookInfo<'_>) -> io::Result<PathBuf> {
         (self.flush)();
-        let payload = info.payload();
-        let message = payload
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a panic with no message".to_string());
+        let message = polywright_core::contain::message(info.payload());
         let location = info.location().map(ToString::to_string);
         let thread = std::thread::current().name().map(str::to_string);
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        let report = self.panic_report(&message, thread, location, &backtrace);
-        if let Some(session) = &self.session {
+        let mut report = self.panic_report(&message, thread, location, &backtrace);
+        report.contained = contained(report.thread.as_deref());
+        if let Some(session) = self.session.as_ref().filter(|_| !report.contained) {
             let crashed = sessions_dir(&self.dir).join(format!("{session}.{CRASHED_EXTENSION}"));
             if let Err(error) = fs::write(&crashed, "") {
                 tracing::warn!(%error, "the session could not be marked as crashed");
@@ -229,6 +232,14 @@ impl Recorder {
         }
         self.write(&report)
     }
+}
+
+/// Whether a panic starting now on `thread` is one PolyWright goes on
+/// from: inside a [`polywright_core::contain::catch`], or on the Project
+/// Agent's async runtime ([`IO_THREAD`]), whose tasks and blocking jobs
+/// tokio runs each behind a catch of its own, failing just that one.
+pub fn contained(thread: Option<&str>) -> bool {
+    polywright_core::contain::containing() || thread == Some(IO_THREAD)
 }
 
 /// A report's id for a crash at `at`, such as `20261019T143012.123Z`.
