@@ -488,10 +488,13 @@ fn textures(ui: &Ui, el: &El<'_>, state: &mut AnimationState, doc: &Animation) -
     if state.stale || state.textures.len() != doc.clips.len() {
         let made = doc.clips.iter().enumerate().map(|(at, clip)| {
             let name = format!("pipeui-animation-{}-{at}", el.key);
-            Owned(
-                ui.ctx()
-                    .load_texture(name, clip.sheet.strip(), TextureOptions::NEAREST),
-            )
+            let strip = clip.sheet.strip();
+            Owned(crate::texture::load(
+                ui.ctx(),
+                name,
+                strip,
+                TextureOptions::NEAREST,
+            ))
         });
         state.textures = made.collect();
         state.stale = false;

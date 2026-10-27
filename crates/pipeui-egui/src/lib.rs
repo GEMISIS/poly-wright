@@ -43,6 +43,7 @@ pub mod schema;
 pub mod subject;
 pub mod table;
 pub mod text;
+pub mod texture;
 pub mod theme;
 mod tree;
 mod view;

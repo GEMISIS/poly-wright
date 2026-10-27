@@ -89,15 +89,18 @@ impl Shown {
                 }
                 owned.0.id()
             }
+            // A frame larger than the GPU takes is scaled down whole, so
+            // its texture is never its size and it never takes the
+            // partial path above.
             Some(owned) => {
-                owned
-                    .0
-                    .set(region(image, [0, 0, size[0], size[1]]), options);
+                let whole = region(image, [0, 0, size[0], size[1]]);
+                let whole = crate::texture::fit(whole, crate::texture::max_side(ctx));
+                owned.0.set(whole, options);
                 owned.0.id()
             }
             None => {
                 let whole = region(image, [0, 0, size[0], size[1]]);
-                let handle = ctx.load_texture("pipeui-live-view", whole, options);
+                let handle = crate::texture::load(ctx, "pipeui-live-view", whole, options);
                 let id = handle.id();
                 self.owned = Some(Owned(handle));
                 id
@@ -307,5 +310,28 @@ mod tests {
         assert!(!inside(&[0, 1, 4, 4], [4, 4]));
         assert!(!inside(&[usize::MAX, 0, 2, 1], [4, 4]));
         assert!(!inside(&[0, usize::MAX, 1, 2], [4, 4]));
+    }
+
+    /// A frame wider than the GPU takes is scaled down whole, every time,
+    /// never patched in place, and never panics.
+    #[test]
+    fn a_frame_larger_than_the_gpu_takes_is_scaled_down_whole() {
+        let ctx = Context::default();
+        let limit = crate::texture::max_side(&ctx);
+        let size = [limit + 52, 2];
+        let pixels = vec![90u8; (size[0] * 4 + 4) * size[1]];
+        let mut shown = Shown::default();
+        let linear = TextureOptions::LINEAR;
+        assert_eq!(
+            shown.take(&ctx, &cpu(&pixels, size, 1, 0, &[]), linear),
+            Ok(true)
+        );
+        assert_eq!(uploads(&ctx), [(None, [limit, 1])]);
+        let damage = [[0, 0, 4, 1]];
+        assert_eq!(
+            shown.take(&ctx, &cpu(&pixels, size, 2, 1, &damage), linear),
+            Ok(true)
+        );
+        assert_eq!(uploads(&ctx), [(None, [limit, 1])]);
     }
 }

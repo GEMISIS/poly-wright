@@ -79,7 +79,7 @@ impl PanelCamera for OffscreenCamera {
         files: &ProjectFiles,
     ) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
-        let mut page = lay_out(compiled, updates, size, files);
+        let mut page = lay_out(compiled, updates, (size, gpu.max_texture_side()), files);
         let strips: Result<Vec<Vec<u8>>, String> = page
             .strips
             .iter()
@@ -128,7 +128,14 @@ struct Strip {
 /// until all of it has been drawn or the picture would be taller than
 /// [`MAX_SHOT_HEIGHT`]. The window's layout is kept: an editor that sizes
 /// itself to the room the window has is drawn as the window draws it.
-fn lay_out(compiled: &Compiled, updates: &[Update], size: [u32; 2], files: &ProjectFiles) -> Page {
+/// `largest` is the longest side a picture on the camera's GPU may have:
+/// egui otherwise assumes 2048, and scales any larger picture down.
+fn lay_out(
+    compiled: &Compiled,
+    updates: &[Update],
+    (size, largest): ([u32; 2], usize),
+    files: &ProjectFiles,
+) -> Page {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
     let mut view = PanelView::new(compiled);
@@ -137,6 +144,7 @@ fn lay_out(compiled: &Compiled, updates: &[Update], size: [u32; 2], files: &Proj
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
     let input = egui::RawInput {
         screen_rect: Some(rect),
+        max_texture_side: Some(largest),
         ..egui::RawInput::default()
     };
     let mut textures = Vec::new();
