@@ -393,13 +393,49 @@ pub(crate) fn split_id(
     }
 }
 
+/// A JSON value that serializes with the keys in `first` leading, in that
+/// order, then the rest in map order: what keeps `template:` first in a
+/// layout and the source first in a binding, in formats that keep order.
+pub(crate) struct Ordered<'a> {
+    /// The value.
+    pub value: Value,
+    /// The keys that lead.
+    pub first: &'a [&'a str],
+}
+
+impl Serialize for Ordered<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let Value::Object(map) = &self.value else {
+            return self.value.serialize(serializer);
+        };
+        let leading = self.first.iter().filter_map(|key| map.get_key_value(*key));
+        let rest = map
+            .iter()
+            .filter(|(key, _)| !self.first.contains(&key.as_str()));
+        let entries: Vec<(&String, &Value)> = leading.chain(rest).collect();
+        serializer
+            .serialize_map(Some(entries.len()))
+            .and_then(|mut out| {
+                let written = entries
+                    .iter()
+                    .try_for_each(|(key, value)| out.serialize_entry(*key, *value));
+                written.and_then(|()| out.end())
+            })
+    }
+}
+
 /// Serialize and deserialize through the JSON value `to_value` builds and
-/// `from_value` reads.
+/// `from_value` reads, with the `first` keys leading.
 macro_rules! via_value {
-    ($ty:ty) => {
+    ($ty:ty, $first:expr) => {
         impl ::serde::Serialize for $ty {
             fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                ::serde::Serialize::serialize(&self.to_value(), serializer)
+                let ordered = $crate::binding::Ordered {
+                    value: self.to_value(),
+                    first: $first,
+                };
+                ::serde::Serialize::serialize(&ordered, serializer)
             }
         }
 
@@ -419,8 +455,20 @@ macro_rules! via_value {
 
 pub(crate) use via_value;
 
-via_value!(Binding);
-via_value!(TransformStep);
+/// The keys a binding writes first: its source, then its extras.
+const BINDING_ORDER: &[&str] = &[
+    "item",
+    "items",
+    "linked",
+    "field",
+    "log",
+    "selection",
+    "asset",
+    "transform",
+];
+
+via_value!(Binding, BINDING_ORDER);
+via_value!(TransformStep, &["tf"]);
 
 #[cfg(test)]
 mod tests;

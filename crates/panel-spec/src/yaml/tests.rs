@@ -97,6 +97,18 @@ fn canonical_yaml_round_trips() {
     assert!(text.contains("item: $on\n"), "{text}");
     assert!(text.contains("\"n\": \"1.5\"\n"), "{text}");
     assert_eq!(parse_panel(&text).unwrap(), spec, "{text}");
+    assert!(text.contains("layout:\n  template: editor\n"), "{text}");
+    assert!(
+        text.contains("bind:\n      item: game.sprite/hero\n      asset: frames\n"),
+        "{text}"
+    );
+    let mut raw = spec.clone();
+    raw.layout = Layout::Single("canvas".into());
+    raw.components[2].bind = Some(Binding::new(Source::Named("sprite".into())));
+    let text = to_canonical_yaml(&raw);
+    assert!(text.contains("layout: canvas\n"), "{text}");
+    assert!(text.contains("    bind: sprite\n"), "{text}");
+    assert_eq!(parse_panel(&text).unwrap(), raw);
     let json = serde_json::to_value(&spec).unwrap();
     assert_eq!(parse_panel(&json.to_string()).unwrap(), spec);
 }

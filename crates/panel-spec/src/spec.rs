@@ -113,7 +113,7 @@ impl PackRef {
     }
 }
 
-via_value!(PackRef);
+via_value!(PackRef, &["pack"]);
 
 /// How many items a selection holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,7 +396,7 @@ impl Layout {
     }
 }
 
-via_value!(Layout);
+via_value!(Layout, &["template"]);
 
 impl PanelSpec {
     /// Every component instance with its location label: `header[i]` /
