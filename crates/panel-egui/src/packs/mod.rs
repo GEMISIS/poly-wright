@@ -9,7 +9,7 @@
 mod arrange;
 mod create;
 mod edit;
-mod invoke;
+pub(crate) mod invoke;
 mod select;
 
 use panel_spec::slice::{SelectionValue, ViewState};

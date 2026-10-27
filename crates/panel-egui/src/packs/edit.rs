@@ -177,9 +177,9 @@ impl ControllerPack for Annotate {
         slice: &ModelSlice,
     ) -> PackOutput {
         let mut out = PackOutput::default();
-        let Some(item) = bound_items(slice).into_iter().next() else {
-            return out;
-        };
+        // Only offered for a slice that is about an item; every edit
+        // policy permits a note.
+        let item = bound_items(slice).into_iter().next().unwrap_or_default();
         let region = region_of(cx, state);
         let draft = pack_state(state, cx);
         let mut note = draft
@@ -187,23 +187,17 @@ impl ControllerPack for Annotate {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let refused = why_not(slice, MutationKind::Annotate);
-        ui.add_enabled_ui(refused.is_none(), |ui| {
-            controls::text_field(ui, cx.id.with("note"), "", NOTE_HINT, false, &mut note);
-            let ready = !note.trim().is_empty();
-            if controls::button(ui, ADD_NOTE, ButtonStyle::Secondary, ready).clicked() {
-                out.mutations.push(Mutation::Annotate {
-                    item: item.clone(),
-                    note: note.trim().to_owned(),
-                    region: region.clone(),
-                });
-                note.clear();
-            }
-        });
-        draft["note"] = json!(note);
-        if let Some(why) = refused {
-            reason(ui, cx, &format!("{why}."));
+        controls::text_field(ui, cx.id.with("note"), "", NOTE_HINT, false, &mut note);
+        let ready = !note.trim().is_empty();
+        if controls::button(ui, ADD_NOTE, ButtonStyle::Secondary, ready).clicked() {
+            out.mutations.push(Mutation::Annotate {
+                item,
+                note: note.trim().to_owned(),
+                region,
+            });
+            note.clear();
         }
+        draft["note"] = json!(note);
         out
     }
 }

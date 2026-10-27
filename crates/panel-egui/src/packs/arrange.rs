@@ -10,7 +10,7 @@ use panel_spec::PackRef;
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, ViewState};
 use serde_json::{Value, json};
 
-use crate::pack::{ControllerPack, PackCx, PackOutput, refusal};
+use crate::pack::{ControllerPack, PackCx, PackOutput};
 use crate::packs::reason;
 use crate::view::{Reorder, ViewNeeds, ViewResponse};
 
@@ -25,13 +25,16 @@ fn refused(slice: &ModelSlice) -> Option<String> {
     let ModelSlice::Collection { items } = slice else {
         return None;
     };
-    items.iter().find_map(|item| {
-        refusal(
-            item.policy,
-            MutationKind::SetField,
-            &format!("Some {} items", item.kind.replace('_', " ")),
-        )
-    })
+    items
+        .iter()
+        .find(|item| !item.policy.permits(MutationKind::SetField))
+        .map(|item| {
+            format!(
+                "Cannot reorder: some {} items are {}.",
+                item.kind.replace('_', " "),
+                item.policy.name()
+            )
+        })
 }
 
 /// The `SetField`s that move `reorder.key` to place `reorder.to` among
@@ -76,7 +79,7 @@ impl ControllerPack for Arrange {
         slice: &ModelSlice,
     ) -> PackOutput {
         if let Some(why) = refused(slice) {
-            reason(ui, cx, &format!("Cannot reorder. {why} are fixed."));
+            reason(ui, cx, &why);
         }
         PackOutput::default()
     }
