@@ -312,5 +312,5 @@ fields:
 "#;
     assert_eq!(file_order(text), ["zeta", "alpha"]);
     assert!(file_order("id: x").is_empty());
-    assert!(file_order("this is [not yaml").is_empty());
+    assert!(file_order("a: [").is_empty());
 }

@@ -114,10 +114,7 @@ fn restore(
 
 /// The prior record of `key` in `entry`, when it had one.
 fn prior_of<'a>(entry: &'a MutationEntry, key: &str) -> Option<&'a ItemRecord> {
-    entry.inverse.iter().find_map(|prior| match prior {
-        Prior::Item { key: k, record } if k == key => record.as_deref(),
-        _ => None,
-    })
+    entry.inverse.iter().find_map(|prior| prior.item(key))
 }
 
 /// The mutation that reads as undoing `entry`'s: a delete for a create, a

@@ -53,6 +53,17 @@ pub enum Prior {
     },
 }
 
+impl Prior {
+    /// The record the item `key` had, when this is that item's and it
+    /// existed.
+    pub fn item(&self, key: &str) -> Option<&ItemRecord> {
+        match self {
+            Prior::Item { key: own, record } if own == key => record.as_deref(),
+            Prior::Item { .. } | Prior::Kind { .. } => None,
+        }
+    }
+}
+
 /// One applied change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MutationEntry {

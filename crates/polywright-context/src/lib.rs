@@ -35,6 +35,8 @@ pub mod testing;
 pub mod walk;
 
 #[cfg(test)]
+mod faulty_tests;
+#[cfg(test)]
 mod fixture_tests;
 
 pub use backend::{FsItems, ItemStore, MemoryItems, StoreError, WriteToken};

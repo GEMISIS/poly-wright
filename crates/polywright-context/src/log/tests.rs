@@ -117,7 +117,12 @@ fn a_query_narrows_by_item_kind_actor_and_place_newest_first() {
         }),
         [3]
     );
-    for (actor, want) in [("user", vec![5, 1]), ("maker", vec![2]), ("external", vec![3]), ("system", vec![4])] {
+    for (actor, want) in [
+        ("user", vec![5, 1]),
+        ("maker", vec![2]),
+        ("external", vec![3]),
+        ("system", vec![4]),
+    ] {
         assert_eq!(
             seqs(LogQuery {
                 actor: Some(actor.into()),
@@ -147,7 +152,9 @@ fn a_query_narrows_by_item_kind_actor_and_place_newest_first() {
 fn every_kind_of_entry_reads_back_as_written() {
     let store = memory();
     character(&store, "mira", "Mira");
-    let landed = store.record_landing("t", json!({"x": 1}), Actor::User).unwrap();
+    let landed = store
+        .record_landing("t", json!({"x": 1}), Actor::User)
+        .unwrap();
     let undone = Entry::LandingUndone(LandingUndoneEntry {
         seq: 9,
         at: Utc::now(),
@@ -160,4 +167,36 @@ fn every_kind_of_entry_reads_back_as_written() {
         let _ = (entry.seq(), entry.at(), entry.actor(), entry.keys());
     }
     let _ = env(Mutation::DeleteItem { item: "a/b".into() });
+}
+
+#[test]
+fn a_prior_names_the_record_of_its_own_item_only() {
+    let record = crate::item::ItemRecord::new(
+        crate::kind::KindId::new("shot").unwrap(),
+        crate::ids::ItemId("a".into()),
+    );
+    let item = Prior::Item {
+        key: "shot/a".into(),
+        record: Some(Box::new(record.clone())),
+    };
+    assert_eq!(item.item("shot/a"), Some(&record));
+    assert_eq!(item.item("shot/b"), None);
+    let kind = Prior::Kind {
+        id: "shot".into(),
+        def: None,
+    };
+    assert_eq!(kind.item("shot/a"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_append_the_folder_refuses_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(".polywright/local/log");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let log = Log::for_root(Some(temp.path()));
+    assert!(log.append_landed("t", json!(null), Actor::User).is_err());
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 }

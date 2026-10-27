@@ -87,28 +87,22 @@ pub(super) fn create(
     ctx.permits(&record, MutationKind::CreateItem)?;
     ctx.fits(&record)?;
     let existing = ctx.backend.load_all_items()?;
-    let candidates = registry::duplicates(&record, &ctx.catalog, &existing);
-    if let Some(best) = candidates.first() {
+    let found = registry::duplicates_among(&record, &ctx.catalog, &existing);
+    if let Some((best, _)) = found.first() {
         match choice {
-            OnDuplicate::Ask => return Err(Refusal::PossibleDuplicate { candidates }),
-            OnDuplicate::Reuse => {
-                let key = ctx.key(&best.existing)?;
-                let existing = ctx.backend.load_item(&key)?;
-                return Ok(existing.as_ref().map_or_else(Plan::default, reused));
+            OnDuplicate::Ask => {
+                let candidates = found.into_iter().map(|(_, c)| c).collect();
+                return Err(Refusal::PossibleDuplicate { candidates });
             }
-            OnDuplicate::Link { rel } => {
-                let to = ctx.key(&best.existing)?;
-                record.refs.push(ItemRef {
-                    name: rel.name().to_owned(),
-                    kind: to.kind,
-                    id: to.id,
-                });
-            }
+            OnDuplicate::Reuse => return Ok(reused(best)),
+            OnDuplicate::Link { rel } => record.refs.push(ItemRef {
+                name: rel.name().to_owned(),
+                kind: best.kind.clone(),
+                id: best.id.clone(),
+            }),
             OnDuplicate::CreateAnyway => {
-                for candidate in &candidates {
-                    let key = ctx.key(&candidate.existing)?;
-                    record.provenance_mut().overrode.push(key);
-                }
+                let keys = found.iter().map(|(item, _)| item.key());
+                record.provenance_mut().overrode.extend(keys);
             }
         }
     }
@@ -201,10 +195,7 @@ pub(super) fn set_field(
         let mut fields = Value::Object(record.fields);
         pointer::set_value(&mut fields, path, value.clone())
             .map_err(|message| Refusal::rejected(ErrorCode::SchemaViolation, message))?;
-        record.fields = match fields {
-            Value::Object(fields) => fields,
-            _ => Map::new(),
-        };
+        record.fields = fields.as_object().cloned().unwrap_or_default();
     }
     ctx.fits(&record)?;
     Ok(writes(record))

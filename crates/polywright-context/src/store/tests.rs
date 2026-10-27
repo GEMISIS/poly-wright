@@ -1620,3 +1620,277 @@ fn undoing_reports_what_it_could_not_read_or_restore() {
             .is_err()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_landing_undone_that_cannot_be_logged_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = project();
+    let seq = p
+        .store
+        .record_landing("t", json!(null), Actor::User)
+        .unwrap();
+    p.store.set_landing_undo(Arc::new(Undoer {
+        fail: false,
+        undone: Default::default(),
+    }));
+    // Next month's file can't be made (nor this one's written).
+    let dir = p.root().join(".polywright/local/log");
+    for file in std::fs::read_dir(&dir).unwrap().flatten() {
+        std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    assert!(p.store.undo(seq, Actor::User, false).is_err());
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn identity_fields_must_be_fields_named_once() {
+    let store = memory();
+    for identity in [json!(["name", "name"]), json!(["nope"])] {
+        let refused = store
+            .apply(env(Mutation::RegisterType {
+                kind: "prop".into(),
+                definition: json!({"name": "P", "identity": identity,
+                    "fields": {"type": "object", "properties": {"name": {"type": "string"}}}}),
+            }))
+            .unwrap_err();
+        assert_eq!(code(&refused), ErrorCode::SchemaViolation, "{refused}");
+    }
+    let no_fields = store
+        .apply(env(Mutation::RegisterType {
+            kind: "prop".into(),
+            definition: json!({"name": "P", "identity": ["name"]}),
+        }))
+        .unwrap_err();
+    assert!(no_fields.to_string().contains("identity"), "{no_fields}");
+}
+
+#[test]
+fn every_change_to_a_missing_item_names_it() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    let zed = || "character/zed".to_owned();
+    for mutation in [
+        Mutation::SetAsset {
+            item: zed(),
+            slot: "sheet".into(),
+            path: "a.png".into(),
+        },
+        Mutation::AddLink {
+            from: zed(),
+            link: "friends".into(),
+            to: "character/mira".into(),
+        },
+        Mutation::RemoveLink {
+            from: zed(),
+            link: "friends".into(),
+            to: "character/mira".into(),
+        },
+        Mutation::DeleteItem { item: zed() },
+        Mutation::Annotate {
+            item: zed(),
+            note: "n".into(),
+            region: None,
+        },
+        Mutation::MarkDuplicate {
+            item: zed(),
+            of: "character/mira".into(),
+        },
+        Mutation::MarkDuplicate {
+            item: "character/mira".into(),
+            of: zed(),
+        },
+        Mutation::MergeItems {
+            survivor: zed(),
+            duplicate: "character/mira".into(),
+        },
+    ] {
+        let refused = store.apply(env(mutation.clone())).unwrap_err();
+        assert_eq!(
+            code(&refused),
+            ErrorCode::BindingUnresolvable,
+            "{mutation:?}"
+        );
+    }
+}
+
+#[test]
+fn a_record_that_already_breaks_its_kind_takes_no_more_changes() {
+    let p = project();
+    p.file("a.png", &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    let mut broken = crate::item::ItemRecord::new(
+        KindId::new("character").unwrap(),
+        crate::ids::ItemId("b".into()),
+    );
+    broken.fields = fields(json!({"name": "B", "age": "old"}));
+    p.store.backend().save_item(&broken).unwrap();
+    character(&p.store, "mira", "Mira");
+    for mutation in [
+        Mutation::SetAsset {
+            item: "character/b".into(),
+            slot: "sheet".into(),
+            path: "a.png".into(),
+        },
+        Mutation::AddLink {
+            from: "character/b".into(),
+            link: "friends".into(),
+            to: "character/mira".into(),
+        },
+        Mutation::MergeItems {
+            survivor: "character/b".into(),
+            duplicate: "character/mira".into(),
+        },
+    ] {
+        let refused = p.store.apply(env(mutation)).unwrap_err();
+        assert_eq!(code(&refused), ErrorCode::SchemaViolation, "{refused}");
+    }
+    // A record saved before the store kept who made it keeps none.
+    let old = crate::item::ItemRecord::new(
+        KindId::new("shot").unwrap(),
+        crate::ids::ItemId("old".into()),
+    );
+    p.store.backend().save_item(&old).unwrap();
+    p.store
+        .apply_record(old, Actor::User, Origin::System, None)
+        .unwrap();
+    let saved = p
+        .store
+        .backend()
+        .load_item(&key("shot/old"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.provenance.unwrap().created_by, None);
+}
+
+#[test]
+fn a_merge_keeps_one_copy_of_a_file_both_had_and_refuses_what_scope_or_policy_does() {
+    let p = project();
+    p.file("a.txt", b"a");
+    character(&p.store, "mira", "Mira");
+    p.store
+        .apply(
+            env(Mutation::CreateItem {
+                kind: "character".into(),
+                id: Some("dup".into()),
+                fields: fields(json!({"name": "Mira"})),
+            })
+            .on_duplicate(OnDuplicate::CreateAnyway),
+        )
+        .unwrap();
+    for item in ["character/mira", "character/dup"] {
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: item.into(),
+                slot: "extras".into(),
+                path: "a.txt".into(),
+            }))
+            .unwrap();
+    }
+    let scoped = Envelope::new(
+        Mutation::MergeItems {
+            survivor: "character/mira".into(),
+            duplicate: "character/dup".into(),
+        },
+        agent("r"),
+        Origin::Run { id: "r".into() },
+    )
+    .scope(RunScope {
+        mutate_items: ["character/mira".to_owned()].into(),
+        ..RunScope::default()
+    });
+    assert_eq!(
+        code(&p.store.apply(scoped).unwrap_err()),
+        ErrorCode::OutOfScope
+    );
+    p.store
+        .apply(env(Mutation::MergeItems {
+            survivor: "character/mira".into(),
+            duplicate: "character/dup".into(),
+        }))
+        .unwrap();
+    let mira = p
+        .store
+        .backend()
+        .load_item(&key("character/mira"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(mira.parts.len(), 1);
+    // The tombstone can't be merged again.
+    let again = p
+        .store
+        .apply(env(Mutation::MergeItems {
+            survivor: "character/mira".into(),
+            duplicate: "character/dup".into(),
+        }))
+        .unwrap_err();
+    assert_eq!(code(&again), ErrorCode::MutationNotPermitted);
+    // A person under a scope is held to it too.
+    let person = env(set("character/mira", "/role", json!("x"))).scope(RunScope::default());
+    assert_eq!(
+        code(&p.store.apply(person).unwrap_err()),
+        ErrorCode::OutOfScope
+    );
+    // Undoing a slot pointed at a new file reads as pointing it back.
+    p.file("b.png", &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    p.file(
+        "c.png",
+        &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1],
+    );
+    let point = |path: &str| {
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: "character/mira".into(),
+                slot: "sheet".into(),
+                path: path.into(),
+            }))
+            .unwrap()
+    };
+    point("b.png");
+    let second = point("c.png");
+    let undone = p
+        .store
+        .undo(second.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    let Some(Entry::Mutation(entry)) = p.store.log().get(undone.seq.unwrap()).unwrap() else {
+        panic!();
+    };
+    assert!(matches!(&entry.mutation, Mutation::SetAsset { path, .. } if path == "b.png"));
+    assert_eq!(
+        ops::items::slug(&format!("{} b", "a".repeat(47))),
+        "a".repeat(47)
+    );
+}
+
+#[test]
+fn a_merge_keeps_the_survivor_s_file_where_its_slot_takes_one() {
+    let p = project();
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    p.file("a.png", &png);
+    p.file("b.png", &[png.as_slice(), &[1]].concat());
+    character(&p.store, "mira", "Mira");
+    character(&p.store, "tomas", "Tomas");
+    for (item, path) in [("character/mira", "a.png"), ("character/tomas", "b.png")] {
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: item.into(),
+                slot: "sheet".into(),
+                path: path.into(),
+            }))
+            .unwrap();
+    }
+    p.store
+        .apply(env(Mutation::MergeItems {
+            survivor: "character/mira".into(),
+            duplicate: "character/tomas".into(),
+        }))
+        .unwrap();
+    let mira = p
+        .store
+        .backend()
+        .load_item(&key("character/mira"))
+        .unwrap()
+        .unwrap();
+    let paths: Vec<&str> = mira.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(paths, ["a.png"]);
+}

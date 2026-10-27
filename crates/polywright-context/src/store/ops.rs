@@ -21,16 +21,6 @@ mod kinds;
 mod merge;
 pub(super) mod record;
 
-/// The working-copy changes the store does not apply yet.
-const WORKING_COPY: [MutationKind; 6] = [
-    MutationKind::AddEditLayer,
-    MutationKind::UpdateLayer,
-    MutationKind::RemoveLayer,
-    MutationKind::SetLayerVisibility,
-    MutationKind::CommitAsset,
-    MutationKind::DiscardWorkingCopy,
-];
-
 /// What judging one change reads.
 pub(super) struct Ctx<'a> {
     /// Where kinds and items are kept.
@@ -52,10 +42,6 @@ pub(super) fn apply(
     log: &Log,
     envelope: &Envelope,
 ) -> Result<(Applied, Changed), Refusal> {
-    let op = envelope.mutation.kind();
-    if WORKING_COPY.contains(&op) {
-        return Err(Refusal::Unsupported { op });
-    }
     let ctx = Ctx::new(backend, &envelope.actor, Some(envelope))?;
     let plan = ctx.plan(&envelope.mutation)?;
     commit(
@@ -138,8 +124,15 @@ impl<'a> Ctx<'a> {
                 duplicate,
             } => merge::merge(self, survivor, duplicate),
             Mutation::MarkDuplicate { item, of } => items::mark_duplicate(self, item, of),
-            // Refused before planning (see [`WORKING_COPY`]).
-            other => Err(Refusal::Unsupported { op: other.kind() }),
+            // Working copies are not kept here yet.
+            Mutation::AddEditLayer { .. }
+            | Mutation::UpdateLayer { .. }
+            | Mutation::RemoveLayer { .. }
+            | Mutation::SetLayerVisibility { .. }
+            | Mutation::CommitAsset { .. }
+            | Mutation::DiscardWorkingCopy { .. } => Err(Refusal::Unsupported {
+                op: mutation.kind(),
+            }),
         }
     }
 

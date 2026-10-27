@@ -231,6 +231,9 @@ fn missing_pictures_read_blank_and_odd_sizes_are_framed() {
     let item = indexed(dir.path(), "bad.json", "not json");
     assert_eq!(load_index(dir.path(), &item, "sprite"), None);
     assert_eq!(index_part(&item, "other"), None);
+    // One whose file is gone reads as none too.
+    std::fs::remove_file(dir.path().join("bad.json")).unwrap();
+    assert_eq!(load_index(dir.path(), &item, "sprite"), None);
 }
 
 /// A bundle of `rows` (each a state's frames) as an editor saves it.

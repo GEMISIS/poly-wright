@@ -12,6 +12,7 @@ use crate::backend::{ItemStore, StoreError, WriteToken};
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
+
 use crate::log::{Entry, Log, MutationEntry, Prior};
 
 /// One record a change writes.
@@ -48,10 +49,13 @@ impl Plan {
     }
 }
 
-/// What a write touched: the record before, and the item or kind.
+/// What a write touched: the record before, how to put it back, and the
+/// item or kind.
 struct Touched {
     /// The record before.
     prior: Prior,
+    /// The write that puts it back.
+    restore: Write,
     /// The item, when it was one.
     key: Option<String>,
     /// The kind.
@@ -60,87 +64,78 @@ struct Touched {
     version: Option<u64>,
 }
 
-/// Do `write` in `backend`, saying what it touched.
-fn write_one(backend: &dyn ItemStore, write: &Write) -> Result<Touched, StoreError> {
+/// Do `write` in `backend`.
+fn put(backend: &dyn ItemStore, write: &Write) -> Result<(), StoreError> {
     let token = WriteToken::new();
     match write {
-        Write::Item(record) => {
-            let key = record.key();
-            let before = backend.load_item(&key)?;
-            backend.write_item(record, token)?;
-            Ok(Touched {
-                prior: Prior::Item {
-                    key: key.to_string(),
-                    record: before.map(Box::new),
-                },
-                key: Some(key.to_string()),
-                kind: key.kind.to_string(),
-                version: Some(record.version),
-            })
-        }
-        Write::RemoveItem(key) => {
-            let before = backend.load_item(key)?;
-            backend.delete_item(key, token)?;
-            Ok(Touched {
-                prior: Prior::Item {
-                    key: key.to_string(),
-                    record: before.map(Box::new),
-                },
-                key: Some(key.to_string()),
-                kind: key.kind.to_string(),
-                version: None,
-            })
-        }
-        Write::Kind(def) => {
-            let before = kind_named(backend, &def.id)?;
-            backend.write_kind(def, token)?;
-            Ok(kind_touched(&def.id, before))
-        }
-        Write::RemoveKind(id) => {
-            let before = kind_named(backend, id)?;
-            backend.delete_kind(id, token)?;
-            Ok(kind_touched(id, before))
-        }
+        Write::Item(record) => backend.write_item(record, token),
+        Write::RemoveItem(key) => backend.delete_item(key, token),
+        Write::Kind(def) => backend.write_kind(def, token),
+        Write::RemoveKind(id) => backend.delete_kind(id, token),
     }
 }
 
-/// The project kind `id` as it is now.
-fn kind_named(backend: &dyn ItemStore, id: &KindId) -> Result<Option<KindDef>, StoreError> {
-    Ok(backend
-        .load_kinds()?
-        .into_iter()
-        .find(|kind| kind.id == *id))
+/// What `write` in `backend` will touch, read before it is done.
+fn touches(backend: &dyn ItemStore, write: &Write) -> Result<Touched, StoreError> {
+    match write {
+        Write::Item(record) => item_touched(backend, &record.key(), Some(record.version)),
+        Write::RemoveItem(key) => item_touched(backend, key, None),
+        Write::Kind(def) => kind_touched(backend, &def.id),
+        Write::RemoveKind(id) => kind_touched(backend, id),
+    }
 }
 
-/// What writing the kind `id`, which was `before`, touched.
-fn kind_touched(id: &KindId, before: Option<KindDef>) -> Touched {
-    Touched {
+/// What writing the item `key`, to `version` (`None` to remove it), touches.
+fn item_touched(
+    backend: &dyn ItemStore,
+    key: &ItemKey,
+    version: Option<u64>,
+) -> Result<Touched, StoreError> {
+    let before = backend.load_item(key)?;
+    let restore = match &before {
+        Some(record) => Write::Item(Box::new(record.clone())),
+        None => Write::RemoveItem(key.clone()),
+    };
+    Ok(Touched {
+        prior: Prior::Item {
+            key: key.to_string(),
+            record: before.map(Box::new),
+        },
+        restore,
+        key: Some(key.to_string()),
+        kind: key.kind.to_string(),
+        version,
+    })
+}
+
+/// What writing the project kind `id` touches.
+fn kind_touched(backend: &dyn ItemStore, id: &KindId) -> Result<Touched, StoreError> {
+    let before = backend
+        .load_kinds()?
+        .into_iter()
+        .find(|kind| kind.id == *id);
+    let restore = match &before {
+        Some(def) => Write::Kind(Box::new(def.clone())),
+        None => Write::RemoveKind(id.clone()),
+    };
+    Ok(Touched {
         prior: Prior::Kind {
             id: id.to_string(),
             def: before.map(Box::new),
         },
+        restore,
         key: None,
         kind: id.to_string(),
         version: None,
-    }
+    })
 }
 
-/// Put back what `prior` says, best effort: a failure here leaves the
-/// first failure's error to report.
-fn put_back(backend: &dyn ItemStore, prior: &Prior) {
-    let token = WriteToken::new();
-    let _ignored = match prior {
-        Prior::Item { key, record } => match (record, ItemKey::parse(key)) {
-            (Some(record), _) => backend.write_item(record, token),
-            (None, Ok(key)) => backend.delete_item(&key, token),
-            (None, Err(_)) => Ok(()),
-        },
-        Prior::Kind { id, def } => match (def, KindId::new(id)) {
-            (Some(def), _) => backend.write_kind(def, token),
-            (None, Ok(id)) => backend.delete_kind(&id, token),
-            (None, Err(_)) => Ok(()),
-        },
-    };
+/// Put back what `touched` wrote, last first, best effort: a failure here
+/// leaves the first failure's error to report.
+fn put_back(backend: &dyn ItemStore, touched: &[Touched]) {
+    for done in touched.iter().rev() {
+        let _ignored = put(backend, &done.restore);
+    }
 }
 
 /// Apply `plan` to `backend` and log it in `log` as `mutation` by `actor`
@@ -159,12 +154,11 @@ pub(super) fn commit(
     }
     let mut touched: Vec<Touched> = Vec::new();
     for write in &plan.writes {
-        match write_one(backend, write) {
+        let done = touches(backend, write).and_then(|done| put(backend, write).map(|()| done));
+        match done {
             Ok(done) => touched.push(done),
             Err(error) => {
-                for done in touched.iter().rev() {
-                    put_back(backend, &done.prior);
-                }
+                put_back(backend, &touched);
                 return Err(error.into());
             }
         }
@@ -209,9 +203,7 @@ pub(super) fn commit(
     let seq = match logged {
         Ok(seq) => seq,
         Err(error) => {
-            for prior in inverse.iter().rev() {
-                put_back(backend, prior);
-            }
+            put_back(backend, &touched);
             return Err(error.into());
         }
     };

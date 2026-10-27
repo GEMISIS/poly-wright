@@ -52,7 +52,10 @@ fn an_item_binding_resolves_to_the_item_or_one_of_its_files() {
         }))
         .unwrap();
     let view = ViewState::default();
-    let slice = p.store.resolve(&bind(item("character/mira")), &view, &none()).unwrap();
+    let slice = p
+        .store
+        .resolve(&bind(item("character/mira")), &view, &none())
+        .unwrap();
     let ModelSlice::Item { item: mira } = &slice else {
         panic!("{slice:?}");
     };
@@ -66,15 +69,29 @@ fn an_item_binding_resolves_to_the_item_or_one_of_its_files() {
     assert!(p.store.resolve(&asset, &view, &none()).is_err());
     // The file changed, then went.
     p.file("a.png", b"other");
-    let slice = p.store.resolve(&bind(item("character/mira")), &view, &none()).unwrap();
-    let ModelSlice::Item { item: mira } = slice else { panic!() };
+    let slice = p
+        .store
+        .resolve(&bind(item("character/mira")), &view, &none())
+        .unwrap();
+    let ModelSlice::Item { item: mira } = slice else {
+        panic!()
+    };
     assert_eq!(mira.parts[0].status, PartStatus::Stale);
     std::fs::remove_file(p.root().join("a.png")).unwrap();
-    let slice = p.store.resolve(&bind(item("character/mira")), &view, &none()).unwrap();
-    let ModelSlice::Item { item: mira } = slice else { panic!() };
+    let slice = p
+        .store
+        .resolve(&bind(item("character/mira")), &view, &none())
+        .unwrap();
+    let ModelSlice::Item { item: mira } = slice else {
+        panic!()
+    };
     assert_eq!(mira.parts[0].status, PartStatus::Missing);
     // An item that isn't there, or a key that isn't one.
-    assert!(p.store.resolve(&bind(item("character/zed")), &view, &none()).is_err());
+    assert!(
+        p.store
+            .resolve(&bind(item("character/zed")), &view, &none())
+            .is_err()
+    );
     assert!(p.store.resolve(&bind(item("zed")), &view, &none()).is_err());
 }
 
@@ -86,38 +103,81 @@ fn a_selection_binding_reads_what_the_panel_selected() {
     let mut view = ViewState::default();
     let selected = bind(Source::Item(ItemRef::Selection("hero".into())));
     let empty = store.resolve(&selected, &view, &none()).unwrap();
-    assert_eq!(empty, ModelSlice::Empty { hint: "Select hero".into() });
+    assert_eq!(
+        empty,
+        ModelSlice::Empty {
+            hint: "Select hero".into()
+        }
+    );
     view.select("hero", vec!["character/tomas".into()]);
-    assert_eq!(keys(&store.resolve(&selected, &view, &none()).unwrap()), ["character/tomas"]);
-    view.select("cast", vec!["character/mira".into(), "character/tomas".into()]);
-    let cast = store.resolve(&bind(Source::Selection("cast".into())), &view, &none()).unwrap();
+    assert_eq!(
+        keys(&store.resolve(&selected, &view, &none()).unwrap()),
+        ["character/tomas"]
+    );
+    view.select(
+        "cast",
+        vec!["character/mira".into(), "character/tomas".into()],
+    );
+    let cast = store
+        .resolve(&bind(Source::Selection("cast".into())), &view, &none())
+        .unwrap();
     assert_eq!(keys(&cast), ["character/mira", "character/tomas"]);
     view.select("cast", vec!["character/zed".into()]);
-    assert!(store.resolve(&bind(Source::Selection("cast".into())), &view, &none()).is_err());
+    assert!(
+        store
+            .resolve(&bind(Source::Selection("cast".into())), &view, &none())
+            .is_err()
+    );
     // An empty selection makes every source on it empty.
     let field = bind(Source::Field {
         item: ItemRef::Selection("none".into()),
         path: "/name".into(),
     });
-    assert!(matches!(store.resolve(&field, &view, &none()).unwrap(), ModelSlice::Empty { .. }));
+    assert!(matches!(
+        store.resolve(&field, &view, &none()).unwrap(),
+        ModelSlice::Empty { .. }
+    ));
     let linked = bind(Source::Linked {
         from: ItemRef::Selection("none".into()),
         link: "friends".into(),
     });
-    assert!(matches!(store.resolve(&linked, &view, &none()).unwrap(), ModelSlice::Empty { .. }));
+    assert!(matches!(
+        store.resolve(&linked, &view, &none()).unwrap(),
+        ModelSlice::Empty { .. }
+    ));
     let log = bind(Source::Log(LogFilter {
         item: Some(ItemRef::Selection("none".into())),
         ..LogFilter::default()
     }));
-    assert!(matches!(store.resolve(&log, &view, &none()).unwrap(), ModelSlice::Empty { .. }));
-    assert_eq!(super::empty(&ItemRef::Key("a/b".into())), ModelSlice::Empty { hint: "Nothing to show".into() });
+    assert!(matches!(
+        store.resolve(&log, &view, &none()).unwrap(),
+        ModelSlice::Empty { .. }
+    ));
+    assert_eq!(
+        super::empty(&ItemRef::Key("a/b".into())),
+        ModelSlice::Empty {
+            hint: "Nothing to show".into()
+        }
+    );
 }
 
 #[test]
 fn an_items_binding_lists_a_kind_s_live_items_that_fit_its_filter() {
     let store = memory();
-    create(&store, "character", "mira", json!({"name": "Mira", "role": "lead"})).unwrap();
-    create(&store, "character", "tomas", json!({"name": "Tomas", "role": "extra"})).unwrap();
+    create(
+        &store,
+        "character",
+        "mira",
+        json!({"name": "Mira", "role": "lead"}),
+    )
+    .unwrap();
+    create(
+        &store,
+        "character",
+        "tomas",
+        json!({"name": "Tomas", "role": "extra"}),
+    )
+    .unwrap();
     store
         .apply(
             env(Mutation::CreateItem {
@@ -139,12 +199,18 @@ fn an_items_binding_lists_a_kind_s_live_items_that_fit_its_filter() {
         kind: "character".into(),
         filter: Default::default(),
     });
-    assert_eq!(keys(&store.resolve(&all, &view, &none()).unwrap()), ["character/mira", "character/tomas"]);
+    assert_eq!(
+        keys(&store.resolve(&all, &view, &none()).unwrap()),
+        ["character/mira", "character/tomas"]
+    );
     let leads = bind(Source::Items {
         kind: "character".into(),
         filter: fields(json!({"role": "lead"})),
     });
-    assert_eq!(keys(&store.resolve(&leads, &view, &none()).unwrap()), ["character/mira"]);
+    assert_eq!(
+        keys(&store.resolve(&leads, &view, &none()).unwrap()),
+        ["character/mira"]
+    );
     let unknown = bind(Source::Items {
         kind: "charcter".into(),
         filter: Default::default(),
@@ -152,7 +218,9 @@ fn an_items_binding_lists_a_kind_s_live_items_that_fit_its_filter() {
     let error = store.resolve(&unknown, &view, &none()).unwrap_err();
     assert!(error.suggestions.contains(&"character".to_owned()));
     // A merged item's key reads as its survivor.
-    let survivor = store.resolve(&bind(item("character/mira2")), &view, &none()).unwrap();
+    let survivor = store
+        .resolve(&bind(item("character/mira2")), &view, &none())
+        .unwrap();
     assert_eq!(keys(&survivor), ["character/mira"]);
 }
 
@@ -169,7 +237,9 @@ fn a_tombstone_loop_is_an_error_not_a_hang() {
         record.tombstone = Some(crate::item::ItemKey::parse(&format!("character/{to}")).unwrap());
         backend.save_item(&record).unwrap();
     }
-    let error = store.resolve(&bind(item("character/a")), &ViewState::default(), &none()).unwrap_err();
+    let error = store
+        .resolve(&bind(item("character/a")), &ViewState::default(), &none())
+        .unwrap_err();
     assert!(error.message.contains("loop"), "{error}");
 }
 
@@ -192,10 +262,19 @@ fn a_linked_binding_follows_links_both_ways() {
             &none(),
         )
     };
-    assert_eq!(keys(&linked("character/mira", "friends").unwrap()), ["character/tomas"]);
+    assert_eq!(
+        keys(&linked("character/mira", "friends").unwrap()),
+        ["character/tomas"]
+    );
     // A character has no `cast`: the shots that cast her.
-    assert_eq!(keys(&linked("character/mira", "cast").unwrap()), ["shot/s1"]);
-    assert_eq!(keys(&linked("character/tomas", "rival").unwrap()), Vec::<String>::new());
+    assert_eq!(
+        keys(&linked("character/mira", "cast").unwrap()),
+        ["shot/s1"]
+    );
+    assert_eq!(
+        keys(&linked("character/tomas", "rival").unwrap()),
+        Vec::<String>::new()
+    );
     // A link to an item that went is an error.
     store
         .apply(env(Mutation::DeleteItem {
@@ -208,7 +287,13 @@ fn a_linked_binding_follows_links_both_ways() {
 #[test]
 fn field_log_named_and_transformed_bindings_resolve() {
     let store = memory();
-    create(&store, "character", "mira", json!({"name": "Mira", "age": 3})).unwrap();
+    create(
+        &store,
+        "character",
+        "mira",
+        json!({"name": "Mira", "age": 3}),
+    )
+    .unwrap();
     let view = ViewState::default();
     let field = |path: &str| {
         store.resolve(
@@ -244,14 +329,24 @@ fn field_log_named_and_transformed_bindings_resolve() {
     named.insert("loop".to_owned(), bind(Source::Named("loop".into())));
     let mut hero = bind(Source::Named("hero".into()));
     hero.asset = Some("sheet".into());
-    assert!(matches!(store.resolve(&hero, &view, &named).unwrap(), ModelSlice::Asset { .. }));
-    let missing = store.resolve(&bind(Source::Named("heroo".into())), &view, &named).unwrap_err();
+    assert!(matches!(
+        store.resolve(&hero, &view, &named).unwrap(),
+        ModelSlice::Asset { .. }
+    ));
+    let missing = store
+        .resolve(&bind(Source::Named("heroo".into())), &view, &named)
+        .unwrap_err();
     assert!(missing.suggestions.contains(&"hero".to_owned()));
-    let looping = store.resolve(&bind(Source::Named("loop".into())), &view, &named).unwrap_err();
+    let looping = store
+        .resolve(&bind(Source::Named("loop".into())), &view, &named)
+        .unwrap_err();
     assert!(looping.message.contains("itself"));
     let mut transformed = bind(item("character/mira"));
     transformed.transform.push(TransformStep::new("tf.ocr"));
-    assert_eq!(store.resolve(&transformed, &view, &none()).unwrap(), ModelSlice::Pending);
+    assert_eq!(
+        store.resolve(&transformed, &view, &none()).unwrap(),
+        ModelSlice::Pending
+    );
 }
 
 #[test]
@@ -270,14 +365,22 @@ fn a_store_that_cannot_be_read_resolves_nothing() {
     let log_dir = p.root().join(".polywright/local/log");
     std::fs::remove_dir_all(&log_dir).unwrap();
     std::fs::write(&log_dir, "x").unwrap();
-    assert!(p.store.resolve(&bind(Source::Log(LogFilter::default())), &view, &none()).is_err());
+    assert!(
+        p.store
+            .resolve(&bind(Source::Log(LogFilter::default())), &view, &none())
+            .is_err()
+    );
     let kinds = p.root().join(".polywright/kinds");
     std::fs::remove_dir_all(&kinds).unwrap();
     std::fs::write(&kinds, "x").unwrap();
     assert!(p.store.resolve(&all, &view, &none()).is_err());
     // An item read fails too.
     std::fs::remove_file(&kinds).unwrap();
-    assert!(p.store.resolve(&bind(item("character/mira")), &view, &none()).is_err());
+    assert!(
+        p.store
+            .resolve(&bind(item("character/mira")), &view, &none())
+            .is_err()
+    );
 }
 
 #[test]
@@ -292,18 +395,27 @@ fn subscriptions_say_which_bindings_a_change_touches() {
     let bindings = [
         ("hero", bind(Source::Named("hero".into()))),
         ("ghost", bind(Source::Named("ghost".into()))),
-        ("friends", bind(Source::Linked {
-            from: ItemRef::Key("character/mira".into()),
-            link: "friends".into(),
-        })),
-        ("all", bind(Source::Items {
-            kind: "shot".into(),
-            filter: Default::default(),
-        })),
-        ("age", bind(Source::Field {
-            item: ItemRef::Key("character/tomas".into()),
-            path: "/age".into(),
-        })),
+        (
+            "friends",
+            bind(Source::Linked {
+                from: ItemRef::Key("character/mira".into()),
+                link: "friends".into(),
+            }),
+        ),
+        (
+            "all",
+            bind(Source::Items {
+                kind: "shot".into(),
+                filter: Default::default(),
+            }),
+        ),
+        (
+            "age",
+            bind(Source::Field {
+                item: ItemRef::Key("character/tomas".into()),
+                path: "/age".into(),
+            }),
+        ),
         ("log", bind(Source::Log(LogFilter::default()))),
         ("picked", bind(Source::Selection("x".into()))),
     ];
@@ -321,8 +433,14 @@ fn subscriptions_say_which_bindings_a_change_touches() {
             seq,
         })
     };
-    assert_eq!(touched(&subs, &["character/mira"], &[], None), ["friends", "hero"]);
-    assert_eq!(touched(&subs, &["character/tomas"], &[], None), ["age", "friends", "hero"]);
+    assert_eq!(
+        touched(&subs, &["character/mira"], &[], None),
+        ["friends", "hero"]
+    );
+    assert_eq!(
+        touched(&subs, &["character/tomas"], &[], None),
+        ["age", "friends", "hero"]
+    );
     assert_eq!(touched(&subs, &[], &["shot"], None), ["all"]);
     assert_eq!(touched(&subs, &[], &["character"], None), ["friends"]);
     assert_eq!(touched(&subs, &[], &[], Some(3)), ["log"]);
@@ -330,4 +448,26 @@ fn subscriptions_say_which_bindings_a_change_touches() {
     assert!(touched(&subs, &[], &[], Some(3)).is_empty());
     let deps = Deps::of(&bind(item("a/b")), &ModelSlice::Pending, &none());
     assert_eq!(deps.keys.len(), 1);
+}
+
+#[test]
+fn links_and_fields_of_a_missing_item_are_errors_and_an_asset_tracks_its_item() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    let view = ViewState::default();
+    let linked = bind(Source::Linked {
+        from: ItemRef::Key("character/zed".into()),
+        link: "friends".into(),
+    });
+    assert!(store.resolve(&linked, &view, &none()).is_err());
+    let field = bind(Source::Field {
+        item: ItemRef::Key("character/zed".into()),
+        path: "/name".into(),
+    });
+    assert!(store.resolve(&field, &view, &none()).is_err());
+    let mut asset = bind(item("character/mira"));
+    asset.asset = Some("sheet".into());
+    let slice = store.resolve(&asset, &view, &none()).unwrap();
+    let deps = Deps::of(&asset, &slice, &none());
+    assert!(deps.keys.contains("character/mira"));
 }

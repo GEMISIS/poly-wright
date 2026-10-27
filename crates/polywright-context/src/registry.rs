@@ -120,12 +120,24 @@ pub fn duplicates(
     catalog: &KindCatalog,
     existing: &[ItemRecord],
 ) -> Vec<Candidate> {
+    duplicates_among(record, catalog, existing)
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .collect()
+}
+
+/// [`duplicates`], each with the existing record it names.
+pub(crate) fn duplicates_among<'a>(
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    existing: &'a [ItemRecord],
+) -> Vec<(&'a ItemRecord, Candidate)> {
     let key = record.key();
     let kind = record.kind.as_str();
     let def = catalog.get(kind);
     let identity = def.and_then(|def| def.identity_of(&record.fields));
     let name = name_of(record);
-    let mut out: Vec<Candidate> = Vec::new();
+    let mut out: Vec<(&ItemRecord, Candidate)> = Vec::new();
     for other in existing {
         let other_kind = other.kind.as_str();
         let related = catalog.is_a(kind, other_kind) || catalog.is_a(other_kind, kind);
@@ -168,16 +180,17 @@ pub fn duplicates(
             }
         }
         if !evidence.is_empty() {
-            out.push(Candidate {
+            let candidate = Candidate {
                 existing: other.key().to_string(),
                 exact,
                 evidence,
                 agree,
                 differ,
-            });
+            };
+            out.push((other, candidate));
         }
     }
-    out.sort_by(|a, b| b.strength().total_cmp(&a.strength()));
+    out.sort_by(|(_, a), (_, b)| b.strength().total_cmp(&a.strength()));
     out
 }
 
@@ -229,10 +242,8 @@ fn trigrams(text: &str) -> BTreeSet<[char; 3]> {
 /// How similar two names are, 0 to 1: the Dice coefficient of their
 /// normalized trigrams (1 for the same name however it is written).
 pub fn similarity(a: &str, b: &str) -> f64 {
+    // Padded, even an empty name has a trigram, so neither side is empty.
     let (a, b) = (trigrams(a), trigrams(b));
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
     let shared = a.intersection(&b).count();
     (2 * shared) as f64 / (a.len() + b.len()) as f64
 }
