@@ -1,5 +1,5 @@
 //! The panel format, as the panel designer is told it: what a spec is, the
-//! exact layout and selection syntax with a whole example, then the catalog
+//! exact layout, selection and button syntax with whole examples, then the catalog
 //! in brief and the presets, both made from panel-spec itself
 //! ([`panel_spec::catalog::Catalog::builtin`],
 //! [`panel_spec::presets::PresetLayers::builtin`]), so the guide never
@@ -15,7 +15,8 @@ const FORMAT: &str = r#"# Panel specs
 A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes), `title`, `description`, a `layout` (below), named `selections`, and `components`, each in a slot of its own: a catalog `component`, what it is bound to (`bind`: `{item: kind/id}`, `{item: $selection}`, `{items: [kind]}`, `{linked: [$selection, link]}`; add `asset: <part>` to show an item's file), its `props`, and the controller packs that make it editable (`controllers`; none is view-only). `header` holds entries with no slot: an agent's status, or controller-only entries such as a New button.
 - Bind to the project's real kinds and items, never sample rows.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
-- An agent is started from a panel with ctl.invoke, and its state shown with view.agent_status bound to it.
+- An agent is started from a panel with ctl.invoke (Buttons, below); view.agent_status bound to it shows its state.
+- Tasks, agents, panels, decisions and conversations are PolyWright's own and read-only: show them, never ctl.create or edit them. A task is made by an agent button.
 - The check (check_panel_spec) answers with every problem, each with where, what was expected and `suggestions`: the exact edit that fixes it. Make that edit."#;
 
 /// The layout and selection syntax, exactly as the check reads it, with a
@@ -32,7 +33,7 @@ A layout map other than a template has exactly one key: `split`, `tabs`, `grid` 
 A slot holds one component. Every component's `slot` is a name of its own that the layout places once. Two components in one place: give each its own slot and list both where they go (`side: [tiles, card]` in a template), or put them in `tabs`.
 
 # Selections
-Declare one under `selections`: `asset: {kind: brand_asset, default: first}` (`default` is `none`, `first` or `last_used`, never an item key). A pack that writes it names it bare: `{pack: ctl.select, into: asset}`, `{pack: ctl.create, kind: brand_asset, select: asset}`. Everything that reads it writes `$asset`: `bind: {item: $asset}`, `bind: {linked: [$asset, tileset]}`, `{pack: ctl.invoke, agent: maker, slice: $asset}`. A `$name` with no `selections` entry is an error.
+Declare one under `selections`: `asset: {kind: brand_asset, default: first}` (`default` is `none`, `first` or `last_used`, never an item key). A pack that writes it names it bare: `{pack: ctl.select, into: asset}`, `{pack: ctl.create, kind: brand_asset, select: asset}`. Everything that reads it writes `$asset`: `bind: {item: $asset}`, `bind: {linked: [$asset, tileset]}`, `{pack: ctl.invoke, agent: maker, item: $asset}`. A `$name` with no `selections` entry is an error.
 
 # Example: master-detail
 Pick a row on the left; the picture and fields on the right follow it.
@@ -47,7 +48,7 @@ header:
   - component: view.agent_status
     bind: {item: agent/brand-asset-maker}
   - controllers: [{pack: ctl.create, kind: brand_asset, select: asset}]
-  - controllers: [{pack: ctl.invoke, agent: brand-asset-maker, slice: $asset, label: Remake}]
+  - controllers: [{pack: ctl.invoke, agent: brand-asset-maker, item: $asset, slot: content, label: Remake}]
 components:
   - slot: assets
     component: view.table
@@ -64,12 +65,43 @@ components:
     controllers: [ctl.field_edit]
 ```"#;
 
+/// The two buttons, exactly as the check reads them, with a whole spec
+/// that passes it.
+pub(crate) const BUTTONS: &str = r#"# Buttons
+Two buttons start work, and each shows its own state (starting, waiting for approval, running with a Stop beside it, then done or failed with why): add no status line for them.
+- A Run button runs a command item (`command/<id>`; `workflow` lists the project's). In the header: `{pack: ctl.run, command: command/test, label: Run tests}`. Or a `view.command` bound to the item with `ctl.run`, and a `view.log` of its runs under it (the check-runner preset). The user's press runs it, behind their approvals.
+- An agent button starts an agent on a fixed context: `{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Redraw the sheet", label: Regenerate}`. `item` is a key, or `$sprite` to follow a selection; the agent is fed that item (and `slot`, one of its kind's parts) and changes nothing else. With `prompt` one click starts it; without, the user is asked what they want first, and `hint` is the placeholder.
+When to add them: a job that runs a command gets its Run button; an agent that makes items gets a button in the panel where those items are edited.
+
+# Example: buttons
+```yaml
+panel_id: sprites
+title: Sprites
+description: Run the game's tests, and redraw a sprite's sheet.
+layout: {template: browser, list: list, detail: [sheet]}
+selections:
+  sprite: {kind: sprite, default: first}
+header:
+  - controllers: [{pack: ctl.run, command: command/test, label: Run tests}]
+  - controllers: [{pack: ctl.invoke, agent: sprite-artist, item: $sprite, slot: sheet, prompt: "Redraw the sheet", label: Regenerate}]
+components:
+  - slot: list
+    component: view.gallery
+    bind: {items: [sprite]}
+    props: {asset: sheet}
+    controllers: [{pack: ctl.select, into: sprite}]
+  - slot: sheet
+    component: view.image_canvas
+    bind: {item: $sprite, asset: sheet}
+    controllers: [ctl.navigate, {pack: ctl.invoke, agent: sprite-artist, slot: sheet, label: Change it}]
+```"#;
+
 /// The panel format: what a spec is, its layout and selection syntax, every
 /// component, pack and transform in a line, and the presets to start from,
 /// each with its params and the spec it makes.
 pub(crate) fn panel_guide() -> String {
     let catalog = Catalog::builtin();
-    let mut guide = format!("{FORMAT}\n\n{LAYOUT}\n\n# Components\n");
+    let mut guide = format!("{FORMAT}\n\n{LAYOUT}\n\n{BUTTONS}\n\n# Components\n");
     for component in catalog.components.values() {
         guide.push_str(&format!("- {}: {}\n", component.id, component.summary));
     }
