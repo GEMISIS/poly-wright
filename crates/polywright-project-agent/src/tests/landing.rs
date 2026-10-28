@@ -526,7 +526,9 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
 #[test]
 fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
     let unit = Rig::new(Vec::new()).unit();
-    let paths = ["a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md"];
+    let paths = [
+        "a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md", "i.md",
+    ];
     let mut conflicts: Vec<Conflict> = paths.iter().map(|path| conflict(path)).collect();
     conflicts.push(binary("d.png"));
     conflicted(&unit, "t1", conflicts);
@@ -550,7 +552,7 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         ("e.md", Resolution::Ours, "the user's edit wins"),
         ("f.md", Resolution::Unresolved, "both rewrote the intro"),
         ("g.md", Resolution::Unresolved, " "),
-        ("h.md", Resolution::Rebase, "not a file's"),
+        ("i.md", Resolution::Rebase, "not a file's"),
     ]);
     finish_resolver(&unit, resolver.clone(), TaskStatus::Succeeded, &result);
 
@@ -577,7 +579,8 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
             ("c.js".to_string(), NOT_WRITTEN.to_string()),
             ("f.md".to_string(), "both rewrote the intro".to_string()),
             ("g.md".to_string(), NOT_ANSWERED.to_string()),
-            ("h.md".to_string(), NOT_FOR_FILES.to_string()),
+            ("h.md".to_string(), NOT_ANSWERED.to_string()),
+            ("i.md".to_string(), NOT_FOR_FILES.to_string()),
         ])
     );
     assert_eq!(

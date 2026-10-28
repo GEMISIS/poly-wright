@@ -481,6 +481,22 @@ fn a_stale_copy_no_longer_stale_or_a_refused_choice() {
         .service
         .carry_out(&pending[0], None, &Actor::User, &Origin::System);
     assert_eq!(refused.unwrap_err(), NOT_SAID);
+    // A choice the store refuses: the item was merged away meanwhile.
+    {
+        use polywright_context::testing::Seed;
+        let key = ItemKey::parse(HERO).unwrap();
+        let backend = unit.service.model().backend();
+        let record = backend.load_item(&key).unwrap().unwrap();
+        let mut merged = record.clone();
+        merged.tombstone = Some(ItemKey::parse("sprite/other").unwrap());
+        backend.save_item(&merged).unwrap();
+        let rebase = said(&id, Resolution::Rebase, None);
+        let refused =
+            unit.service
+                .carry_out(&pending[0], Some(&rebase), &Actor::User, &Origin::System);
+        assert!(refused.unwrap_err().contains("merged into"));
+        backend.save_item(&record).unwrap();
+    }
     // A refused fork: the variant's name is taken by a file.
     let taken = unit.rig.project.root.join("art/hero-variant.png");
     std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
@@ -502,8 +518,21 @@ fn a_stale_copy_no_longer_stale_or_a_refused_choice() {
 #[test]
 fn ids_kinds_and_blocks_describe_each_conflict() {
     let unit = disk_unit(Rig::new(Vec::new()));
+    unit.service
+        .model()
+        .apply(user(Mutation::SetLayerVisibility {
+            item: HERO.to_owned(),
+            slot: PICTURE.to_owned(),
+            layer: "s1".to_owned(),
+            visible: false,
+        }))
+        .unwrap();
     std::fs::remove_file(unit.rig.project.root.join(PATH)).unwrap();
     let gone = stale(&unit);
+    assert!(
+        gone.block("x", "why", unit.service.model())
+            .contains("| hidden |")
+    );
     let block = gone.block("x", "why", unit.service.model());
     assert!(block.contains("(the file is gone)"), "{block}");
     assert_eq!(gone.item(), HERO);
