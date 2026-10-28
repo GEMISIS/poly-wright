@@ -68,7 +68,7 @@ pub(crate) struct PanelHost {
     /// Where its blocking work runs.
     pub(crate) jobs: Jobs,
     /// The project's model store, once made.
-    store: OnceLock<Store>,
+    pub(crate) store: OnceLock<Store>,
     /// The panels' view state.
     sessions: Sessions,
     /// The panels as last listed, by id.
