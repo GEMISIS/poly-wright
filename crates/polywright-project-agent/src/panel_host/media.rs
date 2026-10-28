@@ -62,23 +62,22 @@ pub(crate) enum Ask {
 type Loaded = (Result<DecodedImage, String>, Result<TrackInfo, String>);
 
 impl Ask {
-    /// The panel asking and what it asks, for a media command; the command
-    /// back otherwise.
-    pub(crate) fn of(command: PanelCommand) -> Result<(String, Self), PanelCommand> {
+    /// The panel asking and what it asks, for a media command.
+    pub(crate) fn of(command: PanelCommand) -> Option<(String, Self)> {
         match command {
             PanelCommand::LoadPicture {
                 panel,
                 item,
                 slot,
                 sha256,
-            } => Ok((panel, Self::Picture { item, slot, sha256 })),
+            } => Some((panel, Self::Picture { item, slot, sha256 })),
             PanelCommand::LoadFrame {
                 panel,
                 item,
                 slot,
                 at_ms,
                 sha256,
-            } => Ok((
+            } => Some((
                 panel,
                 Self::Frame {
                     item,
@@ -92,14 +91,14 @@ impl Ask {
                 item,
                 slot,
                 layer,
-            } => Ok((panel, Self::Layer { item, slot, layer })),
+            } => Some((panel, Self::Layer { item, slot, layer })),
             PanelCommand::LoadTrack {
                 panel,
                 item,
                 slot,
                 sha256,
-            } => Ok((panel, Self::Track { item, slot, sha256 })),
-            other => Err(other),
+            } => Some((panel, Self::Track { item, slot, sha256 })),
+            _ => None,
         }
     }
 

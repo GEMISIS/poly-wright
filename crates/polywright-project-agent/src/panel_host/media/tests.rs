@@ -123,7 +123,7 @@ fn only_media_commands_are_media_asks() {
         panel: "a".to_owned(),
         run: 1,
     };
-    assert_eq!(Ask::of(cancel.clone()), Err(cancel));
+    assert_eq!(Ask::of(cancel), None);
     let layer = PanelCommand::LoadLayer {
         panel: "a".to_owned(),
         item: "art/a".to_owned(),

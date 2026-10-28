@@ -521,7 +521,7 @@ impl Service {
             | PanelCommand::LoadFrame { .. }
             | PanelCommand::LoadLayer { .. }
             | PanelCommand::LoadTrack { .. }) => {
-                if let Ok((panel, ask)) = media::Ask::of(media) {
+                if let Some((panel, ask)) = media::Ask::of(media) {
                     self.load_media(panel, ask);
                 }
             }
