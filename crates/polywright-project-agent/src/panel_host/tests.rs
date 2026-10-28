@@ -1135,3 +1135,50 @@ fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
     };
     assert_eq!(items[0].fields["title"], "Wire the stomp");
 }
+
+#[test]
+fn an_agent_being_set_up_or_whose_setup_failed_stands_in_for_its_item() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    let agent: polywright_backend::tools::ProposedAgent = serde_json::from_value(json!({
+        "id": "painter", "name": "Painter", "purpose": "p", "why": "w"
+    }))
+    .unwrap();
+    service
+        .state()
+        .starting_agents
+        .insert(agent.id.clone(), agent);
+    service.state().failed_agents.insert(
+        "sculptor".to_string(),
+        ("Sculptor".to_string(), "no model".to_string()),
+    );
+    let missing = || ModelSlice::Empty {
+        hint: "there is no item".to_owned(),
+    };
+    let of = |key: &str| Binding::new(Source::Item(ItemRef::parse(key)));
+    let fields = |slice: ModelSlice| match slice {
+        ModelSlice::Item { item } => (item.key, Value::Object(item.fields)),
+        other => panic!("{other:?}"),
+    };
+    let (key, said) = fields(service.agent_stand_in(&of("agent/painter"), missing()));
+    assert_eq!(key, "agent/painter");
+    assert_eq!(
+        said,
+        json!({"name": "Painter", "status": slices::SETTING_UP})
+    );
+    let (_, said) = fields(service.agent_stand_in(&of("agent/sculptor"), missing()));
+    assert_eq!(
+        said,
+        json!({"name": "Sculptor", "status": "failed", "now": "no model"})
+    );
+    // Anything else is as it resolved.
+    for key in ["agent/nobody", "brand_asset/logo", "$asset"] {
+        let slice = service.agent_stand_in(&of(key), missing());
+        assert_eq!(slice, missing(), "{key}");
+    }
+    let found = ModelSlice::Pending;
+    assert_eq!(
+        service.agent_stand_in(&of("agent/painter"), found.clone()),
+        found
+    );
+}

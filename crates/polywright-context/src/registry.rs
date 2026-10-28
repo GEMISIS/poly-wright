@@ -615,6 +615,35 @@ impl ModelInfo for Store {
             .map(|items| items.iter().map(|i| i.key().to_string()).collect())
             .unwrap_or_default()
     }
+
+    fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
+        let key = crate::item::ItemKey::parse(key).ok()?;
+        let item = self.backend().load_item(&key).ok().flatten()?;
+        let part = item.parts.iter().find(|part| part.slot == slot)?;
+        Some(part.blob.mime_type.to_string())
+    }
+
+    fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
+        let key = crate::item::ItemKey::parse(&format!("{}/{id}", crate::kind::AGENT)).ok()?;
+        let agent = self.backend().load_item(&key).ok().flatten()?;
+        let kinds = |field: &str| -> Vec<String> {
+            let list = agent
+                .fields
+                .get(field)
+                .and_then(serde_json::Value::as_array);
+            list.into_iter()
+                .flatten()
+                .filter_map(|kind| {
+                    let kind = kind.get("kind").unwrap_or(kind);
+                    kind.as_str().map(str::to_owned)
+                })
+                .collect()
+        };
+        Some(panel_spec::AgentKinds {
+            consumes: kinds("consumes"),
+            produces: kinds("produces"),
+        })
+    }
 }
 
 #[cfg(test)]

@@ -42,8 +42,14 @@ fn project(dir: &TempProject) -> Store {
     };
     store.apply(user(kind)).unwrap();
     let picture = png(4, 2, [255, 0, 255, 255]);
-    let files: [(&str, &[u8]); 4] = [
+    let pose = png(1, 1, [0, 0, 255, 255]);
+    let files: [(&str, &[u8]); 6] = [
         ("art/hero.json", b"{\"frames\": 4}"),
+        (
+            "art/keyed.json",
+            b"{\"sheet\": \"hero.png\", \"key\": \"pose.png\"}",
+        ),
+        ("art/pose.png", &pose),
         ("art/hero.png", &picture),
         ("art/song.xyz", b"ID3"),
         ("art/film.mp4", b"not really"),
@@ -72,6 +78,14 @@ fn project(dir: &TempProject) -> Store {
             "index",
             &[("sheet", "art/hero.json", "application/json")][..],
         ),
+        (
+            "keyed",
+            &[
+                ("sheet", "art/keyed.json", "application/json"),
+                ("sheet", "art/pose.png", "image/png"),
+                ("sheet", "art/hero.png", "image/png"),
+            ][..],
+        ),
         ("gone", &[("sheet", "art/gone.png", "image/png")][..]),
         ("painted", &[("sheet", "art/hero.png", "image/png")][..]),
     ] {
@@ -98,13 +112,16 @@ fn project(dir: &TempProject) -> Store {
 }
 
 #[test]
-fn a_slots_picture_is_the_first_of_its_files_that_is_one() {
+fn a_slots_picture_is_its_sheet_else_the_first_of_its_files_that_is_one() {
     let dir = TempProject::new();
     let store = project(&dir);
     let media = StoreMedia::new(dir.path(), &store);
     let sheet = media.picture("sprite/hero", "sheet").unwrap();
     assert_eq!((sheet.width, sheet.height), (4, 2));
     assert_eq!(sheet.pixels[0], [255, 0, 255, 255]);
+    // The sheet the index names, not the key pose recorded before it.
+    let sheet = media.picture("sprite/keyed", "sheet").unwrap();
+    assert_eq!((sheet.width, sheet.height), (4, 2));
     // A slot with no picture in it, a file that isn't there, a slot or an
     // item with none, and a key that isn't one.
     for (item, slot) in [

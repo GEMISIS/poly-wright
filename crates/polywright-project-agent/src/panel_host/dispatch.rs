@@ -107,7 +107,7 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
     }
     parts.push(match (scope_input(ask), ask.items.as_slice()) {
         (Some(scope), _) => scope,
-        (None, []) => "The panel names no items: make new ones.".to_owned(),
+        (None, []) => "The panel names no items: work from the request, making new items only when it asks for them.".to_owned(),
         (None, keys) => format!(
             "Work on these items, which the items input describes: {}.",
             keys.join(", ")
@@ -312,7 +312,7 @@ mod tests {
         };
         let part = ask(&[], Some(rect));
         let text = task_text(&part);
-        assert!(text.contains("make new ones"), "{text}");
+        assert!(text.contains("work from the request"), "{text}");
         assert!(text.ends_with("there to read."), "{text}");
         let selection: serde_json::Value =
             serde_json::from_str(&selection_input(&part).unwrap()).unwrap();

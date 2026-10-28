@@ -29,7 +29,7 @@ use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
 use serde_json::{Map, Value, json};
 
 use crate::media::canvas::{controls_row, navigate, tool};
-use crate::media::well;
+use crate::media::{NOT_MADE, is_made, well};
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::flow;
@@ -521,7 +521,15 @@ impl ViewComponent for TileGrid {
         };
         let size = grid.size();
         if size[0] == 0 || size[1] == 0 {
-            states::empty(ui, cx.theme, cx.empty_hint);
+            // A layout kept in a part not made yet says so.
+            let unmade = match (slice, props.str("part")) {
+                (ModelSlice::Item { item }, Some(slot)) => {
+                    item.part(slot).is_none_or(|p| !is_made(p))
+                }
+                _ => false,
+            };
+            let hint = if unmade { NOT_MADE } else { cx.empty_hint };
+            states::empty(ui, cx.theme, hint);
             return out;
         }
         let theme = cx.theme;

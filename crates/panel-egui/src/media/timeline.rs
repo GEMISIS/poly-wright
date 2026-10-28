@@ -15,7 +15,7 @@ use egui::{PointerButton, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, Region};
 use serde_json::{Value, json};
 
-use crate::media::{file_name, file_of, is_made, note, well};
+use crate::media::{NOT_MADE, file_name, is_made, note, slot_file, well};
 use crate::playback::clock;
 use crate::states;
 use crate::view::{
@@ -463,15 +463,16 @@ impl ViewComponent for Audio {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some((item, part)) = file_of(slice, "audio/") else {
+        let Some((item, part)) = slot_file(slice, "audio/") else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
+        let part = part.as_ref();
         if !is_made(part) {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), WAVE), Sense::hover());
             well(ui, cx.theme, rect);
-            note(ui, cx.theme, rect, "No sound yet");
+            note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
         let duration = duration_of(cx, item, &part.slot);

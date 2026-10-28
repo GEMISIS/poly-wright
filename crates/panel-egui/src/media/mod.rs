@@ -22,6 +22,8 @@ mod surface;
 mod tiles;
 mod timeline;
 
+use std::borrow::Cow;
+
 use egui::{Rect, Ui, Vec2, vec2};
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 
@@ -51,8 +53,11 @@ pub fn views() -> Vec<Box<dyn ViewComponent>> {
     ]
 }
 
+/// What a media view says when its slot has no file yet.
+pub const NOT_MADE: &str = "Not made yet";
+
 /// What a picture says when it has no file yet.
-pub const NO_PICTURE: &str = "No picture yet";
+pub const NO_PICTURE: &str = NOT_MADE;
 
 /// The item and part a slice shows a file of: an asset slice's part, or an
 /// item's first part whose media type starts with `mime` (any part when
@@ -71,6 +76,28 @@ pub fn file_of<'a>(slice: &'a ModelSlice, mime: &str) -> Option<(&'a SliceItem, 
             .map(|part| (item, part)),
         _ => None,
     }
+}
+
+/// The item and part a media view shows, as [`file_of`] finds them; for an
+/// asset slice whose item has no file in its slot yet, a part of that
+/// slot not made, so the view says so (and its make button still works)
+/// rather than that it can't show the slice.
+pub fn slot_file<'a>(
+    slice: &'a ModelSlice,
+    mime: &str,
+) -> Option<(&'a SliceItem, Cow<'a, SlicePart>)> {
+    if let Some((item, part)) = file_of(slice, mime) {
+        return Some((item, Cow::Borrowed(part)));
+    }
+    let ModelSlice::Asset { item, slot } = slice else {
+        return None;
+    };
+    let missing = SlicePart {
+        slot: slot.clone(),
+        status: PartStatus::Missing,
+        ..SlicePart::default()
+    };
+    Some((item, Cow::Owned(missing)))
 }
 
 /// Whether a part's file is there to show.

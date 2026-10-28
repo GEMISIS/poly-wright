@@ -268,7 +268,7 @@ components:
     bind: { items: [brand_asset] }
 "#;
     let h = harness(yaml, host, None);
-    assert!(h.query_by_label("working").is_some());
+    assert!(h.query_by_label("running").is_some());
     assert!(h.query_by_label("Working on brand_asset/logo").is_some());
     let running = format!("Primary logo ({})", crate::views::RUNNING_BADGE);
     assert_eq!(h.query_all_by_label(&running).count(), 2, "row and tile");

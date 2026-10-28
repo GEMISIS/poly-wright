@@ -57,7 +57,11 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         .parts
         .iter()
         .map(|part| {
-            let file = root.map(|root| part.status(root));
+            // A project file read as an item is its file as it is now:
+            // nothing to hash again.
+            let file = root
+                .filter(|_| !is_project_file(record, part))
+                .map(|root| part.status(root));
             let (mut status, now) = match file {
                 None | Some(FileStatus::Present) => {
                     (PartStatus::Made, Some(part.blob.sha256.clone()))
@@ -105,6 +109,12 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         derived: record.derivation.is_some(),
         pending: false,
     }
+}
+
+/// Whether `part` is the project file `record` is (`file/<path>`), read
+/// as it is now.
+fn is_project_file(record: &ItemRecord, part: &crate::item::PartRef) -> bool {
+    record.kind.as_str() == crate::kind::FILE && part.path.as_str() == record.id.0
 }
 
 /// The content of `part`, a JSON file of at most [`MAX_INLINE_JSON`]

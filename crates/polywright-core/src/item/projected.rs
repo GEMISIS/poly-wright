@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use polywright_context::backend::{ItemStore, WriteToken};
 
+use super::files::Files;
 use super::{ItemKey, ItemRecord, ItemRef, PartRef};
 use crate::conversation::ConversationKind;
 use crate::decision::DecisionRecord;
@@ -320,6 +321,10 @@ pub fn all(store: &dyn StateStore, registry: &MimeRegistry) -> Result<Vec<ItemRe
 /// listing every item ([`ItemStore::load_all_items`]) is the store's own,
 /// so what is projected is never checked as a project file, unless it is
 /// made [`WithCore::listing_core`].
+///
+/// The project's own files read in too, as items of the core `file` kind
+/// ([`super::files`]): `file/scripts/player.gd` is that script, after any
+/// `file` record the store keeps under that id.
 pub struct WithCore {
     /// The store read and written.
     store: Arc<dyn StateStore>,
@@ -327,6 +332,8 @@ pub struct WithCore {
     registry: MimeRegistry,
     /// Whether listing every item lists the projected ones too.
     listing: bool,
+    /// The project's files, each described once per change.
+    files: Arc<Files>,
 }
 
 impl WithCore {
@@ -337,7 +344,16 @@ impl WithCore {
             store,
             registry,
             listing: false,
+            files: Arc::default(),
         }
+    }
+
+    /// The project's files as items, when the store is on disk.
+    fn files(&self) -> Vec<ItemRecord> {
+        self.store
+            .project_root()
+            .map(|root| self.files.list(&root, &self.registry))
+            .unwrap_or_default()
     }
 
     /// This view, with listing every item listing the projected ones after
@@ -377,12 +393,30 @@ impl ItemStore for WithCore {
         self.store.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        if key.kind.as_str() == kind::FILE {
+            // A record the store keeps under that id, else the file.
+            let kept = match crate::store::is_record_id(&key.id.0) {
+                true => self.store.load_item(key)?,
+                false => None,
+            };
+            let root = self.store.project_root();
+            let file = || {
+                let root = root.as_deref()?;
+                self.files.load(root, &self.registry, &key.id.0)
+            };
+            return Ok(kept.or_else(file));
+        }
         match of_kind(self.store.as_ref(), &self.registry, key.kind.as_str())? {
             Some(items) => Ok(items.into_iter().find(|item| item.id == key.id)),
             None => self.store.load_item(key),
         }
     }
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        if kind.as_str() == kind::FILE {
+            let mut items = self.store.load_items(kind)?;
+            items.extend(self.files());
+            return Ok(items);
+        }
         match of_kind(self.store.as_ref(), &self.registry, kind.as_str())? {
             Some(items) => Ok(items),
             None => self.store.load_items(kind),
@@ -392,6 +426,7 @@ impl ItemStore for WithCore {
         let mut items = self.store.load_all_items()?;
         if self.listing {
             items.extend(all(self.store.as_ref(), &self.registry)?);
+            items.extend(self.files());
         }
         Ok(items)
     }

@@ -38,6 +38,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     };
     assert!(host.frame(&request).is_none());
     assert!(host.actions().is_empty());
+    assert!(host.agent_state("a").is_none());
     let binding = Binding::new(Source::Named("x".into()));
     assert_eq!(
         host.resolve(&binding, &ViewState::default()),

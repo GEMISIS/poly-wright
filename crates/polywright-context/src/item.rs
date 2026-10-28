@@ -42,11 +42,14 @@ pub struct ItemKey {
 
 impl ItemKey {
     /// The item `text` names as `kind/id`, such as `shot/opening`; the
-    /// message says why it names none.
+    /// message says why it names none. A project file is the item
+    /// `file/<its path>`, such as `file/scripts/player.gd`: its id is its
+    /// [project path](ProjectPath).
     pub fn parse(text: &str) -> Result<Self, String> {
         let named = text.trim().split_once('/').and_then(|(kind, id)| {
             let kind = KindId::new(kind).ok()?;
-            crate::backend::is_record_id(id).then(|| Self {
+            let file = kind.as_str() == crate::kind::FILE && ProjectPath::new(id).is_ok();
+            (file || crate::backend::is_record_id(id)).then(|| Self {
                 kind,
                 id: ItemId(id.to_owned()),
             })

@@ -13,7 +13,7 @@ use panel_spec::slice::ModelSlice;
 
 use crate::media::canvas::{controls_row, navigate, show_picture};
 use crate::media::timeline::{duration_of, strip};
-use crate::media::{file_name, file_of, is_made, note, picture_size, well};
+use crate::media::{NOT_MADE, file_name, is_made, note, picture_size, slot_file, well};
 use crate::pack::single_item;
 use crate::states;
 use crate::view::{
@@ -100,10 +100,11 @@ impl ViewComponent for Video {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some((item, part)) = file_of(slice, "video/") else {
+        let Some((item, part)) = slot_file(slice, "video/") else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
+        let part = part.as_ref();
         let made = is_made(part);
         let width = ui.available_width();
         let texture = made
@@ -118,11 +119,7 @@ impl ViewComponent for Video {
                 })
             })
             .flatten();
-        let missing = if made {
-            file_name(part)
-        } else {
-            "No video yet"
-        };
+        let missing = if made { file_name(part) } else { NOT_MADE };
         let label = format!("Video {}", file_name(part));
         let rect = framed(ui, cx, texture, WIDESCREEN, &label, missing);
         if made {
@@ -151,12 +148,12 @@ impl ViewComponent for Model3d {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some((item, part)) = file_of(slice, "model/") else {
+        let Some((item, part)) = slot_file(slice, "model/") else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
-        if !is_made(part) {
-            framed(ui, cx, None, WIDESCREEN, "3D model", "No model yet");
+        if !is_made(&part) {
+            framed(ui, cx, None, WIDESCREEN, "3D model", NOT_MADE);
             return out;
         }
         let side = (ui.available_width() * 2.0) as u32;
@@ -171,7 +168,7 @@ impl ViewComponent for Model3d {
                 max_side: side,
             })
             .or_else(|| cx.host.image(&item.key, &part.slot, side));
-        let missing = format!("3D model {}", file_name(part));
+        let missing = format!("3D model {}", file_name(&part));
         let rect = framed(ui, cx, texture, WIDESCREEN, &missing, &missing);
         out.surface = placed(SurfaceKind::Model, &item.key, Some(&part.slot), rect);
         out

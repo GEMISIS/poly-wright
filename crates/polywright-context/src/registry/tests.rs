@@ -391,3 +391,41 @@ fn an_item_with_other_files_and_no_name_is_no_candidate() {
     other.parts.push(part(b"two"));
     assert!(duplicates(&new, &catalog, &[other]).is_empty());
 }
+
+#[test]
+fn a_store_tells_a_validator_what_an_agent_handles_and_what_a_file_is() {
+    use crate::testing::Seed;
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    p.file("art/mira.png", b"\x89PNG\r\n\x1a\nrest");
+    p.store
+        .apply(env(Mutation::SetAsset {
+            item: "character/mira".into(),
+            slot: "sheet".into(),
+            path: "art/mira.png".into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        p.store.item_part_mime("character/mira", "sheet").as_deref(),
+        Some("image/png")
+    );
+    assert_eq!(p.store.item_part_mime("character/mira", "nope"), None);
+    assert_eq!(p.store.item_part_mime("character/zed", "sheet"), None);
+    assert_eq!(p.store.item_part_mime("zed", "sheet"), None);
+    // An agent's kinds, as its record lists them: by kind and part, or
+    // by kind alone.
+    let agent = record(
+        "agent",
+        "painter",
+        json!({"consumes": [{"kind": "level", "slot": "map"}], "produces": ["tile", 3]}),
+    );
+    p.store.backend().save_item(&agent).unwrap();
+    let kinds = p.store.agent_kinds("painter").unwrap();
+    assert_eq!(kinds.consumes, ["level"]);
+    assert_eq!(kinds.produces, ["tile"]);
+    let bare = record("agent", "bare", json!({}));
+    p.store.backend().save_item(&bare).unwrap();
+    assert_eq!(p.store.agent_kinds("bare"), Some(Default::default()));
+    assert_eq!(p.store.agent_kinds("nobody"), None);
+    assert_eq!(p.store.agent_kinds("not an id"), None);
+}

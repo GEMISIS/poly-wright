@@ -125,6 +125,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             live: &live,
             model: &model,
             actions: &going,
+            tasks: &[],
         };
         assert_eq!(host.actions(), going.to_vec());
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
@@ -163,6 +164,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             live: &live,
             model: &model,
             actions: &[],
+            tasks: &[],
         };
         assert!(host.image("art/a", "content", 64).is_some());
         assert_eq!(host.image_size("art/a", "content"), Some([1, 1]));
@@ -193,6 +195,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             live: &live,
             model: &model,
             actions: &[],
+            tasks: &[],
         };
         assert_eq!(host.image("art/a", "content", 64), None);
     }
@@ -212,6 +215,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         live: &live,
         model: &model,
         actions: &[],
+        tasks: &[],
     };
     assert_eq!(host.raster("art/a", "content"), None);
     let _ = BTreeMap::<u8, u8>::new();
@@ -262,6 +266,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         live: &live,
         model: &model,
         actions: &[],
+        tasks: &[],
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.layer_raster("art/a", "content", "nope"), None);
@@ -325,6 +330,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         live: &live,
         model: &model,
         actions: &[],
+        tasks: &[],
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.duration_ms("art/a", "take"), None);
@@ -369,6 +375,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         live: &live,
         model: &model,
         actions: &[],
+        tasks: &[],
     };
     let request = |slot| FrameRequest {
         kind: SurfaceKind::Video,
@@ -509,6 +516,7 @@ fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
             live: &live,
             model: &model,
             actions: &[],
+            tasks: &[],
         };
         assert_eq!(host.image("art/a", "content", 64), None);
         pictures.follow(&cache);
@@ -554,6 +562,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
             live: &live,
             model: &model,
             actions: &[],
+            tasks: &[],
         };
         (
             host.image("art/a", "content", 64),
@@ -595,4 +604,37 @@ fn an_answer_to_an_older_ask_is_dropped() {
     ));
     media.track_arrived(("art/a", "take", Some("s2")), Ok(track));
     assert_eq!(ask(&cache, &pictures), (None, Some(9)));
+}
+
+#[test]
+fn an_agent_stands_where_its_newest_task_leaves_it() {
+    let task: polywright_core::task::TaskRecord = serde_json::from_value(serde_json::json!({
+        "id": "task_1",
+        "specialist": "painter",
+        "title": "Paint",
+        "instructions": "Paint it",
+        "workdir": "/p",
+        "created_at": "2026-10-28T10:00:00Z",
+        "status": {"state": "needs_attention", "reason": "approve"},
+        "disposition": "pending",
+    }))
+    .unwrap();
+    let cache = SliceCache::default();
+    let (pictures, media) = (Pictures::default(), Media::default());
+    let (live, model) = (LiveFrames::default(), ModelSnapshot::default());
+    let tasks = [task];
+    let host = UiHost {
+        panel: "p",
+        cache: &cache,
+        pictures: &pictures,
+        media: &media,
+        frames: &VideoFrames::default(),
+        web_live: false,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks: &tasks,
+    };
+    assert_eq!(host.agent_state("painter"), Some(ActionState::Waiting));
+    assert_eq!(host.agent_state("nobody"), None);
 }

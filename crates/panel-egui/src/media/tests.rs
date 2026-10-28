@@ -110,3 +110,66 @@ fn a_pictures_size_is_the_hosts_word_then_its_pixels_then_its_texture() {
         badge(ui, &theme, "Hello", theme.info);
     });
 }
+
+#[test]
+fn a_slot_with_no_file_yet_says_not_made_in_every_media_view() {
+    use crate::tests::{ViewBench, view_harness};
+    use egui_kittest::kittest::Queryable;
+    // A sound effect whose audio part was never made: no part in the slot.
+    let unmade = |slot: &str| ModelSlice::Asset {
+        item: item("sound-effect", "hit", json!({"title": "Hit"})),
+        slot: slot.into(),
+    };
+    let views: Vec<(Box<dyn ViewComponent>, &str)> = vec![
+        (Box::new(Audio), "audio"),
+        (Box::new(Video), "movie"),
+        (Box::new(Model3d), "mesh"),
+        (Box::new(ImageCanvas), "picture"),
+        (Box::new(SpriteSheet), "sprite"),
+        (Box::new(Animation), "sprite"),
+    ];
+    for (view, slot) in views {
+        let id = view.id();
+        let harness = view_harness(
+            Boxed(view),
+            ViewBench::new(unmade(slot)),
+            vec2(500.0, 500.0),
+        );
+        assert!(
+            harness.query_all_by_label(NOT_MADE).next().is_some(),
+            "{id} says it isn't made"
+        );
+        assert!(
+            harness
+                .query_all_by_label_contains("cannot show")
+                .next()
+                .is_none(),
+            "{id} doesn't refuse it"
+        );
+    }
+    // The part it stands in for is of the slot, and not made.
+    let unmade = unmade("audio");
+    let (_, part) = slot_file(&unmade, "audio/").unwrap();
+    assert_eq!((part.slot.as_str(), is_made(&part)), ("audio", false));
+    assert!(slot_file(&ModelSlice::Pending, "audio/").is_none());
+}
+
+/// A boxed view, drawn as itself.
+struct Boxed(Box<dyn ViewComponent>);
+
+impl ViewComponent for Boxed {
+    fn id(&self) -> &'static str {
+        self.0.id()
+    }
+
+    fn render(
+        &self,
+        ui: &mut egui::Ui,
+        cx: &crate::view::ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &crate::view::Props<'_>,
+        state: &mut crate::view::ComponentState,
+    ) -> crate::view::ViewResponse {
+        self.0.render(ui, cx, slice, props, state)
+    }
+}

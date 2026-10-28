@@ -18,6 +18,10 @@ pub const NEVER_RUN: &str = "Never run";
 pub const RUNNING: &str = "Running…";
 /// What a command waiting for its approval says.
 pub const WAITING: &str = "Waiting for approval";
+/// What an agent with nothing going says: it is there to ask.
+pub const READY: &str = "ready";
+/// What an item that says nothing of where it stands shows.
+pub const UNKNOWN: &str = "unknown";
 
 /// `view.agent_status`: an agent's state, as a badge and a line.
 pub struct AgentStatus;
@@ -88,22 +92,13 @@ impl ViewComponent for AgentStatus {
             return ViewResponse::default();
         };
         let theme = cx.theme;
-        // What its buttons started on this panel says what it is doing now.
-        let agent = item.key.strip_prefix("agent/").unwrap_or(&item.key);
-        let actions = cx.host.actions();
-        let working = actions
-            .iter()
-            .find(|action| action.state.is_live() && action.key.agent_id() == Some(agent));
-        let status = match working {
-            Some(_) => "working",
-            None => text(item, &["status", "state"]).unwrap_or("unknown"),
-        };
-        let now = working
-            .map(|action| format!("Working on {}", action.key.items.join(", ")))
-            .or_else(|| text(item, &["now", "activity"]).map(str::to_owned));
+        let (status, now, why) = agent_words(cx, item);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(format!("{}:", item_title(item))).color(theme.text));
-            badge(ui, theme, status);
+            let badge = badge(ui, theme, &status);
+            if let Some(why) = why {
+                badge.on_hover_text(why);
+            }
             if let Some(now) = now {
                 ui.label(
                     egui::RichText::new(now)
@@ -113,6 +108,36 @@ impl ViewComponent for AgentStatus {
             }
         });
         ViewResponse::default()
+    }
+}
+
+/// Where the agent `item` stands, as its badge's word, what it is doing,
+/// and why it failed (on hover): what one of this panel's buttons has
+/// going for it; else its newest task, from wherever it was started
+/// (idle once that ended well or was stopped); else what the item says (an
+/// agent still being set up, say); else, for an agent there to ask,
+/// [`READY`].
+fn agent_words(cx: &ViewCx<'_>, item: &SliceItem) -> (String, Option<String>, Option<String>) {
+    let agent = item.key.strip_prefix("agent/").unwrap_or(&item.key);
+    let actions = cx.host.actions();
+    let working = actions
+        .iter()
+        .find(|action| action.state.is_live() && action.key.agent_id() == Some(agent));
+    if let Some(action) = working {
+        let now = format!("Working on {}", action.key.items.join(", "));
+        let now = (!action.key.items.is_empty()).then_some(now);
+        return (action.state.word().to_owned(), now, None);
+    }
+    let said = || text(item, &["now", "activity"]).map(str::to_owned);
+    match cx.host.agent_state(agent) {
+        Some(ActionState::Failed { reason }) => ("failed".to_owned(), said(), Some(reason)),
+        Some(ActionState::Done | ActionState::Stopped) => (READY.to_owned(), said(), None),
+        Some(state) => (state.word().to_owned(), said(), None),
+        None => {
+            let fallback = if item.kind == "agent" { READY } else { UNKNOWN };
+            let status = text(item, &["status", "state"]).unwrap_or(fallback);
+            (status.to_owned(), said(), None)
+        }
     }
 }
 

@@ -108,6 +108,8 @@ pub(crate) struct FakeHost {
     pub frames: BTreeMap<String, TextureId>,
     /// Where the buttons' work stands.
     pub actions: Vec<panel_spec::Action>,
+    /// Where each agent stands by its newest task.
+    pub agents: BTreeMap<String, panel_spec::ActionState>,
 }
 
 impl FakeHost {
@@ -279,6 +281,10 @@ impl ViewHost for FakeHost {
 
     fn actions(&self) -> Vec<panel_spec::Action> {
         self.actions.clone()
+    }
+
+    fn agent_state(&self, agent: &str) -> Option<panel_spec::ActionState> {
+        self.agents.get(agent).cloned()
     }
 }
 

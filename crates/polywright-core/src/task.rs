@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use panel_spec::ActionState;
 use serde::{Deserialize, Serialize};
 
 use crate::item::ItemKey;
@@ -47,6 +48,31 @@ impl TaskStatus {
             Self::Succeeded | Self::Failed { .. } | Self::Cancelled
         )
     }
+
+    /// Where a task standing here leaves the button or agent that started
+    /// it: going while it is queued, starting or working, waiting while it
+    /// needs the user, and how it ended once it did.
+    pub fn action_state(&self) -> ActionState {
+        match self {
+            Self::Queued | Self::Starting | Self::Running { .. } => ActionState::Running,
+            Self::NeedsAttention { .. } => ActionState::Waiting,
+            Self::Succeeded => ActionState::Done,
+            Self::Failed { message } => ActionState::Failed {
+                reason: message.clone(),
+            },
+            Self::Cancelled => ActionState::Stopped,
+        }
+    }
+}
+
+/// Where the agent `agent` stands by `tasks`: as its newest task leaves it
+/// ([`TaskStatus::action_state`]), or `None` when it has none.
+pub fn agent_state(tasks: &[TaskRecord], agent: &str) -> Option<ActionState> {
+    tasks
+        .iter()
+        .filter(|task| task.specialist == agent)
+        .max_by_key(|task| task.created_at)
+        .map(|task| task.status.action_state())
 }
 
 /// What happened to the work a task produced.
@@ -512,6 +538,36 @@ mod tests {
             ),
             (TaskStatus::Cancelled, true),
         ]
+    }
+
+    #[test]
+    fn an_agent_stands_where_its_newest_task_leaves_it() {
+        let states: Vec<ActionState> = every_status()
+            .iter()
+            .map(|(status, _)| status.action_state())
+            .collect();
+        assert!(states[..3].iter().all(|s| *s == ActionState::Running));
+        assert_eq!(states[3], ActionState::Waiting);
+        assert_eq!(states[4], ActionState::Done);
+        assert_eq!(
+            states[5],
+            ActionState::Failed {
+                reason: "tests failed".to_string()
+            }
+        );
+        assert_eq!(states[6], ActionState::Stopped);
+        let older = record();
+        let mut newer = record();
+        newer.created_at += chrono::Duration::seconds(5);
+        newer.status = TaskStatus::NeedsAttention {
+            reason: "approve".to_string(),
+        };
+        let mut other = record();
+        other.specialist = "painter".to_string();
+        let tasks = [newer, older, other];
+        assert_eq!(agent_state(&tasks, "coder"), Some(ActionState::Waiting));
+        assert_eq!(agent_state(&tasks, "painter"), Some(ActionState::Done));
+        assert_eq!(agent_state(&tasks, "nobody"), None);
     }
 
     fn record() -> TaskRecord {

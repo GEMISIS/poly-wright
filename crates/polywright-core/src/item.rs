@@ -8,4 +8,5 @@
 
 pub use polywright_context::item::*;
 
+pub mod files;
 pub mod projected;

@@ -209,10 +209,23 @@ impl ViewComponent for Table {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                let widths = widths(ui, cx, items, &columns);
-                // The columns there is room for, each still readable.
-                let columns = &columns[..widths.len()];
-                header_hit = header(ui, cx, columns, &widths, sort);
+                // The columns there is room for, each still readable: what
+                // each row is, then where it stands, then the rest.
+                let fit = columns_that_fit(columns.len(), ui.available_width());
+                let kept = kept_columns(&columns, fit);
+                let pick = |keep: bool| -> Vec<Column> {
+                    (0..columns.len())
+                        .filter(|at| kept.contains(at) == keep)
+                        .map(|at| columns[at].clone())
+                        .collect()
+                };
+                let (shown, left_out) = (pick(true), pick(false));
+                let columns = shown.as_slice();
+                let widths = widths(ui, cx, items, columns);
+                let marked =
+                    sort.and_then(|(at, down)| Some((kept.iter().position(|k| *k == at)?, down)));
+                header_hit =
+                    header(ui, cx, columns, &widths, marked).and_then(|at| kept.get(at).copied());
                 let arrange = cx.needs.reorder && sort.is_none();
                 let (most, least) = rows_height(cx.fill, ui.available_height(), order.len());
                 let busy = busy_items(cx);
@@ -232,6 +245,10 @@ impl ViewComponent for Table {
                             if response.hovered() {
                                 out.hovered = Some(item.key.clone());
                             }
+                            let response = match left_out.is_empty() {
+                                true => response,
+                                false => response.on_hover_text(rest_of(item, &left_out)),
+                            };
                             if arrange {
                                 drag_item(ui, cx, state, &item.key, at, &response, &mut out);
                             }
@@ -309,10 +326,37 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
                 + 2.0 * PAD
         })
         .collect();
-    let room = ui.available_width();
-    let shown = columns_that_fit(columns.len(), room);
-    let shared = share_leading(&natural[..shown], room, MIN_COLUMN);
-    keep_floors(&shared, &floors[..shown])
+    let shared = share_leading(&natural, ui.available_width(), MIN_COLUMN);
+    keep_floors(&shared, &floors)
+}
+
+/// Which `fit` of `columns` a narrow table keeps, in their order: the
+/// first (what each row is), then the ones that say where a row stands (a
+/// file's status, a `status` field), then the rest from the first; the
+/// others are left out, and shown when a row is hovered.
+pub fn kept_columns(columns: &[Column], fit: usize) -> Vec<usize> {
+    let standing =
+        |column: &Column| column.spec.starts_with(PART_STATUS) || column.spec == "status";
+    let (status, rest): (Vec<usize>, Vec<usize>) =
+        (1..columns.len()).partition(|at| standing(&columns[*at]));
+    let mut kept: Vec<usize> = std::iter::once(0)
+        .filter(|_| !columns.is_empty())
+        .chain(status)
+        .chain(rest)
+        .take(fit)
+        .collect();
+    kept.sort_unstable();
+    kept
+}
+
+/// What the `left_out` columns say of `item`, one `Header: value` each,
+/// for the hover over a row of a table too narrow to show them.
+pub fn rest_of(item: &SliceItem, left_out: &[Column]) -> String {
+    left_out
+        .iter()
+        .map(|column| format!("{}: {}", column.header, cell(item, &column.spec)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// How many of `count` columns, from the first, fit in `room` still

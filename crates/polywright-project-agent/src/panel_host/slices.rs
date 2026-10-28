@@ -16,16 +16,20 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
 
-use panel_spec::slice::{ModelSlice, ViewState};
-use panel_spec::{Binding, PanelSpec};
+use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
+use panel_spec::{Binding, ItemRef, PanelSpec, Source};
 use polywright_context::Store;
 use polywright_context::bus::Changed;
 use polywright_context::query::Subscriptions;
 use polywright_context::transforms::Transforms;
 use polywright_core::worker::{Event, PanelEvent, SliceRequest};
+use serde_json::json;
 
 use super::lock;
 use crate::service::Service;
+
+/// What an agent still being designed says it is doing.
+pub(crate) const SETTING_UP: &str = "setting up";
 
 /// The most slices one panel keeps live.
 pub(crate) const MAX_TRACKED: usize = 64;
@@ -99,6 +103,30 @@ pub(crate) fn resolve(
 }
 
 impl Service {
+    /// `slice`, resolved for `binding`; for an agent the project has no
+    /// item of yet (`agent/<id>`), one that stands in for it while it is
+    /// being set up, or says its setup failed and why, so its status badge
+    /// says where it stands rather than that there is no such item.
+    pub(crate) fn agent_stand_in(&self, binding: &Binding, slice: ModelSlice) -> ModelSlice {
+        let (Source::Item(ItemRef::Key(key)), ModelSlice::Empty { .. }) = (&binding.source, &slice)
+        else {
+            return slice;
+        };
+        let Some(id) = key.strip_prefix("agent/") else {
+            return slice;
+        };
+        let state = self.state();
+        let fields = match (state.starting_agents.get(id), state.failed_agents.get(id)) {
+            (Some(agent), _) => json!({"name": agent.name, "status": SETTING_UP}),
+            (None, Some((name, why))) => json!({"name": name, "status": "failed", "now": why}),
+            (None, None) => return slice,
+        };
+        let mut item = SliceItem::new("agent", id);
+        item.fields = fields.as_object().cloned().unwrap_or_default();
+        item.policy = panel_spec::EditPolicy::Locked;
+        ModelSlice::Item { item }
+    }
+
     /// The spec's named bindings of the panel `panel`.
     pub(crate) fn named(&self, panel: &str) -> BTreeMap<String, Binding> {
         lock(&self.panels.hosted)
@@ -125,6 +153,7 @@ impl Service {
             for request in &requests {
                 let at = (self.model(), self.transforms());
                 let slice = resolve(at, &request.binding, &request.state, &named);
+                let slice = self.agent_stand_in(&request.binding, slice);
                 gone.extend(
                     lock(&self.panels.tracked)
                         .entry(panel.to_owned())

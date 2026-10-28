@@ -376,6 +376,17 @@ fn an_item_key_reads_and_writes_as_kind_slash_id() {
 }
 
 #[test]
+fn a_project_file_is_the_item_file_slash_its_path() {
+    let key = ItemKey::parse("file/scripts/player.gd").unwrap();
+    assert_eq!(key.kind, kind("file"));
+    assert_eq!(key.id, ItemId("scripts/player.gd".to_string()));
+    assert_eq!(key.to_string(), "file/scripts/player.gd");
+    for bad in ["file/../x", "file/a/./b", "file/.git/config", "file/"] {
+        assert!(ItemKey::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_part_records_what_its_bytes_are() {
     let registry = MimeRegistry::builtin();
     let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
