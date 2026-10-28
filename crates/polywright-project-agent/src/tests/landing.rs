@@ -177,6 +177,8 @@ fn answer(files: &[(&str, Resolution, &str)]) -> TaskResult {
                 path: path.to_string(),
                 outcome: *outcome,
                 why: why.to_string(),
+                loses: String::new(),
+                value: None,
             })
             .collect(),
     };

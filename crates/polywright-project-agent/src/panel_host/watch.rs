@@ -47,6 +47,10 @@ pub(crate) struct Seen {
     /// Every other project file that changed, relative to the root,
     /// `/`-separated.
     pub(crate) files: Vec<String>,
+    /// Whether it is a poll's: polling sees only PolyWright's own folders,
+    /// so the parts' files are checked by their fingerprints each time
+    /// (see [`polywright_context::files::fingerprint`]).
+    pub(crate) polled: bool,
 }
 
 impl Seen {
@@ -105,11 +109,14 @@ struct Shared {
 
 impl Shared {
     /// Sort the changed `paths` (relative to the root) out and deliver them.
-    fn deliver(&self, paths: impl IntoIterator<Item = String>) {
+    fn deliver(&self, paths: impl IntoIterator<Item = String>, polled: bool) {
         if !self.live.load(Ordering::SeqCst) {
             return;
         }
-        let mut seen = Seen::default();
+        let mut seen = Seen {
+            polled,
+            ..Seen::default()
+        };
         for path in paths {
             classify(&path, &mut seen);
         }
@@ -127,7 +134,7 @@ fn notified(shared: &Shared, result: DebounceEventResult) {
                 .iter()
                 .flat_map(|event| event.event.paths.iter())
                 .filter_map(|path| relative(&shared.root, path));
-            shared.deliver(paths.collect::<Vec<_>>());
+            shared.deliver(paths.collect::<Vec<_>>(), false);
         }
         Err(errors) => tracing::debug!(?errors, "file notifications failed"),
     }
@@ -249,7 +256,7 @@ fn poll_loop(shared: Arc<Shared>, every: Duration) {
         while shared.live.load(Ordering::SeqCst) {
             std::thread::sleep(every);
             let now = polled(&shared.root);
-            shared.deliver(diff(&seen, &now));
+            shared.deliver(diff(&seen, &now), true);
             seen = now;
         }
     };

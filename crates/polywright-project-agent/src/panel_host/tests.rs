@@ -356,6 +356,7 @@ fn files_seen_on_disk_reach_the_store_and_the_workspace() {
         workspace: true,
         records: vec![".polywright/items/brand_asset/shore.yaml".into()],
         files: Vec::new(),
+        polled: false,
     };
     // The workspace is as last shown, so nothing new is sent for it.
     service.panel_files_seen(seen.clone());

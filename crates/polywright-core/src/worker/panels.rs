@@ -114,6 +114,54 @@ pub enum PanelCommand {
         /// The asset slot.
         slot: String,
     },
+    /// The user settled an open model conflict ([`ConflictCard`]) one of
+    /// the ways it offers.
+    Settle {
+        /// The conflict's id.
+        conflict: String,
+        /// The option chosen ([`SettleOption::choice`]).
+        choice: String,
+    },
+}
+
+/// An open model conflict, for the badge and decision card on its item:
+/// a working copy whose file changed under it, or an agent's change held
+/// because its item changed since.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConflictCard {
+    /// Its id.
+    pub id: String,
+    /// The item, `kind/id`.
+    pub item: String,
+    /// What it is, in a short sentence.
+    pub title: String,
+    /// Why it is still open.
+    pub why: String,
+    /// The ways to settle it.
+    pub options: Vec<SettleOption>,
+}
+
+/// One way to settle a [`ConflictCard`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettleOption {
+    /// The choice, as [`PanelCommand::Settle`] names it.
+    pub choice: String,
+    /// Its button's label.
+    pub label: String,
+    /// What it loses, in a sentence.
+    pub loses: String,
+}
+
+/// An item record kept as it is but badged: it does not load, or does
+/// not fit its kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordBadge {
+    /// The record's file, project-relative.
+    pub path: String,
+    /// The item it is named after.
+    pub item: Option<String>,
+    /// What is wrong.
+    pub message: String,
 }
 
 /// One binding to resolve.
@@ -255,6 +303,11 @@ pub struct ModelSnapshot {
     pub kinds: BTreeMap<String, KindView>,
     /// Each kind's items, as `(key, label)`.
     pub pickable: BTreeMap<String, Vec<(String, String)>>,
+    /// The model conflicts still open, each badged on its item until it
+    /// is settled.
+    pub conflicts: Vec<ConflictCard>,
+    /// The item records that are kept but do not load or fit.
+    pub problems: Vec<RecordBadge>,
 }
 
 /// One kind, as views see it.

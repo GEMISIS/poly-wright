@@ -35,6 +35,9 @@ use crate::context;
 use crate::service::Service;
 use crate::tasks::{Launch, changed_file, plural};
 
+pub(crate) mod model;
+
+
 /// The conflict resolver's id.
 pub(crate) const CONFLICT_RESOLVER: &str = "conflict_resolver";
 
@@ -73,6 +76,14 @@ pub(crate) const KEPT_CHANGING: &str = "Your copy kept changing while it was bei
 
 /// Why a file waits for the user when its resolution could not land.
 pub(crate) const NOT_LANDED: &str = "PolyWright couldn't write the settled file.";
+
+/// Why a file waits for the user when the resolver chose a way to settle
+/// a working copy for it.
+pub(crate) const NOT_FOR_FILES: &str =
+    "The conflict resolver chose a way to settle a working copy, not a file.";
+
+/// A landed file's conflict, as the `conflicts` input tags it.
+pub(crate) const FILE_LANDING: &str = "file_landing";
 
 /// What a resolver task is for: the task whose conflicts it settles, and
 /// the files to write into its workspace before it starts.
@@ -203,6 +214,9 @@ impl Service {
         mut resolver: TaskRecord,
         result: &TaskResult,
     ) {
+        if resolver.resolves.as_ref().is_some_and(model::is_batch) {
+            return self.model_resolver_finished(resolver, result);
+        }
         let workspace = self.lander.find(&resolver.id);
         let answer = match resolver.status {
             TaskStatus::Succeeded => parse_answer(&result.summary),
@@ -330,6 +344,9 @@ impl Service {
         workspace: Result<Option<&Workspace>, &str>,
     ) -> Result<Option<Vec<u8>>, String> {
         match outcome {
+            Resolution::Rebase | Resolution::Fork | Resolution::Discard => {
+                Err(NOT_FOR_FILES.to_string())
+            }
             Resolution::Unresolved => Err(match why.trim() {
                 "" => NOT_ANSWERED.to_string(),
                 why => why.to_string(),
@@ -504,7 +521,7 @@ pub(crate) fn conflicts_input(conflicts: &[Conflict]) -> String {
                 false => "text: the file in your workspace holds the marked line merge",
             };
             format!(
-                "--- conflict: {} ---\n{kind}\n\n[base: before either changed it]\n{}\n\n\
+                "--- conflict: {} ---\nkind: {FILE_LANDING}\n{kind}\n\n[base: before either changed it]\n{}\n\n\
                  [ours: the project's version now]\n{}\n\n[theirs: the task's version]\n{}\n\n\
                  [marked: the line merge with conflict markers]\n{}\n",
                 conflict.path,
