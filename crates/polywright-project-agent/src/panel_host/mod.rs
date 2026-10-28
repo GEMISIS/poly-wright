@@ -53,6 +53,7 @@ mod runner;
 mod runs;
 mod session;
 mod slices;
+mod texts;
 pub(crate) mod track;
 mod watch;
 
@@ -130,6 +131,8 @@ pub(crate) struct PanelHost {
     transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// Live previews, open while their runs go.
     pub(crate) previews: Previews,
+    /// Project files' text saved after the file changed under it.
+    pub(crate) texts: texts::Texts,
     /// Videos' still frames, decoded and kept.
     pub(crate) frames: Frames,
     /// Media asks being decoded.
@@ -183,6 +186,7 @@ impl PanelHost {
             duplicates: crate::place::Duplicates::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
+            texts: texts::Texts::new(root),
             frames: Frames::default(),
             media: Media::default(),
             generation: AtomicU64::new(0),
@@ -360,6 +364,16 @@ impl Service {
         if !seen.files.is_empty() {
             let files = seen.files.clone();
             self.emit(Event::Panel(PanelEvent::FilesChanged(files)));
+            // The files are items too: their views read them again.
+            self.refresh_slices(&Changed {
+                keys: seen
+                    .files
+                    .iter()
+                    .map(|file| format!("file/{file}"))
+                    .collect(),
+                kinds: vec![polywright_core::kind::FILE.to_owned()],
+                seq: None,
+            });
         }
         if !seen.records.is_empty() {
             let problems = self.model().record_problems();
@@ -455,6 +469,7 @@ impl Service {
     pub(crate) fn emit_model(&self) {
         let mut snapshot = load::snapshot(self.model());
         snapshot.conflicts = self.conflict_cards();
+        snapshot.conflicts.extend(self.text_cards());
         snapshot.problems = self
             .model()
             .record_problems()
@@ -518,7 +533,10 @@ impl Service {
             }
             PanelCommand::Settle { conflict, choice } => {
                 self.spawn(Box::new(move |service| {
-                    service.settle_by_user(&conflict, &choice);
+                    match conflict.starts_with(texts::PREFIX) {
+                        true => service.settle_text(&conflict, &choice),
+                        false => service.settle_by_user(&conflict, &choice),
+                    }
                 }));
             }
             PanelCommand::Submit {
@@ -617,6 +635,10 @@ impl Service {
                 Mutation::CommitAsset { item, slot } => Some((item.clone(), slot.clone())),
                 _ => None,
             };
+            let text = match &mutation {
+                Mutation::SetFileText { item, text, .. } => Some((item.clone(), text.clone())),
+                _ => None,
+            };
             // The user asked for a new one: duplicates are theirs to judge.
             let envelope = Envelope::new(mutation, Actor::User, origin.clone())
                 .on_duplicate(OnDuplicate::CreateAnyway);
@@ -638,6 +660,13 @@ impl Service {
                         && refusal.code() == ErrorCode::StaleWorkingCopy
                     {
                         self.resolve_stale(&item, &slot, true);
+                    }
+                    // A file's text the file changed under: kept, for the
+                    // user to settle on its card.
+                    if let Some((item, text)) = &text
+                        && refusal.code() == ErrorCode::StaleWorkingCopy
+                    {
+                        self.text_refused(item, text);
                     }
                     errors.push(refusal.panel_error().at(at.clone()));
                 }
