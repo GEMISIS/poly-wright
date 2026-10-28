@@ -238,11 +238,45 @@ impl PresetLayers {
         json!({"templates": templates, "bundles": bundles})
     }
 
-    /// `layout` as a raw tree: a template expanded, a raw tree as it is.
+    /// `layout` as a raw tree: every template in it expanded, at the top
+    /// or inside tabs, splits and grids; the rest as it is.
     pub fn expand_layout(&self, layout: &Layout) -> Result<Layout, PanelError> {
-        let Layout::Template { template, slots } = layout else {
-            return Ok(layout.clone());
-        };
+        Ok(match layout {
+            Layout::Template { template, slots } => self.expand_template(template, slots)?,
+            Layout::Single(_) => layout.clone(),
+            Layout::Split(split) => Layout::Split(Split {
+                direction: split.direction,
+                ratio: split.ratio,
+                a: Box::new(self.expand_layout(&split.a)?),
+                b: Box::new(self.expand_layout(&split.b)?),
+            }),
+            Layout::Tabs(tabs) => Layout::Tabs(
+                tabs.iter()
+                    .map(|tab| {
+                        Ok(Tab {
+                            title: tab.title.clone(),
+                            content: self.expand_layout(&tab.content)?,
+                        })
+                    })
+                    .collect::<Result<_, PanelError>>()?,
+            ),
+            Layout::Grid(grid) => Layout::Grid(Grid {
+                cells: grid
+                    .cells
+                    .iter()
+                    .map(|cell| self.expand_layout(cell))
+                    .collect::<Result<_, _>>()?,
+                ..grid.clone()
+            }),
+        })
+    }
+
+    /// The template `template` with its `slots` filled, as a raw tree.
+    fn expand_template(
+        &self,
+        template: &str,
+        slots: &BTreeMap<String, SlotFill>,
+    ) -> Result<Layout, PanelError> {
         let known: Vec<&str> = self.templates.keys().map(String::as_str).collect();
         let Some(found) = self.template(template) else {
             return Err(PanelError::new(
@@ -250,7 +284,7 @@ impl PresetLayers {
                 format!("there is no layout template {template:?}"),
             )
             .expected(format!("one of {}", known.join(", ")))
-            .actual(template.clone())
+            .actual(template)
             .suggest(suggest::near(template, &known)));
         };
         let names: Vec<&str> = found.slots.keys().map(String::as_str).collect();

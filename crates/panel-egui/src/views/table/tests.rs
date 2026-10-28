@@ -80,20 +80,51 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     );
     assert_eq!(named[0].header, "Title");
     assert_eq!(named[1].header, "Content status");
-    // From the schema: required first, then by name; at most five.
+    // Only statuses: which item each row is goes in front.
+    let statuses = columns_for(
+        &props(json!({"columns": ["part_status:content"]})),
+        &cx,
+        &items,
+    );
+    let specs: Vec<&str> = statuses.iter().map(|c| c.spec.as_str()).collect();
+    assert_eq!(specs, ["title", "part_status:content"]);
+    let keyed = columns_for(&props(json!({"columns": ["key", "type"]})), &cx, &items);
+    assert_eq!(keyed[0].spec, "key");
+    // From the schema: the title, then short fields (required first, then
+    // by name; no prose); at most five.
     let auto = columns_for(&props(json!({})), &cx, &items);
     let specs: Vec<&str> = auto.iter().map(|c| c.spec.as_str()).collect();
-    assert_eq!(specs, ["title", "type", "approved", "rights_notes", "tags"]);
+    assert_eq!(specs, ["title", "type", "approved", "tags", "weight"]);
+    // A kind whose title field is not first, with prose and a nested
+    // object: the title still leads, once.
+    let mut odd = crate::tests::FakeHost::brand();
+    odd.schemas.insert(
+        "brand_asset".into(),
+        json!({"type": "object", "x-order": ["status", "notes", "name", "meta", "size"],
+        "properties": {
+            "status": {"enum": ["open", "done"]},
+            "notes": {"type": "string", "format": "textarea"},
+            "name": {"type": "string"},
+            "meta": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "size": {"type": "number"}
+        }}),
+    );
+    let odd_cx = ViewCx { host: &odd, ..cx };
+    let auto = columns_for(&props(json!({})), &odd_cx, &items);
+    let specs: Vec<&str> = auto.iter().map(|c| c.spec.as_str()).collect();
+    assert_eq!(specs, ["title", "status", "size"]);
     // From the values when the kind has no schema.
     let mut bare = crate::tests::FakeHost::brand();
     bare.schemas.clear();
     let cx = ViewCx { host: &bare, ..cx };
     let auto = columns_for(&props(json!({})), &cx, &items);
-    assert!(auto.iter().any(|c| c.spec == "title"));
-    // Nothing to go on: the key.
+    assert_eq!(auto[0].spec, "title");
+    assert_eq!(auto.iter().filter(|c| c.spec == "title").count(), 1);
+    // Nothing to go on: the title, which falls back to the item's name.
     let blank = vec![item("brand_asset", "z", json!({}))];
     let auto = columns_for(&props(json!({})), &cx, &blank);
-    assert_eq!(auto[0].spec, "key");
+    assert_eq!(auto.len(), 1);
+    assert_eq!(cell(&blank[0], &auto[0].spec), "z");
     assert!(columns_for(&props(json!({})), &cx, &[]).is_empty());
 }
 

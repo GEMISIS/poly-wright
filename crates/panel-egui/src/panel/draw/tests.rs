@@ -285,7 +285,7 @@ components:
 }
 
 #[test]
-fn a_template_that_was_never_expanded_draws_nothing() {
+fn a_template_that_was_never_expanded_says_so() {
     use panel_spec::spec::Layout;
     let template = Layout::Template {
         template: "editor".into(),
@@ -301,6 +301,24 @@ fn a_template_that_was_never_expanded_draws_nothing() {
         },
     );
     assert!(harness.query_by_label("Primary logo").is_none());
+    assert!(
+        harness
+            .query_by_label(
+                "LayoutSlotMismatch: the editor template here was not expanded, so it cannot be drawn"
+            )
+            .is_some()
+    );
+}
+
+#[test]
+fn a_template_inside_tabs_draws_its_components() {
+    let yaml = spec(
+        "{ tabs: [{ title: One, content: { template: editor, main: a, side: b } }] }",
+        &[("a", "logo"), ("b", "icon")],
+    );
+    let harness = run(&yaml, 1000.0);
+    assert!(harness.query_by_label("Primary logo").is_some());
+    assert!(harness.query_by_label("App icon").is_some());
 }
 
 #[test]
