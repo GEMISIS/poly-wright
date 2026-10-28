@@ -17,7 +17,17 @@
 //! - **Gestures.** An agent button starts a task ([`dispatch`]); a run
 //!   button runs a `command` item behind the project's approvals
 //!   ([`runs`]), into a live preview for `view.preview_frame`
-//!   ([`previews`]). Both only ever come from a press.
+//!   ([`previews`]). Both only ever come from a press, and a double press
+//!   starts one: each claims its key (the command; the agent with its
+//!   items and slot) before it starts, so different contexts go on their
+//!   own. A button with a fixed `item` feeds its run that item alone, and
+//!   that item is all it may change.
+//! - **Button states.** Where each button's work stands (waiting for
+//!   approval, running, done, failed with why, stopped) is told to its
+//!   panel whenever it changes and when the panel opens ([`actions`]);
+//!   what agent buttons started is kept on this machine, so the states
+//!   come back after a restart. Stop beside a running button stops its run
+//!   or its task.
 //! - **Media.** Pictures, working copies' image layers and sounds' and
 //!   videos' timelines and still frames are read and decoded here, never
 //!   on the UI thread ([`pictures`], [`track`], [`frames`]), a few at a

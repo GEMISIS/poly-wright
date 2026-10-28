@@ -536,6 +536,18 @@ fn approvals_runs_and_refusals_have_their_controls() {
     assert_eq!(rig.label_count(&format!("{STOP} Tests")), 0);
     rig.click("Dismiss");
     assert!(!rig.has_label("That asset is locked."));
+    // A button's work that just ended is drawn until it is ready again.
+    rig.emit(Event::Panel(PanelEvent::Actions {
+        panel: panel(),
+        actions: vec![panel_spec::Action {
+            key: panel_spec::ActionKey::command("command/tests"),
+            state: panel_spec::ActionState::Done,
+            title: "Tests".to_owned(),
+            since_ms: 1,
+        }],
+    }));
+    settle(&mut rig);
+    assert_eq!(rig.project_screen().model.panels.actions[&panel()].len(), 1);
 }
 
 /// A panel that is one web view of a project page.

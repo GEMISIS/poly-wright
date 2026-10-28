@@ -8,7 +8,14 @@
 //! the component (a rectangle on a picture, a range of cells or text) goes
 //! in the `selection` input with the halo around it the pack asks for, so
 //! the agent works on that part. A second press while a task on the same
-//! agent and items is going starts nothing ([`Going`]).
+//! agent, items and slot is going, or starting, starts nothing
+//! ([`Going`]): two presses at once start one task.
+//!
+//! A button with a fixed context (an `item` param, [`InvokeAsk::only`])
+//! works on that one item, filling its `slot` when it names one: the
+//! [`crate::feed::SCOPE`] input says so in words, and the run is fed that
+//! item alone and may change only it. What a button started is kept with
+//! its key, so its state shows on the button ([`super::actions`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};

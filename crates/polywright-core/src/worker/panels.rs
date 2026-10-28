@@ -18,7 +18,15 @@
 //!                                   bus Changed ─▶ re-resolve deps ─▶ Slices
 //!  FrameOutput.submissions ───────▶ Submit ─▶ Store::apply (user, panel)
 //!                             ◀──── Refused / Created
+//!  ctl.run / ctl.invoke press ────▶ Run / Invoke ─▶ runs, tasks
+//!  button states              ◀──── Actions{panel, every key's state}
+//!  Stop beside a button       ────▶ Stop{key} ─▶ run cancelled, task stopped
 //! ```
+//!
+//! A button's work is keyed by [`ActionKey`]: the command item, or the
+//! agent with the items and slot it works on. [`PanelEvent::Actions`]
+//! says where each stands (waiting for approval, running, done, failed
+//! with why, stopped), whenever one changes and when the panel opens.
 //!
 //! A slice's key is [`slice_key`]: the binding and the selections it
 //! reads, so the UI and the worker name the same slice the same way.

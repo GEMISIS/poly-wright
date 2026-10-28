@@ -163,7 +163,7 @@ impl Actions {
     fn run_of(&self, panel: &str, command: &str) -> Option<u64> {
         let runs = lock(&self.runs);
         let entry = runs.get(&(panel.to_owned(), command.to_owned()))?;
-        Some(entry.run).filter(|_| entry.action.state.is_live())
+        entry.action.state.is_live().then_some(entry.run)
     }
 
     /// The live task `panel`'s button keyed `key` started, if any.

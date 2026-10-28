@@ -11,6 +11,11 @@
 //! - **Records.** A run is a `run` item naming its command: `running`
 //!   while it goes, then how it ended, its exit code, when, and the end of
 //!   what it said. The panel shows it like any other item.
+//! - **States.** Each run's button hears where it stands
+//!   ([`super::actions`]): waiting while its approval is asked, running
+//!   once its process starts, then done, failed (why: its time ran out,
+//!   the last line it said on its error stream, its exit code) or stopped
+//!   (the user stopped it, or denied it).
 //! - **Gestures only.** Nothing here runs on its own: a run starts from a
 //!   press, or from the user's answer to its approval.
 

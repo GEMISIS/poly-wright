@@ -4,6 +4,19 @@ use panel_spec::{ErrorCode, Where};
 use super::*;
 
 #[test]
+fn stops_go_to_the_worker_by_key() {
+    let key = panel_spec::ActionKey::command("command/tests");
+    let sent = stop_commands("checks", vec![key.clone()]);
+    assert_eq!(
+        sent,
+        [Command::Panel(PanelCommand::Stop {
+            panel: "checks".to_owned(),
+            action: key,
+        })]
+    );
+}
+
+#[test]
 fn an_agent_button_asks_with_everything_it_was_given() {
     let request = InvokeRequest {
         agent: "painter".to_owned(),
