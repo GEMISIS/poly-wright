@@ -604,6 +604,10 @@ fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
         ),
         "{said}"
     );
+    // A component the catalog doesn't know is not described.
+    let mut odd = spec.clone();
+    odd.components[0].component = Some("view.nothing".to_owned());
+    assert!(!shapes(&odd, &Catalog::builtin()).contains("view.nothing"));
     assert!(RUBRIC.contains("never ask for it to be made live"));
     assert!(RUBRIC.contains("never to add a pack it carries already"));
 }

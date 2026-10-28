@@ -202,7 +202,7 @@ fn save_item_refuses_a_stub_data_part() {
 }
 
 /// The level pond-hop, its tile map `content`, saved in `unit`'s project,
-/// with a music part whose file is gone.
+/// with its music, and settings whose file is gone.
 fn saved(unit: &Unit, content: &str) -> ItemRecord {
     let root = &unit.service.project.root;
     std::fs::create_dir_all(root.join("levels")).unwrap();
@@ -214,9 +214,19 @@ fn saved(unit: &Unit, content: &str) -> ItemRecord {
         "application/json",
         content.as_bytes(),
     ));
-    record
-        .parts
-        .push(part("music", "levels/gone.mp3", "audio/mpeg", b"x"));
+    std::fs::write(root.join("levels/pond-hop-music.mp3"), b"x").unwrap();
+    record.parts.push(part(
+        "music",
+        "levels/pond-hop-music.mp3",
+        "audio/mpeg",
+        b"x",
+    ));
+    record.parts.push(part(
+        "settings",
+        "levels/gone.json",
+        "application/json",
+        b"{}",
+    ));
     unit.service.store.save_item(&record).unwrap();
     record
 }

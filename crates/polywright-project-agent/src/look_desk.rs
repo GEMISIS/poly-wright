@@ -158,18 +158,19 @@ impl LookVerdict {
 /// couldn't judge it. `None` when its last look found nothing blocking, or
 /// it had none.
 pub(crate) fn unrepaired(work: &Path, id: &str) -> Option<Vec<String>> {
-    let verdict = read_verdict(work, id)?;
-    match verdict.judged {
-        Judged::Repair => Some(verdict.problems),
-        Judged::Unjudged if !verdict.repairing.is_empty() => Some(verdict.repairing),
-        Judged::Good | Judged::Unjudged => None,
-    }
+    read_verdict(work, id).and_then(|verdict| verdict.left())
 }
 
-/// Whether the panel `id` in the workspace at `work`, now `text`, was
-/// judged as it is now.
-pub(crate) fn judged_as(work: &Path, id: &str, text: &str) -> bool {
-    read_verdict(work, id).is_some_and(|verdict| verdict.hash == panel_hash(text))
+impl LookVerdict {
+    /// What it leaves blocking, not known to be repaired
+    /// ([`unrepaired`]).
+    pub(crate) fn left(&self) -> Option<Vec<String>> {
+        match self.judged {
+            Judged::Repair => Some(self.problems.clone()),
+            Judged::Unjudged if !self.repairing.is_empty() => Some(self.repairing.clone()),
+            Judged::Good | Judged::Unjudged => None,
+        }
+    }
 }
 
 /// What a waiting check learned about its panel's look.

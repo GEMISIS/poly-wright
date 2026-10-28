@@ -277,9 +277,7 @@ fn a_repair_is_unrepaired_until_a_look_finds_it_gone() {
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Repair));
     let blocking = unrepaired(work.path(), "board").unwrap();
     assert_eq!(blocking, ["The badge fills the panel's height."]);
-    assert!(judged_as(work.path(), "board", "a"));
     // Written again but not looked at: not known to be repaired.
-    assert!(!judged_as(work.path(), "board", "b"));
     assert_eq!(unrepaired(work.path(), "board"), Some(blocking));
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Good));
     assert_eq!(unrepaired(work.path(), "board"), None, "nothing blocks it");

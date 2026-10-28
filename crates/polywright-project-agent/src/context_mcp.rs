@@ -1126,18 +1126,17 @@ pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is"
 /// look judged; the ones to check with one more look when its look found
 /// some and may look again; else what stays flagged.
 fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
-    let Some(left) = look_desk::unrepaired(root, id) else {
+    let Some(verdict) = look_desk::read_verdict(root, id) else {
         return;
     };
-    if look_desk::judged_as(root, id, text) {
+    let Some(left) = verdict.left() else {
+        return;
+    };
+    if verdict.hash == panel_hash(text) {
         answer["required"] = json!(left);
         answer["next"] = json!(STILL_BLOCKED);
         return;
     }
-    let verdict = look_desk::read_verdict(root, id).unwrap_or_else(|| {
-        // Read just now as unrepaired: it is there.
-        look_desk::LookVerdict::unjudged("", "")
-    });
     let again =
         verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
     match again {

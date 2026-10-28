@@ -1260,6 +1260,14 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
         assert!(error, "{args}: {value}");
         value["error"].clone()
     };
+    assert_eq!(
+        refused(json!({"item": "Bad Kind/x"}))["code"],
+        "BindingUnresolvable"
+    );
+    assert_eq!(
+        refused(json!({"item": "ghost/x"}))["message"],
+        "there is no kind \"ghost\": describe_registry lists the kinds"
+    );
     let missing = refused(json!({"kind": "character", "id": "ghost"}));
     assert_eq!(missing["code"], "BindingUnresolvable");
     assert_eq!(missing["message"], "there is no item character/ghost");
