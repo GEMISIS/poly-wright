@@ -147,6 +147,7 @@ impl VideoFrames {
                 item: item.to_owned(),
                 slot: slot.to_owned(),
                 at_ms: step,
+                sha256: None,
             });
         }
         clip.nearest(step)

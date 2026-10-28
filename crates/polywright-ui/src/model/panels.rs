@@ -104,7 +104,9 @@ impl Panels {
                 self.listed = panels;
                 self.changed = true;
             }
-            PanelEvent::Slices { panel, slices } => self.slices.push((panel, slices)),
+            PanelEvent::Slices { panel, slices, .. } => self.slices.push((panel, slices)),
+            // Handled by the UI's own fix (dropping the cached copies).
+            PanelEvent::Untracked { .. } => {}
             PanelEvent::Model(snapshot) => {
                 self.model = snapshot;
                 self.model_changed = true;
@@ -154,6 +156,7 @@ impl Panels {
                 item,
                 slot,
                 picture,
+                ..
             } => self.pictures.push((panel, item, slot, picture)),
             PanelEvent::Frame {
                 panel,
@@ -161,6 +164,7 @@ impl Panels {
                 slot,
                 at_ms,
                 picture,
+                ..
             } => self.frames.push((panel, item, slot, at_ms, picture)),
             PanelEvent::Layer {
                 panel,
@@ -177,6 +181,7 @@ impl Panels {
                 item,
                 slot,
                 track,
+                ..
             } => self
                 .media
                 .push((panel, MediaArrival::Track(item, slot, track))),
@@ -185,6 +190,7 @@ impl Panels {
                 panel,
                 source,
                 surface,
+                ..
             } => match surface {
                 Some(surface) => {
                     self.previews.insert((panel, source), surface);

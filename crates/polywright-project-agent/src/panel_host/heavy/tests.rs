@@ -162,7 +162,11 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
 fn a_task_that_cant_start_or_a_host_that_closes_ends_the_wait() {
     let unit = unit(true);
     unit.rig.lander.fail("open");
-    assert!(unit.service.launch_heavy(&request(&unit, "tf.ocr")).is_err());
+    assert!(
+        unit.service
+            .launch_heavy(&request(&unit, "tf.ocr"))
+            .is_err()
+    );
     let unit = self::unit(true);
     let answered = start(&unit, &request(&unit, "tf.ocr"));
     unit.rig.backend.wait_started(1);

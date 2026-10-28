@@ -238,7 +238,9 @@ mod tests {
             seen.extend(link.drain());
             !seen.is_empty()
         });
-        assert!(matches!(&seen[0], Event::Notice { text, .. } if text.contains("handling a change")));
+        assert!(
+            matches!(&seen[0], Event::Notice { text, .. } if text.contains("handling a change"))
+        );
         wait_until("the lane to empty", &mut || {
             format!("{serial:?}").contains("waiting: 0, running: 0")
         });

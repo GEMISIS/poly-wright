@@ -75,7 +75,10 @@ fn the_same_ask_while_one_is_decoded_shares_its_decode() {
         .iter()
         .map(|(panel, sha, _)| (panel.as_str(), sha.as_deref()))
         .collect();
-    assert_eq!(shas, [("a", Some("s1")), ("a", Some("s2")), ("b", Some("s1"))]);
+    assert_eq!(
+        shas,
+        [("a", Some("s1")), ("a", Some("s2")), ("b", Some("s1"))]
+    );
     assert_eq!(decodes.load(Ordering::SeqCst), 2, "one decode per ask");
     assert_eq!(service.panels.media.asked(), 0);
 }

@@ -958,7 +958,10 @@ fn slices_no_longer_kept_live_are_told_to_the_ui() {
         })
         .collect();
     let oldest = asked[0].key.clone();
-    let rest: Vec<String> = asked[1..].iter().map(|request| request.key.clone()).collect();
+    let rest: Vec<String> = asked[1..]
+        .iter()
+        .map(|request| request.key.clone())
+        .collect();
     service.resolve_slices("brand-assets", asked);
     let gone = wait_for(&unit, "the untracked slice", |event| match event {
         Event::Panel(PanelEvent::Untracked { keys, .. }) => Some(keys.clone()),

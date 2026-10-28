@@ -331,7 +331,8 @@ impl Service {
         // Held from before the process starts until it is noted going, so
         // a process that ends at once is never noted after its end.
         let mut going = lock(&runs.going);
-        let started = launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done));
+        let started =
+            launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done));
         #[cfg(test)]
         std::thread::sleep(*lock(&runs.pause));
         match started {
