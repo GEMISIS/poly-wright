@@ -703,13 +703,24 @@ impl Check<'_> {
         at: &Where,
     ) {
         for (key, value) in &attached.params {
-            let Some(text) = value.as_str() else { continue };
+            let Some(text) = value.as_str().filter(|_| pack.names_selection(key)) else {
+                continue;
+            };
             let writes = pack.writes_selection && (key == "into" || key == "select");
             let name = match text.strip_prefix('$') {
-                Some(name) if is_selection_name(name) => name,
-                Some(_) => continue,
+                Some(name) => name,
                 None if writes => text,
-                None => continue,
+                None => {
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::UnknownSelection,
+                            format!("{key}: names a selection as ${text}, with its $"),
+                        )
+                        .actual(text.to_owned()),
+                        at.clone(),
+                    );
+                    continue;
+                }
             };
             let Some(decl) = self.spec.selections.get(name) else {
                 let names: Vec<&str> = self.spec.selections.keys().map(String::as_str).collect();
@@ -775,15 +786,6 @@ impl Check<'_> {
             }
         }
     }
-}
-
-/// Whether `name` (after a `$`) reads as a selection name: letters,
-/// digits, `_` and `-`, so `"$ is fine"` in a prompt is just text.
-fn is_selection_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
 /// `title` lowercased with runs of whitespace collapsed, for comparing.
