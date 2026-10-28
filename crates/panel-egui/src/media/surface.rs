@@ -113,6 +113,7 @@ impl ViewComponent for Video {
                     source: &item.key,
                     slot: Some(&part.slot),
                     position_ms: cx.playback.position_ms,
+                    playing: cx.playback.playing,
                     max_side: (width * 2.0) as u32,
                 })
             })
@@ -166,6 +167,7 @@ impl ViewComponent for Model3d {
                 source: &item.key,
                 slot: Some(&part.slot),
                 position_ms: 0,
+                playing: false,
                 max_side: side,
             })
             .or_else(|| cx.host.image(&item.key, &part.slot, side));
@@ -201,6 +203,7 @@ impl ViewComponent for PreviewFrame {
             source: &source,
             slot: None,
             position_ms: cx.playback.position_ms,
+            playing: false,
             max_side: (ui.available_width() * 2.0) as u32,
         });
         let size = picture_size(ui, cx, &source, "", texture);

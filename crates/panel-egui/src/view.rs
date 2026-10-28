@@ -44,6 +44,9 @@ pub struct FrameRequest<'a> {
     pub slot: Option<&'a str>,
     /// Where the playhead is, for a video.
     pub position_ms: u64,
+    /// Whether the playhead is moving (a video playing), so a host that
+    /// plays it elsewhere can skip decoding frames nobody sees.
+    pub playing: bool,
     /// The most pixels it needs on a side.
     pub max_side: u32,
 }

@@ -123,6 +123,7 @@ pub fn thumbnail(
             source: &item.key,
             slot: Some(&part.slot),
             position_ms: POSTER_MS,
+            playing: false,
             max_side,
         }),
         false => cx.host.image(&item.key, &part.slot, max_side),

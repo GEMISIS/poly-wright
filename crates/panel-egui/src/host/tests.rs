@@ -33,6 +33,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
         source: "page.html",
         slot: None,
         position_ms: 0,
+        playing: false,
         max_side: 64,
     };
     assert!(host.frame(&request).is_none());

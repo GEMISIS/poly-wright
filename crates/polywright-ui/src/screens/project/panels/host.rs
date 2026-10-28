@@ -32,7 +32,7 @@ use polywright_core::worker::{
     DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
 };
 
-use super::frames::VideoFrames;
+use super::frames::{Pace, VideoFrames};
 use super::media::{LiveFrames, Media};
 use serde_json::Value;
 
@@ -229,6 +229,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) media: &'a Media,
     /// Its videos' still frames.
     pub(crate) frames: &'a VideoFrames,
+    /// Whether web views are live, so a playing video plays in one.
+    pub(crate) web_live: bool,
     /// The window's live previews.
     pub(crate) live: &'a LiveFrames,
     /// The model, as views need it.
@@ -326,11 +328,19 @@ impl ViewHost for UiHost<'_> {
                 .frame(self.panel, request.source)
                 .map(|(texture, _)| texture),
             // A video's still frame at the playhead: its poster, where a
-            // scrub is, a thumbnail. It plays in a webview over the view.
+            // scrub is, a thumbnail. Playing, it plays in a webview over
+            // the view and nothing is decoded; with no webview, as a
+            // slideshow.
             SurfaceKind::Video => request.slot.and_then(|slot| {
                 let sha = self.sha(request.source, slot);
                 let at = (request.source, slot);
-                self.frames.frame(self.panel, at, sha, request.position_ms)
+                let pace = match (request.playing, self.web_live) {
+                    (false, _) => Pace::Still,
+                    (true, true) => Pace::Hidden,
+                    (true, false) => Pace::Playing,
+                };
+                let when = (request.position_ms, pace);
+                self.frames.frame(self.panel, at, sha, when)
             }),
             // A model turns and a page runs in a webview over the view's
             // rectangle; with none, the view says what would be there.

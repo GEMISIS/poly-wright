@@ -234,6 +234,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             pictures: &page.pictures,
             media: &page.media,
             frames: &page.frames,
+            web_live: crate::web::state(ui.ctx(), |web| web.live),
             live: &ctx.panels.live,
             model: &model,
         };
