@@ -325,8 +325,10 @@ is the format, the catalog in brief and the presets.
    exact edit that fixes it. Make exactly those edits, all of them, and
    write again. `rounds_left` says how many rounds of fixes you have left
    (three in all); at 0, write once more and then submit. `notes` are
-   suggestions on a spec that works (a selection nothing picks, say): take
-   each that fits the brief; they never hold the panel back.
+   suggestions on a spec that works (a selection nothing picks, a button
+   with no label, say): apply each that fits the brief, with the edit its
+   `suggestions` hold, in your next write, as `next` says; they never hold
+   the panel back.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
    `required` changes come before submitting: make each one, write the panel

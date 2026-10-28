@@ -771,6 +771,15 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
     assert_eq!(unwritten["written"], false, "{unwritten}");
     assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
+    // Every answer with notes says to apply them: after its own next step,
+    // or as the only one. Live run 5's writers were told only "make the
+    // suggested edits", and left the notes beside them.
+    assert_eq!(noted["next"], APPLY_NOTES, "{noted}");
+    assert_eq!(written["next"], APPLY_NOTES, "{written}");
+    let next = unwritten["next"].as_str().unwrap();
+    assert!(next.starts_with("Make exactly the suggested edits"), "{next}");
+    assert!(next.ends_with(ALSO_NOTES), "{next}");
+    assert!(checked.get("next").is_none(), "no notes, nothing to say: {checked}");
     // A string with `: ` left unquoted is told to quote it.
     let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
     let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));

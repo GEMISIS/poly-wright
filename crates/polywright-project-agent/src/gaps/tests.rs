@@ -611,3 +611,93 @@ fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
         "Mira's sheet holds her picture: {empty:?}"
     );
 }
+
+/// Live run 5's Level Audio, cut to its buttons: Remake on the picked
+/// sound effect's audio, Recompose on the picked level's music, and one on
+/// one level by key, for any part.
+const LEVEL_AUDIO: &str = "panel_id: level-audio
+title: Level Audio
+description: Audition and remake the sounds.
+layout: { template: editor, main: table }
+selections:
+  level: { kind: level, default: first }
+  sfx: { kind: sound-effect, default: first }
+header:
+  - controllers:
+      - { pack: ctl.invoke, agent: sound-designer, item: $sfx, label: Remake, slot: audio }
+      - { pack: ctl.invoke, agent: composer, item: $level, label: Recompose, slot: music }
+      - { pack: ctl.invoke, agent: mapper, item: level/two }
+      - { pack: ctl.invoke, agent: composer, item: $nothing, slot: music }
+components:
+  - slot: table
+    component: view.table
+    bind: { items: [sound-effect] }
+";
+
+#[test]
+fn a_part_a_panel_s_button_makes_is_not_made_yet_not_uncovered() {
+    // Live run 5 said `sound-effect/hop-sound has no audio file.` under
+    // "The panels still leave these uncovered", though Level Audio's
+    // Remake makes it.
+    let spec = panel_spec::yaml::parse_panel(LEVEL_AUDIO).unwrap();
+    let specs = vec![(spec, LEVEL_AUDIO.to_string())];
+    let subjects = Subjects {
+        empty: vec![
+            ("sound-effect/hop-sound".to_string(), "audio".to_string()),
+            ("level/one".to_string(), "tilemap".to_string()),
+            ("level/two".to_string(), "tilemap".to_string()),
+            ("character/mira".to_string(), "sheet".to_string()),
+            ("nokind".to_string(), "x".to_string()),
+        ],
+        ..Subjects::default()
+    };
+    let lines = gaps(&subjects, &specs, &BTreeMap::new());
+    assert_eq!(
+        lines,
+        [
+            "sound-effect/hop-sound's audio is not made yet: Remake in Level Audio.",
+            "level/one has no tilemap file.",
+            "level/two's tilemap is not made yet: Make it in Level Audio.",
+            "character/mira has no sheet file.",
+            "nokind has no x file.",
+        ]
+    );
+}
+
+#[test]
+fn the_notice_says_what_is_uncovered_apart_from_what_is_not_made_yet() {
+    use polywright_core::Event;
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let home = ConversationId("conv_home".to_string());
+    let fresh = unit.service.fresh(&home, ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home.clone(), fresh);
+    let said = |found: &[&str]| {
+        let found: Vec<String> = found.iter().map(|line| line.to_string()).collect();
+        unit.service.gap_notice(&home, &found);
+        let texts: Vec<String> = unit
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::MessageAdded { message, .. } => match message.content {
+                    MessageContent::Notice { text, .. } => Some(text),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        texts.last().cloned().unwrap_or_default()
+    };
+    let unmade = "sound-effect/hop-sound's audio is not made yet: Remake in Level Audio.";
+    assert_eq!(
+        said(&["The kind level is edited in no panel.", unmade]),
+        format!(
+            "The panels still leave these uncovered: ask the Project Agent for a panel for any \
+             of them.\n- The kind level is edited in no panel.\n\nNot made yet, each with the \
+             button in its panel that makes it:\n- {unmade}"
+        )
+    );
+    assert_eq!(
+        said(&[unmade]),
+        format!("Not made yet, each with the button in its panel that makes it:\n- {unmade}")
+    );
+}

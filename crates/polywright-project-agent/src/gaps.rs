@@ -267,15 +267,50 @@ fn reads_json_part(
         && part_prop(instance, binding) == Some(part)
 }
 
+/// What a line about a part a panel's button makes says, between the part
+/// and the button.
+pub(crate) const NOT_MADE: &str = " is not made yet: ";
+
 /// The parts of the project's own items that hold no file, a line each:
 /// `level/forest has no tilemap file`. The panels can show a part, but
-/// nothing is there to show.
-fn empty_parts(subjects: &Subjects) -> Vec<String> {
+/// nothing is there to show. A part a button in one of `specs` makes (a
+/// `ctl.invoke` on its item, by key or by a selection of its kind, for
+/// that part or any) is not uncovered: it is said as
+/// `sound-effect/hop-sound's audio is not made yet: Remake in Level Audio.`
+fn empty_parts(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
     subjects
         .empty
         .iter()
-        .map(|(item, part)| format!("{item} has no {part} file."))
+        .map(|(item, part)| match maker_button(specs, item, part) {
+            Some((label, panel)) => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
+            None => format!("{item} has no {part} file."),
+        })
         .collect()
+}
+
+/// The button in `specs` that makes `item`'s `part`, and its panel's
+/// title: a `ctl.invoke` whose `item` is the item's key, or a selection of
+/// its kind, and whose `slot`, when it names one, is the part.
+fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option<(String, String)> {
+    let kind = item.split_once('/').map(|(kind, _)| kind)?;
+    specs.iter().find_map(|(spec, _)| {
+        let packs = spec.header.iter().chain(&spec.components);
+        let mut packs = packs.flat_map(|instance| &instance.controllers);
+        let found = packs.find(|pack| {
+            let aimed = pack.param_str("item").is_some_and(|aim| match aim.strip_prefix('$') {
+                Some(selection) => spec
+                    .selections
+                    .get(selection)
+                    .and_then(|selection| selection.kind.as_deref())
+                    == Some(kind),
+                None => aim == item,
+            });
+            let slot = pack.param_str("slot").is_none_or(|slot| slot == part);
+            pack.id == INVOKE && aimed && slot
+        })?;
+        let label = found.param_str("label").unwrap_or("Make it").to_owned();
+        Some((label, spec.title.clone()))
+    })
 }
 
 /// Whether `instance` in `spec` names the part `part`: its binding's (or
@@ -478,7 +513,7 @@ pub(crate) fn gaps(
         }
     }
     lines.extend(unshown);
-    lines.extend(empty_parts(subjects));
+    lines.extend(empty_parts(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
@@ -837,11 +872,27 @@ impl Service {
 
     /// Say in `home` what the panels still leave uncovered.
     fn gap_notice(&self, home: &ConversationId, found: &[String]) {
-        let text = format!(
-            "The panels still leave these uncovered: ask the Project Agent for a panel for any \
-             of them.\n- {}",
-            found.join("\n- ")
-        );
+        let (unmade, uncovered): (Vec<&String>, Vec<&String>) =
+            found.iter().partition(|line| line.contains(NOT_MADE));
+        let listed = |lines: &[&String]| {
+            let lines: Vec<&str> = lines.iter().map(|line| line.as_str()).collect();
+            lines.join("\n- ")
+        };
+        let mut parts = Vec::new();
+        if !uncovered.is_empty() {
+            parts.push(format!(
+                "The panels still leave these uncovered: ask the Project Agent for a panel for \
+                 any of them.\n- {}",
+                listed(&uncovered)
+            ));
+        }
+        if !unmade.is_empty() {
+            parts.push(format!(
+                "Not made yet, each with the button in its panel that makes it:\n- {}",
+                listed(&unmade)
+            ));
+        }
+        let text = parts.join("\n\n");
         let mut state = self.state();
         let conversation = conversation(&mut state, home);
         let tone = NoticeTone::Warning;

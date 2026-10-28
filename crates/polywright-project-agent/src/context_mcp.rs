@@ -407,7 +407,8 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             let clean = checked.errors.is_empty();
             let mut answer = json!({"errors": checked.errors});
             with_notes(&mut answer, checked.notes);
-            answered(Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean))
+            let answer = Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean);
+            answered(notes_next(answer))
         }),
         "write_panel_spec" => write_panel(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
@@ -881,6 +882,30 @@ fn with_notes(answer: &mut Value, notes: Vec<PanelError>) {
     }
 }
 
+/// What an answer with notes and nothing else to do next says to do.
+pub(crate) const APPLY_NOTES: &str = "It works. Apply each of `notes` that fits the brief, with \
+    the edit its `suggestions` hold, in one more write; one that doesn't fit, leave and say why \
+    in your reply.";
+
+/// What an answer with notes adds to what it says to do next.
+pub(crate) const ALSO_NOTES: &str = " In the same write, apply each of `notes` that fits the \
+    brief, with the edit its `suggestions` hold.";
+
+/// `answer`, saying in `next` to apply its notes, when it has any: its
+/// own next step first, when it has one. A writer told only "make the
+/// suggested edits" left the notes beside them untouched.
+fn notes_next(mut answer: Value) -> Value {
+    if answer.get("notes").is_none() {
+        return answer;
+    }
+    let next = match answer["next"].as_str() {
+        Some(next) => format!("{next}{ALSO_NOTES}"),
+        None => APPLY_NOTES.to_owned(),
+    };
+    answer["next"] = json!(next);
+    answer
+}
+
 /// What a panel spec in `args` checks to: the panel it is, its problems
 /// and its notes.
 fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
@@ -1002,9 +1027,8 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     if !errors.is_empty() {
         let mut answer = json!({"written": false, "errors": errors});
         with_notes(&mut answer, notes);
-        return Ok(answered(
-            Rounds::new(run.staged.dir()).answer(&file.id, answer, false),
-        ));
+        let answer = Rounds::new(run.staged.dir()).answer(&file.id, answer, false);
+        return Ok(answered(notes_next(answer)));
     }
     let path =
         polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
@@ -1018,7 +1042,7 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     // Written just now: gone since, it reads as nothing a look judged.
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     with_look(&mut answer, root, &file.id, &text);
-    Ok(answered(answer))
+    Ok(answered(notes_next(answer)))
 }
 
 /// look_panel: have the panel the run wrote drawn and judged, and wait up
