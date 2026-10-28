@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::process::Command;
 
 use pipeui_surface::conformance::{AppProcess, GpuProfile, Options, run_gpu};

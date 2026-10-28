@@ -6,6 +6,9 @@
 //!    syntax match, so it lives here rather than in clippy or ast-grep.
 //! 2. Every member inherits the workspace lints (`[lints] workspace = true`),
 //!    except [`UNSAFE_EXCEPTIONS`], which restate them minus `unsafe_code`.
+//!    Inside those, unsafe code stays in [`fence::UNSAFE_FILES`]: every
+//!    other file forbids it, and a parent module of a listed file, which
+//!    can't, says no `unsafe` itself ([`fence`]).
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
@@ -43,6 +46,8 @@ use std::path::Path;
 use crate::hooks;
 use crate::runner::{RealRunner, Runner};
 use crate::workspace::{self, Member};
+
+pub mod fence;
 
 /// The most production lines a file may hold. Lower it as files get split;
 /// raising it to admit one long file is how a limit stops being one.
@@ -619,8 +624,9 @@ pub fn report(problems: &[String], files: usize) -> Result<()> {
     }
     println!(
         "structure: {files} files within the {MAX_PRODUCTION_LINES}-line limit, every member \
-         inherits the workspace lints, polywright-ui depends on none of {}, and no \
-         generic crate depends on a polywright crate",
+         inherits the workspace lints, unsafe code stays in its listed files, \
+         polywright-ui depends on none of {}, and no generic crate depends on a \
+         polywright crate",
         UI_DENYLIST.join(", ")
     );
     Ok(())
@@ -661,10 +667,11 @@ pub fn run_in(root: &Path, mode: StructureMode) -> Result<()> {
     }
     let (root_manifest, members) = workspace::read_members(root)?;
     let ui_manifest = workspace::read(root, UI_MANIFEST)?;
-    report(
-        &problems(&measured, &root_manifest, &members, &ui_manifest)?,
-        measured.len(),
-    )
+    let mut found = problems(&measured, &root_manifest, &members, &ui_manifest)?;
+    found.extend(fence::unsafe_fence_gaps(&members, &paths, &|p| {
+        workspace::read(root, p)
+    })?);
+    report(&found, measured.len())
 }
 
 #[cfg(test)]

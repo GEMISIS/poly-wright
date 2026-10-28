@@ -1,5 +1,7 @@
 //! Every platform without a backend yet: nothing decodes.
 
+#![forbid(unsafe_code)]
+
 use std::path::Path;
 
 use crate::{Frame, FrameError, VideoInfo};

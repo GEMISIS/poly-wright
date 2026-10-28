@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -108,19 +110,77 @@ fn no_bitmap_to_draw_into_is_a_decode_failure() {
 }
 
 #[test]
-fn a_path_no_url_can_name_is_not_found() {
-    assert!(matches!(open(Path::new("")), Err(FrameError::NotFound(_))));
+fn a_path_no_url_can_name_is_a_decode_failure_not_a_missing_file() {
+    let later = Instant::now() + TIMEOUT;
+    assert_eq!(
+        open(Path::new(""), later).err(),
+        Some(FrameError::Decode(" can't be named as a file".to_owned()))
+    );
 }
 
 #[test]
-fn waiting_gives_up_after_the_timeout() {
+fn a_relative_path_is_opened_from_the_working_directory() {
+    // Tests run in the crate's folder.
+    let relative = Path::new("tests/fixtures/red-blue.mp4");
+    assert_eq!(probe(relative).unwrap().duration_ms, 2_000);
+    assert_eq!(frame_at(relative, 0, None).unwrap().width, 64);
+}
+
+#[test]
+fn waiting_gives_up_at_the_deadline_every_step_shares() {
     let (send, answer) = mpsc::channel::<u8>();
-    assert_eq!(
-        wait(&answer, Duration::from_millis(1)),
-        Err(FrameError::TimedOut)
-    );
+    let soon = Instant::now() + Duration::from_millis(1);
+    assert_eq!(wait(&answer, soon), Err(FrameError::TimedOut));
+    // A deadline gone by leaves later steps no time of their own.
     send.send(7).unwrap();
-    assert_eq!(wait(&answer, Duration::from_millis(1)), Ok(7));
+    assert_eq!(wait(&answer, soon), Ok(7));
+    assert_eq!(wait(&answer, soon), Err(FrameError::TimedOut));
+}
+
+#[test]
+fn an_unchanged_file_is_opened_once_by_each_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let copies: Vec<_> = (0..=MAX_OPEN)
+        .map(|n| {
+            let copy = dir.path().join(format!("{n}.mp4"));
+            std::fs::copy(fixture("red-blue.mp4"), &copy).unwrap();
+            copy
+        })
+        .collect();
+    let later = || Instant::now() + TIMEOUT;
+    let first = open(&copies[0], later()).unwrap();
+    assert!(Rc::ptr_eq(&first, &open(&copies[0], later()).unwrap()));
+    // Changed since: opened afresh.
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&copies[0])
+        .unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    let changed = open(&copies[0], later()).unwrap();
+    assert!(!Rc::ptr_eq(&first, &changed));
+    // Only the last few are kept: opening more lets the oldest go.
+    for copy in &copies[1..] {
+        open(copy, later()).unwrap();
+    }
+    assert!(!Rc::ptr_eq(&changed, &open(&copies[0], later()).unwrap()));
+    // Another thread opens its own.
+    let path = copies[MAX_OPEN].clone();
+    let elsewhere = std::thread::spawn(move || open(&path, later()).map(|_| ()));
+    assert_eq!(elsewhere.join().unwrap(), Ok(()));
+}
+
+#[test]
+fn an_answer_after_the_wait_gave_up_is_never_drawn() {
+    let (send, answer) = mpsc::channel();
+    let abandoned = AtomicBool::new(true);
+    deliver(&send, &abandoned, None, None);
+    assert!(answer.try_recv().is_err(), "nothing sent once abandoned");
+    abandoned.store(false, Ordering::Release);
+    deliver(&send, &abandoned, None, None);
+    assert!(matches!(answer.try_recv(), Ok(Err(FrameError::Decode(_)))));
+    // Nobody waiting at all is harmless too.
+    drop(answer);
+    deliver(&send, &abandoned, None, None);
 }
 
 #[test]

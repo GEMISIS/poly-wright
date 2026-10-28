@@ -7,6 +7,8 @@
 //! orders the host's note of the pid before that. So [`Launched`] waits, up
 //! to [`LAUNCH_WAIT`], for the pid before it answers.
 
+#![forbid(unsafe_code)]
+
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 

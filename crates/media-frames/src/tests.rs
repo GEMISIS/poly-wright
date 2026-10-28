@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -79,6 +81,33 @@ fn times_turn_into_milliseconds() {
     assert_eq!(to_ms(1, 0, true), 0, "no timescale");
     assert_eq!(to_ms(-1, 1, true), 0, "before the start");
     assert_eq!(to_ms(i64::MAX, 1, true), u64::MAX, "too long saturates");
+}
+
+#[test]
+fn a_video_that_doesnt_say_how_long_it_is_is_asked_the_time_itself() {
+    assert_eq!(shown_at(1_500, 0), 1_500, "unknown length: no clamp");
+    assert_eq!(shown_at(1_500, 2_000), 1_500);
+    assert_eq!(shown_at(60_000, 2_000), 1_999, "past the end: the last");
+}
+
+#[test]
+fn a_box_with_a_free_side_is_bounded_by_the_video_on_that_side() {
+    assert_eq!(bound(None, (64, 48)), (0.0, 0.0));
+    assert_eq!(bound(Some((0, 0)), (64, 48)), (0.0, 0.0));
+    assert_eq!(bound(Some((32, 32)), (64, 48)), (32.0, 32.0));
+    assert_eq!(bound(Some((0, 12)), (64, 48)), (64.0, 12.0));
+    assert_eq!(bound(Some((20, 0)), (64, 48)), (20.0, 48.0));
+    assert_eq!(bound(Some((0, 12)), (0, 0)), (1.0, 12.0), "never 0");
+}
+
+#[test]
+fn a_frame_too_big_to_hold_is_a_decode_failure_not_an_abort() {
+    assert_eq!(rgba_len(64, 48), Ok(64 * 48 * 4));
+    assert_eq!(rgba_len(8192, 4320), Ok(MAX_PIXELS * 4));
+    for (width, height) in [(16_384, 16_384), (usize::MAX, 2)] {
+        let error = rgba_len(width, height).unwrap_err();
+        assert!(matches!(error, FrameError::Decode(_)), "{error:?}");
+    }
 }
 
 #[test]

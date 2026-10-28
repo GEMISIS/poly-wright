@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::sync::{Arc, Mutex};
 
 use pipeui_surface::model::Size;

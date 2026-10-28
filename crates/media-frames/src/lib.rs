@@ -6,8 +6,10 @@
 //!   (unpremultiplied) RGBA8, optionally scaled down to fit a box.
 //!
 //! Both are synchronous and can take a while (a decoder may have to start
-//! from the previous keyframe), so call them off any UI thread. They do no
-//! caching: keep frames you want to show again.
+//! from the previous keyframe), so call them off any UI thread. Each waits
+//! on the system at most [`TIMEOUT`] in all. They keep no frames, only the
+//! last few files each thread opened, so scrubbing one video doesn't open
+//! it again each time: keep frames you want to show again.
 //!
 //! # Platforms
 //!
@@ -40,9 +42,15 @@ mod other;
 #[cfg(not(target_os = "macos"))]
 use other as backend;
 
-/// The longest one step of a decode (loading the tracks, generating the
-/// image) may take before it fails with [`FrameError::TimedOut`].
+/// The longest one [`probe`] or [`frame_at`] may wait on the system, every
+/// step together (loading the tracks, generating the image), before it
+/// fails with [`FrameError::TimedOut`].
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The most pixels a decoded frame may hold, 8K (8192 by 4320): about
+/// 140 MB of RGBA. A bigger frame is a [`FrameError::Decode`], never an
+/// allocation that could abort the process; ask for a `max_size`.
+pub const MAX_PIXELS: usize = 8192 * 4320;
 
 /// One decoded frame: straight (unpremultiplied) RGBA8, rows top to bottom.
 #[derive(Clone, PartialEq, Eq)]
@@ -91,7 +99,7 @@ pub enum FrameError {
     /// The system's decoder failed; its own words.
     #[error("couldn't decode the video: {0}")]
     Decode(String),
-    /// A step took longer than [`TIMEOUT`].
+    /// Decoding took longer than [`TIMEOUT`].
     #[error("the video took too long to decode")]
     TimedOut,
 }
@@ -102,7 +110,8 @@ pub enum FrameError {
 ///
 /// [`FrameError::NotFound`] when there is no file, [`FrameError::NoVideo`]
 /// when it has no video track, [`FrameError::Decode`] when the system can't
-/// read it, [`FrameError::Unsupported`] off macOS.
+/// read it, [`FrameError::TimedOut`] when it takes longer than [`TIMEOUT`],
+/// [`FrameError::Unsupported`] off macOS.
 pub fn probe(path: &Path) -> Result<VideoInfo, FrameError> {
     exists(path)?;
     backend::probe(path)
@@ -116,8 +125,8 @@ pub fn probe(path: &Path) -> Result<VideoInfo, FrameError> {
 ///
 /// # Errors
 ///
-/// As [`probe`], plus [`FrameError::TimedOut`] when decoding takes longer
-/// than [`TIMEOUT`].
+/// As [`probe`], plus [`FrameError::Decode`] when the frame would hold
+/// more than [`MAX_PIXELS`].
 pub fn frame_at(
     path: &Path,
     at_ms: u64,
@@ -170,6 +179,49 @@ fn transformed(width: f64, height: f64, [a, b, c, d]: [f64; 4]) -> (u32, u32) {
     let w = (a * width + c * height).abs().round();
     let h = (b * width + d * height).abs().round();
     (w as u32, h as u32)
+}
+
+/// The time to ask for when `at_ms` is asked of a video `duration_ms`
+/// long: past the end there is nothing to show, and the last frame is
+/// shown until the end, so just before it. A video that doesn't say how
+/// long it is (0) is asked the time itself.
+#[cfg(any(target_os = "macos", test))]
+fn shown_at(at_ms: u64, duration_ms: u64) -> u64 {
+    match duration_ms {
+        0 => at_ms,
+        duration => at_ms.min(duration - 1),
+    }
+}
+
+/// The box a frame of a video shown at `size` is fitted to for
+/// `max_size`, as the system takes it: no box (all zeros) when nothing
+/// bounds it, and otherwise both sides, a 0 side being the video's own,
+/// since the system only documents an all-zero box as unbounded.
+#[cfg(any(target_os = "macos", test))]
+fn bound(max_size: Option<(u32, u32)>, (width, height): (u32, u32)) -> (f64, f64) {
+    let side = |asked: u32, shown: u32| match asked {
+        0 => f64::from(shown.max(1)),
+        asked => f64::from(asked),
+    };
+    match max_size {
+        None | Some((0, 0)) => (0.0, 0.0),
+        Some((w, h)) => (side(w, width), side(h, height)),
+    }
+}
+
+/// How many bytes of RGBA a `width` by `height` frame takes; a
+/// [`FrameError::Decode`] when it holds more than [`MAX_PIXELS`].
+#[cfg(any(target_os = "macos", test))]
+fn rgba_len(width: usize, height: usize) -> Result<usize, FrameError> {
+    width
+        .checked_mul(height)
+        .filter(|pixels| *pixels <= MAX_PIXELS)
+        .map(|pixels| pixels * 4)
+        .ok_or_else(|| {
+            FrameError::Decode(format!(
+                "a {width}x{height} frame is over the {MAX_PIXELS} pixel limit"
+            ))
+        })
 }
 
 #[cfg(test)]
