@@ -158,11 +158,10 @@ struct Shared {
 
 impl Shared {
     /// Sort the changed `paths` (relative to the root) out and deliver them.
-    fn deliver(&self, paths: impl IntoIterator<Item = String>, polled: bool) {
+    fn deliver(&self, paths: Vec<String>, polled: bool) {
         if !self.live.load(Ordering::SeqCst) {
             return;
         }
-        let paths: Vec<String> = paths.into_iter().collect();
         let mut noise = self.noise.lock().unwrap_or_else(PoisonError::into_inner);
         if paths.iter().any(|path| path == GITIGNORE) {
             *noise = Noise::of(&self.root);

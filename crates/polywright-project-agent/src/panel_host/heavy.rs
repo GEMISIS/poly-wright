@@ -198,9 +198,8 @@ impl Service {
         let waiting = (request.transform.clone(), done);
         lock(&self.panels.heavy.0).insert(task.clone(), waiting);
         // It may have ended before it was waited for, or the host stopped.
-        if let Some(record) = self.task_record(&task) {
-            self.heavy_ended(&record);
-        }
+        let record = self.task_record(&task);
+        record.iter().for_each(|record| self.heavy_ended(record));
         if self.panels.stopped() {
             self.heavy_closed();
         }

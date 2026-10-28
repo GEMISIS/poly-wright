@@ -62,14 +62,14 @@ fn build_output_caches_and_what_the_project_ignores_go_nowhere() {
     let root = dunce::canonicalize(temp.path()).unwrap();
     let (on_seen, seens) = recorder();
     let shared = shared(&root, on_seen);
-    shared.deliver(["out/a.txt".to_owned()], false);
+    shared.deliver(vec!["out/a.txt".to_owned()], false);
     assert_eq!(seens.lock().unwrap()[0].files, ["out/a.txt"]);
     std::fs::write(root.join(GITIGNORE), "out/\n*.log\n").unwrap();
     let batch = [".gitignore", "out/a.txt", "run.log", "notes.md"].map(str::to_owned);
-    shared.deliver(batch, false);
+    shared.deliver(batch.to_vec(), false);
     assert_eq!(seens.lock().unwrap()[1].files, [".gitignore", "notes.md"]);
     // Ignored, a polled batch still checks the parts' files.
-    shared.deliver(["out/b.txt".to_owned()], true);
+    shared.deliver(vec!["out/b.txt".to_owned()], true);
     assert!(seens.lock().unwrap()[2].polled);
     assert!(seens.lock().unwrap()[2].files.is_empty());
 }
