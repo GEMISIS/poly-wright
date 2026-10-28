@@ -24,12 +24,13 @@ fn parts(pieces: &[Piece]) -> Vec<&str> {
 #[test]
 fn a_slice_is_built_in_waves_of_small_pieces() {
     let all = pieces(&plan(), true);
-    // All of its code, with its wiring and smoke run, is one piece.
-    assert_eq!(parts(&all), ["slice_items", "slice_code", "slice_media_0"]);
+    // All of its code, with its wiring and smoke run, is one piece, after
+    // the media it loads.
+    assert_eq!(parts(&all), ["slice_items", "slice_media_0", "slice_code"]);
     let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
-    assert_eq!(waves, [0, 1, 1]);
-    assert_eq!(all[1].work, Work::Code);
-    assert_eq!(all[2].work, Work::Media(0));
+    assert_eq!(waves, [0, 1, 2]);
+    assert_eq!(all[1].work, Work::Media(0));
+    assert_eq!(all[2].work, Work::Code);
     let bare = pieces(&SlicePlanned::default(), false);
     assert!(bare.is_empty());
     // With no code, the wiring and the smoke run are pieces of their own.
@@ -111,19 +112,26 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         parts(&all),
         [
             "slice_items",
-            "slice_code",
             "slice_media_0",
-            "slice_media_1"
+            "slice_media_1",
+            "slice_code"
         ]
     );
     let commands = vec!["npm test".to_string(), "node src/level.js".to_string()];
-    let (task, acceptance) = code_brief(&three, &commands, &[]);
+    let landed = crate::slice_landed::Landed {
+        parts: vec!["- enemy/slime's sprite: art/slime.png (image/png, 64x32)".to_string()],
+        missing: vec!["- track/loop: failed: no model".to_string()],
+        values: vec!["- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3".to_string()],
+    };
+    let (task, acceptance) = code_brief(&three, &commands, &[], &landed);
     assert!(task.starts_with(CODE_TASK), "{task}");
     for part in [
         "Goal 1: The level.\nThe files it makes: src/level.js.",
         "Goal 2: The player.\nThe files it makes: src/player.js, src/input.js.",
         "Goal 3: The score.\n\nThen wire them together: Join them.",
-        "- enemy/slime (sprite): A slime.\n- track/loop: A loop.",
+        "- enemy/slime's sprite: art/slime.png (image/png, 64x32)",
+        "- track/loop: failed: no model",
+        "- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3",
         "fix that gets it running:\nnpm test\nnode src/level.js",
     ] {
         assert!(task.contains(part), "{part}\n{task}");
@@ -135,6 +143,8 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
             "Goal 2 is done: The player. (in src/player.js, src/input.js)",
             "Goal 3 is done: The score.",
             "The goals are wired together: Join them.",
+            LOADS_LANDED,
+            READS_VALUES,
             "This runs and passes: npm test",
             "This runs and passes: node src/level.js",
         ]
@@ -144,7 +154,8 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         code: vec![code("The level.", &[])],
         ..SlicePlanned::default()
     };
-    let (task, acceptance) = code_brief(&alone, &[], &[]);
+    let none = crate::slice_landed::Landed::default();
+    let (task, acceptance) = code_brief(&alone, &[], &[], &none);
     assert_eq!(task, format!("{CODE_TASK}\n\nGoal 1: The level."));
     assert_eq!(acceptance, ["Goal 1 is done: The level."]);
 }
@@ -320,15 +331,15 @@ fn a_media_piece_made_one_file_a_run_is_that_many_pieces() {
         parts(&all),
         [
             "slice_items",
-            "slice_code",
             "slice_media_0",
             "slice_media_1_1",
             "slice_media_1_2",
-            "slice_media_1_3"
+            "slice_media_1_3",
+            "slice_code"
         ]
     );
-    assert_eq!(all[4].work, Work::MediaPiece(1, 2, 3));
-    assert!(all[3..].iter().all(|piece| piece.wave == 1));
+    assert_eq!(all[3].work, Work::MediaPiece(1, 2, 3));
+    assert!(all[1..5].iter().all(|piece| piece.wave == 1));
     let told = one_of("tiles", 2, 3);
     assert!(told.contains("piece 2 of 3, and only it"), "{told}");
 }
