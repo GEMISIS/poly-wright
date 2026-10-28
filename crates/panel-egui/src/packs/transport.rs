@@ -105,7 +105,13 @@ impl ControllerPack for Transport {
         });
         let mut at = now as f64;
         let scrub = egui::Slider::new(&mut at, 0.0..=duration as f64).show_value(false);
-        let response = ui.add_enabled(duration > 0, scrub);
+        // As wide as the room.
+        let width = ui.available_width();
+        let response = ui
+            .add_enabled_ui(duration > 0, |ui| {
+                controls::slider_on_card(ui, Some(width), scrub)
+            })
+            .inner;
         let response = response.on_hover_text("Playhead");
         if response.changed() {
             save(

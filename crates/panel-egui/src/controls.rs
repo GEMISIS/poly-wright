@@ -34,10 +34,15 @@ pub fn settled(response: &Response) -> bool {
 
 /// A push button; `clicked` is a press. A disabled one cannot be pressed.
 pub fn button(ui: &mut Ui, label: &str, style: ButtonStyle, enabled: bool) -> Response {
-    let button = egui::Button::new(label).frame(style != ButtonStyle::Plain);
     let button = match style {
-        ButtonStyle::Primary => button.fill(ui.visuals().selection.bg_fill),
-        ButtonStyle::Secondary | ButtonStyle::Plain => button,
+        // The accent itself (the selection's stroke; its fill is a tint
+        // for selected text), with text that reads on it.
+        ButtonStyle::Primary => {
+            let fill = ui.visuals().selection.stroke.color;
+            egui::Button::new(egui::RichText::new(label).color(on(fill))).fill(fill)
+        }
+        ButtonStyle::Secondary => egui::Button::new(label),
+        ButtonStyle::Plain => egui::Button::new(label).frame(false),
     };
     // A button keeps its label on one line: in a wrapping row it moves to
     // the next line when it doesn't fit, rather than squeezing in.
@@ -46,6 +51,34 @@ pub fn button(ui: &mut Ui, label: &str, style: ButtonStyle, enabled: bool) -> Re
     let response = ui.add_enabled(enabled, button);
     ui.style_mut().wrap_mode = wrap;
     response
+}
+
+/// Add `slider`, `width` wide (egui's default when `None`), filled up to
+/// its value, on a rail that shows on a card: egui draws the rail in the
+/// inactive widget fill, which a raised card shares, so it takes the
+/// hairline's color instead.
+pub fn slider_on_card(ui: &mut Ui, width: Option<f32>, slider: egui::Slider<'_>) -> Response {
+    ui.scope(|ui| {
+        if let Some(width) = width {
+            ui.spacing_mut().slider_width = width;
+        }
+        let rail = ui.visuals().widgets.noninteractive.bg_stroke.color;
+        ui.visuals_mut().widgets.inactive.bg_fill = rail;
+        ui.add(slider.trailing_fill(true))
+    })
+    .inner
+}
+
+/// Text that reads on `fill`: near-black on a light fill, white on a dark
+/// one.
+pub fn on(fill: egui::Color32) -> egui::Color32 {
+    let [r, g, b, _] = fill.to_array();
+    let luma = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+    if luma > 160.0 {
+        egui::Color32::from_rgb(0x14, 0x14, 0x18)
+    } else {
+        egui::Color32::WHITE
+    }
 }
 
 /// An on/off switch; `changed` when flipped.
@@ -84,7 +117,7 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     Some(step) => slider.step_by(step),
                     None => slider,
                 };
-                ui.add(slider)
+                slider_on_card(ui, None, slider)
             }
             _ => {
                 let low = spec.min.unwrap_or(f64::NEG_INFINITY);
@@ -214,7 +247,10 @@ pub fn chips(
             ui.horizontal_wrapped(|ui| {
                 let mut flipped = None;
                 for (at, option) in options.iter().enumerate() {
-                    if ui.selectable_label(picked[at], option).clicked() {
+                    // Framed whether lit or not, so an unpicked chip still
+                    // reads as one to press, not as plain text.
+                    let chip = egui::Button::new(option.as_str()).selected(picked[at]);
+                    if ui.add(chip).clicked() {
                         flipped = Some(at);
                     }
                 }

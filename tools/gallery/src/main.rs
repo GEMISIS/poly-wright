@@ -19,11 +19,11 @@
 
 mod art;
 mod fixtures;
-mod model;
-mod studio;
 mod logo;
+mod model;
 mod scenes;
 mod stage;
+mod studio;
 
 use std::path::PathBuf;
 

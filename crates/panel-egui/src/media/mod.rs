@@ -133,10 +133,15 @@ pub fn well(ui: &Ui, theme: &Theme, rect: Rect) {
 /// A quiet note centered in `rect`, readable by screen readers.
 pub fn note(ui: &mut Ui, theme: &Theme, rect: Rect, text: &str) {
     let inner = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 24.0));
-    ui.put(
-        inner,
-        egui::Label::new(egui::RichText::new(text).color(theme.text_tertiary)).truncate(),
+    // A child of its own: the note sits over the well already allocated,
+    // and must not move the cursor back up into it (what follows the
+    // well, such as a pack's buttons, would land on top of it).
+    let mut over = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
     );
+    over.add(egui::Label::new(egui::RichText::new(text).color(theme.text_tertiary)).truncate());
 }
 
 /// A small colored pill with `text`, in a row of badges.

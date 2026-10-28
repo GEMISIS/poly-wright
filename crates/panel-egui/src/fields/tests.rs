@@ -119,6 +119,17 @@ fn an_item_with_no_schema_gets_fields_from_its_values() {
 }
 
 #[test]
+fn plurals_read_as_english() {
+    assert_eq!(plural("brand asset"), "brand assets");
+    assert_eq!(plural("playtest"), "playtests");
+    assert_eq!(plural("box"), "boxes");
+    assert_eq!(plural("sketch"), "sketches");
+    assert_eq!(plural("story"), "stories");
+    assert_eq!(plural("day"), "days");
+    assert_eq!(plural("y"), "ys");
+}
+
+#[test]
 fn humanize_reads_snake_kebab_and_camel_case() {
     assert_eq!(humanize("movement_speed"), "Movement speed");
     assert_eq!(humanize("movementSpeed"), "Movement speed");

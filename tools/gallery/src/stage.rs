@@ -174,6 +174,21 @@ impl Stage {
         self.settle();
     }
 
+    /// Drag with the primary button from `from` to `to`, in steps.
+    pub fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        self.harness.hover_at(from);
+        self.harness.step();
+        self.harness.drag_at(from);
+        self.harness.step();
+        for step in 1..=6 {
+            self.harness
+                .hover_at(from + (to - from) * (step as f32 / 6.0));
+            self.harness.step();
+        }
+        self.harness.drop_at(to);
+        self.settle();
+    }
+
     /// Click the tab named `label`, such as a panel's row in the nav.
     pub fn click_tab(&mut self, label: &str) {
         let tab = self

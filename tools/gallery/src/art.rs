@@ -79,25 +79,6 @@ pub fn logo(side: u32) -> RgbaImage {
     })
 }
 
-/// An app icon: a rounded square with a gradient and a white wave.
-pub fn icon(side: u32) -> RgbaImage {
-    let s = side as f32;
-    let radius = s * 0.22;
-    RgbaImage::from_fn(side, side, |x, y| {
-        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-        let cx = fx.clamp(radius, s - radius);
-        let cy = fy.clamp(radius, s - radius);
-        if ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() > radius {
-            return Rgba([0, 0, 0, 0]);
-        }
-        let wave = s * 0.55 + (fx / s * std::f32::consts::TAU).sin() * s * 0.08;
-        if (fy - wave).abs() < s * 0.05 {
-            return Rgba([255, 255, 255, 255]);
-        }
-        rgb(mix([40, 200, 190], [70, 90, 230], (fx + fy) / (2.0 * s)))
-    })
-}
-
 /// Frame `at` of a slime's bounce, 32 x 32 pixel art.
 pub fn slime(at: u32) -> RgbaImage {
     let squash = [0.0, 0.12, 0.22, 0.1][at as usize % 4];
@@ -169,14 +150,20 @@ pub fn video_frame(at_ms: u64) -> RgbaImage {
     let shift = (at_ms % 4_000) as f32 / 4_000.0;
     RgbaImage::from_fn(w, h, |x, y| {
         let t = (x as f32 / w as f32 + shift).fract();
-        let c = mix([20, 24, 48], [120, 60, 160], t * (1.0 - y as f32 / h as f32));
+        let c = mix(
+            [20, 24, 48],
+            [120, 60, 160],
+            t * (1.0 - y as f32 / h as f32),
+        );
         rgb(c)
     })
 }
 
 /// A sound's loudness, 96 spans, shaped by `key` so each sound differs.
 pub fn peaks(key: &str) -> Vec<f32> {
-    let seed = key.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let seed = key
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     (0..96)
         .map(|i| {
             let x = i as f32 / 96.0;

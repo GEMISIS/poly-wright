@@ -386,11 +386,19 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     }
     let page = Page::Panel(id.clone());
     let selected = ctx.ui_state.page == page;
-    let failed = ctx.model.panels.failed(&id);
+    // A panel that shows despite its check's problems is flagged, not
+    // failed: only one that can't be drawn at all failed.
+    let hosted = ctx.model.panels.get(&id);
+    let failed = hosted.is_some_and(|panel| panel.spec.is_none() && panel.failed());
+    let problems = hosted.is_some_and(|panel| panel.spec.is_some() && panel.failed());
+    let state = match panel_state(view, &ctx.model.workspace, failed, selected) {
+        NavState::Idle | NavState::New | NavState::Updated if problems => NavState::Problems,
+        state => state,
+    };
     let item = NavItem {
         label: &title,
         selected,
-        state: panel_state(view, &ctx.model.workspace, failed, selected),
+        state,
         icon: Some(panel_icon(ctx, &id)),
         ..NavItem::default()
     };

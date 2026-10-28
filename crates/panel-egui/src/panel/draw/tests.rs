@@ -271,7 +271,7 @@ components:
     bind: { field: [\"brand_asset/logo\", /title] }
 ";
     let harness = run(yaml, 800.0);
-    assert!(harness.query_by_label("No ghost kind yet").is_some());
+    assert!(harness.query_by_label("No ghost kinds yet").is_some());
     assert!(
         harness
             .query_by_label("view.table cannot show log entries")

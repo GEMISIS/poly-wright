@@ -11,6 +11,7 @@ use panel_spec::slice::{Actor, EditLayer, LayerKind, ModelSlice, Mutation, Origi
 use panel_spec::{Catalog, PanelError};
 use polywright_context::item::{ItemKey, PartRef};
 use polywright_context::kind::KindDef;
+use polywright_context::store::OnDuplicate;
 use polywright_context::testing::Seed;
 use polywright_context::transforms::Transforms;
 use polywright_context::{Envelope, FsItems, Store};
@@ -68,7 +69,8 @@ impl Model {
             Origin::Panel {
                 id: "gallery".to_owned(),
             },
-        );
+        )
+        .on_duplicate(OnDuplicate::CreateAnyway);
         if let Err(refusal) = self.store.apply(envelope) {
             panic!("the gallery's model refused {what}: {refusal}");
         }

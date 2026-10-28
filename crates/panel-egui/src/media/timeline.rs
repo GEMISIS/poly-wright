@@ -215,6 +215,8 @@ fn ruler(ui: &Ui, cx: &ViewCx<'_>, span: &Span, top: f32) {
         .find(|step| span.duration_ms / step <= 10)
         .unwrap_or(60_000);
     let painter = ui.painter();
+    let font = cx.theme.font(cx.theme.caption_size * 0.85);
+    let end = span.x(span.duration_ms);
     for tick in (0..=span.duration_ms).step_by(step as usize) {
         let x = span.x(tick);
         painter.vline(
@@ -222,13 +224,17 @@ fn ruler(ui: &Ui, cx: &ViewCx<'_>, span: &Span, top: f32) {
             top + RULER * 0.6..=top + RULER,
             Stroke::new(1.0, cx.theme.hairline),
         );
-        painter.text(
-            pos2(x + 2.0, top),
-            egui::Align2::LEFT_TOP,
-            clock(tick),
-            cx.theme.font(cx.theme.caption_size * 0.85),
-            cx.theme.text_tertiary,
-        );
+        let text = clock(tick);
+        let wide = painter
+            .layout_no_wrap(text.clone(), font.clone(), cx.theme.text_tertiary)
+            .size()
+            .x;
+        // A label that would run past the end sits left of its tick.
+        let (at, align) = match x + 2.0 + wide > end {
+            true => (pos2(x - 2.0, top), egui::Align2::RIGHT_TOP),
+            false => (pos2(x + 2.0, top), egui::Align2::LEFT_TOP),
+        };
+        painter.text(at, align, text, font.clone(), cx.theme.text_tertiary);
     }
 }
 

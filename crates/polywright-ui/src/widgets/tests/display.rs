@@ -37,6 +37,7 @@ fn structure(ui: &mut Ui, shelf: &mut Shelf) {
             ("Architecture", NavState::Generating, false, false),
             ("Release checklist", NavState::Proposed, false, false),
             ("Telemetry", NavState::Failed, false, false),
+            ("Press kit", NavState::Problems, false, false),
             ("New panel", NavState::Idle, false, true),
         ] {
             let item = NavItem {

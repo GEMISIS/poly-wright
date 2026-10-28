@@ -205,6 +205,24 @@ pub fn humanize(key: &str) -> String {
     }
 }
 
+/// The plural of a noun phrase, for "No brand assets yet": its last word
+/// takes "es" after s, x, z, ch or sh, "ies" for a consonant then y, and
+/// "s" otherwise.
+pub fn plural(words: &str) -> String {
+    let lower = words.to_lowercase();
+    let ends = |tail: &str| lower.ends_with(tail);
+    if ["s", "x", "z", "ch", "sh"].iter().any(|tail| ends(tail)) {
+        return format!("{words}es");
+    }
+    let mut back = lower.chars().rev();
+    if let (Some('y'), Some(before)) = (back.next(), back.next())
+        && !"aeiou".contains(before)
+    {
+        return format!("{}ies", &words[..words.len() - 1]);
+    }
+    format!("{words}s")
+}
+
 /// Whether a number is a slider: it asked for one and has a range to slide
 /// over.
 fn slides(asked: bool, min: Option<f64>, max: Option<f64>) -> bool {

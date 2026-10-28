@@ -239,7 +239,7 @@ pub fn components() -> Vec<ComponentSpec> {
             "view.tree",
             "Items (or files) as a collapsible tree",
             one_of(vec![records(), record()]),
-            none(),
+            object(json!({"path": {"type": "string"}}), &[]),
             &[Subset],
             false,
         ),

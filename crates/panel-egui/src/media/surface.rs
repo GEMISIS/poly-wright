@@ -253,7 +253,18 @@ impl ViewComponent for Web {
         };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         well(ui, cx.theme, rect);
-        note(ui, cx.theme, rect, &format!("Web view: {entry}"));
+        // The page's name in the corner: the middle is the host's, which
+        // puts the page there (or says why it can't).
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            entry,
+            cx.theme.font(cx.theme.caption_size),
+            cx.theme.text_tertiary,
+        );
+        let name = format!("Web view: {entry}");
+        ui.interact(rect, cx.id.with("web"), Sense::hover())
+            .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         ViewResponse {
             surface: placed(SurfaceKind::Web, entry, None, rect),
             ..ViewResponse::default()

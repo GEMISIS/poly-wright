@@ -271,5 +271,25 @@ pub fn share(natural: &[f32], room: f32, least: f32) -> Vec<f32> {
     }
 }
 
+/// The most of a crowded table's room its first column (what each row
+/// is, its title) takes before the others share the rest.
+pub const LEAD_SHARE: f32 = 0.45;
+
+/// [`share`], with the first column leading: when they don't all fit, it
+/// keeps its own width (up to [`LEAD_SHARE`] of `room`) and the others
+/// share what is left, so a row stays recognizable in a narrow list.
+pub fn share_leading(natural: &[f32], room: f32, least: f32) -> Vec<f32> {
+    let total: f32 = natural.iter().sum();
+    match natural.split_first() {
+        Some((first, rest)) if total > room && !rest.is_empty() => {
+            let lead = first.min(room * LEAD_SHARE);
+            let mut widths = vec![lead];
+            widths.extend(share(rest, room - lead, least));
+            widths
+        }
+        _ => share(natural, room, least),
+    }
+}
+
 #[cfg(test)]
 mod tests;

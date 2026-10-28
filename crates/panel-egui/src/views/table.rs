@@ -15,7 +15,7 @@ use crate::fields::{from_schema, from_values, humanize, json_text};
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{drag_item, item_title, part_status_text, share};
+use crate::views::{drag_item, item_title, part_status_text, share_leading};
 
 /// A row's height.
 pub const ROW: f32 = 30.0;
@@ -229,7 +229,7 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
                 + 2.0 * PAD
         })
         .collect();
-    share(&natural, ui.available_width(), MIN_COLUMN)
+    share_leading(&natural, ui.available_width(), MIN_COLUMN)
 }
 
 /// The header row; the column clicked, to sort by.

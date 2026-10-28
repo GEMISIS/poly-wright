@@ -74,6 +74,26 @@ pub fn describe(mutation: &Mutation) -> String {
     }
 }
 
+/// When an entry was applied, short: "Oct 28 05:21" from its RFC 3339
+/// time; a time that doesn't read as one is shown as it is.
+pub fn when(at: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let parts = (at.get(5..7), at.get(8..10), at.get(10..11), at.get(11..16));
+    let (Some(month), Some(day), Some("T"), Some(clock)) = parts else {
+        return at.to_owned();
+    };
+    let month = month
+        .parse::<usize>()
+        .ok()
+        .and_then(|m| MONTHS.get(m.wrapping_sub(1)));
+    match (month, day.parse::<u32>()) {
+        (Some(month), Ok(day)) => format!("{month} {day} {clock}"),
+        _ => at.to_owned(),
+    }
+}
+
 impl ViewComponent for Log {
     fn id(&self) -> &'static str {
         "view.log"
@@ -117,7 +137,7 @@ impl ViewComponent for Log {
                     }
                     let text = format!(
                         "{}  {}  {}",
-                        entry.at,
+                        when(&entry.at),
                         actor_name(&entry.actor),
                         describe(&entry.mutation)
                     );

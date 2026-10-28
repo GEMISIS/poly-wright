@@ -45,6 +45,23 @@ fn every_catalog_view_this_crate_draws_is_registered() {
 }
 
 #[test]
+fn a_crowded_table_s_first_column_leads() {
+    // They fit: as share does.
+    assert_eq!(share_leading(&[50.0, 50.0], 200.0, 10.0), [100.0, 100.0]);
+    // One column: as share does.
+    assert_eq!(share_leading(&[500.0], 200.0, 10.0), [200.0]);
+    // Crowded: the first keeps its width, up to its share of the room.
+    assert_eq!(
+        share_leading(&[60.0, 300.0, 300.0], 200.0, 10.0),
+        [60.0, 70.0, 70.0]
+    );
+    assert_eq!(
+        share_leading(&[300.0, 300.0, 300.0], 200.0, 10.0),
+        [90.0, 55.0, 55.0]
+    );
+}
+
+#[test]
 fn columns_share_the_room() {
     assert_eq!(share(&[], 100.0, 10.0), Vec::<f32>::new());
     assert_eq!(share(&[0.0, 0.0], 100.0, 10.0), [0.0, 0.0]);

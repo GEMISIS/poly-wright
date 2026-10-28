@@ -157,6 +157,16 @@ fields:
     path: { type: string }
 "#,
     r#"
+id: playtest
+name: Playtest
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    tester: { type: string }
+    verdict: { enum: [fun, confusing, broken] }
+"#,
+    r#"
 id: report
 name: Report
 policy: derived
@@ -314,7 +324,12 @@ pub fn sound(m: &Model) {
 /// A trailer, a boat model, notes and a diagram.
 pub fn misc(m: &Model) {
     m.create("video", "trailer", json!({"title": "Launch trailer"}));
-    m.asset("video/trailer", "content", "video/trailer.mp4", b"\0\0\0\x18ftypmp42");
+    m.asset(
+        "video/trailer",
+        "content",
+        "video/trailer.mp4",
+        b"\0\0\0\x18ftypmp42",
+    );
     m.create("mesh", "boat", json!({"title": "Outrigger canoe"}));
     m.asset("mesh/boat", "content", "models/boat.glb", b"glTF\x02\0\0\0");
     m.create(

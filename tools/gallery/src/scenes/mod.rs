@@ -46,6 +46,7 @@ mod report;
 mod settings;
 mod setup;
 mod start;
+mod states;
 mod task_agents;
 
 use eframe::egui;
@@ -160,5 +161,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(task_agents::scenes());
     scenes.extend(files::scenes());
     scenes.extend(catalog::scenes());
+    scenes.extend(states::scenes());
     scenes
 }

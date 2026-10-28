@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use eframe::egui::{ColorImage, Context, TextureFilter, TextureHandle, TextureId, TextureOptions};
 use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
@@ -38,6 +38,22 @@ use serde_json::Value;
 
 /// The most slices one panel's cache keeps.
 pub(crate) const MAX_CACHED: usize = 128;
+
+/// The longest side of a picture drawn as pixel art: crisp, not smoothed,
+/// when it is shown larger (a sprite frame, a map tile).
+pub(crate) const PIXEL_ART: u32 = 128;
+
+/// How a picture `width` by `height` is sampled: a small one (pixel art)
+/// keeps its hard edges when drawn larger; anything else is smoothed.
+pub(crate) fn picture_options(width: u32, height: u32) -> TextureOptions {
+    match width.max(height) <= PIXEL_ART {
+        true => TextureOptions {
+            magnification: TextureFilter::Nearest,
+            ..TextureOptions::LINEAR
+        },
+        false => TextureOptions::LINEAR,
+    }
+}
 
 /// One panel's slices, by key, and what it asks the worker for.
 #[derive(Debug, Default)]
@@ -160,7 +176,8 @@ impl Pictures {
                 let size = [image.width as usize, image.height as usize];
                 let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 let name = format!("panel-picture:{item}#{slot}");
-                let texture = egui.load_texture(name, pixels, TextureOptions::LINEAR);
+                let options = picture_options(image.width, image.height);
+                let texture = egui.load_texture(name, pixels, options);
                 Picture::Ready {
                     texture,
                     raster: Arc::new(raster),

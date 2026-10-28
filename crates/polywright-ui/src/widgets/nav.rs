@@ -35,6 +35,8 @@ pub enum NavState {
     New,
     /// It could not be made or drawn: a danger dot.
     Failed,
+    /// It shows, but its check found problems: a warning tag.
+    Problems,
 }
 
 /// What a [`nav_row`] shows.
@@ -101,6 +103,7 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
         NavState::Updated => Some("updated"),
         NavState::New => Some("new"),
         NavState::Failed => Some("failed"),
+        NavState::Problems => Some("problems"),
     };
     let value: Vec<&str> = item.badge.into_iter().chain(state).collect();
     response.widget_info(|| WidgetInfo {
@@ -156,6 +159,9 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
         }
         NavState::Failed => {
             right = state_tag(ui, rect, right, "failed", Tone::Danger);
+        }
+        NavState::Problems => {
+            right = state_tag(ui, rect, right, "problems", Tone::Warning);
         }
         NavState::Updated => {
             ui.painter()

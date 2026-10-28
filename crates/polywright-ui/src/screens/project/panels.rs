@@ -217,6 +217,48 @@ impl PanelViews {
     }
 }
 
+/// The shell's palette and type scale as the panels' theme, so a panel
+/// looks like the window around it (its accent, its surfaces, its series
+/// hues) in either appearance.
+pub(crate) fn panel_theme(visuals: &eframe::egui::Visuals) -> Theme {
+    use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
+    let p = crate::theme::palette::palette(visuals);
+    let series = match visuals.dark_mode {
+        true => DARK_SERIES.to_vec(),
+        false => LIGHT_SERIES.to_vec(),
+    };
+    Theme {
+        text: p.text,
+        text_secondary: p.text_secondary,
+        text_tertiary: p.text_tertiary,
+        raised: p.raised,
+        raised_hover: p.raised_hover,
+        inset: p.inset,
+        hairline: p.hairline,
+        border: p.border,
+        accent: p.accent,
+        ok: p.success,
+        info: p.info,
+        warn: p.warning,
+        error: p.danger,
+        pending: p.secondary,
+        series,
+        radius: crate::theme::radius::CARD,
+        gap: space::S8,
+        label_gap: space::S4,
+        field_gap: space::S12,
+        group_gap: space::S16,
+        section_gap: space::S20,
+        card_padding: space::S16,
+        grid_min_cell: 160.0,
+        body_size: Text::Body.size(),
+        mono_size: Text::Mono.size(),
+        caption_size: Text::Caption.size(),
+        heading_size: Text::Headline.size(),
+        title_size: Text::Title.size(),
+    }
+}
+
 /// Draw the panel `panel`, which the worker listed: its problems, its
 /// approvals and runs, its view, and its Spec drawer.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
@@ -226,7 +268,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
     if let Some(page) = ctx.panels.pages.get_mut(id) {
         let dark = ui.visuals().dark_mode;
         if page.dark != Some(dark) {
-            page.view.set_theme(Theme::for_visuals(ui.visuals()));
+            page.view.set_theme(panel_theme(ui.visuals()));
             page.dark = Some(dark);
         }
         let host = UiHost {
@@ -498,23 +540,38 @@ fn problems(ui: &mut Ui, errors: &[PanelError]) {
 fn conflict_card(ui: &mut Ui, card: &ConflictCard) -> Option<String> {
     let p = colors(ui);
     let mut chosen = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(Text::Caption.color(STALE_BADGE, p.text_secondary));
-        ui.label(Text::BodyStrong.color(&card.title, p.text));
-        ui.label(Text::Caption.color(&card.why, p.text_tertiary));
-        for option in &card.options {
-            let pressed = Button::secondary(&option.label)
-                .size(Size::Small)
-                .name(format!("{} {}", option.label, card.item))
-                .show(ui)
-                .on_hover_text(&option.loses)
-                .clicked();
-            if pressed {
-                chosen = Some(option.choice.clone());
-            }
-        }
+    // A card of its own: what is out of date and why over the ways to
+    // settle it, never one wrapped line that strands a button.
+    let opts = crate::widgets::CardOpts {
+        padding: space::S12,
+        ..Default::default()
+    };
+    crate::widgets::card(ui, opts, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            crate::widgets::tag(ui, STALE_BADGE, Tone::Warning);
+            ui.label(Text::BodyStrong.color(&card.title, p.text));
+        });
+        ui.label(Text::Caption.color(&card.why, p.text_secondary));
+        ui.add_space(space::S8);
+        ui.horizontal_wrapped(|ui| conflict_options(ui, card, &mut chosen));
     });
     chosen
+}
+
+/// A conflict card's buttons, one per way to settle it; `chosen` gets the
+/// one pressed.
+fn conflict_options(ui: &mut Ui, card: &ConflictCard, chosen: &mut Option<String>) {
+    for option in &card.options {
+        let pressed = Button::secondary(&option.label)
+            .size(Size::Small)
+            .name(format!("{} {}", option.label, card.item))
+            .show(ui)
+            .on_hover_text(&option.loses)
+            .clicked();
+        if pressed {
+            *chosen = Some(option.choice.clone());
+        }
+    }
 }
 
 /// A run waiting for approval: what it runs, and Run once, Always allow
