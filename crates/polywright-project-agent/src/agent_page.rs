@@ -71,10 +71,10 @@ impl Service {
     /// Show the agent `id`'s page, or say why it can't be shown.
     pub(crate) fn emit_page(&self, id: &str) {
         let event = match self.page(id) {
-            Some(page) => AgentPageEvent::Loaded(Box::new(page)),
-            None => AgentPageEvent::Refused {
+            Ok(page) => AgentPageEvent::Loaded(Box::new(page)),
+            Err(problems) => AgentPageEvent::Refused {
                 agent: id.to_string(),
-                problems: vec![gone(id)],
+                problems,
             },
         };
         self.emit(Event::AgentPage(event));
@@ -97,14 +97,16 @@ impl Service {
     }
 
     /// The agent `id`'s page: a built-in agent's, else the project's own;
-    /// `None` when there is no such agent.
-    fn page(&self, id: &str) -> Option<AgentPage> {
+    /// that there is no such agent otherwise.
+    fn page(&self, id: &str) -> Result<AgentPage, Vec<String>> {
+        let missing = || vec![gone(id)];
         let summary = self
             .agent_summaries()
             .into_iter()
-            .find(|summary| summary.id == id)?;
+            .find(|summary| summary.id == id)
+            .ok_or_else(missing)?;
         if let Some(definition) = self.catalog.specialist(id) {
-            return Some(AgentPage {
+            return Ok(AgentPage {
                 specialist: built_in(definition),
                 built_in: true,
                 summary,
@@ -112,8 +114,8 @@ impl Service {
                 versions: Vec::new(),
             });
         }
-        let specialist = self.project_specialist(id)?;
-        Some(AgentPage {
+        let specialist = self.project_specialist(id).ok_or_else(missing)?;
+        Ok(AgentPage {
             stages: self.stage_choices(&specialist),
             versions: agent_versions::list(&self.project.root, id),
             specialist,
@@ -209,7 +211,7 @@ impl Service {
             Some(UNDO_IT.to_string()),
         );
         self.record_decision(&mut self.state(), record);
-        self.page(&id).ok_or_else(|| vec![gone(&id)])
+        self.page(&id)
     }
 
     /// `agent` as the design check leaves it, or what it found wrong, in

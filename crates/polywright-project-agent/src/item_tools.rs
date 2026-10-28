@@ -70,10 +70,18 @@ fn save_envelopes(before: Option<&ItemRecord>, record: &ItemRecord) -> Vec<Envel
     envelopes
 }
 
-/// A folder holding `written`'s file at its path, for a rehearsal to read
-/// it before the project has it; removed when dropped.
-fn rehearsal_copy(written: Option<&(PartRef, Vec<u8>)>) -> Result<Rehearsed, String> {
-    let dir = std::env::temp_dir().join(polywright_context::ids::new_id("polywright-save"));
+/// What a tool says when the outputs inbox can't be written.
+fn unwritten_inbox(error: std::io::Error) -> String {
+    format!("PolyWright couldn't update the inbox: {error}")
+}
+
+/// A folder in `temp` holding `written`'s file at its path, for a
+/// rehearsal to read it before the project has it; removed when dropped.
+fn rehearsal_copy(
+    written: Option<&(PartRef, Vec<u8>)>,
+    temp: &std::path::Path,
+) -> Result<Rehearsed, String> {
+    let dir = temp.join(polywright_context::ids::new_id("polywright-save"));
     let made = Rehearsed(dir);
     if let Some((part, bytes)) = written {
         let full = made.0.join(part.path.as_str());
@@ -202,7 +210,7 @@ impl Service {
         // so a refusal (a possible duplicate, a slot that takes no text)
         // writes nothing.
         let store = self.model();
-        let copy = rehearsal_copy(written.as_ref())?;
+        let copy = rehearsal_copy(written.as_ref(), &std::env::temp_dir())?;
         let judged = store.rehearse(Some(copy.path()), &envelopes);
         if let Some(refusal) = judged.into_iter().find_map(Result::err) {
             return Err(refused(&key.to_string(), &refusal));
@@ -286,15 +294,13 @@ impl Service {
             ));
         }
         let root = &self.project.root;
-        let moved = inbox::retarget(root, &args.entry, &args.target)
-            .map_err(|error| format!("PolyWright couldn't update the inbox: {error}"))?;
+        let moved = inbox::retarget(root, &args.entry, &args.target).map_err(unwritten_inbox)?;
         if moved.is_none() {
             return Err(format!("There is no inbox entry {:?}.", args.entry));
         }
         if !args.why.trim().is_empty() {
             let why = args.why.trim().to_owned();
-            inbox::annotate(root, &args.entry, &why)
-                .map_err(|error| format!("PolyWright couldn't update the inbox: {error}"))?;
+            inbox::annotate(root, &args.entry, &why).map_err(unwritten_inbox)?;
         }
         self.emit_inbox();
         Ok(format!(

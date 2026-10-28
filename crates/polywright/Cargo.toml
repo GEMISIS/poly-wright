@@ -75,7 +75,7 @@ muda = { workspace = true }
 # Web views' child webviews, and the host that decides what they may do;
 # Linux draws their placeholders.
 wry = { workspace = true }
-pipeui-web = { workspace = true }
+panel-web = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

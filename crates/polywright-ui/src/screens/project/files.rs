@@ -44,8 +44,7 @@ use eframe::egui::{
     EventFilter, Id, Key, Modifiers, Popup, Rect, Role, ScrollArea, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use pipeui_egui::Theme;
-use pipeui_egui::tree_look::{self, Glyph};
+use panel_egui::Theme;
 use polywright_core::Command;
 use polywright_core::project_dir::{moved, parent, within};
 use polywright_core::worker::BrowseCommand;
@@ -53,11 +52,11 @@ use polywright_core::worker::BrowseCommand;
 pub(crate) use edit::Edit;
 
 use super::Ctx;
-use super::preview_host as host;
 use crate::icons::Icon;
 use crate::model::browse::Done;
 use crate::theme::{Text, colors, space};
 use crate::views::Page;
+use crate::widgets::file_tree::{self, Glyph};
 use crate::widgets::{
     FILE_ROW, FileRow, IconButton, SECTION_HEADER, file_row, search_field_sized, section_header,
 };
@@ -304,7 +303,7 @@ fn tree(ui: &mut Ui, ctx: &mut Ctx<'_>, rows: &[Row]) {
     let focused = ui.memory(|memory| memory.has_focus(focus));
     // As the Finder does: the selection in the accent while the rows have
     // the keyboard, a quiet grey otherwise.
-    let mut theme = host::theme(ui.ctx());
+    let mut theme = crate::theme::panel::panel_theme(ui.ctx());
     if !focused {
         theme.accent = colors(ui).text_secondary;
     }
@@ -380,19 +379,16 @@ fn row(ui: &mut Ui, ctx: &mut Ctx<'_>, theme: &Theme, row: &Row) {
         false => Glyph::for_path(&row.name),
     };
     let spec = FileRow {
-        row: tree_look::Row {
+        row: file_tree::Row {
             label: &row.name,
             depth: row.depth,
             folder,
-            glyph: Some(glyph),
-            detail: None,
-            badge: None,
+            glyph,
         },
         open,
+        // The selection's accent says the rows have the keyboard; there is
+        // no ring as well.
         selected: ctx.ui_state.files.selected.as_deref() == Some(row.path.as_str()),
-        // The selection's accent says the rows have the keyboard; a ring
-        // as well would be one mark too many.
-        focused: false,
     };
     let response = file_row(ui, theme, Id::unique(("polywright-file", &row.path)), spec);
     if response.clicked() {
@@ -444,9 +440,9 @@ fn note(ui: &mut Ui, depth: usize, text: &str, id: Id) {
 }
 
 /// Where a label `depth` deep starts in a row at `rect`: past the indent,
-/// the chevron and the icon, as pipeui's tree lays it out.
+/// the chevron and the icon, as [`file_tree`] lays it out.
 fn indent(rect: Rect, depth: usize) -> f32 {
-    rect.left() + 6.0 + depth as f32 * tree_look::INDENT + 16.0 + 2.0 + 16.0 + 6.0
+    rect.left() + 6.0 + depth as f32 * file_tree::INDENT + 16.0 + 2.0 + 16.0 + 6.0
 }
 
 /// The keys the rows take while they have the keyboard.

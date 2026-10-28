@@ -119,7 +119,7 @@ pub(crate) fn attachment(n: usize) -> Attachment {
     Attachment {
         item: polywright_core::ItemId(format!("pic{n}")),
         name: format!("pic{n}.png"),
-        path: pipeui_core::path::ProjectPath::new(&format!(
+        path: panel_spec::path::ProjectPath::new(&format!(
             ".polywright/local/blobs/{}",
             blob.sha256
         ))

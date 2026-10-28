@@ -8,6 +8,7 @@
 //! - [`metrics`]: spacing, radii, control heights, the shell's measurements
 //!   and motion ([`space`], [`radius`], [`control`], [`shell`], [`motion`]).
 //! - [`mod@series`]: the colors of a chart's series.
+//! - [`panel`]: all of it as panel-egui's theme ([`panel::panel_theme`]).
 //! - [`mod@syntax`]: the colors of highlighted code ([`syntax()`]).
 //!
 //! The shell follows the system's appearance by default; [`Appearance`]
@@ -17,6 +18,7 @@ pub mod art;
 pub mod fonts;
 pub mod metrics;
 pub mod palette;
+pub mod panel;
 pub mod series;
 pub mod syntax;
 pub mod text;

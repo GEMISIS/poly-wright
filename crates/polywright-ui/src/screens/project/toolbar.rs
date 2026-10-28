@@ -16,7 +16,7 @@ use polywright_core::manifest::ProjectManifest;
 use crate::format::{truncate_end, truncate_middle};
 use crate::icons::Icon;
 use crate::model::Model;
-use crate::model::tasks::{PanelsProgress, Tasks};
+use crate::model::tasks::Tasks;
 use crate::pace;
 use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, motion, shell, space};
@@ -82,20 +82,10 @@ pub(crate) fn breakdown(turn_running: bool, tasks: &Tasks) -> String {
         .records
         .iter()
         .filter(|task| !task.status.is_terminal())
-        .map(|task| {
-            let who = match task.sub_agents {
-                0 => task.specialist.clone(),
-                1 => format!("{} (+1 sub-agent)", task.specialist),
-                n => format!("{} (+{n} sub-agents)", task.specialist),
-            };
-            let left = tasks
-                .panels
-                .get(&task.id)
-                .and_then(PanelsProgress::countdown);
-            match left {
-                Some(left) => format!("{who}, {left}"),
-                None => who,
-            }
+        .map(|task| match task.sub_agents {
+            0 => task.specialist.clone(),
+            1 => format!("{} (+1 sub-agent)", task.specialist),
+            n => format!("{} (+{n} sub-agents)", task.specialist),
         });
     let names: Vec<String> = turn.into_iter().chain(tasks).collect();
     if names.is_empty() {

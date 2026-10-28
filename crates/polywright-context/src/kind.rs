@@ -148,7 +148,7 @@ pub struct KindDef {
     /// refs and layout, and its items must fit that kind's fields too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<KindId>,
-    /// Its fields, as a JSON Schema in the subset pipeui checks. `None`
+    /// Its fields, as a JSON Schema in the subset panel-spec checks. `None`
     /// puts no constraint on them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Value>,

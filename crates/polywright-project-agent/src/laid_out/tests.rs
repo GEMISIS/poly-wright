@@ -194,3 +194,21 @@ fn the_projects_record_is_the_base_and_what_cant_be_staged_is_said() {
         "{notes:?}"
     );
 }
+
+#[test]
+fn an_item_of_an_unknown_kind_or_a_file_that_is_gone_is_passed_over() {
+    let (unit, dir) = rig(None);
+    // An item whose kind the project doesn't have.
+    let store = FsStateStore::new(&dir);
+    let ghost = ItemRecord::new(kind("ghost"), ItemId("boo".to_string()));
+    store.save_item(&ghost).unwrap();
+    // The task says it wrote the map, but the file isn't there.
+    unit.rig.lander.set_changes(
+        &task(),
+        vec![FileChange::Added(
+            "art/levels/frozen-spring-map.json".to_string(),
+        )],
+    );
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    assert!(level(&dir).parts.is_empty());
+}

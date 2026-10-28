@@ -173,6 +173,9 @@ fn a_stage_spanning_two_providers_naming_none_or_making_no_media_is_left_alone()
     let unfit = UnfitMarks::default();
     let needs = [aimless, missing];
     assert!(media_fallbacks(&mut graph, &needs, &catalog, &unfit, &registry).is_empty());
+    // Nor does a graph with no stages at all.
+    let mut bare = json!({});
+    assert!(media_fallbacks(&mut bare, &[generate()], &catalog, &unfit, &registry).is_empty());
     // A text type takes no model, so nothing is found for it.
     let mut text = generate();
     text.writes = vec!["text/markdown".to_string()];

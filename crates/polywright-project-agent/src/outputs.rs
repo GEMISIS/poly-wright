@@ -51,7 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
@@ -411,7 +411,10 @@ impl Service {
             .iter()
             .chain(project.iter().flat_map(|item| &item.parts));
         let parts: BTreeSet<&str> = parts.map(|part| part.path.as_str()).collect();
-        let mut given = self.given_paths.lock().unwrap_or_else(|e| e.into_inner());
+        let mut given = self
+            .given_paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for n in 1..=MAX_TRIES {
             let path = layout.path_for(&key.id.0, slot, n, ext)?;
             let at = path.as_str();

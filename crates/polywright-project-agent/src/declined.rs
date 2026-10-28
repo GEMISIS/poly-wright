@@ -120,6 +120,20 @@ mod tests {
     }
 
     #[test]
+    fn a_no_before_any_catalog_was_read_holds_until_it_is_forgotten() {
+        let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+        let asked = [need("audio/wav", Direction::Write, Some("music"))];
+        assert!(!unit.service.was_declined(&asked));
+        unit.service.remember_declined(asked.to_vec());
+        assert!(
+            unit.service.was_declined(&asked),
+            "nothing read is one catalog"
+        );
+        unit.service.forget_declined(&asked);
+        assert!(!unit.service.was_declined(&asked));
+    }
+
+    #[test]
     fn the_same_need_makes_the_same_media_for_the_same_purpose() {
         let effects = |mime: &str| need(mime, Direction::Write, Some("sound_effect"));
         let declined = [effects("audio/wav")];

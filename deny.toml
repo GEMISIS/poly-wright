@@ -78,9 +78,9 @@ allow = [
     # option-ext (dirs -> dirs-sys, which finds the per-user settings
     # directory). File-level copyleft only; Leviath allows it too.
     "MPL-2.0",
-    # wasmtime, cranelift, wasmtime-wasi and their internal crates (pipeui-wasm's
-    # transform sandbox): Apache-2.0 with the LLVM exception, which waives the
-    # attribution requirement for compiled object code.
+    # Apache-2.0 with the LLVM exception, which waives the attribution
+    # requirement for compiled object code: offered beside MIT by rustix,
+    # linux-raw-sys and the wasi crates.
     "Apache-2.0 WITH LLVM-exception",
     # doctest-file and recvmsg (interprocess, pipeui-surface's named pipes on
     # Windows). Zero-clause BSD: no conditions at all, looser than MIT.
@@ -98,7 +98,7 @@ confidence-threshold = 0.9
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
-# notify (pipeui's file change notifications) is dedicated to the public
+# notify (the panels' file change notifications) is dedicated to the public
 # domain under CC0. Scoped to that crate, like the fonts above.
 [[licenses.exceptions]]
 crate = "notify"

@@ -129,7 +129,7 @@ impl PanelHost {
             shown: Mutex::default(),
             tracked: Mutex::default(),
             going: Going::default(),
-            duplicates: crate::place::Duplicates::default(),
+            duplicates: crate::place::Duplicates::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             frames: Frames::default(),
@@ -149,12 +149,16 @@ impl PanelHost {
 /// `result`'s value, or `None` with its error logged, for a write whose
 /// failure only costs history (a log line, a disposable record).
 pub(crate) fn logged<T, E: std::fmt::Display>(doing: &str, result: Result<T, E>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(error) => {
-            tracing::warn!(%error, doing, "a write failed");
-            None
-        }
+    // The error is said apart from the value, so what is told is one copy
+    // whatever the result's types.
+    say_failed(doing, result.as_ref().err().map(ToString::to_string));
+    result.ok()
+}
+
+/// Log that `doing` failed, when it says why.
+fn say_failed(doing: &str, error: Option<String>) {
+    if let Some(error) = error {
+        tracing::warn!(%error, doing, "a write failed");
     }
 }
 

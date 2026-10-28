@@ -1,22 +1,19 @@
 //! The sidebar's own pieces: a section's header, the divider two stacked
-//! sections are resized by, and a row of a tree drawn the way pipeui's
-//! tree element draws its rows ([`pipeui_egui::tree_look`]), so a file
-//! browser and a panel's tree look the same.
+//! sections are resized by, and a row of a tree ([`super::file_tree`]).
 //!
 //! ```ignore
 //! if section_header(ui, ("Files", "Project files"), open, width).clicked() { open = !open; }
 //! let divider = splitter(ui, rect, id, "Resize Files");
-//! let row = file_row(ui, &theme, id, FileRow { row, open, selected, focused });
+//! let row = file_row(ui, &theme, id, FileRow { row, open, selected });
 //! ```
 
 use eframe::egui::{
     Color32, CornerRadius, CursorIcon, Id, Rect, Response, Role, Sense, Stroke, TextWrapMode, Ui,
     Vec2, WidgetInfo, WidgetText, pos2, vec2,
 };
-use pipeui_egui::Theme;
-use pipeui_egui::tree_look::{self, Look, Row};
+use panel_egui::Theme;
 
-use super::pipe::PipeControls;
+use super::file_tree::{self, Look, Row};
 use super::{blend, ease, focus_ring, hand};
 use crate::icons::{self, Icon};
 use crate::theme::{Text, colors, radius};
@@ -100,14 +97,12 @@ pub fn splitter(ui: &mut Ui, rect: Rect, id: Id, name: &str) -> Response {
 /// What a [`file_row`] shows.
 #[derive(Debug, Clone, Copy)]
 pub struct FileRow<'a> {
-    /// Its label, depth, folder, icon, detail and badge.
+    /// Its label, depth, folder and icon.
     pub row: Row<'a>,
     /// Whether it is an open folder.
     pub open: bool,
     /// Whether it is selected.
     pub selected: bool,
-    /// Whether its tree has the keyboard.
-    pub focused: bool,
 }
 
 /// One row of a tree, [`FILE_ROW`] tall, kept under `id` so its menus and
@@ -133,10 +128,8 @@ pub fn file_row(ui: &mut Ui, theme: &Theme, id: Id, spec: FileRow<'_>) -> Respon
         open: spec.open,
         selected: spec.selected,
         hovered: response.hovered(),
-        focused: spec.focused,
-        icons: true,
     };
-    let cut = tree_look::paint(ui, &PipeControls, theme, rect, &row, look);
+    let cut = file_tree::paint(ui, theme, rect, &row, look);
     let response = hand(ui, response);
     match cut {
         true => response.on_hover_text(row.label),

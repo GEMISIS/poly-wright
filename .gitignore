@@ -1,7 +1,6 @@
 # Rust
 /target
 /tools/gallery/target
-/tools/pipeui-js-engine/target
 **/*.rs.bk
 *.pdb
 

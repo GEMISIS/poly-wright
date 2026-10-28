@@ -3,9 +3,10 @@
 //! next in plain words ("once the brief is written").
 //!
 //! [`stages`] and [`steps`] read the graph as Leviath runs it; [`diagram`]
-//! lays them out as a pipeui graph, which the page draws with the same
-//! element a panel uses.
+//! lays them out as a flowchart, which the page draws as a panel's graph
+//! looks ([`crate::views::graph`]).
 
+use pipeui_graph::{Arrows, Direction, Edge, Flowchart, Node, Shape, Stroke};
 use polywright_core::specialist::stage_models;
 use serde_json::{Value, json};
 
@@ -193,36 +194,45 @@ fn box_text(stage: &Stage) -> String {
     format!("{model}\n{}", stage.abilities)
 }
 
-/// `graph` as a pipeui graph, left to right: a rounded box per stage that can't be moved, renamed or deleted, and an arrow per
-/// way on, labeled in plain words, dashed when it is a way out.
-pub(crate) fn diagram(graph: &Value) -> Value {
-    let nodes: Vec<Value> = stages(graph)
+/// `graph` as a flowchart, left to right: a rounded box per stage (its
+/// title over what it runs on and may do), and an arrow per way on between
+/// stages, labeled in plain words, dotted when it is a way out.
+pub(crate) fn diagram(graph: &Value) -> Flowchart {
+    let stages = stages(graph);
+    let nodes: Vec<Node> = stages
         .iter()
-        .map(|stage| {
-            json!({
-                "id": stage.name,
-                "label": stage.title,
-                "text": box_text(stage),
-                "shape": "round",
-                "locked": true,
-                "deletable": false,
-            })
+        .map(|stage| Node {
+            id: stage.name.clone(),
+            label: format!("{}\n{}", stage.title, box_text(stage)),
+            shape: Shape::Rounded,
+            tone: None,
+            subgraph: None,
+            link: None,
         })
         .collect();
-    let edges: Vec<Value> = steps(graph)
+    let at = |name: &str| stages.iter().position(|stage| stage.name == name);
+    let edges = steps(graph)
         .into_iter()
-        .map(|step| {
-            let line = if step.fallback { "dashed" } else { "solid" };
-            json!({
-                "from": step.from,
-                "to": step.to,
-                "label": step.words,
-                "style": {"line": line},
-                "deletable": false,
+        .filter_map(|step| {
+            Some(Edge {
+                from: at(&step.from)?,
+                to: at(&step.to)?,
+                label: Some(step.words),
+                stroke: match step.fallback {
+                    true => Stroke::Dotted,
+                    false => Stroke::Solid,
+                },
+                arrows: Arrows::End,
+                length: 1,
             })
         })
         .collect();
-    json!({"direction": "LR", "nodes": nodes, "edges": edges})
+    Flowchart {
+        direction: Direction::LeftRight,
+        nodes,
+        edges,
+        subgraphs: Vec::new(),
+    }
 }
 
 #[cfg(test)]

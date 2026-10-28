@@ -76,8 +76,4 @@ fn new_content_from_a_later_workspace_is_marked_changed_until_seen() {
     assert_eq!(ids(&workspace.fresh), ["ideas"]);
     workspace.loaded(manifest(Vec::new()));
     assert!(workspace.fresh.is_empty());
-
-    // A panel a task landed is new, even before the workspace shows it.
-    workspace.arrived(&["roadmap".to_string()]);
-    assert_eq!(ids(&workspace.fresh), ["roadmap"]);
 }

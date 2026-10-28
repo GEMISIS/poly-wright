@@ -10,10 +10,11 @@
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
 //!    `cargo run -p <member>` still knows which one to start.
-//! 5. No `pipeui-*` or `panel-*` crate depends on a `polywright-*` crate,
-//!    in any dependency table: pipeui and the panel crates are reusable
-//!    outside PolyWright. And `pipeui-core` and `panel-spec` depend on none
-//!    of [`PIPEUI_CORE_DENYLIST`]: they are UI-agnostic and sans-IO.
+//! 5. No [`GENERIC_CRATES`] member depends on a `polywright-*` crate, in
+//!    any dependency table: the panel crates, pipeui's graph and live view
+//!    crates and media-frames are reusable outside PolyWright. Every
+//!    `panel-*` or `pipeui-*` member is listed there. And `panel-spec`
+//!    depends on none of [`SPEC_DENYLIST`]: it is UI-agnostic and sans-IO.
 //!
 //! Outside CI, a passing check also warns, without failing, when the
 //! pre-commit hook git runs is missing or differs from
@@ -58,17 +59,28 @@ pub const UI_MANIFEST: &str = "crates/polywright-ui/Cargo.toml";
 /// worker, rodio and cpal to the audio crate.
 pub const UI_DENYLIST: &[&str] = &["tokio", "reqwest", "rodio", "cpal", "ureq"];
 
-/// The prefix of the reusable pipeui crates.
-pub const PIPEUI_PREFIX: &str = "pipeui-";
+/// The reusable crates, which never name a PolyWright crate: the panel
+/// spec, its egui renderer and its web surfaces, pipeui's graphs, live
+/// views and their GPU profiles, and video frames.
+pub const GENERIC_CRATES: &[&str] = &[
+    "panel-spec",
+    "panel-egui",
+    "panel-web",
+    "pipeui-graph",
+    "pipeui-surface",
+    "pipeui-sys",
+    "media-frames",
+];
 
-/// The prefix of the reusable panel crates (`panel-spec`, `panel-egui`,
-/// `panel-web`), held to the same rule as pipeui.
-pub const PANEL_PREFIX: &str = "panel-";
+/// The prefixes of reusable crates' names: a member named so belongs in
+/// [`GENERIC_CRATES`].
+pub const GENERIC_PREFIXES: &[&str] = &["panel-", "pipeui-"];
 
-/// The UI-agnostic panel spec crate, held to [`PIPEUI_CORE_DENYLIST`].
+/// The UI-agnostic panel spec crate, held to [`SPEC_DENYLIST`].
 pub const PANEL_SPEC: &str = "panel-spec";
 
-/// The prefix of PolyWright's own crates, which pipeui must never name.
+/// The prefix of PolyWright's own crates, which a generic crate must never
+/// name.
 pub const POLYWRIGHT_PREFIX: &str = "polywright-";
 
 /// The audited crates allowed `unsafe` (root `Cargo.toml`: "if a platform
@@ -79,12 +91,9 @@ pub const POLYWRIGHT_PREFIX: &str = "polywright-";
 /// workspace's instead.
 pub const UNSAFE_EXCEPTIONS: &[&str] = &["pipeui-sys", "media-frames"];
 
-/// The UI-agnostic pipeui core.
-pub const PIPEUI_CORE: &str = "pipeui-core";
-
-/// Crates `pipeui-core` must not depend on: a UI toolkit, an async runtime
-/// or a webview belongs in a renderer or the host, never the core.
-pub const PIPEUI_CORE_DENYLIST: &[&str] = &["egui", "eframe", "tokio", "wry"];
+/// Crates `panel-spec` must not depend on: a UI toolkit, an async runtime
+/// or a webview belongs in a renderer or the host, never the spec.
+pub const SPEC_DENYLIST: &[&str] = &["egui", "eframe", "tokio", "wry"];
 
 /// What `cargo xtask structure` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,7 +492,7 @@ pub fn ui_dependency_violations(ui_manifest: &str) -> Result<Vec<String>> {
     Ok(found)
 }
 
-// ── pipeui's independence ────────────────────────────────────────────────────
+// ── The generic crates' independence ─────────────────────────────────────────
 
 /// Every dependency `table` declares, as `(section, crate name)`: the
 /// `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
@@ -518,32 +527,43 @@ fn all_dependencies(table: &toml::Table) -> Vec<(String, String)> {
     found
 }
 
-/// Every `pipeui-*` or `panel-*` member that names a `polywright-*`
-/// crate, and every [`PIPEUI_CORE_DENYLIST`] crate `pipeui-core` or
-/// `panel-spec` names, in any dependency table.
-pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
+/// Every `panel-*` or `pipeui-*` member missing from [`GENERIC_CRATES`],
+/// every [`GENERIC_CRATES`] member that names a `polywright-*` crate, and
+/// every [`SPEC_DENYLIST`] crate `panel-spec` names, in any dependency
+/// table.
+pub fn generic_violations(members: &[Member]) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    let generic =
-        |m: &&Member| m.name.starts_with(PIPEUI_PREFIX) || m.name.starts_with(PANEL_PREFIX);
-    for member in members.iter().filter(generic) {
+    for member in members {
+        let prefixed = GENERIC_PREFIXES
+            .iter()
+            .any(|prefix| member.name.starts_with(prefix));
+        let generic = GENERIC_CRATES.contains(&member.name.as_str());
+        if prefixed && !generic {
+            found.push(format!(
+                "{} is named like a reusable crate but is not in GENERIC_CRATES \
+                 (xtask/src/structure.rs); list it there so it is held to their rules",
+                member.manifest_path()
+            ));
+        }
+        if !generic {
+            continue;
+        }
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         for (section, name) in all_dependencies(&table) {
             if name.starts_with(POLYWRIGHT_PREFIX) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: pipeui and panel crates never depend on a \
+                    "{path} has `{name}` in {section}: the generic crates never depend on a \
                      polywright-* crate, so they stay reusable. Put the PolyWright side behind \
-                     a host trait (in pipeui-core or panel-spec) and implement it in PolyWright."
+                     a host trait (in panel-spec or panel-egui) and implement it in PolyWright."
                 ));
             }
-            let core = member.name == PIPEUI_CORE || member.name == PANEL_SPEC;
-            if core && PIPEUI_CORE_DENYLIST.contains(&name.as_str()) {
+            if member.name == PANEL_SPEC && SPEC_DENYLIST.contains(&name.as_str()) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: {} is UI-agnostic and \
+                    "{path} has `{name}` in {section}: {PANEL_SPEC} is UI-agnostic and \
                      sans-IO, so {} stay out of it. Rendering goes in the egui or \
                      web crate, async I/O in the host.",
-                    member.name,
-                    PIPEUI_CORE_DENYLIST.join(", ")
+                    SPEC_DENYLIST.join(", ")
                 ));
             }
         }
@@ -555,8 +575,8 @@ pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
 
 /// Every structural problem, in a stable order: files over the cap, then
 /// members without the workspace lints, then members with several binaries
-/// and no `default-run`, then UI dependency violations, then pipeui
-/// dependency violations.
+/// and no `default-run`, then UI dependency violations, then generic
+/// crates' dependency violations.
 pub fn problems(
     measured: &[Measured],
     root_manifest: &str,
@@ -578,7 +598,7 @@ pub fn problems(
     out.extend(unsafe_exception_gaps(root_manifest, members)?);
     out.extend(default_run_gaps(members)?);
     out.extend(ui_dependency_violations(ui_manifest)?);
-    out.extend(pipeui_violations(members)?);
+    out.extend(generic_violations(members)?);
     Ok(out)
 }
 
@@ -600,7 +620,7 @@ pub fn report(problems: &[String], files: usize) -> Result<()> {
     println!(
         "structure: {files} files within the {MAX_PRODUCTION_LINES}-line limit, every member \
          inherits the workspace lints, polywright-ui depends on none of {}, and no \
-         pipeui crate depends on a polywright crate",
+         generic crate depends on a polywright crate",
         UI_DENYLIST.join(", ")
     );
     Ok(())

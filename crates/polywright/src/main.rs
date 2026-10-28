@@ -594,7 +594,7 @@ mod mac_menu {
 }
 
 /// Web views' host on macOS and Windows, through `wry`: everything they may
-/// do is decided by `pipeui_web`; this only makes the webviews and carries
+/// do is decided by `panel_web`; this only makes the webviews and carries
 /// messages.
 ///
 /// Each view is a child webview of the window, made hidden and placed by
@@ -607,10 +607,9 @@ mod mac_menu {
 mod web_host {
     use std::borrow::Cow;
 
-    use pipeui_web::pipeui_core::payload::Signal;
-    use pipeui_web::{
+    use panel_web::{
         Emitted, Frame, Host, Messenger, PageProblems, PanelView, PixelRect, Response, Server,
-        UrlStyle, Urls, WebPage, WebStats,
+        Signal, UrlStyle, Urls, WebPage, WebStats,
     };
     use polywright_ui::WebPanels;
     use wry::dpi::{PhysicalPosition, PhysicalSize};

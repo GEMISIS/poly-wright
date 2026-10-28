@@ -123,6 +123,12 @@ fn unknown_kind_fields_are_renamed_or_dropped_before_leviath_sees_them() {
     // Nothing to fix, nothing said; what is not a graph is left alone.
     assert!(kind_fields(&mut graph).is_empty());
     assert!(kind_fields(&mut Value::Null).is_empty());
+    // A field of the wrong type is not this repair's to make.
+    let mut typed = json!({"layout": {"regions": [
+        {"name": "w", "kind": {"kind": "sliding_window", "max_items": "many"}}
+    ]}});
+    assert!(kind_fields(&mut typed).is_empty());
+    assert_eq!(region(&typed, "w")["kind"]["max_items"], "many");
 }
 
 #[test]
@@ -302,7 +308,8 @@ fn stages_get_media_needs_from_their_visible_regions() {
             {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "mesh", "accepts": ["model/*"]}]}},
             {"name": "quiet", "layout": {"regions": []}},
             {"name": "report", "mode": "output", "tools": ["submit_output"], "layout": {"regions": []}},
-            {"name": "plan", "tools": ["context_write"], "layout": {"regions": [{"name": "anything", "accepts": ["*/*"]}]}}
+            {"name": "plan", "tools": ["context_write"], "layout": {"regions": [{"name": "anything", "accepts": ["*/*"]}]}},
+            {"name": "blind", "layout": {"regions": [{"accepts": ["model/*"]}]}}
         ]
     });
     let declared = [
@@ -347,6 +354,8 @@ fn stages_get_media_needs_from_their_visible_regions() {
             need("report", &[], &[], true),
             // A region that takes anything attaches no reads.
             need("plan", &[], &[], true),
+            // A declared need never attaches to a region with no name.
+            need("blind", &["model/*"], &[], false),
         ]
     );
     let stages = [needs[0].clone(), needs[0].clone(), needs[2].clone()];
@@ -943,6 +952,42 @@ fn workflow_review_accepts_multiple_callable_worker_outputs_and_rejects_unreacha
             .iter()
             .any(|problem| problem.contains("not reachable from graph.entry"))
     );
+}
+
+#[test]
+fn workflow_review_names_every_way_a_workflow_can_be_wrong() {
+    // Too few stages, and no output at all: nothing more to check.
+    let bare = workflow_problems(&json!({"stages": [{"name": "only"}]}));
+    assert_eq!(bare.len(), 3, "{bare:?}");
+    assert!(bare[0].starts_with("graph.stages has 1 stages"));
+    assert!(bare[1].starts_with("graph must have at least one output stage"));
+    assert!(bare[2].starts_with("at least one stage must be able to call submit_output"));
+    // Half-declared outputs, and no entry.
+    let half = workflow_problems(&json!({"stages": [
+        {"name": "kept", "require_output": true, "tools": ["submit_output"]},
+        {"name": "said", "mode": "output", "tools": ["submit_output"]}
+    ]}));
+    for want in [
+        "output stage 'kept' must set mode = \"output\"",
+        "output stage 'said' must require its output",
+        "output stage 'kept' must allow completion after submit_output",
+        "stage 'said' can call submit_output but does not declare a required, completable output",
+        "graph.entry must name the workflow's first stage",
+    ] {
+        assert!(
+            half.iter().any(|problem| problem == want),
+            "{want}: {half:?}"
+        );
+    }
+    // A stage reached that leads nowhere.
+    let done = json!({"name": "done", "mode": "output", "require_output": true,
+        "allow_complete": true, "tools": ["submit_output"]});
+    let dead_end = workflow_problems(&json!({
+        "entry": "plan",
+        "stages": [{"name": "plan"}, {"name": "aside"}, done],
+        "edges": [{"from": "plan", "to": "done"}, {"from": "plan", "to": "aside"}]
+    }));
+    assert_eq!(dead_end, ["stage 'aside' has no route to an output stage"]);
 }
 
 #[test]

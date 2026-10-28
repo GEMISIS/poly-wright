@@ -28,11 +28,11 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
     use leviath_runtime::spec::issues::SpecPath;
 
     let catalog = polywright_agents::catalog();
-    let panel_planner = catalog
+    let panel_designer = catalog
         .specialist(polywright_agents::PANEL_DESIGNER_ID)
         .expect("the panel designer is registered")
         .clone();
-    for definition in [catalog.slice_planner, catalog.job_deriver, panel_planner] {
+    for definition in [catalog.slice_planner, catalog.job_deriver, panel_designer] {
         let graph: RunGraph = serde_json::from_value(definition.graph)
             .expect("Leviath reads the declared setup graph");
         let checked = graph.validate(&SpecPath::root().field("graph"));
@@ -386,7 +386,16 @@ fn a_sound_effect_no_model_makes_is_held_at_once_when_its_request_was_declined()
 #[test]
 fn a_sound_effect_no_model_makes_waits_for_a_model_asked_for_once() {
     let record = approved(effect_plan());
-    let unit = unit(soundless(), Some(record.clone()));
+    let rig = soundless();
+    // The item's own words count toward what its sound is for.
+    let mut hit = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("sound").unwrap(),
+        polywright_core::ItemId("imp-hit".to_string()),
+    );
+    hit.fields.insert("name".to_string(), json!("Imp hit"));
+    hit.fields.insert("loops".to_string(), json!(false));
+    rig.store.inner.save_item(&hit).unwrap();
+    let unit = unit(rig, Some(record.clone()));
     let done = built(&unit, &record);
     assert_eq!(
         done,
@@ -406,6 +415,13 @@ fn a_sound_effect_no_model_makes_waits_for_a_model_asked_for_once() {
         .collect();
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0][0].purpose.as_deref(), Some("sound_effect"));
+    // The summary of setting up names the request still open.
+    let made = unit.service.setup_made();
+    let open = made.iter().find(|line| line.starts_with("Open requests: "));
+    assert!(
+        open.is_some_and(|line| line.contains("needs a model that can")),
+        "{made:?}"
+    );
     let again = approved(effect_plan());
     unit.service.begin_record(again.clone());
     built(&unit, &again);
@@ -998,4 +1014,104 @@ fn media_started_again_because_its_models_were_gone_says_so() {
             ),
         ]
     );
+}
+
+#[test]
+fn the_slice_s_media_is_priced_on_the_model_its_agent_s_writing_stage_declares() {
+    let rig = Rig::new(Vec::new());
+    let layout = json!({"regions": [{"name": "art", "accepts": ["image/*"]}]});
+    let painter = |id: &str, models: serde_json::Value| {
+        let mut agent = mine(id, Vec::new(), false);
+        agent.graph = json!({"layout": layout, "stages": [
+            {"name": "paint", "output_routing": {"image/*": "art"}, "model": {"models": models}}
+        ]});
+        agent
+    };
+    let agents = [
+        // A provider and a model: the route it is priced on.
+        painter(
+            "routed",
+            json!([{"provider": "openai", "model": "gpt-image-1"}]),
+        ),
+        // No provider named, or no model at all: nothing to price it on.
+        painter("unnamed", json!([{"model": "gpt-image-1"}])),
+        painter("modelless", json!([])),
+        // An agent that writes nothing.
+        mine("reader", Vec::new(), true),
+    ];
+    for agent in &agents {
+        rig.store.inner.save_specialist(agent).unwrap();
+    }
+    let unit = rig.unit();
+    let media: Vec<serde_json::Value> = ["routed", "unnamed", "modelless", "reader", "nobody"]
+        .iter()
+        .map(|agent| json!({"item": format!("sprite/{agent}"), "slot": "sheet", "agent": agent, "what": "A sprite."}))
+        .collect();
+    let plan: SlicePlanned =
+        serde_json::from_value(json!({"summary": "s", "media": media})).unwrap();
+    let words = unit.service.slice_cost(&plan);
+    assert!(words.starts_with("about $"), "{words}");
+    // No catalog prices here: every piece is said to be unpriced.
+    for agent in ["routed", "unnamed", "modelless", "reader", "nobody"] {
+        assert!(
+            words.contains(&format!("sprite/{agent} by {agent}")),
+            "{words}"
+        );
+    }
+    // Without the project's kinds, no laid-out part is listed.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.laid_out_parts(&plan).is_empty());
+}
+
+#[test]
+fn media_that_waited_for_its_agent_starts_once_the_agent_is_set_up() {
+    let rig = Rig::new(Vec::new());
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    with_story(&rig);
+    let record = approved(media_plan());
+    let unit = unit(rig, Some(record.clone()));
+    let agent: polywright_backend::tools::ProposedAgent = serde_json::from_value(json!({
+        "id": "storyboard-artist", "name": "Storyboard artist", "purpose": "p", "why": "w"
+    }))
+    .unwrap();
+    unit.service
+        .state()
+        .starting_agents
+        .insert(agent.id.clone(), agent.clone());
+    assert!(built(&unit, &record).is_empty(), "it waits for its agent");
+    // The agent's design is answered: setting up goes on by itself.
+    let caller = crate::tasks::Caller {
+        conversation: home(),
+        call: "proposal".to_string(),
+        after: crate::tasks::After::Starting(Box::new(agent)),
+    };
+    unit.service
+        .answer_design(&caller, "Set up.".to_string(), false);
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the media to start", &mut || !backend.started().is_empty());
+    assert!(!unit.service.agent_starting("storyboard-artist"));
+}
+
+#[test]
+fn a_part_of_a_kind_with_no_layout_goes_where_the_default_layout_puts_it() {
+    let rig = Rig::new(Vec::new());
+    let map: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "map"
+name = "Map"
+[[parts]]
+name = "grid"
+accepts = ["application/json"]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&map).unwrap();
+    let unit = rig.unit();
+    let plan: SlicePlanned = serde_json::from_value(json!({
+        "summary": "s", "items": [{"kind": "map", "item": "town"}]
+    }))
+    .unwrap();
+    let lines = unit.service.laid_out_parts(&plan);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("- map/town's grid: "), "{lines:?}");
 }

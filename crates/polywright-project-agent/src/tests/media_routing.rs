@@ -1145,3 +1145,28 @@ fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
     let requests = h.requests(2);
     result_of(requests.last().unwrap(), id)
 }
+
+#[cfg(unix)]
+#[test]
+fn an_old_project_table_that_cant_be_removed_is_warned_about_and_kept() {
+    use polywright_core::capability::routing;
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new(Vec::new());
+    let marker = rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(
+        marker.join(routing::RETIRED_FILE),
+        "[[rules]]\nmime = \"image/*\"\nmodels = [\"gpt-image-2\"]\nsource = \"auto\"\n",
+    )
+    .unwrap();
+    let unit = rig.unit();
+    // No marks to move, and a folder nothing can be removed from.
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o555)).unwrap();
+    unit.service.retire_routing();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let warned = unit.events().into_iter().any(
+        |e| matches!(e, Event::Notice { text, .. } if text.contains("Couldn't remove models.toml")),
+    );
+    assert!(warned);
+    assert!(marker.join(routing::RETIRED_FILE).exists());
+}

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use leviath_core::mime::{BlobRef, Part};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{DecisionCategory, Door, Impact};

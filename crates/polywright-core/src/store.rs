@@ -55,7 +55,7 @@ use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
 use crate::workspace::{WorkspaceFile, WorkspaceManifest};
 use crate::{ConversationId, MARKER_DIR};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_context::backend::{FsItems, MemoryItems, WriteToken, file_stem, invalid, io};
 pub(crate) use polywright_context::backend::{is_record_id, list_files};
 

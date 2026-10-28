@@ -232,6 +232,10 @@ fn possible_duplicates_ask_the_user_or_are_decided_for_internal_kinds() {
         asked[0].prompt
     );
     assert!(unit.service.duplicates().asks(&asked[0].id));
+    // The cards outlive a restart.
+    let root = &unit.service.project.root;
+    let reopened = Duplicates::new(root);
+    assert!(asked.iter().all(|question| reopened.asks(&question.id)));
     // Reuse makes nothing; a variant and "anyway" can't take the same key,
     // so they say so.
     for (at, question) in asked.iter().enumerate() {
@@ -243,10 +247,26 @@ fn possible_duplicates_ask_the_user_or_are_decided_for_internal_kinds() {
         !unit.service.duplicates().asks(&asked[0].id),
         "answered once"
     );
+    assert!(!Duplicates::new(root).asks(&asked[0].id), "and forgotten");
     // A card answered again, or one placement no longer holds, does nothing.
     unit.service
         .duplicate_answered(&conversation, &asked[0], 0, "Use it");
     assert_eq!(load(&unit, "character/mira").unwrap().version, 1);
+}
+
+#[test]
+fn a_card_that_cant_be_kept_for_a_restart_still_waits_until_answered() {
+    let project = polywright_testkit::TempProject::new();
+    let file = project.path().join(MARKER_DIR).join(DUPLICATES_FILE);
+    std::fs::create_dir_all(&file).unwrap();
+    let duplicates = Duplicates::new(project.path());
+    let question = QuestionId("q_1".to_owned());
+    let envelope = proposal(create("character", Some("mira"), "x"));
+    duplicates.ask(question.clone(), envelope.clone());
+    assert!(duplicates.asks(&question));
+    assert_eq!(duplicates.take(&question), Some(envelope));
+    assert_eq!(duplicates.take(&question), None);
+    assert!(file.is_dir(), "nothing was written over the folder");
 }
 
 #[test]
@@ -417,6 +437,12 @@ fn the_three_way_merge_keeps_each_sides_own_changes() {
     // Both made the same change: nothing to do.
     let (out, conflicts) = merged(&base, &ours, &ours);
     assert_eq!(out, ours);
+    assert!(conflicts.is_empty());
+    // Ours redrew a slot theirs left alone: ours replaces it.
+    let mut redrawn = base.clone();
+    redrawn.parts = vec![part("frame", "art/shots/b.png", "image/png", b"b")];
+    let (out, conflicts) = merged(&base, &redrawn, &base);
+    assert_eq!(out.parts, redrawn.parts);
     assert!(conflicts.is_empty());
 }
 

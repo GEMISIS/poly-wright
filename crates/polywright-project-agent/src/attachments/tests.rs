@@ -5,7 +5,7 @@ use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
 use image::{Rgba, RgbaImage};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_backend::TurnItem;
 use polywright_backend::tools::{ASK_USER, KEEP_ATTACHMENT};
 use polywright_core::Command;

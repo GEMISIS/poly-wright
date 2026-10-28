@@ -37,9 +37,6 @@ symphonia = { workspace = true }
 media-frames = { workspace = true }
 # Pictures handed to and from a run's context tools.
 base64 = { workspace = true }
-# What pipeui still lends: project paths, JSON Schema checks and command
-# categories (the pipe engine itself is gone).
-pipeui-core = { workspace = true }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }

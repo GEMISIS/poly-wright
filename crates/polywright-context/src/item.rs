@@ -366,7 +366,7 @@ impl PartRef {
     }
 
     /// Whether the part's file is gone from the project at `root`, the
-    /// check pipeui makes for attached state: nothing is at its path, not
+    /// check made for attached state: nothing is at its path, not
     /// even a broken link.
     pub fn is_orphaned(&self, root: &Path) -> bool {
         root.join(self.path.as_str()).symlink_metadata().is_err()

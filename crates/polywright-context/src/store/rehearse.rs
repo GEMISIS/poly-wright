@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use panel_spec::path::ProjectPath;
 
@@ -105,7 +105,7 @@ impl ItemStore for Rehearsal<'_> {
         self.files.clone()
     }
     fn load_working(&self, key: &ItemKey, slot: &str) -> Result<Option<WorkingCopy>, StoreError> {
-        let changed = self.working.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = self.working.lock().unwrap_or_else(PoisonError::into_inner);
         match changed.get(&(key.clone(), slot.to_owned())) {
             Some(copy) => Ok(copy.clone()),
             None => self.source.load_working(key, slot),
@@ -118,12 +118,12 @@ impl ItemStore for Rehearsal<'_> {
         copy: Option<&WorkingCopy>,
         _: WriteToken,
     ) -> Result<(), StoreError> {
-        let mut changed = self.working.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changed = self.working.lock().unwrap_or_else(PoisonError::into_inner);
         changed.insert((key.clone(), slot.to_owned()), copy.cloned());
         Ok(())
     }
     fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
-        let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(bytes) = written.get(path.as_str()) {
             return Ok(Some(bytes.clone()));
         }
@@ -139,7 +139,7 @@ impl ItemStore for Rehearsal<'_> {
         bytes: &[u8],
         _: WriteToken,
     ) -> Result<(), StoreError> {
-        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         written.insert(path.as_str().to_owned(), bytes.to_vec());
         Ok(())
     }

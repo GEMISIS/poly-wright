@@ -4,7 +4,7 @@
 
 use chrono::Utc;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_backend::tools::DispatchArgs;
 use polywright_context::testing::Seed;
 use polywright_core::ItemId;

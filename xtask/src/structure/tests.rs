@@ -551,7 +551,7 @@ fn a_malformed_ui_manifest_is_an_error() {
     assert!(ui_dependency_violations("[dependencies\n").is_err());
 }
 
-// ── pipeui's independence ────────────────────────────────────────────────────
+// ── The generic crates' independence ─────────────────────────────────────────
 
 /// A member named `name` with this manifest body.
 fn named(name: &str, body: &str) -> Member {
@@ -563,39 +563,39 @@ fn named(name: &str, body: &str) -> Member {
 }
 
 #[test]
-fn pipeui_may_depend_on_anything_but_polywright() {
+fn generic_crates_may_depend_on_anything_but_polywright() {
     let members = [
         named(
-            "pipeui-core",
+            "panel-spec",
             "[dependencies]\nserde = \"1\"\n[dev-dependencies]\nserde_json = \"1\"\n",
         ),
         named(
-            "pipeui-egui",
-            "[dependencies]\npipeui-core = { workspace = true }\negui = \"0.37\"\n",
+            "panel-egui",
+            "[dependencies]\npanel-spec = { workspace = true }\negui = \"0.37\"\n",
         ),
-        // PolyWright may depend on pipeui, and on anything else.
+        named("media-frames", "[dependencies]\nobjc2 = \"0.6\"\n"),
+        // PolyWright may depend on them, and on anything else.
         named(
             "polywright-ui",
-            "[dependencies]\npipeui-egui = { workspace = true }\negui = \"0.37\"\n",
+            "[dependencies]\npanel-egui = { workspace = true }\negui = \"0.37\"\n",
         ),
     ];
-    assert!(pipeui_violations(&members).unwrap().is_empty());
+    assert!(generic_violations(&members).unwrap().is_empty());
 }
 
 #[test]
-fn a_polywright_dependency_in_any_pipeui_table_is_reported() {
+fn a_polywright_dependency_in_any_generic_table_is_reported() {
     let web = named(
-        "pipeui-web",
+        "panel-web",
         "[dependencies]\npolywright-core = { workspace = true }\n\
          [dev-dependencies]\npolywright-testkit = { workspace = true }\n\
          [build-dependencies]\nhelper = { package = \"polywright-xtask\", version = \"1\" }\n\
          [target.'cfg(unix)'.dev-dependencies]\npolywright-diagram = \"0.1\"\n",
     );
-    let found = pipeui_violations(&[web]).unwrap();
+    let found = generic_violations(&[web]).unwrap();
     assert_eq!(found.len(), 4, "{found:?}");
     assert!(
-        found[0]
-            .starts_with("crates/pipeui-web/Cargo.toml has `polywright-core` in [dependencies]"),
+        found[0].starts_with("crates/panel-web/Cargo.toml has `polywright-core` in [dependencies]"),
         "{found:?}"
     );
     assert!(
@@ -614,16 +614,16 @@ fn a_polywright_dependency_in_any_pipeui_table_is_reported() {
 }
 
 #[test]
-fn pipeui_core_stays_ui_agnostic_and_sans_io() {
-    let core = named(
-        "pipeui-core",
+fn the_panel_spec_stays_ui_agnostic_and_sans_io() {
+    let spec = named(
+        "panel-spec",
         "[dependencies]\negui = \"0.37\"\nrt = { package = \"tokio\", version = \"1\" }\n\
          [target.'cfg(target_os = \"macos\")'.dependencies]\nwry = \"0.57\"\n\
          [dev-dependencies]\neframe = \"0.37\"\n",
     );
-    let found = pipeui_violations(&[core]).unwrap();
+    let found = generic_violations(&[spec]).unwrap();
     assert_eq!(found.len(), 4, "{found:?}");
-    for banned in PIPEUI_CORE_DENYLIST {
+    for banned in SPEC_DENYLIST {
         assert!(
             found.iter().any(|m| m.contains(&format!("`{banned}`"))),
             "{banned}: {found:?}"
@@ -631,32 +631,29 @@ fn pipeui_core_stays_ui_agnostic_and_sans_io() {
     }
     assert!(found[0].contains("UI-agnostic and sans-IO"), "{found:?}");
     // The renderer crates may use them.
-    let egui = named("pipeui-egui", "[dependencies]\negui = \"0.37\"\n");
-    assert!(pipeui_violations(&[egui]).unwrap().is_empty());
-}
-
-#[test]
-fn panel_crates_follow_the_pipeui_rules() {
-    let spec = named(
-        "panel-spec",
-        "[dependencies]\negui = \"0.37\"\npolywright-core = { workspace = true }\n",
-    );
-    let found = pipeui_violations(&[spec]).unwrap();
-    assert_eq!(found.len(), 2, "{found:?}");
-    assert!(found[0].contains("panel-spec is UI-agnostic"), "{found:?}");
-    assert!(found[1].contains("stay reusable"), "{found:?}");
     let egui = named("panel-egui", "[dependencies]\negui = \"0.37\"\n");
-    assert!(pipeui_violations(&[egui]).unwrap().is_empty());
+    assert!(generic_violations(&[egui]).unwrap().is_empty());
 }
 
 #[test]
-fn a_malformed_pipeui_manifest_is_an_error() {
+fn a_crate_named_like_a_generic_one_must_be_listed() {
+    let found = generic_violations(&[named("panel-extra", ""), named("pipeui-core", "")]).unwrap();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("crates/panel-extra/Cargo.toml is named like"));
+    assert!(found[1].contains("GENERIC_CRATES"), "{found:?}");
+    // Its dependencies aren't held to the rules until it is listed.
+    let unlisted = named("pipeui-old", "[dependencies]\npolywright-core = \"0.1\"\n");
+    assert_eq!(generic_violations(&[unlisted]).unwrap().len(), 1);
+}
+
+#[test]
+fn a_malformed_generic_manifest_is_an_error() {
     let broken = Member {
-        path: "crates/pipeui-core".to_owned(),
-        name: "pipeui-core".to_owned(),
+        path: "crates/panel-spec".to_owned(),
+        name: "panel-spec".to_owned(),
         manifest: "[dependencies\n".to_owned(),
     };
-    assert!(pipeui_violations(&[broken]).is_err());
+    assert!(generic_violations(&[broken]).is_err());
 }
 
 // ── Reporting ────────────────────────────────────────────────────────────────
@@ -672,7 +669,7 @@ fn problems_lists_every_rule_in_order() {
         &[
             member_with("crates/x", ""),
             named(
-                "pipeui-core",
+                "panel-spec",
                 "[dependencies]\npolywright-core = \"0.1\"\n[lints]\nworkspace = true\n",
             ),
         ],

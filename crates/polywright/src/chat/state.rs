@@ -436,7 +436,6 @@ impl ChatState {
             | Event::Workspace(_)
             | Event::PanelVersions { .. }
             | Event::PanelVersionPreview { .. }
-            | Event::PanelsBuilding { .. }
             | Event::Browse(_)
             | Event::AgentPage(_)
             | Event::AttachmentStaged { .. }

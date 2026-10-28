@@ -24,8 +24,8 @@ pub const PROBE: &str = "query PolywrightProbe {
 
 /// The fields PolyWright reads that the oldest Leviath it works with
 /// introduced, by type: media unit prices, catalog prices, a run tree's
-/// spend, the names of the stored tool secrets, and a stage's validator
-/// tool (the panel builder judges each panel with one).
+/// spend, the names of the stored tool secrets, and a stage's
+/// validator tool.
 pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("ModelPricingOutput", "unit"),
     ("CatalogModelOutput", "pricing"),

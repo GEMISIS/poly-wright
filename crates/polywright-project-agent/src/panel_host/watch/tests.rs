@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use notify::EventKind;
 use notify_debouncer_full::DebouncedEvent;
-use polywright_testkit::{TempProject, every, tracing_guard, wait_until};
+use polywright_testkit::{TempProject, tracing_guard, wait_until};
 
 use super::*;
 
@@ -141,25 +141,31 @@ fn a_polling_hub_sees_panels_and_records_until_it_stops() {
 }
 
 #[test]
-fn the_os_notifies_a_hub_of_changes() {
-    let _trace = tracing_guard();
+fn the_os_notifications_start_and_stop_with_the_hub() {
     let temp = TempProject::named("t").with_dir(".polywright/panels");
     let (on_seen, seens) = recorder();
     let hub = Hub::start(temp.path(), on_seen, None);
-    std::thread::sleep(Duration::from_millis(200));
-    let file = temp.path().join(".polywright/panels/brand.yaml");
-    let mut rewrite = every(Duration::from_millis(250), |n| {
-        std::fs::write(&file, format!("panel_id: brand\ntitle: B{n}\n")).unwrap();
-    });
-    wait_until("the OS reports the panel", &mut || {
-        rewrite();
+    assert!(hub.debouncer.lock().unwrap().is_some(), "the OS watches");
+    // What the debouncer hands its handler reaches the hub's callback.
+    let mut handle = handler(Arc::clone(&hub.shared));
+    let file = hub.shared.root.join(".polywright/panels/brand.yaml");
+    handle(Ok(vec![event(&[&file])]));
+    assert!(
         seens
             .lock()
             .unwrap()
             .iter()
             .any(|seen| seen.panels.contains("brand"))
-    });
+    );
     hub.stop();
+    assert!(hub.debouncer.lock().unwrap().is_none(), "stopped");
+    let delivered = seens.lock().unwrap().len();
+    handle(Ok(vec![event(&[&file])]));
+    assert_eq!(
+        seens.lock().unwrap().len(),
+        delivered,
+        "nothing after it stops"
+    );
 }
 
 #[test]

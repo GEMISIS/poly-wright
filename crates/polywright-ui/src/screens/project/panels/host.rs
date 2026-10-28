@@ -160,7 +160,7 @@ impl Pictures {
                 let size = [image.width as usize, image.height as usize];
                 let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 let name = format!("panel-picture:{item}#{slot}");
-                let texture = egui.load_texture(name, pixels, TextureOptions::LINEAR);
+                let texture = panel_egui::texture::load(egui, name, pixels, TextureOptions::LINEAR);
                 Picture::Ready {
                     texture,
                     raster: Arc::new(raster),

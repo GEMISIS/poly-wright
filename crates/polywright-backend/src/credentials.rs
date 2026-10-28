@@ -69,11 +69,15 @@ mod tests {
     fn a_provider_that_never_prompts_announces_nothing() {
         let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::clone(&heard);
-        Quiet.announce_slow_reads(Arc::new(move |text| sink.lock().unwrap().push(text)));
+        let announce: SlowRead = Arc::new(move |text| sink.lock().unwrap().push(text));
+        Quiet.announce_slow_reads(Arc::clone(&announce));
         let _ = Quiet.status(CredentialSource::Leviath);
         let _ = Quiet.key(CredentialSource::Leviath);
         let _ = Quiet.store(&Secret::new("k".to_string()));
         assert!(heard.lock().unwrap().is_empty());
+        // What it was handed still hears what is said to it.
+        announce("reading".to_string());
+        assert_eq!(heard.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -242,7 +242,7 @@ impl Service {
     /// there already with other bytes that isn't one of `replaced`.
     fn write_kept(
         &self,
-        path: &pipeui_core::path::ProjectPath,
+        path: &panel_spec::path::ProjectPath,
         part: &PartRef,
         replaced: &[PartRef],
     ) -> Result<(), String> {

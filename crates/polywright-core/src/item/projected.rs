@@ -10,7 +10,7 @@
 
 use chrono::{DateTime, Utc};
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use serde_json::{Value, json};
 
 use super::{ItemRecord, ItemRef, PartRef};

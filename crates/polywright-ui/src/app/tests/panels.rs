@@ -502,7 +502,7 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         .expect("the page is shown");
     assert_eq!(
         shown.page.source,
-        pipeui_web::Source::Site {
+        panel_web::Source::Site {
             dir: "site".to_owned(),
             page: "index.html".to_owned(),
             live: true,
@@ -529,7 +529,7 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         playback: &BTreeMap::new(),
     };
     let page = crate::screens::project::panels::surfaces::web_page(&fill, &placed);
-    assert!(matches!(&page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+    assert!(matches!(&page.source, panel_web::Source::Site { dir, .. } if dir.is_empty()));
     assert!(!page.has_bridge(), "no ctl.web_bridge, no bridge");
 }
 
@@ -773,7 +773,7 @@ fn media_slices(bound: &str) -> ModelSlice {
 }
 
 /// The page shown as `key` in the last frame the web host was sent.
-fn page_shown(rig: &Rig, key: &str) -> Option<pipeui_web::WebPage> {
+fn page_shown(rig: &Rig, key: &str) -> Option<panel_web::WebPage> {
     let frames = rig.web.frames();
     frames
         .last()?
@@ -784,7 +784,7 @@ fn page_shown(rig: &Rig, key: &str) -> Option<pipeui_web::WebPage> {
 }
 
 /// The ports each signal was delivered on to the view `key`, oldest first.
-fn delivered_to(rig: &Rig, key: &str) -> Vec<(String, pipeui_core::payload::Signal)> {
+fn delivered_to(rig: &Rig, key: &str) -> Vec<(String, panel_web::payload::Signal)> {
     rig.web
         .delivered
         .try_lock()
@@ -816,21 +816,21 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     assert!(page.has_bridge());
     let slices = delivered_to(&rig, "brand:page");
     let (port, slice) = slices.last().expect("its slice");
-    assert_eq!(port, pipeui_web::page::SLICE_PORT);
+    assert_eq!(port, panel_web::page::SLICE_PORT);
     let json = slice.payload().unwrap().as_json().unwrap();
     assert_eq!(json["item"]["key"], "brand_asset/shore");
     // The video and the model show their files in the built-in pages.
     let clip = page_shown(&rig, "brand:clip").expect("the video");
-    assert!(matches!(&clip.source, pipeui_web::Source::Builtin { name, .. } if name == "video"));
+    assert!(matches!(&clip.source, panel_web::Source::Builtin { name, .. } if name == "video"));
     assert_eq!(
         clip.seeds,
         vec![(
             "src".to_owned(),
-            pipeui_web::page::file_ref("media/clip.mp4")
+            panel_web::page::file_ref("media/clip.mp4")
         )]
     );
     let model = page_shown(&rig, "brand:model").expect("the model");
-    assert!(matches!(&model.source, pipeui_web::Source::Builtin { name, .. } if name == "model3d"));
+    assert!(matches!(&model.source, panel_web::Source::Builtin { name, .. } if name == "model3d"));
     // The sound's timeline, the video's length and, once the picture
     // under it is here, the pasted layer are asked of the worker.
     let picture = DecodedImage {
@@ -905,32 +905,28 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     let create = json!({"op": "CreateItem", "kind": "brand_asset", "fields": {}});
     let proposed = json!([set, create, {"op": "Nope"}]);
     rig.web.emitting.try_lock().unwrap().extend([
-        pipeui_web::Emitted {
+        panel_web::Emitted {
             key: "brand:page".to_owned(),
-            port: pipeui_web::page::PROPOSE_PORT.to_owned(),
-            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::json(
-                &proposed,
-            )),
+            port: panel_web::page::PROPOSE_PORT.to_owned(),
+            signal: panel_web::payload::Signal::Event(panel_web::payload::Payload::json(&proposed)),
         },
-        pipeui_web::Emitted {
+        panel_web::Emitted {
             key: "brand:page".to_owned(),
             port: "other".to_owned(),
-            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::json(
-                &json!(1),
-            )),
+            signal: panel_web::payload::Signal::Event(panel_web::payload::Payload::json(&json!(1))),
         },
         // Text isn't JSON, and a page no longer shown is let go.
-        pipeui_web::Emitted {
+        panel_web::Emitted {
             key: "brand:page".to_owned(),
             port: "other".to_owned(),
-            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::text("hi")),
+            signal: panel_web::payload::Signal::Event(panel_web::payload::Payload::text("hi")),
         },
-        pipeui_web::Emitted {
+        panel_web::Emitted {
             key: "gone:page".to_owned(),
             port: "time".to_owned(),
-            signal: pipeui_core::payload::Signal::Value(pipeui_core::payload::Payload::json(
-                &json!(2.5),
-            )),
+            signal: panel_web::payload::Signal::Value(panel_web::payload::Payload::json(&json!(
+                2.5
+            ))),
         },
     ]);
     settle(&mut rig);

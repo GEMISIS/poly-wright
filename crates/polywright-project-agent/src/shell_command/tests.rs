@@ -1,7 +1,7 @@
 //! Reading shell commands: what stays in the workspace and what is a
 //! one-way door.
 
-use pipeui_core::host::CommandCategory::{
+use polywright_core::command::CommandCategory::{
     self, Check, Destructive, Edit, External, Make, Spending,
 };
 

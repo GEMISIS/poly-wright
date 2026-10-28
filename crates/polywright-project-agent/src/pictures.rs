@@ -1,13 +1,12 @@
 //! The pictures panels show (contract §17.8), read and decoded on the
-//! worker so the UI never waits on the disk or a decoder (see
-//! [`crate::pipeui`]'s images). A picture larger than [`MAX_SIDE`] pixels
-//! on a side is scaled down first: a panel never shows it larger, and the
-//! texture stays small.
+//! worker so the UI never waits on the disk or a decoder. A picture larger
+//! than [`MAX_SIDE`] pixels on a side is scaled down first: a panel never
+//! shows it larger, and the texture stays small.
 
 use std::path::Path;
 
 use image::imageops::FilterType;
-use pipeui_core::path::project_path_error;
+use panel_spec::path::project_path_error;
 use polywright_core::project_file::{self, Picture, PictureLoad};
 
 /// The largest picture file read, in bytes.

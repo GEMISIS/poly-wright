@@ -16,8 +16,8 @@
 //! ```
 //!
 //! The Agents page opens it from an agent's card. It asks the worker for
-//! the agent when it has none, and draws the stages with pipeui's graph
-//! element ([`super::flow`]); clicking a stage shows it below.
+//! the agent when it has none, and draws the stages as a flowchart
+//! ([`super::flow`]); clicking a stage shows it below.
 //!
 //! **Edit** turns the overview and the stage into fields over a draft of
 //! the agent ([`crate::model::agent_pages`]), and pins a bar to the bottom
@@ -72,9 +72,6 @@ pub(crate) const NO_RUNS: &str = "It hasn’t run in this project yet.";
 
 /// How many of its runs the page lists.
 pub(crate) const RUNS_SHOWN: usize = 5;
-
-/// How tall the flow diagram is.
-const DIAGRAM_HEIGHT: u32 = 240;
 
 /// What screen readers call an agent's Edit.
 pub(crate) fn edit_name(name: &str) -> String {
@@ -391,7 +388,7 @@ fn how_it_works(
     ui.add_space(space::S8);
     let key = Id::unique(("polywright-agent-flow", &agent.id));
     let diagram = flow::diagram(graph);
-    let clicked = crate::views::graph::show_graph(ui, key, &diagram, DIAGRAM_HEIGHT);
+    let clicked = crate::views::graph::show_chart(ui, key, &diagram);
     ui.add_space(space::S4);
     ui.label(Text::Caption.color(PICK_A_STAGE, p.text_tertiary));
     let picked = &mut ui_state.agents.stages;

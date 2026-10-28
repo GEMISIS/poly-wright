@@ -12,14 +12,17 @@
 //! built-in < team < user < project, and [`yaml`] parses and canonically
 //! formats every file.
 //!
-//! The reusable [`schema`] (a JSON Schema subset), [`mime`], [`path`] and
-//! [`mod@pointer`] modules are shared by the crates built on this one.
+//! The reusable [`schema`] (a JSON Schema subset), [`mime`], [`path`],
+//! [`open`], [`hash`] and [`mod@pointer`] modules are shared by the crates
+//! built on this one.
 
 pub mod binding;
 pub mod catalog;
 pub mod error;
+pub mod hash;
 pub mod mime;
 pub mod model;
+pub mod open;
 pub mod path;
 pub mod pointer;
 pub mod presets;

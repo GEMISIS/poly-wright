@@ -40,7 +40,7 @@ use files::Files;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
-use tasks::{DiffState, NeedsInput, PanelsProgress, TaskAction, Tasks};
+use tasks::{DiffState, NeedsInput, TaskAction, Tasks};
 use workspace::Workspace;
 
 /// Where the project summary is.
@@ -100,9 +100,6 @@ pub(crate) struct Model {
     /// Commands an event calls for, such as a fresh summary once
     /// `.polywright/` exists, which the shell sends with the frame's own.
     follow_ups: Vec<Command>,
-    /// A panel the user asked for that just landed, for the window to open
-    /// unless the user is in the middle of something.
-    open_panel: Option<String>,
     /// The cues events have queued since the shell last took them.
     cues: Vec<Cue>,
     /// What deserves a desktop notification, since the shell last took them.
@@ -137,7 +134,6 @@ impl Default for Model {
             agent_pages: agent_pages::AgentPages::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
-            open_panel: None,
             cues: Vec::new(),
             alerts: Vec::new(),
         }
@@ -282,23 +278,6 @@ impl Model {
             Event::AttachmentPicture { sha256, picture } => {
                 self.attachments.picture(sha256, picture);
             }
-            Event::PanelsBuilding {
-                task,
-                planned,
-                built,
-                landed,
-                failed,
-                asked,
-            } => self.panels_building(
-                task,
-                PanelsProgress {
-                    planned,
-                    built,
-                    failed,
-                    landed,
-                    asked,
-                },
-            ),
             Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text);
@@ -388,23 +367,6 @@ impl Model {
     /// The commands events have called for since the last call.
     pub(crate) fn take_follow_ups(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.follow_ups)
-    }
-
-    /// A panel designer task's panels moved on: the ones that landed are
-    /// new in the workspace, and the last of them opens when the user asked
-    /// for it in this session.
-    fn panels_building(&mut self, task: polywright_core::TaskId, progress: PanelsProgress) {
-        let asked = progress.asked;
-        let landed = self.tasks.panels_building(task, progress);
-        self.workspace.arrived(&landed);
-        if asked && let Some(last) = landed.last() {
-            self.open_panel = Some(last.clone());
-        }
-    }
-
-    /// The panel to open now, once.
-    pub(crate) fn take_open_panel(&mut self) -> Option<String> {
-        self.open_panel.take()
     }
 
     /// The cues events have queued since the last call, each once, in the

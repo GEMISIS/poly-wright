@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use polywright_core::Command;
 use polywright_core::project::{Entry, EntryKind};
-use polywright_testkit::{every, wait_until};
+use polywright_testkit::wait_until;
 
 use super::*;
 use crate::tests::support::{Rig, Unit};
@@ -137,7 +137,7 @@ fn an_open_folder_is_listed_again_when_it_changes_on_disk() {
 }
 
 #[test]
-fn the_os_tells_the_browser_what_changed() {
+fn the_os_watches_each_open_folder() {
     let unit = Rig::new(Vec::new()).unit();
     write(root(&unit), "src/lib.rs");
     browse(&unit, list(""));
@@ -146,23 +146,54 @@ fn the_os_tells_the_browser_what_changed() {
         *lock(&unit.service.browser.watching),
         Watching::Notify(_)
     ));
-    // Give the OS a moment to start watching.
-    std::thread::sleep(Duration::from_millis(200));
-    // Under load the OS can lose an event, so keep making fresh ones.
-    let new = root(&unit).join("src/new.rs");
-    let mut rewrite = every(Duration::from_millis(250), |n| {
-        std::fs::write(&new, n.to_string()).unwrap();
-    });
-    until_listed_while(&unit, "src", "new.rs", &mut rewrite);
-    let src = root(&unit).join("src");
-    let mut remove = every(Duration::from_millis(250), |_| {
-        std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("new.rs"), "x").unwrap();
-        std::fs::remove_dir_all(&src).unwrap();
-    });
+    // A folder that can't be watched is still listed.
+    unit.service.browser.watch("gone");
+    browse(&unit, BrowseCommand::Forget(String::new()));
+    browse(&unit, BrowseCommand::Forget("src".to_owned()));
+    assert!(unit.service.browser.shared.all().is_empty());
+    unit.service.browser.stop();
+    assert!(matches!(
+        *lock(&unit.service.browser.watching),
+        Watching::Idle
+    ));
+}
+
+/// What a watcher reports when `paths` (relative to the project) changed.
+fn changed(unit: &Unit, paths: &[&str]) -> notify::Result<notify::Event> {
+    let real = &unit.service.browser.shared.real;
+    let event = notify::Event::new(notify::EventKind::Any);
+    Ok(paths
+        .iter()
+        .fold(event, |event, path| event.add_path(real.join(path))))
+}
+
+#[test]
+fn what_the_os_reports_settles_then_its_folders_are_listed_again() {
+    let unit = still();
+    write(root(&unit), "src/lib.rs");
+    browse(&unit, list("src"));
+    let mut kept = None;
+    let shared = Arc::clone(&unit.service.browser.shared);
+    settled(shared, |report| {
+        kept = Some(report);
+        Ok(())
+    })
+    .unwrap();
+    let mut report = kept.expect("the watcher was made");
+    write(root(&unit), "src/new.rs");
+    let started = Instant::now();
+    report(changed(&unit, &["src/new.rs"]));
+    until_listed(&unit, "src", "new.rs");
+    assert!(started.elapsed() >= SETTLE, "it settled first");
+    // An error the OS reports names nothing to list again.
+    report(Err(notify::Error::generic("lost track")));
+    std::thread::sleep(SETTLE * 2);
+    assert_eq!(unit.link.drain(), []);
+    // A folder that went is sent with why, and no longer watched.
+    std::fs::remove_dir_all(root(&unit).join("src")).unwrap();
+    report(changed(&unit, &["src"]));
     let mut seen = Vec::new();
     wait_until("the folder's removal", &mut || {
-        remove();
         seen.extend(unit.link.drain());
         seen.iter().any(|event| {
             matches!(
@@ -171,15 +202,9 @@ fn the_os_tells_the_browser_what_changed() {
             )
         })
     });
-    // A folder that can't be watched is still listed.
-    unit.service.browser.watch("gone");
-    browse(&unit, BrowseCommand::Forget(String::new()));
     assert!(unit.service.browser.shared.all().is_empty());
-    unit.service.browser.stop();
-    assert!(matches!(
-        *lock(&unit.service.browser.watching),
-        Watching::Idle
-    ));
+    // The settling thread ends with the report.
+    drop(report);
 }
 
 #[test]

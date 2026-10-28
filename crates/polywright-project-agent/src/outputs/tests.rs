@@ -476,6 +476,17 @@ fn what_goes_wrong_is_a_note_on_the_result() {
             .is_some_and(|note| note.starts_with("PolyWright couldn't read shot/opening")),
         "{notes:?}"
     );
+    // Nor can what the run staged.
+    let run_dir = staged.join("task_1");
+    std::fs::create_dir_all(run_dir.join("proposals.jsonl")).unwrap();
+    let notes = keep(&unit, &record, frame());
+    assert!(
+        notes
+            .first()
+            .is_some_and(|note| note.starts_with("PolyWright couldn't read shot/opening")),
+        "{notes:?}"
+    );
+    std::fs::remove_dir_all(&run_dir).unwrap();
     // Its item's record can't be staged.
     std::fs::remove_dir_all(dir.join(".polywright")).unwrap();
     block_staged(&unit, "task_1");
@@ -976,4 +987,50 @@ fn the_one_file_a_named_slot_takes_lands_there_whatever_the_run_called_it() {
 
 fn result_of(outputs: Vec<RunOutput>) -> TaskResult {
     result(outputs)
+}
+
+#[test]
+fn a_slot_whose_every_name_is_taken_says_so() {
+    let (unit, _dir) = rig();
+    let shots = unit.rig.project.root.join("art/shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    std::fs::write(shots.join("opening-boards.png"), PNG).unwrap();
+    for n in 2..=MAX_TRIES {
+        std::fs::write(shots.join(format!("opening-boards-{n}.png")), PNG).unwrap();
+    }
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far.png", "image/png")],
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("has no name left")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_type_that_doesnt_parse_fits_no_slot() {
+    let slot: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["image/*"]})).unwrap();
+    assert!(!takes(&slot, "not a type"));
+    assert!(takes(&slot, "image/png"));
+}
+
+#[test]
+fn a_slot_the_target_s_kind_lacks_is_never_filled() {
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut plan = plan(&[("shot", None)], Some("shot/opening"));
+    plan.slot = Some("poster".to_string());
+    keep(
+        &unit,
+        &record(plan),
+        vec![output("far", "far.png", "image/png")],
+    );
+    let opening = saved(&dir, "shot/opening").unwrap();
+    assert!(opening.parts.iter().all(|part| part.slot != "poster"));
 }
