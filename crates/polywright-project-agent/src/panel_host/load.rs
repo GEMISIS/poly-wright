@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use panel_spec::{Catalog, ErrorCode, PanelError, ValidateOptions, Where, parse_panel};
+use panel_spec::{Catalog, ErrorCode, ModelInfo, PanelError, ValidateOptions, Where, parse_panel};
 use polywright_context::Store;
 use polywright_core::panel::panel_path;
 use polywright_core::worker::{HostedPanel, KindView, ModelSnapshot};
@@ -34,7 +34,7 @@ pub(crate) fn catalog() -> &'static Catalog {
 pub(crate) fn list(
     root: &Path,
     workspace: &WorkspaceManifest,
-    store: &Store,
+    store: &dyn ModelInfo,
     sessions: &Sessions,
 ) -> Vec<HostedPanel> {
     workspace
@@ -57,7 +57,7 @@ pub(crate) fn list(
 fn check(
     root: &Path,
     view: &ViewSpec,
-    store: &Store,
+    store: &dyn ModelInfo,
 ) -> (Option<Arc<panel_spec::PanelSpec>>, Vec<PanelError>) {
     let at = || Where::new().panel(&view.id);
     if let Some(error) = &view.error {

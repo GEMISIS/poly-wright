@@ -418,7 +418,7 @@ impl Service {
         let listed = load::list(
             &self.project.root,
             &workspace,
-            self.model(),
+            &crate::known_agents::KnownAgents::new(self.model(), self.button_agents()),
             &self.panels.sessions,
         );
         let mut gone = Vec::new();

@@ -642,7 +642,7 @@ components:
     bind: { items: [brand_asset] }
     controllers:
       - { pack: ctl.select, into: elsewhere }
-      - { pack: ctl.invoke, agent: painter, label: Ask painter }
+      - { pack: ctl.invoke, agent: painter, label: Ask painter, prompt: Bluer }
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
