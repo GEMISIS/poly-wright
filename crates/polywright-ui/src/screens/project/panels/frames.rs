@@ -8,6 +8,10 @@
 //!   frame (the decode happens there), at most [`MAX_ASKED`] at a time per
 //!   video, so a fast scrub doesn't queue a decode per step: the next
 //!   frame drawn asks for where the playhead is then.
+//! - **Playing.** A video playing in a webview over the view decodes
+//!   nothing ([`Pace::Hidden`]); with no webview it plays as a slideshow,
+//!   a frame per [`PLAYING_STEP_MS`], one asked at a time
+//!   ([`Pace::Playing`]).
 //! - **Showing.** Until the frame at the step arrives, the nearest one
 //!   that did shows, so a scrub never flashes empty.
 //! - **Keeping.** Each video keeps its [`MAX_KEPT`] frames nearest the
@@ -24,6 +28,22 @@ use polywright_core::worker::{DecodedImage, PanelCommand};
 
 /// The playhead's step, in milliseconds.
 pub(crate) const STEP_MS: u64 = 100;
+
+/// The playhead's step while a video plays with no webview to play it: a
+/// slideshow of at most one frame per step, never a decode per frame.
+pub(crate) const PLAYING_STEP_MS: u64 = 500;
+
+/// How a view wants a video's frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// Paused or scrubbing: the frame at each [`STEP_MS`].
+    Still,
+    /// Playing here: one at each [`PLAYING_STEP_MS`], one asked at a time.
+    Playing,
+    /// Playing in a webview over the view: nothing decoded, the frames
+    /// here shown as they are.
+    Hidden,
+}
 
 /// The most frames asked of the worker at a time, per video.
 pub(crate) const MAX_ASKED: usize = 2;
@@ -98,15 +118,19 @@ pub(crate) struct VideoFrames {
 
 impl VideoFrames {
     /// The frame `at_ms` into the video in `slot` of `item`, fingerprinted
-    /// `sha`, or the nearest one here while it is asked for.
+    /// `sha`, at `pace`, or the nearest one here while it is asked for.
     pub(crate) fn frame(
         &self,
         panel: &str,
         (item, slot): (&str, &str),
         sha: Option<String>,
-        at_ms: u64,
+        (at_ms, pace): (u64, Pace),
     ) -> Option<TextureId> {
-        let step = at_ms / STEP_MS * STEP_MS;
+        let (every, most) = match pace {
+            Pace::Playing => (PLAYING_STEP_MS, 1),
+            Pace::Still | Pace::Hidden => (STEP_MS, MAX_ASKED),
+        };
+        let step = at_ms / every * every;
         let mut clips = self.clips.borrow_mut();
         let clip = clips.entry((item.to_owned(), slot.to_owned())).or_default();
         if clip.sha != sha {
@@ -115,7 +139,8 @@ impl VideoFrames {
                 ..Clip::default()
             };
         }
-        if !clip.failed && !clip.shots.contains_key(&step) && clip.asked() < MAX_ASKED {
+        let wants = pace != Pace::Hidden && !clip.failed;
+        if wants && !clip.shots.contains_key(&step) && clip.asked() < most {
             clip.shots.insert(step, Shot::Asked);
             self.wanted.borrow_mut().push(PanelCommand::LoadFrame {
                 panel: panel.to_owned(),

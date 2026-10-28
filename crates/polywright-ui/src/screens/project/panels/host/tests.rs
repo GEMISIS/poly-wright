@@ -109,6 +109,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             pictures: &pictures,
             media: &media,
             frames: &VideoFrames::default(),
+            web_live: false,
             live: &live,
             model: &model,
         };
@@ -144,6 +145,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             pictures: &pictures,
             media: &media,
             frames: &VideoFrames::default(),
+            web_live: false,
             live: &live,
             model: &model,
         };
@@ -169,6 +171,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             pictures: &pictures,
             media: &media,
             frames: &VideoFrames::default(),
+            web_live: false,
             live: &live,
             model: &model,
         };
@@ -186,6 +189,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         pictures: &pictures,
         media: &media,
         frames: &VideoFrames::default(),
+        web_live: false,
         live: &live,
         model: &model,
     };
@@ -234,6 +238,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         pictures: &pictures,
         media: &media,
         frames: &VideoFrames::default(),
+        web_live: false,
         live: &live,
         model: &model,
     };
@@ -280,6 +285,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
             source: "art/a",
             slot: Some("take"),
             position_ms: 0,
+            playing: false,
             max_side: 64,
         };
         assert_eq!(host.frame(&request), None);
@@ -294,6 +300,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         pictures: &pictures,
         media: &media,
         frames: &VideoFrames::default(),
+        web_live: false,
         live: &live,
         model: &model,
     };
@@ -336,6 +343,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         pictures: &pictures,
         media: &media,
         frames: &frames,
+        web_live: false,
         live: &live,
         model: &model,
     };
@@ -344,6 +352,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         source: "clip/a",
         slot,
         position_ms: 1_250,
+        playing: false,
         max_side: 64,
     };
     assert_eq!(host.frame(&request(None)), None, "no slot, no frame");
@@ -362,4 +371,27 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
     };
     frames.arrived(&egui, ("clip/a", "content"), 1_200, Ok(pixels));
     assert!(host.frame(&request(Some("content"))).is_some());
+    // Playing with no webview: a slideshow at the playing step.
+    let playing = FrameRequest {
+        position_ms: 2_740,
+        playing: true,
+        ..request(Some("content"))
+    };
+    assert!(host.frame(&playing).is_some(), "the nearest shows");
+    let asked = frames.take_wanted();
+    assert!(
+        matches!(&asked[..], [PanelCommand::LoadFrame { at_ms: 2_500, .. }]),
+        "{asked:?}"
+    );
+    // Playing in a webview: nothing is decoded.
+    let behind = UiHost {
+        web_live: true,
+        ..host
+    };
+    let later = FrameRequest {
+        position_ms: 9_000,
+        ..playing
+    };
+    assert!(behind.frame(&later).is_some());
+    assert!(frames.take_wanted().is_empty());
 }

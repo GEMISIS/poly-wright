@@ -42,21 +42,36 @@ fn a_frame_is_asked_at_its_step_and_shown_once_here() {
     let egui = Context::default();
     let frames = VideoFrames::default();
     let sha = || Some("1".to_owned());
-    assert_eq!(frames.frame("p", AT, sha(), 1_234), None);
-    assert_eq!(frames.frame("p", AT, sha(), 1_299), None, "same step");
+    assert_eq!(frames.frame("p", AT, sha(), (1_234, Pace::Still)), None);
+    assert_eq!(
+        frames.frame("p", AT, sha(), (1_299, Pace::Still)),
+        None,
+        "same step"
+    );
     assert_eq!(asked(&frames), vec![1_200]);
     frames.arrived(&egui, AT, 1_200, shot(2));
-    let shown = frames.frame("p", AT, sha(), 1_250).expect("here");
+    let shown = frames
+        .frame("p", AT, sha(), (1_250, Pace::Still))
+        .expect("here");
     assert!(asked(&frames).is_empty());
     // Elsewhere, the nearest here shows while it is asked for.
-    assert_eq!(frames.frame("p", AT, sha(), 5_000), Some(shown));
+    assert_eq!(
+        frames.frame("p", AT, sha(), (5_000, Pace::Still)),
+        Some(shown)
+    );
     assert_eq!(asked(&frames), vec![5_000]);
     // An answer for nothing asked, or asked twice, is let go.
     frames.arrived(&egui, AT, 1_200, shot(3));
     frames.arrived(&egui, ("clip/other", "content"), 0, shot(2));
-    assert_eq!(frames.frame("p", AT, sha(), 1_200), Some(shown));
+    assert_eq!(
+        frames.frame("p", AT, sha(), (1_200, Pace::Still)),
+        Some(shown)
+    );
     // Another fingerprint starts over.
-    assert_eq!(frames.frame("p", AT, Some("2".to_owned()), 1_200), None);
+    assert_eq!(
+        frames.frame("p", AT, Some("2".to_owned()), (1_200, Pace::Still)),
+        None
+    );
     assert_eq!(asked(&frames), vec![1_200]);
 }
 
@@ -65,11 +80,11 @@ fn a_scrub_asks_a_few_at_a_time() {
     let egui = Context::default();
     let frames = VideoFrames::default();
     for at in (0..1_000).step_by(100) {
-        frames.frame("p", AT, None, at);
+        frames.frame("p", AT, None, (at, Pace::Still));
     }
     assert_eq!(asked(&frames), vec![0, 100]);
     frames.arrived(&egui, AT, 0, shot(2));
-    frames.frame("p", AT, None, 900);
+    frames.frame("p", AT, None, (900, Pace::Still));
     assert_eq!(asked(&frames), vec![900]);
 }
 
@@ -77,13 +92,13 @@ fn a_scrub_asks_a_few_at_a_time() {
 fn a_video_that_fails_is_not_asked_again() {
     let egui = Context::default();
     let frames = VideoFrames::default();
-    frames.frame("p", AT, None, 0);
-    frames.frame("p", AT, None, 100);
+    frames.frame("p", AT, None, (0, Pace::Still));
+    frames.frame("p", AT, None, (100, Pace::Still));
     asked(&frames);
     frames.arrived(&egui, AT, 0, Err("no decoder".to_owned()));
     // A frame whose pixels don't add up fails the same way.
     frames.arrived(&egui, AT, 100, shot(0));
-    assert_eq!(frames.frame("p", AT, None, 200), None);
+    assert_eq!(frames.frame("p", AT, None, (200, Pace::Still)), None);
     assert!(asked(&frames).is_empty());
 }
 
@@ -93,7 +108,7 @@ fn the_frames_farthest_from_the_last_are_let_go() {
     let frames = VideoFrames::default();
     for step in 0..=MAX_KEPT as u64 {
         let at = step * STEP_MS;
-        frames.frame("p", AT, None, at);
+        frames.frame("p", AT, None, (at, Pace::Still));
         frames.arrived(&egui, AT, at, shot(1));
     }
     asked(&frames);
@@ -101,4 +116,30 @@ fn the_frames_farthest_from_the_last_are_let_go() {
     let clip = &clips[&("clip/a".to_owned(), "content".to_owned())];
     assert_eq!(clip.shots.len(), MAX_KEPT);
     assert!(!clip.shots.contains_key(&0), "the farthest went");
+}
+
+#[test]
+fn playing_in_a_webview_decodes_nothing_and_playing_here_is_a_slideshow() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    frames.frame("p", AT, None, (0, Pace::Still));
+    asked(&frames);
+    frames.arrived(&egui, AT, 0, shot(2));
+    // Behind a webview, only what is here shows.
+    let poster = frames.frame("p", AT, None, (0, Pace::Still));
+    for at in (0..3_000).step_by(40) {
+        assert_eq!(frames.frame("p", AT, None, (at, Pace::Hidden)), poster);
+    }
+    assert!(asked(&frames).is_empty(), "nothing decoded while it plays");
+    // Here, one frame per half second, one asked at a time.
+    for at in (0..1_000).step_by(40) {
+        frames.frame("p", AT, None, (at, Pace::Playing));
+    }
+    assert_eq!(asked(&frames), vec![PLAYING_STEP_MS]);
+    frames.arrived(&egui, AT, PLAYING_STEP_MS, shot(2));
+    frames.frame("p", AT, None, (1_040, Pace::Playing));
+    assert_eq!(asked(&frames), vec![2 * PLAYING_STEP_MS]);
+    // Paused again, scrubbing asks at the fine step.
+    frames.frame("p", AT, None, (1_130, Pace::Still));
+    assert_eq!(asked(&frames), vec![1_100]);
 }
