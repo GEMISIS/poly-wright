@@ -49,6 +49,8 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
             "split",
             RESOLVE_FILE_STAGE,
             "review",
+            "resolve_stale",
+            "resolve_held",
             "error_recovery",
             "report"
         ]
@@ -289,7 +291,8 @@ fn the_conflict_resolver_s_answers_match_their_types() {
     holds::<FileResolved>(
         &output_spec("file", tools::file_resolved()),
         "file",
-        json!({"path": "src/App.tsx", "outcome": "merged", "why": "kept both routes"}),
+        json!({"path": "src/App.tsx", "outcome": "merged", "why": "kept both routes",
+               "loses": "nothing", "value": {"title": "Both"}}),
     );
     holds::<ConflictsResolved>(
         &output_spec("resolved", tools::conflicts_resolved()),
@@ -302,6 +305,9 @@ fn the_conflict_resolver_s_answers_match_their_types() {
             Resolution::Merged,
             Resolution::Ours,
             Resolution::Theirs,
+            Resolution::Rebase,
+            Resolution::Fork,
+            Resolution::Discard,
             Resolution::Unresolved,
         ]
         .into_iter()
@@ -309,6 +315,8 @@ fn the_conflict_resolver_s_answers_match_their_types() {
             path: ".polywright/panels/app-preview/preview.html".to_string(),
             outcome,
             why: "both tasks added the page".to_string(),
+            loses: outcome.loss().unwrap_or_default().to_string(),
+            value: (outcome == Resolution::Merged).then(|| json!({"name": "Mira"})),
         })
         .collect(),
     };
