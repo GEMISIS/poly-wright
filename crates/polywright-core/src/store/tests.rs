@@ -1128,3 +1128,46 @@ fn memory_keeps_the_jobs_too() {
     memory.save_jobs(&jobs()).unwrap();
     assert_eq!(memory.load_jobs().unwrap(), Some(jobs()));
 }
+
+/// Each store's kinds, items, blobs and mime rows, through its
+/// [`ItemStore`]: what one keeps the other reads back.
+fn forwards(store: &dyn ItemStore) {
+    use polywright_context::testing::Seed;
+    let card: KindDef = toml::from_str("id = \"card\"\nname = \"Card\"\n").unwrap();
+    store.save_kind(&card).unwrap();
+    assert!(
+        store
+            .load_kinds()
+            .unwrap()
+            .iter()
+            .any(|kind| kind.id == card.id)
+    );
+    let item = crate::item::ItemRecord::new(card.id.clone(), crate::ItemId("a".to_string()));
+    store.save_item(&item).unwrap();
+    assert!(store.load_item(&item.key()).unwrap().is_some());
+    assert_eq!(store.load_items(&card.id).unwrap().len(), 1);
+    assert_eq!(store.load_all_items().unwrap().len(), 1);
+    store.remove_item(&item.key()).unwrap();
+    assert!(store.load_item(&item.key()).unwrap().is_none());
+    store.remove_kind(&card.id).unwrap();
+    let sha = "277089d91c0bdf4f2e6862ba7e4a07605119431f5d13f726dd352b06f1b206a9";
+    store.put_blob(sha, b"bytes").unwrap();
+    assert_eq!(
+        store.load_blob(sha).unwrap().as_deref(),
+        Some(&b"bytes"[..])
+    );
+    let rows: toml::Table = toml::from_str("[\"text/x-test\"]\nis_text = true\n").unwrap();
+    store.save_mime_rows(&rows).unwrap();
+    assert_eq!(store.load_mime_rows().unwrap(), rows);
+}
+
+#[test]
+fn both_stores_keep_kinds_items_blobs_and_mime_rows() {
+    let (temp, fs) = initialized();
+    forwards(&fs);
+    assert_eq!(fs.project_root().as_deref(), Some(temp.path()));
+    let memory = MemoryStateStore::default();
+    memory.init(&manifest()).unwrap();
+    forwards(&memory);
+    assert_eq!(memory.project_root(), None);
+}
