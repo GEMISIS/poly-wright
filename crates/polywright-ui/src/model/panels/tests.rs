@@ -71,7 +71,10 @@ fn refusals_approvals_and_runs_follow_the_list() {
     }
     let kept = &panels.refusals["a"];
     assert_eq!(kept.len(), MAX_REFUSALS);
-    assert_eq!(kept.last().unwrap().message, format!("no {}", MAX_REFUSALS + 1));
+    assert_eq!(
+        kept.last().unwrap().message,
+        format!("no {}", MAX_REFUSALS + 1)
+    );
     panels.dismiss("a");
     assert!(!panels.refusals.contains_key("a"));
     panels.apply(PanelEvent::Approval {

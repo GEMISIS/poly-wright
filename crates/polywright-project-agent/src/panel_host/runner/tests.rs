@@ -54,7 +54,10 @@ fn a_run_keeps_its_output_and_how_it_exited() {
     let script = spec(&["sh", "-c", "echo out; echo err >&2; exit 3"]);
     let (_, done) = run(&rig, &script);
     let (exit, output) = ended(&done);
-    assert_eq!((exit.code, exit.success, exit.cancelled), (Some(3), false, false));
+    assert_eq!(
+        (exit.code, exit.success, exit.cancelled),
+        (Some(3), false, false)
+    );
     assert_eq!(exit.status(), RunStatus::Failed);
     assert_eq!(output.stdout, "out\n");
     assert_eq!(output.stderr, "err\n");
@@ -89,7 +92,10 @@ fn a_run_past_its_time_limit_is_stopped() {
     script.timeout_s = Some(1);
     let (_, done) = run(&rig, &script);
     let (exit, _) = ended(&done);
-    assert!(exit.timed_out && !exit.success && !exit.cancelled, "{exit:?}");
+    assert!(
+        exit.timed_out && !exit.success && !exit.cancelled,
+        "{exit:?}"
+    );
     assert_eq!(exit.status(), RunStatus::TimedOut);
     let message = "it ran past its time limit".to_owned();
     assert_eq!(outcome(&exit), ActivityOutcome::Failed { message });
@@ -153,7 +159,11 @@ fn a_script_named_by_its_path_runs_through_its_interpreter() {
 #[test]
 fn a_script_an_agent_wrote_runs_though_it_is_not_executable() {
     let rig = rig();
-    std::fs::write(rig.temp.path().join("say.sh"), "#!/bin/sh\necho \"said $1\"\n").unwrap();
+    std::fs::write(
+        rig.temp.path().join("say.sh"),
+        "#!/bin/sh\necho \"said $1\"\n",
+    )
+    .unwrap();
     let (_, done) = run(&rig, &spec(&["./say.sh", "hi"]));
     let (exit, output) = ended(&done);
     assert!(exit.success);
@@ -169,7 +179,10 @@ fn a_run_that_cant_start_says_why() {
     assert!(error.contains("names no program"), "{error}");
     let missing = spec(&["polywright-no-such-program"]);
     let error = start(rig.temp.path(), &missing, &rig.jobs, done()).unwrap_err();
-    assert!(error.starts_with("polywright-no-such-program couldn't start"), "{error}");
+    assert!(
+        error.starts_with("polywright-no-such-program couldn't start"),
+        "{error}"
+    );
     let mut elsewhere = spec(&["true"]);
     elsewhere.cwd = Some("../outside".to_owned());
     assert!(start(rig.temp.path(), &elsewhere, &rig.jobs, done()).is_err());

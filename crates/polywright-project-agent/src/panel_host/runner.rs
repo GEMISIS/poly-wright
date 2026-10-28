@@ -107,7 +107,10 @@ pub(crate) fn start(
     jobs.run("running a panel's command", move || {
         let stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
-        let (out, err) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (out, err) = (
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+        );
         let (out_in, err_in) = (Arc::clone(&out), Arc::clone(&err));
         let exit = runtime.block_on(async move {
             let waited = async {

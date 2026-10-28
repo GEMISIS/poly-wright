@@ -38,7 +38,10 @@ pub(crate) fn show(
     out: &mut Out<'_>,
 ) {
     let Some(entries) = entries else {
-        skeleton(ui, eframe::egui::vec2(ui.available_width().min(420.0), 64.0));
+        skeleton(
+            ui,
+            eframe::egui::vec2(ui.available_width().min(420.0), 64.0),
+        );
         return;
     };
     if entries.is_empty() {

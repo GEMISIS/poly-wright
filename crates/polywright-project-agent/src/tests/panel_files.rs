@@ -5,8 +5,8 @@
 use polywright_core::panel::PanelStorage;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
-use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::worker::PanelEvent;
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{Command, Event};
 use serde_json::{Value, json};
 

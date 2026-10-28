@@ -23,8 +23,7 @@ use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::{
     Out, Page, Unsent, agents, decisions, editor, history, inbox, notices, panel_frame,
-    project_start,
-    versions,
+    project_start, versions,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
@@ -348,7 +347,12 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let tasks = &ctx.model.tasks;
             history::show(ui, (tasks, timeline), ctx.ui_state, &mut out, ctx.wall);
         }
-        Page::Inbox => inbox::show(ui, ctx.model.panels.inbox.as_deref(), ctx.ui_state, &mut out),
+        Page::Inbox => inbox::show(
+            ui,
+            ctx.model.panels.inbox.as_deref(),
+            ctx.ui_state,
+            &mut out,
+        ),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Agent(id) => agents::page::show(ui, &id, ctx.model, ctx.ui_state, &mut out, ctx.wall),

@@ -54,16 +54,26 @@ fn view_state_is_kept_per_panel_under_local_session() {
     let mut state = ViewState::default();
     state.select("asset", vec!["brand_asset/a".to_owned()]);
     sessions.save("brand", &state);
-    assert_eq!(sessions.load("brand"), Some(state.clone()), "seen while waiting");
+    assert_eq!(
+        sessions.load("brand"),
+        Some(state.clone()),
+        "seen while waiting"
+    );
     sessions.writes.flush();
     let file = temp.path().join(".polywright/local/session/brand.json");
     assert_eq!(sessions.file("brand"), Some(file.clone()));
     assert!(std::fs::read_to_string(&file).unwrap().ends_with("}\n"));
-    assert_eq!(Sessions::new(temp.path(), jobs(&runtime)).load("brand"), Some(state.clone()));
+    assert_eq!(
+        Sessions::new(temp.path(), jobs(&runtime)).load("brand"),
+        Some(state.clone())
+    );
     // A bad id names no file; a broken file is no state.
     assert_eq!(sessions.file("../x"), None);
     sessions.save("../x", &state);
     assert_eq!(sessions.load("../x"), None);
     std::fs::write(&file, "{").unwrap();
-    assert_eq!(Sessions::new(temp.path(), jobs(&runtime)).load("brand"), None);
+    assert_eq!(
+        Sessions::new(temp.path(), jobs(&runtime)).load("brand"),
+        None
+    );
 }

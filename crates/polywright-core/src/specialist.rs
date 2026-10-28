@@ -108,10 +108,7 @@ pub struct ProjectSpecialist {
     /// Its Leviath run graph, sent inline with the spawn request. Stored as
     /// JSON text, like [`crate::workspace::ViewSpec::doc`], so any JSON value
     /// survives a save.
-    #[serde(
-        serialize_with = "json_text",
-        deserialize_with = "from_json_text"
-    )]
+    #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
     pub graph: serde_json::Value,
     /// When it was accepted.
     pub created_at: DateTime<Utc>,
@@ -278,7 +275,6 @@ pub struct StageStatus {
     /// over as text standing in, so the stage still runs.
     pub stand_in_reads: Vec<String>,
 }
-
 
 /// Serialize a JSON value as JSON text, for a TOML file.
 pub(crate) fn json_text<S: Serializer>(

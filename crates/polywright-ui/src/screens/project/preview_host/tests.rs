@@ -24,7 +24,10 @@ fn a_preview_host_asks_for_nothing_and_shows_unknown_elements_as_a_note() {
         };
         let picture = host.image(ui.ctx(), &request);
         assert!(!matches!(picture, Picture::Failed(_)), "asked of the cache");
-        host.ask_fix("node", &Diagnostic::new(pipeui_core::Code::UnknownKind, "/ui", "x"));
+        host.ask_fix(
+            "node",
+            &Diagnostic::new(pipeui_core::Code::UnknownKind, "/ui", "x"),
+        );
         assert!(host.frames().is_none());
         let element: pipeui_core::doc::Element =
             serde_json::from_value(serde_json::json!({"kind": "sparkle", "id": "odd"})).unwrap();

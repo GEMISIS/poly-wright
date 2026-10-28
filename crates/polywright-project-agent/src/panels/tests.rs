@@ -203,7 +203,9 @@ fn a_panel_whose_file_cannot_be_written_says_so() {
         Ok("architecture".to_string())
     );
     let file = panel::panel_path(dir.path(), PanelStorage::Local, "architecture");
-    let written = panel::from_text(&std::fs::read_to_string(file).unwrap()).unwrap().doc;
+    let written = panel::from_text(&std::fs::read_to_string(file).unwrap())
+        .unwrap()
+        .doc;
     assert_eq!(written["pipeui"], 1, "the file is the document itself");
     // `.polywright` is a file, so the panels folder cannot be made.
     let blocked = tempfile::tempdir().unwrap();

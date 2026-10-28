@@ -88,9 +88,9 @@ fn a_graph_already_being_drawn_waits_a_frame() {
 #[test]
 fn a_preview_shows_surfaces_and_unknown_elements_as_placeholders() {
     let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview",
-        "ui": {"kind": "column", "children": [
-            {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120}
-        ]}});
+    "ui": {"kind": "column", "children": [
+        {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120}
+    ]}});
     let mut harness = crate::tests::themed(move |ui, _: &mut ()| panel_preview(ui, &doc, &[]), ());
     harness.run();
     let note = crate::screens::project::preview_host::placeholder_note("video");

@@ -81,7 +81,11 @@ fn notifications_under_the_root_are_delivered_until_the_hub_stops() {
     assert!(seens.lock().unwrap()[0].panels.contains("brand"));
     shared.live.store(false, Ordering::SeqCst);
     notified(&shared, Ok(vec![event(&[&panel])]));
-    assert_eq!(seens.lock().unwrap().len(), 1, "a stopped hub delivers nothing");
+    assert_eq!(
+        seens.lock().unwrap().len(),
+        1,
+        "a stopped hub delivers nothing"
+    );
 }
 
 #[test]
@@ -124,7 +128,11 @@ fn a_polling_hub_sees_panels_and_records_until_it_stops() {
     });
     hub.stop();
     let seen = seens.lock().unwrap().len();
-    std::fs::write(temp.path().join(".polywright/workspace.yaml"), "panels: []\n").unwrap();
+    std::fs::write(
+        temp.path().join(".polywright/workspace.yaml"),
+        "panels: []\n",
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(seens.lock().unwrap().len(), seen, "stopped");
 }

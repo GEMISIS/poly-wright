@@ -13,4 +13,3 @@ pub struct DecodedImage {
     /// Its pixels, four bytes each, row by row.
     pub rgba: Arc<[u8]>,
 }
-

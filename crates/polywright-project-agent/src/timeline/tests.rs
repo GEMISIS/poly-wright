@@ -39,7 +39,13 @@ fn edit(title: &str) -> Envelope {
 /// The shoreline's title now.
 fn title(unit: &Unit) -> serde_json::Value {
     let key = polywright_context::item::ItemKey::parse("brand_asset/shore").unwrap();
-    let record = unit.service.model().backend().load_item(&key).unwrap().unwrap();
+    let record = unit
+        .service
+        .model()
+        .backend()
+        .load_item(&key)
+        .unwrap()
+        .unwrap();
     record.fields["title"].clone()
 }
 

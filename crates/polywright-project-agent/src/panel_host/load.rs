@@ -61,7 +61,10 @@ fn check(
 ) -> (Option<Arc<panel_spec::PanelSpec>>, Vec<PanelError>) {
     let at = || Where::new().panel(&view.id);
     if let Some(error) = &view.error {
-        return (None, vec![PanelError::new(ErrorCode::ParseError, error).at(at())]);
+        return (
+            None,
+            vec![PanelError::new(ErrorCode::ParseError, error).at(at())],
+        );
     }
     // The file's own text, so a parse error says where it is; a workspace
     // kept elsewhere (in memory) has only the document, which reads as JSON.

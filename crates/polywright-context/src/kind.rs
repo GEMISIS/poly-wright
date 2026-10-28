@@ -622,16 +622,18 @@ pub fn core_kinds() -> Vec<KindDef> {
             "Command",
             "Something a panel can run on the user's say: a program and its arguments, never \
              a shell.",
-            Some(json!({"type": "object", "required": ["argv"], "properties": {
-                "title": string(),
-                "argv": {"type": "array", "items": {"type": "string"}},
-                "cwd": string(),
-                "env": {"type": "object"},
-                "params": {"type": "object"},
-                "category": {"enum": ["check", "make", "edit", "run", "external", "spending",
-                                      "destructive"]},
-                "timeout_s": {"type": "integer", "minimum": 1},
-            }})),
+            Some(
+                json!({"type": "object", "required": ["argv"], "properties": {
+                    "title": string(),
+                    "argv": {"type": "array", "items": {"type": "string"}},
+                    "cwd": string(),
+                    "env": {"type": "object"},
+                    "params": {"type": "object"},
+                    "category": {"enum": ["check", "make", "edit", "run", "external", "spending",
+                                          "destructive"]},
+                    "timeout_s": {"type": "integer", "minimum": 1},
+                }}),
+            ),
             vec![],
             vec![],
         ),

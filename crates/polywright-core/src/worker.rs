@@ -1462,16 +1462,14 @@ mod tests {
     #[test]
     fn panel_building_and_moves_reach_the_ui() {
         let (link, endpoint) = channel(noop());
-        let events = [
-            Event::PanelsBuilding {
-                task: TaskId("task_2".to_string()),
-                planned: 4,
-                built: 1,
-                landed: vec![("roadmap".to_string(), "Roadmap".to_string())],
-                failed: 1,
-                asked: true,
-            },
-        ];
+        let events = [Event::PanelsBuilding {
+            task: TaskId("task_2".to_string()),
+            planned: 4,
+            built: 1,
+            landed: vec![("roadmap".to_string(), "Roadmap".to_string())],
+            failed: 1,
+            asked: true,
+        }];
         for event in &events {
             endpoint.emit(event.clone());
         }

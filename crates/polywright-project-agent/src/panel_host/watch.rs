@@ -222,7 +222,10 @@ fn diff(before: &BTreeMap<String, Stamp>, after: &BTreeMap<String, Stamp>) -> Ve
         .iter()
         .filter(|(path, stamp)| before.get(*path) != Some(stamp))
         .map(|(path, _)| path.clone());
-    let gone = before.keys().filter(|path| !after.contains_key(*path)).cloned();
+    let gone = before
+        .keys()
+        .filter(|path| !after.contains_key(*path))
+        .cloned();
     changed.chain(gone).collect()
 }
 

@@ -93,7 +93,9 @@ fn every_origin_and_mutation_says_itself() {
     for (origin, said) in [
         (Origin::Run { id: "r".to_owned() }, "run r"),
         (
-            Origin::Placement { run: "r".to_owned() },
+            Origin::Placement {
+                run: "r".to_owned(),
+            },
             "placed from run r",
         ),
         (Origin::System, "PolyWright"),

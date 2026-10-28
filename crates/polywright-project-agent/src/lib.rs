@@ -92,16 +92,16 @@ mod panel_blocks;
 pub mod panel_check;
 mod panel_doc;
 mod panel_edit;
+mod panel_host;
 mod panel_item_editor;
 mod panel_look;
 mod panel_mend;
+mod panel_moves;
 mod panel_parts;
 mod panel_recipe;
 mod panel_sections;
 mod panel_smoke;
 pub mod panel_tools;
-mod panel_host;
-mod panel_moves;
 mod panels;
 mod pictures;
 mod pipeline;
@@ -142,10 +142,10 @@ mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
+pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
 pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, ProjectFiles, SHOT_SIZE};
 pub use panel_smoke::{PanelStates, panel_states, project_panel_states};
-pub use live_gpu::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.

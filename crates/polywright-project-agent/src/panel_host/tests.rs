@@ -194,10 +194,12 @@ fn a_brand_assets_panel_lists_resolves_edits_and_refreshes() {
         }],
     });
     let pushed = wait_for(&unit, "the refreshed details", |event| {
-        slices(event)?.into_iter().find_map(|(key, slice)| match slice {
-            ModelSlice::Item { item } if item.fields.get("rights_notes").is_some() => Some(key),
-            _ => None,
-        })
+        slices(event)?
+            .into_iter()
+            .find_map(|(key, slice)| match slice {
+                ModelSlice::Item { item } if item.fields.get("rights_notes").is_some() => Some(key),
+                _ => None,
+            })
     });
     assert_eq!(pushed, slice_key(&details, &state));
     let record = service
@@ -216,8 +218,7 @@ fn a_brand_assets_panel_lists_resolves_edits_and_refreshes() {
     let file = service.session_file("brand-assets").unwrap();
     assert!(file.ends_with(".polywright/local/session/brand-assets.json"));
     wait_until("the session file", &mut || file.exists());
-    let saved: ViewState =
-        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let saved: ViewState = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(saved, state);
     service.sync_panels();
     // Listed again only when something changed: the saved state did.
@@ -276,7 +277,10 @@ fn refusals_creations_and_gestures_with_nowhere_to_go_come_back_to_the_panel() {
         region: None,
         halo: None,
     };
-    service.panel(PanelCommand::Invoke { panel: panel(), ask });
+    service.panel(PanelCommand::Invoke {
+        panel: panel(),
+        ask,
+    });
     let why = wait_for(&unit, "the invoke refusal", |event| match event {
         Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors[0].message.clone()),
         _ => None,
@@ -328,8 +332,8 @@ fn ask_to_fix_reaches_the_project_agent_with_the_errors() {
     let unit = brand_unit();
     let service = &unit.service;
     service.open_conversation();
-    let error = PanelError::new(ErrorCode::UnknownComponent, "no view.tabel")
-        .suggest(["view.table"]);
+    let error =
+        PanelError::new(ErrorCode::UnknownComponent, "no view.tabel").suggest(["view.table"]);
     service.panel(PanelCommand::AskFix {
         panel: "brand-assets".to_owned(),
         errors: vec![error],

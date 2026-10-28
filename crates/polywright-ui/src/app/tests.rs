@@ -26,8 +26,8 @@ mod history;
 mod media;
 mod menus;
 mod panel_files;
-mod permissions;
 mod panels;
+mod permissions;
 mod refusals;
 mod release;
 mod report;
@@ -211,6 +211,20 @@ pub(crate) struct WebLog {
     pub(crate) stats: Arc<Mutex<pipeui_web::WebStats>>,
     /// When it says it needs another sync.
     pub(crate) wake: Arc<Mutex<Option<f64>>>,
+}
+
+impl WebLog {
+    /// Every frame the host was sent, oldest first.
+    pub(crate) fn frames(&self) -> Vec<pipeui_web::Frame> {
+        self.pipe_frames.lock().expect("pipe frames").clone()
+    }
+
+    /// Say the view `key` has the keyboard, and the host wants another
+    /// sync in `wake` seconds.
+    pub(crate) fn focus_and_wake(&self, key: &str, wake: f64) {
+        *self.focused.lock().expect("focused") = Some(key.to_owned());
+        *self.wake.lock().expect("wake") = Some(wake);
+    }
 }
 
 /// A web host that records what the shell tells it.
@@ -557,7 +571,10 @@ impl Rig {
     }
 
     pub(crate) fn has_label_containing(&self, label: &str) -> bool {
-        self.harness.query_all_by_label_contains(label).next().is_some()
+        self.harness
+            .query_all_by_label_contains(label)
+            .next()
+            .is_some()
     }
 
     pub(crate) fn label_count(&self, label: &str) -> usize {

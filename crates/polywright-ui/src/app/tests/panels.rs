@@ -7,16 +7,16 @@
 
 use std::sync::Arc;
 
+use eframe::egui;
+use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::PanelError;
-use panel_spec::slice::{ModelSlice, PartStatus, SlicePart, SliceItem};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_core::worker::{
     DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk,
     RunVerdict,
 };
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event};
-use eframe::egui;
-use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_testkit::tracing_guard;
 use serde_json::{Value, json};
 
@@ -140,7 +140,11 @@ fn panel_commands(rig: &Rig) -> Vec<PanelCommand> {
 
 /// Answer every Resolve among `commands` with `slice_for` its binding's
 /// text, returning how many were answered.
-fn answer(rig: &mut Rig, commands: &[PanelCommand], slice_for: &dyn Fn(&str) -> ModelSlice) -> usize {
+fn answer(
+    rig: &mut Rig,
+    commands: &[PanelCommand],
+    slice_for: &dyn Fn(&str) -> ModelSlice,
+) -> usize {
     let mut answered = 0;
     for command in commands {
         if let PanelCommand::Resolve { panel, requests } = command {
@@ -232,7 +236,12 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
     };
     rig.emit(Event::Panel(PanelEvent::Slices {
         panel: "brand".to_owned(),
-        slices: vec![(key, ModelSlice::Collection { items: vec![changed] })],
+        slices: vec![(
+            key,
+            ModelSlice::Collection {
+                items: vec![changed],
+            },
+        )],
     }));
     settle(&mut rig);
     let again = panel_commands(&rig);
@@ -266,7 +275,7 @@ fn problems_show_above_the_panel_and_ask_to_fix_sends_them() {
     rig.click(ASK_FIX);
     let sent = panel_commands(&rig);
     assert!(
-        sent.iter().any(|command| matches!(command, PanelCommand::AskFix { errors, .. } if errors == &[error.clone()])),
+        sent.iter().any(|command| matches!(command, PanelCommand::AskFix { errors, .. } if errors.as_slice() == std::slice::from_ref(&error))),
         "{sent:?}"
     );
     // The Spec drawer lists the components and the problems, with its own
@@ -277,9 +286,11 @@ fn problems_show_above_the_panel_and_ask_to_fix_sends_them() {
     assert!(rig.has_label_containing("assets · view.table"));
     assert!(rig.has_label_containing("view only"));
     rig.reveal_and_click(&format!("{ASK_FIX} (Spec)"));
-    assert!(panel_commands(&rig)
-        .iter()
-        .any(|command| matches!(command, PanelCommand::AskFix { .. })));
+    assert!(
+        panel_commands(&rig)
+            .iter()
+            .any(|command| matches!(command, PanelCommand::AskFix { .. }))
+    );
 }
 
 #[test]
@@ -328,12 +339,18 @@ fn approvals_runs_and_refusals_have_their_controls() {
         run: 1,
         verdict: RunVerdict::Always,
     }));
-    rig.emit(Event::Panel(PanelEvent::ApprovalClosed { panel: panel(), run: 1 }));
+    rig.emit(Event::Panel(PanelEvent::ApprovalClosed {
+        panel: panel(),
+        run: 1,
+    }));
     settle(&mut rig);
     // A one-way command offers no Always allow.
     assert_eq!(rig.label_count(&format!("{ALWAYS_ALLOW} Tests")), 0);
     rig.click(&format!("{RUN_ONCE} Tests"));
-    rig.emit(Event::Panel(PanelEvent::ApprovalClosed { panel: panel(), run: 2 }));
+    rig.emit(Event::Panel(PanelEvent::ApprovalClosed {
+        panel: panel(),
+        run: 2,
+    }));
     rig.emit(Event::Panel(PanelEvent::Approval {
         panel: panel(),
         ask: ask(3, true),
@@ -341,8 +358,22 @@ fn approvals_runs_and_refusals_have_their_controls() {
     settle(&mut rig);
     rig.click(&format!("{DENY} Tests"));
     let sent = panel_commands(&rig);
-    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Approve { run: 2, verdict: RunVerdict::Once, .. })));
-    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Approve { run: 3, verdict: RunVerdict::Deny, .. })));
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        PanelCommand::Approve {
+            run: 2,
+            verdict: RunVerdict::Once,
+            ..
+        }
+    )));
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        PanelCommand::Approve {
+            run: 3,
+            verdict: RunVerdict::Deny,
+            ..
+        }
+    )));
     // A run going can be stopped; when it ends, the stop goes.
     rig.emit(Event::Panel(PanelEvent::Running {
         panel: panel(),
@@ -352,7 +383,10 @@ fn approvals_runs_and_refusals_have_their_controls() {
     }));
     settle(&mut rig);
     rig.click(&format!("{STOP} Tests"));
-    assert!(panel_commands(&rig).contains(&PanelCommand::Cancel { panel: panel(), run: 4 }));
+    assert!(panel_commands(&rig).contains(&PanelCommand::Cancel {
+        panel: panel(),
+        run: 4
+    }));
     rig.emit(Event::Panel(PanelEvent::Running {
         panel: panel(),
         run: 4,
@@ -397,7 +431,7 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         ..hosted(Vec::new())
     };
     let rig = rig_in(true, panel.clone(), SITE);
-    let frames = rig.web.pipe_frames.lock().unwrap();
+    let frames = rig.web.frames();
     let shown = frames
         .iter()
         .flat_map(|frame| frame.surfaces.iter())
@@ -411,11 +445,10 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
             live: true,
         }
     );
-    drop(frames);
     // Without a web host it says it is not available; an entry with no
     // folder is served from the project root.
     let rig = rig_in(false, panel, SITE);
-    assert!(rig.web.pipe_frames.lock().unwrap().is_empty());
+    assert!(rig.web.frames().is_empty());
     let placed = panel_egui::view::SurfacePlacement {
         component: "main".to_owned(),
         kind: panel_egui::view::SurfaceKind::Web,
@@ -467,14 +500,23 @@ fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
     rig.click("Run tests");
     rig.click("Ask painter");
     let sent = panel_commands(&rig);
-    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Submit { mutations, .. }
-        if matches!(mutations[0], panel_spec::Mutation::CreateItem { .. }))), "{sent:?}");
+    assert!(
+        sent.iter().any(
+            |command| matches!(command, PanelCommand::Submit { mutations, .. }
+        if matches!(mutations[0], panel_spec::Mutation::CreateItem { .. }))
+        ),
+        "{sent:?}"
+    );
     assert!(sent.contains(&PanelCommand::Run {
         panel: "brand".to_owned(),
         command: "command/tests".to_owned(),
     }));
-    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Invoke { ask, .. }
-        if ask.agent == "painter" && ask.items.contains(&"brand_asset/shore".to_owned()))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|command| matches!(command, PanelCommand::Invoke { ask, .. }
+        if ask.agent == "painter" && ask.items.contains(&"brand_asset/shore".to_owned()))),
+        "{sent:?}"
+    );
     // The Spec drawer of a panel with no problems: controls with no
     // binding, and no Ask to fix.
     rig.reveal_and_click(SPEC);
@@ -530,7 +572,10 @@ fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
     rig.emit(Event::Panel(PanelEvent::Listed(vec![renamed])));
     settle(&mut rig);
     assert!(rig.project_screen().panels.pages.contains_key("brand"));
-    let broken = HostedPanel { spec: None, ..panel };
+    let broken = HostedPanel {
+        spec: None,
+        ..panel
+    };
     rig.emit(Event::Panel(PanelEvent::Listed(vec![broken])));
     settle(&mut rig);
     assert!(!rig.project_screen().panels.pages.contains_key("brand"));
@@ -568,10 +613,9 @@ fn the_web_host_is_told_of_focus_wakes_and_a_closed_project() {
     }
     .build()
     .loaded();
-    *rig.web.focused.lock().unwrap() = Some("brand:main".to_owned());
-    *rig.web.wake.lock().unwrap() = Some(0.5);
+    rig.web.focus_and_wake("brand:main", 0.5);
     settle(&mut rig);
     rig.click(crate::screens::project::toolbar::BACK);
     settle(&mut rig);
-    assert!(rig.web.pipe_frames.lock().unwrap().len() > 1);
+    assert!(rig.web.frames().len() > 1);
 }

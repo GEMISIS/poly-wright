@@ -60,10 +60,7 @@ impl Alert {
     /// in the file browser that didn't happen have nowhere else to show.
     /// The rest show in the project itself.
     pub(crate) fn toasts_in_sight(&self) -> bool {
-        matches!(
-            self,
-            Self::CantOpen { .. } | Self::CantChange { .. }
-        )
+        matches!(self, Self::CantOpen { .. } | Self::CantChange { .. })
     }
 }
 

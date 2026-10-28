@@ -330,7 +330,11 @@ mod tests {
         let a = slice_key(&bound, &selected("brand/a"));
         let b = slice_key(&bound, &selected("brand/b"));
         assert_ne!(a, b);
-        assert_ne!(slice_key(&bound, &ViewState::default()), a, "nothing selected");
+        assert_ne!(
+            slice_key(&bound, &ViewState::default()),
+            a,
+            "nothing selected"
+        );
         // Scroll and other selections are not part of it.
         let mut moved = selected("brand/a");
         moved.scroll.clear();

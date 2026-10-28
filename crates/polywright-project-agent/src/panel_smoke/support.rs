@@ -82,7 +82,12 @@ mod tests {
 
     #[test]
     fn nothing_is_picked_without_a_key() {
-        for nothing in [json!(null), json!({}), json!({"key": null}), json!({"key": " "})] {
+        for nothing in [
+            json!(null),
+            json!({}),
+            json!({"key": null}),
+            json!({"key": " "}),
+        ] {
             assert!(nothing_picked(&nothing), "{nothing}");
         }
         for something in [json!({"key": "a/b"}), json!({"x": 1}), json!("a/b")] {

@@ -109,11 +109,14 @@ enum Picture {
     Failed,
 }
 
+/// Each picture by item and slot, with the fingerprint it was asked at.
+type Kept = BTreeMap<(String, String), (Option<String>, Picture)>;
+
 /// One panel's pictures, by item and slot.
 #[derive(Default)]
 pub(crate) struct Pictures {
     /// Each picture, with the fingerprint it was asked at.
-    pictures: RefCell<BTreeMap<(String, String), (Option<String>, Picture)>>,
+    pictures: RefCell<Kept>,
     /// What to ask for after the frame.
     wanted: RefCell<Vec<(String, String)>>,
 }
@@ -156,7 +159,10 @@ impl Pictures {
         for item in cache.items() {
             for part in &item.parts {
                 let at = (item.key.clone(), part.slot.clone());
-                if pictures.get(&at).is_some_and(|(sha, _)| *sha != part.sha256) {
+                if pictures
+                    .get(&at)
+                    .is_some_and(|(sha, _)| *sha != part.sha256)
+                {
                     pictures.remove(&at);
                 }
             }
@@ -164,7 +170,13 @@ impl Pictures {
     }
 
     /// The picture in `slot` of `item`, asked for when there is none yet.
-    fn with<T>(&self, item: &str, slot: &str, sha: Option<String>, f: impl Fn(&Picture) -> Option<T>) -> Option<T> {
+    fn with<T>(
+        &self,
+        item: &str,
+        slot: &str,
+        sha: Option<String>,
+        f: impl Fn(&Picture) -> Option<T>,
+    ) -> Option<T> {
         let at = (item.to_owned(), slot.to_owned());
         let mut pictures = self.pictures.borrow_mut();
         let (_, picture) = pictures.entry(at.clone()).or_insert_with(|| {

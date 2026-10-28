@@ -31,8 +31,8 @@ use polywright_core::{ActivityKind, ActivityOutcome};
 use serde_json::{Map, Value, json};
 
 use super::approvals::Approvals;
-use super::runner::{self, Exit, Output, Stop};
 use super::lock;
+use super::runner::{self, Exit, Output, Stop};
 use crate::policy::{self, Verdict};
 use crate::service::{Service, Target};
 
@@ -322,9 +322,9 @@ impl Service {
                 path: path.to_owned(),
                 value: Value::clone(&value),
             };
-            if let Err(refusal) = self
-                .model()
-                .apply(Envelope::new(change, Actor::User, origin.clone()))
+            if let Err(refusal) =
+                self.model()
+                    .apply(Envelope::new(change, Actor::User, origin.clone()))
             {
                 tracing::warn!(error = %refusal.panel_error(), %item, "a run's record");
             }

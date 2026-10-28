@@ -100,8 +100,7 @@ fn guide_me_asks_first_and_always_allow_is_remembered() {
     assert_eq!(ask.category, "check");
     assert!(ask.can_remember);
     // Another panel's answer does nothing.
-    unit.service
-        .approve_run("other", ask.run, RunVerdict::Once);
+    unit.service.approve_run("other", ask.run, RunVerdict::Once);
     unit.service
         .approve_run("checks", ask.run, RunVerdict::Always);
     assert_eq!(ended_run(&unit)["status"], "succeeded");
@@ -167,7 +166,9 @@ fn a_denied_or_cancelled_run_does_not_run_on() {
     unit.service.cancel_run("checks", go.run);
     wait_until("the slow run cancelled", &mut || {
         let items = unit.service.model().backend().load_all_items().unwrap();
-        items.iter().any(|record| record.fields.get("status") == Some(&json!("cancelled")))
+        items
+            .iter()
+            .any(|record| record.fields.get("status") == Some(&json!("cancelled")))
     });
     unit.service.stop_panels();
 }
@@ -176,7 +177,10 @@ fn a_denied_or_cancelled_run_does_not_run_on() {
 fn what_is_not_a_runnable_command_is_refused() {
     let unit = unit_with(
         AutonomyLevel::Autonomous,
-        &[("empty", &[], "check"), ("nowhere", &["polywright-no-such-program"], "check")],
+        &[
+            ("empty", &[], "check"),
+            ("nowhere", &["polywright-no-such-program"], "check"),
+        ],
     );
     let note = Mutation::CreateItem {
         kind: polywright_core::kind::COLLECTION.to_owned(),
@@ -187,7 +191,12 @@ fn what_is_not_a_runnable_command_is_refused() {
         .model()
         .apply(Envelope::new(note, Actor::User, Origin::System))
         .unwrap();
-    for command in ["command/missing", "not a key", "collection/notes", "command/empty"] {
+    for command in [
+        "command/missing",
+        "not a key",
+        "collection/notes",
+        "command/empty",
+    ] {
         unit.service.panel(PanelCommand::Run {
             panel: "checks".to_owned(),
             command: command.to_owned(),

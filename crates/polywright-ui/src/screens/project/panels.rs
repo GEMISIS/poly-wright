@@ -129,8 +129,11 @@ impl PanelViews {
     /// spec, a new view for each whose spec changed (same place, same view
     /// state), and drop the rest.
     fn listed(&mut self, panels: &[HostedPanel]) {
-        self.pages
-            .retain(|id, _| panels.iter().any(|panel| &panel.id == id && panel.spec.is_some()));
+        self.pages.retain(|id, _| {
+            panels
+                .iter()
+                .any(|panel| &panel.id == id && panel.spec.is_some())
+        });
         for panel in panels {
             let Some(spec) = &panel.spec else {
                 continue;
@@ -320,7 +323,13 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S12);
     }
-    let refused = ctx.model.panels.refusals.get(id).cloned().unwrap_or_default();
+    let refused = ctx
+        .model
+        .panels
+        .refusals
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
     if let Some(last) = refused.last() {
         let details = details(last);
         let shown = Banner::new(Tone::Danger, &last.message)
@@ -331,9 +340,19 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S8);
     }
-    let waiting = ctx.model.panels.approvals.get(id).cloned().unwrap_or_default();
+    let waiting = ctx
+        .model
+        .panels
+        .approvals
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
     for ask in &waiting {
-        let answering = ctx.model.panels.answering.contains(&(id.to_owned(), ask.run));
+        let answering = ctx
+            .model
+            .panels
+            .answering
+            .contains(&(id.to_owned(), ask.run));
         if let Some(verdict) = approval(ui, ask, answering) {
             ctx.outbox.push(Command::Panel(PanelCommand::Approve {
                 panel: id.to_owned(),
@@ -343,7 +362,13 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S8);
     }
-    let running = ctx.model.panels.running.get(id).cloned().unwrap_or_default();
+    let running = ctx
+        .model
+        .panels
+        .running
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
     for (run, title) in &running {
         let p = colors(ui);
         let stop = ui

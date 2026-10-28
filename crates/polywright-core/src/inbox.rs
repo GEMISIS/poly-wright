@@ -172,20 +172,19 @@ mod tests {
         assert!(append(dir.path(), &entry("a")).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unwritable_inbox_keeps_what_it_has() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         append(root, &entry("a")).unwrap();
-        // A folder where the temporary file would go makes the rewrite fail.
+        // A folder its temporary file can't be made in fails the rewrite.
         let local = root.join(".polywright/local");
-        let mut perms = std::fs::metadata(&local).unwrap().permissions();
-        perms.set_readonly(true);
-        std::fs::set_permissions(&local, perms.clone()).unwrap();
+        std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o555)).unwrap();
         let taken = take(root, "a");
         let moved = retarget(root, "a", "b");
-        perms.set_readonly(false);
-        std::fs::set_permissions(&local, perms).unwrap();
+        std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(taken.is_err());
         assert!(moved.is_err());
     }

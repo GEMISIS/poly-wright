@@ -46,8 +46,19 @@ fn a_miss_is_pending_and_asked_for_once_then_answered() {
     let one = Binding::new(Source::Item(ItemRef::parse("art/b")));
     let key = slice_key(&one, &state);
     cache.arrived(vec![
-        (key, ModelSlice::Asset { item: pictured("b", "2"), slot: "content".to_owned() }),
-        ("x".to_owned(), ModelSlice::Empty { hint: String::new() }),
+        (
+            key,
+            ModelSlice::Asset {
+                item: pictured("b", "2"),
+                slot: "content".to_owned(),
+            },
+        ),
+        (
+            "x".to_owned(),
+            ModelSlice::Empty {
+                hint: String::new(),
+            },
+        ),
     ]);
     assert_eq!(cache.items().count(), 2);
 }
@@ -104,7 +115,10 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         assert_eq!(host.image("art/a", "content", 64), None);
         assert_eq!(host.raster("art/a", "content"), None);
         assert_eq!(host.image_size("art/a", "content"), None);
-        assert_eq!(host.resolve(&binding, &state), cache.resolve(&binding, &state));
+        assert_eq!(
+            host.resolve(&binding, &state),
+            cache.resolve(&binding, &state)
+        );
     }
     let asked = pictures.take_wanted("p");
     assert_eq!(asked.len(), 1, "asked once for all three");
@@ -138,13 +152,14 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     pictures.follow(&cache);
     assert!(pictures.pictures.borrow().is_empty());
     // A failed or malformed picture is a placeholder.
-    let host = UiHost {
-        cache: &cache,
-        pictures: &pictures,
-        model: &model,
-    };
-    assert_eq!(host.image("art/a", "content", 64), None);
-    drop(host);
+    {
+        let host = UiHost {
+            cache: &cache,
+            pictures: &pictures,
+            model: &model,
+        };
+        assert_eq!(host.image("art/a", "content", 64), None);
+    }
     let wrong = DecodedImage {
         width: 2,
         height: 2,

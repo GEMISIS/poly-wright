@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::tests::fixtures::{TODO_VIEW, view};
 

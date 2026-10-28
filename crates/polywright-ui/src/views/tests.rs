@@ -19,7 +19,14 @@ fn pages_have_labels_and_project_start_comes_first() {
     .collect();
     assert_eq!(
         labels,
-        ["Project start", "History", "Inbox", "Decisions", "Agents", "Panel"]
+        [
+            "Project start",
+            "History",
+            "Inbox",
+            "Decisions",
+            "Agents",
+            "Panel"
+        ]
     );
 }
 

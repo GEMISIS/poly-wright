@@ -218,7 +218,9 @@ impl Service {
                         self.emit(Event::Workspace(workspace));
                     }
                 }
-                Err(error) => tracing::debug!(%error, "the panels' watch could not read the workspace"),
+                Err(error) => {
+                    tracing::debug!(%error, "the panels' watch could not read the workspace")
+                }
             }
         }
     }
@@ -301,7 +303,9 @@ impl Service {
                 self.spawn(Box::new(move |service| service.invoke(&panel, &ask)));
             }
             PanelCommand::Run { panel, command } => {
-                self.spawn(Box::new(move |service| service.run_command(&panel, &command)));
+                self.spawn(Box::new(move |service| {
+                    service.run_command(&panel, &command)
+                }));
             }
             PanelCommand::Approve {
                 panel,
@@ -317,7 +321,8 @@ impl Service {
             }
             PanelCommand::LoadPicture { panel, item, slot } => {
                 self.spawn(Box::new(move |service| {
-                    let picture = pictures::load(&service.project.root, service.model(), &item, &slot);
+                    let picture =
+                        pictures::load(&service.project.root, service.model(), &item, &slot);
                     service.emit(Event::Panel(PanelEvent::Picture {
                         panel,
                         item,

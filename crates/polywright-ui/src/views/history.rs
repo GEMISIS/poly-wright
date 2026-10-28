@@ -16,11 +16,11 @@ use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, Stroke, Ui, pos2, vec2};
 use polywright_core::conversation::shown_summary;
-use polywright_core::timeline::{TimelineEntry, TimelineKind};
-use polywright_core::{Command, TaskId};
 use polywright_core::landing::{self, LandRecord};
 use polywright_core::task::{self as task_types, ChangedFile, TaskRecord};
+use polywright_core::timeline::{TimelineEntry, TimelineKind};
 use polywright_core::worker::split_details;
+use polywright_core::{Command, TaskId};
 
 use super::decisions::relative;
 use super::diff_view;

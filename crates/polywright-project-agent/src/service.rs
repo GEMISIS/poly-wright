@@ -55,8 +55,8 @@ use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
-use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::panel_host::{Jobs, PanelHost};
+use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
@@ -571,7 +571,9 @@ impl Service {
                 self.spawn(Box::new(move |service| service.inbox_reject(&id)));
             }
             Command::InboxRetarget { id, target } => {
-                self.spawn(Box::new(move |service| service.inbox_retarget(&id, &target)));
+                self.spawn(Box::new(move |service| {
+                    service.inbox_retarget(&id, &target)
+                }));
             }
             Command::Browse(command) => self.browse(command),
             Command::AgentPage(command) => self.agent_page(command),

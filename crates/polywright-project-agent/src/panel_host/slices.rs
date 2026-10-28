@@ -36,7 +36,12 @@ pub(crate) struct Tracked {
 impl Tracked {
     /// Keep `request`, resolved to `slice`, live; the oldest go past
     /// [`MAX_TRACKED`].
-    fn track(&mut self, request: SliceRequest, slice: &ModelSlice, named: &BTreeMap<String, Binding>) {
+    fn track(
+        &mut self,
+        request: SliceRequest,
+        slice: &ModelSlice,
+        named: &BTreeMap<String, Binding>,
+    ) {
         let key = request.key.clone();
         self.subscriptions
             .track(&key, &request.binding, slice, named);
@@ -79,7 +84,12 @@ impl Service {
     fn named(&self, panel: &str) -> BTreeMap<String, Binding> {
         lock(&self.panels.hosted)
             .get(panel)
-            .and_then(|hosted| hosted.spec.as_deref().map(|spec: &PanelSpec| spec.bindings.clone()))
+            .and_then(|hosted| {
+                hosted
+                    .spec
+                    .as_deref()
+                    .map(|spec: &PanelSpec| spec.bindings.clone())
+            })
             .unwrap_or_default()
     }
 
@@ -147,6 +157,10 @@ mod tests {
         }
         assert_eq!(tracked.len(), MAX_TRACKED);
         assert!(!tracked.requests.contains_key("k0"));
-        assert!(tracked.requests.contains_key(&format!("k{}", MAX_TRACKED + 2)));
+        assert!(
+            tracked
+                .requests
+                .contains_key(&format!("k{}", MAX_TRACKED + 2))
+        );
     }
 }

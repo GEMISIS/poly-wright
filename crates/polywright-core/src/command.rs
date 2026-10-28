@@ -133,11 +133,14 @@ pub fn tail(text: &str) -> String {
     if text.len() <= MAX_OUTPUT_BYTES {
         return text.to_owned();
     }
-    let mut from = text.len() - MAX_OUTPUT_BYTES;
-    while !text.is_char_boundary(from) {
-        from += 1;
-    }
-    format!("[earlier output cut]\n{}", &text[from..])
+    let from = text.len() - MAX_OUTPUT_BYTES;
+    let start = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .find(|at| *at >= from)
+        .unwrap_or(text.len());
+    let kept = text.get(start..).unwrap_or_default();
+    format!("[earlier output cut]\n{kept}")
 }
 
 #[cfg(test)]
@@ -204,9 +207,19 @@ mod tests {
         .collect();
         assert_eq!(
             names,
-            ["waiting", "running", "succeeded", "failed", "cancelled", "timed_out"]
+            [
+                "waiting",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "timed_out"
+            ]
         );
-        assert_eq!(serde_json::to_value(RunStatus::TimedOut).unwrap(), "timed_out");
+        assert_eq!(
+            serde_json::to_value(RunStatus::TimedOut).unwrap(),
+            "timed_out"
+        );
         assert_eq!(tail("short"), "short");
         let long = format!("é{}", "x".repeat(MAX_OUTPUT_BYTES - 1));
         let cut = tail(&long);

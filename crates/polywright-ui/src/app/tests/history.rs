@@ -151,7 +151,10 @@ fn opening_history_asks_for_it_again() {
     let mut rig = Rig::new().loaded();
     rig.commands();
     rig.show("History");
-    assert_eq!(rig.commands(), [Command::LoadHistory, Command::LoadTimeline]);
+    assert_eq!(
+        rig.commands(),
+        [Command::LoadHistory, Command::LoadTimeline]
+    );
     rig.show("Inbox");
     assert_eq!(rig.commands(), [Command::LoadInbox]);
     rig.emit(Event::Inbox(Vec::new()));
@@ -192,7 +195,10 @@ fn changes_to_the_model_share_the_timeline_and_undo_from_it() {
     ]));
     rig.harness.run();
     assert!(rig.has_label("Set /title of brand_asset/shore"));
-    assert!(!rig.has_label("Landed the changes of t1"), "its task shows it");
+    assert!(
+        !rig.has_label("Landed the changes of t1"),
+        "its task shows it"
+    );
     rig.click("Set /title of brand_asset/shore");
     assert!(rig.has_label("brand_asset/shore"));
     rig.click(crate::views::history::UNDO);
@@ -200,8 +206,14 @@ fn changes_to_the_model_share_the_timeline_and_undo_from_it() {
     assert_eq!(
         rig.commands(),
         [
-            Command::UndoEntry { seq: 5, force: false },
-            Command::UndoEntry { seq: 5, force: true }
+            Command::UndoEntry {
+                seq: 5,
+                force: false
+            },
+            Command::UndoEntry {
+                seq: 5,
+                force: true
+            }
         ]
     );
     rig.click("Created brand_asset/logo");
