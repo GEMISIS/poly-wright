@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use panel_spec::slice::{Actor, Mutation, Origin};
-use panel_spec::{ErrorCode, PanelError, Where};
+use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
 use polywright_core::command::{CommandSpec, RunStatus, tail};
@@ -109,6 +109,30 @@ impl Runs {
     }
 }
 
+/// Where a run that ended as `exit`, saying `stderr`, leaves its button:
+/// done, stopped, or failed with why (its time ran out, the last line it
+/// said on its error stream, or how it exited).
+pub(crate) fn ended_state(exit: &Exit, stderr: &str) -> ActionState {
+    let reason = match exit.status() {
+        RunStatus::Succeeded => return ActionState::Done,
+        RunStatus::Cancelled => return ActionState::Stopped,
+        RunStatus::TimedOut => "It ran out of time.".to_owned(),
+        _ => match stderr
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+        {
+            Some(line) => line.to_owned(),
+            None => match exit.code {
+                Some(code) => format!("It exited with code {code}."),
+                None => "It was ended by a signal.".to_owned(),
+            },
+        },
+    };
+    ActionState::Failed { reason }
+}
+
 /// A failure of the panel `panel`'s run, as it shows there.
 fn run_error(panel: &str, message: impl Into<String>) -> PanelError {
     PanelError::new(ErrorCode::MutationNotPermitted, message)
@@ -169,11 +193,13 @@ impl Service {
                     spec,
                     preview,
                 };
+                let title = waiting.spec.label();
                 lock(&runs.waiting).insert(run, waiting);
                 self.emit(Event::Panel(PanelEvent::Approval {
                     panel: panel.to_owned(),
                     ask,
                 }));
+                self.run_changed(panel, command, run, &title, ActionState::Waiting);
             }
         }
     }
@@ -211,7 +237,11 @@ impl Service {
             }
         }
         match verdict {
-            RunVerdict::Deny => runs.free(panel, &waiting.command),
+            RunVerdict::Deny => {
+                runs.free(panel, &waiting.command);
+                let title = waiting.spec.label();
+                self.run_changed(panel, &waiting.command, run, &title, ActionState::Stopped);
+            }
             _ => {
                 let preview = waiting.preview.as_deref();
                 self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
@@ -226,6 +256,9 @@ impl Service {
         let waited = lock(&runs.waiting).remove(&run);
         if let Some(waiting) = waited {
             runs.free(&waiting.panel, &waiting.command);
+            let title = waiting.spec.label();
+            let stopped = ActionState::Stopped;
+            self.run_changed(&waiting.panel, &waiting.command, run, &title, stopped);
             self.emit(Event::Panel(PanelEvent::ApprovalClosed {
                 panel: panel.to_owned(),
                 run,
@@ -290,7 +323,12 @@ impl Service {
             Ok(applied) => applied.created.unwrap_or_default(),
             Err(refusal) => {
                 self.panels.runs.free(panel, command);
-                return self.refused(panel, vec![refusal.panel_error()]);
+                let error = refusal.panel_error();
+                let failed = ActionState::Failed {
+                    reason: error.message.clone(),
+                };
+                self.run_changed(panel, command, run, &title, failed);
+                return self.refused(panel, vec![error]);
             }
         };
         let activity = self.announce(title.clone(), ActivityKind::Background, true);
@@ -344,6 +382,8 @@ impl Service {
                     stop.cancel();
                 }
                 going.insert(run, (panel.to_owned(), stop));
+                drop(going);
+                self.run_changed(panel, command, run, &spec.label(), ActionState::Running);
             }
             Err(why) => {
                 drop(going);
@@ -362,6 +402,10 @@ impl Service {
                     title: spec.label(),
                     going: false,
                 }));
+                let failed = ActionState::Failed {
+                    reason: why.clone(),
+                };
+                self.run_changed(panel, command, run, &spec.label(), failed);
                 self.refused(panel, vec![run_error(panel, why)]);
             }
         }
@@ -385,6 +429,8 @@ impl Service {
             title: ended.title.clone(),
             going: false,
         }));
+        let state = ended_state(exit, &output.stderr);
+        self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
     }
 
     /// Record how the run `item` ended.

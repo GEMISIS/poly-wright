@@ -260,3 +260,38 @@ fn a_selection_on_one_item_makes_a_slice_run() {
     let bad = handing("storyboard-artist", &["nope"], None);
     assert_eq!(unit.service.slice_of(store, &bad, &selection(rect)), None);
 }
+
+fn scoped() -> Vec<(String, String)> {
+    vec![(SCOPE.to_owned(), "Change only shot/opening.".to_owned())]
+}
+
+#[test]
+fn a_fixed_context_feeds_and_scopes_its_one_item() {
+    let unit = unit();
+    let args = handing("storyboard-artist", &["shot/opening"], Some("shot/opening"));
+    let mut context = scoped();
+    let mut graph = artist_graph();
+    let copy = std::path::Path::new("/c");
+    unit.service
+        .give_context(&task(), (&artist(), &args), copy, &mut context, &mut graph);
+    let desk = desk_of(&unit).unwrap();
+    assert_eq!(desk.fed.keys().collect::<Vec<_>>(), ["shot/opening"]);
+    assert_eq!(desk.scope.mutate_items, ["shot/opening".to_owned()].into());
+    assert!(desk.scope.create_kinds.is_empty());
+    assert_eq!(context.len(), 1, "nothing else fed: {context:?}");
+    // Two items, or no scope input, are not fixed.
+    let two = handing(
+        "storyboard-artist",
+        &["shot/opening", "character/mira"],
+        None,
+    );
+    assert_eq!(fixed_item(&two, &scoped()), None);
+    assert_eq!(fixed_item(&args, &[]), None);
+    assert_eq!(fixed_item(&args, &scoped()), Some("shot/opening"));
+    // A read-only agent fixed to an item still only reads.
+    let mut reader = artist();
+    reader.read_only = true;
+    unit.service
+        .give_context(&task(), (&reader, &args), copy, &mut scoped(), &mut graph);
+    assert_eq!(desk_of(&unit).unwrap().scope, RunScope::default());
+}

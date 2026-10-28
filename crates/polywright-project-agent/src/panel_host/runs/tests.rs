@@ -328,3 +328,120 @@ fn a_run_that_ends_before_it_is_noted_going_leaves_nothing_going() {
     assert_eq!((ask.cwd, ask.timeout_s), (None, None));
     assert!(ask.env.is_empty() && ask.scripts.is_empty());
 }
+
+/// The state of `command/<id>` told to the checks panel next whose word
+/// is `word`.
+fn state_told(unit: &Unit, id: &str, word: &'static str) -> panel_spec::Action {
+    let key = panel_spec::ActionKey::command(&format!("command/{id}"));
+    wait_for(unit, word, |event| match event {
+        Event::Panel(PanelEvent::Actions { panel, actions }) if panel == "checks" => actions
+            .iter()
+            .find(|action| action.key == key && action.state.word() == word)
+            .cloned(),
+        _ => None,
+    })
+}
+
+/// Press Stop beside `command/<id>` on the checks panel.
+fn stop(unit: &Unit, id: &str) {
+    unit.service.panel(PanelCommand::Stop {
+        panel: "checks".to_owned(),
+        action: panel_spec::ActionKey::command(&format!("command/{id}")),
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_buttons_state_follows_its_run_and_stop_stops_it() {
+    let unit = unit_with(
+        AutonomyLevel::Balanced,
+        &[("slow", &["sleep", "30"], "check")],
+    );
+    press(&unit, "slow");
+    let waiting = state_told(&unit, "slow", "waiting");
+    assert_eq!(waiting.title, "Run slow");
+    // Stop while it waits closes its approval.
+    stop(&unit, "slow");
+    state_told(&unit, "slow", "stopped");
+    // Denied is stopped too.
+    press(&unit, "slow");
+    let ask = asked(&unit);
+    unit.service
+        .approve_run("checks", ask.run, RunVerdict::Deny);
+    state_told(&unit, "slow", "stopped");
+    // Going, Stop ends it.
+    press(&unit, "slow");
+    let ask = asked(&unit);
+    unit.service
+        .approve_run("checks", ask.run, RunVerdict::Once);
+    state_told(&unit, "slow", "running");
+    stop(&unit, "slow");
+    state_told(&unit, "slow", "stopped");
+    // Nothing going: Stop does nothing.
+    stop(&unit, "slow");
+    unit.service.stop_panels();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_run_says_why_on_its_button() {
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[
+            (
+                "bad",
+                &[
+                    "sh",
+                    "-c",
+                    "echo first >&2; echo 'no such file' >&2; exit 3",
+                ],
+                "check",
+            ),
+            ("nowhere", &["polywright-no-such-program"], "check"),
+            ("good", &["true"], "check"),
+        ],
+    );
+    press(&unit, "bad");
+    let failed = state_told(&unit, "bad", "failed");
+    assert_eq!(
+        failed.state,
+        ActionState::Failed {
+            reason: "no such file".to_owned()
+        }
+    );
+    press(&unit, "nowhere");
+    let failed = state_told(&unit, "nowhere", "failed");
+    assert!(
+        matches!(&failed.state, ActionState::Failed { reason } if reason.contains("couldn't start")),
+        "{failed:?}"
+    );
+    press(&unit, "good");
+    state_told(&unit, "good", "done");
+}
+
+#[test]
+fn how_a_run_ended_is_said_in_a_line() {
+    let exit = |code: Option<i32>, (success, cancelled, timed_out)| Exit {
+        code,
+        success,
+        cancelled,
+        timed_out,
+        duration_ms: 1,
+    };
+    let failed = |reason: &str| ActionState::Failed {
+        reason: reason.to_owned(),
+    };
+    let ok = exit(Some(0), (true, false, false));
+    assert_eq!(ended_state(&ok, ""), ActionState::Done);
+    let cancelled = exit(None, (false, true, false));
+    assert_eq!(ended_state(&cancelled, ""), ActionState::Stopped);
+    let late = exit(None, (false, false, true));
+    assert_eq!(ended_state(&late, "x"), failed("It ran out of time."));
+    let code = exit(Some(2), (false, false, false));
+    assert_eq!(ended_state(&code, " \n"), failed("It exited with code 2."));
+    let signal = exit(None, (false, false, false));
+    assert_eq!(
+        ended_state(&signal, ""),
+        failed("It was ended by a signal.")
+    );
+}
