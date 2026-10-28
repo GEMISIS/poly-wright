@@ -445,7 +445,7 @@ pub(crate) struct Parts {
     pub(crate) model: crate::model::Model,
     pub(crate) ui_state: crate::views::UiState,
     pub(crate) outbox: Vec<polywright_core::Command>,
-    pub(crate) pipes: crate::screens::project::pipe::PipeViews,
+    pub(crate) panels: crate::screens::project::panels::PanelViews,
     pub(crate) prefs: crate::prefs::Prefs,
     pub(crate) requests: Vec<crate::screens::ShellRequest>,
 }
@@ -461,7 +461,7 @@ impl Parts {
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
-            pipes: &mut self.pipes,
+            panels: &mut self.panels,
             prefs: &mut self.prefs,
             requests: &mut self.requests,
             now: 0.0,

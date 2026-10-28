@@ -23,12 +23,11 @@ mod editor;
 mod files;
 mod filing;
 mod history;
-mod live_view_tests;
 mod media;
 mod menus;
 mod panel_files;
 mod permissions;
-mod pipe;
+mod panels;
 mod refusals;
 mod release;
 mod report;
@@ -212,30 +211,6 @@ pub(crate) struct WebLog {
     pub(crate) stats: Arc<Mutex<pipeui_web::WebStats>>,
     /// When it says it needs another sync.
     pub(crate) wake: Arc<Mutex<Option<f64>>>,
-}
-
-impl WebLog {
-    /// The last pipeui frame it was sent.
-    pub(crate) fn last_pipe(&self) -> pipeui_web::Frame {
-        let frames = self.pipe_frames.lock().expect("pipe frames");
-        frames.last().cloned().expect("a pipeui frame")
-    }
-
-    /// Every signal delivered since the last call.
-    pub(crate) fn take_delivered(&self) -> Vec<(String, String, pipeui_core::payload::Signal)> {
-        std::mem::take(&mut *self.delivered.lock().expect("delivered"))
-    }
-
-    /// Say the view `key` has the keyboard, or none does.
-    pub(crate) fn focus(&self, key: Option<&str>) {
-        *self.focused.lock().expect("focused") = key.map(str::to_owned);
-    }
-
-    /// Say the views `keys` could not be made, for `why`, at the next sync.
-    pub(crate) fn fail(&self, keys: &[&str], why: &str) {
-        let failures = keys.iter().map(|key| ((*key).to_owned(), why.to_owned()));
-        self.failures.lock().expect("failures").extend(failures);
-    }
 }
 
 /// A web host that records what the shell tells it.
@@ -582,7 +557,7 @@ impl Rig {
     }
 
     pub(crate) fn has_label_containing(&self, label: &str) -> bool {
-        self.harness.query_by_label_contains(label).is_some()
+        self.harness.query_all_by_label_contains(label).next().is_some()
     }
 
     pub(crate) fn label_count(&self, label: &str) -> usize {

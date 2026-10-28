@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+
+use panel_spec::slice::SlicePart;
+use panel_spec::{ItemRef, Source};
+use polywright_core::worker::KindView;
+use serde_json::json;
+
+use super::*;
+
+fn items(kind: &str) -> Binding {
+    Binding::new(Source::Items {
+        kind: kind.to_owned(),
+        filter: serde_json::Map::new(),
+    })
+}
+
+fn pictured(id: &str, sha: &str) -> SliceItem {
+    let mut item = SliceItem::new("art", id);
+    item.parts.push(SlicePart {
+        sha256: Some(sha.to_owned()),
+        ..SlicePart::made("content", "a.png", "image/png")
+    });
+    item
+}
+
+#[test]
+fn a_miss_is_pending_and_asked_for_once_then_answered() {
+    let cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    assert_eq!(cache.resolve(&binding, &state), ModelSlice::Pending);
+    assert_eq!(cache.resolve(&binding, &state), ModelSlice::Pending);
+    let Some(PanelCommand::Resolve { panel, requests }) = cache.take_wanted("p") else {
+        panic!("a request");
+    };
+    assert_eq!((panel.as_str(), requests.len()), ("p", 1));
+    assert!(cache.take_wanted("p").is_none(), "asked once");
+    let mut cache = cache;
+    let slice = ModelSlice::Collection {
+        items: vec![pictured("a", "1")],
+    };
+    cache.arrived(vec![(requests[0].key.clone(), slice.clone())]);
+    assert_eq!(cache.resolve(&binding, &state), slice);
+    assert_eq!(cache.items().count(), 1);
+    // Item and asset slices show their item; others show none.
+    let one = Binding::new(Source::Item(ItemRef::parse("art/b")));
+    let key = slice_key(&one, &state);
+    cache.arrived(vec![
+        (key, ModelSlice::Asset { item: pictured("b", "2"), slot: "content".to_owned() }),
+        ("x".to_owned(), ModelSlice::Empty { hint: String::new() }),
+    ]);
+    assert_eq!(cache.items().count(), 2);
+}
+
+#[test]
+fn the_cache_keeps_its_newest_slices() {
+    let mut cache = SliceCache::default();
+    let slices: Vec<(String, ModelSlice)> = (0..MAX_CACHED + 2)
+        .map(|n| (format!("k{n}"), ModelSlice::Pending))
+        .collect();
+    cache.arrived(slices);
+    cache.arrived(vec![("k5".to_owned(), ModelSlice::Pending)]);
+    assert_eq!(cache.slices.len(), MAX_CACHED);
+    assert!(!cache.slices.contains_key("k0"));
+    assert_eq!(cache.order.last().map(String::as_str), Some("k5"));
+}
+
+#[test]
+fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
+    let egui = Context::default();
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    cache.arrived(vec![(
+        slice_key(&binding, &state),
+        ModelSlice::Collection {
+            items: vec![pictured("a", "1")],
+        },
+    )]);
+    let mut pictures = Pictures::default();
+    let mut model = ModelSnapshot::default();
+    model.kinds.insert(
+        "art".to_owned(),
+        KindView {
+            schema: Some(json!({"type": "object"})),
+            policy: EditPolicy::Locked,
+        },
+    );
+    model
+        .pickable
+        .insert("art".to_owned(), vec![("art/a".to_owned(), "A".to_owned())]);
+    {
+        let host = UiHost {
+            cache: &cache,
+            pictures: &pictures,
+            model: &model,
+        };
+        assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
+        assert_eq!(host.kind_schema("none"), None);
+        assert_eq!(host.pickable("art").len(), 1);
+        assert!(host.pickable("none").is_empty());
+        assert_eq!(host.kind_policy("art"), EditPolicy::Locked);
+        assert_eq!(host.kind_policy("none"), EditPolicy::Authored);
+        assert_eq!(host.image("art/a", "content", 64), None);
+        assert_eq!(host.raster("art/a", "content"), None);
+        assert_eq!(host.image_size("art/a", "content"), None);
+        assert_eq!(host.resolve(&binding, &state), cache.resolve(&binding, &state));
+    }
+    let asked = pictures.take_wanted("p");
+    assert_eq!(asked.len(), 1, "asked once for all three");
+    assert!(pictures.take_wanted("p").is_empty());
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: Arc::from(vec![1u8, 2, 3, 4]),
+    };
+    pictures.arrived(&egui, "art/a", "content", Ok(image.clone()));
+    // One never asked for is passed over.
+    pictures.arrived(&egui, "art/z", "content", Ok(image));
+    {
+        let host = UiHost {
+            cache: &cache,
+            pictures: &pictures,
+            model: &model,
+        };
+        assert!(host.image("art/a", "content", 64).is_some());
+        assert_eq!(host.image_size("art/a", "content"), Some([1, 1]));
+    }
+    // The same fingerprint keeps it; another drops it.
+    pictures.follow(&cache);
+    assert_eq!(pictures.pictures.borrow().len(), 1);
+    cache.arrived(vec![(
+        slice_key(&binding, &state),
+        ModelSlice::Collection {
+            items: vec![pictured("a", "2")],
+        },
+    )]);
+    pictures.follow(&cache);
+    assert!(pictures.pictures.borrow().is_empty());
+    // A failed or malformed picture is a placeholder.
+    let host = UiHost {
+        cache: &cache,
+        pictures: &pictures,
+        model: &model,
+    };
+    assert_eq!(host.image("art/a", "content", 64), None);
+    drop(host);
+    let wrong = DecodedImage {
+        width: 2,
+        height: 2,
+        rgba: Arc::from(vec![0u8; 3]),
+    };
+    pictures.arrived(&egui, "art/a", "content", Ok(wrong));
+    let host = UiHost {
+        cache: &cache,
+        pictures: &pictures,
+        model: &model,
+    };
+    assert_eq!(host.raster("art/a", "content"), None);
+    let _ = BTreeMap::<u8, u8>::new();
+}

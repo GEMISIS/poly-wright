@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use polywright_context::Envelope;
+pub use polywright_context::Envelope;
 use serde::{Deserialize, Serialize};
 
 use crate::MARKER_DIR;
