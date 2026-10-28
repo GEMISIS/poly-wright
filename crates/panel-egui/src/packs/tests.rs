@@ -405,6 +405,16 @@ components:
 "#;
 
 #[test]
+fn an_invoke_whose_slice_selection_is_its_bound_item_asks_about_it_once() {
+    let yaml = INVOKE.replace("slice: $region", "slice: $asset");
+    let mut harness = run(&yaml, FakeHost::brand(), Some(with_region()));
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes[0].items, ["brand_asset/logo"]);
+}
+
+#[test]
 fn a_header_invoke_asks_about_the_items_its_slice_selection_holds() {
     let mut harness = run(HEADER_INVOKE, FakeHost::brand(), None);
     harness.run_ok();
