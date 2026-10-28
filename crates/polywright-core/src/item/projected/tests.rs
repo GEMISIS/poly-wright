@@ -628,3 +628,59 @@ fn listing_core_lists_the_projected_items_after_the_stores_own() {
     let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
     assert!(core.load_all_items().is_err());
 }
+
+#[test]
+fn with_core_reads_the_projects_files_as_file_items() {
+    use polywright_context::testing::Seed;
+
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    std::fs::create_dir_all(temp.path().join("scripts")).unwrap();
+    std::fs::write(temp.path().join("scripts/player.gd"), "extends Node\n").unwrap();
+    std::fs::write(temp.path().join("Makefile"), "all:\n").unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin());
+    let key = ItemKey::parse("file/scripts/player.gd").unwrap();
+    let script = core.load_item(&key).unwrap().unwrap();
+    assert_eq!(script.fields["text"], "extends Node\n");
+    // A file whose path is a record id, with no record under it.
+    let make = ItemKey::parse("file/Makefile").unwrap();
+    assert_eq!(
+        core.load_item(&make).unwrap().unwrap().fields["text"],
+        "all:\n"
+    );
+    // A record the store keeps under that id comes first.
+    let mut kept = ItemRecord::new(make.kind.clone(), make.id.clone());
+    kept.fields.insert("title".to_owned(), json!("Kept"));
+    core.save_item(&kept).unwrap();
+    assert_eq!(
+        core.load_item(&make).unwrap().unwrap().fields["title"],
+        "Kept"
+    );
+    let file_kind = KindId::new(kind::FILE).unwrap();
+    let keys: Vec<String> = core
+        .load_items(&file_kind)
+        .unwrap()
+        .iter()
+        .map(|item| item.key().to_string())
+        .collect();
+    assert_eq!(
+        keys,
+        ["file/Makefile", "file/Makefile", "file/scripts/player.gd"]
+    );
+    assert!(
+        core.load_item(&ItemKey::parse("file/gone.gd").unwrap())
+            .unwrap()
+            .is_none()
+    );
+    // Listed with the projected items, never on their own.
+    assert_eq!(core.load_all_items().unwrap().len(), 1);
+    let listing = WithCore::new(Arc::clone(&store), MimeRegistry::builtin()).listing_core();
+    assert_eq!(listing.load_all_items().unwrap().len(), 3);
+    // A store not on disk has no files.
+    let memory: Arc<dyn StateStore> = Arc::new(MemoryStateStore::default());
+    let core = WithCore::new(memory, MimeRegistry::builtin());
+    assert!(core.load_item(&key).unwrap().is_none());
+    assert!(core.load_items(&file_kind).unwrap().is_empty());
+}

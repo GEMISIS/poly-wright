@@ -370,23 +370,27 @@ fn invoke_says_why_it_is_off() {
             .query_by_label("This button names no agent")
             .is_some()
     );
-    // Nothing bound.
+}
+
+#[test]
+fn an_invoke_with_nothing_bound_asks_with_no_item() {
     let mut empty = FakeHost::brand();
     empty
         .items
         .retain(|key, _| !key.starts_with("brand_asset/"));
-    let harness = run(INVOKE, empty, None);
+    let mut harness = run(INVOKE, empty, None);
     assert!(
-        harness
-            .query_by_label(crate::packs::invoke::NOTHING_TO_ASK)
-            .is_some()
-    );
-    assert!(
-        harness
+        !harness
             .get_by_label("Make it")
             .accesskit_node()
             .is_disabled()
     );
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert!(out.invokes[0].items.is_empty());
+    assert!(!out.invokes[0].only);
 }
 
 const HEADER_INVOKE: &str = r#"
@@ -419,11 +423,6 @@ fn an_invoke_whose_slice_selection_is_its_bound_item_asks_about_it_once() {
 fn a_header_invoke_asks_about_the_items_its_slice_selection_holds() {
     let mut harness = run(HEADER_INVOKE, FakeHost::brand(), None);
     harness.run_ok();
-    assert!(
-        harness
-            .query_by_label(crate::packs::invoke::NOTHING_TO_ASK)
-            .is_none()
-    );
     harness.get_by_label("Make it").click();
     harness.run_ok();
     let out = harness.state_mut().taken();

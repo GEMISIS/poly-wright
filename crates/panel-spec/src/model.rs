@@ -76,6 +76,25 @@ pub struct KindInfo {
     pub policy: EditPolicy,
 }
 
+/// What an agent reads and makes, by kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentKinds {
+    /// The kinds it consumes.
+    pub consumes: Vec<String>,
+    /// The kinds it produces.
+    pub produces: Vec<String>,
+}
+
+impl AgentKinds {
+    /// Whether it reads or makes items of `kind`.
+    pub fn handles(&self, kind: &str) -> bool {
+        self.consumes
+            .iter()
+            .chain(&self.produces)
+            .any(|own| own == kind)
+    }
+}
+
 impl KindInfo {
     /// An authored kind with this record shape and no parts or links.
     pub fn new(record: Shape) -> Self {
@@ -141,6 +160,20 @@ pub trait ModelInfo {
         self.item_kind(key).is_some()
     }
 
+    /// The type of the file in `slot` of the item `key` as it is now (a
+    /// project file's `text/plain`), when the model knows it: a binding to
+    /// that one file is checked against it, not against all its slot
+    /// accepts.
+    fn item_part_mime(&self, _key: &str, _slot: &str) -> Option<String> {
+        None
+    }
+
+    /// What the agent `id` reads and makes: the kinds it consumes and
+    /// those it produces, or `None` when the model doesn't know it.
+    fn agent_kinds(&self, _id: &str) -> Option<AgentKinds> {
+        None
+    }
+
     /// Kind ids near `id`, nearest first.
     fn near_kinds(&self, id: &str) -> Vec<String> {
         suggest::near_owned(id, &self.kind_ids())
@@ -164,6 +197,10 @@ pub struct MemoryModel {
     pub panels: BTreeMap<String, String>,
     /// The agents, once any is added.
     pub agents: Option<Vec<String>>,
+    /// Each item's file type, by item key and slot.
+    pub item_parts: BTreeMap<(String, String), String>,
+    /// What each agent reads and makes, by its id.
+    pub agent_kinds: BTreeMap<String, AgentKinds>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -197,6 +234,19 @@ impl MemoryModel {
         self.agents.get_or_insert_with(Vec::new).push(id.to_owned());
         self
     }
+
+    /// With the agent `id`, which consumes and produces `kinds`.
+    pub fn with_agent_kinds(mut self, id: &str, kinds: AgentKinds) -> Self {
+        self.agent_kinds.insert(id.to_owned(), kinds);
+        self.with_agent(id)
+    }
+
+    /// With the file in `slot` of the item `key` of type `mime`.
+    pub fn with_item_part(mut self, key: &str, slot: &str, mime: &str) -> Self {
+        self.item_parts
+            .insert((key.to_owned(), slot.to_owned()), mime.to_owned());
+        self
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -226,6 +276,16 @@ impl ModelInfo for MemoryModel {
 
     fn agents(&self) -> Option<Vec<String>> {
         self.agents.clone()
+    }
+
+    fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
+        self.item_parts
+            .get(&(key.to_owned(), slot.to_owned()))
+            .cloned()
+    }
+
+    fn agent_kinds(&self, id: &str) -> Option<AgentKinds> {
+        self.agent_kinds.get(id).cloned()
     }
 }
 

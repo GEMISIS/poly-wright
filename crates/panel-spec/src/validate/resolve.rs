@@ -30,6 +30,13 @@ impl Check<'_> {
         let mut resolved = self.source(&binding.source, at)?;
         if let Some(slot) = &binding.asset {
             resolved = self.asset(resolved, slot, at)?;
+            // One item's file is checked as the type it is now.
+            if let (Source::Item(ItemRef::Key(key)), Shape::Asset(_)) =
+                (&binding.source, &resolved.shape)
+                && let Some(mime) = self.model.item_part_mime(key, slot)
+            {
+                resolved.shape = Shape::asset(&mime);
+            }
         }
         for step in &binding.transform {
             let at = at.clone().pack(step.id.clone());

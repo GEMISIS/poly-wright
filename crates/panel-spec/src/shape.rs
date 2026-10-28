@@ -207,8 +207,10 @@ fn fits(accepts: &Shape, actual: &Shape, path: &str) -> Result<(), Mismatch> {
             (Some(want), Some(have)) if want == have => Ok(()),
             _ => Err(miss()),
         },
+        // A file of any type might be the one wanted: it is checked when
+        // it is shown, not refused here.
         (Shape::Asset(want), Shape::Asset(have)) => {
-            if want.covers(have) {
+            if want.covers(have) || *have == MimePattern::Any {
                 Ok(())
             } else {
                 Err(miss())

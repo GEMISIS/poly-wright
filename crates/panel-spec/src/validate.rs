@@ -24,6 +24,7 @@
 //!
 //! Unknown ids come with near-match suggestions.
 
+mod notes;
 mod resolve;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +100,7 @@ pub fn validate_all(
     for (label, instance) in spec.instances() {
         check.instance(&label, instance);
     }
+    check.header_notes();
     check.out
 }
 
@@ -712,6 +714,10 @@ impl Check<'_> {
             Some(item) => self.invoke_item(item, at),
             None => resolved.and_then(|r| r.kind.clone()),
         };
+        let subjectless = attached.param_str("item").is_none()
+            && attached.param_str("slice").is_none()
+            && resolved.is_none();
+        self.agent_fit(attached, kind.as_deref(), subjectless, at);
         let Some(slot) = attached.param_str("slot") else {
             return;
         };

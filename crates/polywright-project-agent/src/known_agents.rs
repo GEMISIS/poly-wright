@@ -49,6 +49,14 @@ impl ModelInfo for KnownAgents<'_> {
     fn agents(&self) -> Option<Vec<String>> {
         Some(self.agents.clone())
     }
+
+    fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
+        self.model.item_part_mime(key, slot)
+    }
+
+    fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
+        self.model.agent_kinds(id)
+    }
 }
 
 /// The built-in agents' ids and those of the project's own agents in

@@ -9,7 +9,10 @@
 //!   context: that key, or what the `$selection` it names holds, and its
 //!   `slot`; the run is fed exactly that and may change only it
 //!   ([`InvokeRequest::only`]). Without one, it asks about what its
-//!   component is bound to, with a `slice` selection's items.
+//!   component is bound to, with a `slice` selection's items; with none
+//!   of those (a header button, an empty list), it asks with no item, and
+//!   the agent works from the request (makes new ones, or works on the
+//!   project).
 //! - **Prompt.** A preset `prompt` starts in one click. Without one, the
 //!   click asks for it first: a field (its placeholder the `hint`) with
 //!   Start and Cancel.
@@ -38,8 +41,6 @@ use crate::packs::{pack_state, reason};
 pub const ASK: &str = "Ask";
 /// What the run button says when the pack names no label.
 pub const RUN: &str = "Run";
-/// Why a disabled ask button is off when nothing is bound.
-pub const NOTHING_TO_ASK: &str = "Nothing here to ask about yet";
 /// Why a disabled ask button is off when its selection is empty and the
 /// selection names no kind.
 pub const SELECT_ONE: &str = "Select one first";
@@ -292,8 +293,6 @@ impl ControllerPack for Invoke {
             Some("This button names no agent".to_owned())
         } else if request.items.is_empty() && only {
             Some(select_first(cx))
-        } else if request.items.is_empty() {
-            Some(NOTHING_TO_ASK.to_owned())
         } else {
             None
         };

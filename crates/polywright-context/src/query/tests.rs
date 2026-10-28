@@ -527,3 +527,24 @@ fn a_small_json_part_carries_its_content() {
     // A store not on disk reads no file.
     assert_eq!(slice_item(&gone, &catalog, None).parts[0].value, None);
 }
+
+#[test]
+fn a_project_file_read_as_an_item_is_made_without_hashing_it_again() {
+    let p = project();
+    let catalog = p.store.catalog().unwrap();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    p.file("scripts/a.gd", b"extends Node\n");
+    let path = panel_spec::path::ProjectPath::new("scripts/a.gd").unwrap();
+    let part = crate::item::PartRef::detect("content", path, b"old bytes".to_vec(), &registry);
+    let file = crate::kind::KindId::new(crate::kind::FILE).unwrap();
+    let mut record = ItemRecord::new(file, crate::ids::ItemId("scripts/a.gd".into()));
+    record.parts.push(part.clone());
+    // Its part describes the file as it is: made, whatever it hashes to.
+    let shown = slice_item(&record, &catalog, Some(p.root()));
+    assert_eq!(shown.parts[0].status, PartStatus::Made);
+    // A file record elsewhere is checked as any part is.
+    let mut other = ItemRecord::new(record.kind.clone(), crate::ids::ItemId("other".into()));
+    other.parts.push(part);
+    let shown = slice_item(&other, &catalog, Some(p.root()));
+    assert_eq!(shown.parts[0].status, PartStatus::Stale);
+}

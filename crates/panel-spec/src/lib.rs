@@ -43,7 +43,7 @@ pub use action::{Action, ActionKey, ActionState, ActionTarget};
 pub use binding::{Binding, ItemRef, Source, TransformStep};
 pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
 pub use error::{ErrorCode, PanelError, Severity, Where};
-pub use model::{EditPolicy, KindInfo, ModelInfo};
+pub use model::{AgentKinds, EditPolicy, KindInfo, ModelInfo};
 pub use shape::Shape;
 pub use slice::{Actor, ModelSlice, Mutation, MutationKind, Origin, ViewState};
 pub use spec::{ComponentInstance, Layout, PackRef, PanelSpec, SelectionDecl};

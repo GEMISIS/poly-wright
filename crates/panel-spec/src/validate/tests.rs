@@ -889,3 +889,35 @@ fn an_item_selection_nothing_picks_gets_a_note_not_an_error() {
         vec![]
     );
 }
+
+#[test]
+fn one_project_files_content_is_checked_as_the_type_it_is() {
+    use crate::shape::Shape;
+    let model = MemoryModel::new()
+        .with_kind(
+            "file",
+            crate::model::KindInfo::new(Shape::record([("path", Shape::Text)]))
+                .part("content", "*/*"),
+        )
+        .with_item("file/scripts/player.gd")
+        .with_item("file/art/hero.png")
+        .with_item_part("file/scripts/player.gd", "content", "text/plain")
+        .with_item_part("file/art/hero.png", "content", "image/png");
+    let check = |bind: &str| {
+        let yaml = format!(
+            "panel_id: p\ntitle: P\nlayout: main\nselections:\n  file: {{kind: file}}\ncomponents:\n  - slot: main\n    component: view.text_doc\n    bind: {bind}\n"
+        );
+        let spec = parse_panel(&yaml).unwrap();
+        validate(&spec, &Catalog::builtin(), &model)
+    };
+    // A script shows as text; a picture can't.
+    assert_eq!(
+        check("{item: file/scripts/player.gd, asset: content}"),
+        vec![]
+    );
+    let refused = check("{item: file/art/hero.png, asset: content}");
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert_eq!(refused[0].code, ErrorCode::ShapeMismatch);
+    // A file picked at run time might be either: shown, or said it can't.
+    assert_eq!(check("{item: $file, asset: content}"), vec![]);
+}

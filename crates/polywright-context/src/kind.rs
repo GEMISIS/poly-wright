@@ -495,8 +495,15 @@ fn core_defs() -> Vec<KindDef> {
         core(
             FILE,
             "File",
-            "A file in the project, in any format.",
-            None,
+            "A file in the project, in any format: file/<its path>, such as file/src/main.rs. \
+             Its content is typed by what it holds (a script is text, a .png a picture).",
+            Some(json!({"type": "object", "properties": {
+                "path": string(),
+                "name": string(),
+                "size": {"type": "integer"},
+                "text": string(),
+                "truncated": {"type": "boolean"},
+            }})),
             vec![slot("content", &["*/*"], false, "The file itself.")],
             vec![],
         ),
