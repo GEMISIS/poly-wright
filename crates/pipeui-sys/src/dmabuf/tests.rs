@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::os::fd::AsRawFd;
 
 use pipeui_surface::model::Size;

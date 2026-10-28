@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::os::unix::net::{UnixListener, UnixStream};
 
 use super::*;

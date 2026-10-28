@@ -3,6 +3,8 @@
 //! slot into a host-owned Rgba8Unorm texture, and [`read_rgba`], the CPU
 //! readback behind snapshots. All safe wgpu.
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 
 use pipeui_surface::Canvas;

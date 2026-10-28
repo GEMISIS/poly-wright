@@ -57,7 +57,7 @@ fn sound(name: &str, bytes: &[u8]) -> Result<TrackInfo, String> {
     let path = folder.path().join(name);
     std::fs::write(&path, bytes).unwrap();
     let extension = name.rsplit('.').next().unwrap();
-    decode(File::open(path).unwrap(), extension)
+    decode(Box::new(File::open(path).unwrap()), extension, LIMITS)
 }
 
 #[test]
@@ -339,6 +339,10 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     {
         use std::os::unix::fs::PermissionsExt;
         let noise = root.join("audio/noise.wav");
+        // Changed since it was read, so it is opened again.
+        let file = File::options().write(true).open(&noise).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
         let locked = std::fs::Permissions::from_mode(0o000);
         std::fs::set_permissions(&noise, locked).unwrap();
         let error = load(root, store, "clip/noise", "content").unwrap_err();
@@ -413,20 +417,48 @@ fn a_working_copys_image_layer_is_decoded_for_its_panel() {
     assert!(layer(&store, "clip/gone", "content", "x").is_err());
 }
 
-/// A movie that fails its `fail`th read or seek.
+/// A movie that fails its `fail`th read or seek, and every one after when
+/// `sticky`.
 struct Failing {
     file: Cursor<Vec<u8>>,
     fail: usize,
+    sticky: bool,
 }
 
 impl Failing {
-    /// Count one read or seek, failing the `fail`th.
-    fn count(&mut self) -> io::Result<()> {
-        self.fail -= 1;
-        match self.fail {
-            0 => Err(io::Error::other("the disk went away")),
-            _ => Ok(()),
+    /// A movie of `bytes` that fails only its `fail`th read or seek.
+    fn once(bytes: Vec<u8>, fail: usize) -> Self {
+        let file = Cursor::new(bytes);
+        Self {
+            file,
+            fail,
+            sticky: false,
         }
+    }
+
+    /// Count one read or seek, failing the `fail`th (and on, when sticky).
+    fn count(&mut self) -> io::Result<()> {
+        match self.fail {
+            0 if !self.sticky => Ok(()),
+            0 | 1 => {
+                self.fail = 0;
+                Err(io::Error::other("the disk went away"))
+            }
+            _ => {
+                self.fail -= 1;
+                Ok(())
+            }
+        }
+    }
+}
+
+impl MediaSource for Failing {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.file.get_ref().len() as u64)
     }
 }
 
@@ -449,16 +481,10 @@ fn a_movie_that_cant_be_read_says_so() {
     let movie = mp4_box(b"moov", &mvhd0(1_000, 4_000));
     // The end, the box's place, its head, the header's place, the header.
     for fail in 1..=7 {
-        let mut file = Failing {
-            file: Cursor::new(movie.clone()),
-            fail,
-        };
+        let mut file = Failing::once(movie.clone(), fail);
         assert!(movie_duration(&mut file).is_err(), "failing at {fail}");
     }
-    let mut whole = Failing {
-        file: Cursor::new(movie),
-        fail: 100,
-    };
+    let mut whole = Failing::once(movie, 100);
     assert_eq!(movie_duration(&mut whole).unwrap(), Some(4_000));
 }
 
@@ -497,4 +523,216 @@ fn a_sound_that_does_not_say_how_fast_it_plays_is_refused() {
         sound("x.wav", &silent).unwrap_err(),
         "it doesn't say how fast it plays"
     );
+}
+
+/// A box of `kind` whose 64-bit size says `size`, holding `body`.
+fn big_box(kind: &[u8; 4], size: u64, body: &[u8]) -> Vec<u8> {
+    let mut out = 1_u32.to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(&size.to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+#[test]
+fn crafted_box_sizes_and_lengths_never_overflow() {
+    let header = mvhd0(1_000, 4_000);
+    // A free box claiming nearly all of a 64-bit file hides what follows.
+    let free = big_box(b"free", 0xFFFF_FFFF_FFFF_FFF0, &[]);
+    assert_eq!(length([free, mp4_box(b"moov", &header)].concat()), None);
+    // A moov claiming more than the file is read to the file's end.
+    let moov = big_box(b"moov", u64::MAX, &header);
+    assert_eq!(length(moov), Some(4_000));
+    let wide = [u32::MAX.to_be_bytes().to_vec(), b"moov".to_vec(), header].concat();
+    assert_eq!(length(wide), Some(4_000));
+    // A version 1 length too long to count in milliseconds is no length.
+    let mut body = vec![1_u8, 0, 0, 0];
+    body.extend_from_slice(&[0; 16]);
+    body.extend_from_slice(&1_u32.to_be_bytes());
+    body.extend_from_slice(&u64::MAX.to_be_bytes());
+    assert_eq!(length(mp4_box(b"moov", &mp4_box(b"mvhd", &body))), None);
+}
+
+#[test]
+fn a_movie_header_that_fails_to_read_does_not_hide_its_soundtrack() {
+    // The header's first seek fails; the soundtrack still reads.
+    let clip = fixture("clip.mp4");
+    let info = movie_info(Box::new(Failing::once(clip.clone(), 1)), "mp4");
+    assert!(info.duration_ms.unwrap() > 900, "{info:?}");
+    assert!(!info.peaks.is_empty());
+    // Nothing reads at all: neither a length nor a waveform.
+    let dead = Failing {
+        file: Cursor::new(clip),
+        fail: 1,
+        sticky: true,
+    };
+    assert_eq!(movie_info(Box::new(dead), "mp4"), TrackInfo::default());
+}
+
+/// A sound whose reads fail once `left` bytes have been read.
+struct Breaking {
+    file: Cursor<Vec<u8>>,
+    left: usize,
+}
+
+impl Read for Breaking {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::Error::other("the disk went away"));
+        }
+        let room = out.len().min(self.left);
+        let read = self.file.read(&mut out[..room])?;
+        self.left -= read;
+        Ok(read)
+    }
+}
+
+impl Seek for Breaking {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl MediaSource for Breaking {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.file.get_ref().len() as u64)
+    }
+}
+
+#[test]
+fn a_read_that_fails_partway_is_an_error_not_a_short_sound() {
+    // Far longer than the stream reads ahead, so the break comes mid-sound.
+    let wav = riff(&[
+        (b"fmt ", fmt(1, 1, 8_000, 16, false)),
+        (b"data", vec![0; 1_000_000]),
+    ]);
+    let left = wav.len() / 2;
+    let breaking = Breaking {
+        file: Cursor::new(wav),
+        left,
+    };
+    let error = decode(Box::new(breaking), "wav", LIMITS).unwrap_err();
+    assert!(error.contains("couldn't be read to the end"), "{error}");
+}
+
+#[test]
+fn a_sound_too_long_to_read_is_refused_not_read_for_ever() {
+    let long = riff(&[
+        (b"fmt ", fmt(1, 1, 8_000, 16, false)),
+        (b"data", vec![0; 64_000]),
+    ]);
+    let read = |limits| {
+        let file = Cursor::new(long.clone());
+        decode(Box::new(file), "wav", limits)
+    };
+    let few = Limits {
+        packets: 1,
+        ..LIMITS
+    };
+    assert_eq!(read(few).unwrap_err(), "it is too long to read");
+    let none = Limits {
+        budget: Duration::ZERO,
+        ..LIMITS
+    };
+    assert_eq!(read(none).unwrap_err(), "it is too long to read");
+    assert_eq!(read(LIMITS).unwrap().duration_ms, Some(4_000));
+}
+
+#[test]
+fn a_sound_whose_rate_changes_is_counted_at_each_rate() {
+    // A second at 1 kHz, a second at 48 kHz, then half a second at 1 kHz:
+    // one rate for all of it would make this 49.5 s.
+    let mut clock = Clock::default();
+    clock.add(1_000, 1_000);
+    clock.add(48_000, 48_000);
+    clock.add(500, 1_000);
+    assert_eq!(clock.ms(), 2_500);
+    assert_eq!(Clock::default().ms(), 0);
+}
+
+#[test]
+fn an_unchanged_file_is_read_once_and_a_changed_one_again() {
+    let wav = riff(&[
+        (b"fmt ", fmt(1, 1, 1_000, 8, false)),
+        (b"data", vec![255; 500]),
+    ]);
+    let unit = clips(&[("kept", "audio/kept.wav", &wav)]);
+    let (root, store) = (&unit.service.project.root, unit.service.model());
+    let path = root.join("audio/kept.wav");
+    let first = load(root, store, "clip/kept", "content").unwrap();
+    assert_eq!(first.duration_ms, Some(500));
+    // The same length and time: the kept timeline, not a fresh read.
+    let when = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::write(&path, vec![0_u8; wav.len()]).unwrap();
+    let file = File::options().write(true).open(&path).unwrap();
+    file.set_modified(when).unwrap();
+    assert_eq!(load(root, store, "clip/kept", "content").unwrap(), first);
+    // A new time is a new file, read again.
+    file.set_modified(when + Duration::from_secs(5)).unwrap();
+    assert!(load(root, store, "clip/kept", "content").is_err());
+}
+
+#[test]
+fn only_the_last_few_timelines_are_kept() {
+    let wav = riff(&[
+        (b"fmt ", fmt(1, 1, 1_000, 8, false)),
+        (b"data", vec![255; 100]),
+    ]);
+    let names: Vec<(String, String)> = (0..=MAX_KEPT)
+        .map(|n| (format!("many{n}"), format!("audio/many{n}.wav")))
+        .collect();
+    let files: Vec<(&str, &str, &[u8])> = names
+        .iter()
+        .map(|(id, path)| (id.as_str(), path.as_str(), wav.as_slice()))
+        .collect();
+    let unit = clips(&files);
+    let (root, store) = (&unit.service.project.root, unit.service.model());
+    for (id, _) in &names {
+        load(root, store, &format!("clip/{id}"), "content").unwrap();
+    }
+    let kept = lock(&KEPT);
+    assert!(kept.len() <= MAX_KEPT);
+    let newest = root.join(&names[MAX_KEPT].1);
+    assert!(kept.iter().any(|(print, _)| print.path == newest));
+}
+
+#[test]
+fn a_sound_in_a_codec_nobody_decodes_is_refused() {
+    // Apple Lossless in an M4A: the container reads, the codec doesn't.
+    let error = sound("alac.m4a", &fixture("alac.m4a")).unwrap_err();
+    assert!(
+        error.starts_with("it isn't a sound PolyWright reads"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_named_like_a_sound_is_never_opened() {
+    let unit = clips(&[("pipe", "audio/pipe.mp3", b"")]);
+    let root = unit.service.project.root.clone();
+    let pipe = root.join("audio/pipe.mp3");
+    std::fs::remove_file(&pipe).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = send.send(load(&root, unit.service.model(), "clip/pipe", "content"));
+        });
+        let read = answer.recv_timeout(Duration::from_secs(10));
+        // Unblock a reader stuck on the FIFO, so the scope can end.
+        if read.is_err() {
+            let _ = std::fs::write(&pipe, b"");
+        }
+        let error = read.expect("load blocked on a FIFO").unwrap_err();
+        assert!(error.contains("isn't a file"), "{error}");
+    });
 }
