@@ -435,8 +435,11 @@ impl AnimationJob {
                 .iter()
                 .find(|s| s.name == plan.name)?
                 .frames;
-            let length = frames.len();
-            (length > 1).then(|| &frames[(plan.frames[0] as usize + length - 2) % length])
+            // The frame before the first drawn: the state's last before
+            // its first, and never the frame drawn itself.
+            let (length, first) = (frames.len(), plan.frames[0] as usize);
+            let before = (first + length).checked_sub(2)?.checked_rem(length)?;
+            (before + 1 != first).then(|| &frames[before])
         });
         if let Some(frame) = before {
             seeds.push((format!("{STAGING}/{PREVIOUS}"), encode(frame)));

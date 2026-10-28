@@ -272,6 +272,20 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
     assert_eq!(names(job.seeds(&lone)), [".pw-animation/key.png"]);
     let job = plan(&ask(Some(1)), Some(&index(3, false))).unwrap();
     assert!(job.seeds(&Animation::default()).is_empty());
+    // The frames a state of one frame lacks are drawn from that one.
+    let rest = AnimationAsk {
+        state: Some("walk".to_owned()),
+        missing: true,
+        ..AnimationAsk::default()
+    };
+    let job = plan(&rest, Some(&index(1, true))).unwrap();
+    let seeds = job.seeds(&lone);
+    assert_eq!(seeds[1].0, ".pw-animation/previous.png");
+    assert_eq!(seeds[1].1, super::super::files::encode(&frame(1)));
+    // A state the part has no frame of is no frame to draw from.
+    let mut bare = lone.clone();
+    bare.states[0].frames.clear();
+    assert_eq!(names(job.seeds(&bare)), [".pw-animation/key.png"]);
 }
 
 #[test]
