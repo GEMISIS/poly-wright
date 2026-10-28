@@ -350,6 +350,12 @@ fn a_batch_left_by_a_restart_waits_for_the_user_and_can_go_again() {
     unit.service.resolve_stale(HERO, PICTURE, true);
     unit.rig.backend.wait_started(1);
     assert!(unit.service.pending_conflicts()[0].batch.is_some());
+    // Its run still going, it keeps it.
+    unit.service.tidy();
+    assert!(unit.service.pending_conflicts()[0].batch.is_some());
+    // A stale copy stays when a task's held changes are forgotten.
+    unit.service.forget_held("task_9");
+    assert_eq!(open(&unit).len(), 1);
     // PolyWright closed: the run is gone from the records.
     let mut run = batch_run(&unit);
     run.status = TaskStatus::Failed {

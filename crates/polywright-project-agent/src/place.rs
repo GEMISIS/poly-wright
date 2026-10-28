@@ -468,8 +468,8 @@ impl Service {
             }
             Err(Refusal::PossibleDuplicate { candidates }) => {
                 let kind = envelope.mutation.subject().to_owned();
-                match (envelope.on_duplicate, internal(store, &kind)) {
-                    (OnDuplicate::Ask, true) => {
+                match (envelope.on_duplicate, internal(store, &kind), conversation) {
+                    (OnDuplicate::Ask, true, _) => {
                         let decided = envelope.clone().on_duplicate(decided(&candidates));
                         return self.place_proposal(
                             run,
@@ -480,19 +480,15 @@ impl Service {
                             settled,
                         );
                     }
-                    (_, _) if conversation.is_none() => {
-                        return self.to_inbox(run, envelope, note, settled);
-                    }
-                    _ => {
+                    (_, _, None) => return self.to_inbox(run, envelope, note, settled),
+                    (_, _, Some(conversation)) => {
                         let keys: Vec<String> =
                             candidates.into_iter().map(|c| c.existing).collect();
                         let question = duplicate_question(&envelope, &keys);
                         // Kept, then asked at once: the change leaves the
                         // run's staged list only once both are done.
                         self.duplicates().ask(question.id.clone(), envelope);
-                        if let Some(conversation) = conversation {
-                            self.ask_duplicate(conversation, &question);
-                        }
+                        self.ask_duplicate(conversation, &question);
                         settled.asked.push(question);
                     }
                 }

@@ -254,6 +254,40 @@ mod tests {
         };
         *subject_mut(&mut link).unwrap() = "a/2".to_owned();
         assert_eq!(link.subject(), "a/2");
+        let item = || "a/1".to_owned();
+        let layer = panel_spec::slice::EditLayer {
+            id: "l".to_owned(),
+            kind: panel_spec::slice::LayerKind::Strokes,
+            payload: json!({}),
+            visible: true,
+        };
+        let others = [
+            Mutation::RemoveLink {
+                from: item(),
+                link: "l".to_owned(),
+                to: "b/1".to_owned(),
+            },
+            Mutation::SetAsset {
+                item: item(),
+                slot: "s".to_owned(),
+                path: "p.png".to_owned(),
+            },
+            Mutation::DeleteItem { item: item() },
+            Mutation::Annotate {
+                item: item(),
+                note: "n".to_owned(),
+                region: None,
+            },
+            Mutation::AddEditLayer {
+                item: item(),
+                slot: "s".to_owned(),
+                layer,
+            },
+        ];
+        for mut other in others {
+            *subject_mut(&mut other).unwrap() = "a/2".to_owned();
+            assert_eq!(other.subject(), "a/2");
+        }
         let mut create = Mutation::CreateItem {
             kind: "note".to_owned(),
             id: None,

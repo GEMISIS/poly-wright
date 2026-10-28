@@ -464,13 +464,9 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
 type Asked = (Mutation, OnDuplicate, Placement, String);
 
 /// The mutation the propose tool `name` asks for with `args`.
+/// A slice run is never answered one but `propose_annotate`: its access
+/// gives it no other ([`tool_names`]).
 fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
-    if run.desk.slice.is_some() && name != "propose_annotate" {
-        return Err(PanelError::new(
-            ErrorCode::OutOfScope,
-            format!("this run replaces its selection only: hand it back with {REPLACE_TOOL}"),
-        ));
-    }
     let placement = match args["placement"].as_str() {
         Some("review") => Placement::Review,
         Some("direct") => Placement::Direct,

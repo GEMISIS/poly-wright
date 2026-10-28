@@ -261,10 +261,14 @@ fn only_the_runs_own_items_in_its_scope_take_a_file() {
 #[test]
 fn an_item_of_an_unknown_kind_or_a_file_that_is_gone_is_passed_over() {
     let (unit, dir) = rig(None);
-    // An item whose kind the project doesn't have.
+    // An item whose kind the project doesn't have, or keeps no files of.
     let store = FsStateStore::new(&dir);
     let ghost = ItemRecord::new(kind("ghost"), ItemId("boo".to_string()));
     store.save_item(&ghost).unwrap();
+    let note: KindDef = toml::from_str("id = \"note\"\nname = \"Note\"\n").unwrap();
+    unit.rig.store.inner.save_kind(&note).unwrap();
+    let loose = ItemRecord::new(kind("note"), ItemId("loose".to_string()));
+    store.save_item(&loose).unwrap();
     // The task says it wrote the map, but the file isn't there.
     unit.rig.lander.set_changes(
         &task(),

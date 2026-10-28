@@ -138,7 +138,8 @@ fn put_back(full: &std::path::Path, before: Option<&[u8]>) {
         None => std::fs::remove_file(full),
     };
     if let Err(error) = restored {
-        tracing::warn!(%error, file = %full.display(), "a refused save's file could not be put back");
+        let file = full.display();
+        tracing::warn!(%error, %file, "a refused save's file could not be put back");
     }
 }
 

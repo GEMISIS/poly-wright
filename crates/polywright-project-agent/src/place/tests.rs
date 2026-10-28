@@ -784,10 +784,27 @@ fn a_parked_output_is_guarded_by_its_items_version_then() {
         proposal(title("shot/opening", "Parked")),
         Placement::Review,
     );
+    // One the run pinned keeps the version it was given.
+    propose(
+        &unit,
+        proposal(title("shot/opening", "Pinned")).base(0),
+        Placement::Review,
+    );
     unit.service.place_run(RUN, None);
     let entries = inbox::read(&unit.service.project.root).unwrap();
     let version = load(&unit, "shot/opening").unwrap().version;
     assert_eq!(entries[0].proposal.base_version, Some(version));
+    assert_eq!(entries[1].proposal.base_version, Some(0));
+    // A change placed from the run is the run's too.
+    let placed = Envelope::new(
+        title("shot/opening", "x"),
+        Actor::System,
+        Origin::Placement {
+            run: RUN.to_owned(),
+        },
+    );
+    assert!(from_run(&placed, RUN));
+    assert!(!from_run(&placed, "other"));
 }
 
 #[test]

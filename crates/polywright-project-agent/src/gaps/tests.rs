@@ -249,6 +249,10 @@ components:
     component: view.table
     bind: { linked: [\"enemy/a\", friends] }
     controllers: [ctl.field_edit]
+  - slot: f
+    component: view.table
+    bind: { linked: [$ghost, friends] }
+    controllers: [ctl.field_edit]
 ";
 
 #[test]
