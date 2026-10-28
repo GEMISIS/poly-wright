@@ -307,3 +307,22 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
         result.notes
     );
 }
+
+#[test]
+fn a_piece_planned_as_jpeg_lands_as_jpeg() {
+    let (unit, dir) = rig();
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].image = None;
+    kinds[0].parts[0].accepts = vec!["image/jpeg".to_owned()];
+    for kind in &kinds {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let mut asked = job(&[], false);
+    asked.pieces.truncate(1);
+    asked.pieces[0].path = "art/tiles/pond-tiles.jpg".to_owned();
+    stage(&dir, &[("1.png", drawn(32))]);
+    let (_, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None);
+    let bytes = std::fs::read(dir.join("art/tiles/pond-tiles.jpg")).unwrap();
+    assert_eq!(&bytes[..2], [0xFF, 0xD8], "a JPEG");
+}

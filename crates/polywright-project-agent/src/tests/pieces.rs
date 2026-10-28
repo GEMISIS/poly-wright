@@ -186,3 +186,22 @@ fn a_saved_design_making_two_kinds_one_after_another_branches_when_it_runs() {
     assert!(leads("brief_and_style", "make_tiles"));
     h.stop();
 }
+
+#[test]
+fn a_dispatch_for_more_pieces_than_a_task_draws_is_refused_before_it_starts() {
+    let rig = Rig::new(Vec::new());
+    for kind in hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    rig.store.inner.save_specialist(&sprite_artist()).unwrap();
+    let unit = rig.unit();
+    let copy = tempfile::tempdir().unwrap();
+    let args = polywright_backend::tools::DispatchArgs {
+        slot: Some("tiles".to_owned()),
+        count: Some(99),
+        ..handing("sprite-artist", &[], Some("tileset/pond-tiles"))
+    };
+    let graph = sprite_artist().graph;
+    let refused = unit.service.hand_items(&args, &graph, copy.path());
+    assert!(refused.unwrap_err().contains("1 to 24"));
+}
