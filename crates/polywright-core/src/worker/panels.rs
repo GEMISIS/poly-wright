@@ -115,6 +115,14 @@ pub enum PanelCommand {
         /// The button's work.
         action: ActionKey,
     },
+    /// The user asked whether `agents` can run now (Check again beside an
+    /// agent button that can't): checked again, nothing started.
+    CheckAgents {
+        /// The panel.
+        panel: String,
+        /// The agents, by id.
+        agents: Vec<String>,
+    },
     /// The user asked the Project Agent to fix the panel's problems.
     AskFix {
         /// The panel.
@@ -494,6 +502,10 @@ pub struct ModelSnapshot {
     pub conflicts: Vec<ConflictCard>,
     /// The item records that are kept but do not load or fit.
     pub problems: Vec<RecordBadge>,
+    /// The agents that can't run now, by id, each with why (no model the
+    /// user set up handles what it works with, the task runner is not
+    /// reachable). An agent not listed can run, or was not checked yet.
+    pub unavailable: BTreeMap<String, String>,
 }
 
 /// One kind, as views see it.

@@ -150,7 +150,7 @@ impl Theme {
             "ready" | "ok" | "done" | "passed" | "made" | "idle" => self.ok,
             "working" | "running" | "pending" | "queued" | "busy" => self.pending,
             "waiting" | "waiting_on_you" | "stale" | "warn" | "needs_review" => self.warn,
-            "failed" | "error" | "broken" | "blocked" => self.error,
+            "failed" | "error" | "broken" | "blocked" | "can't run" => self.error,
             "info" => self.info,
             _ => self.text_tertiary,
         }

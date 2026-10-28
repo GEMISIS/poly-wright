@@ -343,6 +343,10 @@ impl ViewHost for UiHost<'_> {
         polywright_core::task::agent_state(self.tasks, agent)
     }
 
+    fn agent_unavailable(&self, agent: &str) -> Option<String> {
+        self.model.unavailable.get(agent).cloned()
+    }
+
     fn kind_schema(&self, kind: &str) -> Option<Value> {
         self.model.kinds.get(kind)?.schema.clone()
     }

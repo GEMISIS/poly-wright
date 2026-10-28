@@ -99,6 +99,9 @@ pub struct PackOutput {
     /// Stop the button's work that is going (the Stop beside a running
     /// button), by its key.
     pub stop: Option<ActionKey>,
+    /// Ask whether this agent can run now (Check again beside an agent
+    /// button that can't), by id.
+    pub recheck: Option<String>,
 }
 
 impl PackOutput {

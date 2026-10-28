@@ -1,0 +1,173 @@
+//! Which agents can run, worked out on the worker and published with the
+//! model: an agent no model runs is badged with why, the check starts
+//! nothing, and it runs again when the agents or the models change and
+//! when the user asks.
+
+use polywright_backend::BackendStatus;
+use polywright_core::capability::{ConnectHow, ProviderAuth, ProviderInfo, ProviderOffer};
+use polywright_core::worker::{Event, PanelCommand, PanelEvent};
+use polywright_testkit::wait_until;
+use serde_json::json;
+
+use polywright_core::store::StateStore;
+
+use super::*;
+use crate::tests::routing::{mine, obj};
+use crate::tests::support::{Rig, Unit};
+
+/// A unit whose project has the mesh checker: it reads meshes, which no
+/// model the user set up does.
+fn mesh_unit(status: BackendStatus) -> Unit {
+    let rig = Rig::with(Vec::new(), Vec::new(), status);
+    let mut specialist = mine("mesh-checker", vec![obj()], true);
+    for stage in specialist.graph["stages"].as_array_mut().unwrap() {
+        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
+    }
+    specialist.graph["stages"][0]["layout"]["regions"] =
+        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
+    rig.store.inner.save_specialist(&specialist).unwrap();
+    rig.unit()
+}
+
+/// What the models sent say can't run, newest last.
+fn published(unit: &Unit) -> Vec<BTreeMap<String, String>> {
+    unit.link
+        .drain()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Panel(PanelEvent::Model(model)) => Some(model.unavailable.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready() -> BackendStatus {
+    BackendStatus::Ready {
+        version: "lev 1.0".to_owned(),
+    }
+}
+
+#[test]
+fn an_agent_no_model_runs_is_published_with_why_and_the_check_starts_nothing() {
+    let unit = mesh_unit(ready());
+    unit.link.drain();
+    unit.service.check_agents(None);
+    let blocked = unit.service.panels.availability.blocked();
+    let why = &blocked["mesh-checker"];
+    assert!(why.contains("model/stl"), "{why}");
+    assert_eq!(blocked.len(), 1, "the built-in agents can run: {blocked:?}");
+    let sent = published(&unit);
+    assert_eq!(sent.last(), Some(&blocked));
+    // Nothing was started, nor asked of the user.
+    assert!(unit.rig.backend.started().is_empty());
+    assert!(
+        !unit
+            .events()
+            .iter()
+            .any(|event| matches!(event, Event::CapabilityNeeded { .. }))
+    );
+    // Checked again with nothing changed: nothing is sent.
+    unit.service.check_agents(None);
+    assert!(published(&unit).is_empty());
+    // A check of another agent keeps what was found of this one; one no
+    // longer there is dropped.
+    unit.service.check_agents(Some(&["scout".to_owned()]));
+    assert!(
+        unit.service
+            .panels
+            .availability
+            .blocked()
+            .contains_key("mesh-checker")
+    );
+    unit.rig
+        .store
+        .inner
+        .remove_specialist("mesh-checker")
+        .unwrap();
+    unit.service.check_agents(Some(&["scout".to_owned()]));
+    assert!(unit.service.panels.availability.blocked().is_empty());
+}
+
+#[test]
+fn no_task_runner_means_no_agent_can_run() {
+    let status = BackendStatus::NotInstalled {
+        hint: "brew install leviath".to_owned(),
+    };
+    let unit = mesh_unit(status);
+    unit.service.check_agents(None);
+    let blocked = unit.service.panels.availability.blocked();
+    assert_eq!(blocked.len(), unit.service.button_agents().len());
+    assert!(blocked.values().all(|why| why.contains("not installed")));
+}
+
+#[test]
+fn a_change_of_agents_or_models_and_a_press_check_again() {
+    let unit = mesh_unit(ready());
+    unit.service.start_panels();
+    let checked = || {
+        unit.service
+            .panels
+            .availability
+            .blocked()
+            .contains_key("mesh-checker")
+    };
+    // On open.
+    wait_until("checked on open", &mut || checked());
+    // The agents changed: checked again.
+    lock(&unit.service.panels.availability.blocked).clear();
+    unit.service.emit(Event::Agents(Vec::new()));
+    wait_until("checked when the agents changed", &mut || checked());
+    // The user asked.
+    lock(&unit.service.panels.availability.blocked).clear();
+    unit.service.panel(PanelCommand::CheckAgents {
+        panel: "p".to_owned(),
+        agents: vec!["mesh-checker".to_owned()],
+    });
+    wait_until("checked when asked", &mut || checked());
+    unit.service.stop_panels();
+}
+
+#[test]
+fn a_waiting_stage_says_what_it_needs_and_what_could_give_it() {
+    let need = StageNeed {
+        stage: "generate".to_owned(),
+        reads: vec!["model/stl".to_owned()],
+        writes: Vec::new(),
+        tools: false,
+        purpose: None,
+        clarity: Default::default(),
+    };
+    let unknown = waiting(&need, &CapabilityStatus::Unknown);
+    assert_eq!(
+        unknown,
+        "no model you set up handles model/stl for its generate stage; nothing PolyWright knows \
+         of can yet"
+    );
+    let offer = ProviderOffer {
+        provider: ProviderInfo {
+            id: "chime".to_owned(),
+            name: "Chime".to_owned(),
+            auth: ProviderAuth::ApiKey,
+            configured: false,
+        },
+        models: Vec::new(),
+        how: ConnectHow::ApiKey {
+            provider: "chime".to_owned(),
+            get_key_url: None,
+            steps: Vec::new(),
+        },
+    };
+    let audio = StageNeed {
+        writes: vec!["audio/*".to_owned()],
+        ..need
+    };
+    let provider = waiting(&audio, &CapabilityStatus::NeedsProvider { offer });
+    assert!(
+        provider.starts_with("no model you set up handles audio/*"),
+        "{provider}"
+    );
+    assert!(
+        provider.ends_with("Chime has one once you connect it"),
+        "{provider}"
+    );
+}

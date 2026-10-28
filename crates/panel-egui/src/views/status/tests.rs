@@ -205,3 +205,26 @@ fn pending_empty_and_wrong_slices_say_so() {
         );
     }
 }
+
+#[test]
+fn an_agent_no_model_runs_says_it_can_t_and_why_unless_its_work_goes_on() {
+    use panel_spec::ActionState;
+    let why = "no model you set up handles audio/* for its generate stage";
+    let shown = |state: Option<ActionState>| {
+        let mut bench = ViewBench::new(agent(json!({"name": "Sound Designer"})));
+        bench.host.unavailable.insert("maker".into(), why.into());
+        if let Some(state) = state {
+            bench.host.agents.insert("maker".into(), state);
+        }
+        view_harness(AgentStatus, bench, size())
+    };
+    for state in [None, Some(ActionState::Done)] {
+        let harness = shown(state);
+        assert!(harness.query_by_label(CANT_RUN).is_some());
+        assert!(harness.query_by_label(why).is_some());
+        assert!(harness.query_by_label(READY).is_none());
+    }
+    let harness = shown(Some(ActionState::Running));
+    assert!(harness.query_by_label("running").is_some());
+    assert!(harness.query_by_label(CANT_RUN).is_none());
+}

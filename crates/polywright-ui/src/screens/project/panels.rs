@@ -453,6 +453,12 @@ fn handle(ctx: &mut Ctx<'_>, panel: &str, out: FrameOutput, state: Option<panel_
         }));
     }
     ctx.outbox.extend(stop_commands(panel, out.stops));
+    if !out.rechecks.is_empty() {
+        ctx.outbox.push(send(PanelCommand::CheckAgents {
+            panel: panel.to_owned(),
+            agents: out.rechecks,
+        }));
+    }
     if !out.errors.is_empty() {
         let event = polywright_core::worker::PanelEvent::Refused {
             panel: panel.to_owned(),

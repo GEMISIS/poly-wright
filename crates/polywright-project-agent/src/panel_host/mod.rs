@@ -41,6 +41,7 @@
 
 mod actions;
 mod approvals;
+mod availability;
 mod dispatch;
 pub(crate) mod frames;
 mod heavy;
@@ -133,6 +134,8 @@ pub(crate) struct PanelHost {
     pub(crate) previews: Previews,
     /// Project files' text saved after the file changed under it.
     pub(crate) texts: texts::Texts,
+    /// Which agents can't run now, and why.
+    pub(crate) availability: availability::Availability,
     /// Videos' still frames, decoded and kept.
     pub(crate) frames: Frames,
     /// Media asks being decoded.
@@ -187,6 +190,7 @@ impl PanelHost {
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),
+            availability: availability::Availability::default(),
             frames: Frames::default(),
             media: Media::default(),
             generation: AtomicU64::new(0),
@@ -300,6 +304,8 @@ impl Service {
             service.model().validate_records();
             service.files_checked(service.model().check_files());
             service.emit_model();
+            // Which agents can run: the badges and buttons say so.
+            service.check_agents(None);
         }));
     }
 
@@ -341,6 +347,18 @@ impl Service {
     /// workspace may add, change or remove panels.
     pub(crate) fn panels_observe(&self, event: &Event) {
         self.actions_observe(event);
+        // The agents or the models changed: which agents can run is
+        // checked again (nothing is started).
+        if let (true, Some(weak)) = (
+            availability::changes_availability(event),
+            self.panels.service.get().cloned(),
+        ) {
+            self.panels
+                .jobs
+                .run("checking which agents can run", move || {
+                    with_service(&weak, |service| service.check_agents(None));
+                });
+        }
         let Event::Workspace(workspace) = event else {
             return;
         };
@@ -470,6 +488,7 @@ impl Service {
         let mut snapshot = load::snapshot(self.model());
         snapshot.conflicts = self.conflict_cards();
         snapshot.conflicts.extend(self.text_cards());
+        snapshot.unavailable = self.panels.availability.blocked();
         snapshot.problems = self
             .model()
             .record_problems()
@@ -565,6 +584,9 @@ impl Service {
             PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
             PanelCommand::Stop { panel, action } => self.stop_action(&panel, &action),
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
+            PanelCommand::CheckAgents { agents, .. } => {
+                self.spawn(Box::new(move |service| service.check_agents(Some(&agents))));
+            }
             PanelCommand::SaveViewState { panel, state } => {
                 self.panels.sessions.save(&panel, &state);
             }
@@ -687,6 +709,8 @@ impl Service {
 
     /// The user pressed an agent button on the panel `panel`.
     fn invoke(self: &Arc<Self>, panel: &str, ask: &InvokeAsk) {
+        // A press is a moment to look again whether the agent can run.
+        self.check_agents(Some(std::slice::from_ref(&ask.agent)));
         let title = self.panel_title(panel);
         match self.invoke_once(panel, &title, ask) {
             Ok(Dispatched::Started(..)) => {}

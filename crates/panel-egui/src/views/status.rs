@@ -20,6 +20,8 @@ pub const RUNNING: &str = "Running…";
 pub const WAITING: &str = "Waiting for approval";
 /// What an agent with nothing going says: it is there to ask.
 pub const READY: &str = "ready";
+/// What an agent no model the user set up can run says.
+pub const CANT_RUN: &str = "can't run";
 /// What an item that says nothing of where it stands shows.
 pub const UNKNOWN: &str = "unknown";
 
@@ -114,9 +116,9 @@ impl ViewComponent for AgentStatus {
 /// Where the agent `item` stands, as its badge's word, what it is doing,
 /// and why it failed (on hover): what one of this panel's buttons has
 /// going for it; else its newest task, from wherever it was started
-/// (idle once that ended well or was stopped); else what the item says (an
-/// agent still being set up, say); else, for an agent there to ask,
-/// [`READY`].
+/// (idle once that ended well or was stopped), unless it can't run now
+/// ([`CANT_RUN`], and why); else what the item says (an agent still being
+/// set up, say); else, for an agent there to ask, [`READY`].
 fn agent_words(cx: &ViewCx<'_>, item: &SliceItem) -> (String, Option<String>, Option<String>) {
     let agent = item.key.strip_prefix("agent/").unwrap_or(&item.key);
     let actions = cx.host.actions();
@@ -129,7 +131,14 @@ fn agent_words(cx: &ViewCx<'_>, item: &SliceItem) -> (String, Option<String>, Op
         return (action.state.word().to_owned(), now, None);
     }
     let said = || text(item, &["now", "activity"]).map(str::to_owned);
-    match cx.host.agent_state(agent) {
+    let state = cx.host.agent_state(agent);
+    // An agent that can't run says why, unless its work goes on.
+    if !state.as_ref().is_some_and(ActionState::is_live)
+        && let Some(why) = cx.host.agent_unavailable(agent)
+    {
+        return (CANT_RUN.to_owned(), Some(why.clone()), Some(why));
+    }
+    match state {
         Some(ActionState::Failed { reason }) => ("failed".to_owned(), said(), Some(reason)),
         Some(ActionState::Done | ActionState::Stopped) => (READY.to_owned(), said(), None),
         Some(state) => (state.word().to_owned(), said(), None),

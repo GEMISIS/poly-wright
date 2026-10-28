@@ -755,6 +755,7 @@ impl PanelView {
             }
             out.invokes.extend(output.invoke);
             out.stops.extend(output.stop);
+            out.rechecks.extend(output.recheck);
             out.runs.extend(output.run.map(|run| RunRequest {
                 component: instance.id.clone(),
                 ..run

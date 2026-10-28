@@ -44,6 +44,10 @@ pub const RUN: &str = "Run";
 /// Why a disabled ask button is off when its selection is empty and the
 /// selection names no kind.
 pub const SELECT_ONE: &str = "Select one first";
+/// Why an agent button is off when no model the user set up runs it.
+pub const CANT_RUN: &str = "Can't run";
+/// What asks again whether an agent that can't run can now.
+pub const CHECK_AGAIN: &str = "Check again";
 /// Why a disabled run button is off.
 pub const NOTHING_TO_RUN: &str = "No command to run";
 /// The asked-for prompt's placeholder when the pack names no `hint`.
@@ -289,8 +293,11 @@ impl ControllerPack for Invoke {
         };
         let key = request.key();
         let live = live_state(cx, state, &key);
+        let unavailable = cx.host.agent_unavailable(&agent);
         let missing = if agent.is_empty() {
             Some("This button names no agent".to_owned())
+        } else if let Some(why) = &unavailable {
+            Some(format!("{CANT_RUN}: {why}"))
         } else if request.items.is_empty() && only {
             Some(select_first(cx))
         } else {
@@ -332,6 +339,12 @@ impl ControllerPack for Invoke {
             }
             if drawn.stop {
                 out.stop = Some(key.clone());
+            }
+            // Once a model is connected, a press asks again; nothing starts.
+            let check = unavailable.is_some()
+                && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();
+            if check {
+                out.recheck = Some(agent.clone());
             }
         }
         let draft = pack_state(state, cx);

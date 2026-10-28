@@ -304,3 +304,23 @@ fn a_run_with_nothing_to_run_has_no_state() {
     let h = harness(&yaml, runner_host(), None);
     assert!(h.query_by_label(NOTHING_TO_RUN).is_some());
 }
+
+#[test]
+fn an_agent_button_no_model_runs_is_off_with_why_and_asks_again_on_a_press() {
+    let mut host = FakeHost::brand();
+    host.unavailable
+        .insert("maker".into(), "no model you set up handles image/*".into());
+    let mut h = harness(REGENERATE, host, None);
+    assert!(disabled(&h, "Regenerate logo"));
+    // Both buttons ask the same agent: both say why.
+    let said = h.query_all_by_label_contains("Can't run: no model you set up handles image/*");
+    assert_eq!(said.count(), 2);
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    assert!(h.state_mut().taken().invokes.is_empty());
+    h.query_all_by_label(CHECK_AGAIN).next().unwrap().click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.rechecks, ["maker"]);
+    assert!(out.invokes.is_empty());
+}

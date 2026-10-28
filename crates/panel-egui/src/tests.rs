@@ -110,6 +110,8 @@ pub(crate) struct FakeHost {
     pub actions: Vec<panel_spec::Action>,
     /// Where each agent stands by its newest task.
     pub agents: BTreeMap<String, panel_spec::ActionState>,
+    /// Why each agent that can't run can't.
+    pub unavailable: BTreeMap<String, String>,
 }
 
 impl FakeHost {
@@ -286,6 +288,10 @@ impl ViewHost for FakeHost {
     fn agent_state(&self, agent: &str) -> Option<panel_spec::ActionState> {
         self.agents.get(agent).cloned()
     }
+
+    fn agent_unavailable(&self, agent: &str) -> Option<String> {
+        self.unavailable.get(agent).cloned()
+    }
 }
 
 impl PanelHost for FakeHost {
@@ -386,6 +392,7 @@ impl Bench {
             all.invokes.extend(frame.invokes);
             all.runs.extend(frame.runs);
             all.stops.extend(frame.stops);
+            all.rechecks.extend(frame.rechecks);
             all.refreshes.extend(frame.refreshes);
             all.errors.extend(frame.errors);
             all.selections_changed.extend(frame.selections_changed);

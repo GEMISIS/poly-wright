@@ -160,6 +160,13 @@ pub trait ViewHost {
     fn agent_state(&self, _agent: &str) -> Option<ActionState> {
         None
     }
+
+    /// Why the agent `agent` can't run now (no model the user set up
+    /// handles what it works with), as the worker last checked; `None`
+    /// when it can, or the host doesn't know.
+    fn agent_unavailable(&self, _agent: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the attached controller packs ask of a view, so a view with none
