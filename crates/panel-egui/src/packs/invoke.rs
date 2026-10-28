@@ -124,16 +124,29 @@ struct Drawn {
     stop: bool,
 }
 
+/// Whose button it is, for what it says while its work waits or goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// An agent's: it waits on the user in the conversation.
+    Agent,
+    /// A command's in the header, or naming its command: it waits on its
+    /// approval.
+    Command,
+    /// A command's on the command's own view, which says how it goes: the
+    /// button only says that it is starting.
+    Shown,
+}
+
 /// The button `label` (off with `missing` as its reason when that says
 /// why), with its work's `live` state beside it: a spinner while it
-/// starts or goes, a caption while it waits (`command` says whose), Stop
-/// while there is something to stop, and how it ended once it did.
+/// starts or goes, a caption while it waits, Stop while there is
+/// something to stop, and how it ended once it did.
 fn live_button(
     ui: &mut Ui,
     cx: &PackCx<'_>,
     (label, missing): (&str, Option<&str>),
     live: Option<&ActionState>,
-    command: bool,
+    whose: Whose,
 ) -> Drawn {
     let theme = cx.theme;
     let going = live.is_some_and(ActionState::is_live);
@@ -142,6 +155,7 @@ fn live_button(
         stop: false,
     };
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme.gap;
         let on = missing.is_none() && !going;
         let press = controls::button(ui, label, ButtonStyle::Primary, on);
         drawn.pressed = press.clicked() && on;
@@ -152,34 +166,33 @@ fn live_button(
                     .color(color),
             )
         };
-        match live {
-            Some(ActionState::Starting) => {
-                ui.add(egui::Spinner::new().size(theme.body_size));
+        let spinner = egui::Spinner::new().size(theme.body_size + 3.0);
+        match (live, whose) {
+            (Some(ActionState::Starting), _) => {
+                ui.add(spinner);
                 caption(ui, STARTING, theme.text_secondary);
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
             }
-            Some(ActionState::Running) => {
-                ui.add(egui::Spinner::new().size(theme.body_size));
+            (_, Whose::Shown) | (None, _) => {}
+            (Some(ActionState::Running), _) => {
+                ui.add(spinner);
                 caption(ui, RUNNING, theme.text_secondary);
             }
-            Some(ActionState::Waiting) => {
-                let text = if command {
-                    WAITING_APPROVAL
-                } else {
-                    WAITING_YOU
-                };
-                caption(ui, text, theme.warn);
+            (Some(ActionState::Waiting), Whose::Command) => {
+                caption(ui, WAITING_APPROVAL, theme.warn);
             }
-            Some(ActionState::Done) => {
+            (Some(ActionState::Waiting), _) => {
+                caption(ui, WAITING_YOU, theme.warn);
+            }
+            (Some(ActionState::Done), _) => {
                 caption(ui, DONE, theme.ok);
             }
-            Some(ActionState::Failed { reason }) => {
+            (Some(ActionState::Failed { reason }), _) => {
                 caption(ui, FAILED, theme.error).on_hover_text(reason);
             }
-            Some(ActionState::Stopped) => {
+            (Some(ActionState::Stopped), _) => {
                 caption(ui, STOPPED, theme.text_tertiary);
             }
-            None => {}
         }
         let stoppable = matches!(live, Some(ActionState::Running | ActionState::Waiting));
         if stoppable {
@@ -311,7 +324,8 @@ impl ControllerPack for Invoke {
                 });
             });
         } else {
-            let drawn = live_button(ui, cx, (&label, missing.as_deref()), live.as_ref(), false);
+            let shown = (label.as_str(), missing.as_deref());
+            let drawn = live_button(ui, cx, shown, live.as_ref(), Whose::Agent);
             if drawn.pressed {
                 match preset {
                     Some(prompt) => send = Some(prompt.to_owned()),
@@ -359,7 +373,12 @@ impl ControllerPack for Run {
         let key = ActionKey::command(target.as_deref().unwrap_or_default());
         let live = target.as_ref().and_then(|_| live_state(cx, state, &key));
         let missing = target.is_none().then_some(NOTHING_TO_RUN);
-        let drawn = live_button(ui, cx, (label, missing), live.as_ref(), true);
+        // Run on its own command's view, the view says how it goes.
+        let whose = match cx.attached.param_str("command") {
+            Some(_) => Whose::Command,
+            None => Whose::Shown,
+        };
+        let drawn = live_button(ui, cx, (label, missing), live.as_ref(), whose);
         if let (true, Some(command)) = (drawn.pressed, target) {
             pressed(cx, state, &key);
             out.run = Some(RunRequest {

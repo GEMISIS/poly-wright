@@ -281,6 +281,24 @@ components:
 }
 
 #[test]
+fn a_narrow_header_row_wraps_its_buttons_onto_the_next_line() {
+    let yaml = RUNNER.replace("label: \"Ask\"", "label: \"Ask the maker\"");
+    let h = panel_harness(view_of(&yaml, None), runner_host(), egui::vec2(90.0, 600.0));
+    let at = |label: &str| {
+        let bounds = h
+            .get_by_role_and_label(Role::Button, label)
+            .accesskit_node()
+            .raw_bounds()
+            .unwrap();
+        (bounds.x0, bounds.y0)
+    };
+    let (test_x, test_y) = at("Test");
+    let (ask_x, ask_y) = at("Ask the maker");
+    assert!(ask_y > test_y, "wrapped: {test_y} then {ask_y}");
+    assert!((ask_x - test_x).abs() < 1.0, "at the row's left edge");
+}
+
+#[test]
 fn a_run_with_nothing_to_run_has_no_state() {
     let yaml = RUNNER.replace(", command: \"command/test\"", "");
     let h = harness(&yaml, runner_host(), None);

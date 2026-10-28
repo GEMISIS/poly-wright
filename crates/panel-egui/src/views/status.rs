@@ -34,13 +34,14 @@ fn text<'a>(item: &'a SliceItem, names: &[&str]) -> Option<&'a str> {
 }
 
 /// A colored dot and `word`, as a badge.
-fn badge(ui: &mut Ui, theme: &Theme, word: &str) {
+fn badge(ui: &mut Ui, theme: &Theme, word: &str) -> egui::Response {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
         ui.painter()
             .circle_filled(rect.center(), 5.0, theme.status(word));
-        ui.label(egui::RichText::new(word).color(theme.status(word)));
-    });
+        ui.label(egui::RichText::new(word).color(theme.status(word)))
+    })
+    .inner
 }
 
 /// A command's live state as its status line: a spinner while it starts
@@ -173,11 +174,20 @@ impl ViewComponent for Command {
             ui.painter().galley(rect.min, galley, theme.text_secondary);
         }
         let actions = cx.host.actions();
-        let live = action::find(&actions, &ActionKey::command(&item.key))
-            .filter(|action| action.state.is_live());
-        match (live, last_status(item)) {
-            (Some(action), _) => live_line(ui, theme, &action.state),
-            (None, Some(status)) => badge(ui, theme, status),
+        let reported = action::find(&actions, &ActionKey::command(&item.key));
+        match (reported.map(|action| &action.state), last_status(item)) {
+            (Some(state), _) if state.is_live() => live_line(ui, theme, state),
+            // Ended a moment ago: how, with why it failed on hover.
+            (Some(state), _) => {
+                let why = match state {
+                    ActionState::Failed { reason } => reason.as_str(),
+                    _ => state.word(),
+                };
+                badge(ui, theme, state.word()).on_hover_text(why);
+            }
+            (None, Some(status)) => {
+                badge(ui, theme, status);
+            }
             (None, None) => {
                 ui.label(egui::RichText::new(NEVER_RUN).color(theme.text_tertiary));
             }

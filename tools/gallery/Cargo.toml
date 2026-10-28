@@ -20,6 +20,8 @@ polywright-audio = { path = "../../crates/polywright-audio" }
 # The panels' model: a real store, seeded, answering the panels' bindings
 # as the worker would.
 panel-spec = { path = "../../crates/panel-spec" }
+# Panels drawn straight from their specs, for the buttons' scenes.
+panel-egui = { path = "../../crates/panel-egui" }
 polywright-context = { path = "../../crates/polywright-context", features = ["test-support"] }
 tempfile = "3"
 eframe = { version = "0.37", features = ["persistence"] }

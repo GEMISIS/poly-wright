@@ -127,14 +127,7 @@ impl PanelView {
                         [one] if one.component.is_some() => {
                             self.instance(ui, host, one, theme, false, out);
                         }
-                        buttons => {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(theme.gap, theme.gap);
-                                for instance in buttons {
-                                    self.instance(ui, host, instance, theme, false, out);
-                                }
-                            });
-                        }
+                        buttons => self.button_row(ui, host, buttons, theme, out),
                     }
                 }
                 let body: Vec<Arc<Instance>> = self
@@ -165,6 +158,42 @@ impl PanelView {
                     }
                 }
             });
+    }
+
+    /// A row of header buttons that wraps when narrow. Each button is a
+    /// block of its own (a button, its state, its Stop), which egui can't
+    /// measure before drawing, so a block goes to the next line when the
+    /// width it took last frame doesn't fit in what is left of this one.
+    fn button_row(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        buttons: &[Arc<Instance>],
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(theme.group_gap, theme.gap);
+            let left = ui.max_rect().left();
+            for instance in buttons {
+                let id = Id::unique(("header button", &self.spec.panel_id, &instance.id));
+                let last: Option<f32> = ui.data(|data| data.get_temp(id));
+                let x = ui.cursor().min.x;
+                let room = ui.max_rect().right() - x;
+                if x > left + 0.5 && last.is_some_and(|width| width > room) {
+                    ui.end_row();
+                }
+                let width = ui
+                    .scope(|ui| self.instance(ui, host, instance, theme, false, out))
+                    .response
+                    .rect
+                    .width();
+                if last.is_none_or(|known| (known - width).abs() > 0.5) {
+                    ui.data_mut(|data| data.insert_temp(id, width));
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
     }
 
     /// One layout node; `path` names it for its view state (tabs).
