@@ -36,7 +36,7 @@ use crate::model::Model;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::{Out, Unsent, conversation, messages};
 use crate::widgets::{Button, CardOpts, Confirm, Size, card, confirm_popover_keep_start, spinner};
-use frame::{Bar, Heading};
+use frame::{Bar, Heading, Part};
 use proposal::{Choice, Proposal, Review};
 
 /// Which flow it is.
@@ -291,29 +291,52 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     back(&bar, flow, ctx);
     frame::rail(ui, steps, current);
     let scroll = !matches!(stage, Stage::Talking);
-    frame::content(ui, scroll, &mut |ui| {
-        let next = match &stage {
-            Stage::Generating => generation::show(ui, flow.kind, ctx),
-            Stage::Blocked => {
+    let pinned = matches!(stage, Stage::Reviewing(..));
+    frame::content(ui, scroll, pinned, &mut |ui, part| {
+        let next = match (&stage, part) {
+            (Stage::Generating, _) => generation::show(ui, flow.kind, ctx),
+            (Stage::Blocked, _) => {
                 intro(ui, flow, ctx, Intro::Full);
                 connect(ui, ctx);
                 None
             }
-            Stage::Starting => {
+            (Stage::Starting, _) => {
                 intro(ui, flow, ctx, Intro::Full);
                 starting(ui, flow, ctx);
                 None
             }
-            Stage::Talking => {
+            (Stage::Talking, _) => {
                 intro(ui, flow, ctx, Intro::Compact);
                 let mut out = Out { outbox: ctx.outbox };
-                conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
+                conversation::show(
+                    ui,
+                    crate::theme::colors(ui).base,
+                    ctx.model,
+                    ctx.ui_state,
+                    &mut out,
+                    ctx.wall,
+                );
                 None
             }
-            Stage::Reviewing(open) => {
-                intro(ui, flow, ctx, Intro::Review);
+            (Stage::Reviewing(open), Part::Footer) => {
                 let (id, question, proposal) = &**open;
-                review(ui, id, question, proposal, flow, ctx);
+                let review = Review {
+                    conversation: &ctx.model.conversation,
+                    id,
+                    change: &mut flow.change,
+                    outbox: ctx.outbox,
+                    skip: flow.kind == FlowKind::ExistingFolder,
+                    skipping: ctx.model.setup.initializing_state,
+                };
+                if proposal::actions(ui, question, proposal, review) == Some(Choice::Skip) {
+                    skip_interview(ctx);
+                }
+                None
+            }
+            (Stage::Reviewing(open), Part::Body) => {
+                intro(ui, flow, ctx, Intro::Review);
+                let (_, question, proposal) = &**open;
+                review(ui, question, proposal, ctx);
                 None
             }
         };
@@ -486,14 +509,7 @@ fn connect(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 }
 
 /// The proposal, after what the Project Creator said with it.
-fn review(
-    ui: &mut Ui,
-    id: &ConversationId,
-    question: &Question,
-    proposal: &Proposal,
-    flow: &mut CreatorFlow,
-    ctx: &mut Ctx<'_>,
-) {
+fn review(ui: &mut Ui, question: &Question, proposal: &Proposal, ctx: &Ctx<'_>) {
     let model = &*ctx.model;
     let said = model
         .conversation
@@ -509,20 +525,5 @@ fn review(
         messages::agent_message(ui, who, &mut |ui| messages::markdown(ui, text));
         ui.add_space(space::S16);
     }
-    let choice = proposal::show(
-        ui,
-        question,
-        proposal,
-        Review {
-            conversation: &model.conversation,
-            id,
-            change: &mut flow.change,
-            outbox: ctx.outbox,
-            skip: flow.kind == FlowKind::ExistingFolder,
-            skipping: model.setup.initializing_state,
-        },
-    );
-    if choice == Some(Choice::Skip) {
-        skip_interview(ctx);
-    }
+    proposal::show(ui, question, proposal, &model.conversation);
 }

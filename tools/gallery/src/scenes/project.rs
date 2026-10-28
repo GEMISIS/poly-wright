@@ -541,7 +541,7 @@ fn decisions(stage: &mut Stage) {
         },
     );
     stage.click("Close the Project Agent");
-    stage.click("Decisions");
+    stage.click_tab("Decisions");
 }
 
 fn decisions_empty(stage: &mut Stage) {
@@ -553,5 +553,5 @@ fn decisions_empty(stage: &mut Stage) {
         },
     );
     stage.click("Close the Project Agent");
-    stage.click("Decisions");
+    stage.click_tab("Decisions");
 }

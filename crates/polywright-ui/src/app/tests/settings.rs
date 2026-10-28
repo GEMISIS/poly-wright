@@ -31,7 +31,12 @@ use crate::views::settings_view::{Field, FieldStatus, SettingsUi, WAITING};
 /// A rig with the Settings dialog open at `section`, whose setup report is
 /// `report`.
 pub(crate) fn settings_with(report: SetupReport, section: SettingsSection) -> Rig {
-    let mut rig = Rig::new();
+    settings_in(Setup::default(), report, section)
+}
+
+/// [`settings_with`] in the window `setup` builds.
+fn settings_in(setup: Setup, report: SetupReport, section: SettingsSection) -> Rig {
+    let mut rig = setup.build();
     assert_eq!(rig.commands(), startup_commands(false));
     rig.answer_startup(report, Vec::new());
     rig.emit(Event::ProjectConfig(Some(ProjectManifest::named(
@@ -59,6 +64,33 @@ fn own_level(level: AutonomyLevel) -> SetupReport {
         autonomy: level,
         autonomy_from_project: true,
         ..ready_report()
+    }
+}
+
+#[test]
+fn a_confirmation_in_settings_stays_inside_the_sheet_and_off_its_own_button() {
+    let _trace = tracing_guard();
+    for size in [egui::vec2(1280.0, 800.0), egui::vec2(960.0, 620.0)] {
+        let setup = Setup {
+            size,
+            ..Setup::default()
+        };
+        let mut rig = settings_in(setup, ready_report(), SettingsSection::Model);
+        rig.type_into(Role::TextInput, "Model", "-contributor");
+        let save = rig.control("Save model").rect();
+        rig.reveal_and_click("Save model");
+        rig.harness.run();
+        let popover = rig.control(SHARE_DATA).rect();
+        let note = rig.harness.get_by_label(DATA_SHARING_NOTE).rect();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let sheet = egui::Rect::from_center_size(window.center(), crate::screens::settings::SIZE);
+        assert!(sheet.contains_rect(popover), "{popover:?} in {sheet:?}");
+        assert!(sheet.contains_rect(note), "{note:?} in {sheet:?}");
+        let title = rig
+            .harness
+            .get_by_label("Use a model that trains on your data?");
+        let whole = title.rect().union(popover);
+        assert!(!whole.intersects(save), "{whole:?} covers {save:?}");
     }
 }
 

@@ -17,10 +17,10 @@ use polywright_core::launcher::{LauncherCommand, LauncherSubject, PickPurpose};
 use super::StartScreen;
 use crate::format::truncate_middle;
 use crate::icons::{self, Icon};
-use crate::screens::creator::frame::{self, Bar, Heading};
+use crate::screens::creator::frame::{self, Bar, Heading, Part};
 use crate::screens::creator::{NEW_NOTE, NEW_STEPS, NEW_TITLE};
 use crate::theme::{Text, Tone, colors, space};
-use crate::widgets::{Button, CardOpts, Size, TextArea, card, divider, text_field};
+use crate::widgets::{Button, CardOpts, Size, TextArea, card, text_field};
 
 /// What the brief's field says while it is empty: one of these, a
 /// different kind of project for each window (see [`brief_hint`]).
@@ -162,17 +162,21 @@ pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProject
         return false;
     }
     frame::rail(ui, &NEW_STEPS, 0);
-    frame::content(ui, true, &mut |ui| {
-        frame::heading(
-            ui,
-            &Heading {
-                tag: "baked into PolyWright",
-                tone: Tone::Accent,
-                title: NEW_TITLE,
-                subtitle: NEW_NOTE,
-            },
-        );
-        form(ui, screen, draft);
+    let mut submit = false;
+    frame::content(ui, true, true, &mut |ui, part| match part {
+        Part::Footer => submit = footer(ui, screen, draft),
+        Part::Body => {
+            frame::heading(
+                ui,
+                &Heading {
+                    tag: "baked into PolyWright",
+                    tone: Tone::Accent,
+                    title: NEW_TITLE,
+                    subtitle: NEW_NOTE,
+                },
+            );
+            form(ui, screen, draft, submit);
+        }
     });
     true
 }
@@ -189,8 +193,7 @@ enum Action {
 }
 
 /// The brief card: name, location and brief, then Continue.
-fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) {
-    let opening = screen.opening;
+fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft, mut submit: bool) {
     let parent_default = screen.projects_folder.clone();
     let mut action = None;
     let opts = CardOpts {
@@ -199,7 +202,7 @@ fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) {
     };
     card(ui, opts, |ui| {
         let parent = draft.parent.clone().or(parent_default);
-        let mut submit = name_field(ui, draft);
+        submit |= name_field(ui, draft);
         ui.add_space(space::S20);
         if let Some(chosen) = location_row(ui, draft, parent.as_deref()) {
             action = Some(chosen);
@@ -213,20 +216,7 @@ fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) {
             .show(ui);
         ui.add_space(space::S8);
         ui.add(egui::Label::new(Text::Caption.color(BRIEF_HELP, p.text_tertiary)).wrap());
-        ui.add_space(space::S20);
-        divider(ui);
-        ui.add_space(space::S16);
-        ui.horizontal(|ui| {
-            ui.label(Text::Callout.color(NEXT, p.text_secondary));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = Button::primary("Continue")
-                    .trailing_icon(Icon::ArrowRight)
-                    .loading(opening)
-                    .enabled(parent.is_some());
-                submit |= button.show(ui).clicked();
-            });
-        });
-        if submit && !opening {
+        if submit && !screen.opening {
             draft.attempted = true;
             if let (None, Some(parent)) = (name_problem(&draft.name), parent) {
                 action = Some(Action::Create(parent, slug(&draft.name)));
@@ -248,6 +238,28 @@ fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) {
             .push(LauncherCommand::PickFolder(PickPurpose::NewProjectLocation)),
         None => {}
     }
+}
+
+/// The footer, pinned under the card: what comes next, and Continue.
+/// Returns whether Continue was clicked.
+fn footer(ui: &mut Ui, screen: &StartScreen, draft: &NewProjectDraft) -> bool {
+    let parent = draft
+        .parent
+        .clone()
+        .or_else(|| screen.projects_folder.clone());
+    let p = colors(ui);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.label(Text::Callout.color(NEXT, p.text_secondary));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let button = Button::primary("Continue")
+                .trailing_icon(Icon::ArrowRight)
+                .loading(screen.opening)
+                .enabled(parent.is_some());
+            clicked = button.show(ui).clicked();
+        });
+    });
+    clicked
 }
 
 /// The name, focused when the page opens, with what is wrong with it.

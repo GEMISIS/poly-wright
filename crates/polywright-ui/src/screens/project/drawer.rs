@@ -156,7 +156,14 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         DrawerTab::Chat => {
             filed(ui, ctx);
             let mut out = Out { outbox: ctx.outbox };
-            conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
+            conversation::show(
+                ui,
+                crate::theme::colors(ui).sidebar,
+                ctx.model,
+                ctx.ui_state,
+                &mut out,
+                ctx.wall,
+            );
         }
         DrawerTab::Tasks => tasks::show(ui, ctx),
     }

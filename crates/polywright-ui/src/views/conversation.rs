@@ -14,7 +14,7 @@ pub(crate) mod empty;
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use eframe::egui::{self, Margin, Stroke, Ui};
+use eframe::egui::{self, Color32, Margin, Stroke, Ui};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::{Command, ConversationId, QuestionId, TaskId, TaskStatus};
 
@@ -25,7 +25,7 @@ use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::model::conversation::{Conversation, Turn};
 use crate::theme::{Text, Tone, colors, space};
-use crate::widgets::{Button, Size, disclosure, spinner};
+use crate::widgets::{Button, Size, disclosure, edge_fade, spinner};
 
 /// How many messages the list shows at first, and how many more each
 /// "Show earlier messages" adds. Drawing is proportional to what is shown,
@@ -69,9 +69,11 @@ pub(crate) struct ChatUi {
     pub(crate) agents: crate::screens::project::drawer::agents::TreeUi,
 }
 
-/// Draw the conversation: the list, and the composer under it.
+/// Draw the conversation: the list, and the composer under it. `backdrop` is
+/// the color behind it, which the list fades into at its edges.
 pub(crate) fn show(
     ui: &mut Ui,
+    backdrop: Color32,
     model: &Model,
     ui_state: &mut UiState,
     out: &mut Out<'_>,
@@ -90,20 +92,22 @@ pub(crate) fn show(
     if is_empty(model, ui_state) {
         // The empty chat reads from the top; only a conversation sticks to
         // its latest message.
-        egui::ScrollArea::vertical()
+        let output = egui::ScrollArea::vertical()
             .id_salt("polywright-empty-chat")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(space::S8);
                 empty::show(ui, model, ui_state, out);
             });
+        edge_fade(ui, &output, backdrop);
         return;
     }
-    egui::ScrollArea::vertical()
+    let output = egui::ScrollArea::vertical()
         .id_salt("polywright-messages")
         .stick_to_bottom(true)
         .auto_shrink([false, false])
         .show(ui, |ui| list(ui, model, ui_state, out, wall));
+    edge_fade(ui, &output, backdrop);
 }
 
 /// Whether the open conversation has nothing in it yet: no messages, no

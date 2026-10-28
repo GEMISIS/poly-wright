@@ -657,3 +657,26 @@ fn a_big_diff_draws_every_kind_of_row() {
     }
     assert!(rig.has_label("2 files changed"));
 }
+
+#[test]
+fn a_diff_shows_its_last_lines_when_the_room_holds_them_all() {
+    use crate::tests::themed;
+    use egui_kittest::kittest::Queryable;
+    let mut diff = String::from("@@ -0,0 +1,12 @@\n");
+    for n in 0..12 {
+        diff.push_str(&format!("+line {n}\n"));
+    }
+    let lines = crate::diff::parse(&diff);
+    // 13 rows of 22 points fit in the 300 the diff is given, however far
+    // apart the page spaces its own items.
+    let mut harness = themed(
+        move |ui: &mut eframe::egui::Ui, _: &mut ()| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.set_max_height(300.0);
+            crate::views::diff_view::lines_view(ui, &lines, "test-diff", f32::INFINITY);
+        },
+        (),
+    );
+    harness.run();
+    assert!(harness.query_by_label("+line 11").is_some());
+}

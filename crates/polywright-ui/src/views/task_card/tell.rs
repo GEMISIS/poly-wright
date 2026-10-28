@@ -11,7 +11,7 @@ use polywright_core::{Command, MessageDelivery, TaskId};
 
 use crate::icons::Icon;
 use crate::model::tasks::{MessageState, SentMessage, Tasks};
-use crate::theme::{Text, Tone, colors};
+use crate::theme::{Text, Tone, colors, space};
 use crate::views::{Out, UiState};
 use crate::widgets::{Button, IconButton, Size, menu_item, more_menu, text_field};
 
@@ -73,30 +73,36 @@ pub(crate) fn field(
     let task = &record.id;
     let mut draft = ui_state.chat.tell.remove(task).unwrap_or_default();
     let mut send = false;
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if closable
-                && IconButton::new(Icon::Close, CLOSE_TELL)
-                    .size(Size::Small)
-                    .show(ui)
-                    .clicked()
-            {
-                ui_state.chat.telling = None;
-            }
-            let ready = !draft.trim().is_empty();
-            send = Button::primary(SEND)
+    let ready = !draft.trim().is_empty();
+    let name = send_name(&record.title);
+    let mut buttons = |ui: &mut Ui| {
+        if closable
+            && IconButton::new(Icon::Close, CLOSE_TELL)
                 .size(Size::Small)
-                .enabled(ready)
-                .name(send_name(&record.title))
                 .show(ui)
-                .clicked();
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let typed = text_field(ui, &mut draft, TELL_FIELD, TELL_HINT);
-                let entered = typed.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                send |= entered && ready;
-            });
-        });
+                .clicked()
+        {
+            ui_state.chat.telling = None;
+        }
+        Button::primary(SEND)
+            .size(Size::Small)
+            .enabled(ready)
+            .name(name.clone())
+            .show(ui)
+            .clicked()
+    };
+    let mut typed = |ui: &mut Ui| {
+        let typed = text_field(ui, &mut draft, TELL_FIELD, TELL_HINT);
+        typed.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
+    };
+    // The field gets the whole line and the buttons the one under it, so
+    // the words never squeeze into what a card leaves beside the buttons.
+    let entered = typed(ui);
+    ui.add_space(space::S8);
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        send = buttons(ui);
     });
+    send |= entered && ready;
     if send {
         out.outbox.push(Command::MessageTask {
             task: task.clone(),

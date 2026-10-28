@@ -166,14 +166,14 @@ pub(crate) enum Choice {
     Skip,
 }
 
-/// Draw the proposal as a summary card, answering `question` from it.
+/// Draw the proposal as a summary card. Its buttons are [`actions`], which
+/// the page pins under the card.
 pub(crate) fn show(
     ui: &mut Ui,
     question: &Question,
     proposal: &Proposal,
-    review: Review<'_>,
-) -> Option<Choice> {
-    let mut choice = None;
+    conversation: &Conversation,
+) {
     let name = format!("Proposal: {}", proposal.name);
     let opts = CardOpts {
         padding: space::S24,
@@ -191,14 +191,11 @@ pub(crate) fn show(
             icons::show(ui, Icon::Info, 16.0, p.text_tertiary);
             ui.add(egui::Label::new(Text::Callout.color(&proposal.note, p.text_secondary)).wrap());
         });
-        if let Some(refusal) = review.conversation.answer_refusals.get(&question.id) {
+        if let Some(refusal) = conversation.answer_refusals.get(&question.id) {
             ui.add_space(space::S12);
             frame::problem(ui, refusal);
         }
-        ui.add_space(space::S20);
-        choice = actions(ui, question, proposal, review);
     });
-    choice
 }
 
 /// The proposal's facts: the monogram and name, the kind, the description,
@@ -243,7 +240,7 @@ fn summary(ui: &mut Ui, proposal: &Proposal) {
 }
 
 /// The card's buttons, or the field for what to change.
-fn actions(
+pub(crate) fn actions(
     ui: &mut Ui,
     question: &Question,
     proposal: &Proposal,
