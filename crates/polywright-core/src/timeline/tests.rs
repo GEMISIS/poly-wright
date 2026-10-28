@@ -173,6 +173,14 @@ fn every_origin_and_mutation_says_itself() {
             "Set /tiles/0 in note/a's content",
         ),
         (
+            Mutation::SetFileText {
+                item: "file/scripts/hop.gd".to_owned(),
+                text: "extends Node".to_owned(),
+                base_sha256: "ab".to_owned(),
+            },
+            "Edited scripts/hop.gd",
+        ),
+        (
             Mutation::AddLink {
                 from: item(),
                 link: "tiles".to_owned(),

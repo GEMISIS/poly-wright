@@ -438,7 +438,9 @@ impl ItemStore for WithCore {
         let file = key.kind.as_str() == kind::FILE;
         let kept =
             file && crate::store::is_record_id(&key.id.0) && self.store.load_item(&key)?.is_some();
-        if file && !kept && self.load_item(&key)?.is_some() {
+        let root = self.store.project_root().filter(|_| file && !kept);
+        let read = root.and_then(|root| self.files.load(&root, &self.registry, &key.id.0));
+        if read.is_some() {
             return Err(StoreError::Invalid {
                 path: PathBuf::from(key.to_string()),
                 message: format!(

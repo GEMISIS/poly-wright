@@ -700,6 +700,7 @@ fn with_core_reads_the_projects_files_as_file_items() {
     });
     let core = WithCore::new(failing, MimeRegistry::builtin());
     assert!(core.load_item(&make).is_err());
+    assert!(core.save_item(&kept).is_err());
     assert!(core.load_items(&file_kind).is_err());
     // A store not on disk has no files.
     let memory: Arc<dyn StateStore> = Arc::new(MemoryStateStore::default());
