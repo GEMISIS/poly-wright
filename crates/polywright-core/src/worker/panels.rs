@@ -311,7 +311,6 @@ pub fn selections_for(binding: &Binding, state: &ViewState) -> ViewState {
 
 #[cfg(test)]
 mod tests {
-    use panel_spec::slice::SelectionValue;
     use panel_spec::{ItemRef, Source};
 
     use super::*;
