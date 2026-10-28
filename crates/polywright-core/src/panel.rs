@@ -51,15 +51,6 @@ pub struct PanelFile {
     pub doc: serde_json::Value,
 }
 
-/// The key that marks a pipeui document, which is no longer a panel: a
-/// builder that still writes one gets a panel that fails its check.
-pub const PIPEUI_KEY: &str = "pipeui";
-
-/// Whether `document` is a pipeui document: an object with a `"pipeui"` key.
-pub fn is_pipeui(document: &serde_json::Value) -> bool {
-    document.get(PIPEUI_KEY).is_some()
-}
-
 /// Why a panel file could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PanelError {
@@ -143,9 +134,8 @@ pub fn from_text(text: &str) -> Result<PanelFile, PanelError> {
             .and_then(|v| v.as_str())
             .map(str::to_string)
     };
-    // A pipeui document a builder still writes names itself by `id`.
-    let named = field("panel_id").or_else(|| field("id").filter(|_| is_pipeui(&document)));
-    let id = named.ok_or_else(|| PanelError::Format("missing field `panel_id`".to_string()))?;
+    let id = field("panel_id")
+        .ok_or_else(|| PanelError::Format("missing field `panel_id`".to_string()))?;
     if !valid_panel_id(&id) {
         return Err(PanelError::Id(id));
     }
@@ -324,13 +314,12 @@ mod tests {
     #[test]
     fn a_document_that_is_not_a_spec_yet_keeps_everything() {
         let rough = PanelFile {
-            doc: json!({"pipeui": 1, "ui": {"kind": "text"}}),
+            doc: json!({"rough": 1, "ui": {"kind": "text"}}),
             ..panel("rough")
         };
-        assert!(is_pipeui(&rough.doc));
         let text = to_text(&rough);
         let read = from_text(&text).unwrap();
-        assert_eq!(read.doc["pipeui"], 1);
+        assert_eq!(read.doc["rough"], 1);
         assert_eq!(read.doc["ui"]["kind"], "text");
         assert_eq!(read.title, "Panel rough");
         // A document that is no object still names the panel.
@@ -339,9 +328,8 @@ mod tests {
             ..panel("null")
         };
         assert_eq!(from_text(&to_text(&null)).unwrap().id, "null");
-        let legacy = from_text(r#"{"pipeui": 1, "id": "old"}"#).unwrap();
-        assert_eq!(legacy.id, "old", "a builder's pipeui document names itself");
-        assert!(from_text(r#"{"id": "old"}"#).is_err());
+        // A pipeui document names itself by `id`, which no panel does.
+        assert!(from_text(r#"{"pipeui": 1, "id": "old"}"#).is_err());
         let titled = from_text("panel_id: a\n").unwrap();
         assert_eq!(
             (titled.title, titled.description),

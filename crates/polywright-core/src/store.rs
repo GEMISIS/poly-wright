@@ -51,11 +51,10 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::jobs::{JOBS_FILE, Jobs};
 use crate::kind::{KindDef, KindId};
 use crate::manifest::ProjectManifest;
-use crate::pipeline::{PIPELINES_DIR, PanelPlan};
 use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
 use crate::workspace::{WorkspaceFile, WorkspaceManifest};
-use crate::{ConversationId, MARKER_DIR, TaskId};
+use crate::{ConversationId, MARKER_DIR};
 use pipeui_core::path::ProjectPath;
 use polywright_context::backend::{FsItems, MemoryItems, WriteToken, file_stem, invalid, io};
 pub(crate) use polywright_context::backend::{is_record_id, list_files};
@@ -182,13 +181,6 @@ pub trait StateStore: ItemStore + Send + Sync {
     fn load_jobs(&self) -> Result<Option<Jobs>, StoreError>;
     /// Write or replace the project's jobs.
     fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError>;
-    /// Every panel designer task's plan still kept, by task id.
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError>;
-    /// Write or replace a panel designer task's plan, keyed by its task.
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError>;
-    /// Forget the plan of the panel designer task `task`, which has ended.
-    /// Forgetting one that is not there is not an error.
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError>;
 }
 
 /// The manifest's file name in `.polywright/`.
@@ -211,8 +203,6 @@ const TRANSCRIPT_EXTENSION: &str = "jsonl";
 const TASK_EXTENSION: &str = "json";
 /// A project specialist's file extension.
 const SPECIALIST_EXTENSION: &str = "toml";
-/// A panel plan's file extension.
-const PLAN_EXTENSION: &str = "json";
 
 /// State in a project's `.polywright/` directory.
 ///
@@ -485,40 +475,6 @@ impl StateStore for FsStateStore {
         text.push('\n');
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
-
-    /// Every plan, by task id. A file that does not parse is skipped with a
-    /// warning.
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        let mut plans = Vec::new();
-        for path in list_files(&self.file(PIPELINES_DIR), PLAN_EXTENSION)? {
-            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
-            match serde_json::from_str::<PanelPlan>(&text) {
-                Ok(plan) => plans.push(plan),
-                Err(error) => {
-                    let file = path.display();
-                    tracing::warn!(%file, %error, "skipped a panel plan that does not parse");
-                }
-            }
-        }
-        Ok(plans)
-    }
-
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.require()?;
-        let path = self.record_path(PIPELINES_DIR, &plan.task.0, PLAN_EXTENSION)?;
-        // Strings, ids, lists and JSON values: nothing in it can fail.
-        let mut text = serde_json::to_string_pretty(plan).expect("a panel plan always serializes");
-        text.push('\n');
-        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
-    }
-
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        let path = self.record_path(PIPELINES_DIR, &task.0, PLAN_EXTENSION)?;
-        match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
-            _ => Ok(()),
-        }
-    }
 }
 
 fn manifest_toml(manifest: &ProjectManifest) -> String {
@@ -562,7 +518,6 @@ struct Memory {
     specialists: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
-    plans: BTreeMap<TaskId, PanelPlan>,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
@@ -675,17 +630,6 @@ impl StateStore for MemoryStateStore {
     }
     fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError> {
         self.with(|m| m.jobs = Some(jobs.clone()));
-        Ok(())
-    }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        Ok(self.with(|m| m.plans.values().cloned().collect()))
-    }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.with(|m| m.plans.insert(plan.task.clone(), plan.clone()));
-        Ok(())
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.with(|m| m.plans.remove(task));
         Ok(())
     }
 }
