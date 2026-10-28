@@ -43,8 +43,11 @@ pub const MAX_INLINE_JSON: u64 = 256 * 1024;
 const MAX_TOMBSTONES: usize = 8;
 
 /// `record` as a view sees it, its parts' status and working copies read
-/// from the project at `root` when it is on disk. A part whose file
-/// changed under its working copy is stale.
+/// from the project at `root` when it is on disk: each part's own copy,
+/// kept under its address ([`SliceItem::address`]: the slot for the file
+/// the slot alone names, `slot#n` for each other file of a slot that
+/// holds many). A part whose file changed under its working copy is
+/// stale.
 pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path>) -> SliceItem {
     let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for link in &record.refs {
@@ -52,7 +55,6 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
             .or_default()
             .push(link.key().to_string());
     }
-    let key = record.key();
     let parts = record
         .parts
         .iter()
@@ -62,38 +64,26 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
             let file = root
                 .filter(|_| !is_project_file(record, part))
                 .map(|root| part.status(root));
-            let (mut status, now) = match file {
+            let (status, now) = match file {
                 None | Some(FileStatus::Present) => {
                     (PartStatus::Made, Some(part.blob.sha256.clone()))
                 }
                 Some(FileStatus::Changed { sha256 }) => (PartStatus::Stale, Some(sha256)),
                 Some(FileStatus::Missing) => (PartStatus::Missing, None),
             };
-            // A copy that does not load is left out here; the store
-            // reports it when it is changed.
-            let working = crate::working::load(root, &key, &part.slot)
-                .ok()
-                .flatten()
-                .map(|copy| {
-                    let mut info = copy.info();
-                    info.stale = copy.stale || now.as_deref() != Some(copy.base_sha256.as_str());
-                    if info.stale {
-                        status = PartStatus::Stale;
-                    }
-                    info
-                });
             let value = root.and_then(|root| json_value(root, part));
-            SlicePart {
+            let part = SlicePart {
                 slot: part.slot.clone(),
                 path: Some(part.path.to_string()),
                 mime: Some(part.blob.mime_type.to_string()),
                 sha256: Some(part.blob.sha256.clone()),
                 status,
-                working,
+                working: None,
                 value,
-            }
+            };
+            (part, now)
         })
-        .collect();
+        .collect::<Vec<_>>();
     // A project file that is not text, or only the start of whose text
     // was read, can't be edited.
     let policy = match record.file_text() {
@@ -103,7 +93,8 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
             .map(|kind| kind.policy)
             .unwrap_or_default(),
     };
-    SliceItem {
+    let (parts, now): (Vec<SlicePart>, Vec<Option<String>>) = parts.into_iter().unzip();
+    let mut item = SliceItem {
         key: record.key().to_string(),
         kind: record.kind.to_string(),
         version: record.version,
@@ -113,7 +104,26 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         policy,
         derived: record.derivation.is_some(),
         pending: false,
+    };
+    let key = record.key();
+    for (at, now) in now.iter().enumerate() {
+        let Some(address) = item.address(at) else {
+            continue;
+        };
+        // A copy that does not load is left out here; the store reports
+        // it when it is changed.
+        let Some(copy) = crate::working::load(root, &key, &address).ok().flatten() else {
+            continue;
+        };
+        let part = &mut item.parts[at];
+        let mut info = copy.info();
+        info.stale = copy.stale || now.as_deref() != Some(copy.base_sha256.as_str());
+        if info.stale {
+            part.status = PartStatus::Stale;
+        }
+        part.working = Some(info);
     }
+    item
 }
 
 /// Whether `part` is the project file `record` is (`file/<path>`), read

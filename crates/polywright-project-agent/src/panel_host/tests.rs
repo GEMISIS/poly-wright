@@ -674,6 +674,10 @@ fn an_items_picture_is_decoded_or_says_why_not() {
     assert!(load("b").is_err());
     assert!(load("c").is_err());
     assert!(load("d").is_err());
+    // A file of the slot by its place in it.
+    let placed = |slot: &str| pictures::load(&root, model, "art/a", slot);
+    assert!(placed("content#1").is_ok());
+    assert!(placed("content#2").is_err());
     unit.rig.store.fail.set("load_item");
     assert!(load("a").is_err());
 }

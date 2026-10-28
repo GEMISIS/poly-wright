@@ -147,8 +147,15 @@ pub fn copy_path(root: &Path, key: &ItemKey, slot: &str) -> Result<PathBuf, Stor
         .join(WORKING_DIR)
         .join(key.kind.as_str())
         .join(&key.id.0);
-    match is_record_id(slot) {
-        true => Ok(dir.join(slot).join(COPY_FILE)),
+    // The `n`th file of a slot that holds many has its copy in a folder
+    // of its own inside the slot's.
+    let (named, place) = panel_spec::slice::split_slot(slot);
+    let folder = match place {
+        Some(n) => dir.join(named).join(n.to_string()),
+        None => dir.join(slot),
+    };
+    match is_record_id(named) {
+        true => Ok(folder.join(COPY_FILE)),
         false => Err(StoreError::Invalid {
             path: dir,
             message: format!("{slot:?} can't name a working copy's folder"),

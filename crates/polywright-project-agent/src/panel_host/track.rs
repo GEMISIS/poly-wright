@@ -42,7 +42,8 @@ const SPAN: usize = 256;
 /// The most boxes looked at while finding a movie's header.
 const MAX_BOXES: usize = 4096;
 
-/// The file in `slot` of the item `item` in `store`: its path.
+/// The file in `slot` of the item `item` in `store`: its path. An
+/// address `slot#n` names the slot's `n`th file.
 pub(crate) fn part_path(store: &Store, item: &str, slot: &str) -> Result<String, String> {
     let key = ItemKey::parse(item).map_err(|error| error.to_string())?;
     let record = store
@@ -51,10 +52,8 @@ pub(crate) fn part_path(store: &Store, item: &str, slot: &str) -> Result<String,
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("There is no item {item}."))?;
     record
-        .parts
-        .iter()
-        .find(|part| part.slot == slot)
-        .map(|part| part.path.as_str().to_owned())
+        .part_at(slot)
+        .map(|at| record.parts[at].path.as_str().to_owned())
         .ok_or_else(|| format!("{item} has no {slot} yet."))
 }
 

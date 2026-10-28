@@ -210,13 +210,17 @@ pub fn load_index(root: &Path, record: &ItemRecord, slot: &str) -> Option<(Proje
 /// the project at `root`: for a picture (`image/`), the sheet the slot's
 /// index names, when it names one that is a part of the slot, never the
 /// key pose beside it, whatever order they were recorded in; else the
-/// slot's first part whose type starts with `mime`; else its first.
+/// slot's first part whose type starts with `mime`; else its first. An
+/// address `slot#n` names the slot's `n`th file, whatever its type.
 pub fn picture_part(
     root: Option<&Path>,
     record: &ItemRecord,
     slot: &str,
     mime: &str,
 ) -> Option<usize> {
+    if let (_, Some(_)) = panel_spec::slice::split_slot(slot) {
+        return record.part_at(slot);
+    }
     let in_slot = |part: &PartRef| part.slot == slot;
     // Any index that names its sheet, even one that is not whole.
     let sheet = root

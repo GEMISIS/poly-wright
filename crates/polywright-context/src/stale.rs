@@ -52,7 +52,10 @@ impl Store {
         let part = ItemKey::parse(item)
             .ok()
             .and_then(|key| self.backend().load_item(&key).ok().flatten())
-            .and_then(|record| record.parts.into_iter().find(|part| part.slot == slot))?;
+            .and_then(|record| {
+                let at = record.part_at(slot)?;
+                record.parts.into_iter().nth(at)
+            })?;
         let new_sha256 = self
             .backend()
             .read_file(&part.path)

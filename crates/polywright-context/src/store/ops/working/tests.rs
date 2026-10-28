@@ -780,3 +780,102 @@ fn a_slot_whose_first_file_is_an_index_shows_its_picture() {
     let picture = p.store.composite(MIRA, "extras").unwrap();
     assert_eq!((picture.width, picture.height), (4, 4));
 }
+
+/// Mira with three tiles in her `extras` slot: red, blue, green files.
+fn tiled() -> Project {
+    use crate::item::PartRef;
+    use crate::testing::Seed;
+    use panel_spec::path::ProjectPath;
+
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let key = ItemKey::parse(MIRA).unwrap();
+    let mut record = p.store.backend().load_item(&key).unwrap().unwrap();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    for (path, color) in [
+        ("art/a.png", RED),
+        ("art/b.png", BLUE),
+        ("art/c.png", GREEN),
+    ] {
+        let bytes = png(4, 4, color);
+        p.file(path, &bytes);
+        let path = ProjectPath::new(path).unwrap();
+        record
+            .parts
+            .push(PartRef::detect("extras", path, bytes, &registry));
+    }
+    p.store.backend().save_item(&record).unwrap();
+    p
+}
+
+#[test]
+fn each_file_of_a_slot_that_holds_many_is_edited_on_its_own() {
+    let p = tiled();
+    let second = || "extras#2".to_owned();
+    // Each file by its address; the slot alone is its first.
+    assert_eq!(
+        p.store.composite(MIRA, "extras").unwrap().get([0, 0]),
+        Some(RED)
+    );
+    assert_eq!(
+        p.store.composite(MIRA, &second()).unwrap().get([0, 0]),
+        Some(BLUE)
+    );
+    assert_eq!(
+        p.store.composite(MIRA, "extras#3").unwrap().get([0, 0]),
+        Some(GREEN)
+    );
+    assert!(p.store.composite(MIRA, "extras#4").is_err());
+    // A layer on the second file is the second file's working copy alone.
+    p.store
+        .apply(env(Mutation::AddEditLayer {
+            item: MIRA.into(),
+            slot: second(),
+            layer: EditLayer {
+                id: "s1".into(),
+                kind: LayerKind::Strokes,
+                payload: dot([0, 0], "#ff0000"),
+                visible: true,
+            },
+        }))
+        .unwrap();
+    assert_eq!(
+        p.store.composite(MIRA, &second()).unwrap().get([0, 0]),
+        Some(RED)
+    );
+    assert!(p.store.working_copy(MIRA, "extras").unwrap().is_none());
+    let key = ItemKey::parse(MIRA).unwrap();
+    let record = p.store.backend().load_item(&key).unwrap().unwrap();
+    let catalog = p.store.catalog().unwrap();
+    let shown = slice_item(&record, &catalog, Some(p.root()));
+    let layers: Vec<usize> = shown
+        .parts
+        .iter()
+        .map(|part| {
+            part.working
+                .as_ref()
+                .map_or(0, |working| working.layers.len())
+        })
+        .collect();
+    assert_eq!(layers, [0, 1, 0]);
+    // Saving writes the second file, and the slot keeps its name.
+    let before_a = std::fs::read(p.root().join("art/a.png")).unwrap();
+    let before_b = std::fs::read(p.root().join("art/b.png")).unwrap();
+    let saved = p
+        .store
+        .apply(env(Mutation::CommitAsset {
+            item: MIRA.into(),
+            slot: second(),
+        }))
+        .unwrap();
+    assert_eq!(std::fs::read(p.root().join("art/a.png")).unwrap(), before_a);
+    assert_ne!(std::fs::read(p.root().join("art/b.png")).unwrap(), before_b);
+    let record = p.store.backend().load_item(&key).unwrap().unwrap();
+    assert!(record.parts.iter().all(|part| part.slot == "extras"));
+    assert!(p.store.working_copy(MIRA, &second()).unwrap().is_none());
+    // Undone, the second file is as it was.
+    p.store
+        .undo(saved.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    assert_eq!(std::fs::read(p.root().join("art/b.png")).unwrap(), before_b);
+}

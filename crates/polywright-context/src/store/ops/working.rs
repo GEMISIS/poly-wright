@@ -345,7 +345,12 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
     let after = working::encode(&flatten(ctx.backend, &before, &copy)?, &before);
     let new_sha256 = sha256_hex(&after);
     let mut changed = ctx.touched(&record);
-    changed.parts[at] = PartRef::detect(slot, part.path.clone(), after.clone(), &ctx.registry()?);
+    changed.parts[at] = PartRef::detect(
+        &part.slot,
+        part.path.clone(),
+        after.clone(),
+        &ctx.registry()?,
+    );
     copy.base_sha256 = new_sha256.clone();
     copy.stale = false;
     copy.layers = hidden;
@@ -479,9 +484,10 @@ pub(crate) fn sync_stale(
     let Some(mut copy) = backend.load_working(&key, slot)? else {
         return Ok((false, false));
     };
-    let part = backend
-        .load_item(&key)?
-        .and_then(|record| record.parts.into_iter().find(|part| part.slot == slot));
+    let part = backend.load_item(&key)?.and_then(|record| {
+        let at = record.part_at(slot)?;
+        record.parts.into_iter().nth(at)
+    });
     let now = match part {
         Some(part) => backend
             .read_file(&part.path)?
