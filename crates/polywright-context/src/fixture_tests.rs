@@ -159,6 +159,33 @@ pub(crate) fn agent(run: &str) -> Actor {
     }
 }
 
+/// Mira, whose sheet is a white 4 by 4 picture at `art/mira.png`, with a
+/// red dot drawn on a working copy over it.
+pub(crate) fn drawn(p: &Project) {
+    use panel_spec::slice::{EditLayer, LayerKind};
+    character(&p.store, "mira", "Mira");
+    p.file("art/mira.png", &crate::working::tests::png(4, 4, [255; 4]));
+    p.store
+        .apply(env(Mutation::SetAsset {
+            item: "character/mira".into(),
+            slot: "sheet".into(),
+            path: "art/mira.png".into(),
+        }))
+        .unwrap();
+    p.store
+        .apply(env(Mutation::AddEditLayer {
+            item: "character/mira".into(),
+            slot: "sheet".into(),
+            layer: EditLayer {
+                id: "s1".into(),
+                kind: LayerKind::Strokes,
+                payload: json!({"ops": [{"op": "set", "points": [[0, 0]], "color": "#ff0000"}]}),
+                visible: true,
+            },
+        }))
+        .unwrap();
+}
+
 /// The JSON of `value` (for comparing what has no `PartialEq` here).
 pub(crate) fn as_json<T: serde::Serialize>(value: &T) -> Value {
     json!(value)

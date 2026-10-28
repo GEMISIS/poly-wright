@@ -137,10 +137,11 @@ impl Store {
         let moves = stitched(&root, &items, paths);
         let mut moved_items = items.clone();
         let moved = follow(&mut moved_items, &moves);
-        for key in &moved {
-            let Some(record) = moved_items.iter().find(|item| item.key() == *key) else {
-                continue;
-            };
+        for record in moved_items
+            .iter()
+            .filter(|item| moved.contains(&item.key()))
+        {
+            let key = record.key();
             let base = Some(record.version);
             let result = self.apply_record(record.clone(), Actor::External, Origin::Watcher, base);
             match result {
@@ -184,15 +185,14 @@ impl Store {
             return Vec::new();
         };
         let dir = root.join(crate::MARKER_DIR).join(ITEMS_DIR);
-        let mut records = Vec::new();
+        let mut problems = Vec::new();
         for kind in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let files = crate::backend::list_files(&kind.path(), RECORD_EXTENSION);
-            records.extend(files.unwrap_or_default());
+            for path in files.unwrap_or_default() {
+                problems.extend(self.validate_record(&root, &path));
+            }
         }
-        records
-            .iter()
-            .filter_map(|path| self.validate_record(&root, path))
-            .collect()
+        problems
     }
 
     /// Every item record known not to load or fit, by path.
@@ -328,7 +328,7 @@ impl Store {
         let id = file.strip_suffix(&format!(".{RECORD_EXTENSION}"))?;
         let relative = full
             .strip_prefix(root)
-            .map_or_else(|_| full.clone(), Path::to_path_buf)
+            .unwrap_or(&full)
             .to_string_lossy()
             .replace('\\', "/");
         let named = format!("{kind}/{id}");
