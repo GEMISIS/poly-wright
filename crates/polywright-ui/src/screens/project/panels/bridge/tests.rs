@@ -64,7 +64,7 @@ fn the_slice_is_kept_for_the_page_and_proposals_become_mutations() {
         "{problems:?}"
     );
     assert_eq!(
-        problems[0].at,
+        *problems[0].at,
         Where::new()
             .panel("notes")
             .component("page")

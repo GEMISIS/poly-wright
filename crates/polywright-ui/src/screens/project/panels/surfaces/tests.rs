@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use eframe::egui::{CentralPanel, Context, Rect};
+use eframe::egui::{Context, Rect};
 
 use super::*;
 
@@ -29,10 +29,11 @@ fn frame(egui: &Context, playback: Playback, surfaces: &[SurfacePlacement]) {
         bridge: &bridge,
         playback: &playing,
     };
-    let _ = egui.run(Default::default(), |egui| {
-        crate::web::begin(egui, true);
-        CentralPanel::default().show(egui, |ui| fill(ui, &fill_with, surfaces));
+    let mut output = egui.run_ui(Default::default(), |ui| {
+        crate::web::begin(ui.ctx(), true);
+        fill(ui, &fill_with, surfaces);
     });
+    output.textures_delta.clear();
 }
 
 #[test]
@@ -49,18 +50,6 @@ fn media_with_no_file_shown_has_no_page_and_a_video_follows_its_transport() {
         "p:clip"
     );
     // A video page's transport: a seek and a play, then a pause.
-    let page = WebPage {
-        key: "p:clip".to_owned(),
-        root: Path::new("/p").to_path_buf(),
-        source: Source::Builtin {
-            name: "video".to_owned(),
-            query: String::new(),
-        },
-        files: Vec::new(),
-        network: Vec::new(),
-        ports: Ports::default(),
-        seeds: Vec::new(),
-    };
     let ports = |egui: &Context| {
         crate::web::state(egui, |web| {
             web.deliveries
@@ -70,10 +59,11 @@ fn media_with_no_file_shown_has_no_page_and_a_video_follows_its_transport() {
         })
     };
     let drive = |egui: &Context, now: Playback| {
-        let _ = egui.run(Default::default(), |egui| {
-            crate::web::begin(egui, true);
-            CentralPanel::default().show(egui, |ui| transport(ui, &page.key, now));
+        let mut output = egui.run_ui(Default::default(), |ui| {
+            crate::web::begin(ui.ctx(), true);
+            transport(ui, "p:clip", now);
         });
+        output.textures_delta.clear();
     };
     drive(&egui, Playback::default());
     assert!(ports(&egui).is_empty(), "nothing changed");

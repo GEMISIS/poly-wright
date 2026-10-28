@@ -480,7 +480,7 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         playback: &BTreeMap::new(),
     };
     let page = crate::screens::project::panels::surfaces::web_page(&fill, &placed);
-    assert!(matches!(page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+    assert!(matches!(&page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
     assert!(!page.has_bridge(), "no ctl.web_bridge, no bridge");
 }
 
@@ -782,8 +782,21 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     );
     let model = page_shown(&rig, "brand:model").expect("the model");
     assert!(matches!(&model.source, pipeui_web::Source::Builtin { name, .. } if name == "model3d"));
-    // The sound's timeline, the video's length and the pasted layer are
-    // asked of the worker.
+    // The sound's timeline, the video's length and, once the picture
+    // under it is here, the pasted layer are asked of the worker.
+    let picture = DecodedImage {
+        width: 2,
+        height: 2,
+        rgba: Arc::from(vec![9u8; 16]),
+    };
+    rig.emit(Event::Panel(PanelEvent::Picture {
+        panel: "brand".to_owned(),
+        item: "brand_asset/shore".to_owned(),
+        slot: "content".to_owned(),
+        picture: Ok(picture),
+    }));
+    settle(&mut rig);
+    sent.extend(panel_commands(&rig));
     let tracks: Vec<&PanelCommand> = sent
         .iter()
         .filter(|command| matches!(command, PanelCommand::LoadTrack { .. }))
@@ -806,7 +819,13 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
                 peaks: vec![0.2, 0.9, 0.4],
             }),
         ),
-        ("brand_asset/clip", Err("no header".to_owned())),
+        (
+            "brand_asset/clip",
+            Ok(polywright_core::worker::TrackInfo {
+                duration_ms: Some(4_000),
+                peaks: Vec::new(),
+            }),
+        ),
     ] {
         rig.emit(Event::Panel(PanelEvent::Track {
             panel: "brand".to_owned(),
