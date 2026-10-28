@@ -163,6 +163,10 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
     };
     let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert_eq!(gathered.added, [("shots".to_string(), "Shots".to_string())]);
+    assert!(
+        gathered.unrepaired.is_empty(),
+        "its look found nothing blocking"
+    );
     let refused: Vec<&str> = gathered.refused.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(refused, ["broken", "cut"]);
     assert!(
@@ -310,4 +314,40 @@ fn a_summary_says_what_was_kept_out_and_names_in_a_sentence() {
     assert_eq!(join(&[]), "");
     assert_eq!(join(&["A"]), "A");
     assert_eq!(join(&["A", "B", "C"]), "A, B and C");
+}
+
+#[test]
+fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_d".to_string())).unwrap().dir;
+    let record = designer_task(&work, "shots, cards");
+    let text = shots_spec("shots");
+    put(&work, "shots", &text);
+    put(&work, "cards", &shots_spec("cards"));
+    let repair = |hash: String| LookVerdict {
+        hash,
+        judged: Judged::Repair,
+        problems: vec!["unreadable: the title is cut off.".to_string()],
+        polish: Vec::new(),
+        summary: "Cut off.".to_string(),
+    };
+    // The shots were submitted as judged; the cards were written again.
+    write_verdict(&work, "shots", &repair(crate::look_desk::panel_hash(&text)));
+    write_verdict(&work, "cards", &repair("an earlier file".to_string()));
+    let changed = |id: &str| Landed::Added(format!(".polywright/panels/{id}.yaml"));
+    lander.set_changes(&record.id, vec![changed("shots"), changed("cards")]);
+    let mut result = TaskResult::default();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    assert_eq!(gathered.added.len(), 2, "both work, so both are added");
+    assert_eq!(
+        gathered.unrepaired,
+        BTreeMap::from([(
+            "shots".to_string(),
+            vec!["unreadable: the title is cut off.".to_string()]
+        )])
+    );
+    gathered.report(&mut result);
+    let flagged = format!("{UNREPAIRED}\n- shots: unreadable: the title is cut off.");
+    assert!(result.summary.contains(&flagged), "{}", result.summary);
 }

@@ -889,6 +889,37 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
     let said = answered["content"][0]["text"].as_str().unwrap();
     assert!(said.contains("no camera"), "{said}");
+    // A verdict with problems makes them the writer's next step: a write
+    // of the same file says they are still required, and one that changed
+    // it says to check each was fixed.
+    let mut repair = look_desk::LookVerdict::unjudged(&panel_hash(&text), "x");
+    repair.judged = look_desk::Judged::Repair;
+    repair.problems = vec!["empty: show the shots.".to_owned()];
+    look_desk::write_verdict(work, "shots", &repair);
+    let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
+    let said: Value =
+        serde_json::from_str(answered["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        said["required"],
+        json!(["empty: show the shots."]),
+        "{said}"
+    );
+    assert_eq!(said["next"], REPAIR_FIRST);
+    let (again, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert_eq!(
+        again["required"],
+        json!(["empty: show the shots."]),
+        "{again}"
+    );
+    assert_eq!(again["next"], STILL_BLOCKED);
+    let fixed = spec("shots").replace("title: Shots", "title: All shots");
+    let (fixed, _) = f.call("write_panel_spec", json!({"spec": fixed}));
+    assert_eq!(
+        fixed["repaired"],
+        json!(["empty: show the shots."]),
+        "{fixed}"
+    );
+    assert_eq!(fixed["next"], REPAIRED);
     // A file that isn't a panel says so.
     std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
     let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();

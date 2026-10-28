@@ -824,7 +824,11 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         .unwrap_or(&path)
         .display()
         .to_string();
-    Ok(answered(json!({"written": true, "path": shown})))
+    let mut answer = json!({"written": true, "path": shown});
+    // Written just now: gone since, it reads as nothing a look judged.
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    with_look(&mut answer, root, &file.id, &text);
+    Ok(answered(answer))
 }
 
 /// look_panel: have the panel the run wrote drawn and judged, and wait up
@@ -858,8 +862,43 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
         Looked::Skipped => {
             answered(json!({"looked": false, "why": "it was looked at once already"}))
         }
-        Looked::Verdict(verdict) => answered(verdict),
+        Looked::Verdict(verdict) => {
+            let required = verdict.problems.clone();
+            let mut answer = json!(verdict);
+            if !required.is_empty() {
+                answer["required"] = json!(required);
+                answer["next"] = json!(REPAIR_FIRST);
+            }
+            answered(answer)
+        }
     })
+}
+
+/// What a look that found problems says to do next.
+pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in     `required`, then write the panel again with items__write_panel_spec. It is not looked at     again. A panel submitted as it was judged is added flagged as unrepaired.";
+
+/// What a write says when the panel it wrote is still the one a look found
+/// problems in.
+pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in:     make each change in `required` and write it again before you submit.";
+
+/// What a write says once a panel a look found problems in is written
+/// again.
+pub(crate) const REPAIRED: &str = "Written again after its look: check that each of the     look's problems in `repaired` is fixed, then submit.";
+
+/// `answer`, a clean write of the panel `id` in `root` as `text`, with what
+/// its look asked: the problems still required when this is the file the
+/// look judged, else the ones this write was to repair.
+fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
+    if let Some(required) = look_desk::unrepaired(root, id, text) {
+        answer["required"] = json!(required);
+        answer["next"] = json!(STILL_BLOCKED);
+        return;
+    }
+    let verdict = look_desk::read_verdict(root, id);
+    if let Some(verdict) = verdict.filter(|verdict| verdict.judged == look_desk::Judged::Repair) {
+        answer["repaired"] = json!(verdict.problems);
+        answer["next"] = json!(REPAIRED);
+    }
 }
 
 #[cfg(test)]

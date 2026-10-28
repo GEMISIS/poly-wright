@@ -326,8 +326,10 @@ is the format, the catalog in brief and the presets.
    write again. `rounds_left` says how many rounds of fixes you have left
    (three in all); at 0, write once more and then submit.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
-   draws it and judges the screenshot. When the verdict has problems, fix
-   them and write once more; polish never holds it back.
+   draws it and judges the screenshot. When the verdict has problems, its
+   `required` changes come before submitting: make each one, write the panel
+   again, and check each is fixed; polish never holds it back. A panel
+   submitted as it was judged is added flagged as unrepaired.
 4. Submit {"id", "title"} with submit_output, once. When it is accepted,
    you are done: end your turn with a short reply and no tool call. Never
    submit the same answer again."""
