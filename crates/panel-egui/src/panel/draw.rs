@@ -207,8 +207,17 @@ impl PanelView {
         out: &mut FrameOutput,
     ) {
         match layout {
-            // Templates are expanded before drawing.
-            Layout::Template { .. } => {}
+            // Templates are expanded before drawing; one left over says so
+            // instead of leaving a blank.
+            Layout::Template { template, .. } => states::error(
+                ui,
+                theme,
+                &panel_spec::PanelError::new(
+                    panel_spec::ErrorCode::LayoutSlotMismatch,
+                    format!("the {template} template here was not expanded, so it cannot be drawn"),
+                )
+                .expected("templates expanded by the presets before drawing"),
+            ),
             Layout::Single(slot) => self.slot(ui, host, slot, theme, out),
             Layout::Split(split) => self.split(ui, host, split, path, theme, out),
             Layout::Tabs(tabs) => self.tabs(ui, host, tabs, path, theme, out),

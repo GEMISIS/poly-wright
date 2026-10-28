@@ -42,7 +42,8 @@ pub enum ErrorCode {
     /// A write outside what the run (or authoring session) may touch.
     OutOfScope,
     /// A `$name` (or `into:`) names no declared selection, or the wrong
-    /// sort of one.
+    /// sort of one; as a note, a declared item selection nothing on the
+    /// panel lets a person pick.
     UnknownSelection,
     /// The layout and the components' slots disagree.
     LayoutSlotMismatch,
@@ -190,11 +191,32 @@ impl fmt::Display for Where {
     }
 }
 
+/// How much a problem matters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// The spec is wrong: it is not saved or shown as it is.
+    #[default]
+    Error,
+    /// The spec works, but would work better changed as suggested.
+    Note,
+}
+
+impl Severity {
+    /// Whether this is an error (the default, left out of the JSON).
+    pub fn is_error(&self) -> bool {
+        *self == Severity::Error
+    }
+}
+
 /// One problem, structured for an agent and readable by a person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelError {
     /// What sort of problem.
     pub code: ErrorCode,
+    /// An error, or only a note suggesting a change.
+    #[serde(default, skip_serializing_if = "Severity::is_error")]
+    pub severity: Severity,
     /// Where it is (boxed to keep `Result<_, PanelError>` small).
     #[serde(rename = "where", default, skip_serializing_if = "Where::is_empty")]
     pub at: Box<Where>,
@@ -216,12 +238,24 @@ impl PanelError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
+            severity: Severity::Error,
             at: Box::default(),
             expected: None,
             actual: None,
             suggestions: Vec::new(),
             message: message.into(),
         }
+    }
+
+    /// Only a note: the spec works, a change is suggested.
+    pub fn note(mut self) -> Self {
+        self.severity = Severity::Note;
+        self
+    }
+
+    /// Whether it is an error rather than a note.
+    pub fn is_error(&self) -> bool {
+        self.severity.is_error()
     }
 
     /// Located at `at`.
@@ -262,6 +296,9 @@ impl PanelError {
 impl fmt::Display for PanelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut line = self.code.name().to_owned();
+        if !self.is_error() {
+            line.insert_str(0, "Note: ");
+        }
         if !self.at.is_empty() {
             line.push_str(&format!(" at {}", self.at));
         }
@@ -338,6 +375,25 @@ mod tests {
         };
         assert_eq!(line_only.to_string(), "line 2");
         assert!(Where::new().is_empty());
+    }
+
+    #[test]
+    fn a_note_says_so_in_json_and_text_and_round_trips() {
+        let note = PanelError::new(ErrorCode::UnknownSelection, "nothing picks it")
+            .note()
+            .at(Where::new().panel("p"));
+        assert!(!note.is_error());
+        assert_eq!(
+            note.to_json(),
+            json!({"code": "UnknownSelection", "severity": "note", "where": {"panel": "p"}, "message": "nothing picks it"})
+        );
+        assert_eq!(
+            note.to_string(),
+            "Note: UnknownSelection at panel p: nothing picks it"
+        );
+        let back: PanelError = serde_json::from_value(note.to_json()).unwrap();
+        assert_eq!(back, note);
+        assert!(PanelError::new(ErrorCode::ParseError, "bad").is_error());
     }
 
     #[test]

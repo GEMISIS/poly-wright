@@ -1,7 +1,9 @@
 //! `view.table`: items as rows.
 //!
-//! Columns come from the `columns` prop, else from the kind's schema (its
-//! first few fields), else from the items' own values. A column named
+//! Columns come from the `columns` prop (with the title in front when it
+//! names nothing that says which item a row is), else the title and the
+//! first few short fields of the kind's schema, else of the items' own
+//! values. A column named
 //! `part_status:<slot>` shows whether that file is "made" or "not made
 //! yet". The selected rows are highlighted; a click is reported (a
 //! `ctl.select` or `ctl.navigate` turns it into a selection), a header
@@ -11,13 +13,13 @@ use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::{Value, json};
 
-use crate::fields::{from_schema, from_values, humanize, json_text};
+use crate::fields::{FieldKind, from_schema, from_values, humanize, json_text};
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{
-    RUNNING_BADGE, busy_items, drag_item, item_title, part_status_text, running_badge,
-    share_leading,
+    RUNNING_BADGE, TITLE_FIELDS, busy_items, drag_item, item_title, part_status_text,
+    running_badge, share_leading,
 };
 
 /// A row's height.
@@ -54,12 +56,16 @@ pub struct Column {
 }
 
 /// The columns for `items`: the prop's, else the schema's, else the
-/// values'.
+/// values'. What each row is comes first: a `columns` prop that names
+/// no identity column (only statuses, say) gets the title in front.
 pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
-    let named = props.strings("columns");
+    let mut named = props.strings("columns");
     let specs: Vec<String> = if named.is_empty() {
         automatic(cx, items)
     } else {
+        if !named.iter().any(|spec| is_identity(spec)) {
+            named.insert(0, "title".to_owned());
+        }
         named
     };
     specs
@@ -74,7 +80,14 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
         .collect()
 }
 
-/// The first few fields of the items' kind, else of their values.
+/// Whether the column `spec` says which item a row is.
+fn is_identity(spec: &str) -> bool {
+    spec == "key" || TITLE_FIELDS.contains(&spec)
+}
+
+/// The title (what each row is), then the first few short fields of the
+/// items' kind, else of their values: no second title-like field, no
+/// prose, nothing a cell can't show.
 fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
     let Some(first) = items.first() else {
         return Vec::new();
@@ -91,15 +104,18 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
             from_values(&all)
         }
     };
-    let mut keys: Vec<String> = fields
-        .into_iter()
-        .filter(|field| !matches!(field.kind, crate::fields::FieldKind::Unsupported))
-        .map(|field| field.key)
-        .collect();
+    let mut keys = vec!["title".to_owned()];
+    keys.extend(
+        fields
+            .into_iter()
+            .filter(|field| {
+                !field.multiline
+                    && !is_identity(&field.key)
+                    && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
+            })
+            .map(|field| field.key),
+    );
     keys.truncate(AUTO_COLUMNS);
-    if keys.is_empty() {
-        keys.push("key".to_owned());
-    }
     keys
 }
 

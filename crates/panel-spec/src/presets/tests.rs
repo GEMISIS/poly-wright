@@ -246,3 +246,87 @@ fn bundle_errors() {
         .unwrap();
     assert_eq!(listy.components[0].component.as_deref(), Some("view.web"));
 }
+
+#[test]
+fn templates_nested_in_tabs_splits_and_grids_expand() {
+    let presets = PresetLayers::builtin();
+    let editor = |n: &str| json!({"template": "editor", "main": format!("{n}_main"), "side": [format!("{n}_a"), format!("{n}_b")], "bottom": format!("{n}_bottom")});
+    let nested = template(json!({"tabs": [
+        {"title": "Hero", "content": editor("hero")},
+        {"title": "More", "content": {"split": {"direction": "horizontal", "ratio": 0.3,
+            "a": {"grid": {"rows": 1, "cols": 2, "cells": [editor("g"), "plain"]}},
+            "b": editor("b")}}},
+    ]}));
+    let expanded = presets.expand_layout(&nested).unwrap();
+    assert!(!has_template(&expanded), "{expanded:?}");
+    assert_eq!(
+        expanded.slots(),
+        vec![
+            "hero_main",
+            "hero_bottom",
+            "hero_a",
+            "hero_b",
+            "g_main",
+            "g_bottom",
+            "g_a",
+            "g_b",
+            "plain",
+            "b_main",
+            "b_bottom",
+            "b_a",
+            "b_b"
+        ]
+    );
+    let Layout::Tabs(tabs) = &expanded else {
+        panic!("tabs stay tabs")
+    };
+    assert_eq!(tabs[1].title, "More");
+    let Layout::Split(split) = &tabs[1].content else {
+        panic!("the split stays a split")
+    };
+    assert!((split.ratio - 0.3).abs() < 1e-9);
+    // A bad template deep down is still reported.
+    let bad =
+        template(json!({"tabs": [{"title": "T", "content": {"template": "editr", "main": "m"}}]}));
+    let error = presets.expand_layout(&bad).unwrap_err();
+    assert_eq!(error.suggestions, vec!["editor"]);
+    let bad_split = template(json!({"split": {"direction": "vertical", "a": "x",
+        "b": {"template": "editor", "side": "s"}}}));
+    assert!(presets.expand_layout(&bad_split).is_err());
+    let bad_first = template(json!({"split": {"direction": "vertical", "b": "x",
+        "a": {"template": "editor", "side": "s"}}}));
+    assert!(presets.expand_layout(&bad_first).is_err());
+    let bad_cell =
+        template(json!({"grid": {"rows": 1, "cols": 1, "cells": [{"template": "editor"}]}}));
+    assert!(presets.expand_layout(&bad_cell).is_err());
+}
+
+/// Whether a template is left anywhere in `layout`.
+fn has_template(layout: &Layout) -> bool {
+    match layout {
+        Layout::Template { .. } => true,
+        Layout::Single(_) => false,
+        Layout::Split(split) => has_template(&split.a) || has_template(&split.b),
+        Layout::Tabs(tabs) => tabs.iter().any(|tab| has_template(&tab.content)),
+        Layout::Grid(grid) => grid.cells.iter().any(has_template),
+    }
+}
+
+#[test]
+fn a_spec_with_templates_in_its_tabs_validates_by_their_slots() {
+    let yaml = "panel_id: p
+title: P
+layout:
+  tabs:
+    - title: One
+      content: { template: editor, main: m1, side: [s1] }
+    - title: Two
+      content: { template: editor, main: m2 }
+components:
+  - { slot: m1, component: view.item_card, bind: { item: brand_asset/honolulu-shoreline-reference } }
+  - { slot: s1, component: view.item_card, bind: { item: brand_asset/honolulu-shoreline-reference } }
+  - { slot: m2, component: view.item_card, bind: { item: brand_asset/honolulu-shoreline-reference } }
+";
+    let spec = crate::yaml::parse_panel(yaml).unwrap();
+    assert_eq!(validate(&spec, &Catalog::builtin(), &model()), vec![]);
+}
