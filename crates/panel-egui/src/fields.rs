@@ -218,7 +218,8 @@ pub fn plural(words: &str) -> String {
     if let (Some('y'), Some(before)) = (back.next(), back.next())
         && !"aeiou".contains(before)
     {
-        return format!("{}ies", &words[..words.len() - 1]);
+        let stem = words.strip_suffix(['y', 'Y']).unwrap_or(words);
+        return format!("{stem}ies");
     }
     format!("{words}s")
 }
