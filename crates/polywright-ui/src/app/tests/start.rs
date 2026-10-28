@@ -235,24 +235,38 @@ fn a_card_s_menu_opens_it_elsewhere_shows_it_or_forgets_it() {
 #[test]
 fn a_missing_project_s_prompt_opens_over_its_own_card_only() {
     let _trace = tracing_guard();
-    let mut rig = Setup {
-        config: LaunchConfig {
-            project: None,
-            ..config()
-        },
-        size: egui::vec2(1280.0, 1600.0),
-        native_menu: true,
-        ..Setup::default()
+    for (size, own_card) in [
+        (egui::vec2(1280.0, 1600.0), true),
+        (egui::vec2(960.0, 620.0), false),
+    ] {
+        let mut rig = Setup {
+            config: LaunchConfig {
+                project: None,
+                ..config()
+            },
+            size,
+            native_menu: true,
+            ..Setup::default()
+        }
+        .build();
+        rig.harness.run();
+        rig.answer_launcher(LauncherEvent::Recents(recents()));
+        rig.launcher_commands();
+        let card = rig.control("Open gamma").rect();
+        let new_project = rig.control("New project").rect();
+        rig.reveal_and_click("Open gamma");
+        rig.harness.run();
+        let title = rig.harness.get_by_label("Where is “gamma”?").rect();
+        let buttons = rig.control("Remove from list").rect();
+        let prompt = title.union(buttons);
+        if own_card {
+            assert!(card.contains_rect(prompt), "{prompt:?} over {card:?}");
+        }
+        assert!(
+            !prompt.intersects(new_project),
+            "{prompt:?} covers the card above, {new_project:?}"
+        );
     }
-    .build();
-    rig.harness.run();
-    rig.answer_launcher(LauncherEvent::Recents(recents()));
-    rig.launcher_commands();
-    let card = rig.control("Open gamma").rect();
-    rig.reveal_and_click("Open gamma");
-    rig.harness.run();
-    let prompt = rig.harness.get_by_label("Where is “gamma”?").rect();
-    assert!(card.contains_rect(prompt), "{prompt:?} over {card:?}");
 }
 
 #[test]

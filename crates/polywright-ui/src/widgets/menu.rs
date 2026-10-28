@@ -179,7 +179,7 @@ fn place(preferred: RectAlign, bounds: Rect, anchor: Rect, size: Vec2) -> Pos2 {
     for align in candidates {
         let (rect, shift) = slid(align);
         let near = shift.x.abs() <= SLIDE && shift.y.abs() <= SLIDE;
-        if near && bounds.contains_rect(rect) && !rect.intersects(anchor) {
+        if near && bounds.contains_rect(rect) && !rect.shrink(0.5).intersects(anchor) {
             return rect.min;
         }
     }
