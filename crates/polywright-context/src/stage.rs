@@ -555,6 +555,10 @@ mod tests {
         // Nor can a run whose folder is a file, or whose lock is a
         // folder, be held to change.
         assert!(other.stage(&proposal()).is_err());
+        let actor = Actor::System;
+        let restaged = other.stage_record(record("b", "x"), None, actor, Origin::System);
+        assert!(restaged.is_err());
+        assert!(other.replace(&[]).is_err());
         let locked = StagedRun::new(temp.path(), "r3");
         std::fs::create_dir_all(locked.dir().join(LOCK_FILE)).unwrap();
         assert!(locked.stage(&proposal()).is_err());
@@ -565,6 +569,9 @@ mod tests {
         assert!(run.write_desk(&RunDesk::default()).is_err());
         assert!(run.stage(&proposal()).is_err());
         assert!(run.replace(&[]).is_err());
+        let actor = Actor::System;
+        let restaged = run.stage_record(record("b", "x"), None, actor, Origin::System);
+        assert!(restaged.is_err());
         // A desk that is a folder can't be read.
         let folder = tempfile::tempdir().unwrap();
         let run = StagedRun::new(folder.path(), "r1");
@@ -579,13 +586,12 @@ mod tests {
             versions: [("shot/a".to_owned(), 3)].into(),
             ..Default::default()
         });
-        let Staged::Proposal { envelope, .. } = proposal() else {
-            panic!();
+        let mutation = Mutation::SetField {
+            item: " shot/a ".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("A"),
         };
-        let mut padded = *envelope;
-        if let Mutation::SetField { item, .. } = &mut padded.mutation {
-            *item = " shot/a ".to_owned();
-        }
+        let mut padded = Envelope::new(mutation, Actor::User, Origin::System).base(1);
         versions.guard(&mut padded);
         assert_eq!(padded.base_version, Some(3));
     }

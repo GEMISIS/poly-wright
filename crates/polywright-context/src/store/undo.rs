@@ -194,18 +194,19 @@ fn restore(
         }
     }
     orphans(backend, &writes)?;
-    restale(backend, &mut writes)?;
+    restale(backend, &mut writes);
     Ok((undoing(entry), Plan::new(writes)))
 }
 
 /// Give each working copy `writes` put back the stale flag it has over
 /// its file as the undo leaves it: the flag changes without a revision
 /// (the watcher sets it), so the copy's earlier flag may no longer hold.
-fn restale(backend: &dyn ItemStore, writes: &mut [Write]) -> Result<(), Refusal> {
-    let flags = writes
+/// A file or record that can't be read leaves the copy stale.
+fn restale(backend: &dyn ItemStore, writes: &mut [Write]) {
+    let flags: Vec<Option<bool>> = writes
         .iter()
         .map(|write| stale_after(backend, writes, write))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     for (write, flag) in writes.iter_mut().zip(flags) {
         if let (
             Write::Working {
@@ -217,58 +218,43 @@ fn restale(backend: &dyn ItemStore, writes: &mut [Write]) -> Result<(), Refusal>
             copy.stale = stale;
         }
     }
-    Ok(())
 }
 
 /// Whether the working copy `write` puts back is stale once `writes` are
 /// done; `None` for a write that puts back no copy.
-fn stale_after(
-    backend: &dyn ItemStore,
-    writes: &[Write],
-    write: &Write,
-) -> Result<Option<bool>, Refusal> {
+fn stale_after(backend: &dyn ItemStore, writes: &[Write], write: &Write) -> Option<bool> {
     let Write::Working {
         key,
         slot,
         copy: Some(copy),
     } = write
     else {
-        return Ok(None);
+        return None;
     };
     let record = writes.iter().find_map(|write| match write {
         Write::Item(record) if record.key() == *key => Some((**record).clone()),
         _ => None,
     });
-    let record = match record {
-        Some(record) => Some(record),
-        None => backend.load_item(key)?,
-    };
-    let path = record
+    let record = record.or_else(|| backend.load_item(key).ok().flatten());
+    let now = record
         .and_then(|record| record.parts.into_iter().find(|part| part.slot == *slot))
-        .map(|part| part.path);
-    let now = match path {
-        Some(path) => file_after(backend, writes, &path)?,
-        None => None,
-    };
-    Ok(Some(now.as_deref() != Some(copy.base_sha256.as_str())))
+        .and_then(|part| file_after(backend, writes, &part.path));
+    Some(now.as_deref() != Some(copy.base_sha256.as_str()))
 }
 
 /// The SHA-256 of the file `path` once `writes` are done (`None`: not
-/// there). An undo only removes a file a change made beside a part's
-/// (a fork's variant), never a part's own, so only writes are looked at.
-fn file_after(
-    backend: &dyn ItemStore,
-    writes: &[Write],
-    path: &ProjectPath,
-) -> Result<Option<String>, Refusal> {
+/// there, or unreadable). An undo only removes a file a change made
+/// beside a part's (a fork's variant), never a part's own, so only writes
+/// are looked at.
+fn file_after(backend: &dyn ItemStore, writes: &[Write], path: &ProjectPath) -> Option<String> {
     let written = writes.iter().find_map(|write| match write {
         Write::File { path: to, bytes } if to == path => Some(sha256_hex(bytes)),
         _ => None,
     });
-    match written {
-        Some(sha256) => Ok(Some(sha256)),
-        None => Ok(backend.read_file(path)?.map(|bytes| sha256_hex(&bytes))),
-    }
+    written.or_else(|| {
+        let bytes = backend.read_file(path).ok().flatten();
+        bytes.map(|bytes| sha256_hex(&bytes))
+    })
 }
 
 /// The write that puts the project kind `id` back to `def` (removes it for

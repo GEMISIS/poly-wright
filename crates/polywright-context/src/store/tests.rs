@@ -1004,11 +1004,14 @@ fn tombstones_point_at_the_live_survivor_and_links_reach_it_too() {
     );
     // And a whole record's links.
     let mut y = load(&store, "shot/y");
-    y.refs.push(crate::item::ItemRef {
-        name: "related_to".into(),
-        kind: KindId::new("shot").unwrap(),
-        id: crate::ids::ItemId("s".into()),
-    });
+    // Two links that reach the same survivor are kept once.
+    for id in ["s", "d"] {
+        y.refs.push(crate::item::ItemRef {
+            name: "related_to".into(),
+            kind: KindId::new("shot").unwrap(),
+            id: crate::ids::ItemId(id.into()),
+        });
+    }
     store
         .apply_record(y, Actor::User, Origin::System, None)
         .unwrap();
@@ -1044,6 +1047,34 @@ fn a_tombstone_tangle_that_loops_is_refused_not_followed_forever() {
     store.backend().write_item(&b, WriteToken::new()).unwrap();
     let refused = link_to(&store, "shot/c", "related_to", "shot/a").unwrap_err();
     assert_eq!(code(&refused), ErrorCode::BindingUnresolvable);
+    // Nor is one created over it, or linked from a whole record.
+    let over = store.apply(
+        env(Mutation::CreateItem {
+            kind: "shot".into(),
+            id: Some("a".into()),
+            fields: fields(json!({"title": "a"})),
+        })
+        .on_duplicate(OnDuplicate::Reuse),
+    );
+    assert!(over.is_err());
+    let mut c = load(&store, "shot/c");
+    c.refs.push(crate::item::ItemRef {
+        name: "related_to".into(),
+        kind: KindId::new("shot").unwrap(),
+        id: crate::ids::ItemId("b".into()),
+    });
+    assert!(
+        store
+            .apply_record(c, Actor::User, Origin::System, None)
+            .is_err()
+    );
+    // A tombstone naming an item that is gone leads nowhere.
+    let mut c = load(&store, "shot/c");
+    c.tombstone = Some(key("shot/zed"));
+    store.backend().write_item(&c, WriteToken::new()).unwrap();
+    create(&store, "shot", "e", json!({"title": "e"})).unwrap();
+    let nowhere = link_to(&store, "shot/e", "related_to", "shot/c").unwrap_err();
+    assert_eq!(code(&nowhere), ErrorCode::BindingUnresolvable);
 }
 
 #[test]
@@ -1273,6 +1304,82 @@ fn undoing_a_kind_change_is_held_when_it_changed_since_and_never_orphans_items()
     assert_eq!(code(&orphaning), ErrorCode::MutationNotPermitted);
     assert_eq!(orphaning.panel_error().suggestions, ["prop/lamp"]);
     assert!(store.catalog().unwrap().get("prop").is_some());
+    // An entry that made the kind with its items takes both away.
+    let both = store
+        .log()
+        .append(|seq, at| {
+            Entry::Mutation(Box::new(crate::log::MutationEntry {
+                seq,
+                at,
+                actor: Actor::User,
+                origin: Origin::System,
+                mutation: Mutation::DeleteItem {
+                    item: "prop/lamp".into(),
+                },
+                effects: vec![],
+                commit: None,
+                inverse: vec![
+                    Prior::Kind {
+                        id: "prop".into(),
+                        def: None,
+                        after_sha256: None,
+                    },
+                    Prior::Item {
+                        key: "prop/lamp".into(),
+                        record: None,
+                    },
+                ],
+                keys: vec!["prop/lamp".into()],
+                kinds: vec![],
+                after_versions: [("prop/lamp".to_owned(), 1)].into(),
+            }))
+        })
+        .unwrap();
+    store.undo(both, Actor::User, false).unwrap();
+    assert!(store.catalog().unwrap().get("prop").is_none());
+}
+
+#[test]
+fn undoing_a_kind_whose_records_cannot_be_read_says_so() {
+    let p = project();
+    let made = p
+        .store
+        .apply(env(Mutation::RegisterType {
+            kind: "gear".into(),
+            definition: json!({"name": "Gear"}),
+        }))
+        .unwrap()
+        .seq
+        .unwrap();
+    let file = p.root().join(".polywright/kinds/gear.yaml");
+    std::fs::write(&file, "{").unwrap();
+    assert!(p.store.undo(made, Actor::User, false).is_err());
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(p.store.undo(made, Actor::User, false).is_err());
+    std::fs::remove_dir(&file).unwrap();
+    // Nor can a kind be removed whose items can't be listed.
+    let items = p.root().join(".polywright/items/gear");
+    std::fs::create_dir_all(items.parent().unwrap()).unwrap();
+    std::fs::write(&items, "x").unwrap();
+    assert!(p.store.undo(made, Actor::User, true).is_err());
+}
+
+#[test]
+fn a_landing_whose_log_cannot_be_read_whole_is_not_undone() {
+    let p = project();
+    let seq = p
+        .store
+        .record_landing("t", json!(null), Actor::User)
+        .unwrap();
+    let undoer = Arc::new(Undoer {
+        fail: false,
+        undone: Default::default(),
+    });
+    p.store.set_landing_undo(undoer.clone());
+    std::fs::create_dir(p.root().join(".polywright/local/log/2000-01.jsonl")).unwrap();
+    assert!(p.store.undo(seq, Actor::User, false).is_err());
+    assert!(undoer.undone.lock().unwrap().is_empty());
 }
 
 /// A landing undo that records what it undid, or fails.
@@ -1937,10 +2044,16 @@ fn files_reached_through_a_link_out_of_the_project_are_refused() {
             .is_err()
     );
     assert!(!outside.path().join("new.png").exists());
+    assert!(backend.remove_file(&through, WriteToken::new()).is_err());
     // A file inside, even one not there yet, is fine.
     let own = ProjectPath::new("art/new.png").unwrap();
     assert_eq!(backend.read_file(&own).unwrap(), None);
     backend.write_file(&own, b"x", WriteToken::new()).unwrap();
+    // A folder is not removed as a file; a store not on disk removes none.
+    let folder = ProjectPath::new("art").unwrap();
+    assert!(backend.remove_file(&folder, WriteToken::new()).is_err());
+    let none = memory();
+    assert!(none.backend().remove_file(&own, WriteToken::new()).is_err());
     // A project folder that is gone can't be read from.
     let gone = p.root().join("gone");
     assert!(crate::working::read_file(Some(&gone), &own).is_err());

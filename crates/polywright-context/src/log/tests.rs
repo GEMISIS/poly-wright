@@ -59,6 +59,7 @@ fn a_line_that_does_not_parse_is_skipped() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(p.store.log().entries().is_err());
+    assert!(p.store.log().get(1).is_err());
     assert!(p.store.log().last_seq().is_err());
 }
 

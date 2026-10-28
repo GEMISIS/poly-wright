@@ -793,8 +793,10 @@ fn two_refreshes_that_both_saw_the_step_idle_start_one_job() {
     let t = Transforms::default().with_runner(runner.clone());
     // Both refreshes read the step as absent before either started it.
     let (target, request) = ocr_target(&t, &p);
-    assert_eq!(t.start(&target, request.clone()).unwrap(), Some(JobId(1)));
-    assert_eq!(t.start(&target, request).unwrap(), None);
+    let first = t.start(&target, request.clone(), Vec::new()).unwrap();
+    assert!(matches!(first, super::chain::Heavy::Started(JobId(1), _)));
+    let second = t.start(&target, request, Vec::new()).unwrap();
+    assert!(matches!(second, super::chain::Heavy::Waiting(_)));
     assert_eq!(runner.requests().len(), 1);
 }
 

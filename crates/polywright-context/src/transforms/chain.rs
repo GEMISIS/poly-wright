@@ -16,6 +16,7 @@ use crate::item::ItemRecord;
 use crate::kind::KindCatalog;
 use crate::query::slice_item;
 use crate::store::Store;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -320,11 +321,7 @@ impl Transforms {
             (Freshness::Running, _) => Ok(Heavy::Waiting(existing)),
             (Freshness::Failed(message), Mode::Resolve) => Err(unresolvable(message.clone())),
             (Freshness::Stale, Mode::Resolve) => Ok(Heavy::Ready(existing, false)),
-            (_, Mode::Refresh) => match self.start(target, request)? {
-                Some(job) => Ok(Heavy::Started(job, existing)),
-                // Another refresh started it since this one looked.
-                None => Ok(Heavy::Waiting(existing)),
-            },
+            (_, Mode::Refresh) => Ok(self.start(target, request, existing)?),
             _ => Ok(Heavy::Waiting(Vec::new())),
         }
     }
@@ -334,14 +331,16 @@ impl Transforms {
         run.started.elapsed() < self.timeout
     }
 
-    /// Start `request` for `target`'s derived item; `None` when a job is
-    /// computing it already. The check and the claim are one step, so two
-    /// refreshes that both found it idle start one job.
+    /// Start `request` for `target`'s derived item, `existing` meanwhile;
+    /// only waiting for it when a job is computing it already. The check
+    /// and the claim are one step, so two refreshes that both found it
+    /// idle start one job.
     pub(super) fn start(
         &self,
         target: &Target,
         request: HeavyRequest,
-    ) -> Result<Option<JobId>, TransformError> {
+        existing: Vec<ItemRecord>,
+    ) -> Result<Heavy, TransformError> {
         let runner = self
             .runner
             .as_ref()
@@ -353,7 +352,7 @@ impl Transforms {
                 .get(&target.group)
                 .is_some_and(|run| self.live(run))
             {
-                return Ok(None);
+                return Ok(Heavy::Waiting(existing));
             }
             let generation = state.next;
             state.next += 1;
@@ -365,33 +364,25 @@ impl Transforms {
             state.running.insert(target.group.clone(), run);
             generation
         };
+        let launched = Arc::new(AtomicBool::new(false));
         let mut landing = Landing {
             state: Arc::clone(&self.state),
             target: target.clone(),
             sources: request.inputs.clone(),
             generation,
+            launched: Arc::clone(&launched),
             answered: false,
         };
         let done = Box::new(move |outcome: Result<super::Output, String>| {
             landing.answer(outcome);
         });
-        match runner.start(request, done) {
-            Ok(job) => Ok(Some(job)),
-            Err(message) => {
-                // Left as it was: not running, and not failed by the
-                // completion the runner dropped.
-                let mut state = self.lock();
-                if state
-                    .running
-                    .get(&target.group)
-                    .is_none_or(|run| run.generation == generation)
-                {
-                    state.running.remove(&target.group);
-                    state.failed.remove(&target.group);
-                }
-                Err(TransformError::Failed(message))
-            }
-        }
+        // A runner that will not start the job drops its completion, which
+        // leaves the step as it was: not running, and not failed.
+        let job = runner
+            .start(request, done)
+            .map_err(TransformError::Failed)?;
+        launched.store(true, Ordering::SeqCst);
+        Ok(Heavy::Started(job, existing))
     }
 }
 
@@ -407,6 +398,8 @@ struct Landing {
     sources: Vec<ItemRecord>,
     /// Which start it was.
     generation: u64,
+    /// Whether the runner took the job (one it refused fails nothing).
+    launched: Arc<AtomicBool>,
     /// Whether it was answered.
     answered: bool,
 }
@@ -454,9 +447,10 @@ impl Landing {
 impl Drop for Landing {
     fn drop(&mut self) {
         if !self.answered {
-            self.end(Some(
-                "the job ended without an answer; refresh to run it again".to_owned(),
-            ));
+            let lost = self.launched.load(Ordering::SeqCst);
+            self.end(
+                lost.then(|| "the job ended without an answer; refresh to run it again".to_owned()),
+            );
         }
     }
 }
