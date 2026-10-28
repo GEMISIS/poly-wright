@@ -111,3 +111,72 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
     );
     h.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn history_inbox_and_a_panel_s_run_go_through_the_service() {
+    use polywright_core::decision::AutonomyLevel;
+    use polywright_core::settings::UserSettings;
+    use polywright_core::worker::PanelCommand;
+    let autonomous = UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    };
+    let mut h = Rig::new(Vec::new()).settings(autonomous).start();
+    h.send(Command::LoadTimeline);
+    h.next("the timeline", &|e| matches!(e, Event::Timeline(_)));
+    h.send(Command::UndoEntry {
+        seq: 99,
+        force: false,
+    });
+    h.next("the undo refusal", &|e| matches!(e, Event::Notice { .. }));
+    h.send(Command::LoadInbox);
+    h.next("the inbox", &|e| matches!(e, Event::Inbox(_)));
+    for command in [
+        Command::InboxAccept("a".to_string()),
+        Command::InboxReject("a".to_string()),
+        Command::InboxRetarget {
+            id: "a".to_string(),
+            target: "note/b".to_string(),
+        },
+    ] {
+        h.send(command);
+        h.next("the inbox again", &|e| matches!(e, Event::Inbox(_)));
+    }
+    // A panel's long run shows as an activity, and cancelling it stops it.
+    let fields = json!({"title": "Wait", "argv": ["sleep", "30"], "category": "check"});
+    h.send(Command::Panel(PanelCommand::Submit {
+        panel: "checks".to_string(),
+        component: "main".to_string(),
+        pack: "ctl.create".to_string(),
+        mutations: vec![panel_spec::slice::Mutation::CreateItem {
+            kind: "command".to_string(),
+            id: Some("wait".to_string()),
+            fields: fields.as_object().cloned().unwrap(),
+        }],
+    }));
+    h.next("the command made", &|e| {
+        matches!(e, Event::Panel(PanelEvent::Created { .. }))
+    });
+    h.send(Command::Panel(PanelCommand::Run {
+        panel: "checks".to_string(),
+        command: "command/wait".to_string(),
+    }));
+    let started = h.next("the run's activity", &|e| {
+        matches!(e, Event::ActivityStarted { label, .. } if label == "Wait")
+    });
+    let Event::ActivityStarted { id, .. } = started else {
+        unreachable!()
+    };
+    // The run is cancellable once its process is going.
+    let ended = |e: &Event| matches!(e, Event::Panel(PanelEvent::Running { going: false, .. }));
+    for _ in 0..100 {
+        h.send(Command::Cancel(id));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if h.all().iter().any(ended) {
+            break;
+        }
+    }
+    assert!(h.all().iter().any(ended), "the run ended");
+    h.stop();
+}
