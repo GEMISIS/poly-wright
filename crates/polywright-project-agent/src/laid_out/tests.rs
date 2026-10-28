@@ -279,3 +279,46 @@ fn an_item_of_an_unknown_kind_or_a_file_that_is_gone_is_passed_over() {
     assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
     assert!(level(&dir).parts.is_empty());
 }
+
+#[test]
+fn a_file_named_clearly_for_an_empty_slot_is_attached_when_only_it_is() {
+    let (unit, dir) = rig(None);
+    write(
+        &unit,
+        &dir,
+        &[
+            // Named for the level's map, away from its layout path.
+            ("data/Frozen-Spring-Map.json", MAP),
+            // Two files for its shots: neither is clearly the one.
+            ("shots/frozen-spring-shots-1.png", b"\x89PNG\r\n\x1a\n"),
+            ("shots/frozen-spring-shots-2.png", b"\x89PNG\r\n\x1a\n"),
+        ],
+    );
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    let parts: Vec<(String, String)> = level(&dir)
+        .parts
+        .iter()
+        .map(|part| (part.slot.clone(), part.path.to_string()))
+        .collect();
+    assert_eq!(
+        parts,
+        [("map".to_string(), "data/Frozen-Spring-Map.json".to_string())]
+    );
+}
+
+#[test]
+fn a_loose_name_never_fills_a_slot_that_holds_a_file_or_names_two() {
+    let (catalog, _) = KindCatalog::with_project(vec![toml::from_str::<KindDef>(LEVEL).unwrap()]);
+    let mut spring = ItemRecord::new(kind("level"), ItemId("spring".to_string()));
+    let frozen = ItemRecord::new(kind("level"), ItemId("frozen-spring".to_string()));
+    let written = ["data/frozen-spring-map.json".to_string()];
+    // `spring` is in `frozen-spring` too: the name names both maps.
+    let both = loose_matches(&catalog, &[spring.clone(), frozen.clone()], &written);
+    assert!(both.is_empty(), "{both:?}");
+    // With spring's map held, the name is frozen-spring's alone.
+    spring
+        .parts
+        .push(part("map", "art/x.json", "application/json", b"{}"));
+    let one = loose_matches(&catalog, &[spring, frozen], &written);
+    assert_eq!(one.len(), 1);
+}

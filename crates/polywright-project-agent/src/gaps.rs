@@ -85,7 +85,7 @@ use crate::turn::conversation;
 pub(crate) const REFRESH_JOBS: &str = "refresh_jobs";
 
 /// The application types PolyWright's editor edits as text.
-const TEXT_TYPES: [&str; 6] = [
+pub(crate) const TEXT_TYPES: [&str; 6] = [
     "application/json",
     "application/toml",
     "application/xml",

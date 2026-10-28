@@ -9,7 +9,10 @@
 //! the one [`Layout::path_for`](polywright_core::kind::Layout::path_for)
 //! gives an item already in its workspace, for a slot that takes the file's
 //! type, becomes that slot's part (the slot's only one, when it keeps one).
-//! The file lands with the task's other changes; the item's record is
+//! A file written elsewhere whose name clearly names one item's empty slot
+//! (`data/forest-tilemap.json`, the `forest` level's `tilemap`) is that
+//! slot's too, when it names no other and no other file names it
+//! ([`loose_matches`]). The file lands with the task's other changes; the item's record is
 //! staged over the item as the workspace had it, and placed through the
 //! store once they landed ([`crate::place`]). A file anywhere else, or one
 //! the item already holds, is left alone; no item is made.
@@ -26,6 +29,7 @@ use panel_spec::path::ProjectPath;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, detect_mime};
+use polywright_core::kind::KindCatalog;
 use polywright_core::landing::FileChange;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
@@ -93,11 +97,10 @@ impl Service {
             });
             own.contains(&key) && allowed
         };
-        for mut item in items.into_iter().filter(|item| mine(item)) {
+        let mine: Vec<ItemRecord> = items.into_iter().filter(|item| mine(item)).collect();
+        let loose = loose_matches(&catalog, &mine, &written);
+        for mut item in mine {
             let Some(kind) = catalog.get(item.kind.as_str()) else {
-                continue;
-            };
-            let Some(layout) = &kind.layout else {
                 continue;
             };
             let mut attached = false;
@@ -106,13 +109,16 @@ impl Service {
                     let Some((_, ext)) = path.rsplit_once('.') else {
                         continue;
                     };
-                    let expected = layout.path_for(&item.id.0, &slot.name, 1, ext);
+                    let expected = kind
+                        .layout
+                        .as_ref()
+                        .map(|layout| layout.path_for(&item.id.0, &slot.name, 1, ext));
+                    let laid = expected
+                        .and_then(Result::ok)
+                        .is_some_and(|expected| expected.as_str() == path);
+                    let named = loose.contains(&(item.key(), slot.name.clone(), path.clone()));
                     let held = item.parts.iter().any(|part| part.path.as_str() == path);
-                    if expected
-                        .ok()
-                        .is_none_or(|expected| expected.as_str() != path)
-                        || held
-                    {
+                    if !(laid || named) || held {
                         continue;
                     }
                     let (Ok(at), Ok(bytes)) = (
@@ -154,6 +160,46 @@ impl Service {
             }
         }
     }
+}
+
+/// The written files (`written`) whose names clearly name one of `items`'
+/// empty slots, each as (item, slot, file): its name (less its extension,
+/// in any case) holds the item's id and the slot's name, it names no other
+/// item's empty slot, and no other file names that one. A file at no
+/// item's layout path that is the only one for its slot.
+fn loose_matches(
+    catalog: &KindCatalog,
+    items: &[ItemRecord],
+    written: &[String],
+) -> BTreeSet<(ItemKey, String, String)> {
+    let mut found: Vec<(ItemKey, String, String)> = Vec::new();
+    for path in written {
+        let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        for item in items {
+            let parts = catalog
+                .get(item.kind.as_str())
+                .map(|kind| kind.parts.as_slice());
+            for slot in parts.unwrap_or_default() {
+                let empty = !item.parts.iter().any(|part| part.slot == slot.name);
+                let id = item.id.0.to_lowercase();
+                if empty && stem.contains(&id) && stem.contains(&slot.name.to_lowercase()) {
+                    found.push((item.key(), slot.name.clone(), path.clone()));
+                }
+            }
+        }
+    }
+    let once = |pick: &dyn Fn(&(ItemKey, String, String)) -> String,
+                of: &(ItemKey, String, String)| {
+        found.iter().filter(|other| pick(other) == pick(of)).count() == 1
+    };
+    found
+        .iter()
+        .filter(|of| once(&|m| m.2.clone(), of) && once(&|m| format!("{}#{}", m.0, m.1), of))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
