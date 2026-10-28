@@ -45,6 +45,7 @@ mod ops;
 mod rehearse;
 mod undo;
 
+pub use ops::record::effects as record_effects;
 pub use rehearse::rehearse;
 
 /// What to do when an item being created may already exist.

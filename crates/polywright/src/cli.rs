@@ -224,6 +224,22 @@ pub enum CliCommand {
     /// for the task runner to start
     #[command(name = "models-mcp", hide = true)]
     ModelsMcp(ModelsMcpArgs),
+    /// Serve the model store to an agent's run over MCP on stdin and
+    /// stdout, for the task runner to start
+    #[command(name = "context-mcp", hide = true)]
+    ContextMcp(ContextMcpArgs),
+}
+
+/// Arguments to the hidden `polywright context-mcp`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ContextMcpArgs {
+    /// The project
+    #[arg(long, value_name = "DIR")]
+    pub project: PathBuf,
+
+    /// The run, whose desk says what it may do
+    #[arg(long, value_name = "RUN")]
+    pub run: String,
 }
 
 /// Arguments to the hidden `polywright models-mcp`.

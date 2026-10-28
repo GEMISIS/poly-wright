@@ -132,9 +132,16 @@ fn assert_music_is_held_to_its_brief(graph: &Value) {
     assert_eq!(music.get("tool_routing"), None, "{music}");
     assert_eq!(music["output_routing"], json!({"audio/*": MADE_REGION}));
     assert_eq!(music["prompt_regions"], json!(["briefs"]));
-    // The stages that work by tools keep them.
+    // The stages that work by tools keep them (beside the store's, when it
+    // is dispatched).
+    let own: Vec<&Value> = stage(graph, "brief")["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| !tool.as_str().unwrap().starts_with("context__"))
+        .collect();
     assert_eq!(
-        stage(graph, "brief")["tools"],
+        json!(own),
         json!([
             "read_file",
             "read_files",

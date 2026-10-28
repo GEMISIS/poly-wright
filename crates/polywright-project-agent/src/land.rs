@@ -241,6 +241,12 @@ impl Service {
             true => TaskDisposition::Undone,
             false => TaskDisposition::Landed,
         };
+        // Its files are in: what it staged about the items is placed; or,
+        // undone, what was placed is put back with them.
+        match undoing {
+            false => self.place_task(record),
+            true => self.unplace_task(record),
+        }
         if let Err(error) = self.lander.close(workspace) {
             tracing::warn!(%error, "a landed task's workspace could not be removed");
         }
@@ -311,6 +317,11 @@ impl Service {
             && let Err(error) = self.lander.close(&workspace)
         {
             tracing::warn!(%error, "a task's workspace could not be removed");
+        }
+        // What it staged goes with it: nothing it did lands.
+        let staged = polywright_context::stage::StagedRun::new(&self.project.root, &record.id.0);
+        if let Some(Err(error)) = staged.map(|staged| staged.clear()) {
+            tracing::warn!(%error, "a task's staged outputs could not be removed");
         }
     }
 

@@ -1,0 +1,600 @@
+//! Placing a run's staged outputs once it is over and its files landed.
+//!
+//! Each staged change ([`Staged`]) goes through the store, by the run's
+//! agent, from the run, guarded by the version the run was fed:
+//!
+//! - a proposal placed **directly** is applied where it says, and logged
+//!   with the run;
+//! - one whose place is a **judgment** becomes an entry in the outputs
+//!   inbox, for the user to accept, retarget or reject;
+//! - a create the store finds **may duplicate** an item is settled by the
+//!   duplicate protocol: for a kind the user sees, a decision card (reuse
+//!   it, link as a variant, or create it anyway) asks them; for an agent's
+//!   internal kind, PolyWright decides (an exact duplicate is reused, a
+//!   near one made anyway, the candidates in its provenance), unless the
+//!   agent said what to do;
+//! - a change to an item that changed during the run is **held**
+//!   ([`HeldPlacement`]), for the conflict resolver.
+//!
+//! A whole record PolyWright made of the run's files (a run's output kept
+//! as an item, its files laid out where a kind keeps them) is saved whole,
+//! guarded the same way. When the item changed meanwhile, the change is
+//! merged field by field, slot by slot and link by link (three ways: what
+//! the run was fed, what it made, what is there now); what both changed
+//! differently is held.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use chrono::Utc;
+use panel_spec::slice::{Mutation, Origin};
+use polywright_context::backend::ItemStore;
+use polywright_context::item::{ItemKey, ItemRecord};
+use polywright_context::stage::{Placement, Staged, StagedRun};
+use polywright_context::store::{OnDuplicate, Relation};
+use polywright_context::{Envelope, HeldPlacement, Refusal, Store};
+use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
+use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::inbox::{self, InboxEntry};
+use polywright_core::task::TaskRecord;
+use polywright_core::{ConversationId, QuestionId};
+
+use crate::service::Service;
+
+/// The decision cards asked about possible duplicates, by question, each
+/// with the create it decides.
+#[derive(Debug, Default)]
+pub(crate) struct Duplicates(Mutex<BTreeMap<QuestionId, Envelope>>);
+
+impl Duplicates {
+    /// The create `question` decides, taken out: it is answered once.
+    fn take(&self, question: &QuestionId) -> Option<Envelope> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(question)
+    }
+
+    /// Whether `question` is a duplicate's decision card.
+    pub(crate) fn asks(&self, question: &QuestionId) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(question)
+    }
+}
+
+/// What placing a run came to.
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    /// The items it changed, by `kind/id`.
+    pub(crate) applied: BTreeSet<String>,
+    /// How many went to the inbox.
+    pub(crate) inbox: usize,
+    /// The duplicate questions it asked.
+    pub(crate) asked: Vec<Question>,
+    /// What was held, for the conflict resolver.
+    pub(crate) held: Vec<HeldPlacement>,
+    /// What went wrong, in words.
+    pub(crate) notes: Vec<String>,
+}
+
+/// The decision card for `envelope`'s create, which may duplicate
+/// `existing`.
+pub(crate) fn duplicate_question(envelope: &Envelope, existing: &[String]) -> Question {
+    let what = match &envelope.mutation {
+        Mutation::CreateItem { kind, id, .. } => match id {
+            Some(id) => format!("{kind}/{id}"),
+            None => format!("a new {kind}"),
+        },
+        other => other.subject().to_owned(),
+    };
+    let best = existing.first().cloned().unwrap_or_default();
+    Question {
+        id: QuestionId::generate(),
+        prompt: format!(
+            "An agent made {what}, which may already exist as {}. Keep which?",
+            existing.join(", ")
+        ),
+        options: vec![
+            QuestionOption {
+                label: format!("Use {best}"),
+                description: "Keep the existing item; nothing new is made.".to_string(),
+            },
+            QuestionOption {
+                label: format!("Make a variant of {best}"),
+                description: "Make the new item, linked to the existing one as its variant."
+                    .to_string(),
+            },
+            QuestionOption {
+                label: "Make it anyway".to_string(),
+                description: "Make the new item; the possible duplicates are noted on it."
+                    .to_string(),
+            },
+        ],
+        recommended: Some(0),
+        allow_free_text: false,
+        long_answer: false,
+        door: Door::TwoWay,
+        category: DecisionCategory::Design,
+        impact: Impact::Low,
+    }
+}
+
+/// The duplicate choice option `index` of [`duplicate_question`] names.
+fn choice_of(index: usize) -> OnDuplicate {
+    match index {
+        0 => OnDuplicate::Reuse,
+        1 => OnDuplicate::Link {
+            rel: Relation::VariantOf,
+        },
+        _ => OnDuplicate::CreateAnyway,
+    }
+}
+
+/// What PolyWright decides for a possible duplicate of an internal kind:
+/// reuse an exact one, make it anyway beside a near one.
+fn decided(candidates: &[polywright_context::registry::Candidate]) -> OnDuplicate {
+    match candidates.iter().any(|candidate| candidate.exact) {
+        true => OnDuplicate::Reuse,
+        false => OnDuplicate::CreateAnyway,
+    }
+}
+
+/// Whether `kind` is an agent's internal kind, which the user never sees.
+fn internal(store: &Store, kind: &str) -> bool {
+    store
+        .catalog()
+        .ok()
+        .and_then(|catalog| catalog.get(kind).map(|def| def.internal))
+        .unwrap_or(false)
+}
+
+/// `envelope`'s change in a line, for an inbox entry.
+fn diff(envelope: &Envelope) -> String {
+    match &envelope.mutation {
+        Mutation::CreateItem { kind, fields, .. } => {
+            format!("new {kind}: {}", serde_json::Value::Object(fields.clone()))
+        }
+        Mutation::SetField { item, path, value } => format!("{item} {path}: {value}"),
+        Mutation::SetAsset { item, slot, path } => format!("{item} {slot}: {path}"),
+        Mutation::AddLink { from, link, to } => format!("{from} {link} -> {to}"),
+        Mutation::RemoveLink { from, link, to } => format!("{from} {link} -/-> {to}"),
+        Mutation::Annotate { item, note, .. } => format!("{item}: note \"{note}\""),
+        other => format!("{:?} on {}", other.kind(), other.subject()),
+    }
+}
+
+/// The three-way merge of a record PolyWright made, `ours`, over `fed`,
+/// with the item as it is now, `theirs`: each field, slot and link both
+/// changed differently is a conflict, as the change it would have made.
+fn merged(fed: &ItemRecord, ours: &ItemRecord, theirs: &ItemRecord) -> (ItemRecord, Vec<Mutation>) {
+    let mut out = theirs.clone();
+    let mut conflicts = Vec::new();
+    let effects = polywright_context::store::record_effects(Some(fed), ours);
+    let names: BTreeSet<&String> = fed.fields.keys().chain(ours.fields.keys()).collect();
+    for name in names {
+        let (base, mine, now) = (
+            fed.fields.get(name),
+            ours.fields.get(name),
+            theirs.fields.get(name),
+        );
+        if mine == base || mine == now {
+            continue;
+        }
+        match (now == base, mine) {
+            (true, Some(value)) => {
+                out.fields.insert(name.clone(), value.clone());
+            }
+            (true, None) => {
+                out.fields.remove(name);
+            }
+            (false, _) => conflicts.extend(effects.iter().find(|effect| {
+                matches!(effect, Mutation::SetField { path, .. } if *path == panel_spec::pointer::push("", name))
+            }).cloned()),
+        }
+    }
+    let slots: BTreeSet<&String> = fed
+        .parts
+        .iter()
+        .chain(&ours.parts)
+        .map(|part| &part.slot)
+        .collect();
+    for slot in slots {
+        let of = |record: &ItemRecord| -> Vec<_> {
+            record
+                .parts
+                .iter()
+                .filter(|part| part.slot == *slot)
+                .cloned()
+                .collect()
+        };
+        let (base, mine, now) = (of(fed), of(ours), of(theirs));
+        if mine == base || mine == now {
+            continue;
+        }
+        match now == base {
+            true => {
+                out.parts.retain(|part| part.slot != *slot);
+                out.parts.extend(mine);
+            }
+            false => conflicts.extend(
+                effects
+                    .iter()
+                    .find(
+                        |effect| matches!(effect, Mutation::SetAsset { slot: s, .. } if s == slot),
+                    )
+                    .cloned(),
+            ),
+        }
+    }
+    let links: BTreeSet<&String> = fed
+        .refs
+        .iter()
+        .chain(&ours.refs)
+        .map(|link| &link.name)
+        .collect();
+    for name in links {
+        let of = |record: &ItemRecord| -> Vec<_> {
+            record
+                .refs
+                .iter()
+                .filter(|link| link.name == *name)
+                .cloned()
+                .collect()
+        };
+        let (base, mine, now) = (of(fed), of(ours), of(theirs));
+        if mine == base || mine == now {
+            continue;
+        }
+        match now == base {
+            true => {
+                out.refs.retain(|link| link.name != *name);
+                out.refs.extend(mine);
+            }
+            false => conflicts.extend(effects.iter().find(|effect| {
+                matches!(effect, Mutation::AddLink { link, .. } | Mutation::RemoveLink { link, .. } if link == name)
+            }).cloned()),
+        }
+    }
+    (out, conflicts)
+}
+
+/// What a run made so far, over what it was fed: the items its
+/// `workspace` holds, each as the `project`'s model has it now when it has
+/// it, then the project's other items, each as `staged` has it when the run
+/// staged a record for it, then the ones only `staged` holds. By key.
+pub(crate) fn overlaid(
+    project: &dyn ItemStore,
+    workspace: &dyn ItemStore,
+    staged: &StagedRun,
+) -> Result<Vec<ItemRecord>, String> {
+    let read = |items: Result<Vec<ItemRecord>, _>| {
+        items.map_err(|error: polywright_context::StoreError| error.to_string())
+    };
+    let mut items: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
+    for item in read(workspace.load_all_items())?
+        .into_iter()
+        .chain(read(project.load_all_items())?)
+    {
+        items.insert(item.key(), item);
+    }
+    for record in staged.records().map_err(|error| error.to_string())? {
+        items.insert(record.key(), record);
+    }
+    Ok(items.into_values().collect())
+}
+
+impl Service {
+    /// Place every change `run` staged, as its run's outputs (see the
+    /// module), then clear its staged folder. A duplicate's decision card
+    /// goes in `conversation`, the inbox when there is none. Nothing that
+    /// goes wrong stops the rest: it is a note.
+    pub(crate) fn place_run(&self, run: &str, conversation: Option<&ConversationId>) -> Settled {
+        let mut settled = Settled::default();
+        let Some(staged) = StagedRun::new(&self.project.root, run) else {
+            return settled;
+        };
+        let entries = match staged.entries() {
+            Ok(entries) => entries,
+            Err(error) => {
+                settled.notes.push(format!(
+                    "PolyWright couldn't read what the run staged: {error}"
+                ));
+                return settled;
+            }
+        };
+        for entry in entries {
+            match entry {
+                Staged::Proposal {
+                    envelope,
+                    placement,
+                    note,
+                    ..
+                } => self.place_proposal(
+                    run,
+                    *envelope,
+                    placement,
+                    &note,
+                    conversation,
+                    &mut settled,
+                ),
+                Staged::Record {
+                    record,
+                    fed,
+                    actor,
+                    origin,
+                } => self.place_record(*record, fed.map(|fed| *fed), (actor, origin), &mut settled),
+            }
+        }
+        for question in &settled.asked {
+            self.ask_duplicate(conversation, question);
+        }
+        if let Err(error) = staged.clear() {
+            tracing::warn!(%error, %run, "a placed run's staged folder could not be removed");
+        }
+        settled
+    }
+
+    /// Place one proposal of `run`'s.
+    fn place_proposal(
+        &self,
+        run: &str,
+        envelope: Envelope,
+        placement: Placement,
+        note: &str,
+        conversation: Option<&ConversationId>,
+        settled: &mut Settled,
+    ) {
+        if placement == Placement::Review {
+            return self.to_inbox(run, envelope, note, settled);
+        }
+        let store = self.model();
+        match store.apply(envelope.clone()) {
+            Ok(applied) => settled.applied.extend(applied.keys),
+            Err(Refusal::PossibleDuplicate { candidates }) => {
+                let kind = envelope.mutation.subject().to_owned();
+                match (envelope.on_duplicate, internal(store, &kind)) {
+                    (OnDuplicate::Ask, true) => {
+                        let decided = envelope.clone().on_duplicate(decided(&candidates));
+                        self.place_proposal(run, decided, placement, note, conversation, settled);
+                    }
+                    (_, _) if conversation.is_none() => self.to_inbox(run, envelope, note, settled),
+                    _ => {
+                        let keys: Vec<String> =
+                            candidates.into_iter().map(|c| c.existing).collect();
+                        let question = duplicate_question(&envelope, &keys);
+                        self.duplicates()
+                            .0
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(question.id.clone(), envelope);
+                        settled.asked.push(question);
+                    }
+                }
+            }
+            Err(Refusal::Held { item, base, .. }) => {
+                let current = ItemKey::parse(&item)
+                    .ok()
+                    .and_then(|key| store.backend().load_item(&key).ok().flatten());
+                settled.held.push(HeldPlacement {
+                    key: item,
+                    fed_version: base,
+                    proposal: envelope,
+                    current,
+                });
+            }
+            Err(refusal) => settled.notes.push(format!(
+                "A change to {} wasn't placed: {}",
+                envelope.mutation.subject(),
+                refusal.panel_error().message
+            )),
+        }
+    }
+
+    /// Put `envelope` in the outputs inbox, as `run`'s.
+    fn to_inbox(&self, run: &str, envelope: Envelope, note: &str, settled: &mut Settled) {
+        let target = match &envelope.mutation {
+            Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
+            other => Some(other.subject().to_owned()),
+        };
+        let mut diff = diff(&envelope);
+        if !note.is_empty() {
+            diff = format!("{note}\n{diff}");
+        }
+        let entry = InboxEntry {
+            id: polywright_context::ids::new_id("inbox"),
+            run: run.to_owned(),
+            proposal: envelope,
+            target,
+            diff,
+            created: Utc::now(),
+        };
+        match inbox::append(&self.project.root, &entry) {
+            Ok(()) => settled.inbox += 1,
+            Err(error) => settled
+                .notes
+                .push(format!("PolyWright couldn't add to the inbox: {error}")),
+        }
+    }
+
+    /// Save a whole record PolyWright made over `fed`, merging it with the
+    /// item's changes since when there are any.
+    fn place_record(
+        &self,
+        record: ItemRecord,
+        fed: Option<ItemRecord>,
+        (actor, origin): (panel_spec::slice::Actor, Origin),
+        settled: &mut Settled,
+    ) {
+        let store = self.model();
+        let key = record.key().to_string();
+        // A new item is made only if nothing took its key meanwhile.
+        let base = Some(fed.as_ref().map_or(0, |fed| fed.version));
+        let saved = store.apply_record(record.clone(), actor.clone(), origin.clone(), base);
+        match saved {
+            Ok(applied) => return settled.applied.extend(applied.keys),
+            Err(Refusal::Held { .. }) => {}
+            Err(refusal) => {
+                return settled.notes.push(format!(
+                    "{key} wasn't recorded: {}",
+                    refusal.panel_error().message
+                ));
+            }
+        }
+        let current = ItemKey::parse(&key)
+            .ok()
+            .and_then(|parsed| store.backend().load_item(&parsed).ok().flatten());
+        let (Some(fed), Some(theirs)) = (fed, current.clone()) else {
+            // Made by someone else meanwhile, or gone: the resolver decides.
+            let mutation = Mutation::CreateItem {
+                kind: record.kind.to_string(),
+                id: Some(record.id.0.clone()),
+                fields: record.fields.clone(),
+            };
+            return settled.held.push(HeldPlacement {
+                key,
+                fed_version: 0,
+                proposal: Envelope::new(mutation, actor, origin),
+                current,
+            });
+        };
+        let (merged, conflicts) = merged(&fed, &record, &theirs);
+        if merged != theirs {
+            let version = theirs.version;
+            match store.apply_record(merged, actor.clone(), origin.clone(), Some(version)) {
+                Ok(applied) => settled.applied.extend(applied.keys),
+                Err(refusal) => settled.notes.push(format!(
+                    "{key} wasn't recorded: {}",
+                    refusal.panel_error().message
+                )),
+            }
+        }
+        for mutation in conflicts {
+            settled.held.push(HeldPlacement {
+                key: key.clone(),
+                fed_version: fed.version,
+                proposal: Envelope::new(mutation, actor.clone(), origin.clone()).base(fed.version),
+                current: Some(theirs.clone()),
+            });
+        }
+    }
+
+    /// Place what `record`'s task staged, now that it landed: what went
+    /// wrong joins its notes, the inbox is shown again when it gained
+    /// entries, and what was held is handed on ([`Service::held_placements`]).
+    pub(crate) fn place_task(&self, record: &mut TaskRecord) {
+        let settled = self.place_run(&record.id.0, record.conversation.as_ref());
+        if settled.inbox > 0 {
+            self.emit_inbox();
+        }
+        let result = record.result.get_or_insert_with(Default::default);
+        result.notes.extend(settled.notes);
+        self.held_placements(record, settled.held);
+    }
+
+    /// Undo what placing `record`'s task changed, newest first, as the
+    /// user undoing it: its files are undone, so its items go back too. A
+    /// change undone already, or changed again since, stays, and the
+    /// task's notes say so.
+    pub(crate) fn unplace_task(&self, record: &mut TaskRecord) {
+        let store = self.model();
+        let entries = store.log().entries().unwrap_or_default();
+        let undone: BTreeSet<u64> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                polywright_context::log::Entry::Mutation(entry) => match entry.origin {
+                    Origin::Undo { seq } => Some(seq),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let placed = entries.iter().rev().filter_map(|entry| match entry {
+            polywright_context::log::Entry::Mutation(entry)
+                if entry.origin
+                    == (Origin::Placement {
+                        run: record.id.0.clone(),
+                    })
+                    && !undone.contains(&entry.seq) =>
+            {
+                Some(entry.seq)
+            }
+            _ => None,
+        });
+        let mut kept = Vec::new();
+        for seq in placed.collect::<Vec<_>>() {
+            if let Err(refusal) = store.undo(seq, panel_spec::slice::Actor::User, false) {
+                kept.push(refusal.panel_error().message);
+            }
+        }
+        if !kept.is_empty() {
+            let result = record.result.get_or_insert_with(Default::default);
+            result.notes.push(format!(
+                "Some of what it made for its items stayed: {}",
+                kept.join("; ")
+            ));
+        }
+    }
+
+    /// `held`, placements of `record`'s the version guard held: the
+    /// conflict resolver's to settle. Until it routes them, the task's
+    /// notes say which items they were about.
+    pub(crate) fn held_placements(&self, record: &mut TaskRecord, held: Vec<HeldPlacement>) {
+        if held.is_empty() {
+            return;
+        }
+        let keys: BTreeSet<&str> = held.iter().map(|held| held.key.as_str()).collect();
+        let keys: Vec<&str> = keys.into_iter().collect();
+        let result = record.result.get_or_insert_with(Default::default);
+        result.notes.push(format!(
+            "{} changed while the task ran, so some of what it made for them is held for review.",
+            keys.join(", ")
+        ));
+    }
+
+    /// The duplicate decision cards waiting on the user.
+    pub(crate) fn duplicates(&self) -> &Duplicates {
+        &self.panels.duplicates
+    }
+
+    /// Ask `question` in `conversation`.
+    fn ask_duplicate(&self, conversation: Option<&ConversationId>, question: &Question) {
+        let Some(id) = conversation else {
+            return;
+        };
+        let mut state = self.state();
+        let conversation = crate::turn::conversation(&mut state, id);
+        self.post(
+            id,
+            conversation,
+            Role::Agent,
+            MessageContent::Question(question.clone()),
+        );
+    }
+
+    /// The user answered the duplicate card `question` in `id`: apply its
+    /// create as they chose, and record their choice.
+    pub(crate) fn duplicate_answered(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        question: &Question,
+        index: usize,
+        choice: &str,
+    ) {
+        self.decided(id, question, choice, DecisionStatus::Accepted);
+        let Some(envelope) = self.duplicates().take(&question.id) else {
+            return;
+        };
+        let envelope = envelope.on_duplicate(choice_of(index));
+        if let Err(refusal) = self.model().apply(envelope) {
+            self.warn(format!(
+                "That item couldn't be made: {}",
+                refusal.panel_error().message
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

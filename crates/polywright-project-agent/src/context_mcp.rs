@@ -1,0 +1,661 @@
+//! `context-mcp`: the model store, served to an agent's run over MCP.
+//!
+//! A run that works on the project's items reaches them through this
+//! server, which its graph declares ([`with_context_tools`]): PolyWright's
+//! own program, started by Leviath as
+//! `polywright context-mcp --project <dir> --run <run>`, speaking MCP over
+//! stdio ([`serve`]). What the run may
+//! do is its desk ([`polywright_context::stage::RunDesk`]), which the app
+//! writes in `.polywright/local/staged/<run>/` before the run starts.
+//!
+//! - **Read:** `describe_registry`, `describe_catalog`, `find_items`,
+//!   `read_item`, `read_asset` (the composite picture, or its layer stack).
+//!   Reading an item pins the version the run saw: what it proposes about
+//!   the item is held if the item changes after.
+//! - **Propose:** `propose_create`, `propose_set_field`, `propose_set_asset`,
+//!   `propose_link`, `propose_unlink`, `propose_annotate`, `propose_layer`,
+//!   `register_type`, and in a slice run `propose_replacement`
+//!   (PolyWright's slice dispatch). Nothing is written: each proposal is
+//!   judged at once against the run's scope and the kinds' schemas,
+//!   rehearsed on top of the run's earlier proposals
+//!   ([`polywright_context::store::rehearse`]), so an `OutOfScope` or a
+//!   `SchemaViolation` comes back as a structured error the agent can act
+//!   on; one that passes is staged with its base version pinned, and
+//!   placed when the run is over.
+//! - **Panels:** `check_panel_spec` checks a spec against the catalog and
+//!   the model; `write_panel_spec` writes it into the run's copy of the
+//!   project, only for the panels the run was given (the scope lock).
+
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use base64::Engine as _;
+use panel_spec::catalog::{Catalog, describe_catalog};
+use panel_spec::error::{ErrorCode, PanelError};
+use panel_spec::slice::{EditLayer, Mutation, Region};
+use polywright_context::backend::FsItems;
+use polywright_context::item::ItemKey;
+use polywright_context::registry::FindQuery;
+use polywright_context::stage::{Placement, RunDesk, Staged, StagedRun};
+use polywright_context::store::OnDuplicate;
+use polywright_context::{Envelope, Refusal, Store};
+use polywright_core::panel::{PanelFile, PanelStorage};
+use serde_json::{Value, json};
+
+use crate::panel_check::PROTOCOL;
+
+/// PolyWright's subcommand that serves the store.
+pub const COMMAND: &str = "context-mcp";
+
+/// The server's name, which Leviath puts before its tools'.
+pub const SERVER: &str = "context";
+
+/// The tools that read.
+pub const READ_TOOLS: [&str; 5] = [
+    "describe_registry",
+    "describe_catalog",
+    "find_items",
+    "read_item",
+    "read_asset",
+];
+
+/// The tools that stage a proposal.
+pub const PROPOSE_TOOLS: [&str; 8] = [
+    "propose_create",
+    "propose_set_field",
+    "propose_set_asset",
+    "propose_link",
+    "propose_unlink",
+    "propose_annotate",
+    "propose_layer",
+    "register_type",
+];
+
+/// The tools that check and write panel specs.
+pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
+
+/// The slice run's one write.
+pub const REPLACE_TOOL: &str = "propose_replacement";
+
+/// Where the server is pointed: the project and the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextSite {
+    /// The project.
+    pub project: PathBuf,
+    /// The run, which names its staged folder.
+    pub run: String,
+}
+
+impl ContextSite {
+    /// The server's arguments for this site.
+    pub fn args(&self) -> Vec<String> {
+        vec![
+            COMMAND.to_owned(),
+            "--project".to_owned(),
+            self.project.display().to_string(),
+            "--run".to_owned(),
+            self.run.clone(),
+        ]
+    }
+}
+
+/// `tool` as a stage lists it: `<server>__<tool>`.
+pub fn tool_name(tool: &str) -> String {
+    format!("{SERVER}__{tool}")
+}
+
+/// What a run may do with the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Read it only.
+    Read,
+    /// Read it and propose changes.
+    Propose,
+    /// Read it and replace its selection.
+    Slice,
+}
+
+/// Every tool the server serves a run with `access`.
+pub fn tool_names(access: Access) -> Vec<&'static str> {
+    let mut names: Vec<&str> = READ_TOOLS.to_vec();
+    match access {
+        Access::Read => {}
+        Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
+        Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS)),
+    }
+    names
+}
+
+/// `graph` with the store's tools for a run with `access`: the server,
+/// started as `program` for `site`, beside any it declares; each tool
+/// allowed without asking (the desk is the fence) and given to every
+/// stage that already calls tools, but an output stage. A stage given no
+/// tools (a media model's, which takes none) stays as it is.
+pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite, access: Access) {
+    let server = json!({
+        "name": SERVER,
+        "command": program.display().to_string(),
+        "args": site.args(),
+    });
+    match graph.get_mut("mcp_servers").and_then(Value::as_array_mut) {
+        Some(servers) => servers.push(server),
+        None => graph["mcp_servers"] = json!([server]),
+    }
+    let names: Vec<String> = tool_names(access).into_iter().map(tool_name).collect();
+    for name in &names {
+        graph["tool_permissions"][name] = json!("allow");
+    }
+    let stages = graph["stages"].as_array_mut().into_iter().flatten();
+    for stage in stages.filter(|stage| stage["mode"] != "output") {
+        let tools = stage.get_mut("tools").and_then(Value::as_array_mut);
+        if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+            tools.extend(names.iter().map(|name| json!(name)));
+        }
+    }
+}
+
+/// The tools as `tools/list` describes them, for a run with `access`.
+pub fn tool_specs(access: Access) -> Vec<Value> {
+    let names = tool_names(access);
+    all_specs()
+        .into_iter()
+        .filter(|spec| names.iter().any(|name| spec["name"] == *name))
+        .collect()
+}
+
+/// An object schema with `properties`, of which `required` are.
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type": "object", "properties": properties, "required": required})
+}
+
+/// The placement and note every proposal may carry.
+fn proposal(mut properties: Value) -> Value {
+    properties["placement"] = json!({
+        "type": "string", "enum": ["direct", "review"],
+        "description": "direct: apply it where it says when the run is placed. review: its place is a judgment, so it waits in the user's outputs inbox. The run's default when left out."
+    });
+    properties["note"] =
+        json!({"type": "string", "description": "What it is, in a sentence, for the user."});
+    properties
+}
+
+/// Every tool's spec.
+fn all_specs() -> Vec<Value> {
+    let item = json!({"type": "string", "description": "The item, kind/id."});
+    vec![
+        json!({"name": "describe_registry", "description": "The project's kinds (fields, files, links, identity, policy, how many items) and the shape of the link graph.", "inputSchema": object(json!({}), &[])}),
+        json!({"name": "describe_catalog", "description": "The panel components, controller packs and transforms there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
+        json!({"name": "find_items", "description": "Search the items: by kind, field values, a name like this, or a file's SHA-256. Best first, each with its key and version.", "inputSchema": object(json!({
+            "kind": {"type": "string"}, "identity": {"type": "object"}, "name_like": {"type": "string"},
+            "sha256": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}
+        }), &[])}),
+        json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": item}), &["item"])}),
+        json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}, "layers": {"type": "boolean"}}), &["item", "slot"])}),
+        json!({"name": "propose_create", "description": "Propose a new item. Possible duplicates are checked when it is placed: say what to do about one with on_duplicate.", "inputSchema": object(proposal(json!({
+            "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
+            "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
+        })), &["kind"])}),
+        json!({"name": "propose_set_field", "description": "Propose a new value for one field, by JSON Pointer (/title).", "inputSchema": object(proposal(json!({"item": item, "path": {"type": "string"}, "value": {}})), &["item", "path", "value"])}),
+        json!({"name": "propose_set_asset", "description": "Propose pointing an item's slot at a file you wrote, by its project path.", "inputSchema": object(proposal(json!({"item": item, "slot": {"type": "string"}, "path": {"type": "string"}})), &["item", "slot", "path"])}),
+        json!({"name": "propose_link", "description": "Propose a link from one item to another.", "inputSchema": object(proposal(json!({"from": item, "link": {"type": "string"}, "to": item})), &["from", "link", "to"])}),
+        json!({"name": "propose_unlink", "description": "Propose removing a link.", "inputSchema": object(proposal(json!({"from": item, "link": {"type": "string"}, "to": item})), &["from", "link", "to"])}),
+        json!({"name": "propose_annotate", "description": "Propose a note on an item, optionally about one region of it.", "inputSchema": object(proposal(json!({"item": item, "note": {"type": "string"}, "region": {"type": "object"}})), &["item", "note"])}),
+        json!({"name": "propose_layer", "description": "Propose an edit layer on an item's picture: {id, kind: strokes|image|mask|transform_op, payload}. An image layer's payload is {base64, x, y, region}. The file is untouched until the user saves it.", "inputSchema": object(proposal(json!({"item": item, "slot": {"type": "string"}, "layer": {"type": "object"}})), &["item", "slot", "layer"])}),
+        json!({"name": "register_type", "description": "Propose a new kind, or a change to one you may change: its definition as describe_registry shows kinds.", "inputSchema": object(proposal(json!({"kind": {"type": "string"}, "definition": {"type": "object"}})), &["kind", "definition"])}),
+        json!({"name": REPLACE_TOOL, "description": "Hand back the replacement for the selection, the same shape as it: a picture of exactly the selected rectangle ({base64}), the text for the selected characters ({text}), or the rows of the selected cells ({rows}).", "inputSchema": object(json!({
+            "base64": {"type": "string"}, "text": {"type": "string"}, "rows": {"type": "array"}, "note": {"type": "string"}
+        }), &[])}),
+        json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+    ]
+}
+
+/// Serve the store over MCP for `site`: one JSON-RPC message per line from
+/// `input`, each answer one line to `output`, until `input` ends.
+///
+/// # Errors
+///
+/// Reading `input` or writing `output` failed.
+pub fn serve(site: &ContextSite, input: impl BufRead, output: &mut dyn Write) -> io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(answer) = answer(site, &line) {
+            writeln!(output, "{answer}")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// The answer to the JSON-RPC message `line`; `None` for a notification.
+fn answer(site: &ContextSite, line: &str) -> Option<Value> {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return Some(failure(Value::Null, -32700, "not JSON"));
+    };
+    let id = message.get("id")?.clone();
+    let params = &message["params"];
+    let result = match message["method"].as_str().unwrap_or_default() {
+        "initialize" => Ok(json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => {
+            let access = match Run::open(site) {
+                Ok(run) if run.desk.slice.is_some() => Access::Slice,
+                _ => Access::Propose,
+            };
+            Ok(json!({"tools": tool_specs(access)}))
+        }
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or_default();
+            match all_specs().iter().any(|spec| spec["name"] == name) {
+                true => Ok(call(site, name, &params["arguments"])),
+                false => Err((-32602, format!("there is no tool {}", params["name"]))),
+            }
+        }
+        method => Err((-32601, format!("there is no method {method:?}"))),
+    };
+    Some(match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => failure(id, code, &message),
+    })
+}
+
+/// A JSON-RPC error answer to `id`.
+fn failure(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// A tool's text result.
+fn text(text: String, error: bool) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": error})
+}
+
+/// `error` as the agent reads it: the structured problem, as JSON.
+fn refused(error: &PanelError) -> Value {
+    text(json!({"error": error}).to_string(), true)
+}
+
+/// `value` as a tool's result.
+fn answered(value: impl serde::Serialize) -> Value {
+    text(
+        serde_json::to_string(&value).expect("an answer serializes"),
+        false,
+    )
+}
+
+/// What a call works with: the store, the run's staged folder and desk.
+pub(crate) struct Run {
+    /// The project's store.
+    pub(crate) store: Store,
+    /// The run's staged folder.
+    pub(crate) staged: StagedRun,
+    /// Its desk.
+    pub(crate) desk: RunDesk,
+}
+
+impl Run {
+    /// The run `site` names, or why it can't be worked on.
+    pub(crate) fn open(site: &ContextSite) -> Result<Self, PanelError> {
+        let problem = |message: String| PanelError::new(ErrorCode::MutationNotPermitted, message);
+        let staged = StagedRun::new(&site.project, &site.run)
+            .ok_or_else(|| problem(format!("{:?} names no run", site.run)))?;
+        let desk = staged
+            .desk()
+            .map_err(|error| problem(format!("this run's desk can't be read: {error}")))?
+            .ok_or_else(|| problem("PolyWright gave this run no desk".to_owned()))?;
+        let store = Store::new(Arc::new(FsItems::new(&site.project)));
+        Ok(Self {
+            store,
+            staged,
+            desk,
+        })
+    }
+
+    /// The version of `key` a proposal about it is guarded by: the one the
+    /// run was fed or last read, else the one it has now; `None` for an
+    /// item the run made.
+    fn base(&self, key: &str) -> Option<u64> {
+        if let Some(version) = self.desk.fed.get(key) {
+            return Some(*version);
+        }
+        let parsed = ItemKey::parse(key).ok()?;
+        let record = self.store.backend().load_item(&parsed).ok()??;
+        Some(record.version)
+    }
+}
+
+/// The answer to the tool `name` with `args`, for `site`.
+fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
+    if name == "describe_catalog" {
+        return answered(describe_catalog());
+    }
+    let mut run = match Run::open(site) {
+        Ok(run) => run,
+        Err(error) => return refused(&error),
+    };
+    let outcome = match name {
+        "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
+        "find_items" => parse::<FindQuery>(args)
+            .and_then(|query| run.store.find_items(&query).map(answered).map_err(failed)),
+        "read_item" => read_item(&mut run, args),
+        "read_asset" => read_asset(&run, args),
+        "check_panel_spec" => {
+            check_panel(&run, args).map(|(_, errors)| answered(json!({"errors": errors})))
+        }
+        "write_panel_spec" => write_panel(&run, args),
+        REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
+            .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
+        _ => mutation(&run, name, args).and_then(|(mutation, on_duplicate, placement, note)| {
+            stage(&run, mutation, on_duplicate, placement, note, None)
+        }),
+    };
+    outcome.unwrap_or_else(|error| refused(&error))
+}
+
+/// `error` reading or writing the project, as an agent reads it.
+fn failed(error: impl std::fmt::Display) -> PanelError {
+    PanelError::new(ErrorCode::MutationNotPermitted, error.to_string())
+}
+
+/// `args` as a `T`, or the schema problem.
+fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, PanelError> {
+    serde_json::from_value(args.clone())
+        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))
+}
+
+/// `args[field]` as a string.
+fn string(args: &Value, field: &str) -> Result<String, PanelError> {
+    args[field].as_str().map(str::to_owned).ok_or_else(|| {
+        PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("{field} must be a string"),
+        )
+    })
+}
+
+/// read_item: the item as a view sees it, with its version pinned.
+fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
+    let key = string(args, "item")?;
+    let parsed = ItemKey::parse(&key)
+        .map_err(|message| PanelError::new(ErrorCode::BindingUnresolvable, message))?;
+    let record = run.store.backend().load_item(&parsed).map_err(failed)?;
+    let record = record.ok_or_else(|| {
+        PanelError::new(
+            ErrorCode::BindingUnresolvable,
+            format!("there is no item {key}"),
+        )
+    })?;
+    let catalog = run.store.catalog().map_err(failed)?;
+    let root = run.store.root();
+    let item = polywright_context::query::slice_item(&record, &catalog, root.as_deref());
+    // What it proposes from now on is guarded by what it saw.
+    run.desk.fed.insert(key, record.version);
+    run.staged.write_desk(&run.desk).map_err(failed)?;
+    Ok(answered(
+        json!({"item": item, "annotations": record.annotations}),
+    ))
+}
+
+/// read_asset: the composite as a PNG picture, or the layer stack.
+fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
+    let (item, slot) = (string(args, "item")?, string(args, "slot")?);
+    if args["layers"].as_bool() == Some(true) {
+        return run
+            .store
+            .layers(&item, &slot)
+            .map(|layers| answered(json!({"layers": layers})))
+            .map_err(|refusal| refusal.panel_error());
+    }
+    let picture = run
+        .store
+        .composite(&item, &slot)
+        .map_err(|refusal| refusal.panel_error())?;
+    let png = polywright_context::working::encode(&picture, &[]);
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    Ok(json!({"content": [
+        {"type": "text", "text": format!("{item}'s {slot}, {}x{}", picture.width, picture.height)},
+        {"type": "image", "data": data, "mimeType": "image/png"}
+    ], "isError": false}))
+}
+
+/// What a propose tool asks: the mutation, what to do about duplicates,
+/// where it goes and its note.
+type Asked = (Mutation, OnDuplicate, Placement, String);
+
+/// The mutation the propose tool `name` asks for with `args`.
+fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
+    if run.desk.slice.is_some() && name != "propose_annotate" {
+        return Err(PanelError::new(
+            ErrorCode::OutOfScope,
+            format!("this run replaces its selection only: hand it back with {REPLACE_TOOL}"),
+        ));
+    }
+    let placement = match args["placement"].as_str() {
+        Some("review") => Placement::Review,
+        Some("direct") => Placement::Direct,
+        _ => run.desk.placement,
+    };
+    let note = args["note"].as_str().unwrap_or_default().to_owned();
+    let field = |field: &str| string(args, field);
+    let mutation = match name {
+        "propose_create" => Mutation::CreateItem {
+            kind: field("kind")?,
+            id: args["id"].as_str().map(str::to_owned),
+            fields: args["fields"].as_object().cloned().unwrap_or_default(),
+        },
+        "propose_set_field" => Mutation::SetField {
+            item: field("item")?,
+            path: field("path")?,
+            value: args["value"].clone(),
+        },
+        "propose_set_asset" => Mutation::SetAsset {
+            item: field("item")?,
+            slot: field("slot")?,
+            path: field("path")?,
+        },
+        "propose_link" | "propose_unlink" => {
+            let (from, link, to) = (field("from")?, field("link")?, field("to")?);
+            match name == "propose_link" {
+                true => Mutation::AddLink { from, link, to },
+                false => Mutation::RemoveLink { from, link, to },
+            }
+        }
+        "propose_annotate" => Mutation::Annotate {
+            item: field("item")?,
+            note: field("note")?,
+            region: match &args["region"] {
+                Value::Null => None,
+                region => Some(parse::<Region>(region)?),
+            },
+        },
+        "propose_layer" => Mutation::AddEditLayer {
+            item: field("item")?,
+            slot: field("slot")?,
+            layer: parse::<EditLayer>(&args["layer"])?,
+        },
+        _ => Mutation::RegisterType {
+            kind: field("kind")?,
+            definition: args["definition"].clone(),
+        },
+    };
+    Ok((
+        mutation,
+        on_duplicate(&args["on_duplicate"]),
+        placement,
+        note,
+    ))
+}
+
+/// The duplicate choice `value` names; ask when it names none.
+fn on_duplicate(value: &Value) -> OnDuplicate {
+    use polywright_context::store::Relation;
+    match value.as_str().unwrap_or_default() {
+        "reuse" => OnDuplicate::Reuse,
+        "create_anyway" => OnDuplicate::CreateAnyway,
+        other => Relation::ALL
+            .into_iter()
+            .find(|rel| rel.name() == other)
+            .map_or(OnDuplicate::Ask, |rel| OnDuplicate::Link { rel }),
+    }
+}
+
+/// `mutation` as the run proposes it: by its agent, from it, guarded by
+/// the version it saw of what it changes, within its scope.
+pub(crate) fn envelope(run: &Run, mutation: Mutation, on_duplicate: OnDuplicate) -> Envelope {
+    let base = match &mutation {
+        Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
+        other => run.base(other.subject()),
+    };
+    let mut envelope = Envelope::new(mutation, run.desk.actor(), run.desk.origin())
+        .scope(run.desk.scope.clone())
+        .on_duplicate(on_duplicate);
+    envelope.base_version = base;
+    envelope
+}
+
+/// Judge `mutation` on top of the run's earlier proposals and stage it, or
+/// say why not.
+fn stage(
+    run: &Run,
+    mutation: Mutation,
+    on_duplicate: OnDuplicate,
+    placement: Placement,
+    note: String,
+    selection: Option<Region>,
+) -> Result<Value, PanelError> {
+    let envelope = envelope(run, mutation, on_duplicate);
+    let warning = judge(run, std::slice::from_ref(&envelope))?;
+    let staged = Staged::Proposal {
+        envelope: Box::new(envelope),
+        placement,
+        note,
+        selection,
+    };
+    run.staged.stage(&staged).map_err(failed)?;
+    Ok(answered(
+        json!({"staged": true, "placement": placement, "warning": warning}),
+    ))
+}
+
+/// Stage each of `mutations` (one slice replacement), directly.
+fn stage_all(
+    run: &Run,
+    mutations: Vec<Mutation>,
+    selection: Option<Region>,
+    note: String,
+) -> Result<Value, PanelError> {
+    let envelopes: Vec<Envelope> = mutations
+        .into_iter()
+        .map(|mutation| envelope(run, mutation, OnDuplicate::Ask))
+        .collect();
+    judge(run, &envelopes)?;
+    for envelope in envelopes {
+        let staged = Staged::Proposal {
+            envelope: Box::new(envelope),
+            placement: Placement::Direct,
+            note: note.clone(),
+            selection: selection.clone(),
+        };
+        run.staged.stage(&staged).map_err(failed)?;
+    }
+    Ok(answered(
+        json!({"staged": true, "placement": Placement::Direct}),
+    ))
+}
+
+/// Rehearse `new` after the run's staged proposals: an error when one of
+/// them would be refused for a reason the agent can fix; for a possible
+/// duplicate or a held change, which placement settles, what to know.
+fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
+    let mut envelopes: Vec<Envelope> = run
+        .staged
+        .entries()
+        .map_err(failed)?
+        .into_iter()
+        .filter_map(|staged| match staged {
+            Staged::Proposal { envelope, .. } => Some(*envelope),
+            Staged::Record { .. } => None,
+        })
+        .collect();
+    let earlier = envelopes.len();
+    envelopes.extend(new.iter().cloned());
+    let results = run
+        .store
+        .rehearse(run.desk.workspace.as_deref(), &envelopes);
+    let mut warning = None;
+    for result in results.into_iter().skip(earlier) {
+        match result {
+            Ok(_) => {}
+            Err(Refusal::PossibleDuplicate { candidates }) => {
+                let keys: Vec<String> = candidates.into_iter().map(|c| c.existing).collect();
+                warning = Some(format!(
+                    "this may already exist ({}): it is staged, and placing it asks what to do \
+                     unless on_duplicate says",
+                    keys.join(", ")
+                ));
+            }
+            Err(Refusal::Held { item, .. }) => {
+                warning = Some(format!(
+                    "{item} changed since you read it: it is staged, and held for review when \
+                     placed; read_item it again to propose against what it is now"
+                ));
+            }
+            Err(refusal) => return Err(refusal.panel_error()),
+        }
+    }
+    Ok(warning)
+}
+
+/// What a panel spec in `args` checks to: the panel it is, and its
+/// problems.
+fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), PanelError> {
+    let text = string(args, "spec")?;
+    let file = polywright_core::panel::from_text(&text)
+        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
+    let errors = match panel_spec::yaml::parse_panel(&text) {
+        Ok(spec) => panel_spec::validate::validate(&spec, &Catalog::builtin(), &run.store),
+        Err(error) => vec![error],
+    };
+    Ok((file, errors))
+}
+
+/// write_panel_spec: a clean spec for one of the run's panels, written in
+/// its copy of the project.
+fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
+    let (file, errors) = check_panel(run, args)?;
+    if !run.desk.panels.contains(&file.id) {
+        return Err(PanelError::new(
+            ErrorCode::OutOfScope,
+            format!("this run may not write the panel {}", file.id),
+        )
+        .expected(format!("one of {:?}", run.desk.panels))
+        .actual(file.id));
+    }
+    if !errors.is_empty() {
+        return Ok(answered(json!({"written": false, "errors": errors})));
+    }
+    let root = run.desk.workspace.as_deref().ok_or_else(|| {
+        PanelError::new(
+            ErrorCode::MutationNotPermitted,
+            "this run has no copy of the project to write panels in",
+        )
+    })?;
+    let path = polywright_core::panel::write_panel(root, PanelStorage::Committed, &file)
+        .map_err(failed)?;
+    let shown = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .display()
+        .to_string();
+    Ok(answered(json!({"written": true, "path": shown})))
+}
+
+#[cfg(test)]
+mod tests;

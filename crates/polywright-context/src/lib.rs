@@ -30,7 +30,6 @@ pub mod log;
 pub mod query;
 pub mod registry;
 pub mod stage;
-pub mod staging;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

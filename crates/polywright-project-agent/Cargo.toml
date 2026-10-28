@@ -31,6 +31,8 @@ dunce = { workspace = true }
 diffy = { workspace = true }
 zip = { workspace = true }
 image = { workspace = true }
+# Pictures handed to and from a run's context tools.
+base64 = { workspace = true }
 # pipeui panels: the driver and engine, and their host ports implemented here.
 pipeui-core = { workspace = true, features = ["std-ports"] }
 # Live app views: the app view protocol's host, and the protocol text a

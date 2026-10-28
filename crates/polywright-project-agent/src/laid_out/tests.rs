@@ -96,7 +96,7 @@ fn keep(unit: &Unit, status: TaskStatus) -> Vec<String> {
 }
 
 fn level(dir: &Path) -> ItemRecord {
-    FsStateStore::new(dir)
+    made(dir)
         .load_item(&key("level/frozen-spring"))
         .unwrap()
         .unwrap()

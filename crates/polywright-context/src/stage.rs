@@ -134,9 +134,11 @@ pub enum Staged {
     Record {
         /// The record.
         record: Box<ItemRecord>,
-        /// The version it was made over (`None`: a new item).
+        /// The item as the run was fed it, which the record was made over
+        /// (`None`: a new item). Placement is held unless the item is
+        /// still at its version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        base_version: Option<u64>,
+        fed: Option<Box<ItemRecord>>,
         /// Who it is by.
         actor: Actor,
         /// From where.
@@ -211,8 +213,8 @@ impl StagedRun {
         append_line(&self.dir.join(PROPOSALS_FILE), &line)
     }
 
-    /// Stage `record`, replacing a record staged for the same item before
-    /// (whose base it keeps: the version the run was fed).
+    /// Stage `record`, made over `fed`, replacing a record staged for the
+    /// same item before (whose `fed` it keeps: what the run was fed).
     ///
     /// # Errors
     ///
@@ -220,7 +222,7 @@ impl StagedRun {
     pub fn stage_record(
         &self,
         record: ItemRecord,
-        base_version: Option<u64>,
+        fed: Option<ItemRecord>,
         actor: Actor,
         origin: Origin,
     ) -> io::Result<()> {
@@ -229,13 +231,13 @@ impl StagedRun {
         let earlier = entries
             .iter()
             .position(|staged| matches!(staged, Staged::Record { .. }) && staged.key() == key);
-        let base_version = match earlier.map(|at| entries.remove(at)) {
-            Some(Staged::Record { base_version, .. }) => base_version,
-            _ => base_version,
+        let fed = match earlier.map(|at| entries.remove(at)) {
+            Some(Staged::Record { fed, .. }) => fed,
+            _ => fed.map(Box::new),
         };
         entries.push(Staged::Record {
             record: Box::new(record),
-            base_version,
+            fed,
             actor,
             origin,
         });
@@ -372,11 +374,21 @@ mod tests {
         run.stage(&proposal()).unwrap();
         append_line(&run.dir().join(PROPOSALS_FILE), "{").unwrap();
         let (actor, origin) = (desk.actor(), desk.origin());
-        run.stage_record(record("b", "one"), Some(3), actor.clone(), origin.clone())
-            .unwrap();
+        run.stage_record(
+            record("b", "one"),
+            Some(record("b", "fed")),
+            actor.clone(),
+            origin.clone(),
+        )
+        .unwrap();
         // Staged again, a record replaces the first and keeps its base.
-        run.stage_record(record("b", "two"), Some(4), actor.clone(), origin.clone())
-            .unwrap();
+        run.stage_record(
+            record("b", "two"),
+            Some(record("b", "later")),
+            actor.clone(),
+            origin.clone(),
+        )
+        .unwrap();
         run.stage_record(record("c", "new"), None, actor, origin)
             .unwrap();
         let entries = run.entries().unwrap();
@@ -384,13 +396,9 @@ mod tests {
         assert_eq!(entries[0], proposal());
         assert_eq!(entries[0].key(), "shot/a");
         match &entries[1] {
-            Staged::Record {
-                record,
-                base_version,
-                ..
-            } => {
+            Staged::Record { record, fed, .. } => {
                 assert_eq!(record.fields["title"], "two");
-                assert_eq!(*base_version, Some(3));
+                assert_eq!(fed.as_ref().unwrap().fields["title"], "fed");
             }
             other => panic!("{other:?}"),
         }

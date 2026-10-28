@@ -48,7 +48,7 @@ use polywright_core::worker::{
 use polywright_core::workspace::WorkspaceManifest;
 
 use crate::service::Service;
-pub(crate) use dispatch::{Dispatched, Going};
+pub(crate) use dispatch::{Dispatched, Going, SELECTION};
 pub(crate) use jobs::Jobs;
 use runs::Runs;
 use session::Sessions;
@@ -82,6 +82,8 @@ pub(crate) struct PanelHost {
     pub(crate) runs: Runs,
     /// What agent buttons started, for the busy guard.
     pub(crate) going: Going,
+    /// The duplicate decision cards placement asked, waiting on the user.
+    pub(crate) duplicates: crate::place::Duplicates,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
     /// The service, once the host started.
@@ -106,6 +108,7 @@ impl PanelHost {
             shown: Mutex::default(),
             tracked: Mutex::default(),
             going: Going::default(),
+            duplicates: crate::place::Duplicates::default(),
             hub: Mutex::new(None),
             service: OnceLock::new(),
             stopped: Arc::new(AtomicBool::new(false)),
