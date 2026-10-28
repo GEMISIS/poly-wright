@@ -627,7 +627,7 @@ fn the_check_repairs_what_it_can_and_says_so_whether_the_panel_is_clean_or_not()
     );
     assert!(text.contains("- added the `to-series` builtin"), "{text}");
     // The repairs are in the builder's own file, so its next edit sees them.
-    let file = std::fs::read_to_string(site.work.join(".polywright/panels/p.json")).unwrap();
+    let file = std::fs::read_to_string(site.work.join(".polywright/panels/p.yaml")).unwrap();
     assert!(
         file.contains("chart-view") && !file.contains("chartView"),
         "{file}"
@@ -804,10 +804,10 @@ fn a_file_that_cannot_be_written_is_checked_as_it_is_and_one_named_by_path_is_no
     document["ui"]["children"][0]["id"] = json!("chartView");
     document["pipes"][0]["to"] = json!("chartView.value");
     let args = written(&site, &document);
-    let file = site.work.join(".polywright/panels/p.json");
+    let file = site.work.join(".polywright/panels/p.yaml");
     let original = std::fs::read_to_string(&file).unwrap();
     // Named by path, it is another file, not the panel's own.
-    let by_path = json!({"path": ".polywright/panels/p.json", "id": "p"});
+    let by_path = json!({"path": ".polywright/panels/p.yaml", "id": "p"});
     let (text, error) = check(&real_validator(), None, &site, &by_path);
     assert!(!error, "{text}");
     assert!(
@@ -830,7 +830,7 @@ fn a_file_that_cannot_be_written_is_checked_as_it_is_and_one_named_by_path_is_no
 /// what it reads of it.
 fn locked(site: &CheckSite, document: &Value) -> Value {
     let args = written(site, document);
-    let file = site.work.join(".polywright/panels/p.json");
+    let file = site.work.join(".polywright/panels/p.yaml");
     let mut permissions = std::fs::metadata(&file).unwrap().permissions();
     permissions.set_readonly(true);
     std::fs::set_permissions(&file, permissions).unwrap();

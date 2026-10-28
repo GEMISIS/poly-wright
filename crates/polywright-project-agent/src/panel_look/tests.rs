@@ -114,7 +114,7 @@ fn asked(work: &Path, file: bool) -> LookRequest {
     if file {
         let panels = work.join(".polywright/panels");
         std::fs::create_dir_all(&panels).unwrap();
-        std::fs::write(panels.join("board.json"), &text).unwrap();
+        std::fs::write(panels.join("board.yaml"), &text).unwrap();
     }
     let request = LookRequest {
         hash: look_desk::panel_hash(&text),
@@ -288,7 +288,7 @@ fn a_look_without_a_camera_or_a_usable_panel_is_answered_at_once() {
     let request = asked(work.path(), false);
     let panels = work.path().join(".polywright/panels");
     std::fs::create_dir_all(&panels).unwrap();
-    std::fs::write(panels.join("board.json"), stuck.to_string()).unwrap();
+    std::fs::write(panels.join("board.yaml"), stuck.to_string()).unwrap();
     // A look already being answered is not asked again.
     let mut looking = BTreeSet::from([format!("board {}", request.hash)]);
     unit.service

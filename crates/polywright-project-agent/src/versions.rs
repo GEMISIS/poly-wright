@@ -130,7 +130,7 @@ impl Service {
         let kept = panel_versions::load(&self.project.root, id, seq)?;
         let now = self.panel_state(id);
         let file = crate::pipeline::panel_file(kept.storage, id);
-        let folder = file.trim_end_matches(".json").to_string();
+        let folder = file.trim_end_matches(".yaml").to_string();
         let mut diff = String::new();
         let before = now.as_ref().map(|now| now.panel.as_bytes());
         if before != Some(kept.panel.as_bytes()) {
@@ -221,7 +221,7 @@ pub(crate) fn touched_panels<'a>(paths: impl IntoIterator<Item = &'a str>) -> Ve
         .filter_map(|path| PANEL_DIRS.iter().find_map(|dir| path.strip_prefix(dir)))
         .map(|rest| match rest.split_once('/') {
             Some((id, _)) => id.to_string(),
-            None => rest.trim_end_matches(".json").to_string(),
+            None => rest.trim_end_matches(".yaml").to_string(),
         })
         .filter(|id| panel::valid_panel_id(id))
         .collect();

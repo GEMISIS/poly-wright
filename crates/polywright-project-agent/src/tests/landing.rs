@@ -373,8 +373,8 @@ fn a_stopped_task_is_thrown_away_and_a_failed_one_keeps_its_workspace() {
 #[test]
 fn a_landed_panel_shows_at_once() {
     for path in [
-        ".polywright/panels/tests.json",
-        ".polywright/local/panels/mine.json",
+        ".polywright/panels/tests.yaml",
+        ".polywright/local/panels/mine.yaml",
     ] {
         let unit = Rig::new(Vec::new()).unit();
         unit.rig.lander.open(&id("t1")).unwrap();
@@ -895,7 +895,7 @@ fn an_undo_that_conflicts_goes_to_the_resolver() {
         .settle(&mut record("t1", TaskStatus::Succeeded));
     project_file(&unit, "index.html", "ours\n");
     unit.rig.lander.script_undo(Landing {
-        landed: vec![".polywright/panels/x.json".to_string()],
+        landed: vec![".polywright/panels/x.yaml".to_string()],
         conflicts: vec![conflict("index.html")],
         ..Landing::default()
     });

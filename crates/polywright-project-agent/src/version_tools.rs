@@ -84,7 +84,7 @@ pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String 
 pub(crate) fn panel_body(id: &str, state: &PanelState, budget: usize) -> String {
     let hash = state.hash();
     let file = crate::pipeline::panel_file(state.storage, id);
-    let folder = file.trim_end_matches(".json").to_string();
+    let folder = file.trim_end_matches(".yaml").to_string();
     let mut text = format!(
         "The panel \"{id}\", at version {hash}.\n\nIts file, {file}:\n```json\n{}```\n",
         state.panel

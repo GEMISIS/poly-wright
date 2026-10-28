@@ -308,13 +308,14 @@ impl Service {
     ) {
         let mut set = vec![
             ("/status", json!(status.as_str())),
-            ("/ended", json!(Utc::now().to_rfc3339())),
             ("/stdout", json!(tail(stdout))),
             ("/stderr", json!(tail(stderr))),
         ];
         if let Some(code) = exit {
             set.push(("/exit", json!(code)));
         }
+        // When it ended goes last: a record with an end is a whole one.
+        set.push(("/ended", json!(Utc::now().to_rfc3339())));
         for (path, value) in set {
             let change = Mutation::SetField {
                 item: item.to_owned(),

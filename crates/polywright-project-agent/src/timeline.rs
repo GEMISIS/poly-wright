@@ -103,7 +103,9 @@ impl Service {
     }
 
     /// Undo the timeline entry `seq`, as the user.
-    pub(crate) fn undo_entry(&self, seq: u64, force: bool) {
+    pub(crate) fn undo_entry(self: &Arc<Self>, seq: u64, force: bool) {
+        // A landing's undo needs the Lander, whether or not panels started.
+        self.wire_landing_undo();
         if let Err(refusal) = self.model().undo(seq, Actor::User, force) {
             let error = refusal.panel_error();
             self.warn(format!("That change couldn't be undone: {}", error.message));

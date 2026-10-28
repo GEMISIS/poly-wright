@@ -631,7 +631,7 @@ fn elements<'a>(ui: &Value, kinds: &[&'a str], found: &mut Vec<&'a str>) {
 fn landing(work: &Path, storage: PanelStorage, id: &str) -> BTreeSet<String> {
     let folder = panel_folder(work, storage, id);
     let prefix = panel_file(storage, id);
-    let prefix = prefix.trim_end_matches(".json");
+    let prefix = prefix.trim_end_matches(".yaml");
     let mut found = BTreeSet::new();
     let mut dirs = vec![folder.clone()];
     while let Some(dir) = dirs.pop() {

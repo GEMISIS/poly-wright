@@ -305,7 +305,7 @@ fn a_recipe_s_asset_that_clashes_is_kept_under_its_section_s_name() {
 #[test]
 fn a_file_that_isn_t_a_panel_is_started_again_only_from_a_recipe() {
     let rig = Rig::new();
-    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.json", "{");
+    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.yaml", "{");
     let refused = rig.refused(OUTLINE, json!({"panel": "broken"}));
     assert!(refused.contains("isn't a panel document"), "{refused}");
     rig.refused(ADD, json!({"panel": "broken", "role": "element", "id": "t", "node": {"kind": "text", "text": "x"}}));
@@ -317,7 +317,7 @@ fn a_file_that_isn_t_a_panel_is_started_again_only_from_a_recipe() {
     let whole = json!({"id": "w", "title": "W", "pipeui": {"pipeui": 1, "id": "w", "title": "W", "ui": {"kind": "text", "text": "Hi"}}});
     crate::tests::designer::put(
         &rig.site.work,
-        ".polywright/panels/w.json",
+        ".polywright/panels/w.yaml",
         &whole.to_string(),
     );
     assert!(
@@ -547,7 +547,7 @@ fn a_section_that_isn_t_done_is_sent_back_and_joining_says_what_is_left() {
     doc["transforms"] = json!({"b-t": {"kind": "js", "src": "transforms/none.js"}});
     crate::tests::designer::put(
         &rig.site.work,
-        ".polywright/panels/p.json",
+        ".polywright/panels/p.yaml",
         &doc.to_string(),
     );
     let judged = |submission: Value| {
@@ -663,7 +663,7 @@ fn a_plan_or_lock_that_can_t_be_kept_is_said() {
 fn a_file_or_asset_that_can_t_be_written_is_said() {
     let rig = Rig::new();
     // The panel's file is a folder.
-    std::fs::create_dir_all(rig.site.work.join(".polywright/panels/p.json/x")).unwrap();
+    std::fs::create_dir_all(rig.site.work.join(".polywright/panels/p.yaml/x")).unwrap();
     let refused = rig.refused(
         FROM_RECIPE,
         json!({"panel": "p", "recipe": "file-explorer"}),
@@ -819,7 +819,7 @@ fn the_check_s_server_serves_the_tools_too() {
 #[test]
 fn what_can_t_be_done_is_said_and_changes_nothing() {
     let rig = Rig::new();
-    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.json", "{");
+    crate::tests::designer::put(&rig.site.work, ".polywright/panels/broken.yaml", "{");
     assert!(
         rig.refused(NODE, json!({"panel": "broken", "id": "x"}))
             .contains("isn't a panel document")
@@ -911,7 +911,7 @@ fn an_error_on_a_section_s_own_root_holds_it_back() {
     doc["ui"]["children"][0]["gap"] = json!("wide");
     crate::tests::designer::put(
         &rig.site.work,
-        ".polywright/panels/p.json",
+        ".polywright/panels/p.yaml",
         &doc.to_string(),
     );
     let judged = |section: &str| {
@@ -962,7 +962,7 @@ fn a_recipe_made_whole_replaces_a_plan_none_of_whose_sections_is_built() {
     let two = json!([{"id": "a", "purpose": "A."}, {"id": "b", "purpose": "B."}]);
     rig.ok(SECTIONS, json!({"panel": "p", "sections": two}));
     // The panel's file went (a fresh start); the plan is left.
-    std::fs::remove_file(rig.site.work.join(".polywright/panels/p.json")).unwrap();
+    std::fs::remove_file(rig.site.work.join(".polywright/panels/p.yaml")).unwrap();
     rig.ok(
         FROM_RECIPE,
         json!({"panel": "p", "recipe": "file-explorer"}),
@@ -974,7 +974,7 @@ fn a_recipe_made_whole_replaces_a_plan_none_of_whose_sections_is_built() {
     rig.ok(ADD, json!({"panel": "q", "section": "a", "role": "element", "id": "a-t", "parent": "a", "node": {"kind": "text", "text": "x"}}));
     let submission = json!({"panel": "q", "section": "a"}).to_string();
     rig.call(VALIDATE_SECTION, json!({"submission": submission}));
-    std::fs::remove_file(rig.site.work.join(".polywright/panels/q.json")).unwrap();
+    std::fs::remove_file(rig.site.work.join(".polywright/panels/q.yaml")).unwrap();
     let held = rig.refused(
         FROM_RECIPE,
         json!({"panel": "q", "recipe": "file-explorer"}),
@@ -1150,7 +1150,7 @@ fn what_the_check_would_refuse_is_left_in_every_answer_until_it_is_fixed() {
     doc["transforms"] = json!({"t": {"kind": "js", "src": "transforms/none.js"}});
     crate::tests::designer::put(
         &rig.site.work,
-        ".polywright/panels/p.json",
+        ".polywright/panels/p.yaml",
         &doc.to_string(),
     );
     let outline = rig.ok(OUTLINE, json!({"panel": "p"}));

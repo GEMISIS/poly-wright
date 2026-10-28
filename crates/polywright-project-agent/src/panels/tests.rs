@@ -59,11 +59,11 @@ fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
     let (id, why) = checked_in(root, committed, &named).unwrap_err();
     assert_eq!(id, "board");
     assert!(
-        why.starts_with("its panel file, .polywright/panels/board.json, isn't there: write"),
+        why.starts_with("its panel file, .polywright/panels/board.yaml, isn't there: write"),
         "{why}"
     );
     // One closing brace too many, at the very end.
-    let file = root.join(".polywright/panels/board.json");
+    let file = root.join(".polywright/panels/board.yaml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let document = view().to_string();
     std::fs::write(&file, format!("{document}}}")).unwrap();
@@ -71,7 +71,7 @@ fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
     let column = document.len() + 1;
     assert!(
         why.starts_with(&format!(
-            "its panel file, .polywright/panels/board.json, isn't JSON: line 1, column \
+            "its panel file, .polywright/panels/board.yaml, isn't JSON: line 1, column \
              {column}: trailing characters\n"
         )),
         "{why}"
@@ -93,7 +93,7 @@ fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     let (_, why) = checked_in(root, committed, &named).unwrap_err();
-    assert!(why.contains("board.json, can't be read: "), "{why}");
+    assert!(why.contains("board.yaml, can't be read: "), "{why}");
     assert_eq!(PanelAt::own(root, committed).text("board"), None);
     // Another file, by its path.
     std::fs::write(root.join("other.json"), &document).unwrap();
@@ -203,7 +203,7 @@ fn a_panel_whose_file_cannot_be_written_says_so() {
         Ok("architecture".to_string())
     );
     let file = panel::panel_path(dir.path(), PanelStorage::Local, "architecture");
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let written = panel::from_text(&std::fs::read_to_string(file).unwrap()).unwrap().doc;
     assert_eq!(written["pipeui"], 1, "the file is the document itself");
     // `.polywright` is a file, so the panels folder cannot be made.
     let blocked = tempfile::tempdir().unwrap();
@@ -305,7 +305,7 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
     // checked, which keeps the task from being applied.
     let fenced = Gathered {
         outside: vec![("roadmap".to_string(), "it is an existing panel".to_string())],
-        reverted: vec![".polywright/panels/roadmap.json".to_string()],
+        reverted: vec![".polywright/panels/roadmap.yaml".to_string()],
         kept_out: vec!["src/App.tsx".to_string(), "package.json".to_string()],
         unfenced: Some("git status failed".to_string()),
         ..Gathered::default()
@@ -316,7 +316,7 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
         result.summary,
         format!(
             "No panels were added.\n\n{OUTSIDE}\n- roadmap: it is an existing panel\n\n\
-             {REVERTED} .polywright/panels/roadmap.json.\n\nKept out: src/App.tsx, \
+             {REVERTED} .polywright/panels/roadmap.yaml.\n\nKept out: src/App.tsx, \
              package.json. Panel designers only write docs/ and panel files."
         )
     );

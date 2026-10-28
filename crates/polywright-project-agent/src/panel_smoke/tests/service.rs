@@ -126,7 +126,7 @@ fn a_panel_whose_very_file_looked_wrong_is_refused_with_what_to_change() {
     let dir = tempfile::tempdir().unwrap();
     building(&unit, dir.path());
     let text = plain().to_string();
-    put(dir.path(), ".polywright/panels/cards.json", &text);
+    put(dir.path(), ".polywright/panels/cards.yaml", &text);
     let verdict = |hash: String| LookVerdict {
         hash,
         judged: Judged::Repair,

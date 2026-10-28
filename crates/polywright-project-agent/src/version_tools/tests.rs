@@ -127,7 +127,7 @@ fn a_panel_read_whole_keeps_its_assets_within_the_budget() {
         ]),
     };
     let text = panel_text("todos", &state, 300);
-    assert!(text.contains("Its file, .polywright/local/panels/todos.json:"));
+    assert!(text.contains("Its file, .polywright/local/panels/todos.yaml:"));
     assert!(text.contains("- transforms/a.js (5 bytes):\n```\nshort\n```"));
     assert!(text.contains(
         "- transforms/big.js (400 bytes, left out: read it with read_file at \

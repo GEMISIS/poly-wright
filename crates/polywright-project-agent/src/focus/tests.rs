@@ -109,7 +109,7 @@ fn only_a_panel_s_own_folder_is_a_panel_asset() {
         assert!(panel_asset(path), "{path}");
     }
     for path in [
-        ".polywright/panels/roadmap.json",
+        ".polywright/panels/roadmap.yaml",
         ".polywright/agents/coder.toml",
         ".polywright/project.toml",
         ".polywright/kinds/shot.toml",
@@ -536,8 +536,8 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
     unit.service.hold_floor(&mut task, &mut result);
     assert_eq!(result, TaskResult::default(), "nothing under the floor");
 
-    // A panel shows a file in its own folder, which agents keep current,
-    // and PolyWright's agent file, which a panel showing it never opens up.
+    // A panel's spec binds the model, not files: a file in a panel's own
+    // folder is under the floor like the rest of PolyWright's state.
     showing(
         &unit,
         &[
@@ -564,10 +564,14 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
         reverts,
         [
             "revert task_f .polywright/agents/helper.toml",
-            "revert task_f .polywright/kinds/shot.toml"
+            "revert task_f .polywright/kinds/shot.toml",
+            "revert task_f .polywright/panels/roadmap/data.json"
         ]
     );
-    let note = format!("{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml.");
+    let note = format!(
+        "{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml, \
+         .polywright/panels/roadmap/data.json."
+    );
     assert_eq!(result.notes, std::slice::from_ref(&note));
     assert_eq!(task.landing, None, "the rest lands");
     // Checking again notes nothing twice.
@@ -659,7 +663,7 @@ fn the_designer_and_the_resolver_keep_their_own_fences() {
         lander.open(&task.id).unwrap();
         lander.set_changes(
             &task.id,
-            vec![Landed::Added(".polywright/panels/a.json".to_string())],
+            vec![Landed::Added(".polywright/panels/a.yaml".to_string())],
         );
         let mut result = TaskResult::default();
         unit.service.hold_floor(&mut task, &mut result);

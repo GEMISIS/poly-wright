@@ -173,11 +173,11 @@ fn a_brief_that_can_t_be_written_goes_in_its_item_whole() {
 fn a_panel_s_file_is_named_where_it_is_kept() {
     assert_eq!(
         panel_file(PanelStorage::Committed, "roadmap"),
-        ".polywright/panels/roadmap.json"
+        ".polywright/panels/roadmap.yaml"
     );
     assert_eq!(
         panel_file(PanelStorage::Local, "roadmap"),
-        ".polywright/local/panels/roadmap.json"
+        ".polywright/local/panels/roadmap.yaml"
     );
 }
 
@@ -379,7 +379,7 @@ fn panels_land_as_they_are_built_and_their_builders_stop() {
     unit.service.pop_in(&task());
     let root = &unit.rig.project.root;
     for landed in [
-        ".polywright/panels/architecture.json",
+        ".polywright/panels/architecture.yaml",
         ".polywright/panels/architecture/data.json",
         "docs/architecture.md",
     ] {
@@ -559,7 +559,7 @@ fn a_panel_is_checked_against_its_assets_as_they_will_land() {
         .set_worker_outputs(Ok(vec![answer("build", "Build", scripted, false)]));
     unit.service.pop_in(&task());
     assert_eq!(known(&unit).landed.len(), 1, "{:?}", known(&unit).workers);
-    assert!(root.join(".polywright/panels/build.json").exists());
+    assert!(root.join(".polywright/panels/build.yaml").exists());
     assert!(root.join(asset).exists(), "its asset lands with it");
 }
 
@@ -611,7 +611,7 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     let root = unit.rig.project.root.clone();
     let mine = "{\"made\": \"by the user\"}\n";
     std::fs::create_dir_all(root.join(".polywright/panels")).unwrap();
-    std::fs::write(root.join(".polywright/panels/one.json"), mine).unwrap();
+    std::fs::write(root.join(".polywright/panels/one.yaml"), mine).unwrap();
     backend.set_worker_outputs(Ok(vec![built("one", "One")]));
     unit.service.pop_in(&task());
     // Its changes cannot be read.
@@ -639,10 +639,10 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     assert_eq!(ids, ["one", "two", "three"]);
     assert!(now.landed.is_empty());
     assert_eq!(
-        std::fs::read_to_string(root.join(".polywright/panels/one.json")).unwrap(),
+        std::fs::read_to_string(root.join(".polywright/panels/one.yaml")).unwrap(),
         mine
     );
-    assert!(workspace.dir.join(".polywright/panels/one.json").exists());
+    assert!(workspace.dir.join(".polywright/panels/one.yaml").exists());
     let events = unit.events();
     assert!(!events.iter().any(|e| matches!(e, Event::Workspace(_))));
 }
@@ -878,7 +878,7 @@ fn every_panel_polywright_accepted_lands_whatever_the_check_stage_routed() {
     let lander = unit.rig.fs_lander.clone().unwrap();
     let root = unit.rig.project.root.clone();
     let old = "{\"pipeui\": 1, \"id\": \"roadmap\", \"title\": \"Roadmap\"}\n";
-    put(&root, ".polywright/panels/roadmap.json", old);
+    put(&root, ".polywright/panels/roadmap.yaml", old);
     let workspace = lander.open(&task()).unwrap();
     let dir = workspace.dir.clone();
     put(&dir, ".polywright/panels/fresh/data.json", "{}");
@@ -894,9 +894,9 @@ fn every_panel_polywright_accepted_lands_whatever_the_check_stage_routed() {
     ]));
     unit.service.pop_in(&task());
     // The new panel pops in; the replacement waits for the task to land.
-    assert!(root.join(".polywright/panels/fresh.json").exists());
+    assert!(root.join(".polywright/panels/fresh.yaml").exists());
     assert!(root.join(".polywright/panels/fresh/data.json").exists());
-    let roadmap = root.join(".polywright/panels/roadmap.json");
+    let roadmap = root.join(".polywright/panels/roadmap.yaml");
     assert_eq!(std::fs::read_to_string(&roadmap).unwrap(), old);
     assert_eq!(
         known(&unit).landed,
@@ -917,7 +917,7 @@ fn every_panel_polywright_accepted_lands_whatever_the_check_stage_routed() {
     );
     assert!(gathered.rejected.is_empty(), "{:?}", gathered.rejected);
     assert!(gathered.taken_out.is_empty());
-    assert!(root.join(".polywright/panels/fresh.json").exists());
+    assert!(root.join(".polywright/panels/fresh.yaml").exists());
     assert!(root.join(".polywright/panels/fresh/data.json").exists());
     let read = unit.rig.backend.calls();
     assert!(
@@ -994,7 +994,7 @@ fn a_rejected_panel_that_cannot_be_taken_out_says_so() {
         ids
     );
     let root = &unit.rig.project.root;
-    assert!(!root.join(".polywright/panels/fresh.json").exists());
+    assert!(!root.join(".polywright/panels/fresh.yaml").exists());
     assert_eq!(
         std::fs::read_to_string(root.join("docs/fresh.md")).unwrap(),
         "new"
@@ -1111,7 +1111,7 @@ fn a_builder_named_on_an_existing_panel_starts_from_its_version() {
     let root = unit.rig.project.root.clone();
     put(
         &root,
-        ".polywright/panels/roadmap.json",
+        ".polywright/panels/roadmap.yaml",
         "{\"pipeui\": 1, \"id\": \"roadmap\", \"title\": \"Roadmap\"}\n",
     );
     let old = lander.open(&task()).unwrap();
@@ -1139,7 +1139,7 @@ fn a_rebuild_lands_only_on_the_version_it_built_on() {
     for id in ["roadmap", "board"] {
         put(
             &root,
-            &format!(".polywright/panels/{id}.json"),
+            &format!(".polywright/panels/{id}.yaml"),
             &format!("{{\"pipeui\": 1, \"id\": \"{id}\", \"title\": \"{id}\"}}\n"),
         );
     }
@@ -1186,7 +1186,7 @@ fn a_builder_s_panel_comes_from_its_file_and_is_read_again_once_fixed() {
     let document = json!({"pipeui": 1, "ui": {"kind": "text", "text": "Cards"}}).to_string();
     // A quote left open, which only a model mends (and none answers here):
     // refused, saying where.
-    let file = ".polywright/panels/board.json";
+    let file = ".polywright/panels/board.yaml";
     let broken = r#"{"pipeui": 1, "ui": {"kind": "text", "text": "Cards, "x": 1}}"#.to_string();
     put(dir, file, &broken);
     let named = WorkerOutput {
@@ -1214,7 +1214,7 @@ fn a_builder_s_panel_comes_from_its_file_and_is_read_again_once_fixed() {
     let now = known(&unit);
     assert_eq!(now.built, [("board".to_string(), "Board".to_string())]);
     let landed = std::fs::read_to_string(unit.rig.project.root.join(file)).unwrap();
-    let landed: Value = serde_json::from_str(&landed).unwrap();
+    let landed = polywright_core::panel::from_text(&landed).unwrap().doc;
     assert_eq!(
         (landed["title"].as_str(), landed["description"].as_str()),
         (Some("Board"), Some("Cards"))

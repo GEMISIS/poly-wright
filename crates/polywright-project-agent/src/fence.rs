@@ -185,7 +185,7 @@ pub(crate) fn fenced(path: &str, written: &BTreeSet<&str>, owned: &BTreeSet<Stri
         Some((id, _)) => owned.contains(id),
         // The panel's file, which only PolyWright writes.
         None => rest
-            .strip_suffix(".json")
+            .strip_suffix(".yaml")
             .is_some_and(|id| written.contains(id)),
     };
     match kept {
