@@ -318,11 +318,30 @@ fn a_stale_working_copy_is_badged_and_cannot_be_saved() {
         }],
         stale: true,
     });
-    let harness = media_harness(host);
+    let mut harness = media_harness(host);
     assert!(harness.query_by_label(crate::media::STALE).is_some());
     assert!(harness.query_by_label(crate::packs::pixel::STALE).is_some());
     let save = harness.get_by_role_and_label(Role::Button, crate::packs::pixel::SAVE);
     assert!(save.accesskit_node().is_disabled());
+    // The decision card: move the edits onto the new version, or keep them
+    // as a variant (or discard them).
+    harness
+        .get_by_role_and_label(Role::Button, crate::packs::pixel::REBASE)
+        .click();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::Button, crate::packs::pixel::FORK)
+        .click();
+    harness.run_ok();
+    let taken = harness.state_mut().taken();
+    let kinds: Vec<MutationKind> = taken.mutations().iter().map(|m| m.kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            MutationKind::RebaseWorkingCopy,
+            MutationKind::ForkWorkingCopy
+        ]
+    );
 }
 
 /// A level: a tile map with two linked tiles.

@@ -51,6 +51,14 @@ impl Service {
 
     /// Log that `record`'s changes landed as `landing`, for History.
     pub(crate) fn record_landed(&self, task: &TaskId, specialist: &str, landing: &Landing) {
+        // A part's file it wrote is PolyWright's change, not an outside one.
+        let written: Vec<String> = landing
+            .landed
+            .iter()
+            .chain(&landing.merged)
+            .cloned()
+            .collect();
+        self.model().expect_writes(&written);
         let lander = json!({"landed": landing.landed, "merged": landing.merged});
         let actor = Actor::Agent {
             id: specialist.to_owned(),

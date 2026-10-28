@@ -16,6 +16,7 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
+mod external;
 pub(super) mod items;
 mod kinds;
 mod merge;
@@ -145,6 +146,13 @@ impl<'a> Ctx<'a> {
             } => working::set_visibility(self, item, slot, layer, *visible),
             Mutation::CommitAsset { item, slot } => working::commit_asset(self, item, slot),
             Mutation::DiscardWorkingCopy { item, slot } => working::discard(self, item, slot),
+            Mutation::ExternalEdit { item, path, sha256 } => {
+                external::external_edit(self, item, path, sha256)
+            }
+            Mutation::RebaseWorkingCopy { item, slot } => external::rebase(self, item, slot),
+            Mutation::ForkWorkingCopy { item, slot, id } => {
+                external::fork(self, item, slot, id.as_deref())
+            }
         }
     }
 

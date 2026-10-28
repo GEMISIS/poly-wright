@@ -18,7 +18,7 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use panel_egui::pack::{ControllerPack, PackCx, PackOutput};
 use panel_egui::view::ViewResponse;
@@ -80,9 +80,15 @@ impl BridgeState {
     }
 }
 
-/// `mutex`'s value, even after a panic elsewhere.
-fn guard<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// `mutex`'s value, even after a panic elsewhere. Only the window's thread
+/// touches the bridge (the pack in its frame, the web host as it fills the
+/// views), so the lock is always free and taking it never waits.
+fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => panic!("the web bridge is only used from the window"),
+    }
 }
 
 /// The pack, for one panel's bridges.

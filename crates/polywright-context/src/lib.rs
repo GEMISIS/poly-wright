@@ -22,6 +22,7 @@
 pub mod backend;
 pub mod bus;
 pub mod files;
+pub mod held;
 pub mod ids;
 pub mod item;
 pub mod kind;
@@ -29,6 +30,7 @@ pub mod log;
 pub mod query;
 pub mod registry;
 pub mod staging;
+pub mod stale;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -42,8 +44,10 @@ mod faulty_tests;
 mod fixture_tests;
 
 pub use backend::{FsItems, ItemStore, MemoryItems, StoreError, WriteToken};
+pub use held::{HeldPlacement, Settled};
 /// The change types every writer names, from `panel-spec`.
 pub use panel_spec::slice::{Actor, Mutation, MutationKind, Origin};
+pub use stale::StaleWorkingCopy;
 pub use store::{Applied, Envelope, Refusal, RunScope, Store};
 
 /// The directory at a project's root that holds PolyWright's state.

@@ -253,6 +253,10 @@ fn a_commit_over_a_file_changed_outside_is_held_as_stale() {
     let heard = p.store.subscribe();
     let refused = p.store.apply(env(commit())).unwrap_err();
     assert_eq!(code(refused), ErrorCode::StaleWorkingCopy);
+    // The change outside is recorded first, then the commit is held.
+    let recorded = heard.try_recv().unwrap();
+    assert_eq!(recorded.keys, [MIRA]);
+    assert!(recorded.seq.is_some());
     assert_eq!(heard.try_recv().unwrap().keys, [MIRA]);
     assert!(p.store.working_copy(MIRA, SHEET).unwrap().unwrap().stale);
     assert_eq!(

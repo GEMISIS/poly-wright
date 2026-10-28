@@ -199,6 +199,8 @@ pub fn packs() -> Vec<PackSpec> {
                 SetLayerVisibility,
                 CommitAsset,
                 DiscardWorkingCopy,
+                RebaseWorkingCopy,
+                ForkWorkingCopy,
             ],
             Some(Shape::asset("image/*")),
             none(),

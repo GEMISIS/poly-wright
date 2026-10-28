@@ -31,7 +31,9 @@ use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError};
 use polywright_core::Command;
-use polywright_core::worker::{HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict};
+use polywright_core::worker::{
+    ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict,
+};
 
 use super::Ctx;
 use crate::model::panels::{MediaArrival, Panels};
@@ -66,6 +68,9 @@ pub(crate) const DENY: &str = "Deny";
 
 /// What a running command's stop button says.
 pub(crate) const STOP: &str = "Stop";
+
+/// The badge on an item with an open model conflict.
+pub(crate) const STALE_BADGE: &str = "Out of date";
 
 /// One panel's view and what it draws from.
 pub(crate) struct PanelPage {
@@ -350,6 +355,23 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S8);
     }
+    let model = Arc::clone(&ctx.model.panels.model);
+    for card in &model.conflicts {
+        if let Some(choice) = conflict_card(ui, card) {
+            ctx.outbox.push(Command::Panel(PanelCommand::Settle {
+                conflict: card.id.clone(),
+                choice,
+            }));
+        }
+        ui.add_space(space::S8);
+    }
+    for badge in &model.problems {
+        let item = badge.item.as_deref().unwrap_or(&badge.path);
+        let text = format!("{item}: {}", badge.message);
+        let at = format!("Kept as it is in {}", badge.path);
+        banner(ui, Banner::new(Tone::Warning, &text).details(Some(&at)));
+        ui.add_space(space::S8);
+    }
     let waiting = ctx
         .model
         .panels
@@ -425,6 +447,31 @@ fn problems(ui: &mut Ui, errors: &[PanelError]) {
         );
         ui.add_space(space::S4);
     }
+}
+
+/// An open model conflict's decision card: the item badged stale (or
+/// held), why, and each way to settle it with what it loses on hover. The
+/// choice, when one was pressed.
+fn conflict_card(ui: &mut Ui, card: &ConflictCard) -> Option<String> {
+    let p = colors(ui);
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(Text::Caption.color(STALE_BADGE, p.text_secondary));
+        ui.label(Text::BodyStrong.color(&card.title, p.text));
+        ui.label(Text::Caption.color(&card.why, p.text_tertiary));
+        for option in &card.options {
+            let pressed = Button::secondary(&option.label)
+                .size(Size::Small)
+                .name(format!("{} {}", option.label, card.item))
+                .show(ui)
+                .on_hover_text(&option.loses)
+                .clicked();
+            if pressed {
+                chosen = Some(option.choice.clone());
+            }
+        }
+    });
+    chosen
 }
 
 /// A run waiting for approval: what it runs, and Run once, Always allow

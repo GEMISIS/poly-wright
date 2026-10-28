@@ -28,7 +28,7 @@ use crate::working::{self, CommitRecord, WorkingCopy, picture_sha256};
 
 /// `record`'s file in `slot` (the first, for a slot that holds many) and
 /// its place among the parts.
-fn part_of(record: &ItemRecord, slot: &str) -> Result<(usize, PartRef), Refusal> {
+pub(super) fn part_of(record: &ItemRecord, slot: &str) -> Result<(usize, PartRef), Refusal> {
     match record.parts.iter().position(|part| part.slot == slot) {
         Some(at) => Ok((at, record.parts[at].clone())),
         None => {
@@ -45,7 +45,7 @@ fn part_of(record: &ItemRecord, slot: &str) -> Result<(usize, PartRef), Refusal>
 }
 
 /// The bytes of `part`'s file now, which must be there.
-fn file_bytes(backend: &dyn ItemStore, part: &PartRef) -> Result<Vec<u8>, Refusal> {
+pub(super) fn file_bytes(backend: &dyn ItemStore, part: &PartRef) -> Result<Vec<u8>, Refusal> {
     match backend.read_file(&part.path)? {
         Some(bytes) => Ok(bytes),
         None => Err(Refusal::rejected(
@@ -56,7 +56,11 @@ fn file_bytes(backend: &dyn ItemStore, part: &PartRef) -> Result<Vec<u8>, Refusa
 }
 
 /// The working copy of `key`'s `slot`, which must exist.
-fn copy_of(backend: &dyn ItemStore, key: &ItemKey, slot: &str) -> Result<WorkingCopy, Refusal> {
+pub(super) fn copy_of(
+    backend: &dyn ItemStore,
+    key: &ItemKey,
+    slot: &str,
+) -> Result<WorkingCopy, Refusal> {
     match backend.load_working(key, slot)? {
         Some(copy) => Ok(copy),
         None => Err(Refusal::rejected(
@@ -157,7 +161,7 @@ fn checked_payload(
 
 /// The write that sets `key`'s working copy of `slot` to `copy` (one
 /// revision on), or removes it for `None`.
-fn copy_write(key: ItemKey, slot: &str, copy: Option<WorkingCopy>) -> Write {
+pub(super) fn copy_write(key: ItemKey, slot: &str, copy: Option<WorkingCopy>) -> Write {
     let copy = copy.map(|mut copy| {
         copy.rev += 1;
         Box::new(copy)
@@ -171,7 +175,12 @@ fn copy_write(key: ItemKey, slot: &str, copy: Option<WorkingCopy>) -> Write {
 
 /// A plan that moves `record` one version on and writes `copy` as its
 /// working copy of `slot` (see [`copy_write`]).
-fn rewrite(ctx: &Ctx<'_>, record: &ItemRecord, slot: &str, copy: Option<WorkingCopy>) -> Plan {
+pub(super) fn rewrite(
+    ctx: &Ctx<'_>,
+    record: &ItemRecord,
+    slot: &str,
+    copy: Option<WorkingCopy>,
+) -> Plan {
     Plan::new(vec![
         Write::Item(Box::new(ctx.touched(record))),
         copy_write(record.key(), slot, copy),
@@ -191,7 +200,14 @@ pub(super) fn add_layer(
     let key = record.key();
     let mut copy = match ctx.backend.load_working(&key, slot)? {
         Some(copy) => copy,
-        None => WorkingCopy::over(&sha256_hex(&file_bytes(ctx.backend, &part)?)),
+        None => {
+            // The base is kept, so a copy that goes stale can still be
+            // forked from it, or its change found.
+            let bytes = file_bytes(ctx.backend, &part)?;
+            let sha = sha256_hex(&bytes);
+            ctx.backend.put_blob(&sha, &bytes)?;
+            WorkingCopy::over(&sha)
+        }
     };
     if layer.id.is_empty() || copy.position(&layer.id).is_some() {
         return Err(Refusal::rejected(
@@ -322,6 +338,10 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
     copy.stale = false;
     copy.layers = hidden;
     let kept = (!copy.layers.is_empty()).then_some(copy);
+    if kept.is_some() {
+        // The hidden layers' new base is kept too (see `add_layer`).
+        ctx.backend.put_blob(&new_sha256, &after)?;
+    }
     let mut plan = Plan::new(vec![
         Write::File {
             path: part.path.clone(),
@@ -342,7 +362,11 @@ pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan
 
 /// The picture `base` with the visible layers of `copy` on top, by
 /// [`raster::composite`], the canvas's own function.
-fn flatten(backend: &dyn ItemStore, base: &[u8], copy: &WorkingCopy) -> Result<Raster, Refusal> {
+pub(super) fn flatten(
+    backend: &dyn ItemStore,
+    base: &[u8],
+    copy: &WorkingCopy,
+) -> Result<Raster, Refusal> {
     let base = working::decode(base)
         .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))?;
     let info = copy.info();

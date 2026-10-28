@@ -13,8 +13,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::PanelError;
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_core::worker::{
-    DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk,
-    RunVerdict,
+    ConflictCard, DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent,
+    RecordBadge, RunAsk, RunVerdict, SettleOption,
 };
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event};
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use super::{Rig, Setup};
 use crate::screens::project::panels::{
-    ALWAYS_ALLOW, ASK_FIX, BROKEN, DENY, PROBLEMS, RUN_ONCE, SPEC, STOP,
+    ALWAYS_ALLOW, ASK_FIX, BROKEN, DENY, PROBLEMS, RUN_ONCE, SPEC, STALE_BADGE, STOP,
 };
 use crate::tests::fixtures::view;
 
@@ -318,6 +318,55 @@ fn ask(run: u64, can_remember: bool) -> RunAsk {
         category: "check".to_owned(),
         can_remember,
     }
+}
+
+#[test]
+fn an_open_conflict_is_badged_with_its_choices_and_a_bad_record_is_kept() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    let card = ConflictCard {
+        id: "stale:brand_asset/shore#picture".to_owned(),
+        item: "brand_asset/shore".to_owned(),
+        title: "Shore's picture changed outside".to_owned(),
+        why: "its layers change pixels the new version changed too".to_owned(),
+        options: vec![SettleOption {
+            choice: "rebase".to_owned(),
+            label: "Move my edits onto the new version".to_owned(),
+            loses: "They may not line up.".to_owned(),
+        }],
+    };
+    let snapshot = ModelSnapshot {
+        conflicts: vec![card],
+        problems: vec![
+            RecordBadge {
+                path: ".polywright/items/brand_asset/dune.yaml".to_owned(),
+                item: Some("brand_asset/dune".to_owned()),
+                message: "it doesn't fit its kind".to_owned(),
+            },
+            RecordBadge {
+                path: ".polywright/items/brand_asset/x.yaml".to_owned(),
+                item: None,
+                message: "unreadable".to_owned(),
+            },
+        ],
+        ..ModelSnapshot::default()
+    };
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+    settle(&mut rig);
+    panel_commands(&rig);
+    assert!(rig.label_count(STALE_BADGE) > 0);
+    assert!(rig.label_count("brand_asset/dune: it doesn't fit its kind") > 0);
+    assert!(rig.label_count(".polywright/items/brand_asset/x.yaml: unreadable") > 0);
+    assert!(
+        panel_commands(&rig).is_empty(),
+        "nothing is settled unasked"
+    );
+    rig.click("Move my edits onto the new version brand_asset/shore");
+    let sent = panel_commands(&rig);
+    assert!(sent.contains(&PanelCommand::Settle {
+        conflict: "stale:brand_asset/shore#picture".to_owned(),
+        choice: "rebase".to_owned(),
+    }));
 }
 
 #[test]
@@ -738,7 +787,7 @@ fn page_shown(rig: &Rig, key: &str) -> Option<pipeui_web::WebPage> {
 fn delivered_to(rig: &Rig, key: &str) -> Vec<(String, pipeui_core::payload::Signal)> {
     rig.web
         .delivered
-        .lock()
+        .try_lock()
         .unwrap()
         .iter()
         .filter(|(to, _, _)| to == key)
@@ -855,7 +904,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "Shore"});
     let create = json!({"op": "CreateItem", "kind": "brand_asset", "fields": {}});
     let proposed = json!([set, create, {"op": "Nope"}]);
-    rig.web.emitting.lock().unwrap().extend([
+    rig.web.emitting.try_lock().unwrap().extend([
         pipeui_web::Emitted {
             key: "brand:page".to_owned(),
             port: pipeui_web::page::PROPOSE_PORT.to_owned(),
@@ -965,7 +1014,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     let registry = Arc::new(pipeui_surface::SurfaceRegistry::new(Arc::new(|| {})));
     registry.insert(Arc::clone(&live));
     {
-        let mut canvas = live.board().lock();
+        let mut canvas = live.board().try_lock().unwrap();
         *canvas = pipeui_surface::Canvas::new(4, 2);
         canvas.rgba.fill(200);
     }

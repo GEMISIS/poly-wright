@@ -62,6 +62,15 @@ pub fn describe(mutation: &Mutation) -> String {
         Mutation::DiscardWorkingCopy { item, slot } => {
             format!("discarded the edits to {slot} of {item}")
         }
+        Mutation::ExternalEdit { item, path, .. } => {
+            format!("{path} of {item} changed outside PolyWright")
+        }
+        Mutation::RebaseWorkingCopy { item, slot } => {
+            format!("moved the edits to {slot} of {item} onto its new file")
+        }
+        Mutation::ForkWorkingCopy { item, slot, .. } => {
+            format!("kept the edits to {slot} of {item} as a variant")
+        }
     }
 }
 

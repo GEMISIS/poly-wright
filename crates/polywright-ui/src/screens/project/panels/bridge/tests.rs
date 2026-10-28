@@ -77,3 +77,23 @@ fn the_slice_is_kept_for_the_page_and_proposals_become_mutations() {
         "each is taken once"
     );
 }
+
+#[test]
+fn a_bridge_lock_poisoned_by_a_panic_still_yields_its_value() {
+    let mutex = Arc::new(Mutex::new(7));
+    let held = Arc::clone(&mutex);
+    let _ = std::thread::spawn(move || {
+        let _guard = held.try_lock().unwrap();
+        panic!("poison it");
+    })
+    .join();
+    assert_eq!(*guard(&mutex), 7);
+}
+
+#[test]
+#[should_panic(expected = "only used from the window")]
+fn taking_a_bridge_lock_twice_is_a_bug_said_loudly() {
+    let mutex = Mutex::new(());
+    let _first = guard(&mutex);
+    let _second = guard(&mutex);
+}

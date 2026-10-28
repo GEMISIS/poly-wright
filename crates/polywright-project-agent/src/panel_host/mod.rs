@@ -47,10 +47,11 @@ use std::time::Duration;
 use panel_spec::slice::{Actor, Origin};
 use panel_spec::{ErrorCode, PanelError, Where};
 use polywright_context::bus::Changed;
+use polywright_context::files::Report as FilesReport;
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Envelope, ItemStore, Mutation, Store};
 use polywright_core::worker::{
-    Event, HostedPanel, InvokeAsk, NoticeLevel, PanelCommand, PanelEvent, Subject,
+    Event, HostedPanel, InvokeAsk, NoticeLevel, PanelCommand, PanelEvent, RecordBadge, Subject,
 };
 use polywright_core::workspace::WorkspaceManifest;
 
@@ -75,7 +76,7 @@ pub(crate) struct PanelHost {
     /// Where its blocking work runs.
     pub(crate) jobs: Jobs,
     /// The project's model store, once made.
-    store: OnceLock<Store>,
+    pub(crate) store: OnceLock<Store>,
     /// The panels' view state.
     sessions: Sessions,
     /// The panels as last listed, by id.
@@ -192,8 +193,25 @@ impl Service {
             .expect("the OS refused to start the panels' change listener");
         self.spawn(Box::new(|service| {
             service.sync_panels();
+            // On open: records edited while PolyWright was closed are
+            // badged, and files changed outside are taken as they are.
+            service.model().validate_records();
+            service.files_checked(service.model().check_files());
             service.emit_model();
         }));
+    }
+
+    /// What a check of the project's files found: stale working copies are
+    /// moved by code where it is safe and badged otherwise (the resolver
+    /// is not asked: nobody started anything), and what views show of the
+    /// model is sent again when a record's badge changed.
+    pub(crate) fn files_checked(self: &Arc<Self>, report: FilesReport) {
+        for stale in &report.stale {
+            self.resolve_stale(&stale.item, &stale.slot, false);
+        }
+        if !report.problems.is_empty() {
+            self.emit_model();
+        }
     }
 
     /// Stop the host: its watch, its listener and its runs, and write the
@@ -237,7 +255,18 @@ impl Service {
             self.emit(Event::Panel(PanelEvent::FilesChanged(files)));
         }
         if !seen.records.is_empty() {
-            self.model().reload_from_disk(&seen.records);
+            let problems = self.model().record_problems();
+            let report = self.model().records_seen(&seen.records);
+            if self.model().record_problems() != problems {
+                self.emit_model();
+            }
+            self.files_checked(report);
+        }
+        if !seen.files.is_empty() {
+            self.files_checked(self.model().files_seen(&seen.files));
+        }
+        if seen.polled {
+            self.files_checked(self.model().check_files());
         }
         if seen.workspace || !seen.panels.is_empty() {
             match self.store.load_workspace() {
@@ -293,7 +322,18 @@ impl Service {
 
     /// Tell the UI what views need of the model besides slices.
     pub(crate) fn emit_model(&self) {
-        let snapshot = load::snapshot(self.model());
+        let mut snapshot = load::snapshot(self.model());
+        snapshot.conflicts = self.conflict_cards();
+        snapshot.problems = self
+            .model()
+            .record_problems()
+            .into_iter()
+            .map(|problem| RecordBadge {
+                path: problem.path,
+                item: problem.item,
+                message: problem.message,
+            })
+            .collect();
         self.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
     }
 
@@ -317,7 +357,14 @@ impl Service {
         match command {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
+                    // A panel coming into view looks at its files first.
+                    service.files_checked(service.model().check_files());
                     service.resolve_slices(&panel, requests);
+                }));
+            }
+            PanelCommand::Settle { conflict, choice } => {
+                self.spawn(Box::new(move |service| {
+                    service.settle_by_user(&conflict, &choice);
                 }));
             }
             PanelCommand::Submit {
@@ -399,7 +446,13 @@ impl Service {
     /// Apply one interaction's `mutations`, from the pack `pack` of the
     /// component `component` of the panel `panel`, as the user. Each is
     /// checked and applied on its own; a refusal does not stop the rest.
-    fn submit(&self, panel: &str, component: &str, pack: &str, mutations: Vec<Mutation>) {
+    fn submit(
+        self: &Arc<Self>,
+        panel: &str,
+        component: &str,
+        pack: &str,
+        mutations: Vec<Mutation>,
+    ) {
         let origin = Origin::Panel {
             id: panel.to_owned(),
         };
@@ -408,6 +461,10 @@ impl Service {
         for mutation in mutations {
             let kind = match &mutation {
                 Mutation::CreateItem { kind, .. } => Some(kind.clone()),
+                _ => None,
+            };
+            let saving = match &mutation {
+                Mutation::CommitAsset { item, slot } => Some((item.clone(), slot.clone())),
                 _ => None,
             };
             // The user asked for a new one: duplicates are theirs to judge.
@@ -423,7 +480,17 @@ impl Service {
                         }));
                     }
                 }
-                Err(refusal) => errors.push(refusal.panel_error().at(at.clone())),
+                Err(refusal) => {
+                    // The user's Save found the file changed under the
+                    // edits: settled by code when safe, else the resolver
+                    // prepares the choices, as part of their Save.
+                    if let Some((item, slot)) = saving
+                        && refusal.code() == ErrorCode::StaleWorkingCopy
+                    {
+                        self.resolve_stale(&item, &slot, true);
+                    }
+                    errors.push(refusal.panel_error().at(at.clone()));
+                }
             }
         }
         self.refused(panel, errors);
