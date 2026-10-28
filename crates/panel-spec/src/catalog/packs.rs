@@ -148,8 +148,7 @@ pub fn packs() -> Vec<PackSpec> {
         )),
         pack(
             "ctl.field_edit",
-            "Edit fields in place; a field named for one of the item's links (its kind's \
-             refs) is an item picker that relinks it",
+            "Edit fields in place",
             &["view.field_grid", "view.item_card"],
             &[SetField, AddLink, RemoveLink],
             Some(record()),
@@ -253,10 +252,7 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         pack(
             "ctl.tile_paint",
-            "Paint a tile map's cells: the palette is its tile set's tiles, with their \
-             pictures, that the legend gives a value (each writes that value; Erase writes the \
-             legend's empty value); with no legend, each linked tile by its place. One press \
-             or one drag is one change, undone in one step",
+            "Paint a tile map's cells with its tiles",
             &["view.tile_grid"],
             &[SetField, SetPartValue],
             Some(one_of(vec![Shape::Grid, record()])),

@@ -103,8 +103,7 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.gallery",
-            "Items or pictures as thumbnails; an item whose asset slot holds several \
-             pictures (a tile set's separate tiles) shows a card for each, numbered",
+            "Items or pictures as thumbnails",
             one_of(vec![records(), Shape::collection(Shape::asset("image/*"))]),
             object(
                 json!({
@@ -129,9 +128,7 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.image_canvas",
-            "A picture, zoomable, with its working-copy layers; for a slot that holds several \
-             pictures (a tile set's separate tiles) a strip picks the one shown and painted; \
-             an item with a tile_size field shows its atlas sheet's cells",
+            "A picture, zoomable, with its working-copy layers",
             Shape::asset("image/*"),
             none(),
             &[Rect, Mask],
@@ -169,18 +166,7 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.tile_grid",
-            "A tile map, each cell drawn as its tile's picture. The rows are a grid field or \
-             a JSON part's grid (lists of values, or strings of one character per cell). One \
-             rule maps a cell to a tile: legend[value] (the legend prop, else the part's \
-             legend member) is a tile name, a tile's place from 0, or empty (null, \"\", \
-             \"empty\", \"none\", \"blank\", \"air\"). The tiles are the items the item links \
-             to through tiles_via_link, in order: each picture in their tile_asset slot (else \
-             their first picture slot) is one tile, and a lone picture bigger than one tile \
-             (the set's tile_size field, else the tile_size prop, else the part's tile_size) \
-             is an atlas cut into cells read left to right, top to bottom. A name is the \
-             tile the set's tile_names field gives it; when the set names none, the legend's \
-             names in value order are the set's tiles in order (the first name the first \
-             tile). With no legend a number is a tile's place and null is empty",
+            "A tile map: each cell drawn as its tile set's tile, by its legend (see Tile maps)",
             one_of(vec![Shape::Grid, record()]),
             object(
                 json!({
