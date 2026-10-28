@@ -6,10 +6,14 @@ use egui::{Margin, Stroke, Ui};
 use panel_spec::PanelError;
 use panel_spec::slice::ModelSlice;
 
+use crate::controls;
 use crate::theme::Theme;
 
 /// What a pending slice says.
 pub const PENDING: &str = "Working on it...";
+
+/// The label of the button that starts a pending heavy transform.
+pub const REFRESH: &str = "Refresh";
 
 /// The hint for a selection-fed binding with nothing selected:
 /// "Select a brand asset" for a selection of kind `brand_asset`.
@@ -33,6 +37,11 @@ pub fn pending(ui: &mut Ui, theme: &Theme) {
         ui.spinner();
         ui.label(egui::RichText::new(PENDING).color(theme.text_secondary));
     });
+}
+
+/// The Refresh button under a pending heavy transform; `true` on a press.
+pub fn refresh(ui: &mut Ui) -> bool {
+    controls::button(ui, REFRESH, controls::ButtonStyle::Secondary, true).clicked()
 }
 
 /// What a view that doesn't take this slice says.

@@ -48,7 +48,7 @@ pub mod theme;
 pub mod view;
 pub mod views;
 
-pub use host::{FrameOutput, PanelHost, Submission};
+pub use host::{FrameOutput, PanelHost, RefreshRequest, Submission};
 pub use pack::{
     ControllerPack, InvokeRequest, PackCx, PackOutput, PendingCreate, RunRequest, SelectionWrite,
 };

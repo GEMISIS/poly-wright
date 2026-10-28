@@ -372,6 +372,7 @@ impl Bench {
             all.submissions.extend(frame.submissions);
             all.invokes.extend(frame.invokes);
             all.runs.extend(frame.runs);
+            all.refreshes.extend(frame.refreshes);
             all.errors.extend(frame.errors);
             all.selections_changed.extend(frame.selections_changed);
             all.state_changed |= frame.state_changed;

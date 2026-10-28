@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
 use panel_spec::Source;
+use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
 use serde_json::{Value, json};
 
@@ -17,7 +18,7 @@ use super::{Instance, PanelView};
 use crate::controls;
 use crate::enforce::{apply_write, enforce};
 use crate::fields::humanize;
-use crate::host::{FrameOutput, PanelHost, Submission};
+use crate::host::{FrameOutput, PanelHost, RefreshRequest, Submission};
 use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
 use crate::states;
@@ -336,6 +337,17 @@ impl PanelView {
                 if !state.is_null() {
                     self.state.components.insert(instance.id.clone(), state);
                 }
+            }
+            // A heavy transform with nothing yet waits on a person: only
+            // their press starts it.
+            if let (true, ModelSlice::Pending, Some(binding)) =
+                (instance.heavy, slice.as_ref(), binding)
+                && states::refresh(ui)
+            {
+                out.refreshes.push(RefreshRequest {
+                    component: instance.id.clone(),
+                    binding: binding.clone(),
+                });
             }
             if let Some(mut surface) = response.surface.clone() {
                 surface.component = instance.id.clone();

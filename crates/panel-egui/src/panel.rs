@@ -65,6 +65,9 @@ pub(crate) struct Instance {
     pub props: Map<String, Value>,
     /// The packs attached that this build can run.
     pub packs: Vec<Attached>,
+    /// Whether its binding has a heavy transform step, so a pending
+    /// slice waits on a person's Refresh.
+    pub heavy: bool,
     /// What stops it rendering at all.
     pub fatal: Option<PanelError>,
     /// What is wrong but does not stop it (a pack this build lacks).
@@ -461,6 +464,12 @@ fn prepare(
         .flat_map(|binding| binding.props.clone())
         .collect();
     props.extend(component.props.clone());
+    let heavy = binding.iter().any(|binding| {
+        binding
+            .transform
+            .iter()
+            .any(|step| catalog.transform(&step.id).is_some_and(|spec| spec.heavy))
+    });
     Instance {
         id,
         slot: component.slot.clone(),
@@ -469,6 +478,7 @@ fn prepare(
         binding,
         props,
         packs,
+        heavy,
         fatal,
         problems,
     }
