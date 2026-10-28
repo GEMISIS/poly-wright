@@ -17,7 +17,10 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
-//! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
+//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems | panels |
+//! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
+//! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
+//! | `kit.rs` | opening a panel scene over the seeded model | panels |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |

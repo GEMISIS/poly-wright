@@ -397,6 +397,10 @@ fn spec_error(stage: &mut Stage) {
     let model = studio::model();
     kit::open(stage, model, &[BROKEN]);
     stage.click("Spec");
+    // The drawer opens under the panel: bring its end into view.
+    if let Some(fix) = stage.harness.query_all_by_label("Ask to fix (Spec)").next() {
+        fix.scroll_to_me();
+    }
     stage.serve();
 }
 
