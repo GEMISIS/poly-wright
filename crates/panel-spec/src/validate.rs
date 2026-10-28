@@ -11,7 +11,9 @@
 //!   splits, tabs and grids are well formed; every component has a slot the
 //!   layout names exactly once, and every layout slot has a component.
 //! - **Selections:** a known kind, or `of:` a component slot whose component
-//!   has a region selector of the declared shape.
+//!   has a region selector of the declared shape. An item selection no pack
+//!   writes with `into:` gets a note (only [`validate_all`] returns notes):
+//!   a person has no way to pick it.
 //! - **Components:** each exists, its props fit its schema, its binding
 //!   resolves (items, kinds, links, fields, asset slots, transforms) and the
 //!   binding's shape fits what it accepts.
@@ -53,14 +55,28 @@ pub struct ValidateOptions<'a> {
     pub allowed_panels: Option<&'a [String]>,
 }
 
-/// Every problem with `spec`, against `catalog`, `model` and the built-in
-/// presets.
+/// Every error with `spec`, against `catalog`, `model` and the built-in
+/// presets (notes left out).
 pub fn validate(spec: &PanelSpec, catalog: &Catalog, model: &dyn ModelInfo) -> Vec<PanelError> {
     validate_with(spec, catalog, model, &ValidateOptions::default())
 }
 
 /// [`validate`] with options.
 pub fn validate_with(
+    spec: &PanelSpec,
+    catalog: &Catalog,
+    model: &dyn ModelInfo,
+    options: &ValidateOptions,
+) -> Vec<PanelError> {
+    let mut all = validate_all(spec, catalog, model, options);
+    all.retain(PanelError::is_error);
+    all
+}
+
+/// Every problem with `spec`: the errors [`validate_with`] returns and the
+/// notes ([`crate::error::Severity::Note`]) suggesting how a working spec
+/// would work better.
+pub fn validate_all(
     spec: &PanelSpec,
     catalog: &Catalog,
     model: &dyn ModelInfo,
@@ -318,10 +334,42 @@ impl Check<'_> {
                     at.clone(),
                 );
             }
+            if let (Some(kind), None) = (&decl.kind, &decl.of)
+                && !self.picked(name)
+            {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::UnknownSelection,
+                        format!(
+                            "nothing on this panel lets a person pick which {kind} the {name} \
+                             selection is: it stays what it starts as (its default, or what \
+                             another panel opens this one on)"
+                        ),
+                    )
+                    .note()
+                    .expected(format!("a list of {kind} items whose ctl.select writes into: {name}"))
+                    .suggest([format!(
+                        "add a component {{ slot: <new slot in the layout>, component: view.table, \
+                         bind: {{ items: [{kind}] }}, controllers: [{{ pack: ctl.select, into: {name} }}] }}"
+                    )]),
+                    at.clone(),
+                );
+            }
             if let Some(of) = &decl.of {
                 self.region_of(of, decl.shape, at);
             }
         }
+    }
+
+    /// Whether some pack on the panel lets a person pick the selection
+    /// `name` (writes it with `into:`).
+    fn picked(&self, name: &str) -> bool {
+        self.spec.instances().iter().any(|(_, instance)| {
+            instance
+                .controllers
+                .iter()
+                .any(|pack| pack.param_str("into") == Some(name))
+        })
     }
 
     /// A region selection `of:` the component in slot `of`.

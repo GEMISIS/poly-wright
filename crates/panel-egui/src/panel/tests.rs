@@ -285,7 +285,7 @@ components:
         )
         .replace("default: first", "default: none");
     let mut saved = ViewState::default();
-    saved.select("asset", vec!["brand_asset/gone".into()]);
+    saved.select("asset", vec!["brand_asset/icon".into()]);
     let only_filtered = panel_harness(
         view_of(&filtered, Some(saved)),
         FakeHost::brand(),
@@ -293,8 +293,8 @@ components:
     );
     assert_eq!(
         only_filtered.state().view.view_state().selected("asset"),
-        ["brand_asset/gone"],
-        "a filtered list doesn't feed it"
+        ["brand_asset/icon"],
+        "a filtered list doesn't feed it: what it filters out stays selected"
     );
     let mut harness = panel_harness(
         view_of(yaml, None),
@@ -311,6 +311,60 @@ components:
     let now = harness.state().view.view_state().selected("asset").to_vec();
     assert_eq!(now.len(), 1);
     assert_ne!(now[0], first);
+}
+
+#[test]
+fn a_selection_nothing_lists_is_fed_by_every_item_of_its_kind() {
+    // As the level editor has it: a create selects into `asset` and cards
+    // show it, but no list on the panel shows the kind. The kind's items
+    // feed it, so `default: first` picks one and a deleted one drops out.
+    let yaml = r#"
+panel_id: unlisted
+title: Unlisted
+layout: card
+selections:
+  asset: { kind: brand_asset, default: first }
+header:
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+components:
+  - slot: card
+    component: view.item_card
+    bind: { item: $asset }
+"#;
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    let first = harness.state().view.view_state().selected("asset").to_vec();
+    assert_eq!(first.len(), 1, "defaulted to the first of the kind");
+    assert!(matches!(
+        harness.state().view.slice_of("card"),
+        Some(ModelSlice::Item { .. })
+    ));
+    // Asked once, not every frame.
+    let asked = harness.state().view.resolve_count();
+    harness.run_ok();
+    assert_eq!(harness.state().view.resolve_count(), asked);
+    harness.state_mut().host.items.remove(&first[0]);
+    harness.state_mut().view.refresh();
+    harness.run_ok();
+    let now = harness.state().view.view_state().selected("asset").to_vec();
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, first);
+    // Saved state naming an item that is gone drops it, even with
+    // `default: none`.
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/gone".into()]);
+    let none = panel_harness(
+        view_of(
+            &yaml.replace("default: first", "default: none"),
+            Some(saved),
+        ),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    assert!(none.state().view.view_state().selected("asset").is_empty());
 }
 
 #[test]

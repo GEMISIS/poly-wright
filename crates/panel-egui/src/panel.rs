@@ -90,6 +90,10 @@ pub struct PanelView {
     /// What feeds each item selection, worked out once per change of the
     /// slices (`None` after one), not once per frame.
     pools: Option<Pools>,
+    /// Every item of a kind, by kind, for the item selections nothing on
+    /// the panel lists: so `default: first` and dropping a deleted item
+    /// work without a list.
+    kind_items: BTreeMap<String, Arc<ModelSlice>>,
     pending: Vec<PendingCreate>,
     /// The instances whose Refresh was pressed and whose heavy transform
     /// has produced nothing yet: these show a spinner, the others a calm
@@ -97,6 +101,14 @@ pub struct PanelView {
     refreshing: BTreeSet<String>,
     theme: Arc<Theme>,
     resolves: usize,
+}
+
+/// What an item selection's items come from.
+enum Feed<'a> {
+    /// The collections these components show.
+    Lists(Vec<&'a Instance>),
+    /// Every item of this kind (nothing on the panel lists them).
+    Kind(&'a str),
 }
 
 /// A name for the instance at `index` in its list: its slot, else its
@@ -148,6 +160,7 @@ impl PanelView {
             placeholder: Arc::new(ModelSlice::Pending),
             stale: BTreeSet::new(),
             pools: None,
+            kind_items: BTreeMap::new(),
             pending: Vec::new(),
             refreshing: BTreeSet::new(),
             theme: Arc::new(Theme::default()),
@@ -205,6 +218,7 @@ impl PanelView {
     /// binding again at the next frame.
     pub fn refresh(&mut self) {
         self.slices.clear();
+        self.kind_items.clear();
         self.pools = None;
     }
 
@@ -265,6 +279,7 @@ impl PanelView {
     fn sync(&mut self, host: &dyn PanelHost) {
         for _ in 0..MAX_SETTLE {
             self.resolve_stale(host);
+            self.resolve_kind_items(host);
             let pools = match self.pools.take() {
                 Some(pools) => pools,
                 None => self.pools(),
@@ -320,20 +335,25 @@ impl PanelView {
         host.resolve(binding, &self.state)
     }
 
-    /// The items that feed each item selection: the collections of the
-    /// components whose packs write it with `into:`; for a selection no
-    /// pack writes that way (one a create selects into, or one seeded by
-    /// the open action), the unfiltered collections of the selection's kind (a filtered one
-    /// would drop a selected item it filters out).
-    fn pools(&self) -> Pools {
-        let mut feeds: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
+    /// What feeds each item selection: the components whose packs write
+    /// it with `into:`; for a selection no pack writes that way (one a
+    /// create selects into, or one seeded by the open action), the
+    /// unfiltered collections of the selection's kind (a filtered one
+    /// would drop a selected item it filters out); and with none of
+    /// those, every item of its kind.
+    fn feeds(&self) -> BTreeMap<String, Feed<'_>> {
+        let mut writers: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
         for instance in &self.instances {
             for pack in &instance.packs {
                 if let Some(name) = pack.pack.param_str("into") {
-                    feeds.entry(name.to_owned()).or_default().push(instance);
+                    writers.entry(name.to_owned()).or_default().push(instance);
                 }
             }
         }
+        let mut feeds: BTreeMap<String, Feed<'_>> = writers
+            .into_iter()
+            .map(|(name, lists)| (name, Feed::Lists(lists)))
+            .collect();
         for (name, decl) in &self.spec.selections {
             let Some(kind) = decl.kind.as_deref().filter(|_| !feeds.contains_key(name)) else {
                 continue;
@@ -349,18 +369,54 @@ impl PanelView {
                     )
                 })
                 .collect();
-            if !of_kind.is_empty() {
-                feeds.insert(name.clone(), of_kind);
-            }
+            let feed = if of_kind.is_empty() {
+                Feed::Kind(kind)
+            } else {
+                Feed::Lists(of_kind)
+            };
+            feeds.insert(name.clone(), feed);
         }
+        feeds
+    }
+
+    /// Ask the host for every item of each kind that feeds a selection by
+    /// itself, once until the next refresh.
+    fn resolve_kind_items(&mut self, host: &dyn PanelHost) {
+        let wanted: Vec<String> = self
+            .feeds()
+            .into_values()
+            .filter_map(|feed| match feed {
+                Feed::Kind(kind) if !self.kind_items.contains_key(kind) => Some(kind.to_owned()),
+                _ => None,
+            })
+            .collect();
+        for kind in wanted {
+            let binding = Binding::new(Source::Items {
+                kind: kind.clone(),
+                filter: Map::new(),
+            });
+            self.resolves += 1;
+            let slice = host.resolve(&binding, &self.state);
+            self.kind_items.insert(kind, Arc::new(slice));
+            self.pools = None;
+        }
+    }
+
+    /// The keys of the items that feed each item selection.
+    fn pools(&self) -> Pools {
         let mut pools = Pools::new();
-        for (name, instances) in feeds {
+        for (name, feed) in self.feeds() {
+            let slices: Vec<Option<&ModelSlice>> = match feed {
+                Feed::Lists(instances) => instances
+                    .iter()
+                    .map(|instance| self.slices.get(&instance.id).map(Arc::as_ref))
+                    .collect(),
+                Feed::Kind(kind) => vec![self.kind_items.get(kind).map(Arc::as_ref)],
+            };
             let entry = pools.entry(name).or_insert_with(|| None);
-            for instance in instances {
+            for slice in slices {
                 // Not a collection, or still pending: not known.
-                if let Some(ModelSlice::Collection { items }) =
-                    self.slices.get(&instance.id).map(Arc::as_ref)
-                {
+                if let Some(ModelSlice::Collection { items }) = slice {
                     let keys = entry.get_or_insert_with(Vec::new);
                     let mut seen: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
                     let fresh: Vec<String> = items

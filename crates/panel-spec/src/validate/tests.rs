@@ -847,3 +847,45 @@ fn a_run_buttons_command_is_a_command_item() {
     assert_eq!(other.code, ErrorCode::ShapeMismatch);
     assert!(other.message.contains("is a doc"), "{}", other.message);
 }
+
+#[test]
+fn an_item_selection_nothing_picks_gets_a_note_not_an_error() {
+    // As the level editor had it: a create selects into `asset`, a canvas
+    // shows it, but no list lets a person pick another.
+    let unpicked = "panel_id: p\ntitle: P\nlayout: main\nselections:\n  asset: { kind: brand_asset, default: first }\n  region: { of: main }\nheader:\n  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    bind: { item: $asset, asset: content }\n";
+    let spec = parse_panel(unpicked).unwrap();
+    let options = ValidateOptions::default();
+    // Not an error: the panel is saved and shown.
+    assert_eq!(validate(&spec, &Catalog::builtin(), &model()), vec![]);
+    let all = validate_all(&spec, &Catalog::builtin(), &model(), &options);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    let note = &all[0];
+    assert!(!note.is_error());
+    assert_eq!(note.code, ErrorCode::UnknownSelection);
+    assert_eq!(note.at.binding.as_deref(), Some("selections.asset"));
+    assert!(
+        note.message.contains("pick which brand_asset"),
+        "{}",
+        note.message
+    );
+    assert!(
+        note.suggestions[0].contains("{ pack: ctl.select, into: asset }"),
+        "{:?}",
+        note.suggestions
+    );
+    // A list whose select writes it: no note.
+    let picked = unpicked
+        .replace(
+            "components:\n",
+            "components:\n  - slot: list\n    component: view.table\n    bind: { items: [brand_asset] }\n    controllers: [{ pack: ctl.select, into: asset }]\n",
+        )
+        .replace(
+            "layout: main",
+            "layout: { split: { direction: horizontal, a: list, b: main } }",
+        );
+    let spec = parse_panel(&picked).unwrap();
+    assert_eq!(
+        validate_all(&spec, &Catalog::builtin(), &model(), &options),
+        vec![]
+    );
+}
