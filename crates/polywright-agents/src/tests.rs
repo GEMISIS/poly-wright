@@ -2885,6 +2885,12 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     // A server already declared stays beside it.
     with_model_tools(&mut graph, std::path::Path::new("/bin/other"), &[]);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    // A stage that plans no models is left alone, and one with no tools
+    // is given none.
+    let mut other = json!({"stages": [{"name": "summary", "tools": []}, {"name": "plan"}]});
+    with_model_tools(&mut other, std::path::Path::new("/bin/polywright"), &[]);
+    assert_eq!(other["stages"][0]["tools"], json!([]));
+    assert_eq!(other["stages"][1].get("tools"), None);
     let specs: Vec<Value> = tool_specs();
     assert_eq!(specs[0]["name"], FIND_MODELS);
     assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
@@ -3102,7 +3108,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     }
     assert!(catalog.components.contains_key("view.agent_status"));
     // Small: the catalog in brief, never the old 53 KB guide.
-    assert!(guide.len() < 24_000, "{} bytes", guide.len());
+    assert!(guide.len() < 12_000, "{} bytes", guide.len());
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
         .graph
         .clone();
