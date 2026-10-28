@@ -11,11 +11,15 @@
 //! agent, items and slot is going, or starting, starts nothing
 //! ([`Going`]): two presses at once start one task.
 //!
-//! A button with a fixed context (an `item` param, [`InvokeAsk::only`])
-//! works on that one item, filling its `slot` when it names one: the
-//! [`crate::feed::SCOPE`] input says so in words, and the run is fed that
-//! item alone and may change only it. What a button started is kept with
-//! its key, so its state shows on the button ([`super::actions`]).
+//! A button with a fixed context (an `item` param, or a component bound
+//! to one item, [`InvokeAsk::only`]) is about that one item. With a
+//! `slot`, it remakes that part only: the [`crate::feed::SCOPE`] input
+//! says so in words, the run is fed that item alone, may change only it,
+//! and its output lands on that part. Without a `slot`, the item is the
+//! context to work from, not a fence: the request says what changes (a
+//! script fix asked from a level), and the run is fed and lands as any
+//! dispatch on items does. What a button started is kept with its key, so
+//! its state shows on the button ([`super::actions`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -108,6 +112,10 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
     parts.push(match (scope_input(ask), ask.items.as_slice()) {
         (Some(scope), _) => scope,
         (None, []) => "The panel names no items: work from the request, making new items only when it asks for them.".to_owned(),
+        (None, [item]) if ask.only => format!(
+            "Work from {item}, which the items input describes: it is what the request is \
+             about. Change what the request asks for."
+        ),
         (None, keys) => format!(
             "Work on these items, which the items input describes: {}.",
             keys.join(", ")
@@ -122,21 +130,17 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
     parts.join("\n\n")
 }
 
-/// The [`crate::feed::SCOPE`] input for an `ask` with a fixed context: the
-/// one item (and part) it may change, in words.
+/// The [`crate::feed::SCOPE`] input for an `ask` with a fixed context and
+/// a `slot`: the one part of the one item it may change, in words. A fixed
+/// item with no slot is context, not a fence: it has none.
 pub(crate) fn scope_input(ask: &InvokeAsk) -> Option<String> {
-    let (true, [item]) = (ask.only, ask.items.as_slice()) else {
+    let (true, [item], Some(slot)) = (ask.only, ask.items.as_slice(), &ask.slot) else {
         return None;
     };
-    Some(match &ask.slot {
-        Some(slot) => format!(
-            "Work on {item}, which the items input describes: make its {slot} part again. \
-             Change only {item}'s {slot}; nothing else."
-        ),
-        None => format!(
-            "Work on {item}, which the items input describes. Change only {item}; nothing else."
-        ),
-    })
+    Some(format!(
+        "Work on {item}, which the items input describes: make its {slot} part again. \
+         Change only {item}'s {slot}; nothing else."
+    ))
 }
 
 /// The task's title for `ask`: its agent on the one fixed item, or on how
@@ -330,10 +334,16 @@ mod tests {
         let mut fixed = ask(&["sprite/frog"], None);
         fixed.only = true;
         assert_eq!(task_title(&fixed), "painter on sprite/frog");
-        let words = scope_input(&fixed).unwrap();
+        // With no slot, the item is context: no fence, and the request
+        // says what changes (live run 6's script fix asked from a level).
+        assert_eq!(scope_input(&fixed), None);
+        let text = task_text(&fixed);
         assert!(
-            words.ends_with("Change only sprite/frog; nothing else."),
-            "{words}"
+            text.ends_with(
+                "Work from sprite/frog, which the items input describes: it is what the \
+                 request is about. Change what the request asks for."
+            ),
+            "{text}"
         );
         fixed.slot = Some("sheet".to_owned());
         let words = scope_input(&fixed).unwrap();
@@ -345,6 +355,7 @@ mod tests {
         assert_eq!(task_title(&loose), "painter on 1 item");
         let mut two = ask(&["sprite/frog", "sprite/beetle"], None);
         two.only = true;
+        two.slot = Some("sheet".to_owned());
         assert_eq!(scope_input(&two), None);
         assert_eq!(task_title(&two), "painter on 2 items");
     }

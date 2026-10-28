@@ -36,8 +36,10 @@ pub struct InvokeRequest {
     pub items: Vec<String>,
     /// The one part of its item it fills, from the pack's `slot` param.
     pub slot: Option<String>,
-    /// Whether the pack fixes the context (it names an `item`): the run is
-    /// fed exactly `items` and may change only them.
+    /// Whether the context is fixed: the pack names an `item`, or its
+    /// component is bound to one. With a `slot`, the run is fed exactly
+    /// `items` and may change only that part; without one, `items` is what
+    /// it works from.
     pub only: bool,
     /// The region the agent should work on, when one is selected.
     pub region: Option<Region>,

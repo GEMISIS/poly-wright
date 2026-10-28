@@ -353,7 +353,8 @@ fn invoke_sends_the_region_and_halo_and_its_preset_prompt_in_one_click() {
     let asked = &out.invokes[0];
     assert_eq!(asked.agent, "maker");
     assert_eq!(asked.prompt, "Redo it");
-    assert!(!asked.only);
+    // On a card bound to one item, the button is about that item.
+    assert!(asked.only);
     assert_eq!(asked.items, ["brand_asset/logo"]);
     assert_eq!(asked.region, Some(rect_region()));
     assert_eq!(asked.halo, Some(0.25));
@@ -373,24 +374,28 @@ fn invoke_says_why_it_is_off() {
 }
 
 #[test]
-fn an_invoke_with_nothing_bound_asks_with_no_item() {
+fn an_invoke_on_a_view_of_an_empty_selection_is_off_until_one_is_picked() {
+    // Live run 6's "Design sound effect" in the sound's view stayed on
+    // with no sound picked, and asked with no item.
     let mut empty = FakeHost::brand();
     empty
         .items
         .retain(|key, _| !key.starts_with("brand_asset/"));
     let mut harness = run(INVOKE, empty, None);
     assert!(
-        !harness
+        harness
             .get_by_label("Make it")
             .accesskit_node()
             .is_disabled()
     );
+    assert!(
+        harness
+            .query_by_label("Select a brand asset first")
+            .is_some()
+    );
     harness.get_by_label("Make it").click();
     harness.run_ok();
-    let out = harness.state_mut().taken();
-    assert_eq!(out.invokes.len(), 1);
-    assert!(out.invokes[0].items.is_empty());
-    assert!(!out.invokes[0].only);
+    assert!(harness.state_mut().taken().invokes.is_empty());
 }
 
 const HEADER_INVOKE: &str = r#"

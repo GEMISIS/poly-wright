@@ -222,6 +222,59 @@ fn the_jobs_input_lists_the_real_items_with_their_parts() {
     );
 }
 
+#[test]
+fn the_jobs_input_says_which_of_an_item_s_values_the_code_reads() {
+    // Live run 6's playtest tuned a speed and a hop the code kept constants
+    // of its own for: the designer is told which values the code reads.
+    let rig = Rig::new(Vec::new());
+    let character: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[fields]
+type = "object"
+[fields.properties.title]
+type = "string"
+[fields.properties.move_speed]
+type = "number"
+[fields.properties.hop_strength]
+type = "number"
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&character).unwrap();
+    let frog = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog".to_string()),
+    );
+    rig.store.inner.save_item(&frog).unwrap();
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let root = rig.project.root.clone();
+    let unit = unit(rig, None);
+    // The project's code reads neither yet.
+    let input = unit.service.jobs_input().unwrap();
+    let neither = "- character/frog (values no code reads, so tune none: hop_strength, move_speed)";
+    assert!(input.ends_with(neither), "{input}");
+    std::fs::write(
+        root.join("player.gd"),
+        "var speed = fields[\"move_speed\"]\n",
+    )
+    .unwrap();
+    let input = unit.service.jobs_input().unwrap();
+    assert!(
+        input.contains(
+            "- character/frog (values the code reads: move_speed; values no code reads, so \
+             tune none: hop_strength)"
+        ),
+        "{input}"
+    );
+    let unread = unit.service.subjects(None).unread;
+    assert_eq!(
+        unread["character"].iter().collect::<Vec<_>>(),
+        ["hop_strength"]
+    );
+}
+
 /// A plan with `items`, `code` and `media`, approved.
 fn approved(plan: serde_json::Value) -> CreationRecord {
     let done = [

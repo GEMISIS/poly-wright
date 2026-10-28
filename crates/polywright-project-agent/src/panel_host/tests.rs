@@ -506,6 +506,7 @@ fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
         agent: "coder".to_owned(),
         prompt: "Redo it".to_owned(),
         items: vec!["brand_asset/shore".to_owned()],
+        slot: Some("content".to_owned()),
         only: true,
         ..InvokeAsk::default()
     };

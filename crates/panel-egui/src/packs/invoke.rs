@@ -6,13 +6,18 @@
 //! does, from this one user gesture, behind its own approvals.
 //!
 //! - **Context.** An agent button with an `item` param has a fixed
-//!   context: that key, or what the `$selection` it names holds, and its
-//!   `slot`; the run is fed exactly that and may change only it
-//!   ([`InvokeRequest::only`]). Without one, it asks about what its
-//!   component is bound to, with a `slice` selection's items; with none
-//!   of those (a header button, an empty list), it asks with no item, and
-//!   the agent works from the request (makes new ones, or works on the
-//!   project).
+//!   context: that key, or what the `$selection` it names holds
+//!   ([`InvokeRequest::only`]); so does one on a component bound to one
+//!   item (by key or by a selection), which is that item, so the button in
+//!   a view and the one in the header do the same work. With a `slot`, the
+//!   run remakes that part of the item and may change nothing else;
+//!   without one, the item is what the run works from, and the request
+//!   says what it changes. A fixed context with no item (its selection is
+//!   empty) is off until one is picked. Without a fixed context, it asks
+//!   about what its component is bound to, with a `slice` selection's
+//!   items; with none of those (a header button, an empty list), it asks
+//!   with no item, and the agent works from the request (makes new ones,
+//!   or works on the project).
 //! - **Prompt.** A preset `prompt` starts in one click. Without one, the
 //!   click asks for it first: a field (its placeholder the `hint`) with
 //!   Start and Cancel.
@@ -28,6 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use panel_spec::action::{self, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, ViewState};
+use panel_spec::{ItemRef, Source};
 use serde_json::{Value, json};
 
 use crate::controls::{self, ButtonStyle};
@@ -209,9 +215,20 @@ fn live_button(
     drawn
 }
 
-/// The items an agent button works on and why it can't ask yet: its
-/// fixed `item` (a key, or what its `$selection` holds), else what its
-/// component is bound to and its `slice` selection's items.
+/// The one item `cx`'s component is bound to, when it is bound to one (by
+/// key or by a selection): its key, or the selection's name as `$name`.
+fn bound_one<'a>(cx: &'a PackCx<'_>) -> Option<&'a ItemRef> {
+    match &cx.binding?.source {
+        Source::Item(item) | Source::Field { item, .. } => Some(item),
+        _ => None,
+    }
+}
+
+/// The items an agent button works on, and whether its context is fixed:
+/// its `item` (a key, or what its `$selection` holds); else, on a
+/// component bound to one item, that item, so a button in the view and
+/// one in the header naming the same item and `slot` do the same work;
+/// else what its component is bound to and its `slice` selection's items.
 fn subject(cx: &PackCx<'_>, state: &ViewState, slice: &ModelSlice) -> (Vec<String>, bool) {
     if let Some(item) = cx.attached.param_str("item") {
         let items = match item.strip_prefix('$') {
@@ -219,6 +236,9 @@ fn subject(cx: &PackCx<'_>, state: &ViewState, slice: &ModelSlice) -> (Vec<Strin
             None => vec![item.to_owned()],
         };
         return (items, true);
+    }
+    if bound_one(cx).is_some() {
+        return (bound_items(slice), true);
     }
     let named = cx
         .attached
@@ -234,13 +254,19 @@ fn subject(cx: &PackCx<'_>, state: &ViewState, slice: &ModelSlice) -> (Vec<Strin
     (items, false)
 }
 
-/// Why a fixed-context button with no item is off: its selection names
-/// a kind ("Select a sprite first") or doesn't.
+/// Why a fixed-context button with no item is off: its selection (its
+/// own `item`'s, or its component's binding's) names a kind ("Select a
+/// sprite first") or doesn't.
 fn select_first(cx: &PackCx<'_>) -> String {
+    let bound = match bound_one(cx) {
+        Some(ItemRef::Selection(name)) => Some(name.as_str()),
+        _ => None,
+    };
     let kind = cx
         .attached
         .param_str("item")
         .and_then(|item| item.strip_prefix('$'))
+        .or(bound)
         .and_then(|name| cx.decls.get(name))
         .and_then(|decl| decl.kind.as_deref());
     match kind {
