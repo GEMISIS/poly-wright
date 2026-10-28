@@ -33,9 +33,9 @@ pub(crate) fn after(egui: &Context, ctx: &mut Ctx<'_>) {
             .or_default()
             .insert(origin, allow);
     }
-    let pipes = &ctx.model.pipes;
+    let panels = &ctx.model.panels;
     if !ctx.model.workspace.loading {
-        let keep = |panel: &str| pipes.get(panel).is_some();
+        let keep = |panel: &str| panels.get(panel).is_some();
         web::retain_panels(egui, &keep);
     }
 }

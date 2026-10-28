@@ -31,13 +31,6 @@ pub(crate) enum Alert {
         /// Why it failed, in its first line, when it did.
         failed: Option<String>,
     },
-    /// A pipeui panel's `notify` sink fired.
-    PanelNotify {
-        /// What it is about.
-        title: String,
-        /// What it says.
-        body: String,
-    },
     /// What a panel asked to open can't be opened.
     CantOpen {
         /// Why, in a sentence.
@@ -69,7 +62,7 @@ impl Alert {
     pub(crate) fn toasts_in_sight(&self) -> bool {
         matches!(
             self,
-            Self::PanelNotify { .. } | Self::CantOpen { .. } | Self::CantChange { .. }
+            Self::CantOpen { .. } | Self::CantChange { .. }
         )
     }
 }

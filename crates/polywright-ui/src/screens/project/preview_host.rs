@@ -1,35 +1,25 @@
-//! What a pipeui panel's renderer gets from the project window
-//! ([`PipeHost`]): the shell's widgets and palette, web surfaces placed
-//! through the window's web host, pictures decoded by the worker, the
-//! inline approval strip, "Ask the agent to fix", and the prompt for a web
-//! surface's network origin.
+//! What pipeui's renderer gets from the project window when it draws a
+//! file's preview ([`PipeHost`]): the shell's widgets and palette, web
+//! surfaces placed through the window's web host, pictures, and the prompt
+//! for a web surface's network origin. A preview runs no commands and has
+//! no problems to fix, so it asks for neither.
 
 use std::path::Path;
 
 use eframe::egui::{self, Context, Id, Margin, Stroke, StrokeKind, Ui, UiBuilder};
 use pipeui_core::Catalog;
 use pipeui_core::diag::Diagnostic;
-use pipeui_core::engine::RunId;
-use pipeui_core::host::{ApprovalRequest, ResolvedCommand};
 use pipeui_core::payload::Payload;
 use pipeui_egui::{
     Controls, Extension, FrameHost, ImageCache, ImageRequest, Picture, RenderHost, Surface, Theme,
 };
 use pipeui_web::{ElementContext, WebPage};
-use polywright_core::worker::{PipeCommand, PipeVerdict};
 
 use crate::icons::{self, Icon};
 use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
 use crate::theme::{Text, Tone, colors, palette, radius, space};
 use crate::web;
 use crate::widgets::{Banner, Button, PipeControls, Size, banner};
-
-/// What the approval strip's buttons say.
-pub(crate) const RUN_ONCE: &str = "Run once";
-/// See [`RUN_ONCE`].
-pub(crate) const ALWAYS_ALLOW: &str = "Always allow";
-/// See [`RUN_ONCE`].
-pub(crate) const DENY: &str = "Deny";
 
 /// The panel's place in the project.
 pub(crate) struct Place<'a> {
@@ -51,18 +41,10 @@ pub(crate) struct PipeHost<'a> {
     pub(crate) place: Place<'a>,
     /// The panel's decoded pictures.
     pub(crate) images: &'a mut ImageCache,
-    /// The commands waiting for the user's approval, oldest first.
-    pub(crate) approvals: &'a [ApprovalRequest],
-    /// The runs the user answered that the worker has not closed yet.
-    pub(crate) answering: &'a [RunId],
     /// The shell's widgets.
     pub(crate) controls: PipeControls,
     /// The shell's palette as pipeui's theme.
     pub(crate) theme: Theme,
-    /// What the panel asks of the worker this frame.
-    pub(crate) commands: Vec<PipeCommand>,
-    /// Whether the user asked the agent to fix something this frame.
-    pub(crate) asked_fix: bool,
     /// Live app views' frames; none until the window hosts live views.
     pub(crate) frames: Option<&'a mut dyn FrameHost>,
 }
@@ -243,27 +225,9 @@ impl RenderHost for PipeHost<'_> {
         self.images.get(request)
     }
 
-    fn approvals(&mut self, ui: &mut Ui) {
-        for request in self.approvals {
-            let answering = self.answering.contains(&request.run);
-            if let Some(verdict) = approval(ui, self.place.panel, request, answering) {
-                self.commands.push(PipeCommand::Approve {
-                    panel: self.place.panel.to_owned(),
-                    run: request.run,
-                    verdict,
-                });
-            }
-        }
-    }
+    fn approvals(&mut self, _ui: &mut Ui) {}
 
-    fn ask_fix(&mut self, node: &str, issue: &Diagnostic) {
-        self.asked_fix = true;
-        self.commands.push(PipeCommand::AskFix {
-            panel: self.place.panel.to_owned(),
-            node: node.to_owned(),
-            diagnostic: issue.clone(),
-        });
-    }
+    fn ask_fix(&mut self, _node: &str, _issue: &Diagnostic) {}
 
     fn extension(&mut self, ui: &mut Ui, extension: Extension<'_>) -> Vec<(String, Payload)> {
         let note = pipeui_egui::host::unknown_note(&extension.element.kind);
@@ -278,98 +242,3 @@ impl RenderHost for PipeHost<'_> {
     }
 }
 
-/// Everything about `command` that decides what it does, as the approval
-/// strip shows it: its own variables (one such as `NODE_OPTIONS` or `PATH`
-/// changes what runs), its arguments quoted where a space or symbol would
-/// blur where one ends, and its folder when it isn't the project root.
-pub(crate) fn command_line(command: &ResolvedCommand) -> String {
-    let quote = |text: &str| {
-        let plain = !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-        match plain {
-            true => text.to_owned(),
-            false => format!("'{}'", text.replace('\'', r"'\''")),
-        }
-    };
-    let env = command
-        .env
-        .iter()
-        .map(|(name, value)| format!("{name}={}", quote(value)));
-    let argv = command.argv.iter().map(|arg| quote(arg));
-    let mut line = env.chain(argv).collect::<Vec<_>>().join(" ");
-    if let Some(cwd) = &command.cwd {
-        line.push_str(&format!("  (in {cwd})"));
-    }
-    line
-}
-
-/// The approval strip for `request` in `panel`: what would run and why it
-/// asks, with Run once, Always allow (only for a two-way command) and
-/// Deny, shown busy while the answer is on its way. Returns the user's
-/// answer the frame they give it.
-fn approval(
-    ui: &mut Ui,
-    panel: &str,
-    request: &ApprovalRequest,
-    answering: bool,
-) -> Option<PipeVerdict> {
-    let p = colors(ui);
-    let command = &request.command;
-    let mut verdict = None;
-    egui::Frame::NONE
-        .fill(p.warning_subtle)
-        .corner_radius(radius::CONTROL)
-        .inner_margin(egui::Margin::symmetric(space::S12 as i8, space::S8 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let title = format!("Run \u{201c}{}\u{201d}?", command.title);
-            ui.label(Text::BodyStrong.color(title, p.text));
-            ui.label(Text::Mono.color(command_line(command), p.text_secondary));
-            let why = match request.can_remember() {
-                true => format!(
-                    "A {} command. It asks before it runs.",
-                    command.category.as_str()
-                ),
-                false => format!(
-                    "A one-way {} command: it asks every time.",
-                    command.category.as_str()
-                ),
-            };
-            ui.label(Text::Caption.color(why, p.text_tertiary));
-            ui.add_space(space::S4);
-            ui.horizontal_wrapped(|ui| {
-                let name = |label: &str| format!("{label}: {} in {panel}", command.title);
-                let run = Button::primary(RUN_ONCE)
-                    .size(Size::Small)
-                    .loading(answering)
-                    .enabled(!answering)
-                    .name(name(RUN_ONCE))
-                    .show(ui);
-                if run.clicked() {
-                    verdict = Some(PipeVerdict::Once);
-                }
-                if request.can_remember()
-                    && Button::secondary(ALWAYS_ALLOW)
-                        .size(Size::Small)
-                        .enabled(!answering)
-                        .name(name(ALWAYS_ALLOW))
-                        .show(ui)
-                        .clicked()
-                {
-                    verdict = Some(PipeVerdict::Always);
-                }
-                let deny = Button::ghost(DENY)
-                    .size(Size::Small)
-                    .enabled(!answering)
-                    .name(name(DENY))
-                    .show(ui);
-                if deny.clicked() {
-                    verdict = Some(PipeVerdict::Deny);
-                }
-            });
-        });
-    ui.add_space(space::S8);
-    verdict
-}

@@ -246,8 +246,6 @@ impl PolyWrightApp {
             if project.model.creation.under_way() {
                 self.toast = Some(Toast::new(SETUP_CONTINUES));
             }
-            let mut project = project;
-            project.pipes.hidden(&mut project.outbox);
             self.background.push(*project);
         }
     }
@@ -647,9 +645,6 @@ impl eframe::App for PolyWrightApp {
             Screen::Start(screen) if !covered => start::show(ui, screen, &mut shell),
             Screen::Start(_) => {}
             Screen::Project(project) => {
-                let reserved = crate::menu::shortcuts(&menus).into_iter();
-                let reserved = reserved.map(|(shortcut, _)| shortcut).collect();
-                project.pipes.frames.set_reserved(reserved);
                 project.update(now);
                 notes = project.notifications();
                 if project.wants_attention() {

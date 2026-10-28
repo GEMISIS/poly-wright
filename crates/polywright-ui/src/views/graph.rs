@@ -18,7 +18,7 @@ use pipeui_core::wellknown::SURFACE;
 use pipeui_egui::{FrameHost, ImageCache, PanelView};
 use serde_json::{Value, json};
 
-use crate::screens::project::pipe::host::{self, PipeHost, Place};
+use crate::screens::project::preview_host::{self as host, PipeHost, Place};
 use crate::widgets::PipeControls;
 
 /// A panel reads no assets of its own.
@@ -135,12 +135,8 @@ fn show_panel(
             catalog: &catalog,
         },
         images: &mut images,
-        approvals: &[],
-        answering: &[],
         controls: PipeControls,
         theme: host::theme(ui.ctx()),
-        commands: Vec::new(),
-        asked_fix: false,
         frames: frames.map(|frames| frames as &mut dyn FrameHost),
     };
     view.show(ui, &mut host)

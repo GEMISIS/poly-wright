@@ -496,7 +496,7 @@ impl Service {
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::LandTask(task) => self.land_command(task),
-            Command::UndoTask(task) => self.undo_command(task),
+            Command::UndoTask(task) => self.undo_task(task),
             Command::ResolveConflict { task, path, choice } => {
                 self.choose_command(task, path, choice);
             }

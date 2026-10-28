@@ -15,7 +15,7 @@ use panel_spec::slice::Actor;
 use polywright_context::log::{LandingUndo, LogQuery};
 use polywright_core::TaskId;
 use polywright_core::inbox;
-use polywright_core::timeline::timeline;
+use polywright_core::timeline::{TimelineKind, timeline};
 use polywright_core::worker::Event;
 use polywright_core::landing::Landing;
 use serde_json::{Value, json};
@@ -59,6 +59,29 @@ impl Service {
         if let Err(error) = self.model().record_landing(&task.0, lander, actor) {
             tracing::warn!(%error, task = %task.0, "a landing could not be logged");
         }
+    }
+
+    /// UndoTask: undo a landed task through its timeline entry, so the
+    /// log records it (the store hands it to the Lander); a landing the log
+    /// does not have is undone directly.
+    pub(crate) fn undo_task(self: &Arc<Self>, task: TaskId) {
+        self.spawn(Box::new(move |service| {
+            match service.landed_seq(&task) {
+                Some(seq) => service.undo_entry(seq, false),
+                None => service.undo_command(task),
+            }
+        }));
+    }
+
+    /// The timeline entry of `task`'s landing, while it is not undone.
+    fn landed_seq(&self, task: &TaskId) -> Option<u64> {
+        let entries = self.model().log().entries().ok()?;
+        timeline(&entries).into_iter().find_map(|entry| match entry.kind {
+            TimelineKind::Landed { task: landed } if landed == task.0 && !entry.undone => {
+                Some(entry.seq)
+            }
+            _ => None,
+        })
     }
 
     /// Send History's timeline.

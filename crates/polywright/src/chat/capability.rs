@@ -109,7 +109,7 @@ enum KeyUse {
 }
 
 /// What a command comes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// Print this, and send nothing.
     Say(String),

@@ -23,13 +23,6 @@ pub(crate) fn missing(what: &str, id: &str) -> String {
     format!("There's no {what} \u{201c}{id}\u{201d} to open.")
 }
 
-/// Open everything panels asked to since the last frame.
-pub(crate) fn opens(egui: &Context, ctx: &mut Ctx<'_>) {
-    for (_, asked) in ctx.model.pipes.take_opens() {
-        request(egui, ctx, &asked);
-    }
-}
-
 /// Open what `asked` names, or toast why it can't be, drawn next frame.
 pub(crate) fn request(egui: &Context, ctx: &mut Ctx<'_>, asked: &OpenRequest) {
     egui.request_repaint();
@@ -59,7 +52,7 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
         }
         name if name == PANEL.name => {
             let id = id.unwrap_or("");
-            let known = ctx.model.pipes.get(id).is_some() || ctx.model.workspace.get(id).is_some();
+            let known = ctx.model.panels.get(id).is_some() || ctx.model.workspace.get(id).is_some();
             if !known {
                 return Err(missing("panel", id));
             }

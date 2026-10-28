@@ -85,7 +85,6 @@ pub(crate) fn notification(alert: &Alert, name: &str, root: &Path) -> Notificati
             title,
             failed: Some(why),
         } => (format!("“{title}” failed"), why.clone(), Some(task)),
-        Alert::PanelNotify { title, body } => (title.clone(), body.clone(), None),
         Alert::CantOpen { why } | Alert::CantChange { why } => {
             (why.clone(), format!("In {name}."), None)
         }

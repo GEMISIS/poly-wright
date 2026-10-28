@@ -41,7 +41,7 @@ mod media;
 mod panels;
 
 pub use browse::{BrowseCommand, BrowseEvent};
-pub use media::{DecodedImage, PipeSurfaces};
+pub use media::DecodedImage;
 pub use panels::{
     HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk, RunVerdict,
     SliceRequest, selections_for, slice_key,
@@ -872,8 +872,6 @@ pub enum Event {
     Timeline(Vec<crate::timeline::TimelineEntry>),
     /// The outputs inbox, oldest first.
     Inbox(Vec<crate::inbox::InboxEntry>),
-    /// The project's live app views, once, when its panel host starts.
-    PipeSurfaces(PipeSurfaces),
 }
 
 /// The UI's end of the worker channel. No method ever waits.

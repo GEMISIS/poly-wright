@@ -20,7 +20,8 @@ pub(crate) mod nav;
 pub(crate) mod open;
 pub(crate) mod panel;
 pub(crate) mod permission;
-pub(crate) mod pipe;
+pub(crate) mod panels;
+pub(crate) mod preview_host;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 pub(crate) mod web;
@@ -71,8 +72,8 @@ pub(crate) struct ProjectScreen {
     pub(crate) ui_state: UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: Vec<Command>,
-    /// The pipeui panels' views.
-    pub(crate) pipes: pipe::PipeViews,
+    /// The panels' views.
+    pub(crate) panels: panels::PanelViews,
     /// Whether the first frame's requests were sent.
     started: bool,
     /// Whether the first setup report was checked for a missing
@@ -90,8 +91,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) ui_state: &'a mut UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: &'a mut Vec<Command>,
-    /// The pipeui panels' views.
-    pub(crate) pipes: &'a mut pipe::PipeViews,
+    /// The panels' views.
+    pub(crate) panels: &'a mut panels::PanelViews,
     /// The user's preferences.
     pub(crate) prefs: &'a mut Prefs,
     /// What the window asks the shell to do after the frame.
@@ -111,9 +112,9 @@ impl Ctx<'_> {
 
 /// What the first frame asks for after the summary: setup, the project's
 /// configuration, the conversation (the Project Creator's interview for a
-/// new project), tasks and what they landed, the ledger, the generated
-/// workspace and the agents.
-pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 8] {
+/// new project), tasks and what they landed, History's timeline, the
+/// outputs inbox, the ledger, the generated workspace and the agents.
+pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 10] {
     let conversation = match creator {
         Some(mode) => Command::StartCreator(mode),
         None => Command::OpenConversation,
@@ -124,6 +125,8 @@ pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 8] {
         conversation,
         Command::LoadTasks,
         Command::LoadHistory,
+        Command::LoadTimeline,
+        Command::LoadInbox,
         Command::LoadDecisions,
         Command::LoadWorkspace,
         Command::LoadAgents,
@@ -159,7 +162,7 @@ impl ProjectScreen {
             model: Model::default(),
             ui_state,
             outbox: Vec::new(),
-            pipes: pipe::PipeViews::default(),
+            panels: panels::PanelViews::default(),
             started: false,
             setup_checked: false,
         }
@@ -334,13 +337,13 @@ impl ProjectScreen {
         self.ui_state.watch = shell.prefs.agents;
         self.open_landed_panel(ui.ctx());
         web::before(ui.ctx(), self, shell.prefs);
-        self.pipes.sync(ui.ctx(), &mut self.model.pipes);
+        self.panels.sync(ui.ctx(), &mut self.model.panels);
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
-            pipes: &mut self.pipes,
+            panels: &mut self.panels,
             prefs: shell.prefs,
             requests: shell.requests,
             now: shell.now,
@@ -363,8 +366,6 @@ impl ProjectScreen {
         };
         conflict::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out);
         web::after(ui.ctx(), &mut ctx);
-        open::opens(ui.ctx(), &mut ctx);
-        ctx.pipes.visibility(ui.ctx(), ctx.now, ctx.outbox);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
@@ -404,13 +405,10 @@ impl ProjectScreen {
                 self.model.send_failed();
             }
         }
-        for view in std::mem::take(&mut self.ui_state.dismissed_pills) {
-            self.model.workspace.dismiss(&view);
-        }
     }
 
-    /// The panels the View menu lists: in workspace order, then any pipeui
-    /// panel the workspace has not listed yet.
+    /// The panels the View menu lists: in workspace order, then any panel
+    /// the workspace has not listed yet.
     pub(crate) fn panel_items(&self) -> Vec<crate::menu::PanelItem> {
         let item = |id: &str, title: &str| crate::menu::PanelItem {
             id: id.to_owned(),
@@ -419,8 +417,8 @@ impl ProjectScreen {
         let workspace = &self.model.workspace;
         let unlisted = self
             .model
-            .pipes
             .panels
+            .listed
             .iter()
             .filter(|panel| workspace.get(&panel.id).is_none());
         workspace

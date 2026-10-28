@@ -53,7 +53,7 @@ use polywright_core::worker::BrowseCommand;
 pub(crate) use edit::Edit;
 
 use super::Ctx;
-use super::pipe::host;
+use super::preview_host as host;
 use crate::icons::Icon;
 use crate::model::browse::Done;
 use crate::theme::{Text, colors, space};

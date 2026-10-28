@@ -1,0 +1,259 @@
+//! The window's side of a panel's [`PanelHost`]: answers from what the
+//! worker sent, never from the disk or the store, so a frame never waits.
+//!
+//! - **Slices** ([`SliceCache`]). A binding's slice is looked up by its key
+//!   ([`slice_key`]). A miss answers [`ModelSlice::Pending`] and asks the
+//!   worker for it after the frame; the answer replaces it and the panel
+//!   resolves again. The worker pushes a slice again whenever what it shows
+//!   changes, so a slice in the cache is always the latest one sent.
+//! - **Pictures** ([`Pictures`]). A picture is asked of the worker once per
+//!   item and slot, decoded there, and uploaded here as a texture; a slice
+//!   that shows the part with another fingerprint drops it, so an edited
+//!   picture is asked for again.
+//! - **The model** ([`ModelSnapshot`]): each kind's schema and edit policy,
+//!   and the items a ref field can point at, as the worker last sent them.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use panel_egui::{PanelHost, ViewHost};
+use panel_spec::raster::Raster;
+use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
+use panel_spec::{Binding, EditPolicy};
+use polywright_core::worker::{
+    DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, selections_for, slice_key,
+};
+use serde_json::Value;
+
+/// The most slices one panel's cache keeps.
+pub(crate) const MAX_CACHED: usize = 128;
+
+/// One panel's slices, by key, and what it asks the worker for.
+#[derive(Debug, Default)]
+pub(crate) struct SliceCache {
+    /// Each slice the worker sent, by key, newest last in `order`.
+    slices: BTreeMap<String, ModelSlice>,
+    /// The keys, oldest first.
+    order: Vec<String>,
+    /// The keys asked for and not answered yet.
+    asked: RefCell<BTreeSet<String>>,
+    /// What to ask for after the frame.
+    wanted: RefCell<Vec<SliceRequest>>,
+}
+
+impl SliceCache {
+    /// The slice of `binding` with the selections in `state`: the one the
+    /// worker sent, or pending (and asked for) when there is none yet.
+    pub(crate) fn resolve(&self, binding: &Binding, state: &ViewState) -> ModelSlice {
+        let key = slice_key(binding, state);
+        if let Some(slice) = self.slices.get(&key) {
+            return slice.clone();
+        }
+        if self.asked.borrow_mut().insert(key.clone()) {
+            self.wanted.borrow_mut().push(SliceRequest {
+                key,
+                binding: binding.clone(),
+                state: selections_for(binding, state),
+            });
+        }
+        ModelSlice::Pending
+    }
+
+    /// The worker sent `slices`.
+    pub(crate) fn arrived(&mut self, slices: Vec<(String, ModelSlice)>) {
+        for (key, slice) in slices {
+            self.asked.borrow_mut().remove(&key);
+            self.order.retain(|known| known != &key);
+            self.order.push(key.clone());
+            self.slices.insert(key, slice);
+        }
+        while self.order.len() > MAX_CACHED {
+            let oldest = self.order.remove(0);
+            self.slices.remove(&oldest);
+        }
+    }
+
+    /// What to ask the worker for, as one command for the panel `panel`.
+    pub(crate) fn take_wanted(&self, panel: &str) -> Option<PanelCommand> {
+        let requests = std::mem::take(&mut *self.wanted.borrow_mut());
+        (!requests.is_empty()).then(|| PanelCommand::Resolve {
+            panel: panel.to_owned(),
+            requests,
+        })
+    }
+
+    /// The items the cached slices show.
+    fn items(&self) -> impl Iterator<Item = &SliceItem> {
+        self.slices.values().flat_map(|slice| match slice {
+            ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item],
+            ModelSlice::Collection { items } => items.iter().collect(),
+            _ => Vec::new(),
+        })
+    }
+}
+
+/// One picture, as the window has it.
+enum Picture {
+    /// Asked for, not here yet.
+    Asked,
+    /// Uploaded.
+    Ready {
+        /// Its texture.
+        texture: TextureHandle,
+        /// Its pixels, for a canvas that composites over it.
+        raster: Arc<Raster>,
+    },
+    /// The worker could not decode it.
+    Failed,
+}
+
+/// One panel's pictures, by item and slot.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    /// Each picture, with the fingerprint it was asked at.
+    pictures: RefCell<BTreeMap<(String, String), (Option<String>, Picture)>>,
+    /// What to ask for after the frame.
+    wanted: RefCell<Vec<(String, String)>>,
+}
+
+impl Pictures {
+    /// The worker decoded the picture in `slot` of `item`, or could not.
+    pub(crate) fn arrived(
+        &mut self,
+        egui: &Context,
+        item: &str,
+        slot: &str,
+        picture: Result<DecodedImage, String>,
+    ) {
+        let mut pictures = self.pictures.borrow_mut();
+        let Some((_, entry)) = pictures.get_mut(&(item.to_owned(), slot.to_owned())) else {
+            return;
+        };
+        *entry = match picture.ok().and_then(|image| {
+            let raster = Raster::from_rgba(image.width, image.height, &image.rgba)?;
+            Some((image, raster))
+        }) {
+            Some((image, raster)) => {
+                let size = [image.width as usize, image.height as usize];
+                let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
+                let name = format!("panel-picture:{item}#{slot}");
+                let texture = egui.load_texture(name, pixels, TextureOptions::LINEAR);
+                Picture::Ready {
+                    texture,
+                    raster: Arc::new(raster),
+                }
+            }
+            None => Picture::Failed,
+        };
+    }
+
+    /// Forget the pictures `cache`'s items show with another fingerprint
+    /// than the one they were asked at.
+    pub(crate) fn follow(&mut self, cache: &SliceCache) {
+        let mut pictures = self.pictures.borrow_mut();
+        for item in cache.items() {
+            for part in &item.parts {
+                let at = (item.key.clone(), part.slot.clone());
+                if pictures.get(&at).is_some_and(|(sha, _)| *sha != part.sha256) {
+                    pictures.remove(&at);
+                }
+            }
+        }
+    }
+
+    /// The picture in `slot` of `item`, asked for when there is none yet.
+    fn with<T>(&self, item: &str, slot: &str, sha: Option<String>, f: impl Fn(&Picture) -> Option<T>) -> Option<T> {
+        let at = (item.to_owned(), slot.to_owned());
+        let mut pictures = self.pictures.borrow_mut();
+        let (_, picture) = pictures.entry(at.clone()).or_insert_with(|| {
+            self.wanted.borrow_mut().push(at);
+            (sha, Picture::Asked)
+        });
+        f(picture)
+    }
+
+    /// What to ask the worker for, for the panel `panel`.
+    pub(crate) fn take_wanted(&self, panel: &str) -> Vec<PanelCommand> {
+        std::mem::take(&mut *self.wanted.borrow_mut())
+            .into_iter()
+            .map(|(item, slot)| PanelCommand::LoadPicture {
+                panel: panel.to_owned(),
+                item,
+                slot,
+            })
+            .collect()
+    }
+}
+
+/// A panel's host for one frame.
+pub(crate) struct UiHost<'a> {
+    /// Its slices.
+    pub(crate) cache: &'a SliceCache,
+    /// Its pictures.
+    pub(crate) pictures: &'a Pictures,
+    /// The model, as views need it.
+    pub(crate) model: &'a ModelSnapshot,
+}
+
+impl UiHost<'_> {
+    /// The fingerprint of the part in `slot` of `item`, as the slices show.
+    fn sha(&self, item: &str, slot: &str) -> Option<String> {
+        self.cache
+            .items()
+            .find(|shown| shown.key == item)
+            .and_then(|shown| shown.part(slot))
+            .and_then(|part| part.sha256.clone())
+    }
+
+    /// The picture in `slot` of `item`, read with `f`.
+    fn picture<T>(&self, item: &str, slot: &str, f: impl Fn(&Picture) -> Option<T>) -> Option<T> {
+        self.pictures.with(item, slot, self.sha(item, slot), f)
+    }
+}
+
+impl ViewHost for UiHost<'_> {
+    fn kind_schema(&self, kind: &str) -> Option<Value> {
+        self.model.kinds.get(kind)?.schema.clone()
+    }
+
+    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
+        self.model.pickable.get(kind).cloned().unwrap_or_default()
+    }
+
+    fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
+        self.picture(item, slot, |picture| match picture {
+            Picture::Ready { texture, .. } => Some(texture.id()),
+            Picture::Asked | Picture::Failed => None,
+        })
+    }
+
+    fn kind_policy(&self, kind: &str) -> EditPolicy {
+        self.model
+            .kinds
+            .get(kind)
+            .map_or(EditPolicy::Authored, |view| view.policy)
+    }
+
+    fn raster(&self, item: &str, slot: &str) -> Option<Arc<Raster>> {
+        self.picture(item, slot, |picture| match picture {
+            Picture::Ready { raster, .. } => Some(Arc::clone(raster)),
+            Picture::Asked | Picture::Failed => None,
+        })
+    }
+
+    fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
+        self.raster(item, slot)
+            .map(|raster| [raster.width, raster.height])
+    }
+}
+
+impl PanelHost for UiHost<'_> {
+    fn resolve(&self, binding: &Binding, state: &ViewState) -> ModelSlice {
+        self.cache.resolve(binding, state)
+    }
+}
+
+#[cfg(test)]
+mod tests;
