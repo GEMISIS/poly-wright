@@ -6,15 +6,15 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
-    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FieldType, FollowUpTaskArgs,
-    KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MESSAGE_TASK, MessageTaskArgs,
-    PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs,
-    PanelsDesigned, PanelsPlanned, ProposeProjectArgs, ProposeVersionControlArgs, ProposedAgent,
-    ProposedField, ProposedKind, ProposedRef, ProposedSlot, READ_FILE, READ_PANEL,
-    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, ReadFileArgs, RecordAssumptionArgs,
-    ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport,
-    SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
-    WorkflowStep,
+    DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
+    FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PANEL_VERSIONS, PLACE_OUTPUT,
+    PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs, PanelsDesigned, PanelsPlanned,
+    ProposeProjectArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
+    ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
+    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
+    TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -771,7 +771,11 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
             SAVE_ITEM,
+            FIND_ITEMS,
+            MERGE_ITEMS,
+            PLACE_OUTPUT,
             READ_PANEL,
+            EDIT_PANEL,
             PANEL_VERSIONS,
             RESTORE_PANEL,
             REPORT_BUG

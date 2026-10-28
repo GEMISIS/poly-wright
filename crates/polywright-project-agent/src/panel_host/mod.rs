@@ -22,6 +22,7 @@
 
 mod approvals;
 mod dispatch;
+mod heavy;
 mod jobs;
 mod load;
 mod pictures;
@@ -84,6 +85,8 @@ pub(crate) struct PanelHost {
     pub(crate) going: Going,
     /// The duplicate decision cards placement asked, waiting on the user.
     pub(crate) duplicates: crate::place::Duplicates,
+    /// The transforms bindings are resolved with, once made.
+    transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
     /// The service, once the host started.
@@ -109,6 +112,7 @@ impl PanelHost {
             tracked: Mutex::default(),
             going: Going::default(),
             duplicates: crate::place::Duplicates::default(),
+            transforms: OnceLock::new(),
             hub: Mutex::new(None),
             service: OnceLock::new(),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -304,6 +308,11 @@ impl Service {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
                     service.resolve_slices(&panel, requests);
+                }));
+            }
+            PanelCommand::Refresh { panel, requests } => {
+                self.spawn(Box::new(move |service| {
+                    service.refresh_heavy(&panel, requests);
                 }));
             }
             PanelCommand::Submit {

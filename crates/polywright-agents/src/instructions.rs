@@ -209,7 +209,11 @@ Concise Markdown: lead with the answer, keep paragraphs short, use lists where t
 - check_capability: check whether a model the user can reach handles some content.
 - keep_attachment: keep something the user attached as part of the project, in an item of one of its kinds.
 - save_item: make or change an item yourself: its fields, its links and a text part you write.
+- find_items: search the items by kind, name, field values or a file's fingerprint, before saving one that may exist.
+- merge_items: merge an item into one it duplicates, leaving a tombstone; ask the user which survives when it matters to them.
+- place_output: say which item an agent's output waiting in the outputs inbox belongs to; the user accepts it.
 - read_panel: read a panel whole, with its version.
+- edit_panel: change a panel's spec in place with a small diff (attach a pack, rebind a component); a new panel is the panel_designer's.
 - panel_versions: list the versions kept of a panel.
 - restore_panel: put one of a panel's versions back.
 - report_bug: draft a bug report about PolyWright itself, for the user to check and file."#;

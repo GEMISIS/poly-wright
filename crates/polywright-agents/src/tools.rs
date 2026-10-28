@@ -15,8 +15,10 @@ use polywright_backend::tools::{
 use serde_json::{Value, json};
 
 mod kinds;
+mod model;
 
 use kinds::proposed_kind;
+use model::{edit_panel, find_items, merge_items, place_output};
 
 /// `Door`, as serde writes it.
 pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
@@ -101,7 +103,11 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         check_capability(),
         keep_attachment(),
         save_item(),
+        find_items(),
+        merge_items(),
+        place_output(),
         read_panel(),
+        edit_panel(),
         panel_versions(),
         restore_panel(),
         report_bug(),

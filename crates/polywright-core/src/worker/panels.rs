@@ -44,6 +44,15 @@ pub enum PanelCommand {
         /// The bindings, each with the selections it reads.
         requests: Vec<SliceRequest>,
     },
+    /// Start the heavy transform steps of these bindings that are missing
+    /// or stale (a person's Refresh; nothing else starts them), then
+    /// answer as [`PanelCommand::Resolve`] does, pending until they end.
+    Refresh {
+        /// The panel.
+        panel: String,
+        /// The bindings, each with the selections it reads.
+        requests: Vec<SliceRequest>,
+    },
     /// Apply one interaction's mutations as the user, from the panel.
     /// Refusals come back as [`PanelEvent::Refused`]; a creation as
     /// [`PanelEvent::Created`].

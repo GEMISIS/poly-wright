@@ -61,6 +61,7 @@ mod declined;
 mod deeper;
 mod design_check;
 mod designing;
+mod edit_panel;
 mod editor;
 mod evidence;
 mod explore;

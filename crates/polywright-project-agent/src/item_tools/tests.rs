@@ -205,19 +205,20 @@ fn what_cannot_be_saved_says_why_and_writes_nothing() {
         ..saving("scene", "pilot")
     };
     assert_eq!(refused(write("nope")), "A scene has no part \"nope\".");
-    // A slot is never refused a file for its type: text saved to a picture
-    // slot is kept as text, and the record says so.
-    assert_eq!(
-        unit.service.save_item(&write("still")).unwrap(),
-        "Made scene/pilot. Its still is scenes/pilot-still.md."
+    // A slot takes only the types it says: text for a picture slot is
+    // refused, and nothing is written.
+    assert!(
+        refused(write("still")).contains("which still does not take"),
+        "refused"
     );
-    let saved = unit
-        .service
-        .store
-        .load_item(&key("scene/pilot"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.parts[0].blob.mime_type.as_str(), "text/markdown");
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!unit.rig.project.root.join("scenes/pilot-still.md").exists());
     assert!(
         !refused(SaveItemArgs {
             text: text("body", "words"),

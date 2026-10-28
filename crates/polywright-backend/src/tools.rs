@@ -630,6 +630,78 @@ pub struct SaveItemArgs {
     pub text: Option<ItemText>,
 }
 
+/// Change a panel's spec in place, by a diff: attach a pack, rebind a
+/// component, retitle it. Checked against the catalog and the model before
+/// it is saved, and kept as a version, so it can be undone.
+pub const EDIT_PANEL: &str = "edit_panel";
+
+/// Arguments of [`EDIT_PANEL`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditPanelArgs {
+    /// The panel's id.
+    pub id: String,
+    /// A JSON Merge Patch of its spec: each key replaces the spec's, a
+    /// null removes one, an object merges into the one there.
+    #[serde(default)]
+    pub patch: Option<serde_json::Value>,
+    /// What the change is, in a few words, for its version.
+    #[serde(default)]
+    pub summary: String,
+}
+
+/// Propose where an output waiting in the inbox goes: the item it belongs
+/// to. The user still accepts it.
+pub const PLACE_OUTPUT: &str = "place_output";
+
+/// Arguments of [`PLACE_OUTPUT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceOutputArgs {
+    /// The inbox entry's id.
+    pub entry: String,
+    /// The item it goes to, as `kind/id`.
+    pub target: String,
+    /// Why there, in a sentence, for the user.
+    #[serde(default)]
+    pub why: String,
+}
+
+/// Merge one item into another that duplicates it: links to it move to
+/// the survivor, fields it alone has join it, and it is left a tombstone.
+pub const MERGE_ITEMS: &str = "merge_items";
+
+/// Arguments of [`MERGE_ITEMS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeItemsArgs {
+    /// The item that stays, as `kind/id`.
+    pub survivor: String,
+    /// The item merged into it, as `kind/id`.
+    pub duplicate: String,
+}
+
+/// Search the project's items: by kind, field values, a name, or a file's
+/// SHA-256.
+pub const FIND_ITEMS: &str = "find_items";
+
+/// Arguments of [`FIND_ITEMS`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FindItemsArgs {
+    /// Only items of this kind.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Only items whose name is like this.
+    #[serde(default)]
+    pub name_like: Option<String>,
+    /// Only items with these field values.
+    #[serde(default)]
+    pub identity: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Only items with a file of this SHA-256.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// At most this many.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 /// One ref's links, in [`SaveItemArgs`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemLinks {

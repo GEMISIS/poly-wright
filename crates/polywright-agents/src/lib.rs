@@ -81,6 +81,7 @@ mod explorer;
 mod guide;
 mod guide_topics;
 mod instructions;
+pub mod media_reader;
 pub mod model_tools;
 mod panels;
 mod setup;
@@ -125,6 +126,9 @@ pub const SLICE_PLANNER_ID: &str = "slice-planner";
 /// The job deriver's id: lists the jobs that recur in a project, which its
 /// panels are planned from.
 pub const JOB_DERIVER_ID: &str = "job-deriver";
+/// The media reader's id: reads a picture or recording for a heavy
+/// transform.
+pub const MEDIA_READER_ID: &str = "media-reader";
 /// One more input of the panel planner: the jobs that recur in the project
 /// and its real items ([`polywright_core::jobs`]), in words.
 pub const JOBS_INPUT: &str = "jobs";
