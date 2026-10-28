@@ -147,8 +147,11 @@ impl ItemStore for Rehearsal<'_> {
 
 /// Judge each of `envelopes` on `backend` as [`super::Store::apply`] would,
 /// in order and each on top of the ones before that apply, reading files
-/// from `files`; nothing is written, logged or announced. When the project
-/// can't be read, every change is [`Refusal::Failed`].
+/// from `files`; nothing is written, logged or announced. They are one
+/// run's changes: one guarded by a version, about an item an earlier one
+/// changed, is guarded by the version that left
+/// ([`crate::stage::RunVersions`]). When the project can't be read, every
+/// change is [`Refusal::Failed`].
 pub fn rehearse(
     backend: &dyn ItemStore,
     files: Option<&Path>,
@@ -162,9 +165,18 @@ pub fn rehearse(
         }
     };
     let log = Log::for_root(None);
+    let mut versions = crate::stage::RunVersions::default();
     envelopes
         .iter()
-        .map(|envelope| ops::apply(&rehearsal, &log, envelope).map(|(applied, _)| applied))
+        .map(|envelope| {
+            let mut envelope = envelope.clone();
+            versions.guard(&mut envelope);
+            let result = ops::apply(&rehearsal, &log, &envelope).map(|(applied, _)| applied);
+            if let Ok(applied) = &result {
+                versions.applied(applied);
+            }
+            result
+        })
         .collect()
 }
 
@@ -227,6 +239,38 @@ mod tests {
                 .load_item(&ItemKey::parse("shot/a").unwrap())
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_run_changes_one_item_twice_on_its_own_changes_version() {
+        let p = project();
+        create(&p.store, "character", "mira", json!({"name": "Mira"})).unwrap();
+        let set = |value: &str| {
+            env(Mutation::SetField {
+                item: "character/mira".to_owned(),
+                path: "/role".to_owned(),
+                value: json!(value),
+            })
+            .base(1)
+        };
+        let results = p.store.rehearse(None, &[set("a"), set("b")]);
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+        // Fed an older version, both are held.
+        let old = |value: &str| set(value).base(0);
+        let held = p.store.rehearse(None, &[old("a"), old("b")]);
+        assert!(held.iter().all(|r| matches!(r, Err(Refusal::Held { .. }))));
+        // Unguarded, they stay unguarded.
+        let free = env(Mutation::SetField {
+            item: "character/mira".to_owned(),
+            path: "/role".to_owned(),
+            value: json!("c"),
+        });
+        assert!(
+            p.store
+                .rehearse(None, &[set("a"), free])
+                .iter()
+                .all(Result::is_ok)
         );
     }
 

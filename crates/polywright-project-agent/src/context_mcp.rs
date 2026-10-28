@@ -658,4 +658,4 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

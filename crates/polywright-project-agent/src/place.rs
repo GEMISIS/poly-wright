@@ -30,7 +30,7 @@ use chrono::Utc;
 use panel_spec::slice::{Mutation, Origin};
 use polywright_context::backend::ItemStore;
 use polywright_context::item::{ItemKey, ItemRecord};
-use polywright_context::stage::{Placement, Staged, StagedRun};
+use polywright_context::stage::{Placement, RunVersions, Staged, StagedRun};
 use polywright_context::store::{OnDuplicate, Relation};
 use polywright_context::{Envelope, HeldPlacement, Refusal, Store};
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
@@ -77,6 +77,8 @@ pub(crate) struct Settled {
     pub(crate) held: Vec<HeldPlacement>,
     /// What went wrong, in words.
     pub(crate) notes: Vec<String>,
+    /// The versions the run's own changes left its items at.
+    versions: RunVersions,
 }
 
 /// The decision card for `envelope`'s create, which may duplicate
@@ -350,8 +352,13 @@ impl Service {
             return self.to_inbox(run, envelope, note, settled);
         }
         let store = self.model();
+        let mut envelope = envelope;
+        settled.versions.guard(&mut envelope);
         match store.apply(envelope.clone()) {
-            Ok(applied) => settled.applied.extend(applied.keys),
+            Ok(applied) => {
+                settled.versions.applied(&applied);
+                settled.applied.extend(applied.keys);
+            }
             Err(Refusal::PossibleDuplicate { candidates }) => {
                 let kind = envelope.mutation.subject().to_owned();
                 match (envelope.on_duplicate, internal(store, &kind)) {
@@ -510,15 +517,15 @@ impl Service {
                 _ => None,
             })
             .collect();
+        let run = &record.id.0;
         let placed = entries.iter().rev().filter_map(|entry| match entry {
-            polywright_context::log::Entry::Mutation(entry)
-                if entry.origin
-                    == (Origin::Placement {
-                        run: record.id.0.clone(),
-                    })
-                    && !undone.contains(&entry.seq) =>
-            {
-                Some(entry.seq)
+            polywright_context::log::Entry::Mutation(entry) if !undone.contains(&entry.seq) => {
+                match &entry.origin {
+                    Origin::Placement { run: of } | Origin::Run { id: of } if of == run => {
+                        Some(entry.seq)
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         });

@@ -156,6 +156,35 @@ impl Staged {
     }
 }
 
+/// The versions a run's own changes left its items at, as they are
+/// applied in order: a later change of the run's to an item it changed
+/// already is guarded by the version its own change left, not the one it
+/// was fed, so a run may change one item more than once and still be held
+/// when anyone else changed it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunVersions(BTreeMap<String, u64>);
+
+impl RunVersions {
+    /// Guard `envelope` by the version the run's own changes left its item
+    /// at, when they changed it and it is guarded at all.
+    pub fn guard(&self, envelope: &mut Envelope) {
+        let left = self.0.get(envelope.mutation.subject());
+        if let (Some(version), Some(_)) = (left, envelope.base_version) {
+            envelope.base_version = Some(*version);
+        }
+    }
+
+    /// Note the versions `applied`, one of the run's changes, left.
+    pub fn applied(&mut self, applied: &crate::store::Applied) {
+        self.0.extend(
+            applied
+                .versions
+                .iter()
+                .map(|(key, version)| (key.clone(), *version)),
+        );
+    }
+}
+
 /// One run's staged folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedRun {
