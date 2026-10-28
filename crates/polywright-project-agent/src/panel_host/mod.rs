@@ -31,7 +31,7 @@
 
 mod approvals;
 mod dispatch;
-mod frames;
+pub(crate) mod frames;
 mod heavy;
 mod jobs;
 mod load;
@@ -42,7 +42,7 @@ mod runner;
 mod runs;
 mod session;
 mod slices;
-mod track;
+pub(crate) mod track;
 mod watch;
 
 use std::collections::BTreeMap;

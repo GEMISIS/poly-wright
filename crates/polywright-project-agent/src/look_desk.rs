@@ -93,15 +93,19 @@ pub(crate) struct LookVerdict {
     pub(crate) summary: String,
 }
 
+/// How a verdict that couldn't be judged starts, before why.
+pub(crate) const UNJUDGED: &str = "couldn't judge: ";
+
 impl LookVerdict {
-    /// A verdict on `hash` that couldn't be judged, saying `why`.
+    /// A verdict on `hash` that couldn't be judged, saying `why`:
+    /// `couldn't judge: <why>`.
     pub(crate) fn unjudged(hash: &str, why: &str) -> Self {
         Self {
             hash: hash.to_string(),
             judged: Judged::Unjudged,
             problems: Vec::new(),
             polish: Vec::new(),
-            summary: why.to_string(),
+            summary: format!("{UNJUDGED}{why}"),
         }
     }
 

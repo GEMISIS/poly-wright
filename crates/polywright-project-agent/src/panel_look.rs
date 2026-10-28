@@ -40,18 +40,15 @@ use polywright_core::worker::ModelSnapshot;
 use serde::Deserialize;
 
 use crate::look_desk::{self, Judged, LookRequest, LookVerdict};
+use crate::scene_media::{NoMedia, SceneMedia, StoreMedia};
 use crate::service::{BusyGuard, Service};
 
 /// Resolves a panel's binding, with the selections it reads, to the slice
 /// it shows.
 pub type Slices<'a> = dyn Fn(&Binding, &ViewState) -> ModelSlice + Send + Sync + 'a;
 
-/// The picture in a slot of an item, as an image file's bytes; `None` when
-/// it has none.
-pub type Pictures<'a> = dyn Fn(&str, &str) -> Option<Arc<[u8]>> + Send + Sync + 'a;
-
 /// What a panel is drawn from: its spec, the model's kinds and items as
-/// views read them, its bindings' slices and its items' pictures.
+/// views read them, its bindings' slices and its items' files.
 pub struct Scene<'a> {
     /// The panel.
     pub spec: &'a PanelSpec,
@@ -59,22 +56,8 @@ pub struct Scene<'a> {
     pub model: &'a ModelSnapshot,
     /// Its bindings, resolved.
     pub slices: &'a Slices<'a>,
-    /// Its items' pictures.
-    pub pictures: &'a Pictures<'a>,
-}
-
-/// The picture in `slot` of `item` in `store`, as it shows now (its working
-/// copy's visible layers on top), as PNG bytes; `None` when it has none.
-pub(crate) fn picture(
-    store: &polywright_context::Store,
-    item: &str,
-    slot: &str,
-) -> Option<Arc<[u8]>> {
-    let picture = store.composite(item, slot).ok()?;
-    Some(Arc::from(polywright_context::working::encode(
-        &picture,
-        &[],
-    )))
+    /// Its items' files: pictures, layers, sounds and video frames.
+    pub media: &'a dyn SceneMedia,
 }
 
 /// Draws a panel headless, for its visual check and its preview.
@@ -135,7 +118,14 @@ sentence, with what to change}], \"summary\": one sentence}. Each problem names 
 it is about by its slot, in backticks, from the list of components you are given (or says \"the \
 whole panel\"), and says which prop or binding to change and to what: \"`status` is as tall as \
 the panel: put it in the header, not in a split slot\". List only what a user would notice; no \
-findings when there is nothing.";
+findings when there is nothing.
+What PolyWright draws from the data is not the spec's to fix: a picture still \"Loading...\", \
+a control's hint such as \"Nothing here to ask about yet\" or \"Nothing to save yet\", a \
+\"Select a ...\" prompt while nothing is selected, and every message the screenshot without \
+items shows are runtime and empty states. Judge the content, layout and controls on the \
+screenshot with items, which shows the project's real data; on the one without, judge only that \
+it says what to do first. Never ask for such a state's words to be changed, and never report one \
+as missing, wrong or empty.";
 
 /// The categories of a finding that keeps a panel from being used or
 /// trusted ([`RUBRIC`]): only these send it back.
@@ -271,6 +261,29 @@ impl Critique {
     }
 }
 
+/// What a look says when Muse took longer than its budget.
+pub(crate) const TOO_SLOW: &str = "Muse didn't answer in time";
+
+/// The most of a reply that isn't a critique a verdict quotes.
+const QUOTED: usize = 160;
+
+/// Why Muse's reply `text` is no critique, quoting its start.
+pub(crate) fn unparsed(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() {
+        return format!(
+            "Muse answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
+        );
+    }
+    let quoted: String = text.chars().take(QUOTED).collect();
+    let more = if text.chars().count() > QUOTED {
+        "..."
+    } else {
+        ""
+    };
+    format!("Muse's answer wasn't a critique: \"{quoted}{more}\"")
+}
+
 /// The critique in Muse's reply `text`: its first JSON object.
 pub(crate) fn critique_of(text: &str) -> Option<Critique> {
     let start = text.find('{')?;
@@ -388,20 +401,19 @@ impl Look {
         let empty = |_: &Binding, _: &ViewState| ModelSlice::Empty {
             hint: "Nothing here yet.".to_owned(),
         };
-        let pictures = |item: &str, slot: &str| picture(service.model(), item, slot);
-        let none = |_: &str, _: &str| None;
+        let media = StoreMedia::new(&self.root, service.model());
         let blank = ModelSnapshot::default();
         let full = Scene {
             spec: &self.spec,
             model: &model,
             slices: &slices,
-            pictures: &pictures,
+            media: &media,
         };
         let bare = Scene {
             spec: &self.spec,
             model: &blank,
             slices: &empty,
-            pictures: &none,
+            media: &NoMedia,
         };
         let shots = self
             .camera
@@ -437,14 +449,14 @@ impl Look {
             self.ask(populated, empty),
         ));
         let critique = match asked {
-            Ok(Some(critique)) => critique,
-            Ok(None) => {
-                tracing::info!(panel = %id, "a written panel's look could not be judged");
-                return Err("Muse didn't judge it".to_string());
+            Ok(Ok(critique)) => critique,
+            Ok(Err(why)) => {
+                tracing::warn!(panel = %id, %why, "a written panel's look could not be judged");
+                return Err(why);
             }
             Err(_) => {
-                tracing::info!(panel = %id, "a written panel's look wasn't judged in time");
-                return Err("Muse didn't judge it in time".to_string());
+                tracing::warn!(panel = %id, "a written panel's look wasn't judged in time");
+                return Err(TOO_SLOW.to_string());
             }
         };
         let (blocking, polish) = critique.sorted();
@@ -459,8 +471,8 @@ impl Look {
     }
 
     /// Muse's critique of the shots `populated` and `empty`, against the
-    /// panel's brief; `None` when it can't be had.
-    async fn ask(&self, populated: &[u8], empty: &[u8]) -> Option<Critique> {
+    /// panel's brief; or why it can't be had.
+    async fn ask(&self, populated: &[u8], empty: &[u8]) -> Result<Critique, String> {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
         let shots = [("with-items.png", populated), ("empty.png", empty)];
@@ -507,7 +519,8 @@ impl Look {
             cancel: CancelToken::new(),
         };
         let sink = Arc::new(|_| {});
-        let outcome = self.reasoner.turn(request, sink).await.ok()?;
+        let outcome = self.reasoner.turn(request, sink).await;
+        let outcome = outcome.map_err(|error| format!("Muse couldn't be asked: {error}"))?;
         let reply: String = outcome
             .items
             .iter()
@@ -516,7 +529,7 @@ impl Look {
                 _ => None,
             })
             .collect();
-        critique_of(&reply)
+        critique_of(&reply).ok_or_else(|| unparsed(&reply))
     }
 }
 
