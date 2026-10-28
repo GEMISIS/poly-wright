@@ -435,3 +435,17 @@ fn the_row_of_the_provider_the_users_order_puts_first_gives_the_input_types() {
         vec!["text/*".to_string()]
     );
 }
+
+#[test]
+fn a_query_keeps_the_items_whose_fields_and_id_it_names() {
+    let mut mira = item("character/mira");
+    mira.fields.insert("name".to_string(), json!("Mira"));
+    let query = |value: Value| value.as_object().cloned();
+    assert!(matches(&mira, None));
+    assert!(matches(
+        &mira,
+        query(json!({"id": "mira", "name": "Mira"})).as_ref()
+    ));
+    assert!(!matches(&mira, query(json!({"name": "Ana"})).as_ref()));
+    assert!(!matches(&mira, query(json!({"id": "ana"})).as_ref()));
+}

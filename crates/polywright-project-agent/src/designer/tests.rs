@@ -276,3 +276,14 @@ fn a_run_s_stage_times_are_logged_and_paths_are_told() {
     let change = FileChange::Deleted("a.yaml".to_string());
     assert_eq!(changed_path(&change), "a.yaml");
 }
+
+#[test]
+fn a_task_that_is_not_live_is_not_tracked() {
+    let unit = unit();
+    let task = TaskId("gone".to_string());
+    let owner = ConversationId("c1".to_string());
+    let mut state = unit.service.state();
+    unit.service
+        .track_designer(&mut state, &task, PANEL_DESIGNER, &owner, true);
+    assert!(!state.panel_tasks.contains_key(&task));
+}

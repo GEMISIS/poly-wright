@@ -41,8 +41,8 @@ use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR, QuestionId};
 
 use crate::context;
-use crate::conversation::{Conversation, Purpose, new_message};
-use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress, starting_request};
+use crate::conversation::{Purpose, new_message};
+use crate::generate::{Designer, Generation, NO_PANELS_MADE, starting_request};
 use crate::service::{Service, State};
 use crate::starting::{FIX_PROPOSAL, workflow_words};
 use crate::turn::conversation;
@@ -397,15 +397,12 @@ impl Service {
         let slice_first = self
             .creation_record()
             .is_some_and(|record| record.slice_first);
-        let designer = match self.rehome_designer(state, &id, &mut fresh) {
-            true => Designer::Working(Progress::default()),
-            // Set up slice first, the designer waits for the jobs.
-            false if slice_first => Designer::Held,
-            // Its request is gone: it ended before the conversation opened.
-            false => state.starting_panels.take().map_or_else(
-                || Designer::Ended(NO_PANELS_MADE.to_string()),
-                Designer::Waiting,
-            ),
+        // Set up slice first, the designer waits for the jobs; otherwise it
+        // starts with the request the proposal left, or says there is none.
+        let designer = match (slice_first, state.starting_panels.take()) {
+            (true, _) => Designer::Held,
+            (false, Some(request)) => Designer::Waiting(request),
+            (false, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
         };
         fresh.generation = Some(Generation { designer });
         state.conversations.insert(id.clone(), fresh);
@@ -413,41 +410,6 @@ impl Service {
         self.opened(state, &id);
         self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
-    }
-}
-
-impl Service {
-    /// Move the new project's panel designer task, when its planner started
-    /// while the scaffolder built and it is still going, to the Project
-    /// Agent's conversation `id` (`fresh`), whose generation it now makes;
-    /// its card shows there. Says whether there was one.
-    fn rehome_designer(
-        &self,
-        state: &mut State,
-        id: &ConversationId,
-        fresh: &mut Conversation,
-    ) -> bool {
-        let task = state.starting_task.clone();
-        let Some(live) = task.and_then(|task| state.tasks.get_mut(&task)) else {
-            return false;
-        };
-        live.record.conversation = Some(id.clone());
-        let record = live.record.clone();
-        self.save_task(&record);
-        self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        let started = MessageContent::TaskStarted {
-            task: record.id,
-            specialist: record.specialist,
-            title: record.title,
-        };
-        self.record(
-            id,
-            fresh,
-            TranscriptRecord::Message {
-                message: new_message(Role::System, started),
-            },
-        );
-        true
     }
 }
 

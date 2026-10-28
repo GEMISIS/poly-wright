@@ -80,6 +80,10 @@ components:
   - slot: stray
     component: view.agent_status
     bind: { items: [agent] }
+  - slot: levels
+    component: view.table
+    bind: { items: [level] }
+    controllers: [ctl.arrange]
 ";
 
 /// `texts` read as specs, each with its text.
