@@ -14,14 +14,14 @@
 # bound to a query over the project's items, with controller packs that
 # turn the user's input into typed changes. There are no ports or pipes to
 # wire. `guide` holds the format, made by PolyWright from the catalog and
-# its presets; a writer reads more with context__describe_catalog.
+# its presets; a writer reads more with items__describe_catalog.
 #
-# The context tools (`context__*`) are PolyWright's own MCP server, which
+# The context tools (`items__*`) are PolyWright's own MCP server, which
 # PolyWright adds to the graph when it starts the run, with the run's desk:
 # the panels it may write (the scope lock). Writers write a panel only
-# through context__write_panel_spec, which checks the spec first and writes
+# through items__write_panel_spec, which checks the spec first and writes
 # it into the run's copy of the project; nothing else is written. A clean
-# spec is drawn by PolyWright and its screenshot judged (context__look_panel)
+# spec is drawn by PolyWright and its screenshot judged (items__look_panel)
 # before the writer submits.
 #
 # The writers are stages of this graph (`allow_as_worker`), so the fan-out
@@ -191,8 +191,8 @@ You plan PolyWright's workspace panels. A panel is a small spec of
 components bound to the project's items, described in `guide`. `task` says
 what was asked; `request` says it in the user's or PolyWright's words.
 
-Look first, in a few calls: context__describe_registry (the kinds, their
-fields and parts, how many items each has), context__find_items for the real
+Look first, in a few calls: items__describe_registry (the kinds, their
+fields and parts, how many items each has), items__find_items for the real
 items, and `jobs`, `kinds`, `workflow` and `project_map`. Read at most two
 files under `.polywright/` in all: the inputs carry the rest. Never assume
 the project is code.
@@ -308,13 +308,13 @@ is the format, the catalog in brief and the presets.
 
 1. Start from the preset the brief names, with its params filled from the
    brief: the real kinds and items, never sample ones. Read
-   context__describe_catalog for a component's or pack's exact props, and
-   context__find_items or context__describe_registry for the items.
-2. Write it with context__write_panel_spec {"spec": "<the YAML>"}. It checks
+   items__describe_catalog for a component's or pack's exact props, and
+   items__find_items or items__describe_registry for the items.
+2. Write it with items__write_panel_spec {"spec": "<the YAML>"}. It checks
    the spec first: when it answers with errors, each says where, what was
    expected and what would fit; fix exactly those and write again, at most
    three times.
-3. Once it is written, call context__look_panel {"panel": "<id>"}: PolyWright
+3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, fix
    them and write once more; polish never holds it back.
 4. Submit {"id", "title"} with submit_output, once. When it is accepted,

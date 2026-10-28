@@ -188,7 +188,7 @@ fn a_new_project_s_designer_writes_its_starting_panels_which_land_with_its_task(
         context(&request, "scope")
     );
     // Its graph serves it the context tools.
-    assert_eq!(request.graph["mcp_servers"][0]["name"], "context");
+    assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
     // The Panels step follows its stages.
     for stage in ["write", "summary"] {
         h.rig.backend.emit(

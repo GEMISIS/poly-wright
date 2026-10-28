@@ -163,6 +163,13 @@ fn rpc(site: &ContextSite, lines: &str) -> Vec<Value> {
 }
 
 #[test]
+fn the_servers_tools_never_look_like_leviaths_own_context_tools() {
+    // Leviath answers every tool named `context_…` itself, before any server
+    // sees it, so a server named like that would have all its calls refused.
+    assert!(!format!("{SERVER}__describe_registry").starts_with("context_"));
+}
+
+#[test]
 fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
     let f = fixture();
     let answers = rpc(
@@ -209,7 +216,7 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
     assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 7);
     assert_eq!(tool_names(Access::Read), READ_TOOLS);
     // Its tools are named as a stage lists them.
-    assert_eq!(tool_name("read_item"), "context__read_item");
+    assert_eq!(tool_name("read_item"), "items__read_item");
     assert_eq!(
         f.site.args(),
         [
@@ -244,7 +251,7 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         "a media stage stays"
     );
     assert_eq!(graph["stages"][2]["tools"], json!(["submit_output"]));
-    assert_eq!(graph["tool_permissions"]["context__read_item"], "allow");
+    assert_eq!(graph["tool_permissions"]["items__read_item"], "allow");
     // A second server goes beside the first.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);

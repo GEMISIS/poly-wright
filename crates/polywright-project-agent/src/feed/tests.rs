@@ -145,7 +145,7 @@ fn an_item_agent_gets_its_desk_and_the_context_tools() {
     assert!(desk.scope.mutate_items.contains("shot/opening"));
     assert_eq!(graph["mcp_servers"][0]["name"], crate::context_mcp::SERVER);
     let tools = graph["stages"][0]["tools"].as_array().unwrap();
-    assert!(tools.contains(&json!("context__propose_create")));
+    assert!(tools.contains(&json!("items__propose_create")));
     assert!(
         context[0].1.contains("Also in your context"),
         "{}",
@@ -168,7 +168,7 @@ fn an_item_agent_gets_its_desk_and_the_context_tools() {
         .give_context(&task(), (&reader, &args), copy, &mut Vec::new(), &mut graph);
     assert_eq!(desk_of(&unit).unwrap().scope, RunScope::default());
     let tools = graph["stages"][0]["tools"].as_array().unwrap();
-    assert!(!tools.contains(&json!("context__propose_create")));
+    assert!(!tools.contains(&json!("items__propose_create")));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn a_selection_on_one_item_makes_a_slice_run() {
     );
     assert!(desk.scope.create_kinds.is_empty());
     let tools = graph["stages"][0]["tools"].as_array().unwrap();
-    assert!(tools.contains(&json!("context__propose_replacement")));
+    assert!(tools.contains(&json!("items__propose_replacement")));
     // No slice: two items, no selection, a selection that doesn't read, a
     // region of nothing the item has, an item that isn't there.
     let store = unit.service.model();

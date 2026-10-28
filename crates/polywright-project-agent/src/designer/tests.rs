@@ -144,9 +144,9 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
     assert_eq!(desk.workspace.as_deref(), Some(request.workdir.as_path()));
     // Its graph serves it the designer's tools, and nothing to propose.
     let tools = request.graph["stages"][0]["tools"].to_string();
-    assert!(tools.contains("context__look_panel"), "{tools}");
-    assert!(!tools.contains("context__propose_create"), "{tools}");
-    assert_eq!(request.graph["mcp_servers"][0]["name"], "context");
+    assert!(tools.contains("items__look_panel"), "{tools}");
+    assert!(!tools.contains("items__propose_create"), "{tools}");
+    assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
     // A look its writer asks for is answered, once: with no camera, at
     // once.
     assert!(unit.service.designing(&task));

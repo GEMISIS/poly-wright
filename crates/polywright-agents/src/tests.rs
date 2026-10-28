@@ -3034,9 +3034,9 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     let words = prompt_words(writer);
     for phrase in [
         "Start from the preset the brief names",
-        "context__write_panel_spec",
+        "items__write_panel_spec",
         "at most three times",
-        "context__look_panel",
+        "items__look_panel",
         "write once more; polish never holds it back",
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");

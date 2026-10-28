@@ -67,7 +67,7 @@ pub fn own_program() -> PathBuf {
 pub const COMMAND: &str = "context-mcp";
 
 /// The server's name, which Leviath puts before its tools'.
-pub const SERVER: &str = "context";
+pub const SERVER: &str = "items";
 
 /// The tools that read.
 pub const READ_TOOLS: [&str; 5] = [

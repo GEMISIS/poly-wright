@@ -138,7 +138,7 @@ fn assert_music_is_held_to_its_brief(graph: &Value) {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|tool| !tool.as_str().unwrap().starts_with("context__"))
+        .filter(|tool| !tool.as_str().unwrap().starts_with("items__"))
         .collect();
     assert_eq!(
         json!(own),
