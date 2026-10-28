@@ -97,6 +97,9 @@ pub(crate) struct Panels {
     slices: Vec<(String, SliceNews)>,
     /// Creations not yet given to the views: panel, kind, key.
     created: Vec<(String, String, String)>,
+    /// The panels refused something since the views last heard, so a
+    /// creation they wait on may never come.
+    refused: BTreeSet<String>,
     /// Pictures decoded, not yet uploaded.
     pictures: Vec<PictureArrival>,
     /// Videos' still frames decoded, not yet uploaded.
@@ -154,6 +157,7 @@ impl Panels {
                 self.model_changed = true;
             }
             PanelEvent::Refused { panel, errors } => {
+                self.refused.insert(panel.clone());
                 let kept = self.refusals.entry(panel).or_default();
                 kept.extend(errors);
                 let over = kept.len().saturating_sub(MAX_REFUSALS);
@@ -288,6 +292,11 @@ impl Panels {
     /// The creations since the last call.
     pub(crate) fn take_created(&mut self) -> Vec<(String, String, String)> {
         std::mem::take(&mut self.created)
+    }
+
+    /// The panels refused something since the last call.
+    pub(crate) fn take_refused(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.refused)
     }
 
     /// The layers and tracks since the last call.

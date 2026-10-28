@@ -52,6 +52,29 @@ pub fn pane_widths(total: f32, gap: f32, ratio: f32) -> (f32, f32) {
     (first, room - first)
 }
 
+/// Where the layout keeps its own view state (which tab each tab row
+/// shows) among the components' states: a key no instance id can be
+/// (instance ids are slot names and spec places, never with a NUL), so a
+/// component's state can't collide with it.
+pub const LAYOUT_STATE: &str = "\0layout";
+
+/// Remember tab `at` for the tab row `path` in the layout's state `slot`,
+/// whatever was there: anything that isn't the layout's own shape (a
+/// saved state from elsewhere) is replaced, never indexed into.
+pub fn set_tab(slot: &mut Value, path: &str, at: usize) {
+    let mut layout = match slot.take() {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    let mut tabs = match layout.remove("tabs") {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    tabs.insert(path.to_owned(), json!(at));
+    layout.insert("tabs".to_owned(), Value::Object(tabs));
+    *slot = Value::Object(layout);
+}
+
 /// How many columns of at least `least` fit in `width` with `gap`
 /// between, at most `asked`, at least one.
 pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize {
@@ -271,7 +294,7 @@ impl PanelView {
         let mut at = self
             .state
             .components
-            .get("layout")
+            .get(LAYOUT_STATE)
             .and_then(|layout| layout.get("tabs")?.get(path))
             .and_then(Value::as_u64)
             .map_or(0, |at| at as usize)
@@ -282,9 +305,9 @@ impl PanelView {
             let layout = self
                 .state
                 .components
-                .entry("layout".to_owned())
-                .or_insert_with(|| json!({}));
-            layout["tabs"][path] = json!(at);
+                .entry(LAYOUT_STATE.to_owned())
+                .or_insert(Value::Null);
+            set_tab(layout, path, at);
         }
         ui.add_space(theme.gap);
         if let Some(tab) = tabs.get(at) {
@@ -597,7 +620,7 @@ impl PanelView {
                 component: instance.id.clone(),
                 ..run
             }));
-            self.pending.extend(output.pending_create);
+            self.wait_on(output.pending_create);
         }
         if changed.is_empty() {
             return false;

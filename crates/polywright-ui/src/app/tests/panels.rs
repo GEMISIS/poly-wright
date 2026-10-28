@@ -441,12 +441,26 @@ fn approvals_runs_and_refusals_have_their_controls() {
     let mut rig = rig_with(hosted(Vec::new()));
     let panel = || "brand".to_owned();
     for run in [1, 2] {
+        let mut ask = ask(run, run == 1);
+        if run == 1 {
+            // Where and how it runs shows on its card; variables by name.
+            ask.cwd = Some("tools".to_owned());
+            ask.env = [("MODE", "fast"), ("API_URL", "http://x")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into();
+            ask.timeout_s = Some(30);
+            ask.scripts = vec!["scripts/build.sh".to_owned()];
+        }
         rig.emit(Event::Panel(PanelEvent::Approval {
             panel: panel(),
-            ask: ask(run, run == 1),
+            ask,
         }));
     }
     settle(&mut rig);
+    assert!(
+        rig.has_label("in tools · sets API_URL, MODE · stops after 30s · runs scripts/build.sh")
+    );
+    assert!(!rig.has_label_containing("http://x"), "no values");
     panel_commands(&rig);
     rig.click(&format!("{ALWAYS_ALLOW} Tests"));
     let sent = panel_commands(&rig);

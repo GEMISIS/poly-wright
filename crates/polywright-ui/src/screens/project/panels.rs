@@ -140,6 +140,11 @@ impl PanelViews {
                 }
             }
         }
+        for panel in panels.take_refused() {
+            if let Some(page) = self.pages.get_mut(&panel) {
+                page.view.creates_refused();
+            }
+        }
         for (panel, kind, key) in panels.take_created() {
             if let Some(page) = self.pages.get_mut(&panel) {
                 page.view.item_created(&kind, &key);
@@ -658,8 +663,31 @@ fn conflict_options(ui: &mut Ui, card: &ConflictCard, chosen: &mut Option<String
     }
 }
 
-/// A run waiting for approval: what it runs, and Run once, Always allow
-/// (two-way commands only) and Deny. The answer, when one was pressed.
+/// Where and how a run runs, in one line for its approval strip: its
+/// folder, the names of the variables it adds (never their values), its
+/// time limit, and the scripts "Always allow" is pinned to. `None` when it
+/// runs at the root with nothing else to say.
+pub(crate) fn run_context(ask: &RunAsk) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(cwd) = &ask.cwd {
+        parts.push(format!("in {cwd}"));
+    }
+    if !ask.env.is_empty() {
+        let names: Vec<&str> = ask.env.keys().map(String::as_str).collect();
+        parts.push(format!("sets {}", names.join(", ")));
+    }
+    if let Some(seconds) = ask.timeout_s {
+        parts.push(format!("stops after {seconds}s"));
+    }
+    if !ask.scripts.is_empty() {
+        parts.push(format!("runs {}", ask.scripts.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A run waiting for approval: what it runs and where, and Run once,
+/// Always allow (two-way commands only) and Deny. The answer, when one was
+/// pressed.
 fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
     let p = colors(ui);
     let text = format!("Run “{}”?", ask.title);
@@ -691,6 +719,9 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
             verdict = Some(RunVerdict::Deny);
         }
     });
+    if let Some(context) = run_context(ask) {
+        ui.label(Text::Caption.color(context, p.text_tertiary));
+    }
     verdict
 }
 
