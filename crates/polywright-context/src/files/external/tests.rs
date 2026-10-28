@@ -104,6 +104,22 @@ fn a_write_we_expected_is_ours() {
 }
 
 #[test]
+fn a_write_we_expected_that_another_overwrote_is_forgotten() {
+    let p = project();
+    drawn(&p);
+    let blue = png(4, 4, BLUE);
+    p.file(PATH, &blue);
+    p.store.expect_writes(&[PATH.to_owned()]);
+    // Another program writes the file before the watcher looks.
+    p.file(PATH, &png(4, 4, [0, 255, 0, 255]));
+    assert!(!p.store.check_item_files(MIRA).edits[0].ours);
+    assert!(p.store.watch().expected.is_empty());
+    // So the file coming back to what we wrote is not taken as ours.
+    p.file(PATH, &blue);
+    assert!(!p.store.check_item_files(MIRA).edits[0].ours);
+}
+
+#[test]
 fn the_watchers_paths_check_only_those_files() {
     let p = project();
     drawn(&p);

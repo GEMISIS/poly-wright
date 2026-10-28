@@ -186,7 +186,7 @@ impl RunVersions {
     /// Guard `envelope` by the version the run's own changes left its item
     /// at, when they changed it and it is guarded at all.
     pub fn guard(&self, envelope: &mut Envelope) {
-        let left = self.0.get(envelope.mutation.subject());
+        let left = self.0.get(envelope.mutation.subject().trim());
         if let (Some(version), Some(_)) = (left, envelope.base_version) {
             envelope.base_version = Some(*version);
         }
@@ -570,6 +570,24 @@ mod tests {
         let run = StagedRun::new(folder.path(), "r1");
         std::fs::create_dir_all(run.dir().join(DESK_FILE)).unwrap();
         assert!(run.desk().is_err());
+    }
+
+    #[test]
+    fn a_run_s_own_change_guards_its_next_however_the_key_is_padded() {
+        let mut versions = RunVersions::default();
+        versions.applied(&crate::store::Applied {
+            versions: [("shot/a".to_owned(), 3)].into(),
+            ..Default::default()
+        });
+        let Staged::Proposal { envelope, .. } = proposal() else {
+            panic!();
+        };
+        let mut padded = *envelope;
+        if let Mutation::SetField { item, .. } = &mut padded.mutation {
+            *item = " shot/a ".to_owned();
+        }
+        versions.guard(&mut padded);
+        assert_eq!(padded.base_version, Some(3));
     }
 
     #[test]

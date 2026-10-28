@@ -265,7 +265,18 @@ impl Store {
         sha256: String,
         report: &mut Report,
     ) {
-        let ours = self.watch().expected.get(path) == Some(&sha256);
+        let ours = {
+            let mut watch = self.watch();
+            let expected = watch.expected.get(path).cloned();
+            // A write of ours that another overwrote is not coming back.
+            if expected
+                .as_ref()
+                .is_some_and(|expected| *expected != sha256)
+            {
+                watch.expected.remove(path);
+            }
+            expected == Some(sha256.clone())
+        };
         let (actor, origin) = match ours {
             true => (Actor::System, Origin::System),
             false => (Actor::External, Origin::Watcher),

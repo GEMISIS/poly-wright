@@ -185,8 +185,12 @@ impl ItemStore for FsItems {
                 lint::order_fields(&mut kind, &lint::file_order(&text));
                 // And a choice its description spells out is a dropdown, but
                 // only when every value its items hold is one of the choices.
-                let items = read_records::<ItemRecord>(&self.items_dir(&kind.id), "item");
+                // The items are read only for a kind that spells one out.
+                let items = std::cell::OnceCell::new();
                 let fits = |field: &str, options: &[String]| {
+                    let items = items.get_or_init(|| {
+                        read_records::<ItemRecord>(&self.items_dir(&kind.id), "item")
+                    });
                     items.as_ref().is_ok_and(|items| {
                         items.iter().all(|(_, item)| {
                             item.fields.get(field).is_none_or(|value| {
