@@ -164,6 +164,7 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

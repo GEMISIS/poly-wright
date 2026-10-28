@@ -7,7 +7,8 @@
 # Each writer:
 #
 # describe_catalog + a preset -> write_panel_spec -> check_panel_spec
-#   (errors: fix, at most three rounds) -> look_panel
+#   (errors: make each one's suggested edit; its answer counts the
+#   rounds left, three in all) -> look_panel
 #   (blocking: fix and write once more) -> submit
 #
 # A panel is a small YAML spec: components from PolyWright's catalog, each
@@ -311,9 +312,11 @@ is the format, the catalog in brief and the presets.
    items__describe_catalog for a component's or pack's exact props, and
    items__find_items or items__describe_registry for the items.
 2. Write it with items__write_panel_spec {"spec": "<the YAML>"}. It checks
-   the spec first: when it answers with errors, each says where, what was
-   expected and what would fit; fix exactly those and write again, at most
-   three times.
+   the spec first, against `guide`'s Layout and Selections syntax: when it
+   answers with errors, each says where, and its `suggestions` hold the
+   exact edit that fixes it. Make exactly those edits, all of them, and
+   write again. `rounds_left` says how many rounds of fixes you have left
+   (three in all); at 0, write once more and then submit.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, fix
    them and write once more; polish never holds it back.

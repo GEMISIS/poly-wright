@@ -53,6 +53,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         from: vec![key("character/mira")],
         target: target.map(key),
         slot: None,
+        count: None,
         prompt: "Draw it".to_string(),
         animation: None,
         makes: Vec::new(),
@@ -165,6 +166,47 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
             file: RunFile::Artifact("frame".to_string()),
         }
     ));
+}
+
+#[test]
+fn fewer_files_than_were_asked_for_are_reported_short() {
+    // Six tiles asked for, one made: it lands, and is said to be short.
+    let (unit, _) = rig();
+    let mut tiles = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    tiles.slot = Some("boards".to_string());
+    tiles.count = Some(6);
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let made = vec![output("tiles", "tiles.png", "image/png")];
+    let mut result = result(made.clone());
+    unit.service
+        .keep_outputs(&record(tiles.clone()), &TaskStatus::Succeeded, &mut result)
+        .say(&TaskStatus::Succeeded, &mut result);
+    let short = "Short: 1 of the 6 files asked for shot/opening's boards were made. Ask for the \
+                 rest again, one piece a file.";
+    assert_eq!(result.notes, [short]);
+    assert!(result.summary.ends_with(short), "{}", result.summary);
+    // All of them, or none counted, is nothing to say.
+    let (unit, _) = rig();
+    tiles.count = Some(1);
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    assert_eq!(
+        keep(&unit, &record(tiles.clone()), made.clone()),
+        Vec::<String>::new()
+    );
+    assert_eq!(short_of(&tiles, 0), None);
+    tiles.count = None;
+    assert_eq!(short_of(&tiles, 1), None);
+    tiles.count = Some(6);
+    tiles.slot = None;
+    assert_eq!(short_of(&tiles, 1), None);
+    tiles.slot = Some("boards".to_string());
+    tiles.target = None;
+    assert_eq!(short_of(&tiles, 1), None);
+}
+
+/// What [`short`] says of `plan` with `aimed` files landed.
+fn short_of(plan: &ItemPlan, aimed: u32) -> Option<String> {
+    super::short(plan, aimed)
 }
 
 #[test]

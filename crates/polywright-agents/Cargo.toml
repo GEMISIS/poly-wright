@@ -18,5 +18,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 
+[dev-dependencies]
+# An in-memory model, to check the guide's example against.
+panel-spec = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

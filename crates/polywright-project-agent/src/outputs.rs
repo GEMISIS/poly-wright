@@ -189,7 +189,13 @@ impl Service {
             registry,
         };
         let outputs = result.outputs.clone();
-        let (mut kept, mut landed) = self.land_outputs(&landing, &outputs, &mut result.notes);
+        let (mut kept, mut landed, aimed) =
+            self.land_outputs(&landing, &outputs, &mut result.notes);
+        // Fewer files than were asked for is said, never taken as done.
+        if let Some(short) = short(plan, aimed) {
+            result.notes.push(short.clone());
+            kept.push(short);
+        }
         let mut undrawn = None;
         if let Some(job) = &plan.animation {
             let drawn = self.land_animation(&landing, job, &mut result.notes);
@@ -221,15 +227,17 @@ impl Service {
     }
 
     /// Land each of `outputs` a produced kind takes, then record the items
-    /// they made; a line for each item recorded, saying its files, and how
-    /// many files landed.
+    /// they made; a line for each item recorded, saying its files, how
+    /// many files landed, and how many of them landed in the slot of the
+    /// target the plan aims at.
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
         notes: &mut Vec<String>,
-    ) -> (Vec<String>, usize) {
+    ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
+        let mut aimed = 0;
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
@@ -302,6 +310,9 @@ impl Service {
                         item.parts.retain(|kept| kept.slot != slot);
                     }
                     filled.insert((key.clone(), slot.clone()));
+                    let plan = landing.plan;
+                    let at = plan.target.as_ref() == Some(&key);
+                    aimed += u32::from(at && plan.slot.as_deref() == Some(slot.as_str()));
                     item.parts.push(part);
                     landed += 1;
                 }
@@ -320,7 +331,7 @@ impl Service {
                 kept.push(format!("Kept as {key}: {files}."));
             }
         }
-        (kept, landed)
+        (kept, landed, aimed)
     }
 
     /// Fetch `output`'s bytes and write them where `key`'s kind keeps
@@ -488,6 +499,19 @@ fn kept_as(
              no {real}"
         )),
     }
+}
+
+/// What a task whose `plan` asked for a count of files in its target's
+/// slot says when only `aimed` of them landed there; `None` when all did,
+/// or none were counted (none landing is [`nothing_landed`]'s).
+fn short(plan: &ItemPlan, aimed: u32) -> Option<String> {
+    let (count, target, slot) = (plan.count?, plan.target.as_ref()?, plan.slot.as_ref()?);
+    (aimed > 0 && aimed < count).then(|| {
+        format!(
+            "Short: {aimed} of the {count} files asked for {target}'s {slot} were made. Ask for \
+             the rest again, one piece a file."
+        )
+    })
 }
 
 /// Why a task whose `plan` makes media failed when none of it landed, from

@@ -14,7 +14,13 @@
 //!   PolyWright's editor, any other in a panel whose spec names it as a
 //!   value (not inside a longer one, nor in a title or a description);
 //! - every job that needs a panel is covered by one that landed, as the
-//!   designer said ([`Jobs::covers`]), for a panel that is there.
+//!   designer said ([`Jobs::covers`]), for a panel that is there;
+//! - every part of a kind of the project's own is shown somewhere: a
+//!   component bound to its items names the part (its binding's `asset`, or
+//!   a prop such as a gallery's `asset`) and takes what the part holds, by
+//!   the catalog's shapes ([`unshown`]); and a tile map bound to an item
+//!   reads its cells from a field the kind has. A level editor whose map
+//!   can't draw the level's layout is a gap, not a panel that passed.
 //!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
@@ -41,9 +47,10 @@ use std::sync::{Arc, PoisonError};
 
 use leviath_core::mime::MimeRegistry;
 use panel_spec::catalog::Catalog;
+use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::MutationKind;
 use panel_spec::spec::{ComponentInstance, PanelSpec};
-use panel_spec::{ItemRef, Source};
+use panel_spec::{Binding, ItemRef, Source};
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::conversation::{
     Answer, ConversationKind, MessageContent, NoticeTone, Question, QuestionOption, Role,
@@ -136,6 +143,117 @@ pub(crate) struct Subjects {
     pub(crate) jobs: Vec<(String, Vec<String>)>,
     /// The kind each link of a kind points at, by kind and link name.
     pub(crate) links: BTreeMap<(String, String), String>,
+    /// The project's own kinds' parts, by kind: each part's name and the
+    /// media types it takes.
+    pub(crate) parts: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// The project's own kinds' field names, by kind; none for a kind
+    /// whose schema names none, whose fields are unknown.
+    pub(crate) fields: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The component that draws a tile map, and the field it reads its cells
+/// from when no prop names one.
+const TILE_MAP: (&str, &str) = ("view.tile_grid", "cells");
+
+/// What the panels `specs` leave unshown of the parts of `subjects`' kinds
+/// ([`Subjects::parts`]), and the tile maps that read their cells from a
+/// field their kind hasn't: a line each.
+fn unshown(catalog: &Catalog, subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
+    let mut shown: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut lines = Vec::new();
+    for (spec, _) in specs {
+        for instance in spec.header.iter().chain(&spec.components) {
+            let bound = instance.bind.as_ref();
+            let kind = bound_kind(spec, instance, &subjects.links);
+            let Some((binding, kind)) = bound.zip(kind) else {
+                continue;
+            };
+            let accepts = instance
+                .component
+                .as_deref()
+                .and_then(|id| catalog.component(id))
+                .map(|component| &component.accepts);
+            let parts = subjects.parts.get(&kind).into_iter().flatten();
+            for (part, mimes) in parts {
+                let named = names_part(spec, instance, part);
+                if named && accepts.is_some_and(|accepts| shows(accepts, mimes)) {
+                    shown.insert((kind.clone(), part.clone()));
+                }
+            }
+            lines.extend(cells_unread(spec, instance, (binding, &kind), subjects));
+        }
+    }
+    for (kind, parts) in &subjects.parts {
+        for (part, mimes) in parts {
+            if !shown.contains(&(kind.clone(), part.clone())) {
+                lines.push(format!(
+                    "The {kind}'s {part} part ({}) is shown in no panel: no component that \
+                     shows it is bound to it.",
+                    mimes.join(", ")
+                ));
+            }
+        }
+    }
+    lines
+}
+
+/// Whether `instance` in `spec` names the part `part`: its binding's (or
+/// its named binding's) `asset`, or a prop of its own or its binding's.
+fn names_part(spec: &PanelSpec, instance: &ComponentInstance, part: &str) -> bool {
+    let binding = instance.bind.as_ref().map(|binding| match &binding.source {
+        Source::Named(name) => spec.bindings.get(name).unwrap_or(binding),
+        _ => binding,
+    });
+    let asset = binding.and_then(|binding| binding.asset.as_deref()) == Some(part);
+    let props = instance.props.values().chain(
+        binding
+            .into_iter()
+            .flat_map(|binding| binding.props.values()),
+    );
+    asset || props.into_iter().any(|value| value.as_str() == Some(part))
+}
+
+/// Whether a component that accepts `accepts` shows a file of one of
+/// `mimes`: one, or one of each of many items.
+fn shows(accepts: &Shape, mimes: &[String]) -> bool {
+    mimes.iter().any(|mime| {
+        let one = Shape::asset(mime);
+        let many = Shape::collection(one.clone());
+        matches(accepts, &one).is_ok() || matches(accepts, &many).is_ok()
+    })
+}
+
+/// The gap of a tile map `instance` in `spec`, bound by `binding` to an
+/// item of `kind` (not to one of its files), whose cells field `kind` hasn't, when it is
+/// one.
+fn cells_unread(
+    spec: &PanelSpec,
+    instance: &ComponentInstance,
+    (binding, kind): (&Binding, &str),
+    subjects: &Subjects,
+) -> Option<String> {
+    let (component, default) = TILE_MAP;
+    if instance.component.as_deref() != Some(component) {
+        return None;
+    }
+    let fields = subjects
+        .fields
+        .get(kind)
+        .filter(|fields| !fields.is_empty())?;
+    let props = instance
+        .props
+        .get("cells_from")
+        .or_else(|| binding.props.get("cells_from"));
+    let field = props.and_then(Value::as_str).unwrap_or(default);
+    let on_a_file = binding.asset.is_some();
+    (!on_a_file && !fields.contains(field)).then(|| {
+        let slot = instance.slot.as_deref().unwrap_or("header");
+        format!(
+            "The {kind}'s tile map ({slot} in {}) reads its cells from the field {field}, which \
+             a {kind} hasn't: it draws no {kind}'s layout.",
+            spec.panel_id
+        )
+    })
 }
 
 /// The kind of the items `instance` in `spec` is bound to: its binding's
@@ -238,6 +356,7 @@ pub(crate) fn gaps(
     covers: &BTreeMap<String, Vec<String>>,
 ) -> Vec<String> {
     let catalog = Catalog::builtin();
+    let unshown = unshown(&catalog, subjects, specs);
     let mut edited: BTreeSet<String> = BTreeSet::new();
     let mut dispatched: BTreeSet<String> = BTreeSet::new();
     let mut ids: BTreeSet<&str> = BTreeSet::new();
@@ -272,6 +391,7 @@ pub(crate) fn gaps(
             lines.push(format!("The file {file} is editable in no panel."));
         }
     }
+    lines.extend(unshown);
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -386,24 +506,31 @@ impl Service {
             .map(|plan| plan.code.into_iter().flat_map(|code| code.files).collect())
             .unwrap_or_default();
         let files = needing_a_panel(&self.project.root, files);
-        let links = self
-            .kinds()
-            .map(|(catalog, _)| {
-                let mut links = BTreeMap::new();
-                for kind in catalog.kinds() {
-                    for link in &kind.refs {
-                        if let Some(to) = &link.kind {
-                            let key = (kind.id.to_string(), link.name.clone());
-                            links.insert(key, to.to_string());
-                        }
-                    }
+        let kinds = self.seen().kinds;
+        let mut subjects = Subjects::default();
+        let catalog = self.kinds().map(|(catalog, _)| catalog).ok();
+        for kind in catalog.iter().flat_map(|catalog| catalog.kinds()) {
+            let id = kind.id.to_string();
+            for link in &kind.refs {
+                if let Some(to) = &link.kind {
+                    let key = (id.clone(), link.name.clone());
+                    subjects.links.insert(key, to.to_string());
                 }
-                links
-            })
-            .unwrap_or_default();
+            }
+            if !kinds.contains(&id) {
+                continue;
+            }
+            let parts = kind.parts.iter();
+            let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
+            subjects.parts.insert(id.clone(), parts.collect());
+            // A kind whose schema names no fields has an empty set: unknown.
+            let schema = kind.fields.iter();
+            let fields = schema.filter_map(|schema| schema["properties"].as_object());
+            let names = fields.flat_map(|fields| fields.keys().cloned());
+            subjects.fields.insert(id, names.collect());
+        }
         Subjects {
-            links,
-            kinds: self.seen().kinds,
+            kinds,
             agents: self
                 .project_specialists()
                 .into_iter()
@@ -417,6 +544,7 @@ impl Service {
                 .filter(|job| job.need == Need::Panel)
                 .map(|job| (job.id.clone(), job.agents.clone()))
                 .collect(),
+            ..subjects
         }
     }
 

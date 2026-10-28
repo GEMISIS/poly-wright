@@ -6,7 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::ops::{
     Artifact, Artifacts, Cost, FinalOutput, ResultData, StageName, StoredPart, StoredParts,
-    ToolCallData,
+    ToolCallData, TreeCost,
 };
 
 fn task() -> TaskId {
@@ -207,7 +207,42 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
             cost_priced_usd: None,
             unpriced_calls: 0,
         },
+        tree: None,
     }
+}
+
+#[test]
+fn a_fan_outs_cost_is_its_whole_trees() {
+    // The panel designer's own run spent a little; its writers, runs of
+    // their own below it, spent the rest.
+    let mut run = result(RunStatus::Complete, Some("Wrote them"), None);
+    run.tree = Some(TreeCost {
+        cost: Cost {
+            cost_usd: Some("0.85".into()),
+            cost_priced_usd: None,
+            unpriced_calls: 0,
+        },
+    });
+    assert_eq!(task_result(&run).cost_micros, Some(850_000));
+    // A tree with a call unpriced has no cost, as a run would.
+    run.tree = Some(TreeCost {
+        cost: Cost {
+            cost_usd: None,
+            cost_priced_usd: Some("0.5".into()),
+            unpriced_calls: 1,
+        },
+    });
+    assert_eq!(task_result(&run).cost_micros, None);
+    // As Leviath answers it.
+    let data: ResultData = serde_json::from_str(&COMPOSED.replace(
+        r#""cost": { "costUsd": "0.189083" }"#,
+        r#""cost": { "costUsd": "0.1" }, "tree": { "cost": { "costUsd": "0.189083" } }"#,
+    ))
+    .expect("result");
+    assert_eq!(
+        task_result(&data.run.expect("run")).cost_micros,
+        Some(189_083)
+    );
 }
 
 #[test]

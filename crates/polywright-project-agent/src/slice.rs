@@ -632,6 +632,7 @@ pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> Dispatc
         ambiguous: false,
         animation: None,
         slot: None,
+        count: None,
     }
 }
 

@@ -23,7 +23,9 @@
 //!   on; one that passes is staged with its base version pinned, and
 //!   placed when the run is over.
 //! - **Panels:** `check_panel_spec` checks a spec against the catalog and
-//!   the model; `write_panel_spec` writes it into the run's copy of the
+//!   the model, each problem with the edit that fixes it and, while there
+//!   are problems, how many rounds of fixes the writer has left
+//!   (`spec_fixes`); `write_panel_spec` writes it into the run's copy of the
 //!   project, only for the panels the run was given and as many new ones
 //!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
 //!   a written panel and judge its screenshot, and waits for the verdict
@@ -48,6 +50,7 @@ use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
 use crate::look_desk::{self, LOOK_POLL, LOOK_WAIT, LookRequest, Looked, panel_hash};
+use crate::spec_fixes::{Rounds, coach};
 
 /// The MCP version answered when a client offers none.
 pub const PROTOCOL: &str = "2024-11-05";
@@ -373,9 +376,11 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             .and_then(|query| run.store.find_items(&query).map(answered).map_err(failed)),
         "read_item" => read_item(&mut run, args),
         "read_asset" => read_asset(&run, args),
-        "check_panel_spec" => {
-            check_panel(&run, args).map(|(_, errors)| answered(json!({"errors": errors})))
-        }
+        "check_panel_spec" => check_panel(&run, args).map(|(file, errors)| {
+            let clean = errors.is_empty();
+            let answer = json!({"errors": errors});
+            answered(Rounds::new(run.staged.dir()).answer(&file.id, answer, clean))
+        }),
         "write_panel_spec" => write_panel(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
@@ -677,8 +682,11 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
     let file = polywright_core::panel::from_text(&text)
         .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
     let errors = match panel_spec::yaml::parse_panel(&text) {
-        Ok(spec) => panel_spec::validate::validate(&spec, &Catalog::builtin(), &run.store),
-        Err(error) => vec![error],
+        Ok(spec) => {
+            let errors = panel_spec::validate::validate(&spec, &Catalog::builtin(), &run.store);
+            coach(Some(&spec), errors)
+        }
+        Err(error) => coach(None, vec![error]),
     };
     Ok((file, errors))
 }
@@ -771,7 +779,10 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         return Err(refused);
     }
     if !errors.is_empty() {
-        return Ok(answered(json!({"written": false, "errors": errors})));
+        let answer = json!({"written": false, "errors": errors});
+        return Ok(answered(
+            Rounds::new(run.staged.dir()).answer(&file.id, answer, false),
+        ));
     }
     let path =
         polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;

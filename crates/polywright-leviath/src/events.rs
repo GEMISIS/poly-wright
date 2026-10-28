@@ -188,10 +188,19 @@ pub fn task_result(result: &RunResult) -> TaskResult {
             })
             .chain(made(result))
             .collect(),
-        cost_micros: result.cost.cost_usd.as_deref().and_then(cost_micros),
+        cost_micros: spent(result),
         areas: Vec::new(),
         beyond_focus: None,
     }
+}
+
+/// What `result`'s run cost, with every run below it (a fan-out's workers,
+/// a specialist's sub-agents), in millionths of a dollar: its tree's
+/// cost, or its own when the answer has no tree; `None` when some call
+/// went unpriced.
+fn spent(result: &RunResult) -> Option<u64> {
+    let cost = result.tree.as_ref().map_or(&result.cost, |tree| &tree.cost);
+    cost.cost_usd.as_deref().and_then(cost_micros)
 }
 
 /// The parts `result`'s media stages made that its answer did not hand

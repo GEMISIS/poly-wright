@@ -9,8 +9,10 @@
 //! window's own GPU device when it shares one, else on a device of its own
 //! made the first time a panel is drawn. Each picture has an egui context
 //! and renderer of its own, so pictures never share state with the window.
-//! Its items' pictures are decoded and uploaded as its views ask for them
-//! by the scene's host.
+//! Its items' files are read as its views ask for them by the scene's
+//! host, at once: pictures, a working copy's layers, sounds' timelines and
+//! videos' frames ([`polywright_project_agent::SceneMedia`]), so a view
+//! shows the project's real media, never a placeholder while it loads.
 //!
 //! A bug in drawing a panel (a picture too big for the GPU, once) fails
 //! just that picture: [`OffscreenCamera::shoot`] catches the panic and
@@ -27,12 +29,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eframe::egui;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor, wgpu};
 use panel_egui::view::ViewHost;
-use panel_egui::{PanelHost, PanelView, Registry, Theme};
+use panel_egui::{FrameRequest, PanelHost, PanelView, Registry, SurfaceKind, Theme};
 use panel_spec::catalog::Catalog;
 use panel_spec::presets::PresetLayers;
+use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
+use polywright_core::worker::TrackInfo;
 use polywright_project_agent::{PanelCamera, Scene};
 use polywright_ui::theme::{self, Appearance};
 use serde_json::Value;
@@ -100,17 +104,28 @@ impl OffscreenCamera {
     }
 }
 
+/// A picture asked for: uploaded, and its pixels.
+type Shown = Option<(egui::TextureHandle, Arc<Raster>)>;
+
+/// A working copy's layer asked for, by item, slot and layer.
+type Layers = BTreeMap<(String, String, String), Option<Arc<Raster>>>;
+
 /// What a panel drawn off screen is given: the scene's model, slices and
-/// pictures, each picture decoded and uploaded the first time a view asks
-/// for it, and kept for the frames after.
+/// media, each file read the first time a view asks for it (a picture
+/// uploaded too), and kept for the frames after.
 pub(crate) struct SceneHost<'a> {
     /// The scene.
     scene: &'a Scene<'a>,
     /// The context the pictures are uploaded to.
     ctx: egui::Context,
-    /// Each picture asked for, by item and slot: its texture, or `None`
-    /// when it has none or it doesn't decode.
-    pictures: RefCell<BTreeMap<(String, String), Option<egui::TextureHandle>>>,
+    /// Each picture asked for, by item and slot; `None` when it has none.
+    pictures: RefCell<BTreeMap<(String, String), Shown>>,
+    /// Each layer asked for, by item, slot and layer.
+    layers: RefCell<Layers>,
+    /// Each sound's or video's timeline asked for, by item and slot.
+    tracks: RefCell<BTreeMap<(String, String), Option<TrackInfo>>>,
+    /// Each video frame asked for, by item, slot and time.
+    frames: RefCell<BTreeMap<(String, String, u64), Shown>>,
 }
 
 impl<'a> SceneHost<'a> {
@@ -120,25 +135,42 @@ impl<'a> SceneHost<'a> {
             scene,
             ctx: ctx.clone(),
             pictures: RefCell::default(),
+            layers: RefCell::default(),
+            tracks: RefCell::default(),
+            frames: RefCell::default(),
         }
     }
 
-    /// The texture of the picture in `slot` of `item`, decoded and uploaded
-    /// now if it hasn't been.
-    fn picture(&self, item: &str, slot: &str) -> Option<egui::TextureHandle> {
+    /// The picture in `slot` of `item`, read and uploaded now if it hasn't
+    /// been.
+    fn picture(&self, item: &str, slot: &str) -> Shown {
         let key = (item.to_owned(), slot.to_owned());
         let mut pictures = self.pictures.borrow_mut();
         let known = pictures.entry(key).or_insert_with(|| {
-            let bytes = (self.scene.pictures)(item, slot)?;
-            let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let picture = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let name = format!("{item}#{slot}");
-            Some(
-                self.ctx
-                    .load_texture(name, picture, egui::TextureOptions::NEAREST),
-            )
+            let raster = self.scene.media.picture(item, slot)?;
+            Some(self.upload(&format!("{item}#{slot}"), raster))
         });
+        known.clone()
+    }
+
+    /// `raster` uploaded as the texture `name`, with its pixels.
+    fn upload(&self, name: &str, raster: Raster) -> (egui::TextureHandle, Arc<Raster>) {
+        let size = [raster.width as usize, raster.height as usize];
+        let picture = egui::ColorImage::from_rgba_unmultiplied(size, &raster.rgba());
+        let texture = self
+            .ctx
+            .load_texture(name, picture, egui::TextureOptions::NEAREST);
+        (texture, Arc::new(raster))
+    }
+
+    /// The timeline of the sound or video in `slot` of `item`, read now if
+    /// it hasn't been.
+    fn track(&self, item: &str, slot: &str) -> Option<TrackInfo> {
+        let key = (item.to_owned(), slot.to_owned());
+        let mut tracks = self.tracks.borrow_mut();
+        let known = tracks
+            .entry(key)
+            .or_insert_with(|| self.scene.media.track(item, slot));
         known.clone()
     }
 }
@@ -158,7 +190,44 @@ impl ViewHost for SceneHost<'_> {
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<egui::TextureId> {
-        self.picture(item, slot).map(|texture| texture.id())
+        self.picture(item, slot).map(|(texture, _)| texture.id())
+    }
+
+    fn raster(&self, item: &str, slot: &str) -> Option<Arc<Raster>> {
+        self.picture(item, slot).map(|(_, raster)| raster)
+    }
+
+    fn layer_raster(&self, item: &str, slot: &str, layer: &str) -> Option<Arc<Raster>> {
+        let key = (item.to_owned(), slot.to_owned(), layer.to_owned());
+        let mut layers = self.layers.borrow_mut();
+        let known = layers
+            .entry(key)
+            .or_insert_with(|| self.scene.media.layer(item, slot, layer).map(Arc::new));
+        known.clone()
+    }
+
+    fn waveform(&self, item: &str, slot: &str, buckets: usize) -> Option<Vec<f32>> {
+        self.track(item, slot)?.peaks_in(buckets)
+    }
+
+    fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
+        self.track(item, slot)?.duration_ms
+    }
+
+    /// A video's frame at its playhead; a preview, a model and a page have
+    /// nothing to show headless.
+    fn frame(&self, request: &FrameRequest<'_>) -> Option<egui::TextureId> {
+        let slot = request
+            .slot
+            .filter(|_| request.kind == SurfaceKind::Video)?;
+        let (source, at) = (request.source, request.position_ms);
+        let key = (source.to_owned(), slot.to_owned(), at);
+        let mut frames = self.frames.borrow_mut();
+        let known = frames.entry(key).or_insert_with(|| {
+            let frame = self.scene.media.frame(source, slot, at)?;
+            Some(self.upload(&format!("{source}#{slot}@{at}"), frame))
+        });
+        known.as_ref().map(|(texture, _)| texture.id())
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
@@ -170,8 +239,8 @@ impl ViewHost for SceneHost<'_> {
     }
 
     fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
-        let [width, height] = self.picture(item, slot)?.size();
-        Some([width as u32, height as u32])
+        let (_, raster) = self.picture(item, slot)?;
+        Some([raster.width, raster.height])
     }
 }
 

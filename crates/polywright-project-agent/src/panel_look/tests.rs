@@ -38,7 +38,7 @@ impl PanelCamera for FakeCamera {
             .map(|binding| (scene.slices)(binding, &state))
             .filter(|slice| !matches!(slice, ModelSlice::Empty { .. }))
             .count();
-        let picture = (scene.pictures)("character/mira", "sheet").is_some();
+        let picture = scene.media.picture("character/mira", "sheet").is_some();
         let first = self.seen.lock().unwrap().is_empty();
         self.seen.lock().unwrap().push((resolved, picture));
         // A failing camera still draws the panel with items.
@@ -141,9 +141,9 @@ fn a_look_a_writer_asks_for_is_drawn_with_items_and_without_kept_and_judged() {
     let (unit, camera) = story(Ok(b"empty".to_vec()), vec![reply(REPAIR)]);
     let (work, request) = asked(true);
     let verdict = judged(&unit, work.path(), &request);
-    // With items both bindings resolve; empty, neither. (The rig's store
-    // reads no files, so it has no pictures.)
-    assert_eq!(*camera.seen.lock().unwrap(), [(2, false), (0, false)]);
+    // With items both bindings resolve, and Mira's sheet is read from its
+    // file; empty, neither.
+    assert_eq!(*camera.seen.lock().unwrap(), [(2, true), (0, false)]);
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
     assert_eq!(
@@ -216,12 +216,17 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     assert_eq!(judged(&unit, work.path(), &again("a")).judged, Judged::Good);
     assert_eq!(
         judged(&unit, work.path(), &again("b")),
-        LookVerdict::unjudged("b", "Muse didn't judge it")
+        LookVerdict::unjudged("b", "Muse's answer wasn't a critique: \"I can't tell.\"")
     );
-    assert_eq!(
-        judged(&unit, work.path(), &again("c")),
-        LookVerdict::unjudged("c", "Muse didn't judge it")
+    let down = judged(&unit, work.path(), &again("c"));
+    assert_eq!(down.judged, Judged::Unjudged);
+    assert!(
+        down.summary
+            .starts_with("couldn't judge: Muse couldn't be asked: "),
+        "{}",
+        down.summary
     );
+    assert!(down.summary.contains("down"), "{}", down.summary);
     assert_eq!(unit.rig.reasoner.request_count(), 3);
     // A Muse that doesn't answer within the budget is given up on.
     unit.rig.reasoner.push(Step {
@@ -231,8 +236,41 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     unit.service.look_budget_ms.store(20, Ordering::SeqCst);
     assert_eq!(
         judged(&unit, work.path(), &again("d")),
-        LookVerdict::unjudged("d", "Muse didn't judge it in time")
+        LookVerdict::unjudged("d", TOO_SLOW)
     );
+    assert_eq!(
+        LookVerdict::unjudged("d", TOO_SLOW).summary,
+        "couldn't judge: Muse didn't answer in time"
+    );
+}
+
+#[test]
+fn a_reply_that_is_no_critique_is_quoted_in_why() {
+    assert_eq!(
+        unparsed("  "),
+        format!(
+            "Muse answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
+        )
+    );
+    let long = "é".repeat(QUOTED + 5);
+    let said = unparsed(&long);
+    assert!(
+        said.ends_with(&format!("{}...\"", "é".repeat(QUOTED))),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_judge_is_told_runtime_and_empty_states_are_not_the_specs_to_fix() {
+    for words in [
+        "\"Loading...\"",
+        "\"Nothing here to ask about yet\"",
+        "runtime and empty states",
+        "which shows the project's real data",
+        "Never ask for such a state's words to be changed",
+    ] {
+        assert!(RUBRIC.contains(words), "{words}");
+    }
 }
 
 #[test]
@@ -411,28 +449,4 @@ fn the_look_is_told_which_components_the_panel_has() {
     assert_eq!(outline(&many).split(", ").count(), OUTLINE_CAP);
     // And is asked to name them.
     assert!(RUBRIC.contains("names the component it is about by its slot"));
-}
-
-#[test]
-fn a_picture_is_read_from_its_item_s_part_as_it_shows_now() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(".polywright")).unwrap();
-    let items = polywright_context::backend::FsItems::new(dir.path());
-    for kind in crate::tests::kinds::story_kinds() {
-        items.save_kind(&kind).unwrap();
-    }
-    let mut png = Vec::new();
-    image::RgbaImage::new(2, 2)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .unwrap();
-    std::fs::create_dir_all(dir.path().join("art")).unwrap();
-    std::fs::write(dir.path().join("art/mira.png"), &png).unwrap();
-    let mut mira = ItemRecord::new(key("character/mira").kind, key("character/mira").id);
-    mira.parts
-        .push(part("sheet", "art/mira.png", "image/png", &png));
-    items.save_item(&mira).unwrap();
-    let store = polywright_context::Store::new(Arc::new(items));
-    let shown = picture(&store, "character/mira", "sheet").unwrap();
-    assert!(shown.starts_with(b"\x89PNG"));
-    assert!(picture(&store, "character/nobody", "sheet").is_none());
 }

@@ -267,6 +267,10 @@ pub struct ItemPlan {
     /// lands nothing there did not do its job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+    /// How many files its `slot` was asked for, when it keeps many: a run
+    /// that lands fewer there is reported short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
     /// What it was asked for.
     #[serde(default)]
     pub prompt: String,
@@ -796,6 +800,7 @@ mod tests {
                 from: vec![key("character/mira")],
                 target: Some(key("shot/opening")),
                 slot: Some("frame".to_string()),
+                count: None,
                 prompt: "Draw the opening shot".to_string(),
                 animation: None,
                 makes: vec!["image/*".to_string()],

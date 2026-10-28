@@ -618,15 +618,30 @@ impl Service {
         });
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
-        if !media.slot.trim().is_empty() {
-            args.task.push_str(&format!(
-                "\n\nIt fills the item's {} part.",
-                media.slot.trim()
-            ));
+        if let Some(slot) = args.slot.clone() {
+            args.count = self.piece_count(media, &slot);
+            args.task.push_str(&fills(&slot, args.count));
+            if let Some(count) = args.count {
+                args.acceptance
+                    .push(format!("{count} separate files in the item's {slot} part"));
+            }
         }
         self.launch_part(part, args, definition, Vec::new())
             .map(drop)
             .map_err(|why| format!("couldn't start: {why}"))
+    }
+
+    /// How many files `media` makes for the item's `slot`: its units, when
+    /// the slot keeps many pictures, one per piece (six tiles are six
+    /// files); `None` for one file, for an animation's frames, a sound's
+    /// seconds, and a slot the item's kind doesn't have.
+    pub(crate) fn piece_count(&self, media: &SliceMedia, slot: &str) -> Option<u32> {
+        let (catalog, _) = self.kinds().ok()?;
+        let (kind, _) = media.item.split_once('/')?;
+        let part = catalog.slot(kind, slot)?;
+        let pictures = part.accepts.iter().any(|mime| mime.starts_with("image/"));
+        let pieces = part.many && pictures && part.animation.is_none();
+        (pieces && media.units > 1).then_some(media.units)
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it
@@ -731,6 +746,18 @@ pub(crate) fn built_words(pieces: &[Piece], record: &CreationRecord) -> String {
     match failed {
         0 => format!("{} pieces", pieces.len()),
         failed => format!("{} pieces, {failed} didn't finish", pieces.len()),
+    }
+}
+
+/// What a media task is told of the part `slot` it fills: and, when it
+/// keeps many, the `count` of files to make.
+pub(crate) fn fills(slot: &str, count: Option<u32>) -> String {
+    match count {
+        None => format!("\n\nIt fills the item's {slot} part."),
+        Some(count) => format!(
+            "\n\nIt fills the item's {slot} part, which keeps one file per piece: make {count} \
+             files, each one piece on its own, never one picture of them all."
+        ),
     }
 }
 

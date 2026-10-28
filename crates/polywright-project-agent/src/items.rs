@@ -487,12 +487,15 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
     });
     // A slot names a part of the target: with no target, it names nothing.
     let slot = args.slot.clone().filter(|_| target.is_some());
+    // A count is of the files of that slot: with none, it counts nothing.
+    let count = args.count.filter(|_| slot.is_some());
     Ok(ItemPlan {
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),
         from,
         target,
         slot,
+        count,
         prompt: args.task.clone(),
         animation: None,
         makes: Vec::new(),

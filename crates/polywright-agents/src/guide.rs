@@ -1,27 +1,75 @@
-//! The panel format, as the panel designer is told it: a few lines on what
-//! a spec is, then the catalog in brief and the presets, both made from
-//! panel-spec itself ([`panel_spec::catalog::Catalog::builtin`],
+//! The panel format, as the panel designer is told it: what a spec is, the
+//! exact layout and selection syntax with a whole example, then the catalog
+//! in brief and the presets, both made from panel-spec itself
+//! ([`panel_spec::catalog::Catalog::builtin`],
 //! [`panel_spec::presets::PresetLayers::builtin`]), so the guide never
 //! drifts from what the check holds a spec to. A writer reads a
 //! component's or pack's whole props with `describe_catalog`.
 
 use panel_spec::catalog::Catalog;
 use panel_spec::presets::PresetLayers;
+use serde_json::Value;
 
 /// What a spec is, before the catalog.
 const FORMAT: &str = r#"# Panel specs
-A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes), `title`, `description`, a `layout` (a preset template with its slots filled, or a split tree of slots), named `selections` (`{kind, default: first}`), and `components`, each in a slot: a catalog `component`, what it is bound to (`bind`: `{item: kind/id}`, `{item: $selection}`, `{items: [kind]}`, an item's part), its `props`, and the controller packs that make it editable (`controllers`; none is view-only). `header` holds controller-only entries such as a New button.
+A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes), `title`, `description`, a `layout` (below), named `selections`, and `components`, each in a slot of its own: a catalog `component`, what it is bound to (`bind`: `{item: kind/id}`, `{item: $selection}`, `{items: [kind]}`, `{linked: [$selection, link]}`; add `asset: <part>` to show an item's file), its `props`, and the controller packs that make it editable (`controllers`; none is view-only). `header` holds entries with no slot: an agent's status, or controller-only entries such as a New button.
 - Bind to the project's real kinds and items, never sample rows.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
 - An agent is started from a panel with ctl.invoke, and its state shown with view.agent_status bound to it.
-- The check (check_panel_spec) answers with every problem, each with where, what was expected and what would fit."#;
+- The check (check_panel_spec) answers with every problem, each with where, what was expected and `suggestions`: the exact edit that fixes it. Make that edit."#;
 
-/// The panel format: what a spec is, every component, pack and transform in
-/// a line, and the presets to start from, each with its params and the
-/// spec it makes.
+/// The layout and selection syntax, exactly as the check reads it, with a
+/// whole spec that passes it.
+pub(crate) const LAYOUT: &str = r#"# Layout
+`layout` is exactly one of these:
+- a template: `{template: browser, list: assets, detail: [preview, details]}`. Its other keys are the template's own slot names (listed under Layout templates), each filled with one component slot or a list of them, which the template stacks.
+- one slot: `layout: canvas`.
+- a split: `{split: {direction: horizontal, ratio: 0.6, a: <layout>, b: <layout>}}`. `direction` is `horizontal` (a left, b right) or `vertical` (a above, b below); `ratio` is a's share (0 to 1, default 0.5); `a` and `b` are layouts: a slot name or another split, tabs or grid. There is no `first`, `second` or `children`, and no `row` or `column`.
+- tabs: `{tabs: [{title: Frames, content: frames}, {title: Notes, content: notes}]}`; each `content` is a layout.
+- a grid: `{grid: {rows: 2, cols: 2, cells: [a, b, c, d]}}`; each cell is a layout.
+A layout map other than a template has exactly one key: `split`, `tabs`, `grid` or `single`.
+
+A slot holds one component. Every component's `slot` is a name of its own that the layout places once. Two components in one place: give each its own slot and list both where they go (`side: [tiles, card]` in a template), or put them in `tabs`.
+
+# Selections
+Declare one under `selections`: `asset: {kind: brand_asset, default: first}` (`default` is `none`, `first` or `last_used`, never an item key). A pack that writes it names it bare: `{pack: ctl.select, into: asset}`, `{pack: ctl.create, kind: brand_asset, select: asset}`. Everything that reads it writes `$asset`: `bind: {item: $asset}`, `bind: {linked: [$asset, tileset]}`, `{pack: ctl.invoke, agent: maker, slice: $asset}`. A `$name` with no `selections` entry is an error.
+
+# Example: master-detail
+Pick a row on the left; the picture and fields on the right follow it.
+```yaml
+panel_id: brand-assets
+title: Brand Assets
+description: Pick an asset on the left, then see, edit and remake it on the right.
+layout: {template: browser, list: assets, detail: [preview, details]}
+selections:
+  asset: {kind: brand_asset, default: first}
+header:
+  - component: view.agent_status
+    bind: {item: agent/brand-asset-maker}
+  - controllers: [{pack: ctl.create, kind: brand_asset, select: asset}]
+  - controllers: [{pack: ctl.invoke, agent: brand-asset-maker, slice: $asset, label: Remake}]
+components:
+  - slot: assets
+    component: view.table
+    bind: {items: [brand_asset]}
+    props: {columns: [title, type]}
+    controllers: [{pack: ctl.select, into: asset}]
+  - slot: preview
+    component: view.image_canvas
+    bind: {item: $asset, asset: content}
+    controllers: [ctl.navigate]
+  - slot: details
+    component: view.field_grid
+    bind: {item: $asset}
+    controllers: [ctl.field_edit]
+```"#;
+
+/// The panel format: what a spec is, its layout and selection syntax, every
+/// component, pack and transform in a line, and the presets to start from,
+/// each with its params and the spec it makes.
 pub(crate) fn panel_guide() -> String {
     let catalog = Catalog::builtin();
-    let mut guide = format!("{FORMAT}\n\n# Components\n");
+    let mut guide = format!("{FORMAT}\n\n{LAYOUT}\n\n# Components\n");
     for component in catalog.components.values() {
         guide.push_str(&format!("- {}: {}\n", component.id, component.summary));
     }
@@ -42,17 +90,20 @@ pub(crate) fn panel_guide() -> String {
     }
     let presets = PresetLayers::builtin();
     let described = presets.describe();
-    guide.push_str("\n# Layout templates\n");
+    guide.push_str(
+        "\n# Layout templates\nEach with its slot names, and how a list in a slot is stacked.\n",
+    );
     for template in described["templates"].as_array().into_iter().flatten() {
-        let slots: Vec<&str> = template["slots"]
+        let slots: Vec<String> = template["slots"]
             .as_object()
             .into_iter()
-            .flat_map(|slots| slots.keys().map(String::as_str))
+            .flatten()
+            .map(|(name, slot)| template_slot(name, slot))
             .collect();
         guide.push_str(&format!(
             "- {} ({}): {}\n",
             template["id"].as_str().unwrap_or_default(),
-            slots.join(", "),
+            slots.join("; "),
             template["summary"].as_str().unwrap_or_default()
         ));
     }
@@ -68,4 +119,14 @@ pub(crate) fn panel_guide() -> String {
         ));
     }
     guide
+}
+
+/// A template's slot `name` as the guide lists it: `main: required, a list
+/// stacked vertical`.
+fn template_slot(name: &str, slot: &Value) -> String {
+    let stack = slot["stack"].as_str().unwrap_or("vertical");
+    match slot["required"].as_bool() == Some(true) {
+        true => format!("{name}: required, a list stacked {stack}"),
+        false => format!("{name}: a list stacked {stack}"),
+    }
 }

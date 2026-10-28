@@ -665,6 +665,10 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         json!({"spec": "panel_id: shots\ntitle: S\n"}),
     );
     assert!(!bad["errors"].as_array().unwrap().is_empty());
+    // Each answer with problems counts a round of fixes, per panel.
+    assert_eq!(bad["rounds_left"], 2, "{bad}");
+    assert!(bad["next"].as_str().unwrap().contains("suggested edits"));
+    assert!(checked.get("rounds_left").is_none(), "{checked}");
     assert_eq!(
         f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
         "ParseError"
@@ -686,6 +690,8 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         json!({"spec": "panel_id: shots\ntitle: S\n"}),
     );
     assert_eq!(unwritten["written"], false);
+    assert_eq!(unwritten["rounds_left"], 0, "{unwritten}");
+    assert!(unwritten["next"].as_str().unwrap().contains("No rounds"));
     let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
     assert!(!error, "{written}");
     assert_eq!(written["path"], ".polywright/panels/shots.yaml");

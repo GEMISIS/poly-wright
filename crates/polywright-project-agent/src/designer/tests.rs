@@ -75,6 +75,7 @@ fn launch(specialist: &str) -> Launch {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         },
         definition,
         conversation: ConversationId("c1".to_string()),

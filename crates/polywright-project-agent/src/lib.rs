@@ -106,6 +106,7 @@ mod resume;
 mod retired;
 mod routing;
 mod scaffold_items;
+mod scene_media;
 mod selector;
 mod self_check;
 mod service;
@@ -116,6 +117,7 @@ mod slice;
 mod slice_build;
 mod slice_dispatch;
 mod slice_wait;
+mod spec_fixes;
 mod specialists;
 mod starting;
 mod task_bug;
@@ -132,7 +134,8 @@ mod versions;
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
-pub use panel_look::{PanelCamera, Pictures, SHOT_SIZE, Scene, Slices};
+pub use panel_look::{PanelCamera, SHOT_SIZE, Scene, Slices};
+pub use scene_media::{NoMedia, SceneMedia, StoreMedia};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.

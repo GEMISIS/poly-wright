@@ -71,6 +71,7 @@ pub const RESULT: &str = "query PolywrightResult($id: ID!) {
       results { name sha256 mimeType size }
     }
     cost { costUsd }
+    tree: treeStatus { cost { costUsd } }
   }
 }";
 
@@ -437,6 +438,17 @@ pub struct RunResult {
     #[serde(default)]
     pub made: StoredParts,
     /// What it cost.
+    pub cost: Cost,
+    /// What it and every run below it cost: a fan-out's workers are runs
+    /// of their own. `None` from an answer without it.
+    #[serde(default)]
+    pub tree: Option<TreeCost>,
+}
+
+/// What a run's whole tree cost.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TreeCost {
+    /// The run and every run below it.
     pub cost: Cost,
 }
 

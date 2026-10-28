@@ -10,7 +10,7 @@ use panel_spec::PanelSpec;
 use polywright_context::Store;
 use polywright_context::backend::FsItems;
 use polywright_core::worker::{KindView, ModelSnapshot};
-use polywright_project_agent::SHOT_SIZE;
+use polywright_project_agent::{NoMedia, SHOT_SIZE, SceneMedia, StoreMedia};
 use serde_json::{Map, json};
 
 use super::*;
@@ -113,17 +113,11 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
                 hint: error.message,
             })
     };
-    let pictures = |item: &str, slot: &str| {
-        let picture = store.composite(item, slot).ok()?;
-        Some(Arc::from(polywright_context::working::encode(
-            &picture,
-            &[],
-        )))
-    };
+    let root = store.root().unwrap();
+    let media = StoreMedia::new(&root, store);
     let empty = |_: &Binding, _: &ViewState| ModelSlice::Empty {
         hint: "Nothing yet.".to_owned(),
     };
-    let none = |_: &str, _: &str| None;
     let full = model(store);
     let blank = ModelSnapshot::default();
     let scenes = [
@@ -133,7 +127,7 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
                 spec,
                 model: &blank,
                 slices: &empty,
-                pictures: &none,
+                media: &NoMedia,
             },
         ),
         (
@@ -142,7 +136,7 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
                 spec,
                 model: &full,
                 slices: &slices,
-                pictures: &pictures,
+                media: &media,
             },
         ),
     ];
@@ -204,23 +198,43 @@ fn an_item_s_picture_is_drawn_from_its_part() {
     assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
 }
 
+/// Media made up for a host to answer from: `entry/a`'s picture, layer,
+/// sound and video frames; nothing for anything else.
+struct Made;
+
+impl SceneMedia for Made {
+    fn picture(&self, item: &str, _: &str) -> Option<Raster> {
+        (item == "entry/a").then(|| Raster::from_rgba(4, 4, &[255; 64]).unwrap())
+    }
+
+    fn layer(&self, item: &str, _: &str, _: &str) -> Option<Raster> {
+        (item == "entry/a").then(|| Raster::new(1, 1))
+    }
+
+    fn track(&self, item: &str, _: &str) -> Option<TrackInfo> {
+        (item == "entry/a").then(|| TrackInfo {
+            duration_ms: Some(2_000),
+            peaks: vec![0.5, 1.0],
+        })
+    }
+
+    fn frame(&self, item: &str, _: &str, at_ms: u64) -> Option<Raster> {
+        (item == "entry/a" && at_ms < 1_000).then(|| Raster::new(2, 1))
+    }
+}
+
 #[test]
-fn a_scene_s_host_answers_from_its_model_and_pictures() {
+fn a_scene_s_host_answers_from_its_model_and_media() {
     let root = tempfile::tempdir().unwrap();
     let store = project(root.path());
     let spec = preset("item-editor", json!({"item": "entry/a"}));
     let model = model(&store);
     let slices = |_: &Binding, _: &ViewState| ModelSlice::Pending;
-    let pictures = |item: &str, _: &str| match item {
-        "entry/a" => Some(Arc::from(painted(&["m"], 4, |_| MAGENTA))),
-        "entry/b" => Some(Arc::from(&b"not a picture"[..])),
-        _ => None,
-    };
     let scene = Scene {
         spec: &spec,
         model: &model,
         slices: &slices,
-        pictures: &pictures,
+        media: &Made,
     };
     let ctx = egui::Context::default();
     let host = SceneHost::new(&scene, &ctx);
@@ -239,6 +253,43 @@ fn a_scene_s_host_answers_from_its_model_and_pictures() {
     );
     assert_eq!(host.image("entry/b", "picture", 64), None);
     assert_eq!(host.image_size("entry/gone", "picture"), None);
+    assert_eq!(host.raster("entry/a", "picture").unwrap().width, 4);
+    assert_eq!(host.raster("entry/b", "picture"), None);
+    // A working copy's layer, read once.
+    let layer = host.layer_raster("entry/a", "picture", "pasted").unwrap();
+    assert!(Arc::ptr_eq(
+        &layer,
+        &host.layer_raster("entry/a", "picture", "pasted").unwrap()
+    ));
+    assert_eq!(host.layer_raster("entry/b", "picture", "pasted"), None);
+    // A sound's timeline.
+    assert_eq!(host.waveform("entry/a", "sound", 1), Some(vec![1.0]));
+    assert_eq!(host.duration_ms("entry/a", "sound"), Some(2_000));
+    assert_eq!(host.waveform("entry/b", "sound", 1), None);
+    assert_eq!(host.duration_ms("entry/b", "sound"), None);
+    // A video's frame at its playhead; nothing for a preview, or past the
+    // end.
+    let video = |source, kind, position_ms| FrameRequest {
+        kind,
+        source,
+        slot: Some("movie"),
+        position_ms,
+        playing: false,
+        max_side: 64,
+    };
+    let still = host.frame(&video("entry/a", SurfaceKind::Video, 0));
+    assert!(still.is_some());
+    assert_eq!(host.frame(&video("entry/a", SurfaceKind::Video, 0)), still);
+    assert_eq!(
+        host.frame(&video("entry/a", SurfaceKind::Video, 5_000)),
+        None
+    );
+    assert_eq!(host.frame(&video("entry/a", SurfaceKind::Preview, 0)), None);
+    let unslotted = FrameRequest {
+        slot: None,
+        ..video("entry/a", SurfaceKind::Video, 0)
+    };
+    assert_eq!(host.frame(&unslotted), None);
     let state = ViewState::default();
     assert_eq!(
         host.resolve(&spec.components[0].bind.clone().unwrap(), &state),
@@ -252,12 +303,11 @@ fn a_camera_with_no_gpu_says_so_and_pixels_that_don_t_fit_are_refused() {
     let spec = preset("item-editor", json!({"item": "entry/a"}));
     let model = ModelSnapshot::default();
     let slices = |_: &Binding, _: &ViewState| ModelSlice::Pending;
-    let pictures = |_: &str, _: &str| None;
     let scene = Scene {
         spec: &spec,
         model: &model,
         slices: &slices,
-        pictures: &pictures,
+        media: &NoMedia,
     };
     let error = camera.shoot(&scene, SHOT_SIZE).unwrap_err();
     assert!(error.contains("no GPU"), "{error}");
@@ -304,13 +354,11 @@ fn a_panic_while_drawing_fails_just_that_picture() {
             .resolve(binding, state, &Default::default())
             .unwrap_or(ModelSlice::Pending)
     };
-    let broken =
-        |_: &str, _: &str| -> Option<Arc<[u8]>> { panic!("the picture is too big for the GPU") };
     let scene = Scene {
         spec: &spec,
         model: &model,
         slices: &slices,
-        pictures: &broken,
+        media: &Broken,
     };
     let camera = OffscreenCamera::new(None);
     let error = camera.shoot(&scene, SHOT_SIZE).unwrap_err();
@@ -319,13 +367,21 @@ fn a_panic_while_drawing_fails_just_that_picture() {
         "{error}"
     );
     assert!(error.contains("too big for the GPU"), "{error}");
-    let none = |_: &str, _: &str| None;
     let fine = Scene {
-        pictures: &none,
+        media: &NoMedia,
         ..scene
     };
     let png = camera.shoot(&fine, SHOT_SIZE).unwrap();
     assert!(image::load_from_memory(&png).is_ok());
+}
+
+/// Media with a bug in it: its pictures are too big for the GPU.
+struct Broken;
+
+impl SceneMedia for Broken {
+    fn picture(&self, _: &str, _: &str) -> Option<Raster> {
+        panic!("the picture is too big for the GPU")
+    }
 }
 
 /// Texture changes still to be applied are cleared when a panic unwinds

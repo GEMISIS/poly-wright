@@ -230,5 +230,6 @@ pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) ->
         ambiguous: false,
         animation: None,
         slot: None,
+        count: None,
     }
 }

@@ -353,6 +353,7 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         },
         definition: SpecialistDefinition {
             id: specialist.to_string(),
