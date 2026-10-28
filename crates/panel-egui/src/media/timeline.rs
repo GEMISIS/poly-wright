@@ -208,6 +208,9 @@ pub(crate) fn gestures(
     }
 }
 
+/// The least space between two of the ruler's labels.
+pub const LABEL_GAP: f32 = 6.0;
+
 /// A ruler of seconds across `span`, at `top`.
 fn ruler(ui: &Ui, cx: &ViewCx<'_>, span: &Span, top: f32) {
     let step = [100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
@@ -217,6 +220,9 @@ fn ruler(ui: &Ui, cx: &ViewCx<'_>, span: &Span, top: f32) {
     let painter = ui.painter();
     let font = cx.theme.font(cx.theme.caption_size * 0.85);
     let end = span.x(span.duration_ms);
+    // Where the last label drawn ends: one that would touch it is left
+    // out (its tick stays).
+    let mut taken = f32::NEG_INFINITY;
     for tick in (0..=span.duration_ms).step_by(step as usize) {
         let x = span.x(tick);
         painter.vline(
@@ -230,10 +236,14 @@ fn ruler(ui: &Ui, cx: &ViewCx<'_>, span: &Span, top: f32) {
             .size()
             .x;
         // A label that would run past the end sits left of its tick.
-        let (at, align) = match x + 2.0 + wide > end {
-            true => (pos2(x - 2.0, top), egui::Align2::RIGHT_TOP),
-            false => (pos2(x + 2.0, top), egui::Align2::LEFT_TOP),
+        let (at, align, left) = match x + 2.0 + wide > end {
+            true => (pos2(x - 2.0, top), egui::Align2::RIGHT_TOP, x - 2.0 - wide),
+            false => (pos2(x + 2.0, top), egui::Align2::LEFT_TOP, x + 2.0),
         };
+        if left < taken + LABEL_GAP {
+            continue;
+        }
+        taken = left + wide;
         painter.text(at, align, text, font.clone(), cx.theme.text_tertiary);
     }
 }

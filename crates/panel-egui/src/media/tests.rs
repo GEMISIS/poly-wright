@@ -83,6 +83,7 @@ fn a_pictures_size_is_the_hosts_word_then_its_pixels_then_its_texture() {
             empty_hint: "",
             region: None,
             playback: Default::default(),
+            fill: false,
         };
         assert_eq!(picture_size(ui, &cx, "k/a", "s", None), Some([10, 20]));
         assert_eq!(picture_size(ui, &cx, "k/b", "s", None), Some([3, 4]));

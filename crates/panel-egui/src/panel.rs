@@ -85,6 +85,10 @@ pub struct PanelView {
     placeholder: Arc<ModelSlice>,
     stale: BTreeSet<String>,
     pending: Vec<PendingCreate>,
+    /// The instances whose Refresh was pressed and whose heavy transform
+    /// has produced nothing yet: these show a spinner, the others a calm
+    /// "not computed yet" with the button.
+    refreshing: BTreeSet<String>,
     theme: Arc<Theme>,
     resolves: usize,
 }
@@ -138,6 +142,7 @@ impl PanelView {
             placeholder: Arc::new(ModelSlice::Pending),
             stale: BTreeSet::new(),
             pending: Vec::new(),
+            refreshing: BTreeSet::new(),
             theme: Arc::new(Theme::default()),
             resolves: 0,
         }

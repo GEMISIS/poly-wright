@@ -37,11 +37,13 @@ pub fn button(ui: &mut Ui, label: &str, style: ButtonStyle, enabled: bool) -> Re
     let button = match style {
         // The accent itself (the selection's stroke; its fill is a tint
         // for selected text), with text that reads on it.
-        ButtonStyle::Primary => {
+        ButtonStyle::Primary if enabled => {
             let fill = ui.visuals().selection.stroke.color;
             egui::Button::new(egui::RichText::new(label).color(on(fill))).fill(fill)
         }
-        ButtonStyle::Secondary => egui::Button::new(label),
+        // A disabled primary button is a quiet neutral one: faded, the
+        // accent would leave white text on a pale tint nobody can read.
+        ButtonStyle::Primary | ButtonStyle::Secondary => egui::Button::new(label),
         ButtonStyle::Plain => egui::Button::new(label).frame(false),
     };
     // A button keeps its label on one line: in a wrapping row it moves to

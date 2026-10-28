@@ -212,7 +212,7 @@ fn fade(ui: &Ui, area: egui::Rect) {
 }
 
 /// How tall the fade above the ask bar is.
-const FADE: f32 = 24.0;
+pub(crate) const FADE: f32 = 24.0;
 
 /// Where the time the user saw a panel's new content is kept.
 fn updated_key(panel: &str) -> Id {

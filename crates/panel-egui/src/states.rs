@@ -12,6 +12,13 @@ use crate::theme::Theme;
 /// What a pending slice says.
 pub const PENDING: &str = "Working on it...";
 
+/// What a heavy transform says before anyone asked for it: nothing runs
+/// until Refresh is pressed.
+pub const NOT_COMPUTED: &str = "Not computed yet";
+
+/// The line under [`NOT_COMPUTED`].
+pub const NOT_COMPUTED_HINT: &str = "This takes a while to work out. Press Refresh to start it.";
+
 /// The label of the button that starts a pending heavy transform.
 pub const REFRESH: &str = "Refresh";
 
@@ -37,6 +44,26 @@ pub fn pending(ui: &mut Ui, theme: &Theme) {
         ui.spinner();
         ui.label(egui::RichText::new(PENDING).color(theme.text_secondary));
     });
+}
+
+/// A heavy transform nobody has started: a calm title and hint, and the
+/// Refresh button that starts it; `true` on a press. No spinner: nothing
+/// runs yet.
+pub fn not_computed(ui: &mut Ui, theme: &Theme) -> bool {
+    let mut pressed = false;
+    ui.add_space(theme.gap);
+    ui.vertical_centered(|ui| {
+        ui.label(egui::RichText::new(NOT_COMPUTED).color(theme.text_secondary));
+        ui.label(
+            egui::RichText::new(NOT_COMPUTED_HINT)
+                .size(theme.caption_size)
+                .color(theme.text_tertiary),
+        );
+        ui.add_space(theme.gap / 2.0);
+        pressed = refresh(ui);
+    });
+    ui.add_space(theme.gap);
+    pressed
 }
 
 /// The Refresh button under a pending heavy transform; `true` on a press.

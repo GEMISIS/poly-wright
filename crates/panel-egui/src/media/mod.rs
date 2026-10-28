@@ -128,6 +128,14 @@ pub fn aspect(size: Vec2) -> f32 {
 pub fn well(ui: &Ui, theme: &Theme, rect: Rect) {
     ui.painter()
         .rect_filled(rect, theme.radius, theme.inset.gamma_multiply(0.6));
+    // A hairline edge: in light themes the inset is close to the card it
+    // sits on, and the well would not read as one.
+    ui.painter().rect_stroke(
+        rect,
+        theme.radius,
+        egui::Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// A quiet note centered in `rect`, readable by screen readers.

@@ -146,6 +146,14 @@ fn a_drag_on_the_timeline_selects_time_and_a_click_seeks() {
 }
 
 #[test]
+fn a_narrow_ruler_leaves_out_labels_that_would_touch() {
+    // Ten ticks in a strip too narrow for ten labels: it still draws,
+    // every clip in place.
+    let harness = view_harness(Lanes, ViewBench::new(clips()), vec2(160.0, 300.0));
+    assert!(harness.query_by_label("Intro").is_some());
+}
+
+#[test]
 fn long_timelines_tick_less_often_and_wrong_slices_say_so() {
     let long = ModelSlice::Collection {
         items: vec![item("clip", "x", json!({"duration_ms": 3_600_000}))],

@@ -45,7 +45,6 @@ components:
     bind: { item: $asset, asset: content }
     controllers:
       - ctl.navigate
-      - ctl.pixel_edit
       - { pack: ctl.select_region, into: region }
       - { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
           prompt: "What to change in the selected area", label: "Generate content" }
@@ -179,11 +178,10 @@ fn brand(stage: &mut Stage, pick: bool) {
     }
 }
 
-/// The shoreline picked, Select in hand, a region dragged out over the
-/// sun and a prompt typed.
+/// The shoreline picked, a region dragged out over the sun and a prompt
+/// typed.
 fn brand_region(stage: &mut Stage) {
     brand(stage, true);
-    stage.click("Select");
     let canvas = stage
         .harness
         .query_all_by_role(Role::Image)
@@ -396,12 +394,17 @@ fn history(stage: &mut Stage) {
 fn spec_error(stage: &mut Stage) {
     let model = studio::model();
     kit::open(stage, model, &[BROKEN]);
-    stage.click("Spec");
-    // The drawer opens under the panel: bring its end into view.
-    if let Some(fix) = stage.harness.query_all_by_label("Ask to fix (Spec)").next() {
-        fix.scroll_to_me();
+    // In a short window the problems push the drawer's toggle down: scroll
+    // to it as a person would; opened, the drawer brings itself into view.
+    if let Some(toggle) = stage.harness.query_all_by_label("Spec").next() {
+        toggle.scroll_to_me();
     }
-    stage.serve();
+    stage.settle();
+    stage.click("Spec");
+    // Long enough for the drawer's scroll into view to finish.
+    for _ in 0..6 {
+        stage.settle();
+    }
 }
 
 /// Settings > Workspace, where new panels' files go.

@@ -86,8 +86,13 @@ fn rig_with(panel: HostedPanel) -> Rig {
 /// A loaded rig, with a web host when `web`, showing `panel` made from
 /// `yaml`.
 fn rig_in(web: bool, panel: HostedPanel, yaml: &str) -> Rig {
+    rig_sized(eframe::egui::vec2(1280.0, 1400.0), web, panel, yaml)
+}
+
+/// A loaded rig in a window `size` big, otherwise as [`rig_in`].
+fn rig_sized(size: egui::Vec2, web: bool, panel: HostedPanel, yaml: &str) -> Rig {
     let mut rig = Setup {
-        size: eframe::egui::vec2(1280.0, 1400.0),
+        size,
         web,
         ..Setup::default()
     }
@@ -292,6 +297,41 @@ fn problems_show_above_the_panel_and_ask_to_fix_sends_them() {
             .iter()
             .any(|command| matches!(command, PanelCommand::AskFix { .. }))
     );
+}
+
+#[test]
+fn the_spec_drawer_opens_in_view_under_a_panel_with_problems() {
+    let _trace = tracing_guard();
+    let error = PanelError::new(panel_spec::ErrorCode::UnknownPack, "no pack ctl.paint");
+    let errors = vec![error.clone(), error.clone(), error];
+    let height = 800.0;
+    let mut rig = rig_sized(egui::vec2(1100.0, height), false, hosted(errors), BRAND);
+    // Closed, its toggle shows under the panel without scrolling.
+    let toggle = rig.harness.get_by_label(SPEC).rect();
+    assert!(toggle.bottom() < height, "{toggle:?}");
+    rig.click(SPEC);
+    for _ in 0..40 {
+        rig.harness.step();
+    }
+    // Open, it is brought into view: its first entry and its Ask to fix.
+    let entry = rig
+        .harness
+        .query_all_by_label_contains("assets · view.table")
+        .next()
+        .expect("the drawer's first entry")
+        .rect();
+    assert!(entry.top() > 0.0 && entry.bottom() < height, "{entry:?}");
+    // Closed again, it keeps to its line.
+    rig.click(SPEC);
+    settle(&mut rig);
+}
+
+#[test]
+fn the_view_leaves_the_spec_drawer_its_height_and_keeps_its_least() {
+    use crate::screens::project::panels::{VIEW_LEAST, view_height};
+    let roomy = view_height(800.0, 24.0);
+    assert!(roomy > 700.0 && roomy < 800.0 - 24.0, "{roomy}");
+    assert_eq!(view_height(200.0, 180.0), VIEW_LEAST);
 }
 
 #[test]

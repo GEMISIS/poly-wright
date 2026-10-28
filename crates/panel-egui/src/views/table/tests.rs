@@ -69,6 +69,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         empty_hint: "",
         region: None,
         playback: Default::default(),
+        fill: false,
     };
     let items = items();
     let named = columns_for(
@@ -300,4 +301,57 @@ fn a_narrow_table_cuts_its_cells_instead_of_overflowing() {
         .map(|node| node.rect().right())
         .fold(0.0_f32, f32::max);
     assert!(right <= 181.0, "{right}");
+}
+
+#[test]
+fn a_table_filling_its_pane_runs_to_the_bottom_and_others_stop_at_their_rows() {
+    // Filling a room with an end: as tall as the room, however few rows.
+    assert_eq!(rows_height(true, 500.0, 3), (500.0, 500.0));
+    assert_eq!(rows_height(true, 10.0, 3), (ROW, ROW));
+    // Not filling, or no end to the room: its rows, up to the most.
+    assert_eq!(rows_height(false, 500.0, 3), (MAX_ROWS_HEIGHT, 3.0 * ROW));
+    assert_eq!(
+        rows_height(true, f32::INFINITY, 100),
+        (MAX_ROWS_HEIGHT, MAX_ROWS_HEIGHT)
+    );
+    // Drawn filling, it still shows its rows from the top.
+    let mut bench = ViewBench::new(brand_collection());
+    bench.fill = true;
+    let harness = view_harness(Table, bench, egui::vec2(520.0, 400.0));
+    assert!(harness.query_by_label("App icon").is_some());
+}
+
+#[test]
+fn headers_keep_their_width_when_the_others_can_spare_it() {
+    // The second column is under its header's width: the first, with
+    // room to spare, gives it what it lacks.
+    let widths = keep_floors(&[200.0, 30.0], &[50.0, 60.0]);
+    assert_eq!(widths, vec![170.0, 60.0]);
+    // Nothing short: as they were.
+    assert_eq!(
+        keep_floors(&[100.0, 80.0], &[50.0, 60.0]),
+        vec![100.0, 80.0]
+    );
+    // Not enough to spare: as they were.
+    assert_eq!(keep_floors(&[55.0, 30.0], &[50.0, 60.0]), vec![55.0, 30.0]);
+}
+
+#[test]
+fn a_narrow_table_leaves_out_its_last_columns_rather_than_cut_every_header() {
+    let floors = [50.0, 60.0, 90.0, 110.0];
+    // Room for all, the first at its least.
+    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 260.0), 4);
+    // Less: the last go first.
+    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 200.0), 3);
+    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 10.0), 1);
+    // The first always shows; no columns is none.
+    assert_eq!(columns_with_whole_headers(&floors, 10.0), 1);
+    assert_eq!(columns_with_whole_headers(&[], 500.0), 0);
+    // Drawn narrow, the brand list keeps its first headers whole.
+    let bench = ViewBench::new(brand_collection()).props(json!({
+        "columns": ["title", "type", "rights_notes", "part_status:content"]
+    }));
+    let harness = view_harness(Table, bench, egui::vec2(300.0, 300.0));
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("Content status").is_none());
 }

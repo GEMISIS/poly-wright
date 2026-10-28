@@ -50,6 +50,7 @@ fn a_view_that_draws_nothing_reports_nothing() {
             empty_hint: "",
             region: None,
             playback: Default::default(),
+            fill: false,
         };
         let mut state = serde_json::Value::Null;
         let response = NoView.render(
