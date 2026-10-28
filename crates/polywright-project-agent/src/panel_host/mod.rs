@@ -19,14 +19,16 @@
 //!   ([`runs`]), into a live preview for `view.preview_frame`
 //!   ([`previews`]). Both only ever come from a press.
 //! - **Media.** Pictures, working copies' image layers and sounds' and
-//!   videos' timelines are read and decoded here, never on the UI thread
-//!   ([`pictures`], [`track`]); other changed files are told to the
+//!   videos' timelines and still frames are read and decoded here, never
+//!   on the UI thread ([`pictures`], [`track`], [`frames`]); other changed
+//!   files are told to the
 //!   window, whose web views reload.
 //! - **View state** is debounced into `.polywright/local/session/`
 //!   ([`session`]).
 
 mod approvals;
 mod dispatch;
+mod frames;
 mod jobs;
 mod load;
 mod pictures;
@@ -57,6 +59,7 @@ use polywright_core::workspace::WorkspaceManifest;
 
 use crate::service::Service;
 pub(crate) use dispatch::{Dispatched, Going};
+use frames::Frames;
 pub(crate) use jobs::Jobs;
 use previews::Previews;
 use runs::Runs;
@@ -93,6 +96,8 @@ pub(crate) struct PanelHost {
     pub(crate) going: Going,
     /// Live previews, open while their runs go.
     pub(crate) previews: Previews,
+    /// Videos' still frames, decoded and kept.
+    pub(crate) frames: Frames,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
     /// The service, once the host started.
@@ -118,6 +123,7 @@ impl PanelHost {
             tracked: Mutex::default(),
             going: Going::default(),
             previews: Previews::default(),
+            frames: Frames::default(),
             hub: Mutex::new(None),
             service: OnceLock::new(),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -401,6 +407,26 @@ impl Service {
                 source,
             } => self.spawn(Box::new(move |service| {
                 service.preview_command(&panel, &command, &source);
+            })),
+            PanelCommand::LoadFrame {
+                panel,
+                item,
+                slot,
+                at_ms,
+            } => self.spawn(Box::new(move |service| {
+                let root = &service.project.root;
+                let picture =
+                    service
+                        .panels
+                        .frames
+                        .load(root, service.model(), &item, &slot, at_ms);
+                service.emit(Event::Panel(PanelEvent::Frame {
+                    panel,
+                    item,
+                    slot,
+                    at_ms,
+                    picture,
+                }));
             })),
             PanelCommand::LoadLayer {
                 panel,

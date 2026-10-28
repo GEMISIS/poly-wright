@@ -164,3 +164,31 @@ fn empty_pending_and_wrong_slices_say_so() {
             .is_some()
     );
 }
+
+#[test]
+fn a_video_shows_its_poster_frame_and_a_missing_one_its_initial() {
+    use panel_spec::slice::{PartStatus, SlicePart};
+    let mut clip = crate::tests::item("brand_asset", "clip", json!({"title": "Launch clip"}));
+    clip.parts
+        .push(SlicePart::made("content", "media/clip.mp4", "video/mp4"));
+    let mut gone = crate::tests::item("brand_asset", "gone", json!({"title": "Gone clip"}));
+    gone.parts.push(SlicePart {
+        status: PartStatus::Missing,
+        ..SlicePart::made("content", "media/gone.mp4", "video/mp4")
+    });
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![clip, gone],
+    });
+    bench
+        .host
+        .frames
+        .insert("brand_asset/clip".into(), egui::TextureId::Managed(0));
+    let harness = view_harness(Gallery, bench, size());
+    for title in ["Launch clip", "Gone clip"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, title)
+                .is_some()
+        );
+    }
+}

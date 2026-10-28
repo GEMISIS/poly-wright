@@ -412,15 +412,20 @@ const ROOT_LINTS: &str = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\nmiss
 fn the_unsafe_exception_restates_every_lint_but_unsafe_code() {
     let restated = "[lints.rust]\nmissing_docs = \"warn\"\n[lints.clippy]\nstring_slice = \"deny\"\n\
                     undocumented_unsafe_blocks = \"deny\"\n";
-    let fine = named(UNSAFE_EXCEPTION, restated);
-    assert!(lint_gaps(std::slice::from_ref(&fine)).unwrap().is_empty());
-    assert!(
-        unsafe_exception_gaps(ROOT_LINTS, &[fine])
-            .unwrap()
-            .is_empty()
-    );
+    for exception in UNSAFE_EXCEPTIONS {
+        let fine = named(exception, restated);
+        assert!(lint_gaps(std::slice::from_ref(&fine)).unwrap().is_empty());
+        assert!(
+            unsafe_exception_gaps(ROOT_LINTS, &[fine])
+                .unwrap()
+                .is_empty()
+        );
+        let forbids = named(exception, "[lints.rust]\nunsafe_code = \"forbid\"\n");
+        let gaps = unsafe_exception_gaps(ROOT_LINTS, &[forbids]).unwrap();
+        assert!(gaps.iter().any(|g| g.contains("unsafe_code")), "{gaps:?}");
+    }
     let forbids = named(
-        UNSAFE_EXCEPTION,
+        UNSAFE_EXCEPTIONS[0],
         "[lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = \"warn\"\n[lints.clippy]\nstring_slice = \"deny\"\n",
     );
     let gaps = unsafe_exception_gaps(ROOT_LINTS, &[forbids]).unwrap();
@@ -428,7 +433,10 @@ fn the_unsafe_exception_restates_every_lint_but_unsafe_code() {
         matches!(&gaps[..], [one] if one.contains("unsafe_code")),
         "{gaps:?}"
     );
-    let loose = named(UNSAFE_EXCEPTION, "[lints.rust]\nmissing_docs = \"allow\"\n");
+    let loose = named(
+        UNSAFE_EXCEPTIONS[0],
+        "[lints.rust]\nmissing_docs = \"allow\"\n",
+    );
     let gaps = unsafe_exception_gaps(ROOT_LINTS, &[loose]).unwrap();
     assert_eq!(gaps.len(), 2, "{gaps:?}");
     assert!(
@@ -441,7 +449,7 @@ fn the_unsafe_exception_restates_every_lint_but_unsafe_code() {
     );
     // Nothing to restate, and any other member is left to lint_gaps.
     assert!(
-        unsafe_exception_gaps("", &[named(UNSAFE_EXCEPTION, "")])
+        unsafe_exception_gaps("", &[named(UNSAFE_EXCEPTIONS[0], "")])
             .unwrap()
             .is_empty()
     );
@@ -452,7 +460,7 @@ fn the_unsafe_exception_restates_every_lint_but_unsafe_code() {
     );
     let broken = Member {
         path: "crates/pipeui-sys".to_owned(),
-        name: UNSAFE_EXCEPTION.to_owned(),
+        name: UNSAFE_EXCEPTIONS[0].to_owned(),
         manifest: "[lints\n".to_owned(),
     };
     assert!(unsafe_exception_gaps(ROOT_LINTS, &[broken]).is_err());

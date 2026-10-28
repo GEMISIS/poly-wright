@@ -1,0 +1,43 @@
+[package]
+name = "media-frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Still frames and basic facts from video files, through the OS's own decoders"
+keywords = ["video", "frame", "thumbnail", "avfoundation"]
+categories = ["multimedia::video"]
+
+# Generic on purpose: no workspace crate in here, so it can later be
+# published as its own library.
+[dependencies]
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true }
+objc2-av-foundation = { workspace = true }
+objc2-core-media = { workspace = true }
+objc2-core-graphics = { workspace = true }
+objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
+block2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# The workspace's lints minus `unsafe_code`: AVFoundation is reached through
+# FFI, so this is one of the crates allowed unsafe (root Cargo.toml), all of
+# it in `src/macos.rs`. `cargo xtask structure` checks every other workspace
+# lint is restated here at its level. `undocumented_unsafe_blocks` is extra:
+# every unsafe block says why it is sound in a `// SAFETY:` comment.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+string_slice = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"

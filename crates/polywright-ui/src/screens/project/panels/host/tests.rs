@@ -108,6 +108,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             panel: "p",
             pictures: &pictures,
             media: &media,
+            frames: &VideoFrames::default(),
             live: &live,
             model: &model,
         };
@@ -142,6 +143,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             panel: "p",
             pictures: &pictures,
             media: &media,
+            frames: &VideoFrames::default(),
             live: &live,
             model: &model,
         };
@@ -166,6 +168,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             panel: "p",
             pictures: &pictures,
             media: &media,
+            frames: &VideoFrames::default(),
             live: &live,
             model: &model,
         };
@@ -182,6 +185,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         cache: &cache,
         pictures: &pictures,
         media: &media,
+        frames: &VideoFrames::default(),
         live: &live,
         model: &model,
     };
@@ -229,6 +233,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         cache: &cache,
         pictures: &pictures,
         media: &media,
+        frames: &VideoFrames::default(),
         live: &live,
         model: &model,
     };
@@ -288,6 +293,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         cache: &cache,
         pictures: &pictures,
         media: &media,
+        frames: &VideoFrames::default(),
         live: &live,
         model: &model,
     };
@@ -305,4 +311,55 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     };
     media.layer_arrived(("art/a", "content", "l1"), Ok(bad));
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
+}
+
+#[test]
+fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
+    let mut cache = SliceCache::default();
+    let mut item = SliceItem::new("clip", "a");
+    item.parts.push(SlicePart {
+        sha256: Some("v1".to_owned()),
+        ..SlicePart::made("content", "a.mp4", "video/mp4")
+    });
+    let slice = ModelSlice::Collection { items: vec![item] };
+    let key = slice_key(&items("clip"), &ViewState::default());
+    cache.arrived(vec![(key, slice)]);
+    let (pictures, media, frames) = (
+        Pictures::default(),
+        Media::default(),
+        VideoFrames::default(),
+    );
+    let (live, model) = (LiveFrames::default(), ModelSnapshot::default());
+    let host = UiHost {
+        panel: "p",
+        cache: &cache,
+        pictures: &pictures,
+        media: &media,
+        frames: &frames,
+        live: &live,
+        model: &model,
+    };
+    let request = |slot| FrameRequest {
+        kind: SurfaceKind::Video,
+        source: "clip/a",
+        slot,
+        position_ms: 1_250,
+        max_side: 64,
+    };
+    assert_eq!(host.frame(&request(None)), None, "no slot, no frame");
+    assert!(frames.take_wanted().is_empty());
+    assert_eq!(host.frame(&request(Some("content"))), None);
+    let asked = frames.take_wanted();
+    assert!(
+        matches!(&asked[..], [PanelCommand::LoadFrame { item, at_ms: 1_200, .. }] if item == "clip/a"),
+        "{asked:?}"
+    );
+    let egui = Context::default();
+    let pixels = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: Arc::from(vec![9u8; 4]),
+    };
+    frames.arrived(&egui, ("clip/a", "content"), 1_200, Ok(pixels));
+    assert!(host.frame(&request(Some("content"))).is_some());
 }

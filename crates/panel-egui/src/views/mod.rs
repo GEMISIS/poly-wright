@@ -23,7 +23,9 @@ use panel_spec::slice::{PartStatus, SliceItem};
 use serde_json::Value;
 
 use crate::theme::Theme;
-use crate::view::{ComponentState, Reorder, ViewComponent, ViewCx, ViewResponse};
+use crate::view::{
+    ComponentState, FrameRequest, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
+};
 
 pub use chart::Chart;
 pub use diagram::Diagram;
@@ -86,9 +88,14 @@ pub fn part_status_text(status: PartStatus) -> &'static str {
     }
 }
 
+/// Where in a video its thumbnail's frame is taken, in milliseconds: a
+/// second in, past a fade from black (a shorter video shows its last).
+pub const POSTER_MS: u64 = 1_000;
+
 /// A picture of an item, `side` points square: the texture the host gave
-/// for `slot` (or, with no slot named, the item's first image part), else
-/// a quiet placeholder with the item's initial. Never blocks.
+/// for `slot` (or, with no slot named, the item's first image part, else
+/// its first video part), a video's as its frame at [`POSTER_MS`]; else a
+/// quiet placeholder with the item's initial. Never blocks.
 pub fn thumbnail(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -96,20 +103,29 @@ pub fn thumbnail(
     slot: &str,
     side: f32,
 ) -> Response {
-    let part = item
-        .parts
-        .iter()
-        .find(|part| {
+    let named = |prefix: &str| {
+        item.parts.iter().find(|part| {
             (slot.is_empty() || part.slot == slot)
                 && part
                     .mime
                     .as_deref()
-                    .is_none_or(|mime| mime.starts_with("image/"))
+                    .is_none_or(|mime| mime.starts_with(prefix))
         })
-        .filter(|part| part.status != PartStatus::Missing);
-    let texture = part.and_then(|part| {
-        cx.host
-            .image(&item.key, &part.slot, (side * 2.0).ceil() as u32)
+    };
+    let part = named("image/")
+        .map(|part| (part, false))
+        .or_else(|| named("video/").map(|part| (part, true)))
+        .filter(|(part, _)| part.status != PartStatus::Missing);
+    let max_side = (side * 2.0).ceil() as u32;
+    let texture = part.and_then(|(part, video)| match video {
+        true => cx.host.frame(&FrameRequest {
+            kind: SurfaceKind::Video,
+            source: &item.key,
+            slot: Some(&part.slot),
+            position_ms: POSTER_MS,
+            max_side,
+        }),
+        false => cx.host.image(&item.key, &part.slot, max_side),
     });
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     let theme = cx.theme;

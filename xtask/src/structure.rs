@@ -5,7 +5,7 @@
 //!    code. Clippy has no file-length lint and the answer is a count, not a
 //!    syntax match, so it lives here rather than in clippy or ast-grep.
 //! 2. Every member inherits the workspace lints (`[lints] workspace = true`),
-//!    except [`UNSAFE_EXCEPTION`], which restates them minus `unsafe_code`.
+//!    except [`UNSAFE_EXCEPTIONS`], which restate them minus `unsafe_code`.
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
@@ -71,11 +71,13 @@ pub const PANEL_SPEC: &str = "panel-spec";
 /// The prefix of PolyWright's own crates, which pipeui must never name.
 pub const POLYWRIGHT_PREFIX: &str = "polywright-";
 
-/// The one audited crate allowed `unsafe` (root `Cargo.toml`: "if a platform
-/// call ever needs unsafe, it goes in one audited crate that restates these
-/// tables minus that lint"). It cannot say `[lints] workspace = true`, so its
-/// restated tables are checked against the workspace's instead.
-pub const UNSAFE_EXCEPTION: &str = "pipeui-sys";
+/// The audited crates allowed `unsafe` (root `Cargo.toml`: "if a platform
+/// call ever needs unsafe, it goes in an audited crate that restates these
+/// tables minus that lint"): `pipeui-sys` for the app view's GPU profiles,
+/// `media-frames` for AVFoundation's video frames. They cannot say `[lints]
+/// workspace = true`, so their restated tables are checked against the
+/// workspace's instead.
+pub const UNSAFE_EXCEPTIONS: &[&str] = &["pipeui-sys", "media-frames"];
 
 /// The UI-agnostic pipeui core.
 pub const PIPEUI_CORE: &str = "pipeui-core";
@@ -352,10 +354,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
 // ── Lints and the UI dependency ban ──────────────────────────────────────────
 
 /// Members whose manifest does not say `[lints] workspace = true`, except
-/// [`UNSAFE_EXCEPTION`], which [`unsafe_exception_gaps`] checks instead.
+/// [`UNSAFE_EXCEPTIONS`], which [`unsafe_exception_gaps`] checks instead.
 pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     let mut gaps = Vec::new();
-    for member in members.iter().filter(|m| m.name != UNSAFE_EXCEPTION) {
+    for member in members
+        .iter()
+        .filter(|m| !UNSAFE_EXCEPTIONS.contains(&m.name.as_str()))
+    {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         let inherits = table
@@ -373,7 +378,7 @@ pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     Ok(gaps)
 }
 
-/// How [`UNSAFE_EXCEPTION`]'s `[lints]` differ from the workspace's minus
+/// How each of [`UNSAFE_EXCEPTIONS`]' `[lints]` differ from the workspace's minus
 /// `rust.unsafe_code`: each workspace lint must be restated at its level,
 /// and `unsafe_code` must not be. Extra lints are fine: they only add.
 pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<Vec<String>> {
@@ -385,7 +390,10 @@ pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<
         .and_then(toml::Value::as_table)
         .unwrap_or(&empty);
     let mut gaps = Vec::new();
-    for member in members.iter().filter(|m| m.name == UNSAFE_EXCEPTION) {
+    for member in members
+        .iter()
+        .filter(|m| UNSAFE_EXCEPTIONS.contains(&m.name.as_str()))
+    {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         let lints = table
@@ -398,13 +406,13 @@ pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<
                 let allowed = (group.as_str(), lint.as_str()) == ("rust", "unsafe_code");
                 if allowed && restated.is_some() {
                     gaps.push(format!(
-                        "{path} sets rust.unsafe_code: it is the one crate allowed unsafe, so \
+                        "{path} sets rust.unsafe_code: it is a crate allowed unsafe, so \
                          it leaves that lint out"
                     ));
                 } else if !allowed && restated != Some(level) {
                     gaps.push(format!(
                         "{path} must restate the workspace lint {group}.{lint} = {level}: it \
-                         holds the workspace's only unsafe code, so it restates every other lint"
+                         is allowed unsafe code, so it restates every other lint"
                     ));
                 }
             }
