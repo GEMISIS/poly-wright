@@ -204,7 +204,24 @@ fn a_legend_comes_from_the_props_numbers_or_names_and_blanks_are_empty() {
         })
     );
     assert_eq!(found.paint([0, 0], Some(0)), None);
+    assert_eq!(found.paint([0, 9], Some(0)), None);
+    assert_eq!(found.paint([9, 0], Some(0)), None);
     assert_eq!(found.palette(8).len(), 1);
+    // An item's field of rows of characters, with no legend: each its own
+    // tile, blanks empty.
+    let text = item("level", "two", json!({"cells": ["ab", ".a"]}));
+    let slice = ModelSlice::Item { item: text };
+    let empty = Map::new();
+    let found = grid_of(&slice, &Props::new(&empty)).unwrap();
+    assert_eq!(found.palette(8), [(0, Some('a')), (1, Some('b'))]);
+    assert_eq!(
+        found.paint([1, 0], Some(1)),
+        Some(Mutation::SetField {
+            item: "level/two".into(),
+            path: "/cells/1".into(),
+            value: json!("ba"),
+        })
+    );
     // A named member; a part with no grid, or none at all.
     let slice = laid_out(json!({"ground": [[1]], "cells": [[2]]}));
     let map = part_props(json!({"cells_from": "ground"}));

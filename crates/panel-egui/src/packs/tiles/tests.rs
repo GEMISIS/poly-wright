@@ -172,3 +172,98 @@ fn without_a_binding_the_defaults_name_the_field_and_link() {
     let out = TilePaint.handle_input(&cx, &mut ViewState::default(), &slice, &response);
     assert_eq!(out.mutations.len(), 1);
 }
+
+/// A level whose layout is a JSON part of rows of characters.
+fn laid_out(policy: EditPolicy) -> panel_spec::slice::SliceItem {
+    let mut one = item("level", "one", json!({"title": "One"}));
+    one.policy = policy;
+    let mut part =
+        panel_spec::slice::SlicePart::made("layout", "levels/one.json", "application/json");
+    part.value = Some(json!({
+        "tile_legend": {".": null, "#": "ground", "=": "platform"},
+        "tile_order": ["ground", "dirt", "platform"],
+        "tiles": ["..=", "##."]
+    }));
+    one.parts.push(part);
+    one.refs.insert("tileset".into(), vec!["tile/grass".into()]);
+    one
+}
+
+const LAYOUT: &str = r#"
+panel_id: map
+title: "Map"
+layout: { single: map }
+components:
+  - slot: map
+    component: view.tile_grid
+    bind: { item: "level/one", part: layout }
+    props: { tiles_via_link: tileset }
+    controllers: [ctl.tile_paint]
+"#;
+
+#[test]
+fn a_part_s_rows_of_characters_are_painted_back_into_its_file() {
+    let mut host = FakeHost::default();
+    let one = laid_out(EditPolicy::Authored);
+    host.items.insert(one.key.clone(), one);
+    let mut harness = panel_harness(view_of(LAYOUT, None), host, egui::vec2(600.0, 500.0));
+    // The legend's tiles, marked with their characters.
+    assert!(harness.query_by_label("Tile 1 (#)").is_some());
+    harness.get_by_label("Tile 3 (=)").click();
+    harness.run_ok();
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components["map/ctl.tile_paint"]["tile"], json!(2));
+    // Painting the top left cell rewrites its row in the part's file.
+    let theme = Theme::default();
+    let host = FakeHost::default();
+    let decls = BTreeMap::new();
+    let attached = PackRef::new("ctl.tile_paint");
+    let mut binding = Binding::new(Source::Item(ItemRef::Key("level/one".into())));
+    binding.props.insert("part".into(), json!("layout"));
+    let mut props = serde_json::Map::new();
+    props.insert("tiles_via_link".into(), json!("tileset"));
+    let cx = PackCx {
+        props: &props,
+        ..pack_cx(&theme, &host, &attached, &decls, Some(&binding))
+    };
+    let response = ViewResponse {
+        cell: Some([0, 0]),
+        ..ViewResponse::default()
+    };
+    let slice = ModelSlice::Item {
+        item: laid_out(EditPolicy::Authored),
+    };
+    let out = TilePaint.handle_input(&cx, &mut hand(json!(0)), &slice, &response);
+    assert_eq!(
+        out.mutations,
+        [Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/tiles/0".into(),
+            value: json!("#.="),
+        }]
+    );
+    // A locked level's part is not painted, and says why.
+    let locked = ModelSlice::Item {
+        item: laid_out(EditPolicy::Locked),
+    };
+    assert!(
+        TilePaint
+            .handle_input(&cx, &mut hand(json!(0)), &locked, &response)
+            .is_empty()
+    );
+    let mut host = FakeHost::default();
+    let one = laid_out(EditPolicy::Locked);
+    host.items.insert(one.key.clone(), one);
+    let harness = panel_harness(view_of(LAYOUT, None), host, egui::vec2(600.0, 500.0));
+    assert!(harness.query_by_label("Level is locked").is_some());
+    // A value bound on its own has nowhere to paint.
+    let value = ModelSlice::Value {
+        value: json!([[0]]),
+    };
+    assert!(
+        TilePaint
+            .handle_input(&cx, &mut hand(json!(0)), &value, &response)
+            .is_empty()
+    );
+}

@@ -256,13 +256,7 @@ pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> I
 
 /// The core kinds read from what PolyWright already keeps, in the order
 /// [`all`] lists them.
-pub const PROJECTED: [&str; 5] = [
-    kind::PANEL,
-    kind::AGENT,
-    kind::TASK,
-    kind::DECISION,
-    kind::CONVERSATION,
-];
+pub const PROJECTED: [&str; 5] = kind::KEPT_BY_POLYWRIGHT;
 
 /// What `store` keeps of the core kind `kind`, as items: `None` for a
 /// kind that is not [projected](PROJECTED). Decisions are each at their
