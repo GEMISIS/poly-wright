@@ -327,3 +327,53 @@ fn a_part_that_can_t_be_written_says_why() {
     let sheet = std::fs::read(other.path().join("art/knight/sprite.png")).unwrap();
     assert_eq!(decode(&sheet).unwrap().dimensions(), (2, 2));
 }
+
+#[test]
+fn a_slots_picture_is_the_sheet_its_index_names_not_the_key_pose() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Sheet);
+    let mut item = record();
+    let registry = MimeRegistry::builtin();
+    write(
+        dir.path(),
+        &mut item,
+        ("sprite", &spec),
+        &layout(),
+        &animation(),
+        &registry,
+    )
+    .unwrap();
+    let path = |at: Option<usize>| at.map(|at| item.parts[at].path.as_str());
+    // The key pose is the first picture recorded, yet the sheet is shown.
+    let root = Some(dir.path());
+    assert_eq!(
+        path(picture_part(root, &item, "sprite", "image/")),
+        Some("art/knight/sprite.png")
+    );
+    // The index itself, asked for as JSON.
+    assert_eq!(
+        path(picture_part(root, &item, "sprite", "application/json")),
+        Some("art/knight/sprite.json")
+    );
+    // With no project to read the index from: the first picture.
+    assert_eq!(
+        path(picture_part(None, &item, "sprite", "image/")),
+        Some("art/knight/sprite-key.png")
+    );
+    // A type the slot holds none of: its first file; no slot, nothing.
+    assert_eq!(
+        path(picture_part(root, &item, "sprite", "audio/")),
+        Some("art/knight/sprite.json")
+    );
+    assert_eq!(picture_part(root, &item, "nope", "image/"), None);
+    // An index naming a sheet that is not a part: the first picture.
+    std::fs::write(
+        dir.path().join("art/knight/sprite.json"),
+        r#"{"frame_size": "2x2", "fps": 8, "sheet": "gone.png", "states": []}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        path(picture_part(root, &item, "sprite", "image/")),
+        Some("art/knight/sprite-key.png")
+    );
+}

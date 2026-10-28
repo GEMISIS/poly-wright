@@ -80,7 +80,7 @@ pub(super) fn external_edit(
 /// layers unchanged. Nothing to write when it is already there.
 pub(super) fn rebase(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan, Refusal> {
     let record = ctx.changeable(item, MutationKind::RebaseWorkingCopy)?;
-    let (_, part) = part_of(&record, slot, PICTURE)?;
+    let (_, part) = part_of(ctx.backend, &record, slot, PICTURE)?;
     let mut copy = copy_of(ctx.backend, &record.key(), slot)?;
     let bytes = file_bytes(ctx.backend, &part)?;
     let now = sha256_hex(&bytes);
@@ -104,7 +104,7 @@ pub(super) fn fork(
     id: Option<&str>,
 ) -> Result<Plan, Refusal> {
     let record = ctx.changeable(item, MutationKind::ForkWorkingCopy)?;
-    let (_, part) = part_of(&record, slot, PICTURE)?;
+    let (_, part) = part_of(ctx.backend, &record, slot, PICTURE)?;
     let key = record.key();
     let copy = copy_of(ctx.backend, &key, slot)?;
     let Some(base) = ctx.backend.load_blob(&copy.base_sha256)? else {

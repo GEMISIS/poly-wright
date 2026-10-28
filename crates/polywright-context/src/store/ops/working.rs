@@ -24,26 +24,24 @@ use super::super::commit::{Plan, Write};
 use super::Ctx;
 use crate::backend::{ItemStore, WriteToken};
 use crate::item::{ItemKey, ItemRecord, PartRef};
+use crate::kind::animation::files::picture_part;
 use crate::working::{self, CommitRecord, WorkingCopy, picture_sha256};
 
 /// What a working copy's file is: a picture.
 pub(super) const PICTURE: &str = "image/";
 
-/// `record`'s file in `slot` and its place among the parts: for a slot
-/// that holds many, the first whose media type starts with `mime`
-/// (`image/` for a working copy's picture, not the frame index beside
-/// it), else the first.
+/// `record`'s file in `slot` and its place among the parts, kept by
+/// `backend`: for a slot that holds many, the one of type `mime`
+/// ([`picture_part`]: for a working copy's picture the sheet, not the
+/// frame index or the key pose beside it), else the first.
 pub(super) fn part_of(
+    backend: &dyn ItemStore,
     record: &ItemRecord,
     slot: &str,
     mime: &str,
 ) -> Result<(usize, PartRef), Refusal> {
-    let in_slot = |part: &&PartRef| part.slot == slot;
-    let typed = record
-        .parts
-        .iter()
-        .position(|part| in_slot(&part) && part.blob.mime_type.as_str().starts_with(mime));
-    match typed.or_else(|| record.parts.iter().position(|part| in_slot(&part))) {
+    let root = backend.project_root();
+    match picture_part(root.as_deref(), record, slot, mime) {
         Some(at) => Ok((at, record.parts[at].clone())),
         None => {
             let slots: Vec<String> = record.parts.iter().map(|p| p.slot.clone()).collect();
@@ -210,7 +208,7 @@ pub(super) fn add_layer(
     layer: &EditLayer,
 ) -> Result<Plan, Refusal> {
     let record = ctx.changeable(item, MutationKind::AddEditLayer)?;
-    let (_, part) = part_of(&record, slot, PICTURE)?;
+    let (_, part) = part_of(ctx.backend, &record, slot, PICTURE)?;
     let key = record.key();
     let mut copy = match ctx.backend.load_working(&key, slot)? {
         Some(copy) => copy,
@@ -317,7 +315,7 @@ pub(super) fn discard(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan, Ref
 /// new version. Nothing to write when no layer shows.
 pub(super) fn commit_asset(ctx: &Ctx<'_>, item: &str, slot: &str) -> Result<Plan, Refusal> {
     let record = ctx.changeable(item, MutationKind::CommitAsset)?;
-    let (at, part) = part_of(&record, slot, PICTURE)?;
+    let (at, part) = part_of(ctx.backend, &record, slot, PICTURE)?;
     let key = record.key();
     let mut copy = copy_of(ctx.backend, &key, slot)?;
     let before = file_bytes(ctx.backend, &part)?;
@@ -448,7 +446,7 @@ pub(crate) fn composite(
 ) -> Result<Raster, Refusal> {
     let ctx = Ctx::new(backend, &Actor::System, None)?;
     let record = ctx.existing(item)?;
-    let (_, part) = part_of(&record, slot, PICTURE)?;
+    let (_, part) = part_of(ctx.backend, &record, slot, PICTURE)?;
     let bytes = file_bytes(backend, &part)?;
     let copy = backend
         .load_working(&record.key(), slot)?

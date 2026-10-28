@@ -206,6 +206,38 @@ pub fn load_index(root: &Path, record: &ItemRecord, slot: &str) -> Option<(Proje
     Some((part.path.clone(), index))
 }
 
+/// Where among `record`'s parts the file of `slot` of type `mime` is, in
+/// the project at `root`: for a picture (`image/`), the sheet the slot's
+/// index names, when it names one that is a part of the slot, never the
+/// key pose beside it, whatever order they were recorded in; else the
+/// slot's first part whose type starts with `mime`; else its first.
+pub fn picture_part(
+    root: Option<&Path>,
+    record: &ItemRecord,
+    slot: &str,
+    mime: &str,
+) -> Option<usize> {
+    let in_slot = |part: &PartRef| part.slot == slot;
+    let sheet = root
+        .filter(|_| mime.starts_with("image/"))
+        .and_then(|root| load_index(root, record, slot))
+        .and_then(|(_, index)| index.sheet);
+    let named = sheet.and_then(|sheet| {
+        record
+            .parts
+            .iter()
+            .position(|part| in_slot(part) && part.path.file_name() == sheet.as_str())
+    });
+    named
+        .or_else(|| {
+            record
+                .parts
+                .iter()
+                .position(|part| in_slot(part) && part.blob.mime_type.as_str().starts_with(mime))
+        })
+        .or_else(|| record.parts.iter().position(in_slot))
+}
+
 /// What an editor is sent for `record`'s animated `slot` in the project at
 /// `root`: its index with project paths, or, before it has one, `spec`'s
 /// states as blank frames. A state `spec` declares that the index lacks is
