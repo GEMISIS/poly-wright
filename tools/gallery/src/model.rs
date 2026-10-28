@@ -237,15 +237,24 @@ impl Model {
                         (request.key.clone(), slice)
                     })
                     .collect();
+                // The gallery answers from its own store as it is now, so every
+                // answer is as new as the last.
                 vec![PanelEvent::Slices {
                     panel: panel.clone(),
                     slices,
+                    generation: 0,
                 }]
             }
-            PanelCommand::LoadPicture { panel, item, slot } => vec![PanelEvent::Picture {
+            PanelCommand::LoadPicture {
+                panel,
+                item,
+                slot,
+                sha256,
+            } => vec![PanelEvent::Picture {
                 panel: panel.clone(),
                 item: item.clone(),
                 slot: slot.clone(),
+                sha256: sha256.clone(),
                 picture: self.picture(item, slot),
             }],
             PanelCommand::LoadFrame {
@@ -253,11 +262,13 @@ impl Model {
                 item,
                 slot,
                 at_ms,
+                sha256,
             } => vec![PanelEvent::Frame {
                 panel: panel.clone(),
                 item: item.clone(),
                 slot: slot.clone(),
                 at_ms: *at_ms,
+                sha256: sha256.clone(),
                 picture: Ok(decoded(&art::video_frame(*at_ms))),
             }],
             PanelCommand::LoadLayer {
@@ -290,10 +301,16 @@ impl Model {
                     picture,
                 }]
             }
-            PanelCommand::LoadTrack { panel, item, slot } => vec![PanelEvent::Track {
+            PanelCommand::LoadTrack {
+                panel,
+                item,
+                slot,
+                sha256,
+            } => vec![PanelEvent::Track {
                 panel: panel.clone(),
                 item: item.clone(),
                 slot: slot.clone(),
+                sha256: sha256.clone(),
                 track: Ok(TrackInfo {
                     duration_ms: Some(art::SOUND_MS),
                     peaks: art::peaks(item),

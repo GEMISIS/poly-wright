@@ -2,7 +2,6 @@
 //! flow, first stage and runs), another stage picked in its flow, a
 //! built-in agent's page, one on its way, and one that can't be read.
 
-use egui_kittest::kittest::Queryable;
 use polywright_core::agent_page::{AgentPage, AgentPageEvent};
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use polywright_core::kind::{KindId, KindRef};

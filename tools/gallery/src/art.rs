@@ -49,7 +49,7 @@ pub fn shoreline(w: u32, h: u32) -> RgbaImage {
         } else if fy < shore + wave {
             let t = (fy - horizon) / (shore - horizon);
             let mut c = mix([40, 90, 140], [30, 140, 160], t);
-            if (fx - sun.0).abs() < 14.0 * (1.0 - t) + 2.0 && (fy as u32 / 3) % 2 == 0 {
+            if (fx - sun.0).abs() < 14.0 * (1.0 - t) + 2.0 && (fy as u32 / 3).is_multiple_of(2) {
                 c = mix(c, [255, 220, 170], 0.6);
             }
             c
