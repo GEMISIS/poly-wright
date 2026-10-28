@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use polywright_backend::BackendStatus;
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::specialist::ProjectSpecialist;
@@ -57,13 +58,30 @@ fn waiting(need: &StageNeed, status: &CapabilityStatus) -> String {
     )
 }
 
-/// Whether `event` may change what the agents can run on: the agents, or
-/// a model connected.
+/// Whether `event` may change what the agents can run on: the agents, a
+/// model connected, or the task runner looked at.
 pub(crate) fn changes_availability(event: &Event) -> bool {
-    matches!(event, Event::Agents(_) | Event::CapabilityResolved { .. })
+    matches!(
+        event,
+        Event::Agents(_) | Event::CapabilityResolved { .. } | Event::Setup(_)
+    )
 }
 
 impl Service {
+    /// Why no agent can run, as the task runner was last found (a check
+    /// never probes it: what probes it says so with [`Event::Setup`]);
+    /// `None` while it was never looked at.
+    fn known_problem(&self) -> Option<String> {
+        if !self.store.exists() {
+            return Some(crate::calls::NO_STATE.to_owned());
+        }
+        let status = lock(&self.backend_status).clone();
+        match status {
+            BackendStatus::Unknown => None,
+            known => crate::tasks::backend_problem(&known),
+        }
+    }
+
     /// Why the project agent `specialist` can't run now; `None` when it
     /// can.
     fn cannot_run(&self, specialist: &ProjectSpecialist) -> Option<String> {
@@ -80,7 +98,7 @@ impl Service {
     pub(crate) fn check_agents(&self, only: Option<&[String]>) {
         let _checking = lock(&self.panels.availability.checking);
         let wanted = |id: &str| only.is_none_or(|only| only.iter().any(|one| one == id));
-        let problem = self.run_problem();
+        let problem = self.known_problem();
         let mut found = BTreeMap::new();
         let agents = self.button_agents();
         for id in agents.iter().filter(|id| wanted(id)) {

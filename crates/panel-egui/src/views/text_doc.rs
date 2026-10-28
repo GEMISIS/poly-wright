@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
-use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
+use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
 
 use crate::controls::{self, settled};
@@ -49,12 +49,14 @@ struct Source {
 /// The SHA-256 of the file `item` is, when it is a project file read as
 /// an item (`file/<path>`, its part that file).
 fn file_sha(item: &SliceItem) -> Option<String> {
-    let path = item.key.strip_prefix("file/")?;
-    let part = item
-        .parts
+    let is_file = |part: &&SlicePart| {
+        let path = part.path.as_deref().unwrap_or_default();
+        item.kind == "file" && item.key == format!("file/{path}")
+    };
+    item.parts
         .iter()
-        .find(|part| part.path.as_deref() == Some(path))?;
-    part.sha256.clone()
+        .find(is_file)
+        .and_then(|part| part.sha256.clone())
 }
 
 /// Where `slice` keeps its text, or `None` if it has none.
@@ -85,7 +87,7 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
                 base: json!({"key": item.key, "version": item.version, "field": field}),
                 target: Some((item.key.clone(), pointer)),
                 permitted: item.policy.permits(MutationKind::SetField),
-                file: (item.kind == "file").then(|| file_sha(item)).flatten(),
+                file: file_sha(item),
                 text,
             })
         }

@@ -283,7 +283,12 @@ fn type_into(harness: &mut egui_kittest::Harness<'static, ViewBench>, value: &st
 fn a_project_file_saves_its_whole_text_from_the_version_it_started_from_once() {
     let bench = editable(script("extends Node", "v1")).props(json!({"language": "gdscript"}));
     let mut harness = view_harness(TextDoc, bench, size());
-    type_into(&mut harness, "extends Node", "\n# hop");
+    harness.get_text_input("extends Node").focus();
+    harness.run_ok();
+    harness.get_text_input("extends Node").type_text("\n#");
+    harness.run_ok();
+    // Typed in twice: the draft still starts from the version it began at.
+    type_into(&mut harness, "extends Node\n#", " hop");
     let made = file_edits(&harness);
     assert_eq!(
         made,

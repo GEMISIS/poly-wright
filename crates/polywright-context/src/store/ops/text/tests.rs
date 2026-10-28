@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use leviath_core::mime::{MimeRegistry, sha256_hex};
 use panel_spec::path::ProjectPath;
@@ -22,9 +22,30 @@ use crate::working::WorkingCopy;
 /// `ignored/` is not one; one named `big*` carries only the start of its
 /// text; one that is not UTF-8 carries none; `gone.txt` is an item whose
 /// file went away.
-struct WithFiles(FsItems, PathBuf);
+struct WithFiles(FsItems, PathBuf, Mutex<Vec<&'static str>>);
+
+/// A read that fails, for the test that asks for it.
+fn broken() -> StoreError {
+    StoreError::Invalid {
+        path: PathBuf::from("x"),
+        message: "broken".to_owned(),
+    }
+}
 
 impl WithFiles {
+    /// Make the reads `what` names fail from now on.
+    fn fail(&self, what: &'static str) {
+        self.2.lock().unwrap().push(what);
+    }
+
+    /// Fails when `what` was asked to.
+    fn check(&self, what: &str) -> Result<(), StoreError> {
+        match self.2.lock().unwrap().contains(&what) {
+            true => Err(broken()),
+            false => Ok(()),
+        }
+    }
+
     fn file(&self, key: &ItemKey) -> Option<ItemRecord> {
         let path = &key.id.0;
         if key.kind.as_str() != crate::kind::FILE || path.starts_with("ignored/") {
@@ -35,6 +56,9 @@ impl WithFiles {
             _ => std::fs::read(self.1.join(path)).ok()?,
         };
         let mut record = ItemRecord::new(key.kind.clone(), key.id.clone());
+        if path == "merged.txt" {
+            record.tombstone = Some(ItemKey::parse("file/scripts/player.gd").unwrap());
+        }
         let project = ProjectPath::new(path).unwrap();
         let registry = MimeRegistry::builtin();
         record.parts.push(PartRef::detect(
@@ -64,6 +88,9 @@ impl ItemStore for WithFiles {
         self.0.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        if key.id.0 == "unreadable.txt" {
+            return Err(broken());
+        }
         match self.file(key) {
             Some(file) => Ok(Some(file)),
             None if key.kind.as_str() == crate::kind::FILE => Ok(None),
@@ -74,6 +101,7 @@ impl ItemStore for WithFiles {
         self.0.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("load_all_items")?;
         // The file's own item listed too, as a view that lists them does.
         let mut items = self.0.load_all_items()?;
         let own = ItemKey::parse("file/scripts/player.gd").unwrap();
@@ -93,7 +121,16 @@ impl ItemStore for WithFiles {
         self.0.load_blob(sha256)
     }
     fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+        self.check("mime")?;
         self.0.load_mime_rows()
+    }
+    fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
+        self.check("read_file")?;
+        crate::working::read_file(Some(&self.1), path)
+    }
+    fn load_working(&self, key: &ItemKey, slot: &str) -> Result<Option<WorkingCopy>, StoreError> {
+        self.check("load_working")?;
+        crate::working::load(Some(&self.1), key, slot)
     }
     fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
         self.0.save_mime_rows(rows)
@@ -121,8 +158,13 @@ fn project() -> (tempfile::TempDir, Store, Arc<WithFiles>) {
     file("scripts/player.gd", SCRIPT.as_bytes());
     file("ignored/notes.txt", b"x");
     file("big.txt", b"start");
+    file("merged.txt", b"merged");
     file("art/hero.png", &[0x89, b'P', b'N', b'G', 0xff, 0xfe]);
-    let backend = Arc::new(WithFiles(items, temp.path().to_path_buf()));
+    let backend = Arc::new(WithFiles(
+        items,
+        temp.path().to_path_buf(),
+        Mutex::default(),
+    ));
     let store = Store::new(Arc::clone(&backend) as Arc<dyn ItemStore>);
     (temp, store, backend)
 }
@@ -303,6 +345,9 @@ fn only_a_person_edits_only_the_project_s_own_text_files() {
         ("file/big.txt", "too large to edit"),
         ("file/art/hero.png", "is not text"),
         ("file/gone.txt", "gone.txt is not there"),
+        ("nonsense", "doesn't name an item"),
+        ("file/unreadable.txt", "broken"),
+        ("file/merged.txt", "was merged into"),
     ];
     for (item, says) in cases {
         let error = refused(&store, set(item));
@@ -321,4 +366,32 @@ fn only_a_person_edits_only_the_project_s_own_text_files() {
         }),
     );
     assert!(field.contains("changes its text, nothing else"), "{field}");
+}
+
+#[test]
+fn a_run_s_scope_and_reads_that_fail_refuse_it_whole() {
+    let (temp, store, backend) = project();
+    let base = sha256_hex(SCRIPT.as_bytes());
+    let scoped = edit("x", &base).scope(crate::store::RunScope::default());
+    let error = refused(&store, scoped);
+    assert!(error.contains("may not change"), "{error}");
+    // A record naming the file, so the followers are read.
+    let path = ProjectPath::new("scripts/player.gd").unwrap();
+    let part = PartRef::detect(
+        "extras",
+        path,
+        SCRIPT.as_bytes().to_vec(),
+        &MimeRegistry::builtin(),
+    );
+    let mut mira = ItemRecord::new(KindId::new("character").unwrap(), ItemId("mira".into()));
+    mira.fields = crate::fixture_tests::fields(json!({"name": "Mira"}));
+    mira.parts = vec![part];
+    backend.0.save_item(&mira).unwrap();
+    for what in ["load_working", "load_all_items", "mime", "read_file"] {
+        backend.fail(what);
+        let error = refused(&store, edit("x", &base));
+        assert!(error.contains("broken"), "{what}: {error}");
+        let on_disk = std::fs::read_to_string(temp.path().join("scripts/player.gd")).unwrap();
+        assert_eq!(on_disk, SCRIPT, "{what}");
+    }
 }

@@ -202,6 +202,14 @@ fn every_mutation_reads_in_words() {
             },
             "set /tiles/0 in the layout file of k/a",
         ),
+        (
+            Mutation::SetFileText {
+                item: "file/scripts/hop.gd".into(),
+                text: "extends Node".into(),
+                base_sha256: "ab".into(),
+            },
+            "edited scripts/hop.gd",
+        ),
     ];
     for (mutation, words) in cases {
         assert_eq!(describe(&mutation), words);

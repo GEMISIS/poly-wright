@@ -26,7 +26,10 @@ fn mesh_unit(status: BackendStatus) -> Unit {
     specialist.graph["stages"][0]["layout"]["regions"] =
         json!([{"name": "meshes", "accepts": ["model/stl"]}]);
     rig.store.inner.save_specialist(&specialist).unwrap();
-    rig.unit()
+    let unit = rig.unit();
+    // As the setup check leaves it.
+    unit.service.probe_backend();
+    unit
 }
 
 /// What the models sent say can't run, newest last.
@@ -101,6 +104,24 @@ fn no_task_runner_means_no_agent_can_run() {
 }
 
 #[test]
+fn a_task_runner_never_looked_at_or_no_project_state_is_said_too() {
+    // Never looked at: nothing is said of it (the check never probes).
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.check_agents(None);
+    assert!(unit.service.panels.availability.blocked().is_empty());
+    assert!(
+        unit.rig.backend.calls().is_empty(),
+        "{:?}",
+        unit.rig.backend.calls()
+    );
+    // No project state: nothing can run.
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    unit.service.check_agents(None);
+    let blocked = unit.service.panels.availability.blocked();
+    assert!(blocked.values().all(|why| why == crate::calls::NO_STATE));
+}
+
+#[test]
 fn a_change_of_agents_or_models_and_a_press_check_again() {
     let unit = mesh_unit(ready());
     unit.service.start_panels();
@@ -117,6 +138,12 @@ fn a_change_of_agents_or_models_and_a_press_check_again() {
     lock(&unit.service.panels.availability.blocked).clear();
     unit.service.emit(Event::Agents(Vec::new()));
     wait_until("checked when the agents changed", &mut || checked());
+    // The task runner was looked at.
+    lock(&unit.service.panels.availability.blocked).clear();
+    unit.service.report_setup();
+    wait_until("checked when the task runner was looked at", &mut || {
+        checked()
+    });
     // The user asked.
     lock(&unit.service.panels.availability.blocked).clear();
     unit.service.panel(PanelCommand::CheckAgents {
