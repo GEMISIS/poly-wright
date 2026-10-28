@@ -1271,6 +1271,9 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
     for bad in [json!({"kind": "a/b", "id": "c"}), json!({"id": 3})] {
         assert_eq!(refused(bad.clone())["code"], "SchemaViolation", "{bad}");
     }
+    let (typed, error) = f.call("read_item", json!({"item": 3}));
+    assert!(error, "{typed}");
+    assert_eq!(typed["error"]["code"], "SchemaViolation");
     let (unparsed, error) = f.call("read_item", json!({"item": "Bad Kind/x"}));
     assert!(error, "{unparsed}");
     assert_eq!(unparsed["error"]["code"], "BindingUnresolvable");

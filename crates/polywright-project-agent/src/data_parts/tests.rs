@@ -61,6 +61,10 @@ fn a_grid_part_holds_its_cells_or_says_what_it_lacks() {
         Ok("2 cells".to_owned())
     );
     assert_eq!(
+        grid(r#"{"width":9,"height":"x","rows":["ab"]}"#),
+        Ok("2 cells".to_owned())
+    );
+    assert_eq!(
         grid(r#"{"width":"x","height":9,"rows":["ab"]}"#),
         Ok("2 cells".to_owned())
     );
