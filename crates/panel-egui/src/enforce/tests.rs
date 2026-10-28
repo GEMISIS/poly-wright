@@ -67,7 +67,27 @@ fn enforced(
     attached: &PackRef,
     output: PackOutput,
 ) -> (PackOutput, Vec<panel_spec::PanelError>) {
-    enforce("panel", "inst", attached, &spec(pack), &decls(), output)
+    let slice = shown();
+    let bound = Bound {
+        slice: &slice,
+        binding: None,
+    };
+    enforce(
+        "panel",
+        "inst",
+        attached,
+        &spec(pack),
+        &decls(),
+        bound,
+        output,
+    )
+}
+
+/// What the component shows in these tests: the item `k/a`.
+fn shown() -> ModelSlice {
+    ModelSlice::Collection {
+        items: vec![panel_spec::slice::SliceItem::new("k", "a")],
+    }
 }
 
 #[test]
@@ -131,6 +151,10 @@ fn selection_writes_need_a_pack_that_writes_a_declared_selection_of_the_right_sh
         &select,
         &spec("ctl.select"),
         &many,
+        Bound {
+            slice: &shown(),
+            binding: None,
+        },
         PackOutput {
             selection_writes: vec![write("asset", items(&["k/a", "k/b"]))],
             ..PackOutput::default()
@@ -238,4 +262,177 @@ fn applying_a_write_reports_whether_it_changed_anything() {
     assert!(!apply_write(&mut state, write("asset", items(&[]))));
     assert!(apply_write(&mut state, write("region", region())));
     assert_eq!(MutationKind::ALL.len(), 19);
+}
+
+#[test]
+fn a_bridge_may_change_only_what_its_component_is_bound_to() {
+    let mut attached = PackRef::new("ctl.web_bridge");
+    attached.params.insert(
+        "emits".into(),
+        json!([
+            "SetField",
+            "DeleteItem",
+            "CreateItem",
+            "MergeItems",
+            "RegisterType",
+            "AddLink"
+        ]),
+    );
+    let elsewhere = Mutation::DeleteItem {
+        item: "project/important".into(),
+    };
+    let create = |kind: &str| Mutation::CreateItem {
+        kind: kind.into(),
+        id: None,
+        fields: Map::new(),
+    };
+    let merge = |duplicate: &str| Mutation::MergeItems {
+        survivor: "k/a".into(),
+        duplicate: duplicate.into(),
+    };
+    let link = |from: &str| Mutation::AddLink {
+        from: from.into(),
+        link: "l".into(),
+        to: "project/important".into(),
+    };
+    let register = Mutation::RegisterType {
+        kind: "k".into(),
+        definition: json!({}),
+    };
+    let output = PackOutput {
+        mutations: vec![
+            set_field(),
+            elsewhere,
+            create("k"),
+            create("project"),
+            merge("k/a"),
+            merge("k/zz"),
+            register,
+            link("k/a"),
+            link("project/x"),
+        ],
+        ..PackOutput::default()
+    };
+    let (kept, errors) = enforced("ctl.web_bridge", &attached, output);
+    assert_eq!(
+        kept.mutations,
+        [set_field(), create("k"), merge("k/a"), link("k/a")]
+    );
+    assert_eq!(errors.len(), 5, "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .all(|e| e.code == ErrorCode::MutationNotPermitted)
+    );
+    assert!(
+        errors[0]
+            .message
+            .contains("only change what it is bound to")
+    );
+    assert_eq!(errors[0].actual.as_deref(), Some("project/important"));
+    // A collection with nothing in it yet still takes creations of the
+    // kind its binding names.
+    let empty = ModelSlice::Collection { items: Vec::new() };
+    let binding = Binding::new(Source::Items {
+        kind: "note".into(),
+        filter: Map::new(),
+    });
+    let bound = Bound {
+        slice: &empty,
+        binding: Some(&binding),
+    };
+    assert!(bound.covers(&create("note")));
+    assert!(!bound.covers(&create("k")));
+    let one = ModelSlice::Asset {
+        item: panel_spec::slice::SliceItem::new("pic", "a"),
+        slot: "content".into(),
+    };
+    let bound = Bound {
+        slice: &one,
+        binding: None,
+    };
+    assert!(bound.covers(&create("pic")));
+    assert!(!bound.covers(&Mutation::DeleteItem {
+        item: "pic/b".into()
+    }));
+    let item = ModelSlice::Item {
+        item: panel_spec::slice::SliceItem::new("doc", "a"),
+    };
+    let bound = Bound {
+        slice: &item,
+        binding: None,
+    };
+    assert!(bound.covers(&create("doc")));
+    // Nothing shown yet: nothing to change.
+    let bound = Bound {
+        slice: &ModelSlice::Pending,
+        binding: None,
+    };
+    assert!(!bound.covers(&create("doc")));
+    // A built-in pack keeps its own reach.
+    let (kept, errors) = enforced(
+        "ctl.field_edit",
+        &PackRef::new("ctl.field_edit"),
+        PackOutput {
+            mutations: vec![Mutation::SetField {
+                item: "x/y".into(),
+                path: "/t".into(),
+                value: json!(1),
+            }],
+            ..PackOutput::default()
+        },
+    );
+    assert_eq!((kept.mutations.len(), errors.len()), (1, 0));
+}
+
+#[test]
+fn agent_and_run_requests_need_a_pack_that_may_make_them() {
+    let invoke = || crate::pack::InvokeRequest {
+        agent: "a".into(),
+        prompt: String::new(),
+        items: Vec::new(),
+        region: None,
+        halo: None,
+    };
+    let run = |command: &str| crate::pack::RunRequest {
+        command: command.into(),
+        component: String::new(),
+    };
+    let asking = |command: &str| PackOutput {
+        invoke: Some(invoke()),
+        run: Some(run(command)),
+        ..PackOutput::default()
+    };
+    // A pack that may do neither.
+    let (kept, errors) = enforced(
+        "ctl.select",
+        &PackRef::new("ctl.select"),
+        asking("command/test"),
+    );
+    assert_eq!((kept.invoke, kept.run), (None, None));
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].message.contains("may not ask an agent"));
+    // The agent button may ask an agent but not run.
+    let (kept, _) = enforced(
+        "ctl.invoke",
+        &PackRef::new("ctl.invoke"),
+        asking("command/test"),
+    );
+    assert!(kept.invoke.is_some() && kept.run.is_none());
+    // The run button may run a command item, and nothing else.
+    let (kept, errors) = enforced("ctl.run", &PackRef::new("ctl.run"), asking("command/test"));
+    assert_eq!(kept.run, Some(run("command/test")));
+    assert_eq!(errors.len(), 1, "no agent");
+    for not_a_command in ["note/a", "command/", "rm -rf"] {
+        let (kept, errors) = enforced(
+            "ctl.run",
+            &PackRef::new("ctl.run"),
+            PackOutput {
+                run: Some(run(not_a_command)),
+                ..PackOutput::default()
+            },
+        );
+        assert_eq!(kept.run, None, "{not_a_command}");
+        assert!(errors[0].message.contains("only a command item"));
+    }
 }

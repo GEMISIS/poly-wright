@@ -343,9 +343,29 @@ fn push_run(out: &mut Vec<Span>, text: &str) {
 /// The mark opens before a character that is not a space and closes after
 /// one, so `2 * 3 * 4` stays as it is. An underscore also needs no letter
 /// or digit outside it, so `snake_case_names` stay whole.
+///
+/// It is linear in the text: where each mark could close is worked out
+/// once, from the end, so an opener never scans the rest of the line for
+/// its closer (`*a *a *a …` with no closer would be quadratic).
 fn emphasis(text: &str) -> Option<(&str, &str, &str)> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let word = |at: Option<&(usize, char)>| at.is_some_and(|(_, c)| c.is_alphanumeric());
+    // The first place at or after each index where a `*` (and an `_`)
+    // could close.
+    let n = chars.len();
+    let mut closes = vec![[None::<usize>; 2]; n + 2];
+    for at in (1..n).rev() {
+        closes[at] = closes[at + 1];
+        let (_, c) = chars[at];
+        if chars[at - 1].1.is_whitespace() {
+            continue;
+        }
+        match c {
+            '*' => closes[at][0] = Some(at),
+            '_' if !word(chars.get(at + 1)) => closes[at][1] = Some(at),
+            _ => {}
+        }
+    }
     for (open, (start, mark)) in chars.iter().enumerate() {
         if !matches!(mark, '*' | '_') {
             continue;
@@ -356,12 +376,8 @@ fn emphasis(text: &str) -> Option<(&str, &str, &str)> {
         if !opens {
             continue;
         }
-        let close = (open + 2..chars.len()).find(|&at| {
-            chars[at].1 == *mark
-                && !chars[at - 1].1.is_whitespace()
-                && (*mark == '*' || !word(chars.get(at + 1)))
-        });
-        if let Some(close) = close {
+        let which = usize::from(*mark == '_');
+        if let Some(close) = closes[open + 2][which] {
             // Both marks are one byte long.
             let (before, rest) = text.split_at(*start);
             let (inner, after) = rest.split_at(chars[close].0 - start);

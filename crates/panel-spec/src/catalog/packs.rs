@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::builtin::{object, one_of, record, strings};
-use super::{AppliesTo, PackSpec, empty_object_schema};
+use super::{AppliesTo, PackSpec, SELECTION_FORMAT, empty_object_schema};
 use crate::shape::Shape;
 use crate::slice::MutationKind::{self, *};
 
@@ -33,12 +33,26 @@ fn pack(
         params,
         writes_selection: false,
         selects_region: false,
+        may_invoke: false,
+        may_run: false,
     }
 }
 
 /// `pack`, also usable on its own as a header button.
 fn standalone(mut pack: PackSpec) -> PackSpec {
     pack.standalone = true;
+    pack
+}
+
+/// `pack`, asking agents to work.
+fn invoking(mut pack: PackSpec) -> PackSpec {
+    pack.may_invoke = true;
+    pack
+}
+
+/// `pack`, asking to run commands.
+fn running(mut pack: PackSpec) -> PackSpec {
+    pack.may_run = true;
     pack
 }
 
@@ -148,7 +162,7 @@ pub fn packs() -> Vec<PackSpec> {
             None,
             none(),
         ),
-        standalone(pack(
+        standalone(invoking(pack(
             "ctl.invoke",
             "Ask an agent to work on the bound item (and a selection as its slice)",
             &[],
@@ -157,14 +171,14 @@ pub fn packs() -> Vec<PackSpec> {
             object(
                 json!({
                     "agent": {"type": "string"},
-                    "slice": {"type": "string"},
+                    "slice": {"type": "string", "format": SELECTION_FORMAT},
                     "prompt": {"type": "string"},
                     "label": label,
                     "halo": {"type": "number", "minimum": 0}
                 }),
                 &["agent"],
             ),
-        )),
+        ))),
         pack(
             "ctl.arrange",
             "Drag to reorder or move (writes the order or position field)",
@@ -242,14 +256,14 @@ pub fn packs() -> Vec<PackSpec> {
                 &[],
             ),
         ),
-        standalone(pack(
+        standalone(running(pack(
             "ctl.run",
             "Run the bound command (or the command param) after its approval",
             &["view.command", "view.preview_frame"],
             &[],
             None,
             object(json!({"command": {"type": "string"}, "label": label}), &[]),
-        )),
+        ))),
         web_bridge,
         selecting(pack(
             "ctl.select",

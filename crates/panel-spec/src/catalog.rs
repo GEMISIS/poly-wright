@@ -123,9 +123,31 @@ pub struct PackSpec {
     /// rather than items.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub selects_region: bool,
+    /// Whether it may ask an agent to work (an agent button); the host
+    /// drops an agent request from any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_invoke: bool,
+    /// Whether it may ask to run a command (a run button); the host drops
+    /// a run request from any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_run: bool,
 }
 
+/// The `format` a pack's params schema gives a param that names a
+/// selection as `$name` (`ctl.invoke`'s `slice`): only such params, and a
+/// selecting pack's `into` and `select`, are read as selections, so a
+/// `$5` or `$HOME` in a prompt is just text.
+pub const SELECTION_FORMAT: &str = "selection";
+
 impl PackSpec {
+    /// Whether the param `key` names a selection: one the pack writes
+    /// (`into`, `select`), or one its params schema marks with
+    /// [`SELECTION_FORMAT`].
+    pub fn names_selection(&self, key: &str) -> bool {
+        let writes = self.writes_selection && (key == "into" || key == "select");
+        writes || self.params["properties"][key]["format"].as_str() == Some(SELECTION_FORMAT)
+    }
+
     /// What this attachment may emit: the catalog's list, or the `emits`
     /// param for a pack that takes its whitelist from the spec (unknown
     /// names are left out; params validation reports them).

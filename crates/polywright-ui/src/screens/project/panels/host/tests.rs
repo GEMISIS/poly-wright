@@ -39,28 +39,31 @@ fn a_miss_is_pending_and_asked_for_once_then_answered() {
     let slice = ModelSlice::Collection {
         items: vec![pictured("a", "1")],
     };
-    cache.arrived(vec![(requests[0].key.clone(), slice.clone())]);
+    cache.arrived(0, vec![(requests[0].key.clone(), slice.clone())]);
     assert_eq!(cache.resolve(&binding, &state), slice);
-    assert_eq!(cache.items().count(), 1);
+    assert!(cache.item("art/a").is_some());
     // Item and asset slices show their item; others show none.
     let one = Binding::new(Source::Item(ItemRef::parse("art/b")));
     let key = slice_key(&one, &state);
-    cache.arrived(vec![
-        (
-            key,
-            ModelSlice::Asset {
-                item: pictured("b", "2"),
-                slot: "content".to_owned(),
-            },
-        ),
-        (
-            "x".to_owned(),
-            ModelSlice::Empty {
-                hint: String::new(),
-            },
-        ),
-    ]);
-    assert_eq!(cache.items().count(), 2);
+    cache.arrived(
+        0,
+        vec![
+            (
+                key,
+                ModelSlice::Asset {
+                    item: pictured("b", "2"),
+                    slot: "content".to_owned(),
+                },
+            ),
+            (
+                "x".to_owned(),
+                ModelSlice::Empty {
+                    hint: String::new(),
+                },
+            ),
+        ],
+    );
+    assert!(cache.item("art/b").is_some() && cache.item("art/z").is_none());
 }
 
 #[test]
@@ -69,8 +72,8 @@ fn the_cache_keeps_its_newest_slices() {
     let slices: Vec<(String, ModelSlice)> = (0..MAX_CACHED + 2)
         .map(|n| (format!("k{n}"), ModelSlice::Pending))
         .collect();
-    cache.arrived(slices);
-    cache.arrived(vec![("k5".to_owned(), ModelSlice::Pending)]);
+    cache.arrived(0, slices);
+    cache.arrived(0, vec![("k5".to_owned(), ModelSlice::Pending)]);
     assert_eq!(cache.slices.len(), MAX_CACHED);
     assert!(!cache.slices.contains_key("k0"));
     assert_eq!(cache.order.last().map(String::as_str), Some("k5"));
@@ -82,12 +85,15 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     let mut cache = SliceCache::default();
     let binding = items("art");
     let state = ViewState::default();
-    cache.arrived(vec![(
-        slice_key(&binding, &state),
-        ModelSlice::Collection {
-            items: vec![pictured("a", "1")],
-        },
-    )]);
+    cache.arrived(
+        0,
+        vec![(
+            slice_key(&binding, &state),
+            ModelSlice::Collection {
+                items: vec![pictured("a", "1")],
+            },
+        )],
+    );
     let mut pictures = Pictures::default();
     let media = Media::default();
     let live = LiveFrames::default();
@@ -135,9 +141,9 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         height: 1,
         rgba: Arc::from(vec![1u8, 2, 3, 4]),
     };
-    pictures.arrived(&egui, "art/a", "content", Ok(image.clone()));
+    pictures.arrived(&egui, ("art/a", "content", Some("1")), Ok(image.clone()));
     // One never asked for is passed over.
-    pictures.arrived(&egui, "art/z", "content", Ok(image));
+    pictures.arrived(&egui, ("art/z", "content", Some("1")), Ok(image));
     {
         let host = UiHost {
             cache: &cache,
@@ -155,12 +161,15 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     // The same fingerprint keeps it; another drops it.
     pictures.follow(&cache);
     assert_eq!(pictures.pictures.borrow().len(), 1);
-    cache.arrived(vec![(
-        slice_key(&binding, &state),
-        ModelSlice::Collection {
-            items: vec![pictured("a", "2")],
-        },
-    )]);
+    cache.arrived(
+        0,
+        vec![(
+            slice_key(&binding, &state),
+            ModelSlice::Collection {
+                items: vec![pictured("a", "2")],
+            },
+        )],
+    );
     pictures.follow(&cache);
     assert!(pictures.pictures.borrow().is_empty());
     // A failed or malformed picture is a placeholder.
@@ -182,7 +191,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         height: 2,
         rgba: Arc::from(vec![0u8; 3]),
     };
-    pictures.arrived(&egui, "art/a", "content", Ok(wrong));
+    pictures.arrived(&egui, ("art/a", "content", Some("2")), Ok(wrong));
     let host = UiHost {
         panel: "p",
         cache: &cache,
@@ -225,7 +234,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     let state = ViewState::default();
     let show = |cache: &mut SliceCache, item: SliceItem| {
         let slice = ModelSlice::Collection { items: vec![item] };
-        cache.arrived(vec![(slice_key(&binding, &state), slice)]);
+        cache.arrived(0, vec![(slice_key(&binding, &state), slice)]);
     };
     show(&mut cache, layered("a", json!({"sha256": "x"}), "s1"));
     let pictures = Pictures::default();
@@ -260,10 +269,10 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         duration_ms: Some(2_000),
         peaks: vec![0.5, 1.0],
     };
-    media.track_arrived("art/a", "take", Ok(track));
+    media.track_arrived(("art/a", "take", Some("s1")), Ok(track));
     // Answers for what was never asked are passed over.
     media.layer_arrived(("art/z", "content", "l1"), Err("no".to_owned()));
-    media.track_arrived("art/z", "take", Err("no".to_owned()));
+    media.track_arrived(("art/z", "take", None), Err("no".to_owned()));
     let raster = host.layer_raster("art/a", "content", "l1").unwrap();
     assert_eq!((raster.width, raster.height), (1, 1));
     assert_eq!(host.waveform("art/a", "take", 1), Some(vec![1.0]));
@@ -308,7 +317,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     assert_eq!(host.duration_ms("art/a", "take"), None);
     assert_eq!(media.take_wanted().len(), 2);
     media.layer_arrived(("art/a", "content", "l1"), Err("gone".to_owned()));
-    media.track_arrived("art/a", "take", Err("gone".to_owned()));
+    media.track_arrived(("art/a", "take", Some("s2")), Err("gone".to_owned()));
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.waveform("art/a", "take", 4), None);
     let bad = DecodedImage {
@@ -330,7 +339,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
     });
     let slice = ModelSlice::Collection { items: vec![item] };
     let key = slice_key(&items("clip"), &ViewState::default());
-    cache.arrived(vec![(key, slice)]);
+    cache.arrived(0, vec![(key, slice)]);
     let (pictures, media, frames) = (
         Pictures::default(),
         Media::default(),
@@ -369,7 +378,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         height: 1,
         rgba: Arc::from(vec![9u8; 4]),
     };
-    frames.arrived(&egui, ("clip/a", "content"), 1_200, Ok(pixels));
+    frames.arrived(&egui, ("clip/a", "content", Some("v1")), 1_200, Ok(pixels));
     assert!(host.frame(&request(Some("content"))).is_some());
     // Playing with no webview: a slideshow at the playing step.
     let playing = FrameRequest {
@@ -394,4 +403,158 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
     };
     assert!(behind.frame(&later).is_some());
     assert!(frames.take_wanted().is_empty());
+}
+
+#[test]
+fn an_older_slice_is_dropped_and_an_untracked_one_is_asked_again() {
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    let key = slice_key(&binding, &state);
+    let showing = |sha: &str| ModelSlice::Collection {
+        items: vec![pictured("a", sha)],
+    };
+    cache.arrived(5, vec![(key.clone(), showing("new"))]);
+    // Read before the one kept: dropped. Read at the same generation:
+    // it replaces it.
+    cache.arrived(4, vec![(key.clone(), showing("old"))]);
+    assert_eq!(cache.resolve(&binding, &state), showing("new"));
+    cache.arrived(5, vec![(key.clone(), showing("same"))]);
+    assert_eq!(cache.resolve(&binding, &state), showing("same"));
+    // The worker stops keeping it live: it goes, and is asked again.
+    assert!(!cache.untracked(&["other".to_owned()]));
+    assert!(cache.untracked(std::slice::from_ref(&key)));
+    assert!(cache.order.is_empty());
+    assert_eq!(cache.resolve(&binding, &state), ModelSlice::Pending);
+    assert!(cache.take_wanted("p").is_some());
+    // Untracked while asked: asked again too.
+    assert!(!cache.untracked(std::slice::from_ref(&key)));
+    assert_eq!(cache.resolve(&binding, &state), ModelSlice::Pending);
+    assert!(cache.take_wanted("p").is_some(), "asked again");
+}
+
+#[test]
+fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
+    let mut cache = SliceCache::default();
+    let one = Binding::new(Source::Item(ItemRef::parse("art/a")));
+    let state = ViewState::default();
+    let collection = slice_key(&items("art"), &state);
+    let single = slice_key(&one, &state);
+    let item = |item| ModelSlice::Item { item };
+    let all = |sha| ModelSlice::Collection {
+        items: vec![pictured("a", sha)],
+    };
+    // The single slice is newer, though the collection arrived after.
+    cache.arrived(7, vec![(single.clone(), item(pictured("a", "new")))]);
+    cache.arrived(3, vec![(collection.clone(), all("old"))]);
+    let sha = |cache: &SliceCache| cache.part("art/a", "content")?.sha256.clone();
+    assert_eq!(sha(&cache).as_deref(), Some("new"));
+    // Equal generations: the latest to arrive.
+    cache.arrived(7, vec![(collection, all("latest"))]);
+    assert_eq!(sha(&cache).as_deref(), Some("latest"));
+    assert_eq!(cache.part("art/zz", "content"), None);
+    // A picture asked at the newest fingerprint is kept, frame after
+    // frame, so it is asked once, not each frame.
+    let mut pictures = Pictures::default();
+    let (media, frames, live, model) = (
+        Media::default(),
+        VideoFrames::default(),
+        LiveFrames::default(),
+        ModelSnapshot::default(),
+    );
+    for _ in 0..3 {
+        let host = UiHost {
+            panel: "p",
+            cache: &cache,
+            pictures: &pictures,
+            media: &media,
+            frames: &frames,
+            web_live: false,
+            live: &live,
+            model: &model,
+        };
+        assert_eq!(host.image("art/a", "content", 64), None);
+        pictures.follow(&cache);
+    }
+    let asked = pictures.take_wanted("p");
+    assert!(
+        matches!(&asked[..], [PanelCommand::LoadPicture { sha256: Some(sha), .. }] if sha == "latest"),
+        "{asked:?}"
+    );
+    // A picture no cached slice shows any more is kept.
+    cache.untracked(&[single]);
+    pictures.follow(&cache);
+    assert_eq!(pictures.pictures.borrow().len(), 1);
+}
+
+#[test]
+fn an_answer_to_an_older_ask_is_dropped() {
+    let egui = Context::default();
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    let key = slice_key(&binding, &state);
+    let show = |cache: &mut SliceCache, generation, item: SliceItem| {
+        let slice = ModelSlice::Collection { items: vec![item] };
+        cache.arrived(generation, vec![(key.clone(), slice)]);
+    };
+    show(&mut cache, 1, layered("a", json!({}), "s1"));
+    let mut pictures = Pictures::default();
+    let (media, frames, live, model) = (
+        Media::default(),
+        VideoFrames::default(),
+        LiveFrames::default(),
+        ModelSnapshot::default(),
+    );
+    let ask = |cache: &SliceCache, pictures: &Pictures| {
+        let host = UiHost {
+            panel: "p",
+            cache,
+            pictures,
+            media: &media,
+            frames: &frames,
+            web_live: false,
+            live: &live,
+            model: &model,
+        };
+        (
+            host.image("art/a", "content", 64),
+            host.duration_ms("art/a", "take"),
+        )
+    };
+    assert_eq!(ask(&cache, &pictures), (None, None));
+    let sent = media.take_wanted();
+    assert!(
+        sent.iter().any(|command| matches!(
+            command,
+            PanelCommand::LoadTrack { sha256: Some(sha), .. } if sha == "s1"
+        )),
+        "{sent:?}"
+    );
+    // Both change before their answers come back.
+    let mut changed = layered("a", json!({}), "s2");
+    changed.parts[0].sha256 = Some("2".to_owned());
+    show(&mut cache, 2, changed);
+    pictures.follow(&cache);
+    assert_eq!(ask(&cache, &pictures), (None, None));
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: Arc::from(vec![1u8, 2, 3, 4]),
+    };
+    let track = TrackInfo {
+        duration_ms: Some(9),
+        peaks: Vec::new(),
+    };
+    pictures.arrived(&egui, ("art/a", "content", Some("1")), Ok(image.clone()));
+    media.track_arrived(("art/a", "take", Some("s1")), Ok(track.clone()));
+    assert_eq!(ask(&cache, &pictures), (None, None), "the old answers go");
+    // A failed answer at the asked fingerprint clears the ask.
+    pictures.arrived(&egui, ("art/a", "content", Some("2")), Err("no".to_owned()));
+    assert!(matches!(
+        pictures.pictures.borrow().values().next(),
+        Some((_, Picture::Failed))
+    ));
+    media.track_arrived(("art/a", "take", Some("s2")), Ok(track));
+    assert_eq!(ask(&cache, &pictures), (None, Some(9)));
 }

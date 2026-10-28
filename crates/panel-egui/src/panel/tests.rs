@@ -256,3 +256,102 @@ fn a_heavy_binding_with_something_to_show_has_no_refresh_button() {
     let harness = panel_harness(view, FakeHost::brand(), egui::vec2(900.0, 600.0));
     assert_eq!(harness.query_all_by_label("Refresh").count(), 0);
 }
+
+#[test]
+fn a_selection_no_pack_feeds_is_fed_by_the_list_of_its_kind() {
+    // `asset` is written only by a create (no `into:`): the unfiltered
+    // table of its kind feeds it, so it defaults to the first item and a
+    // deleted item drops out; a filtered list of the kind does not feed.
+    let yaml = r#"
+panel_id: fed
+title: Fed
+layout: { split: { direction: horizontal, a: list, b: card } }
+selections:
+  asset: { kind: brand_asset, default: first }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+  - slot: card
+    component: view.item_card
+    bind: { item: $asset }
+"#;
+    let filtered = yaml
+        .replace(
+            "bind: { items: [brand_asset] }",
+            r#"bind: { items: [brand_asset, { title: "Primary logo" }] }"#,
+        )
+        .replace("default: first", "default: none");
+    let mut saved = ViewState::default();
+    saved.select("asset", vec!["brand_asset/gone".into()]);
+    let only_filtered = panel_harness(
+        view_of(&filtered, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    assert_eq!(
+        only_filtered.state().view.view_state().selected("asset"),
+        ["brand_asset/gone"],
+        "a filtered list doesn't feed it"
+    );
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    let state = harness.state().view.view_state();
+    assert_eq!(state.selected("asset").len(), 1, "defaulted to the first");
+    let first = state.selected("asset")[0].clone();
+    // The selected item is deleted: it drops out, and the next is taken.
+    harness.state_mut().host.items.remove(&first);
+    harness.state_mut().view.refresh();
+    harness.run_ok();
+    let now = harness.state().view.view_state().selected("asset").to_vec();
+    assert_eq!(now.len(), 1);
+    assert_ne!(now[0], first);
+}
+
+#[test]
+fn a_refused_or_crowded_create_is_not_waited_on() {
+    let yaml = r#"
+panel_id: make
+title: Make
+layout: list
+selections:
+  asset: { kind: brand_asset, default: none }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+"#;
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.get_by_label("New brand asset").click();
+    harness.run_ok();
+    // The store refused it: a later creation of the kind isn't taken
+    // for it.
+    harness.state_mut().view.creates_refused();
+    assert!(
+        !harness
+            .state_mut()
+            .view
+            .item_created("brand_asset", "brand_asset/logo")
+    );
+    // Pressed many times with nothing confirmed, it waits on only so many.
+    for _ in 0..crate::panel::MAX_PENDING + 3 {
+        harness.get_by_label("New brand asset").click();
+        harness.run_ok();
+    }
+    let view = &mut harness.state_mut().view;
+    for _ in 0..crate::panel::MAX_PENDING {
+        assert!(view.item_created("brand_asset", "brand_asset/logo"));
+    }
+    assert!(!view.item_created("brand_asset", "brand_asset/logo"));
+}

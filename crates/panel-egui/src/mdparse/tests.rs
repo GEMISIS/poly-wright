@@ -296,3 +296,17 @@ fn plain_text_drops_the_marks() {
         "a b c d f".to_string()
     );
 }
+
+#[test]
+fn many_openers_with_no_closer_read_in_linear_time() {
+    // Each opener used to scan the rest of the line for its closer.
+    let long = "*a ".repeat(40_000);
+    let started = std::time::Instant::now();
+    assert_eq!(spans(&long), [text(&long)]);
+    assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+    // A closer far along is still found, and an underscore still needs
+    // no letter after it.
+    let far = format!("*{}*", "b ".repeat(1_000).trim_end());
+    assert!(matches!(&spans(&far)[..], [Span::Emphasis(_)]));
+    assert_eq!(spans("_x_y _z_"), [emphasis("x_y _z")]);
+}

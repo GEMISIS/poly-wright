@@ -647,14 +647,45 @@ fn packs_name_declared_selections() {
         let message = message.replace("task holds brand_asset items", "task holds task items");
         assert_eq!(found, vec![(code, message.clone())], "{pack}");
     }
+    // A slice named without its `$` would never be read as a selection.
+    let bare = format!(
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.invoke, agent: a, slice: region }}]\n"
+    )
+    .replace("  elsewhere: { of: other }\n", "");
+    assert_eq!(
+        problems(&bare),
+        vec![(
+            ErrorCode::UnknownSelection,
+            "slice: names a selection as $region, with its $".to_owned()
+        )]
+    );
+    // Only params that name selections are read as them: a prompt's or a
+    // label's `$5` and `$HOME` are text.
     let fine = format!(
-        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.select_region, into: region }}, {{ pack: ctl.navigate, into: asset }}, {{ pack: ctl.invoke, agent: a, slice: $region, prompt: \"$ is fine\" }}, {{ pack: ctl.create, kind: brand_asset, select: asset }}]\n"
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.select_region, into: region }}, {{ pack: ctl.navigate, into: asset }}, {{ pack: ctl.invoke, agent: a, slice: $region, prompt: \"$ is fine\" }}, {{ pack: ctl.invoke, agent: a, prompt: $5, label: $HOME }}, {{ pack: ctl.create, kind: brand_asset, select: asset }}]\n"
     )
     .replace("  elsewhere: { of: other }\n", "");
     assert_eq!(errors(&fine), vec![]);
     let unknown_kind_written = single("    component: view.table\n    bind: { items: [task] }\n    controllers: [{ pack: ctl.select, into: any }]\n")
         .replace("components:", "selections:\n  any: {}\ncomponents:");
     assert_eq!(errors(&unknown_kind_written), vec![]);
+}
+
+#[test]
+fn a_slot_is_a_printable_name() {
+    // A view keeps its own state under keys no slot can spell.
+    for slot in ["a\\0layout", "a\\tb"] {
+        let spec = format!(
+            "panel_id: p\ntitle: P\nlayout: \"{slot}\"\ncomponents:\n  - slot: \"{slot}\"\n    component: view.json\n"
+        );
+        let found = problems(&spec);
+        assert!(
+            found
+                .iter()
+                .any(|(code, m)| *code == ErrorCode::SchemaViolation && m.contains("is not a name")),
+            "{found:?}"
+        );
+    }
 }
 
 #[test]

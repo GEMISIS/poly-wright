@@ -39,6 +39,9 @@ use crate::theme::Theme;
 const MAX_ALIASES: usize = 8;
 /// The most times one frame re-resolves after selections moved.
 const MAX_SETTLE: usize = 4;
+/// The most creations a panel waits on at once; past that the oldest is
+/// let go (its item is made, just not selected).
+pub const MAX_PENDING: usize = 8;
 
 /// A pack as attached to an instance: the spec's reference with its
 /// params, and the catalog entry it was checked against.
@@ -84,6 +87,9 @@ pub struct PanelView {
     slices: BTreeMap<String, Arc<ModelSlice>>,
     placeholder: Arc<ModelSlice>,
     stale: BTreeSet<String>,
+    /// What feeds each item selection, worked out once per change of the
+    /// slices (`None` after one), not once per frame.
+    pools: Option<Pools>,
     pending: Vec<PendingCreate>,
     /// The instances whose Refresh was pressed and whose heavy transform
     /// has produced nothing yet: these show a spinner, the others a calm
@@ -141,6 +147,7 @@ impl PanelView {
             slices: BTreeMap::new(),
             placeholder: Arc::new(ModelSlice::Pending),
             stale: BTreeSet::new(),
+            pools: None,
             pending: Vec::new(),
             refreshing: BTreeSet::new(),
             theme: Arc::new(Theme::default()),
@@ -198,6 +205,21 @@ impl PanelView {
     /// binding again at the next frame.
     pub fn refresh(&mut self) {
         self.slices.clear();
+        self.pools = None;
+    }
+
+    /// The host refused some of the panel's mutations: a creation it was
+    /// waiting on may never come, so it waits on none (a later creation
+    /// of the same kind must not take an earlier one's selection).
+    pub fn creates_refused(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Wait on the creations `pending`, at most [`MAX_PENDING`].
+    fn wait_on(&mut self, pending: impl IntoIterator<Item = PendingCreate>) {
+        self.pending.extend(pending);
+        let over = self.pending.len().saturating_sub(MAX_PENDING);
+        self.pending.drain(..over);
     }
 
     /// The host confirmed that creating a `kind` made `key`: select it into
@@ -243,11 +265,15 @@ impl PanelView {
     fn sync(&mut self, host: &dyn PanelHost) {
         for _ in 0..MAX_SETTLE {
             self.resolve_stale(host);
-            let pools = self.pools();
+            let pools = match self.pools.take() {
+                Some(pools) => pools,
+                None => self.pools(),
+            };
             let changed =
                 selection::reconcile(&self.spec.selections, &mut self.state, &pools, &|key| {
                     host.tombstone(key)
                 });
+            self.pools = Some(pools);
             if changed.is_empty() {
                 break;
             }
@@ -271,6 +297,7 @@ impl PanelView {
             };
             self.slices.insert(id.clone(), Arc::new(slice));
             self.stale.remove(id);
+            self.pools = None;
         }
     }
 
@@ -294,25 +321,54 @@ impl PanelView {
     }
 
     /// The items that feed each item selection: the collections of the
-    /// components whose packs write it with `into:`.
+    /// components whose packs write it with `into:`; for a selection no
+    /// pack writes that way (one a create selects into, or one seeded by
+    /// the open action), the unfiltered collections of the selection's kind (a filtered one
+    /// would drop a selected item it filters out).
     fn pools(&self) -> Pools {
-        let mut pools = Pools::new();
+        let mut feeds: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
         for instance in &self.instances {
             for pack in &instance.packs {
-                let Some(name) = pack.pack.param_str("into") else {
-                    continue;
-                };
-                let entry = pools.entry(name.to_owned()).or_insert_with(|| None);
+                if let Some(name) = pack.pack.param_str("into") {
+                    feeds.entry(name.to_owned()).or_default().push(instance);
+                }
+            }
+        }
+        for (name, decl) in &self.spec.selections {
+            let Some(kind) = decl.kind.as_deref().filter(|_| !feeds.contains_key(name)) else {
+                continue;
+            };
+            let of_kind: Vec<&Instance> = self
+                .instances
+                .iter()
+                .map(Arc::as_ref)
+                .filter(|instance| {
+                    matches!(
+                        instance.binding.as_ref().map(|binding| &binding.source),
+                        Some(Source::Items { kind: bound, filter }) if bound == kind && filter.is_empty()
+                    )
+                })
+                .collect();
+            if !of_kind.is_empty() {
+                feeds.insert(name.clone(), of_kind);
+            }
+        }
+        let mut pools = Pools::new();
+        for (name, instances) in feeds {
+            let entry = pools.entry(name).or_insert_with(|| None);
+            for instance in instances {
                 // Not a collection, or still pending: not known.
                 if let Some(ModelSlice::Collection { items }) =
                     self.slices.get(&instance.id).map(Arc::as_ref)
                 {
                     let keys = entry.get_or_insert_with(Vec::new);
-                    for item in items {
-                        if !keys.contains(&item.key) {
-                            keys.push(item.key.clone());
-                        }
-                    }
+                    let mut seen: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+                    let fresh: Vec<String> = items
+                        .iter()
+                        .filter(|item| seen.insert(item.key.as_str()))
+                        .map(|item| item.key.clone())
+                        .collect();
+                    keys.extend(fresh);
                 }
             }
         }

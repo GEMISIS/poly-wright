@@ -238,14 +238,14 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
     // A picture whose fingerprint changed is asked for again.
     let mut changed = asset("shore", "Honolulu shoreline");
     changed.parts[0].sha256 = Some("sha-new".to_owned());
-    let key = match &first[0] {
+    let key: String = match &first[0] {
         PanelCommand::Resolve { requests, .. } => requests[0].key.clone(),
         other => panic!("{other:?}"),
     };
     rig.emit(Event::Panel(PanelEvent::Slices {
         panel: "brand".to_owned(),
         slices: vec![(
-            key,
+            key.clone(),
             ModelSlice::Collection {
                 items: vec![changed],
             },
@@ -271,6 +271,24 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
         generation: 0,
     }));
     settle(&mut rig);
+    panel_commands(&rig);
+    // A slice the worker stops keeping live is dropped and asked again;
+    // a key not here changes nothing.
+    for keys in [vec!["nothing".to_owned()], vec![key.clone()]] {
+        rig.emit(Event::Panel(PanelEvent::Untracked {
+            panel: "brand".to_owned(),
+            keys,
+        }));
+    }
+    settle(&mut rig);
+    let asked = panel_commands(&rig);
+    assert!(
+        asked.iter().any(|command| matches!(
+            command,
+            PanelCommand::Resolve { requests, .. } if requests.iter().any(|request| request.key == key)
+        )),
+        "{asked:?}"
+    );
 }
 
 #[test]
@@ -423,12 +441,26 @@ fn approvals_runs_and_refusals_have_their_controls() {
     let mut rig = rig_with(hosted(Vec::new()));
     let panel = || "brand".to_owned();
     for run in [1, 2] {
+        let mut ask = ask(run, run == 1);
+        if run == 1 {
+            // Where and how it runs shows on its card; variables by name.
+            ask.cwd = Some("tools".to_owned());
+            ask.env = [("MODE", "fast"), ("API_URL", "http://x")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into();
+            ask.timeout_s = Some(30);
+            ask.scripts = vec!["scripts/build.sh".to_owned()];
+        }
         rig.emit(Event::Panel(PanelEvent::Approval {
             panel: panel(),
-            ask: ask(run, run == 1),
+            ask,
         }));
     }
     settle(&mut rig);
+    assert!(
+        rig.has_label("in tools · sets API_URL, MODE · stops after 30s · runs scripts/build.sh")
+    );
+    assert!(!rig.has_label_containing("http://x"), "no values");
     panel_commands(&rig);
     rig.click(&format!("{ALWAYS_ALLOW} Tests"));
     let sent = panel_commands(&rig);
@@ -892,7 +924,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         item: "brand_asset/shore".to_owned(),
         slot: "content".to_owned(),
         picture: Ok(picture),
-        sha256: None,
+        sha256: Some("sha-shore".to_owned()),
     }));
     settle(&mut rig);
     sent.extend(panel_commands(&rig));
@@ -931,7 +963,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             item: item.to_owned(),
             slot: "content".to_owned(),
             track,
-            sha256: None,
+            sha256: Some(item.replace("brand_asset/", "sha-")),
         }));
     }
     let image = DecodedImage {
@@ -950,11 +982,14 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     }
     settle(&mut rig);
     assert!(rig.has_label_containing("0:03"), "the sound's length");
-    // What the page proposes is checked against the pack's emits.
+    // What the page proposes waits on the user, and is then checked
+    // against the pack's emits; a change to what it isn't bound to never
+    // waits.
     let set =
         json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "Shore"});
     let create = json!({"op": "CreateItem", "kind": "brand_asset", "fields": {}});
-    let proposed = json!([set, create, {"op": "Nope"}]);
+    let elsewhere = json!({"op": "DeleteItem", "item": "project/important"});
+    let proposed = json!([set, create, elsewhere, {"op": "Nope"}]);
     rig.web.emitting.try_lock().unwrap().extend([
         panel_web::Emitted {
             key: "brand:page".to_owned(),
@@ -981,10 +1016,24 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         },
     ]);
     settle(&mut rig);
-    let submitted: Vec<PanelCommand> = panel_commands(&rig)
-        .into_iter()
-        .filter(|command| matches!(command, PanelCommand::Submit { .. }))
-        .collect();
+    let submits = |commands: Vec<PanelCommand>| -> Vec<PanelCommand> {
+        commands
+            .into_iter()
+            .filter(|command| matches!(command, PanelCommand::Submit { .. }))
+            .collect()
+    };
+    assert!(
+        submits(panel_commands(&rig)).is_empty(),
+        "nothing without the user"
+    );
+    assert!(rig.has_label(&crate::screens::project::panels::proposals_title(2)));
+    assert!(rig.has_label_containing("SetField on brand_asset/shore"));
+    rig.click(&format!(
+        "{} page",
+        crate::screens::project::panels::APPLY_PAGE
+    ));
+    settle(&mut rig);
+    let submitted = submits(panel_commands(&rig));
     assert_eq!(submitted.len(), 1, "{submitted:?}");
     let PanelCommand::Submit {
         pack, mutations, ..
@@ -1010,6 +1059,39 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             .any(|error| error.message.contains("isn't a mutation")),
         "{refused:?}"
     );
+    assert!(
+        refused
+            .iter()
+            .any(|error| error.message.contains("project/important")),
+        "{refused:?}"
+    );
+    assert!(!rig.has_label_containing("This page wants"), "applied");
+    // One more, discarded: nothing is submitted. A refusal for a panel
+    // not shown changes nothing here.
+    let one =
+        json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "S"});
+    rig.web
+        .emitting
+        .try_lock()
+        .unwrap()
+        .push(panel_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: panel_web::page::PROPOSE_PORT.to_owned(),
+            signal: panel_web::payload::Signal::Event(panel_web::payload::Payload::json(&one)),
+        });
+    rig.emit(Event::Panel(PanelEvent::Refused {
+        panel: "not-shown".to_owned(),
+        errors: Vec::new(),
+    }));
+    settle(&mut rig);
+    assert!(rig.has_label(&crate::screens::project::panels::proposals_title(1)));
+    rig.click(&format!(
+        "{} page",
+        crate::screens::project::panels::DISCARD_PAGE
+    ));
+    settle(&mut rig);
+    assert!(submits(panel_commands(&rig)).is_empty(), "discarded");
+    assert!(!rig.has_label_containing("This page wants"));
     // The video follows its transport.
     rig.reveal_and_click(panel_egui::packs::transport::PLAY);
     settle(&mut rig);

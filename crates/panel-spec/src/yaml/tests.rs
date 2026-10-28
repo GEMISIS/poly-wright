@@ -176,3 +176,56 @@ fn emitting_any_value() {
     assert_eq!(emit(&keys), "1: a\n\"yes\": b\n");
     assert_eq!(to_yaml(&json!({"k": ["v"]})), "k:\n  - v\n");
 }
+
+#[test]
+fn every_character_round_trips_through_the_formatter() {
+    for text in [
+        "del\u{7F}",
+        "c1\u{80}\u{9F}",
+        "next\u{85}line",
+        "line\u{2028}sep",
+        "para\u{2029}sep",
+        "\u{FEFF}bom",
+        "bell\u{7}",
+        "\u{FFFE}\u{FFFF}",
+        "café \u{1F600} \u{E000}",
+        "a\r\nb\t\"c\"\\",
+    ] {
+        let quoted = string(text);
+        assert_eq!(
+            serde_norway::from_str::<String>(&quoted).unwrap(),
+            text,
+            "{quoted}"
+        );
+        let doc = to_yaml(&json!({ "title": text }));
+        let back: serde_json::Value = from_yaml(&doc).unwrap();
+        assert_eq!(back["title"], text, "{doc}");
+    }
+    assert_eq!(string("x\u{85}"), "\"x\\x85\"");
+    assert_eq!(string("x\u{2028}"), "\"x\\u2028\"");
+}
+
+#[test]
+fn a_scalar_means_the_same_with_or_without_merge_keys_or_json() {
+    let plain = parse_panel("panel_id: p\ntitle: 2024\nlayout: a\n").unwrap();
+    assert_eq!(plain.title, "2024");
+    let bindings = "panel_id: p\ntitle: 2024\nlayout: a\nbindings:\n  x: &x { item: \"k/1\" }\n  y: { <<: *x }\n";
+    assert_eq!(parse_panel(bindings).unwrap().title, "2024");
+    let json = parse_panel(r#"{"panel_id": "p", "title": 2024, "layout": "a"}"#).unwrap();
+    assert_eq!(json.title, "2024");
+    // The merged path's errors name no position of the rewritten text.
+    let merged = "base: &b { layout: a }\npanel_id: p\ntitle: true\n<<: *b\n";
+    let error = parse_panel(merged).unwrap_err();
+    assert!(error.message.contains("unknown field `base`"), "{error}");
+    assert!(!error.message.contains(" at line "), "{error}");
+    assert_eq!(error.at.line, None);
+}
+
+#[test]
+fn a_flow_mapping_that_is_not_json_is_read_as_yaml() {
+    let spec = parse_panel("{panel_id: p, title: T, layout: a}").unwrap();
+    assert_eq!(spec.title, "T");
+    let error = parse_panel("{panel_id: p, title: [}").unwrap_err();
+    assert_eq!(error.code, ErrorCode::ParseError);
+    assert_eq!(error.at.line, Some(1), "the JSON error, located");
+}

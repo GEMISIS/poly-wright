@@ -38,7 +38,7 @@ use polywright_core::worker::{
 };
 
 use super::Ctx;
-use crate::model::panels::{MediaArrival, Panels};
+use crate::model::panels::{MediaArrival, Panels, SliceNews};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Banner, Button, Size, banner, disclosure};
 use bridge::{BridgeState, WebBridge};
@@ -68,6 +68,11 @@ pub(crate) const RUN_ONCE: &str = "Run once";
 pub(crate) const ALWAYS_ALLOW: &str = "Always allow";
 /// See [`RUN_ONCE`].
 pub(crate) const DENY: &str = "Deny";
+
+/// What a web page's waiting changes' buttons say.
+pub(crate) const APPLY_PAGE: &str = "Apply changes";
+/// See [`APPLY_PAGE`].
+pub(crate) const DISCARD_PAGE: &str = "Discard";
 
 /// What a running command's stop button says.
 pub(crate) const STOP: &str = "Stop";
@@ -122,11 +127,27 @@ impl PanelViews {
         if panels.take_changed() {
             self.listed(&panels.listed);
         }
-        for (panel, slices) in panels.take_slices() {
+        for (panel, news) in panels.take_slices() {
+            let Some(page) = self.pages.get_mut(&panel) else {
+                continue;
+            };
+            match news {
+                SliceNews::Arrived { generation, slices } => {
+                    page.cache.arrived(generation, slices);
+                    page.pictures.follow(&page.cache);
+                    page.view.refresh();
+                }
+                // Drawn again, a dropped slice is asked for again.
+                SliceNews::Untracked(keys) => {
+                    if page.cache.untracked(&keys) {
+                        page.view.refresh();
+                    }
+                }
+            }
+        }
+        for panel in panels.take_refused() {
             if let Some(page) = self.pages.get_mut(&panel) {
-                page.cache.arrived(slices);
-                page.pictures.follow(&page.cache);
-                page.view.refresh();
+                page.view.creates_refused();
             }
         }
         for (panel, kind, key) in panels.take_created() {
@@ -134,14 +155,18 @@ impl PanelViews {
                 page.view.item_created(&kind, &key);
             }
         }
-        for (panel, item, slot, picture) in panels.take_pictures() {
+        for (panel, asked, picture) in panels.take_pictures() {
             if let Some(page) = self.pages.get_mut(&panel) {
-                page.pictures.arrived(egui, &item, &slot, picture);
+                let at = (asked.item.as_str(), asked.slot.as_str());
+                let at = (at.0, at.1, asked.sha256.as_deref());
+                page.pictures.arrived(egui, at, picture);
             }
         }
-        for (panel, item, slot, at_ms, picture) in panels.take_frames() {
+        for (panel, asked, at_ms, picture) in panels.take_frames() {
             if let Some(page) = self.pages.get(&panel) {
-                page.frames.arrived(egui, (&item, &slot), at_ms, picture);
+                let at = (asked.item.as_str(), asked.slot.as_str());
+                let at = (at.0, at.1, asked.sha256.as_deref());
+                page.frames.arrived(egui, at, at_ms, picture);
             }
         }
         for (panel, arrival) in panels.take_media() {
@@ -152,8 +177,10 @@ impl PanelViews {
                 MediaArrival::Layer(item, slot, layer, picture) => {
                     page.media.layer_arrived((&item, &slot, &layer), picture);
                 }
-                MediaArrival::Track(item, slot, track) => {
-                    page.media.track_arrived(&item, &slot, track);
+                MediaArrival::Track(asked, track) => {
+                    let at = (asked.item.as_str(), asked.slot.as_str());
+                    let at = (at.0, at.1, asked.sha256.as_deref());
+                    page.media.track_arrived(at, track);
                 }
             }
         }
@@ -167,7 +194,12 @@ impl PanelViews {
             crate::web::files_changed(egui, files);
         }
         let registry = panels.surfaces.as_ref().map(|shared| Arc::clone(&shared.0));
-        self.live.sync(egui, registry, &panels.previews);
+        let shown = panels
+            .previews
+            .iter()
+            .map(|(at, open)| (at.clone(), open.surface.clone()))
+            .collect();
+        self.live.sync(egui, registry, &shown);
     }
 
     /// The worker listed `panels`: make a view for each new one with a
@@ -541,6 +573,19 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S8);
     }
+    if let Some(page) = ctx.panels.pages.get(id) {
+        for (instance, changes) in page.bridge.parked() {
+            match proposals(ui, &instance, &changes) {
+                Some(true) => {
+                    page.bridge.approve(&instance);
+                    ui.ctx().request_repaint();
+                }
+                Some(false) => page.bridge.discard(&instance),
+                None => {}
+            }
+            ui.add_space(space::S8);
+        }
+    }
     let running = ctx
         .model
         .panels
@@ -636,8 +681,73 @@ fn conflict_options(ui: &mut Ui, card: &ConflictCard, chosen: &mut Option<String
     }
 }
 
-/// A run waiting for approval: what it runs, and Run once, Always allow
-/// (two-way commands only) and Deny. The answer, when one was pressed.
+/// What a web page's waiting changes say, for its strip: how many.
+pub(crate) fn proposals_title(count: usize) -> String {
+    match count {
+        1 => "This page wants to make a change".to_owned(),
+        n => format!("This page wants to make {n} changes"),
+    }
+}
+
+/// The changes a web page of `instance` proposed, waiting on the user:
+/// what each changes, with Apply and Discard. `Some(true)` when Apply was
+/// pressed, `Some(false)` for Discard.
+fn proposals(ui: &mut Ui, instance: &str, changes: &[panel_spec::slice::Mutation]) -> Option<bool> {
+    let p = colors(ui);
+    let mut answer = None;
+    let what: Vec<String> = changes
+        .iter()
+        .map(|change| format!("{:?} on {}", change.kind(), change.subject()))
+        .collect();
+    ui.label(Text::BodyStrong.color(proposals_title(changes.len()), p.text));
+    ui.label(Text::Caption.color(what.join(" · "), p.text_secondary));
+    ui.horizontal_wrapped(|ui| {
+        let pressed = |ui: &mut Ui, label: &str, primary: bool| {
+            let button = match primary {
+                true => Button::primary(label),
+                false => Button::secondary(label),
+            };
+            button
+                .size(Size::Small)
+                .name(format!("{label} {instance}"))
+                .show(ui)
+                .clicked()
+        };
+        if pressed(ui, APPLY_PAGE, true) {
+            answer = Some(true);
+        }
+        if pressed(ui, DISCARD_PAGE, false) {
+            answer = Some(false);
+        }
+    });
+    answer
+}
+
+/// Where and how a run runs, in one line for its approval strip: its
+/// folder, the names of the variables it adds (never their values), its
+/// time limit, and the scripts "Always allow" is pinned to. `None` when it
+/// runs at the root with nothing else to say.
+pub(crate) fn run_context(ask: &RunAsk) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(cwd) = &ask.cwd {
+        parts.push(format!("in {cwd}"));
+    }
+    if !ask.env.is_empty() {
+        let names: Vec<&str> = ask.env.keys().map(String::as_str).collect();
+        parts.push(format!("sets {}", names.join(", ")));
+    }
+    if let Some(seconds) = ask.timeout_s {
+        parts.push(format!("stops after {seconds}s"));
+    }
+    if !ask.scripts.is_empty() {
+        parts.push(format!("runs {}", ask.scripts.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A run waiting for approval: what it runs and where, and Run once,
+/// Always allow (two-way commands only) and Deny. The answer, when one was
+/// pressed.
 fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
     let p = colors(ui);
     let text = format!("Run “{}”?", ask.title);
@@ -669,6 +779,9 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
             verdict = Some(RunVerdict::Deny);
         }
     });
+    if let Some(context) = run_context(ask) {
+        ui.label(Text::Caption.color(context, p.text_tertiary));
+    }
     verdict
 }
 

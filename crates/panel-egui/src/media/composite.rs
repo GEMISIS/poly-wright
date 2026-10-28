@@ -3,16 +3,17 @@
 //! decoded pixels, the composite of those layers over it
 //! ([`panel_spec::raster::composite`], the same function a commit
 //! flattens with). A composite is made into a texture once per change of
-//! the base or the layers, and kept in egui's memory for the instance.
+//! the base or the layers, and kept in egui's memory for the instance
+//! with what it was made from: the very pixels (held, so their memory
+//! can't be reused by others that would pass for them) and the layers as
+//! they were.
 
 use std::collections::BTreeMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use egui::{ColorImage, TextureHandle, TextureId, TextureOptions, Ui};
 use panel_spec::raster::{Raster, composite};
-use panel_spec::slice::{LayerKind, SliceItem, SlicePart};
+use panel_spec::slice::{LayerInfo, LayerKind, SliceItem, SlicePart};
 
 use crate::view::ViewCx;
 
@@ -45,11 +46,40 @@ pub fn shrink(raster: &Raster, max: u32) -> Raster {
     out
 }
 
+/// What a composite is made from: the item and slot, the base's pixels,
+/// the layers, and each decoded image layer's pixels.
+struct Made {
+    /// The item's key and the slot.
+    at: (String, String),
+    /// The file's pixels.
+    base: Arc<Raster>,
+    /// The layers, as the working copy has them.
+    layers: Vec<LayerInfo>,
+    /// Each image layer's pixels, by id.
+    decoded: BTreeMap<String, Arc<Raster>>,
+}
+
+impl Made {
+    /// Whether `self` and `other` would make the same composite: the same
+    /// place, the very same pixels, and equal layers.
+    fn same(&self, other: &Made) -> bool {
+        let same_pixels = |a: &BTreeMap<String, Arc<Raster>>, b: &BTreeMap<String, Arc<Raster>>| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|((x, p), (y, q))| x == y && Arc::ptr_eq(p, q))
+        };
+        self.at == other.at
+            && Arc::ptr_eq(&self.base, &other.base)
+            && self.layers == other.layers
+            && same_pixels(&self.decoded, &other.decoded)
+    }
+}
+
 /// A cached composite texture: what it was made from, and the texture.
-#[derive(Clone)]
 struct Cached {
-    /// A digest of the base and the layers.
-    key: u64,
+    /// What it was made from.
+    made: Made,
     /// The texture.
     texture: TextureHandle,
 }
@@ -78,21 +108,20 @@ pub(crate) fn picture(
             Some((layer.id.clone(), pixels))
         })
         .collect();
-    let mut hasher = DefaultHasher::new();
-    (&item.key, &part.slot, Arc::as_ptr(&base) as usize).hash(&mut hasher);
-    serde_json::to_string(&working.layers)
-        .unwrap_or_default()
-        .hash(&mut hasher);
-    for (id, pixels) in &decoded {
-        (id, Arc::as_ptr(pixels) as usize).hash(&mut hasher);
-    }
-    let key = hasher.finish();
+    let made = Made {
+        at: (item.key.clone(), part.slot.clone()),
+        base,
+        layers: working.layers.clone(),
+        decoded,
+    };
     let slot = cx.id.with("composite");
-    let cached = ui.ctx().data(|data| data.get_temp::<Cached>(slot));
-    if let Some(cached) = cached.filter(|cached| cached.key == key) {
+    let cached = ui.ctx().data(|data| data.get_temp::<Arc<Cached>>(slot));
+    if let Some(cached) = cached.filter(|cached| cached.made.same(&made)) {
         return Some(cached.texture.id());
     }
-    let flat = composite(&base, working, &|layer| decoded.get(&layer.id).cloned());
+    let flat = composite(&made.base, working, &|layer| {
+        made.decoded.get(&layer.id).cloned()
+    });
     let small = shrink(&flat, max);
     let image = ColorImage::from_rgba_unmultiplied(
         [small.width as usize, small.height as usize],
@@ -104,8 +133,8 @@ pub(crate) fn picture(
         TextureOptions::NEAREST,
     );
     let id = texture.id();
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(slot, Cached { key, texture }));
+    let cached = Arc::new(Cached { made, texture });
+    ui.ctx().data_mut(|data| data.insert_temp(slot, cached));
     Some(id)
 }
 

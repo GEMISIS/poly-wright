@@ -7,6 +7,8 @@
 //! permits it, it can be edited in a text area; the edit is committed
 //! when the area loses focus and reported, never written here.
 
+use std::sync::Arc;
+
 use egui::text::LayoutJob;
 use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
 use panel_spec::slice::{ModelSlice, MutationKind};
@@ -178,9 +180,10 @@ pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
 
 /// Rendered Markdown.
 pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
+    let blocks = parsed(ui.ctx(), source);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        for (index, block) in mdparse::parse(source).iter().enumerate() {
+        for (index, block) in blocks.iter().enumerate() {
             // A heading after other blocks opens a section: room above it.
             if index > 0 && matches!(block, Block::Heading(..)) {
                 ui.add_space(theme.gap);
@@ -188,6 +191,28 @@ pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
             ui.push_id(index, |ui| self::block(ui, theme, block));
         }
     });
+}
+
+/// Parses Markdown for [`parsed`]'s cache.
+#[derive(Default)]
+struct Parser;
+
+impl egui::cache::ComputerMut<&str, Arc<Vec<Block>>> for Parser {
+    fn compute(&mut self, source: &str) -> Arc<Vec<Block>> {
+        Arc::new(mdparse::parse(source))
+    }
+}
+
+/// `source`'s blocks, parsed once while it is shown unchanged rather than
+/// every frame (egui keeps them while some frame asks for them).
+pub fn parsed(ctx: &egui::Context, source: &str) -> Arc<Vec<Block>> {
+    ctx.memory_mut(|memory| {
+        memory
+            .caches
+            .cache::<egui::cache::FrameCache<Arc<Vec<Block>>, Parser>>()
+            .get(source)
+            .clone()
+    })
 }
 
 /// One block.

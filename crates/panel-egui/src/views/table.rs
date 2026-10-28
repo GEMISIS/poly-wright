@@ -120,6 +120,7 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
 }
 
 /// The row order: by the sort's column (numbers as numbers), else as given.
+/// Each row's sort key is made once, never per comparison.
 pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool)>) -> Vec<usize> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     let Some((column, descending)) = sort.filter(|(column, _)| *column < columns.len()) else {
@@ -131,13 +132,17 @@ pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool
         .collect();
     let numbers: Vec<Option<f64>> = texts.iter().map(|text| text.trim().parse().ok()).collect();
     let numeric = !texts.is_empty() && numbers.iter().all(Option::is_some);
+    let folded: Vec<String> = match numeric {
+        true => Vec::new(),
+        false => texts.iter().map(|text| text.to_lowercase()).collect(),
+    };
     order.sort_by(|a, b| {
         let by = if numeric {
             numbers[*a]
                 .partial_cmp(&numbers[*b])
                 .unwrap_or(std::cmp::Ordering::Equal)
         } else {
-            texts[*a].to_lowercase().cmp(&texts[*b].to_lowercase())
+            folded[*a].cmp(&folded[*b])
         };
         if descending { by.reverse() } else { by }
     });

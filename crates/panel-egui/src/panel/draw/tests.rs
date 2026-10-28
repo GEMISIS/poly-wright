@@ -146,19 +146,19 @@ fn tabs_show_one_content_at_a_time_and_remember_which() {
     assert!(harness.query_by_label("App icon").is_some());
     assert!(harness.query_by_label("Primary logo").is_none());
     assert_eq!(
-        harness.state().view.view_state().components["layout"]["tabs"]["root"],
+        harness.state().view.view_state().components[LAYOUT_STATE]["tabs"]["root"],
         json!(1)
     );
     // It comes back from saved state.
     let mut saved = harness.state().view.view_state().clone();
     saved
         .components
-        .insert("layout".into(), json!({"tabs": {"root": 9}}));
+        .insert(LAYOUT_STATE.into(), json!({"tabs": {"root": 9}}));
     // Layout state with no tabs in it means the first tab.
     let mut other = panel_spec::slice::ViewState::default();
     other
         .components
-        .insert("layout".into(), json!({"unrelated": 1}));
+        .insert(LAYOUT_STATE.into(), json!({"unrelated": 1}));
     let harness = panel_harness(
         view_of(&yaml, Some(other)),
         FakeHost::brand(),
@@ -372,5 +372,39 @@ components:
         harness
             .query_by_role_and_label(Role::Button, "App icon")
             .is_some()
+    );
+}
+
+#[test]
+fn a_component_in_slot_layout_or_an_odd_saved_state_never_breaks_the_tabs() {
+    // A component whose slot is `layout` keeps its own state; the tabs
+    // keep theirs apart, and clicking a tab doesn't panic.
+    let yaml = spec(
+        "{ tabs: [{ title: First, content: layout }, { title: Second, content: b }] }",
+        &[("layout", "logo"), ("b", "icon")],
+    );
+    let mut saved = panel_spec::slice::ViewState::default();
+    saved.components.insert("layout".into(), json!("a string"));
+    let mut harness = panel_harness(
+        view_of(&yaml, Some(saved)),
+        FakeHost::brand(),
+        egui::vec2(800.0, 900.0),
+    );
+    harness.get_by_label("Second").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("App icon").is_some());
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components[LAYOUT_STATE]["tabs"]["root"], json!(1));
+    // Whatever odd shape the layout's own state was saved in is replaced.
+    for odd in [json!("x"), json!([1]), json!({"tabs": 3}), json!(null)] {
+        let mut slot = odd;
+        set_tab(&mut slot, "root/a", 2);
+        assert_eq!(slot, json!({"tabs": {"root/a": 2}}));
+    }
+    let mut slot = json!({"tabs": {"root": 1}, "other": true});
+    set_tab(&mut slot, "root/b", 0);
+    assert_eq!(
+        slot,
+        json!({"tabs": {"root": 1, "root/b": 0}, "other": true})
     );
 }

@@ -70,19 +70,22 @@ fn grids_come_from_an_items_field_a_field_or_a_value() {
 #[test]
 fn cells_name_tiles_by_place_or_key() {
     let tiles = vec!["tile/grass".to_owned()];
-    assert_eq!(tile_of(&tiles, &json!(0)), Some((0, Some("tile/grass"))));
-    assert_eq!(tile_of(&tiles, &json!(3)), Some((3, None)));
-    assert_eq!(tile_of(&tiles, &json!(-1)), None);
-    assert_eq!(tile_of(&tiles, &json!(1.5)), None);
     assert_eq!(
-        tile_of(&tiles, &json!("tile/grass")),
+        Tiles::new(&tiles).of(&json!(0)),
+        Some((0, Some("tile/grass")))
+    );
+    assert_eq!(Tiles::new(&tiles).of(&json!(3)), Some((3, None)));
+    assert_eq!(Tiles::new(&tiles).of(&json!(-1)), None);
+    assert_eq!(Tiles::new(&tiles).of(&json!(1.5)), None);
+    assert_eq!(
+        Tiles::new(&tiles).of(&json!("tile/grass")),
         Some((0, Some("tile/grass")))
     );
     assert_eq!(
-        tile_of(&tiles, &json!("tile/sand")),
+        Tiles::new(&tiles).of(&json!("tile/sand")),
         Some((1, Some("tile/sand")))
     );
-    assert_eq!(tile_of(&tiles, &json!(null)), None);
+    assert_eq!(Tiles::new(&tiles).of(&json!(null)), None);
 }
 
 #[test]

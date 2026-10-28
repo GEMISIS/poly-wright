@@ -13,6 +13,8 @@
 //! selects a range of cells; else with `ctl.navigate` it pans. A
 //! secondary drag pans and a pinch zooms.
 
+use std::collections::HashMap;
+
 use egui::{PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, Region, SliceItem};
 use serde_json::Value;
@@ -31,7 +33,8 @@ pub const MAX_HEIGHT: f32 = 480.0;
 /// `view.tile_grid`.
 pub struct TileGrid;
 
-/// A grid as a tile map shows it.
+/// A grid as a tile map shows it, borrowed from its slice: nothing is
+/// copied to draw it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid<'a> {
     /// The item it belongs to, when it is one item's field.
@@ -40,18 +43,18 @@ pub struct Grid<'a> {
     /// only).
     pub path: String,
     /// The rows of cells.
-    pub cells: Vec<Vec<Value>>,
+    pub cells: Vec<&'a [Value]>,
     /// The tiles' keys, in link order.
-    pub tiles: Vec<String>,
+    pub tiles: &'a [String],
 }
 
-/// Rows of cells from a JSON value.
-fn rows(value: Option<&Value>) -> Vec<Vec<Value>> {
+/// Rows of cells from a JSON value; a row that isn't a list is empty.
+fn rows(value: Option<&Value>) -> Vec<&[Value]> {
     value
         .and_then(Value::as_array)
         .map(|rows| {
             rows.iter()
-                .map(|row| row.as_array().cloned().unwrap_or_default())
+                .map(|row| row.as_array().map_or(&[][..], Vec::as_slice))
                 .collect()
         })
         .unwrap_or_default()
@@ -67,41 +70,65 @@ pub fn grid_of<'a>(slice: &'a ModelSlice, props: &Props<'_>) -> Option<Grid<'a>>
                 item: Some(item),
                 path: format!("/{field}"),
                 cells: rows(item.fields.get(field)),
-                tiles: item.refs.get(link).cloned().unwrap_or_default(),
+                tiles: item.refs.get(link).map_or(&[][..], Vec::as_slice),
             })
         }
         ModelSlice::Field { path, value, .. } => Some(Grid {
             item: None,
             path: path.clone(),
             cells: rows(Some(value)),
-            tiles: Vec::new(),
+            tiles: &[],
         }),
         ModelSlice::Value { value } => Some(Grid {
             item: None,
             path: String::new(),
             cells: rows(Some(value)),
-            tiles: Vec::new(),
+            tiles: &[],
         }),
         _ => None,
     }
 }
 
-/// What a cell holds: its tile's place in the link (when it has one) and
-/// its key (when there is one).
-pub fn tile_of<'a>(tiles: &'a [String], cell: &'a Value) -> Option<(usize, Option<&'a str>)> {
-    match cell {
-        Value::Number(number) => {
-            let at = usize::try_from(number.as_i64()?).ok()?;
-            Some((at, tiles.get(at).map(String::as_str)))
+/// A grid's tiles, with each key's place, so a cell naming its tile by key
+/// is found at once rather than by a search per cell.
+struct Tiles<'a> {
+    /// The keys, in link order.
+    keys: &'a [String],
+    /// Each key's first place.
+    places: HashMap<&'a str, usize>,
+}
+
+impl<'a> Tiles<'a> {
+    /// `keys`, indexed.
+    fn new(keys: &'a [String]) -> Self {
+        let mut places = HashMap::with_capacity(keys.len());
+        for (at, key) in keys.iter().enumerate() {
+            places.entry(key.as_str()).or_insert(at);
         }
-        Value::String(key) => {
-            let at = tiles
-                .iter()
-                .position(|tile| tile == key)
-                .unwrap_or(tiles.len());
-            Some((at, Some(key)))
+        Self { keys, places }
+    }
+
+    /// What `cell` holds: its tile's place in the link (when it has one)
+    /// and its key (when there is one).
+    fn of<'c>(&self, cell: &'c Value) -> Option<(usize, Option<&'c str>)>
+    where
+        'a: 'c,
+    {
+        match cell {
+            Value::Number(number) => {
+                let at = usize::try_from(number.as_i64()?).ok()?;
+                Some((at, self.keys.get(at).map(String::as_str)))
+            }
+            Value::String(key) => {
+                let at = self
+                    .places
+                    .get(key.as_str())
+                    .copied()
+                    .unwrap_or(self.keys.len());
+                Some((at, Some(key)))
+            }
+            _ => None,
         }
-        _ => None,
     }
 }
 
@@ -126,6 +153,20 @@ impl Layout {
             && (row as usize) < self.size[0]
             && (col as usize) < self.size[1];
         inside.then_some([row as u32, col as u32])
+    }
+
+    /// The rows and columns any of whose cells show in `clip`: only those
+    /// are drawn, however large the grid.
+    fn visible(&self, clip: Rect) -> [std::ops::Range<usize>; 2] {
+        let span = |from: f32, to: f32, origin: f32, most: usize| {
+            let first = ((from - origin) / self.cell).floor().max(0.0) as usize;
+            let last = ((to - origin) / self.cell).ceil().max(0.0) as usize;
+            first.min(most)..last.min(most)
+        };
+        [
+            span(clip.top(), clip.bottom(), self.origin.y, self.size[0]),
+            span(clip.left(), clip.right(), self.origin.x, self.size[1]),
+        ]
     }
 
     /// The screen rect of cell `[row, column]`.
@@ -170,7 +211,7 @@ impl ViewComponent for TileGrid {
         };
         let size = [
             grid.cells.len(),
-            grid.cells.iter().map(Vec::len).max().unwrap_or(0),
+            grid.cells.iter().map(|row| row.len()).max().unwrap_or(0),
         ];
         if size[0] == 0 || size[1] == 0 {
             states::empty(ui, cx.theme, cx.empty_hint);
@@ -191,19 +232,21 @@ impl ViewComponent for TileGrid {
         };
         let painter = ui.painter().with_clip_rect(rect);
         let asset = props.str("tile_asset").unwrap_or("content");
-        for (row, cells) in grid.cells.iter().enumerate() {
-            for (col, value) in cells.iter().enumerate() {
+        let tiles = Tiles::new(grid.tiles);
+        let [rows, cols] = layout.visible(rect);
+        for row in rows {
+            let cells = grid.cells[row];
+            let shown = cols.start.min(cells.len())..cols.end.min(cells.len());
+            for col in shown {
+                let value = &cells[col];
                 let at = layout.rect(row, col);
-                if !at.intersects(rect) {
-                    continue;
-                }
                 painter.rect_stroke(
                     at,
                     0.0,
                     Stroke::new(1.0, theme.hairline),
                     egui::StrokeKind::Inside,
                 );
-                let Some((index, key)) = tile_of(&grid.tiles, value) else {
+                let Some((index, key)) = tiles.of(value) else {
                     continue;
                 };
                 match key.and_then(|key| cx.host.image(key, asset, (cell * 2.0) as u32)) {

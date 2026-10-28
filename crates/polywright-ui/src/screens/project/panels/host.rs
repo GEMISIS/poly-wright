@@ -5,10 +5,16 @@
 //!   ([`slice_key`]). A miss answers [`ModelSlice::Pending`] and asks the
 //!   worker for it after the frame; the answer replaces it and the panel
 //!   resolves again. The worker pushes a slice again whenever what it shows
-//!   changes, so a slice in the cache is always the latest one sent.
+//!   changes; each push carries the generation it was read at, and one
+//!   older than the slice kept for its key is dropped, so a slice in the
+//!   cache is always the newest read. A slice the worker stops keeping
+//!   live ([`SliceCache::untracked`]) is dropped too, and asked again
+//!   when it is next drawn, so nothing kept here goes stale.
 //! - **Pictures** ([`Pictures`]). A picture is asked of the worker once per
-//!   item and slot, decoded there, and uploaded here as a texture; a slice
-//!   that shows the part with another fingerprint drops it, so an edited
+//!   item and slot at the fingerprint the newest slice showing the item
+//!   has ([`SliceCache::part`]), decoded there, and uploaded here as a
+//!   texture; an answer to an older ask is dropped, and a slice that shows
+//!   the part with another fingerprint drops the picture, so an edited
 //!   picture is asked for again.
 //! - **Layers, sounds and videos** ([`Media`]): an image layer's pixels and
 //!   a file's length and loudness, asked of the worker the same way, by
@@ -26,7 +32,7 @@ use std::sync::Arc;
 use eframe::egui::{ColorImage, Context, TextureFilter, TextureHandle, TextureId, TextureOptions};
 use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost};
 use panel_spec::raster::Raster;
-use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
+use panel_spec::slice::{ModelSlice, SliceItem, SlicePart, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use polywright_core::worker::{
     DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
@@ -36,8 +42,9 @@ use super::frames::{Pace, VideoFrames};
 use super::media::{LiveFrames, Media};
 use serde_json::Value;
 
-/// The most slices one panel's cache keeps.
-pub(crate) const MAX_CACHED: usize = 128;
+/// The most slices one panel's cache keeps: as many as the worker keeps
+/// live for a panel, so one kept here is one the worker still updates.
+pub(crate) const MAX_CACHED: usize = 64;
 
 /// The longest side of a picture drawn as pixel art: crisp, not smoothed,
 /// when it is shown larger (a sprite frame, a map tile).
@@ -58,8 +65,12 @@ pub(crate) fn picture_options(width: u32, height: u32) -> TextureOptions {
 /// One panel's slices, by key, and what it asks the worker for.
 #[derive(Debug, Default)]
 pub(crate) struct SliceCache {
-    /// Each slice the worker sent, by key, newest last in `order`.
-    slices: BTreeMap<String, ModelSlice>,
+    /// Each slice the worker sent, by key, with the generation it was read
+    /// at; newest last in `order`.
+    slices: BTreeMap<String, (u64, u64, ModelSlice)>,
+    /// How many slices have arrived: each kept slice's arrival number,
+    /// so the latest of equal generations is known.
+    arrivals: u64,
     /// The keys, oldest first.
     order: Vec<String>,
     /// The keys asked for and not answered yet.
@@ -73,7 +84,7 @@ impl SliceCache {
     /// worker sent, or pending (and asked for) when there is none yet.
     pub(crate) fn resolve(&self, binding: &Binding, state: &ViewState) -> ModelSlice {
         let key = slice_key(binding, state);
-        if let Some(slice) = self.slices.get(&key) {
+        if let Some((_, _, slice)) = self.slices.get(&key) {
             return slice.clone();
         }
         if self.asked.borrow_mut().insert(key.clone()) {
@@ -86,18 +97,39 @@ impl SliceCache {
         ModelSlice::Pending
     }
 
-    /// The worker sent `slices`.
-    pub(crate) fn arrived(&mut self, slices: Vec<(String, ModelSlice)>) {
+    /// The worker sent `slices`, read at `generation`. One older than the
+    /// slice kept for its key is dropped; an equal one replaces it.
+    pub(crate) fn arrived(&mut self, generation: u64, slices: Vec<(String, ModelSlice)>) {
         for (key, slice) in slices {
             self.asked.borrow_mut().remove(&key);
+            if self
+                .slices
+                .get(&key)
+                .is_some_and(|(kept, _, _)| *kept > generation)
+            {
+                continue;
+            }
+            self.arrivals += 1;
             self.order.retain(|known| known != &key);
             self.order.push(key.clone());
-            self.slices.insert(key, slice);
+            self.slices.insert(key, (generation, self.arrivals, slice));
         }
         while self.order.len() > MAX_CACHED {
             let oldest = self.order.remove(0);
             self.slices.remove(&oldest);
         }
+    }
+
+    /// The worker no longer keeps `keys` live: drop them, so they are
+    /// asked for again when next drawn. Whether any was here.
+    pub(crate) fn untracked(&mut self, keys: &[String]) -> bool {
+        let mut dropped = false;
+        for key in keys {
+            self.asked.borrow_mut().remove(key);
+            dropped |= self.slices.remove(key).is_some();
+            self.order.retain(|known| known != key);
+        }
+        dropped
     }
 
     /// What to ask the worker for, as one command for the panel `panel`.
@@ -112,20 +144,38 @@ impl SliceCache {
     /// The project path of the file in `slot` of `item`, as the slices
     /// show it.
     pub(crate) fn part_path(&self, item: &str, slot: &str) -> Option<String> {
-        self.items()
-            .find(|shown| shown.key == item)
-            .and_then(|shown| shown.part(slot))
-            .and_then(|part| part.path.clone())
+        self.part(item, slot).and_then(|part| part.path.clone())
     }
 
-    /// The items the cached slices show.
-    fn items(&self) -> impl Iterator<Item = &SliceItem> {
-        self.slices.values().flat_map(|slice| match slice {
-            ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item],
-            ModelSlice::Collection { items } => items.iter().collect(),
-            _ => Vec::new(),
-        })
+    /// `item` as the newest slice showing it has it: the one read at the
+    /// highest generation, the latest to arrive among equals. Every
+    /// question about an item's parts reads this one copy, so two cached
+    /// slices showing it at different fingerprints never disagree.
+    pub(crate) fn item(&self, item: &str) -> Option<&SliceItem> {
+        self.slices
+            .values()
+            .filter_map(|(generation, arrival, slice)| {
+                let shown = shown_in(slice).find(|shown| shown.key == item)?;
+                Some(((*generation, *arrival), shown))
+            })
+            .max_by_key(|(newness, _)| *newness)
+            .map(|(_, shown)| shown)
     }
+
+    /// The part in `slot` of `item`, as [`SliceCache::item`] has it.
+    pub(crate) fn part(&self, item: &str, slot: &str) -> Option<&SlicePart> {
+        self.item(item)?.part(slot)
+    }
+}
+
+/// The items `slice` shows.
+fn shown_in(slice: &ModelSlice) -> impl Iterator<Item = &SliceItem> {
+    let items: Vec<&SliceItem> = match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item],
+        ModelSlice::Collection { items } => items.iter().collect(),
+        _ => Vec::new(),
+    };
+    items.into_iter()
 }
 
 /// One picture, as the window has it.
@@ -151,23 +201,27 @@ type Kept = BTreeMap<(String, String), (Option<String>, Picture)>;
 pub(crate) struct Pictures {
     /// Each picture, with the fingerprint it was asked at.
     pictures: RefCell<Kept>,
-    /// What to ask for after the frame.
-    wanted: RefCell<Vec<(String, String)>>,
+    /// What to ask for after the frame: item, slot, fingerprint.
+    wanted: RefCell<Vec<(String, String, Option<String>)>>,
 }
 
 impl Pictures {
-    /// The worker decoded the picture in `slot` of `item`, or could not.
+    /// The worker decoded the picture in `slot` of `item` asked at `sha`,
+    /// or could not. An answer to an ask at another fingerprint than the
+    /// one waited on is an older one, and is dropped.
     pub(crate) fn arrived(
         &mut self,
         egui: &Context,
-        item: &str,
-        slot: &str,
+        (item, slot, sha): (&str, &str, Option<&str>),
         picture: Result<DecodedImage, String>,
     ) {
         let mut pictures = self.pictures.borrow_mut();
-        let Some((_, entry)) = pictures.get_mut(&(item.to_owned(), slot.to_owned())) else {
+        let Some((asked, entry)) = pictures.get_mut(&(item.to_owned(), slot.to_owned())) else {
             return;
         };
+        if asked.as_deref() != sha {
+            return;
+        }
         *entry = match picture.ok().and_then(|image| {
             let raster = Raster::from_rgba(image.width, image.height, &image.rgba)?;
             Some((image, raster))
@@ -187,21 +241,15 @@ impl Pictures {
         };
     }
 
-    /// Forget the pictures `cache`'s items show with another fingerprint
-    /// than the one they were asked at.
+    /// Forget the pictures whose part the newest slice showing their item
+    /// ([`SliceCache::part`]) has at another fingerprint than the one they
+    /// were asked at. A picture no slice shows is kept.
     pub(crate) fn follow(&mut self, cache: &SliceCache) {
-        let mut pictures = self.pictures.borrow_mut();
-        for item in cache.items() {
-            for part in &item.parts {
-                let at = (item.key.clone(), part.slot.clone());
-                if pictures
-                    .get(&at)
-                    .is_some_and(|(sha, _)| *sha != part.sha256)
-                {
-                    pictures.remove(&at);
-                }
-            }
-        }
+        self.pictures.borrow_mut().retain(|(item, slot), (sha, _)| {
+            cache
+                .part(item, slot)
+                .is_none_or(|part| part.sha256 == *sha)
+        });
     }
 
     /// The picture in `slot` of `item`, asked for when there is none yet.
@@ -215,7 +263,7 @@ impl Pictures {
         let at = (item.to_owned(), slot.to_owned());
         let mut pictures = self.pictures.borrow_mut();
         let (_, picture) = pictures.entry(at.clone()).or_insert_with(|| {
-            self.wanted.borrow_mut().push(at);
+            self.wanted.borrow_mut().push((at.0, at.1, sha.clone()));
             (sha, Picture::Asked)
         });
         f(picture)
@@ -225,11 +273,11 @@ impl Pictures {
     pub(crate) fn take_wanted(&self, panel: &str) -> Vec<PanelCommand> {
         std::mem::take(&mut *self.wanted.borrow_mut())
             .into_iter()
-            .map(|(item, slot)| PanelCommand::LoadPicture {
+            .map(|(item, slot, sha256)| PanelCommand::LoadPicture {
                 panel: panel.to_owned(),
                 item,
                 slot,
-                sha256: None,
+                sha256,
             })
             .collect()
     }
@@ -256,12 +304,11 @@ pub(crate) struct UiHost<'a> {
 }
 
 impl UiHost<'_> {
-    /// The fingerprint of the part in `slot` of `item`, as the slices show.
+    /// The fingerprint of the part in `slot` of `item`, as the newest
+    /// slice showing it has it.
     fn sha(&self, item: &str, slot: &str) -> Option<String> {
         self.cache
-            .items()
-            .find(|shown| shown.key == item)
-            .and_then(|shown| shown.part(slot))
+            .part(item, slot)
             .and_then(|part| part.sha256.clone())
     }
 
@@ -322,9 +369,7 @@ impl ViewHost for UiHost<'_> {
     fn layer_raster(&self, item: &str, slot: &str, layer: &str) -> Option<Arc<Raster>> {
         let print = self
             .cache
-            .items()
-            .find(|shown| shown.key == item)
-            .and_then(|shown| shown.part(slot))
+            .part(item, slot)
             .and_then(|part| part.working.as_ref())
             .and_then(|working| working.layers.iter().find(|known| known.id == layer))
             .map(|known| known.payload.to_string())?;

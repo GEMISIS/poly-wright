@@ -147,18 +147,19 @@ impl VideoFrames {
                 item: item.to_owned(),
                 slot: slot.to_owned(),
                 at_ms: step,
-                sha256: None,
+                sha256: clip.sha.clone(),
             });
         }
         clip.nearest(step)
     }
 
     /// The worker decoded the frame `at_ms` into the video in `slot` of
-    /// `item`, or couldn't.
+    /// `item` asked at `sha`, or couldn't. An answer for another
+    /// fingerprint than the clip's is an older one, and is dropped.
     pub(crate) fn arrived(
         &self,
         egui: &Context,
-        (item, slot): (&str, &str),
+        (item, slot, sha): (&str, &str, Option<&str>),
         at_ms: u64,
         picture: Result<DecodedImage, String>,
     ) {
@@ -166,7 +167,7 @@ impl VideoFrames {
         let Some(clip) = clips.get_mut(&(item.to_owned(), slot.to_owned())) else {
             return;
         };
-        if !matches!(clip.shots.get(&at_ms), Some(Shot::Asked)) {
+        if clip.sha.as_deref() != sha || !matches!(clip.shots.get(&at_ms), Some(Shot::Asked)) {
             return;
         }
         let image = picture.ok().filter(|image| {

@@ -31,33 +31,65 @@ fn run(bridge: &WebBridge, instance: &str, slice: &ModelSlice) -> PackOutput {
     bridge.handle_input(&cx, &mut state, slice, &ViewResponse::default())
 }
 
+/// The slice the page of `instance` gets, as JSON.
+fn shared(state: &BridgeState, instance: &str) -> Option<Value> {
+    let (payload, hash) = state.payload(instance)?;
+    assert_eq!(hash, payload.hash());
+    Some(payload.as_json().unwrap())
+}
+
 #[test]
-fn the_slice_is_kept_for_the_page_and_proposals_become_mutations() {
+fn the_slice_is_kept_for_the_page_and_proposals_wait_on_the_user() {
     let state = Arc::new(BridgeState::new("notes"));
     let bridge = WebBridge {
         state: Arc::clone(&state),
     };
     assert_eq!(bridge.id(), WEB_BRIDGE);
-    assert_eq!(state.slice("page"), None, "not drawn yet");
+    assert_eq!(shared(&state, "page"), None, "not drawn yet");
+    assert!(!state.bridged("page"));
     let slice = ModelSlice::Item {
         item: SliceItem::new("note", "a"),
     };
     assert!(run(&bridge, "page", &slice).is_empty());
-    let kept = state.slice("page").unwrap();
+    let kept = shared(&state, "page").unwrap();
     assert_eq!(kept["type"], "item");
     assert_eq!(kept["item"]["key"], "note/a");
+    // The same slice again is not serialized again: the very same bytes.
+    let before = state.payload("page").unwrap().0.data;
+    run(&bridge, "page", &slice);
+    assert!(Arc::ptr_eq(&before, &state.payload("page").unwrap().0.data));
     assert!(!state.has_proposals());
-    // One mutation, then a list with one that isn't a mutation.
+    // One mutation, then a list with one that isn't a mutation and one
+    // on an item the component isn't bound to.
     let set = json!({"op": "SetField", "item": "note/a", "path": "/title", "value": "Hi"});
     state.propose("page", set.clone());
-    state.propose("page", json!([set, {"op": "Explode"}]));
+    state.propose(
+        "page",
+        json!([set, {"op": "Explode"}, {"op": "DeleteItem", "item": "project/x"}]),
+    );
     state.propose("other", json!({"op": "Annotate"}));
     assert!(state.has_proposals());
+    // Read and parked: nothing goes out without the user.
+    assert!(run(&bridge, "page", &slice).is_empty());
+    assert_eq!(state.parked()["page"].len(), 2);
+    let refused = state.take_problems();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(refused[1].message.contains("project/x"), "{refused:?}");
+    state.approve("page");
     let out = run(&bridge, "page", &slice);
     assert_eq!(out.mutations.len(), 2);
     assert!(matches!(&out.mutations[0], Mutation::SetField { path, .. } if path == "/title"));
-    let problems = state.take_problems();
-    assert_eq!(problems.len(), 1);
+    assert!(state.parked().is_empty());
+    // Discarded, they go.
+    state.propose("page", set.clone());
+    run(&bridge, "page", &slice);
+    state.discard("page");
+    state.approve("other");
+    state.discard("other");
+    assert!(run(&bridge, "page", &slice).is_empty());
+    assert!(state.parked().is_empty());
+    let problems = refused;
+    assert_eq!(problems.len(), 2);
     assert_eq!(problems[0].code, ErrorCode::SchemaViolation);
     assert!(
         problems[0].message.contains("isn't a mutation"),
@@ -72,10 +104,33 @@ fn the_slice_is_kept_for_the_page_and_proposals_become_mutations() {
     );
     assert!(state.take_problems().is_empty());
     assert!(state.has_proposals(), "the other component's waits for it");
-    assert!(
-        run(&bridge, "page", &slice).is_empty(),
-        "each is taken once"
-    );
+}
+
+#[test]
+fn a_page_that_floods_is_bounded() {
+    let state = Arc::new(BridgeState::new("notes"));
+    let bridge = WebBridge {
+        state: Arc::clone(&state),
+    };
+    let slice = ModelSlice::Item {
+        item: SliceItem::new("note", "a"),
+    };
+    let set = json!({"op": "SetField", "item": "note/a", "path": "/t", "value": 1});
+    let many: Vec<Value> = (0..MAX_WAITING + 5).map(|_| set.clone()).collect();
+    state.propose("page", Value::Array(many));
+    let dropped = state.take_problems();
+    assert!(dropped[0].message.contains("5 were dropped"), "{dropped:?}");
+    // A few are read a frame, and only so many wait on the user.
+    run(&bridge, "page", &slice);
+    assert_eq!(state.parked()["page"].len(), MAX_READ);
+    for _ in 0..MAX_WAITING {
+        run(&bridge, "page", &slice);
+    }
+    assert!(!state.has_proposals());
+    assert_eq!(state.parked()["page"].len(), MAX_PARKED);
+    let over = state.take_problems();
+    assert_eq!(over.len(), MAX_WAITING - MAX_PARKED);
+    assert!(over[0].message.contains("already waits on"));
 }
 
 /// A lock of `value` poisoned by a panic, then read again, and taken
