@@ -21,6 +21,8 @@ fn subjects() -> Subjects {
             ("lay-out-level".to_string(), vec!["mapper".to_string()]),
         ],
         links: BTreeMap::new(),
+        parts: BTreeMap::new(),
+        fields: BTreeMap::new(),
     }
 }
 
@@ -283,4 +285,128 @@ fn a_file_is_named_only_as_a_whole_value_outside_titles_and_descriptions() {
     );
     assert!(names_file(text, "art/b.png"));
     assert!(!names_file("- [not: a panel", "art/b.png"));
+}
+
+/// The hop game's level editor as its writer wrote it: a tile map bound to
+/// the picked level, its layout named only as a prop it doesn't read, and
+/// the level's tileset's tiles in a gallery; the hero's sprite through a
+/// named binding, and its index in a component the catalog hasn't.
+const LEVELS: &str = "panel_id: lay-out-levels
+title: Lay Out Levels
+layout: { template: editor, main: map, side: [tiles, art, odd] }
+selections:
+  level: { kind: level, default: first }
+bindings:
+  hero: { item: \"character/hop\", asset: sprite }
+components:
+  - slot: map
+    component: view.tile_grid
+    bind: { item: $level, part: layout }
+    props: { tiles_via_link: tileset, tile_asset: tiles }
+    controllers: [ctl.tile_paint]
+  - slot: tiles
+    component: view.gallery
+    bind: { linked: [$level, tileset] }
+    props: { asset: tiles }
+  - slot: art
+    component: view.image_canvas
+    bind: hero
+  - slot: odd
+    component: view.nothing
+    bind: { item: \"character/hop\", asset: index }
+  - slot: ghost
+    component: view.table
+    bind: { log: {} }
+  - slot: none
+    component: view.markdown
+";
+
+/// The hop game: a level keeps its layout as JSON; a tileset its tiles as
+/// pictures; a character its sprite as pictures and a JSON index.
+fn hop() -> Subjects {
+    let parts = |list: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+        list.iter()
+            .map(|(name, mimes)| {
+                let mimes = mimes.iter().map(|mime| mime.to_string()).collect();
+                (name.to_string(), mimes)
+            })
+            .collect()
+    };
+    let character = parts(&[
+        ("sprite", &["application/json", "image/png"]),
+        ("index", &["application/json"]),
+    ]);
+    Subjects {
+        kinds: vec!["level".into(), "tileset".into(), "character".into()],
+        links: BTreeMap::from([(("level".into(), "tileset".into()), "tileset".into())]),
+        parts: BTreeMap::from([
+            ("level".into(), parts(&[("layout", &["application/json"])])),
+            ("tileset".into(), parts(&[("tiles", &["image/*"])])),
+            ("character".into(), character),
+        ]),
+        fields: BTreeMap::from([(
+            "level".into(),
+            BTreeSet::from(["title".into(), "difficulty".into()]),
+        )]),
+        ..Subjects::default()
+    }
+}
+
+/// The gaps of `hop` with the panel `text`, but the kinds no panel edits.
+fn unshown_of(subjects: &Subjects, text: &str) -> Vec<String> {
+    let found = gaps(subjects, &specs(&[text]), &BTreeMap::new());
+    found
+        .into_iter()
+        .filter(|line| !line.starts_with("The kind"))
+        .collect()
+}
+
+#[test]
+fn a_part_no_bound_component_can_show_is_a_gap() {
+    // The map can't draw the level's layout: the part is named only as a
+    // prop the tile map doesn't take, and its cells come from a field a
+    // level hasn't. The tiles show in the gallery; the hero's sprite in
+    // the canvas, through a named binding; its index nowhere a component
+    // can show it.
+    assert_eq!(
+        unshown_of(&hop(), LEVELS),
+        [
+            "The level's tile map (map in lay-out-levels) reads its cells from the field cells, \
+             which a level hasn't: it draws no level's layout.",
+            "The character's index part (application/json) is shown in no panel: no component \
+             that shows it is bound to it.",
+            "The level's layout part (application/json) is shown in no panel: no component that \
+             shows it is bound to it.",
+        ]
+    );
+    // A map reading a field the level has, from its binding or its props,
+    // or bound to one of its files, reads its cells.
+    for (from, to) in [
+        (
+            "bind: { item: $level, part: layout }",
+            "bind: { item: $level, cells_from: difficulty }",
+        ),
+        (
+            "bind: { item: $level, part: layout }",
+            "bind: { item: $level, asset: layout }",
+        ),
+        (
+            "props: { tiles_via_link: tileset, tile_asset: tiles }",
+            "props: { cells_from: title }",
+        ),
+    ] {
+        let found = unshown_of(&hop(), &LEVELS.replace(from, to));
+        assert!(
+            !found.iter().any(|line| line.contains("tile map")),
+            "{found:?}"
+        );
+    }
+    // A kind whose fields aren't known is never said to lack one.
+    let mut unknown = hop();
+    unknown.fields.clear();
+    let found = unshown_of(&unknown, LEVELS);
+    assert!(
+        !found.iter().any(|line| line.contains("tile map")),
+        "{found:?}"
+    );
 }

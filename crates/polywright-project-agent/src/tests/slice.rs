@@ -85,14 +85,17 @@ fn designed(panels: &[(&str, &[&str])]) -> String {
     json!({"panels": panels, "failed": [], "notes": ""}).to_string()
 }
 
-/// The spec of a panel `id` that edits the kind `edits`, or none (a table
+/// The spec of a panel `id` that edits the kind `edits`, and shows its
+/// sprite, or none (a table
 /// of the tasks).
 fn editing(id: &str, edits: Option<&str>) -> String {
     match edits {
         Some(kind) => format!(
-            "panel_id: {id}\ntitle: {id}\nlayout: main\nselections:\n  picked: {{ kind: {kind}, \
-             default: first }}\ncomponents:\n  - slot: main\n    component: view.field_grid\n    \
-             bind: {{ item: $picked }}\n    controllers: [ctl.field_edit]\n"
+            "panel_id: {id}\ntitle: {id}\nlayout: {{ template: editor, main: main, side: picture \
+             }}\nselections:\n  picked: {{ kind: {kind}, default: first }}\ncomponents:\n  - \
+             slot: main\n    component: view.field_grid\n    bind: {{ item: $picked }}\n    \
+             controllers: [ctl.field_edit]\n  - slot: picture\n    component: \
+             view.image_canvas\n    bind: {{ item: $picked, asset: sprite }}\n"
         ),
         None => super::designer::spec(id, id),
     }
@@ -481,7 +484,7 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         &designed(&[("more-notes", &[])]),
     );
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -490,6 +493,14 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
     };
     assert!(
         text.contains("- The kind enemy is edited in no panel."),
+        "{text}"
+    );
+    // Nor is its sprite shown anywhere.
+    assert!(
+        text.contains(
+            "- The enemy's sprite part (image/png) is shown in no panel: no component that \
+             shows it is bound to it."
+        ),
         "{text}"
     );
     assert_eq!(finished(&mut h), home);
@@ -510,7 +521,7 @@ fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
     );
     // No job is left that no panel was planned for: no gap round.
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -552,7 +563,7 @@ fn a_gap_round_that_plans_no_new_panel_writes_nothing_and_the_review_finishes() 
     // It writes no new panel.
     finish(&h, &again, TaskStatus::Succeeded, &designed(&[]));
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let panels = latest(&h.all(), CreationStep::Panels).unwrap();
     assert_eq!(panels.state, StepState::Done);
     assert_eq!(panels.detail.as_deref(), Some(NO_NEW_PANELS));
