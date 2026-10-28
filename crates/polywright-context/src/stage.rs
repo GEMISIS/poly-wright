@@ -1,0 +1,437 @@
+//! Staged outputs: what an agent's run proposes, kept until the run is
+//! over and placement applies it through [`crate::Store::apply`].
+//!
+//! Each run has a folder, `.polywright/local/staged/<run>/`, on this
+//! machine only:
+//!
+//! ```text
+//! run.json          the run's desk: its scope, what it was fed at which
+//!                   versions, where its proposals go, its panels, its slice
+//! proposals.jsonl   one staged change per line, in the order made
+//! ```
+//!
+//! A proposal is a [`Mutation`](crate::Mutation) in its [`Envelope`], the
+//! version guard pinned to the version the run was fed, checked against
+//! the run's scope and the kinds' schemas when it is made (the context MCP
+//! server does that) and again when it is placed. PolyWright's own writers
+//! that hold a whole record (a run's files kept as an item's parts) stage
+//! the record instead, guarded the same way.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use panel_spec::slice::{Actor, Origin, Region};
+use serde::{Deserialize, Serialize};
+
+use crate::backend::is_record_id;
+use crate::files::{append_line, read_if_exists, write_atomic};
+use crate::item::ItemRecord;
+use crate::store::{Envelope, RunScope};
+
+/// The staged runs' folder, in `.polywright/`.
+pub const STAGED_DIR: &str = "local/staged";
+
+/// A run's desk file, in its folder.
+pub const DESK_FILE: &str = "run.json";
+
+/// A run's staged changes, in its folder.
+pub const PROPOSALS_FILE: &str = "proposals.jsonl";
+
+/// Where a proposal goes when its run is placed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    /// Where it says: applied directly, logged with the run.
+    #[default]
+    Direct,
+    /// Its place is a judgment: the outputs inbox, for the user.
+    Review,
+}
+
+/// The part of one item a slice-operate-replace run works on: the
+/// selection is its whole write scope; the halo around it is read-only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SliceScope {
+    /// The item, `kind/id`.
+    pub item: String,
+    /// The asset slot the region is in, for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    /// The field (a JSON Pointer) the region is in, for a field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// The selection.
+    pub region: Region,
+    /// The read-only margin around it, as a share of its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halo: Option<f64>,
+}
+
+/// What a run was given: who it is, what it may change, what it was fed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunDesk {
+    /// The run, which names its folder.
+    pub run: String,
+    /// The agent running it.
+    pub agent: String,
+    /// What it may change.
+    #[serde(default)]
+    pub scope: RunScope,
+    /// The items it was fed, by `kind/id`, at the versions it was fed.
+    #[serde(default)]
+    pub fed: BTreeMap<String, u64>,
+    /// Where its proposals go unless one says otherwise.
+    #[serde(default)]
+    pub placement: Placement,
+    /// The panels it may write, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<String>,
+    /// Its copy of the project, where the files it names are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    /// For a slice-operate-replace run, the part it replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slice: Option<SliceScope>,
+}
+
+impl RunDesk {
+    /// Who the run's changes are by.
+    pub fn actor(&self) -> Actor {
+        Actor::Agent {
+            id: self.agent.clone(),
+            run: Some(self.run.clone()),
+        }
+    }
+
+    /// Where the run's changes come from.
+    pub fn origin(&self) -> Origin {
+        Origin::Run {
+            id: self.run.clone(),
+        }
+    }
+}
+
+/// One staged change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "staged", rename_all = "snake_case")]
+pub enum Staged {
+    /// A mutation an agent proposed.
+    Proposal {
+        /// The change, guarded and scoped.
+        envelope: Box<Envelope>,
+        /// Where it goes.
+        #[serde(default)]
+        placement: Placement,
+        /// What it is, in the agent's words.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// The selection it replaces, for a slice run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<Region>,
+    },
+    /// A whole record PolyWright made of the run's output.
+    Record {
+        /// The record.
+        record: Box<ItemRecord>,
+        /// The version it was made over (`None`: a new item).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_version: Option<u64>,
+        /// Who it is by.
+        actor: Actor,
+        /// From where.
+        origin: Origin,
+    },
+}
+
+impl Staged {
+    /// The item it is about: the record's key, or the mutation's subject.
+    pub fn key(&self) -> String {
+        match self {
+            Staged::Proposal { envelope, .. } => envelope.mutation.subject().to_owned(),
+            Staged::Record { record, .. } => record.key().to_string(),
+        }
+    }
+}
+
+/// One run's staged folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedRun {
+    /// The folder.
+    dir: PathBuf,
+}
+
+impl StagedRun {
+    /// The staged folder of `run` in the project at `root`; `None` when
+    /// `run` can't name a folder.
+    pub fn new(root: &Path, run: &str) -> Option<Self> {
+        is_record_id(run).then(|| Self {
+            dir: staged_dir(root).join(run),
+        })
+    }
+
+    /// Its folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Write the run's desk.
+    ///
+    /// # Errors
+    ///
+    /// When it can't be written.
+    pub fn write_desk(&self, desk: &RunDesk) -> io::Result<()> {
+        self.ignored()?;
+        let text = serde_json::to_string_pretty(desk).expect("a desk serializes");
+        write_atomic(&self.dir.join(DESK_FILE), text.as_bytes())
+    }
+
+    /// The run's desk; `None` when it has none.
+    ///
+    /// # Errors
+    ///
+    /// When it can't be read or doesn't parse.
+    pub fn desk(&self) -> io::Result<Option<RunDesk>> {
+        let Some(text) = read_if_exists(&self.dir.join(DESK_FILE))? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(io::Error::other)
+    }
+
+    /// Add `staged` after the run's other changes.
+    ///
+    /// # Errors
+    ///
+    /// When it can't be written.
+    pub fn stage(&self, staged: &Staged) -> io::Result<()> {
+        self.ignored()?;
+        let line = serde_json::to_string(staged).expect("a staged change serializes");
+        append_line(&self.dir.join(PROPOSALS_FILE), &line)
+    }
+
+    /// Stage `record`, replacing a record staged for the same item before
+    /// (whose base it keeps: the version the run was fed).
+    ///
+    /// # Errors
+    ///
+    /// When the run's changes can't be read or written.
+    pub fn stage_record(
+        &self,
+        record: ItemRecord,
+        base_version: Option<u64>,
+        actor: Actor,
+        origin: Origin,
+    ) -> io::Result<()> {
+        let key = record.key().to_string();
+        let mut entries = self.entries()?;
+        let earlier = entries
+            .iter()
+            .position(|staged| matches!(staged, Staged::Record { .. }) && staged.key() == key);
+        let base_version = match earlier.map(|at| entries.remove(at)) {
+            Some(Staged::Record { base_version, .. }) => base_version,
+            _ => base_version,
+        };
+        entries.push(Staged::Record {
+            record: Box::new(record),
+            base_version,
+            actor,
+            origin,
+        });
+        self.replace(&entries)
+    }
+
+    /// The whole records staged so far, in order.
+    ///
+    /// # Errors
+    ///
+    /// When the run's changes can't be read.
+    pub fn records(&self) -> io::Result<Vec<ItemRecord>> {
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter_map(|staged| match staged {
+                Staged::Record { record, .. } => Some(*record),
+                Staged::Proposal { .. } => None,
+            })
+            .collect())
+    }
+
+    /// Every staged change, in order; a line that doesn't parse is passed
+    /// over.
+    ///
+    /// # Errors
+    ///
+    /// When the file can't be read.
+    pub fn entries(&self) -> io::Result<Vec<Staged>> {
+        let text = read_if_exists(&self.dir.join(PROPOSALS_FILE))?.unwrap_or_default();
+        Ok(text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect())
+    }
+
+    /// Replace the staged changes with `entries`.
+    ///
+    /// # Errors
+    ///
+    /// When the file can't be written.
+    pub fn replace(&self, entries: &[Staged]) -> io::Result<()> {
+        self.ignored()?;
+        let mut text = String::new();
+        for staged in entries {
+            text.push_str(&serde_json::to_string(staged).expect("a staged change serializes"));
+            text.push('\n');
+        }
+        write_atomic(&self.dir.join(PROPOSALS_FILE), text.as_bytes())
+    }
+
+    /// Remove the run's folder, desk and changes. A folder that is gone
+    /// already is not an error.
+    ///
+    /// # Errors
+    ///
+    /// When it can't be removed.
+    pub fn clear(&self) -> io::Result<()> {
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Keep `local/` out of git before the first write into it.
+    fn ignored(&self) -> io::Result<()> {
+        let marker = self.dir.ancestors().nth(3).unwrap_or(&self.dir);
+        crate::backend::ignore_local(marker).map_err(io::Error::other)
+    }
+}
+
+/// The staged runs' folder in the project at `root`.
+pub fn staged_dir(root: &Path) -> PathBuf {
+    root.join(crate::MARKER_DIR).join(STAGED_DIR)
+}
+
+#[cfg(test)]
+mod tests {
+    use panel_spec::slice::Mutation;
+    use serde_json::json;
+
+    use super::*;
+    use crate::ids::ItemId;
+    use crate::kind::KindId;
+
+    fn record(id: &str, title: &str) -> ItemRecord {
+        let mut record = ItemRecord::new(KindId::new("shot").unwrap(), ItemId(id.to_owned()));
+        record.fields.insert("title".to_owned(), json!(title));
+        record
+    }
+
+    fn proposal() -> Staged {
+        let mutation = Mutation::SetField {
+            item: "shot/a".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("A"),
+        };
+        let desk = RunDesk {
+            run: "r1".to_owned(),
+            agent: "writer".to_owned(),
+            ..RunDesk::default()
+        };
+        Staged::Proposal {
+            envelope: Box::new(Envelope::new(mutation, desk.actor(), desk.origin()).base(2)),
+            placement: Placement::Review,
+            note: "a title".to_owned(),
+            selection: None,
+        }
+    }
+
+    #[test]
+    fn a_runs_desk_and_changes_are_kept_until_cleared() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(StagedRun::new(temp.path(), "../x"), None);
+        let run = StagedRun::new(temp.path(), "r1").unwrap();
+        assert_eq!(run.dir(), temp.path().join(".polywright/local/staged/r1"));
+        assert_eq!(run.desk().unwrap(), None);
+        assert_eq!(run.entries().unwrap(), []);
+        let desk = RunDesk {
+            run: "r1".to_owned(),
+            agent: "writer".to_owned(),
+            fed: [("shot/a".to_owned(), 2)].into(),
+            ..RunDesk::default()
+        };
+        run.write_desk(&desk).unwrap();
+        assert_eq!(run.desk().unwrap(), Some(desk.clone()));
+        assert_eq!(
+            desk.actor(),
+            Actor::Agent {
+                id: "writer".to_owned(),
+                run: Some("r1".to_owned())
+            }
+        );
+        run.stage(&proposal()).unwrap();
+        append_line(&run.dir().join(PROPOSALS_FILE), "{").unwrap();
+        let (actor, origin) = (desk.actor(), desk.origin());
+        run.stage_record(record("b", "one"), Some(3), actor.clone(), origin.clone())
+            .unwrap();
+        // Staged again, a record replaces the first and keeps its base.
+        run.stage_record(record("b", "two"), Some(4), actor.clone(), origin.clone())
+            .unwrap();
+        run.stage_record(record("c", "new"), None, actor, origin)
+            .unwrap();
+        let entries = run.entries().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0], proposal());
+        assert_eq!(entries[0].key(), "shot/a");
+        match &entries[1] {
+            Staged::Record {
+                record,
+                base_version,
+                ..
+            } => {
+                assert_eq!(record.fields["title"], "two");
+                assert_eq!(*base_version, Some(3));
+            }
+            other => panic!("{other:?}"),
+        }
+        let keys: Vec<String> = run
+            .records()
+            .unwrap()
+            .iter()
+            .map(|r| r.key().to_string())
+            .collect();
+        assert_eq!(keys, ["shot/b", "shot/c"]);
+        let ignore = temp.path().join(".polywright/.gitignore");
+        assert!(std::fs::read_to_string(ignore).unwrap().contains("local/"));
+        run.clear().unwrap();
+        run.clear().unwrap();
+        assert!(!run.dir().exists());
+    }
+
+    #[test]
+    fn a_desk_or_changes_that_cant_be_read_say_so() {
+        let temp = tempfile::tempdir().unwrap();
+        let run = StagedRun::new(temp.path(), "r1").unwrap();
+        std::fs::create_dir_all(run.dir().join(PROPOSALS_FILE)).unwrap();
+        std::fs::write(run.dir().join(DESK_FILE), "{").unwrap();
+        assert!(run.desk().is_err());
+        assert!(run.entries().is_err());
+        assert!(run.records().is_err());
+        assert!(run.stage(&proposal()).is_err());
+        let actor = Actor::System;
+        assert!(
+            run.stage_record(record("b", "x"), None, actor, Origin::System)
+                .is_err()
+        );
+        assert!(run.replace(&[]).is_err());
+        // A file where the folder should be can't be removed as one.
+        let other = StagedRun::new(temp.path(), "r2").unwrap();
+        std::fs::write(other.dir(), "x").unwrap();
+        assert!(other.clear().is_err());
+        // Nor can a marker that is a file be kept out of git.
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join(crate::MARKER_DIR), "x").unwrap();
+        let run = StagedRun::new(blocked.path(), "r1").unwrap();
+        assert!(run.write_desk(&RunDesk::default()).is_err());
+    }
+}

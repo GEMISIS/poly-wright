@@ -42,7 +42,10 @@ use panel_spec::slice::LayerInfo;
 
 mod commit;
 mod ops;
+mod rehearse;
 mod undo;
+
+pub use rehearse::rehearse;
 
 /// What to do when an item being created may already exist.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
