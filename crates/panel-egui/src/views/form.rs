@@ -157,7 +157,10 @@ fn draw_fields(
         states::empty(ui, cx.theme, NO_FIELDS);
         return ViewResponse::default();
     }
-    let editable = cx.needs.edits && item.policy.permits(MutationKind::SetField);
+    // A link is relinked, not set: a derived item's links may change
+    // where its fields may not.
+    let editable = [MutationKind::SetField, MutationKind::AddLink]
+        .map(|kind| cx.needs.edits && item.policy.permits(kind));
     sync_drafts(state, item);
     let mut out = ViewResponse::default();
     let mut grid = Grid {
@@ -209,7 +212,8 @@ fn stored(item: &SliceItem, field: &Field) -> Value {
 struct Grid<'a> {
     cx: &'a ViewCx<'a>,
     item: &'a SliceItem,
-    editable: bool,
+    /// Whether its fields, then its links, may be edited.
+    editable: [bool; 2],
     state: &'a mut ComponentState,
     out: &'a mut ViewResponse,
 }
@@ -232,7 +236,8 @@ impl Grid<'_> {
             .edit_fields
             .as_ref()
             .is_none_or(|names| names.contains(&field.key));
-        self.editable
+        let link = matches!(field.kind, FieldKind::Item { link: true, .. });
+        self.editable[usize::from(link)]
             && named
             && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
     }

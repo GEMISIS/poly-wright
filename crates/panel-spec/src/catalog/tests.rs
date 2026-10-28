@@ -140,7 +140,11 @@ fn effective_emits() {
     let field_edit = catalog.pack("ctl.field_edit").unwrap();
     assert_eq!(
         field_edit.effective_emits(&PackRef::new("ctl.field_edit")),
-        vec![MutationKind::SetField]
+        vec![
+            MutationKind::SetField,
+            MutationKind::AddLink,
+            MutationKind::RemoveLink
+        ]
     );
     let bridge = catalog.pack("ctl.web_bridge").unwrap();
     let mut attached = PackRef::new("ctl.web_bridge");

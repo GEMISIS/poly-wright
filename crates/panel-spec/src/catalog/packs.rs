@@ -253,7 +253,10 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         pack(
             "ctl.tile_paint",
-            "Paint cells with tiles (a grid field, or a JSON part's rows)",
+            "Paint a tile map's cells: the palette is its tile set's tiles, with their \
+             pictures, that the legend gives a value (each writes that value; Erase writes the \
+             legend's empty value); with no legend, each linked tile by its place. One press \
+             or one drag is one change, undone in one step",
             &["view.tile_grid"],
             &[SetField, SetPartValue],
             Some(one_of(vec![Shape::Grid, record()])),

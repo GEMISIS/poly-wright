@@ -102,10 +102,14 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.gallery",
-            "Items or pictures as thumbnails",
+            "Items or pictures as thumbnails; an item whose asset slot holds several \
+             pictures (a tile set's separate tiles) shows a card for each, numbered",
             one_of(vec![records(), Shape::collection(Shape::asset("image/*"))]),
             object(
-                json!({"caption": {"type": "string"}, "asset": {"type": "string"}}),
+                json!({
+                    "caption": {"type": "string", "description": "The field each card is captioned with"},
+                    "asset": {"type": "string", "description": "The slot whose pictures are shown"}
+                }),
                 &[],
             ),
             &[Subset],
@@ -124,7 +128,9 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.image_canvas",
-            "A picture, zoomable, with its working-copy layers",
+            "A picture, zoomable, with its working-copy layers; for a slot that holds several \
+             pictures (a tile set's separate tiles) a strip picks the one shown and painted; \
+             an item with a tile_size field shows its atlas sheet's cells",
             Shape::asset("image/*"),
             none(),
             &[Rect, Mask],
@@ -162,16 +168,28 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.tile_grid",
-            "A tile map: cells drawn from linked tiles, from a grid field or a JSON part",
+            "A tile map, each cell drawn as its tile's picture. The rows are a grid field or \
+             a JSON part's grid (lists of values, or strings of one character per cell). One \
+             rule maps a cell to a tile: legend[value] (the legend prop, else the part's \
+             legend member) is a tile name, a tile's place from 0, or empty (null, \"\", \
+             \"empty\", \"none\", \"blank\", \"air\"). The tiles are the items the item links \
+             to through tiles_via_link, in order: each picture in their tile_asset slot (else \
+             their first picture slot) is one tile, and a lone picture bigger than one tile \
+             (the set's tile_size field, else the tile_size prop, else the part's tile_size) \
+             is an atlas cut into cells read left to right, top to bottom. A name is the \
+             tile the set's tile_names field gives it; when the set names none, the legend's \
+             names in value order are the set's tiles in order (the first name the first \
+             tile). With no legend a number is a tile's place and null is empty",
             one_of(vec![Shape::Grid, record()]),
             object(
                 json!({
                     "cell_size": {"type": "integer", "minimum": 1},
-                    "cells_from": {"type": "string"},
-                    "part": {"type": "string"},
-                    "legend": {"type": "object"},
-                    "tiles_via_link": {"type": "string"},
-                    "tile_asset": {"type": "string"}
+                    "cells_from": {"type": "string", "description": "The field, or the part's member, holding the rows"},
+                    "part": {"type": "string", "description": "The JSON part holding the grid (a level's layout file)"},
+                    "legend": {"type": "object", "description": "Value -> tile name, place from 0, or empty; else the part's own legend"},
+                    "tiles_via_link": {"type": "string", "description": "The link to the tile set (default tiles)"},
+                    "tile_asset": {"type": "string", "description": "The tile set's slot of tile pictures (default: its first picture slot)"},
+                    "tile_size": {"type": "integer", "minimum": 1, "description": "A tile's side in pixels when the set says none, for cutting an atlas"}
                 }),
                 &[],
             ),

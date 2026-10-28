@@ -155,7 +155,7 @@ fn a_field_the_form_cannot_edit_is_never_an_input() {
             let mut grid = Grid {
                 cx: &cx,
                 item: &item,
-                editable: true,
+                editable: [true; 2],
                 state,
                 out: &mut out,
             };

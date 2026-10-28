@@ -558,13 +558,19 @@ fn pack_params_requires_and_emits() {
             .message
             .starts_with("ctl.text_edit needs a different binding")
     );
-    let derived = only(&single(
+    // A derived item's links may be relinked, so editing its form is
+    // allowed; a locked one's nothing.
+    let derived = single(
         "    component: view.field_grid\n    bind: { item: \"report/weekly\" }\n    controllers: [ctl.field_edit, ctl.annotate]\n",
+    );
+    assert_eq!(errors(&derived), vec![]);
+    let locked = only(&single(
+        "    component: view.field_grid\n    bind: { item: \"archive/old\" }\n    controllers: [ctl.field_edit, ctl.annotate]\n",
     ));
-    assert_eq!(derived.code, ErrorCode::MutationNotPermitted);
+    assert_eq!(locked.code, ErrorCode::MutationNotPermitted);
     assert_eq!(
-        derived.message,
-        "ctl.field_edit emits SetField, which derived report items refuse"
+        locked.message,
+        "ctl.field_edit emits SetField, AddLink, RemoveLink, which locked archive items refuse"
     );
     let web = problems(&single(
         "    component: view.web\n    bind: { item: \"archive/old\" }\n    props: { entry: x }\n    controllers: [{ pack: ctl.web_bridge, emits: [SetField, Nonsense] }]\n",
