@@ -426,3 +426,77 @@ fn a_component_in_slot_layout_or_an_odd_saved_state_never_breaks_the_tabs() {
         json!({"tabs": {"root": 1, "root/b": 0}, "other": true})
     );
 }
+
+/// Header buttons on the selections of two tabs' views and of a view
+/// outside the layout, and one on none, with `layout`.
+fn scoped(layout: &str) -> String {
+    let button = |select: &str, label: &str| {
+        format!(
+            "  - controllers: [{{ pack: ctl.create, kind: brand_asset, {select}label: {label} }}]\n"
+        )
+    };
+    let view = |slot: &str, selection: &str| {
+        format!(
+            "  - slot: {slot}\n    component: view.item_card\n    bind: {{ item: ${selection} }}\n"
+        )
+    };
+    let mut yaml = format!("panel_id: p\ntitle: P\nlayout: {layout}\nselections:\n");
+    for name in ["first", "second", "third"] {
+        yaml.push_str(&format!(
+            "  {name}: {{ kind: brand_asset, default: first }}\n"
+        ));
+    }
+    yaml.push_str("header:\n");
+    yaml.push_str(&button("select: first, ", "New first"));
+    yaml.push_str(&button("select: second, ", "New second"));
+    yaml.push_str(&button("select: third, ", "New third"));
+    yaml.push_str(&button("", "New any"));
+    yaml.push_str("components:\n");
+    yaml.push_str(&cell("top", "brand_asset", "logo"));
+    yaml.push_str(&view("a", "first"));
+    yaml.push_str(&view("b", "second"));
+    yaml.push_str(&view("elsewhere", "third"));
+    yaml
+}
+
+/// The header buttons on screen.
+fn header_buttons(harness: &egui_kittest::Harness<'static, Bench>) -> Vec<String> {
+    ["New first", "New second", "New third", "New any"]
+        .into_iter()
+        .filter(|label| {
+            harness
+                .query_by_role_and_label(Role::Button, label)
+                .is_some()
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_header_button_on_what_only_a_tab_shows_shows_with_that_tab() {
+    let layout = "{ split: { direction: vertical, a: { grid: { rows: 1, cols: 1, cells: [top] } }, \
+                  b: { tabs: [{ title: First, content: a }, { title: Second, content: b }] } } }";
+    let mut harness = run(&scoped(layout), 800.0);
+    assert_eq!(
+        header_buttons(&harness),
+        ["New first", "New third", "New any"]
+    );
+    harness.get_by_label("Second").click();
+    harness.run_ok();
+    assert_eq!(
+        header_buttons(&harness),
+        ["New second", "New third", "New any"]
+    );
+    // A layout that does not expand shows them all.
+    let harness = run(&scoped("{ template: nonesuch, main: a }"), 800.0);
+    assert_eq!(header_buttons(&harness).len(), 4);
+    // A template left unexpanded puts nothing on screen.
+    let view = view_of(&scoped(layout), None);
+    let template = Layout::Template {
+        template: "editor".into(),
+        slots: std::collections::BTreeMap::new(),
+    };
+    let mut shown = Vec::new();
+    view.on_screen(&template, "root", &mut shown);
+    assert!(shown.is_empty());
+}

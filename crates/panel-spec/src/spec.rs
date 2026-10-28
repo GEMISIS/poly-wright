@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::binding::{Binding, id_with_params, split_id, typed, via_value};
+use crate::binding::{Binding, ItemRef, Source, id_with_params, split_id, typed, via_value};
 
 /// A panel spec, as stored in `panels/<id>.yaml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,6 +77,37 @@ pub struct ComponentInstance {
     pub controllers: Vec<PackRef>,
 }
 
+impl ComponentInstance {
+    /// Whether it shows the selection `name` (its binding reads it) or
+    /// picks into it (a pack's `into`, or `item: $name`).
+    pub fn shows_selection(&self, name: &str) -> bool {
+        let selected = |item: &ItemRef| matches!(item, ItemRef::Selection(own) if own == name);
+        let bound = self
+            .bind
+            .as_ref()
+            .is_some_and(|binding| match &binding.source {
+                Source::Item(item) | Source::Field { item, .. } => selected(item),
+                Source::Linked { from, .. } => selected(from),
+                Source::Selection(own) => own == name,
+                _ => false,
+            });
+        let picks = self.controllers.iter().any(|pack| {
+            pack.param_str("into") == Some(name) || pack.selection_item() == Some(name)
+        });
+        bound || picks
+    }
+
+    /// The selections its buttons work on: an agent's or a command's
+    /// `item: $name`, and the selection a new item goes into (`select`).
+    pub fn button_targets(&self) -> Vec<&str> {
+        self.controllers
+            .iter()
+            .flat_map(|pack| [pack.selection_item(), pack.param_str("select")])
+            .flatten()
+            .collect()
+    }
+}
+
 /// An attached pack: a bare id (`ctl.navigate`) or `{pack: id, ..params}`
 /// (`{pack: ctl.select, into: asset}`).
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +130,11 @@ impl PackRef {
     /// The string param `name`, when present.
     pub fn param_str(&self, name: &str) -> Option<&str> {
         self.params.get(name).and_then(Value::as_str)
+    }
+
+    /// The selection its `item` names (`item: $name`), if it names one.
+    pub fn selection_item(&self) -> Option<&str> {
+        self.param_str("item")?.strip_prefix('$')
     }
 
     /// The pack as YAML writes it.

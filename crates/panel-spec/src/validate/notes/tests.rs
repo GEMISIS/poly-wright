@@ -99,69 +99,76 @@ fn header_buttons_that_say_the_same_thing_are_noted() {
     );
 }
 
+/// Two header buttons that say "Change it", one on each selection.
+const CHANGE_BOTH: &str = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $level, \
+                           label: Change it}]\n  - controllers: [{pack: ctl.invoke, agent: \
+                           painter, item: $tile, label: Change it}]";
+
 #[test]
-fn a_header_button_on_what_one_tab_shows_belongs_in_that_tab() {
-    let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: \
-                  Paint}]\n  - controllers: [{pack: ctl.invoke, agent: coder, label: Code}]";
-    let found = notes(&panel(TABS, header));
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].0, ErrorCode::PackNotApplicable);
-    assert!(
-        found[0].1.contains("only the \"Tiles\" tab shows"),
-        "{found:?}"
-    );
-    // Shown in no tab, or in two: nothing to move.
-    assert_eq!(notes(&panel(SPLIT, header)), vec![]);
+fn buttons_on_different_tabs_selections_never_show_together() {
+    // Each shows only with its own tab: nothing to tell apart.
+    assert_eq!(notes(&panel(TABS, CHANGE_BOTH)), vec![]);
+    // One tab shows both: they show together.
     let both = "{tabs: [{title: Levels, content: {split: {direction: horizontal, a: a, b: b}}}]}";
-    assert_eq!(notes(&panel(both, header)).len(), 1, "one tab shows both");
-    let twice = format!(
-        "{}  - slot: c\n    component: view.field_grid\n    bind: {{item: $tile}}\n",
-        panel(
-            "{tabs: [{title: Levels, content: {split: {direction: horizontal, a: a, b: c}}}, {title: Tiles, content: b}]}",
-            header
-        )
+    assert_eq!(notes(&panel(both, CHANGE_BOTH)).len(), 1);
+    // A selection a view outside the tabs shows is there whatever tab is
+    // open; so is a button on no selection.
+    let outside = "{split: {direction: horizontal, a: a, b: {tabs: [{title: T, content: b}]}}}";
+    assert_eq!(notes(&panel(outside, CHANGE_BOTH)).len(), 1);
+    let plain = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: \
+                 Change it}]\n  - controllers: [{pack: ctl.invoke, agent: coder, label: Change it}]";
+    assert_eq!(notes(&panel(TABS, plain)).len(), 1);
+    // A layout that doesn't expand has no tabs to go by.
+    let broken = panel("{template: nowhere}", CHANGE_BOTH);
+    let spec = parse_panel(&broken).unwrap();
+    let all = validate_all(
+        &spec,
+        &Catalog::builtin(),
+        &agents(),
+        &ValidateOptions::default(),
     );
-    assert_eq!(notes(&twice), vec![]);
+    assert!(
+        all.iter()
+            .any(|note| note.code == ErrorCode::PossibleDuplicate),
+        "{all:#?}"
+    );
 }
 
 #[test]
-fn what_a_view_reads_of_a_selection() {
-    let binding = |yaml: &str| serde_norway::from_str::<Binding>(yaml).unwrap();
-    assert!(on_selection(&binding("{item: $tile}"), "tile"));
-    assert!(on_selection(
-        &binding("{field: {item: $tile, path: /name}}"),
-        "tile"
-    ));
-    assert!(on_selection(
-        &binding("{linked: {from: $tile, link: x}}"),
-        "tile"
-    ));
-    assert!(on_selection(&binding("{selection: tile}"), "tile"));
-    assert!(!on_selection(&binding("{items: [tile]}"), "tile"));
-    assert!(!on_selection(&binding("{item: tile/a}"), "tile"));
-    // A button with no tabs in a grid; a layout that doesn't expand.
-    let grid = "{grid: {rows: 1, cols: 2, cells: [a, {tabs: [{title: T, content: b}]}]}}";
-    let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: P}]";
-    assert_eq!(notes(&panel(grid, header)).len(), 1);
+fn what_a_view_shows_of_a_selection_and_what_a_button_works_on() {
+    let bound = |yaml: &str| ComponentInstance {
+        bind: Some(serde_norway::from_str::<crate::binding::Binding>(yaml).unwrap()),
+        ..ComponentInstance::default()
+    };
+    assert!(bound("{item: $tile}").shows_selection("tile"));
+    assert!(bound("{field: {item: $tile, path: /name}}").shows_selection("tile"));
+    assert!(bound("{linked: {from: $tile, link: x}}").shows_selection("tile"));
+    assert!(bound("{selection: tile}").shows_selection("tile"));
+    assert!(!bound("{items: [tile]}").shows_selection("tile"));
+    assert!(!bound("{item: tile/a}").shows_selection("tile"));
+    let buttons: ComponentInstance = serde_norway::from_str(
+        "controllers: [{pack: ctl.invoke, item: $tile}, {pack: ctl.create, select: level}, \
+         {pack: ctl.invoke, item: tile/a}]",
+    )
+    .unwrap();
+    assert_eq!(buttons.button_targets(), ["tile", "level"]);
+    assert!(buttons.shows_selection("tile"));
 }
 
 #[test]
 fn a_view_whose_button_works_on_a_selection_shows_it() {
-    // The tiles tab's view asks about $tile through its own button.
-    let yaml = panel(
-        TABS,
-        "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: P}]",
-    )
-    .replace(
+    // The tiles tab's view works on $tile through its own button.
+    let yaml = panel(TABS, CHANGE_BOTH).replace(
         "controllers: [{pack: ctl.select, into: tile}]",
         "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q}]",
     );
-    let found: Vec<(ErrorCode, String)> = notes(&yaml)
-        .into_iter()
-        .filter(|(code, _)| *code == ErrorCode::PackNotApplicable)
-        .collect();
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(found[0].1.contains("\"Tiles\" tab"), "{found:?}");
+    let found = notes(&yaml);
+    assert!(
+        found
+            .iter()
+            .all(|(code, _)| *code != ErrorCode::PossibleDuplicate),
+        "{found:#?}"
+    );
     // A button naming no agent is an error, and nothing to note.
     let spec = parse_panel(&panel(
         SPLIT,

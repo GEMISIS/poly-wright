@@ -113,12 +113,7 @@ impl PanelView {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
-                let header: Vec<Arc<Instance>> = self
-                    .instances
-                    .iter()
-                    .filter(|instance| instance.header)
-                    .cloned()
-                    .collect();
+                let header = self.header_now();
                 // A run of buttons (entries with no component: ctl.create,
                 // ctl.invoke, ctl.run) shares one row that wraps when
                 // narrow; a component (an agent's status) has its own line.
@@ -352,6 +347,73 @@ impl PanelView {
         }
     }
 
+    /// Which of the `count` tabs at `path` is open.
+    fn tab_at(&self, path: &str, count: usize) -> usize {
+        self.state
+            .components
+            .get(LAYOUT_STATE)
+            .and_then(|layout| layout.get("tabs")?.get(path))
+            .and_then(Value::as_u64)
+            .map_or(0, |at| at as usize)
+            .min(count.saturating_sub(1))
+    }
+
+    /// The slots of `layout` (at `path`) on screen: in a tabs node, only
+    /// the open tab's.
+    fn on_screen<'l>(&self, layout: &'l Layout, path: &str, out: &mut Vec<&'l str>) {
+        match layout {
+            Layout::Single(slot) => out.push(slot),
+            Layout::Split(split) => {
+                self.on_screen(&split.a, &format!("{path}/a"), out);
+                self.on_screen(&split.b, &format!("{path}/b"), out);
+            }
+            Layout::Grid(grid) => {
+                for (at, cell) in grid.cells.iter().enumerate() {
+                    self.on_screen(cell, &format!("{path}/{at}"), out);
+                }
+            }
+            Layout::Tabs(tabs) => {
+                let at = self.tab_at(path, tabs.len());
+                if let Some(tab) = tabs.get(at) {
+                    self.on_screen(&tab.content, &format!("{path}/tab{at}"), out);
+                }
+            }
+            Layout::Template { .. } => {}
+        }
+    }
+
+    /// The header's entries to draw now. An entry whose buttons work on
+    /// selections only views in tabs show (`item: $hero`, `select: hero`)
+    /// is drawn while a tab with one of those views is open: on another
+    /// tab, what it would work on is not on screen.
+    pub(crate) fn header_now(&self) -> Vec<Arc<Instance>> {
+        let header = self.instances.iter().filter(|instance| instance.header);
+        let Ok(layout) = &self.layout else {
+            return header.cloned().collect();
+        };
+        let placed = layout.slots();
+        let mut shown = Vec::new();
+        self.on_screen(layout, "root", &mut shown);
+        let components = &self.spec.components;
+        header
+            .zip(&self.spec.header)
+            .filter(|(_, entry)| {
+                let targets = entry.button_targets();
+                let showing: Vec<&str> = components
+                    .iter()
+                    .filter(|view| targets.iter().any(|name| view.shows_selection(name)))
+                    .filter_map(|view| view.slot.as_deref())
+                    .collect();
+                // A view outside the layout is drawn under it, always.
+                showing.is_empty()
+                    || showing
+                        .iter()
+                        .any(|slot| shown.contains(slot) || !placed.contains(slot))
+            })
+            .map(|(instance, _)| Arc::clone(instance))
+            .collect()
+    }
+
     /// A row of tabs over the selected one's content.
     fn tabs(
         &mut self,
@@ -362,14 +424,7 @@ impl PanelView {
         theme: &Theme,
         out: &mut FrameOutput,
     ) {
-        let mut at = self
-            .state
-            .components
-            .get(LAYOUT_STATE)
-            .and_then(|layout| layout.get("tabs")?.get(path))
-            .and_then(Value::as_u64)
-            .map_or(0, |at| at as usize)
-            .min(tabs.len().saturating_sub(1));
+        let mut at = self.tab_at(path, tabs.len());
         let labels: Vec<String> = tabs.iter().map(|tab| tab.title.clone()).collect();
         let id = Id::unique(("tabs", &self.spec.panel_id, path));
         if controls::tabs(ui, id, &labels, &mut at).changed() {

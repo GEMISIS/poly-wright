@@ -5,14 +5,14 @@
 //!   it starts on nothing ([`Check::agent_fit`]).
 //! - An agent button on an item of a kind its agent neither reads nor
 //!   makes.
-//! - Header buttons that say the same thing ([`Check::header_notes`]).
-//! - A header button that works on a selection only one tab shows: it
-//!   belongs in that tab.
+//! - Header buttons that say the same thing and show together
+//!   ([`Check::header_notes`]). A header button that works on a selection
+//!   only some tabs show is drawn only while one of them is open, so
+//!   buttons on different tabs' selections never show together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Check;
-use crate::binding::{Binding, ItemRef, Source};
 use crate::error::{ErrorCode, PanelError, Where};
 use crate::spec::{ComponentInstance, Layout, PackRef};
 
@@ -72,16 +72,45 @@ impl Check<'_> {
         }
     }
 
-    /// The header's buttons: two that say the same thing, and one that
-    /// works on a selection only one tab's views show.
+    /// The header's buttons: two that say the same thing and show
+    /// together.
     pub(super) fn header_notes(&mut self) {
-        let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
-        for pack in self.spec.header.iter().flat_map(|entry| &entry.controllers) {
-            if let Some(label) = pack.param_str("label") {
-                *labels.entry(label).or_default() += 1;
+        let tabs = self
+            .presets
+            .expand_layout(&self.spec.layout)
+            .map(|tree| tabs_of(&tree))
+            .unwrap_or_default();
+        let mut labels: BTreeMap<&str, Vec<Option<BTreeSet<String>>>> = BTreeMap::new();
+        for entry in &self.spec.header {
+            let shown = self.tabs_showing(entry, &tabs);
+            for pack in &entry.controllers {
+                if let Some(label) = pack.param_str("label") {
+                    labels.entry(label).or_default().push(shown.clone());
+                }
             }
         }
-        for (label, count) in labels.into_iter().filter(|(_, count)| *count > 1) {
+        let together =
+            |one: &Option<BTreeSet<String>>, other: &Option<BTreeSet<String>>| match (one, other) {
+                (Some(one), Some(other)) => !one.is_disjoint(other),
+                _ => true,
+            };
+        let mut found = Vec::new();
+        for (label, shown) in labels {
+            let count = shown
+                .iter()
+                .enumerate()
+                .filter(|(at, one)| {
+                    shown
+                        .iter()
+                        .enumerate()
+                        .any(|(other, them)| other != *at && together(one, them))
+                })
+                .count();
+            if count > 1 {
+                found.push((label.to_owned(), count));
+            }
+        }
+        for (label, count) in found {
             self.push(
                 PanelError::new(
                     ErrorCode::PossibleDuplicate,
@@ -92,82 +121,33 @@ impl Check<'_> {
                 self.here().component("header"),
             );
         }
-        let Ok(tree) = self.presets.expand_layout(&self.spec.layout) else {
-            return;
-        };
-        let tabs = tabs_of(&tree);
-        for (index, entry) in self.spec.header.iter().enumerate() {
-            for pack in &entry.controllers {
-                let Some(name) = pack
-                    .param_str("item")
-                    .and_then(|item| item.strip_prefix('$'))
-                else {
-                    continue;
-                };
-                let shown: Vec<&(String, Vec<String>)> = tabs
-                    .iter()
-                    .filter(|(_, slots)| slots.iter().any(|slot| self.shows(slot, name)))
-                    .collect();
-                let [(title, slots)] = shown.as_slice() else {
-                    continue;
-                };
-                let onto = slots.iter().find(|slot| self.shows(slot, name));
-                let label = pack.param_str("label").unwrap_or(&pack.id);
-                self.push(
-                    PanelError::new(
-                        ErrorCode::PackNotApplicable,
-                        format!(
-                            "the header button {label:?} works on ${name}, which only the \
-                             {title:?} tab shows: it belongs in that tab"
-                        ),
-                    )
-                    .expected(format!(
-                        "the button on a view in the {title:?} tab{}",
-                        onto.map(|slot| format!(", such as {slot}"))
-                            .unwrap_or_default()
-                    ))
-                    .note(),
-                    self.here().component(format!("header[{index}]")),
-                );
-            }
-        }
     }
 
-    /// Whether the component in `slot` shows or picks the selection
-    /// `name`.
-    fn shows(&self, slot: &str, name: &str) -> bool {
-        self.spec
+    /// The titles of the tabs `entry`'s buttons show with: the tabs whose
+    /// views show the selections they work on, when only tabs do; `None`
+    /// when they show whatever tab is open.
+    fn tabs_showing(
+        &self,
+        entry: &ComponentInstance,
+        tabs: &[(String, Vec<String>)],
+    ) -> Option<BTreeSet<String>> {
+        let targets = entry.button_targets();
+        let slots: BTreeSet<&str> = self
+            .spec
             .components
             .iter()
-            .filter(|component| component.slot.as_deref() == Some(slot))
-            .any(|component| uses(component, name))
-    }
-}
-
-/// Whether `component` is bound to the selection `name`, or picks into it.
-fn uses(component: &ComponentInstance, name: &str) -> bool {
-    let bound = component
-        .bind
-        .as_ref()
-        .is_some_and(|binding| on_selection(binding, name));
-    let picks = component.controllers.iter().any(|pack| {
-        pack.param_str("into") == Some(name)
-            || pack
-                .param_str("item")
-                .and_then(|item| item.strip_prefix('$'))
-                == Some(name)
-    });
-    bound || picks
-}
-
-/// Whether `binding` reads the selection `name`.
-fn on_selection(binding: &Binding, name: &str) -> bool {
-    let selected = |item: &ItemRef| matches!(item, ItemRef::Selection(own) if own == name);
-    match &binding.source {
-        Source::Item(item) | Source::Field { item, .. } => selected(item),
-        Source::Linked { from, .. } => selected(from),
-        Source::Selection(own) => own == name,
-        _ => false,
+            .filter(|component| targets.iter().any(|name| component.shows_selection(name)))
+            .filter_map(|component| component.slot.as_deref())
+            .collect();
+        let in_tab = |slot: &str| tabs.iter().any(|(_, held)| held.iter().any(|s| s == slot));
+        if slots.is_empty() || !slots.iter().all(|slot| in_tab(slot)) {
+            return None;
+        }
+        let titles = tabs
+            .iter()
+            .filter(|(_, held)| held.iter().any(|slot| slots.contains(slot.as_str())))
+            .map(|(title, _)| title.clone());
+        Some(titles.collect())
     }
 }
 
