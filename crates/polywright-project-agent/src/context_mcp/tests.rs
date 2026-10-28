@@ -2,6 +2,7 @@
 //! refused at once, and the panels it may write.
 
 use std::path::Path;
+use std::time::Duration;
 
 use panel_spec::slice::Region;
 use polywright_context::item::{ItemRecord, PartRef};
@@ -704,4 +705,93 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         f.refused("write_panel_spec", json!({"spec": spec("shots")})),
         "MutationNotPermitted"
     );
+}
+
+#[test]
+fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
+    let f = fixture();
+    // The project has the panel `locked` already.
+    let locked = polywright_core::panel::from_text(&spec("locked")).unwrap();
+    polywright_core::panel::write_panel(f.root(), PanelStorage::Committed, &locked).unwrap();
+    f.desk(|desk| {
+        desk.panels = vec!["shots".to_owned()];
+        desk.new_panels = 1;
+        desk.local_panels = true;
+    });
+    // Its tools: the reads, the panel tools and the look; nothing to propose.
+    let listed = rpc(
+        &f.site,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+    );
+    let names: Vec<&str> = listed[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, tool_names(Access::Design));
+    assert!(names.contains(&LOOK_TOOL));
+    assert!(!names.contains(&"propose_create"));
+    // Its own panel, kept on this machine, then one new one, again and
+    // again; never a second, nor one the project has.
+    let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert!(!error, "{written}");
+    assert_eq!(written["path"], ".polywright/local/panels/shots.yaml");
+    for _ in 0..2 {
+        let (fresh, error) = f.call("write_panel_spec", json!({"spec": spec("board")}));
+        assert!(!error, "{fresh}");
+    }
+    let (value, error) = f.call("write_panel_spec", json!({"spec": spec("extra")}));
+    assert!(error);
+    assert_eq!(value["error"]["code"], "OutOfScope");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("at most 1 new panels, and has written 1"),
+        "{value}"
+    );
+    let (value, _) = f.call("write_panel_spec", json!({"spec": spec("locked")}));
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("may not change the panel locked"),
+        "{value}"
+    );
+}
+
+#[test]
+fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
+    let f = fixture();
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let run = Run::open(&f.site).unwrap();
+    // Nothing written yet: nothing to look at.
+    let args = json!({"panel": "shots", "brief": "The shots."});
+    let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
+    assert_eq!(error.code, ErrorCode::BindingUnresolvable);
+    f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    let work = f.workspace.path();
+    // Asked with no time to wait: not looked at.
+    let looked = look_panel(&run, &args, Duration::ZERO).unwrap();
+    let said = looked["content"][0]["text"].as_str().unwrap();
+    assert!(said.contains("\"looked\":false"), "{said}");
+    // Its verdict, left by PolyWright for the file as written, is answered.
+    let text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
+    let verdict = look_desk::LookVerdict::unjudged(&panel_hash(&text), "no camera");
+    look_desk::write_verdict(work, "shots", &verdict);
+    let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
+    let said = answered["content"][0]["text"].as_str().unwrap();
+    assert!(said.contains("no camera"), "{said}");
+    // A file that isn't a panel says so.
+    std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
+    let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
+    assert_eq!(error.code, ErrorCode::ParseError);
+    // With nowhere to look, it is refused.
+    f.desk(|desk| {
+        desk.panels = vec!["shots".to_owned()];
+        desk.workspace = None;
+    });
+    assert_eq!(f.refused(LOOK_TOOL, args), "MutationNotPermitted");
+    assert!(own_program().is_absolute() || own_program() == Path::new(PROGRAM));
 }
