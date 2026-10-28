@@ -19,7 +19,7 @@ pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod panel_versions;
-pub(crate) mod pipe;
+pub(crate) mod panels;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
 pub(crate) mod tasks;
@@ -87,8 +87,8 @@ pub(crate) struct Model {
     pub(crate) files: Files,
     /// The file browser's folders.
     pub(crate) browse: browse::Browse,
-    /// pipeui panels.
-    pub(crate) pipes: pipe::Pipes,
+    /// Panels, History's timeline and the outputs inbox.
+    pub(crate) panels: panels::Panels,
     /// The panels' kept versions.
     pub(crate) panel_versions: panel_versions::PanelVersions,
     /// What the worker said about attachments.
@@ -131,7 +131,7 @@ impl Default for Model {
             bug_report: BugReport::default(),
             files: Files::default(),
             browse: browse::Browse::default(),
-            pipes: pipe::Pipes::default(),
+            panels: panels::Panels::default(),
             panel_versions: panel_versions::PanelVersions::default(),
             attachments: attachments::Attachments::default(),
             agent_pages: agent_pages::AgentPages::default(),
@@ -217,17 +217,11 @@ impl Model {
                 let alert = alerts::task_changed(self.tasks.get(&record.id), &record)
                     .filter(|_| !self.creation.under_way());
                 self.alerts.extend(alert);
-                self.workspace.task_changed(&record);
                 if let Some(cue) = self.tasks.updated(*record) {
                     self.cues.push(cue);
                 }
             }
-            Event::Tasks(records) => {
-                for record in &records {
-                    self.workspace.task_changed(record);
-                }
-                self.tasks.loaded(records);
-            }
+            Event::Tasks(records) => self.tasks.loaded(records),
             Event::TaskAgents { task, tree } => self.tasks.agents.tree_arrived(task, tree),
             Event::AgentDetail { task, run, detail } => {
                 self.tasks.agents.detail_arrived(task, run, detail);
@@ -279,28 +273,15 @@ impl Model {
             Event::PanelVersionPreview { panel, seq, diff } => {
                 self.panel_versions.previewed(panel, seq, diff.as_deref());
             }
-            Event::PipePanels(panels) => self.pipes.listed(panels),
-            Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
+            Event::Panel(event) => self.panels.apply(event),
+            Event::Timeline(entries) => self.panels.timeline = Some(entries),
+            Event::Inbox(entries) => self.panels.inbox = Some(entries),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
             Event::AgentPage(event) => self.agent_pages.apply(event),
-            Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
             Event::AttachmentStaged { id, attachment } => self.attachments.staged(id, attachment),
             Event::AttachmentPicture { sha256, picture } => {
                 self.attachments.picture(sha256, picture);
             }
-            Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
-            Event::PipeSurfaces(surfaces) => self.pipes.surfaces = Some(surfaces),
-            Event::PanelFiles {
-                view,
-                files,
-                too_large,
-            } => self.workspace.files_read(view, files, too_large),
-            Event::PanelPending {
-                view,
-                task,
-                title,
-                files,
-            } => self.workspace.task_version(view, task, title, files),
             Event::PanelsBuilding {
                 task,
                 planned,
@@ -524,7 +505,13 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_)
             | Command::LoadPanelVersions(_)
-            | Command::LoadPanelVersion { .. } => {}
+            | Command::LoadPanelVersion { .. }
+            | Command::LoadTimeline
+            | Command::UndoEntry { .. }
+            | Command::LoadInbox
+            | Command::InboxAccept(_)
+            | Command::InboxReject(_)
+            | Command::InboxRetarget { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::OpenFile(_)
@@ -533,7 +520,7 @@ impl Model {
             | Command::CompareFile { .. }
             | Command::StageAttachment { .. }
             | Command::LoadAttachmentPicture { .. }
-            | Command::Pipe(_)
+            | Command::Panel(_)
             | Command::Browse(_)
             | Command::AgentPage(_) => {}
         }
@@ -589,6 +576,12 @@ impl Model {
             Command::LoadAgentDetail { task, run } => self.tasks.agents.asked(task, run),
             Command::StopAgent { task, run } => self.tasks.agents.stop_sent(task, run),
             Command::LoadHistory => self.tasks.history_loading = true,
+            Command::LoadTimeline
+            | Command::UndoEntry { .. }
+            | Command::LoadInbox
+            | Command::InboxAccept(_)
+            | Command::InboxReject(_)
+            | Command::InboxRetarget { .. } => {}
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);
             }
@@ -629,7 +622,7 @@ impl Model {
             Command::CloseFile(path) => self.files.closed(path),
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
-            Command::Pipe(command) => self.pipes.sent(command),
+            Command::Panel(command) => self.panels.sent(command),
             Command::StageAttachment { .. } => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
@@ -656,7 +649,7 @@ impl Model {
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
         self.browse.worker_stopped();
-        self.pipes.answering.clear();
+        self.panels.answering.clear();
     }
 }
 

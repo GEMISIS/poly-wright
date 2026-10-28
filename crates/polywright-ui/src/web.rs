@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
-use pipeui_core::payload::{ContentHash, Payload, Signal};
+use pipeui_core::payload::Signal;
 use pipeui_web::{
     Emitted, Frame, Layer, LayerKind, PageProblems, PixelRect, Placement, Theme, WebStats,
 };
@@ -104,11 +104,6 @@ pub(crate) struct WebState {
     pub(crate) live: bool,
     /// The open project's root.
     pub(crate) root: Option<PathBuf>,
-    /// The user's network decisions in this project: by panel, each
-    /// origin, allowed or not.
-    pub(crate) origins: BTreeMap<String, BTreeMap<String, bool>>,
-    /// Decisions made this frame: panel, origin, allowed.
-    pub(crate) decided: Vec<(String, String, bool)>,
     /// The views drawn this frame.
     pub(crate) shown: Vec<Shown>,
     /// The views shown before in this project, most recent last.
@@ -118,21 +113,6 @@ pub(crate) struct WebState {
     pub(crate) placed: Vec<Rect>,
     /// Why a view's webview could not be made, by instance key.
     pub(crate) failed: BTreeMap<String, String>,
-    /// Signals for pipeui views' input ports, to deliver after this frame:
-    /// key, port, signal.
-    pub(crate) deliveries: Vec<(String, String, Signal)>,
-    /// The value last delivered on each pipeui view's port, by key, then
-    /// port, so a value goes to the host only when it changes.
-    pub(crate) delivered: BTreeMap<String, BTreeMap<String, ContentHash>>,
-    /// What each pipeui view's page emitted, by key, until its element
-    /// takes it.
-    pub(crate) emitted: BTreeMap<String, Vec<(String, Payload)>>,
-    /// Project files that changed, for the host's live reload after this
-    /// frame.
-    pub(crate) files_changed: Vec<String>,
-    /// The pages' problems the host reported, for their elements' issue
-    /// strips next frame.
-    pub(crate) page_problems: Vec<PageProblems>,
 }
 
 /// Where [`WebState`] is kept.
@@ -150,68 +130,18 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
     state(ctx, |web| {
         web.live = live;
         web.shown.clear();
-        web.deliveries.clear();
-        web.files_changed.clear();
     });
 }
 
-/// The pipeui view `key` was drawn with `values` on its value ports and
-/// `inbox` (events and chunks) since the last frame: queue each value that
-/// changed and everything in the inbox for the host, and return what its
-/// page emitted since the last frame, as `(port, payload)`.
-pub(crate) fn offer(
-    ctx: &Context,
-    key: &str,
-    values: &BTreeMap<String, Signal>,
-    inbox: Vec<(String, Signal)>,
-) -> Vec<(String, Payload)> {
-    state(ctx, |web| {
-        let delivered = web.delivered.entry(key.to_owned()).or_default();
-        for (port, signal) in values {
-            let fresh = signal
-                .payload()
-                .map(Payload::hash)
-                .filter(|hash| delivered.get(port) != Some(hash));
-            if let Some(hash) = fresh {
-                delivered.insert(port.clone(), hash);
-                let signal = signal.clone();
-                web.deliveries.push((key.to_owned(), port.clone(), signal));
-            }
-        }
-        for (port, signal) in inbox {
-            web.deliveries.push((key.to_owned(), port, signal));
-        }
-        web.emitted.remove(key).unwrap_or_default()
-    })
-}
-
-/// What the host's pipeui pages emitted, kept for their elements to take
-/// next frame.
-pub(crate) fn emitted(ctx: &Context, emitted: Vec<Emitted>) {
-    state(ctx, |web| {
-        for Emitted { key, port, signal } in emitted {
-            if let Some(payload) = signal.payload() {
-                let payload = payload.clone();
-                web.emitted.entry(key).or_default().push((port, payload));
-            }
-        }
-    });
-}
-
-/// The project window is drawing `root`, whose network decisions are
-/// `origins`. A different project forgets the last one's views.
-pub(crate) fn project(
-    ctx: &Context,
-    root: &Path,
-    origins: BTreeMap<String, BTreeMap<String, bool>>,
-) {
+/// The project window is drawing `root`. A different project forgets the
+/// last one's views.
+pub(crate) fn project(ctx: &Context, root: &Path) {
     state(ctx, |web| {
         if web.root.as_deref() != Some(root) {
             web.known.clear();
             web.failed.clear();
             web.root = Some(root.to_path_buf());
         }
-        web.origins = origins;
     });
 }
 
@@ -413,10 +343,6 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
         }
         let excess = web.known.len().saturating_sub(KEEP_ALIVE);
         web.known.drain(..excess);
-        let known = &web.known;
-        let alive = |key: &String| known.iter().any(|page| page.key() == key);
-        web.delivered.retain(|key, _| alive(key));
-        web.emitted.retain(|key, _| alive(key));
         for page in &web.known {
             if surfaces.iter().all(|(shown, _)| shown.key() != page.key()) {
                 surfaces.push((page.clone(), Placement::Hide));
@@ -454,31 +380,6 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
         pressed_outside,
         now,
     }
-}
-
-/// What went wrong in the host's pipeui pages, for their elements to
-/// show next frame.
-pub(crate) fn page_problems(ctx: &Context, problems: Vec<PageProblems>) {
-    state(ctx, |web| web.page_problems.extend(problems));
-}
-
-/// The pages' problems reported since the last call, each with the panel
-/// and the element (its id, or its pointer) whose view it is; a view no
-/// longer known is left out.
-pub(crate) fn take_page_problems(ctx: &Context) -> Vec<(String, String, PageProblems)> {
-    state(ctx, |web| {
-        let problems = std::mem::take(&mut web.page_problems);
-        let known = &web.known;
-        problems
-            .into_iter()
-            .filter_map(|problems| {
-                let page = known.iter().find(|page| page.key() == problems.key)?;
-                let prefix = format!("{}:", page.panel);
-                let element = problems.key.strip_prefix(&prefix).unwrap_or(&problems.key);
-                Some((page.panel.clone(), element.to_owned(), problems))
-            })
-            .collect()
-    })
 }
 
 /// The views whose webview could not be made, with why.

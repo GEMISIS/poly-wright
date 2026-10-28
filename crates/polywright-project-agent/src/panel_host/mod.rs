@@ -1,0 +1,449 @@
+//! The panel host: the worker side of the project's model-view-controller
+//! panels (see [`polywright_core::worker::PanelCommand`] for the protocol).
+//!
+//! - **Specs.** Every panel of the workspace is read from its YAML file,
+//!   parsed and validated against the catalog and the model
+//!   ([`load`]), and listed to the UI with its problems
+//!   ([`PanelEvent::Listed`]): on project open, whenever the workspace or a
+//!   panel file changes (a [`watch::Hub`] sees edits by hand, landed tasks,
+//!   a `git pull`), and whenever the model's kinds change.
+//! - **Slices.** The UI asks for each binding's slice; the host resolves it
+//!   through the [`Store`], remembers what it depends on ([`slices`]), and
+//!   when the store's change bus says something it depends on changed,
+//!   resolves it again and pushes it.
+//! - **Mutations.** A panel's submissions are applied through
+//!   [`Store::apply`] as the user, from the panel; refusals go back to the
+//!   panel as agent-legible errors.
+//! - **Gestures.** An agent button starts a task ([`dispatch`]); a run
+//!   button runs a `command` item behind the project's approvals
+//!   ([`runs`]). Both only ever come from a press.
+//! - **View state** is debounced into `.polywright/local/session/`
+//!   ([`session`]).
+
+mod approvals;
+mod dispatch;
+mod jobs;
+mod load;
+mod pictures;
+mod runner;
+mod runs;
+mod session;
+mod slices;
+mod watch;
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
+
+use panel_spec::slice::{Actor, Origin};
+use panel_spec::{ErrorCode, PanelError, Where};
+use polywright_context::bus::Changed;
+use polywright_context::store::OnDuplicate;
+use polywright_context::{Envelope, ItemStore, Mutation, Store};
+use polywright_core::worker::{
+    Event, HostedPanel, InvokeAsk, NoticeLevel, PanelCommand, PanelEvent, Subject,
+};
+use polywright_core::workspace::WorkspaceManifest;
+
+use crate::service::Service;
+pub(crate) use dispatch::{Dispatched, Going};
+pub(crate) use jobs::Jobs;
+use runs::Runs;
+use session::Sessions;
+use slices::Tracked;
+use watch::{Hub, Seen};
+
+/// How long the change listener waits before it looks whether to stop.
+const LISTEN_EVERY: Duration = Duration::from_millis(200);
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The project's panel host and everything its parts share.
+pub(crate) struct PanelHost {
+    /// Where its blocking work runs.
+    pub(crate) jobs: Jobs,
+    /// The project's model store, once made.
+    store: OnceLock<Store>,
+    /// The panels' view state.
+    sessions: Sessions,
+    /// The panels as last listed, by id.
+    pub(crate) hosted: Mutex<BTreeMap<String, HostedPanel>>,
+    /// The panels the UI was last sent.
+    sent: Mutex<Option<Vec<HostedPanel>>>,
+    /// The workspace the UI was last shown, and the one last checked.
+    shown: Mutex<(Option<WorkspaceManifest>, Option<WorkspaceManifest>)>,
+    /// The slices the UI asked for, by panel.
+    pub(crate) tracked: Mutex<BTreeMap<String, Tracked>>,
+    /// Command runs: waiting for approval, and going.
+    pub(crate) runs: Runs,
+    /// What agent buttons started, for the busy guard.
+    pub(crate) going: Going,
+    /// The project's watch, once started.
+    hub: Mutex<Option<Arc<Hub>>>,
+    /// The service, once the host started.
+    service: OnceLock<Weak<Service>>,
+    /// Whether it has stopped for good.
+    stopped: Arc<AtomicBool>,
+    /// How often the watch polls, when it polls rather than hearing from
+    /// the OS (tests poll).
+    pub(crate) poll: Mutex<Option<Duration>>,
+}
+
+impl PanelHost {
+    /// The panel host for the project at `root`, its jobs run by `jobs`.
+    pub(crate) fn new(root: &std::path::Path, jobs: Jobs) -> Self {
+        Self {
+            sessions: Sessions::new(root, jobs.clone()),
+            runs: Runs::new(root),
+            jobs,
+            store: OnceLock::new(),
+            hosted: Mutex::default(),
+            sent: Mutex::new(None),
+            shown: Mutex::default(),
+            tracked: Mutex::default(),
+            going: Going::default(),
+            hub: Mutex::new(None),
+            service: OnceLock::new(),
+            stopped: Arc::new(AtomicBool::new(false)),
+            poll: Mutex::new(None),
+        }
+    }
+
+    /// Whether it has stopped for good.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+}
+
+/// `result`'s value, or `None` with its error logged, for a write whose
+/// failure only costs history (a log line, a disposable record).
+pub(crate) fn logged<T, E: std::fmt::Display>(doing: &str, result: Result<T, E>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!(%error, doing, "a write failed");
+            None
+        }
+    }
+}
+
+/// Run `f` with the service `weak` names, while it is alive.
+fn with_service(weak: &Weak<Service>, f: impl FnOnce(Arc<Service>)) {
+    if let Some(service) = weak.upgrade() {
+        f(service);
+    }
+}
+
+impl Service {
+    /// The project's model store: the one writer of its kinds and items.
+    pub(crate) fn model(&self) -> &Store {
+        self.panels.store.get_or_init(|| {
+            let backend: Arc<dyn ItemStore> = Arc::clone(&self.store) as Arc<dyn ItemStore>;
+            Store::new(backend)
+        })
+    }
+
+    /// Start the project's panel host, once: its watch, its change
+    /// listener, and the panels' first listing.
+    pub(crate) fn start_panels(self: &Arc<Self>) {
+        let host = &self.panels;
+        let weak = Arc::downgrade(self);
+        if host.stopped() || host.service.set(weak.clone()).is_err() {
+            return;
+        }
+        self.wire_landing_undo();
+        let seen = weak.clone();
+        let on_seen = Arc::new(move |what: Seen| {
+            with_service(&seen, |service| service.panel_files_seen(what));
+        });
+        let poll = *lock(&host.poll);
+        *lock(&host.hub) = Some(Hub::start(&self.project.root, on_seen, poll));
+        let changes = self.model().subscribe();
+        let stopped = Arc::clone(&host.stopped);
+        let listening = weak;
+        std::thread::Builder::new()
+            .name("panels-listen".to_owned())
+            .spawn(move || {
+                while !stopped.load(Ordering::SeqCst) {
+                    match changes.recv_timeout(LISTEN_EVERY) {
+                        Ok(changed) => with_service(&listening, |service| {
+                            service.spawn(Box::new(move |service| service.model_changed(&changed)));
+                        }),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            })
+            .expect("the OS refused to start the panels' change listener");
+        self.spawn(Box::new(|service| {
+            service.sync_panels();
+            service.emit_model();
+        }));
+    }
+
+    /// Stop the host: its watch, its listener and its runs, and write the
+    /// view state still waiting. Once stopped, it doesn't start again.
+    pub(crate) fn stop_panels(&self) {
+        let host = &self.panels;
+        host.stopped.store(true, Ordering::SeqCst);
+        if let Some(hub) = lock(&host.hub).take() {
+            hub.stop();
+        }
+        host.runs.stop_all();
+        host.sessions.writes.flush();
+    }
+
+    /// Note what the UI is told that the host must know: a changed
+    /// workspace may add, change or remove panels.
+    pub(crate) fn panels_observe(&self, event: &Event) {
+        let Event::Workspace(workspace) = event else {
+            return;
+        };
+        let changed = {
+            let mut shown = lock(&self.panels.shown);
+            shown.0 = Some(workspace.clone());
+            shown.1.as_ref() != Some(workspace)
+        };
+        if let (true, Some(weak)) = (changed, self.panels.service.get().cloned()) {
+            self.panels.jobs.run("checking the panels", move || {
+                with_service(&weak, |service| service.sync_panels());
+            });
+        }
+    }
+
+    /// What the watch saw: records changed behind the store's back are
+    /// read again (and announced on its bus); a changed panel file or
+    /// workspace is shown again.
+    fn panel_files_seen(self: &Arc<Self>, seen: Seen) {
+        if !seen.records.is_empty() {
+            self.model().reload_from_disk(&seen.records);
+        }
+        if seen.workspace || !seen.panels.is_empty() {
+            match self.store.load_workspace() {
+                Ok(workspace) => {
+                    let shown = lock(&self.panels.shown).0.clone();
+                    if shown.as_ref() != Some(&workspace) {
+                        self.emit(Event::Workspace(workspace));
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "the panels' watch could not read the workspace")
+                }
+            }
+        }
+    }
+
+    /// List every panel of the workspace, checked, and tell the UI when the
+    /// list changed.
+    pub(crate) fn sync_panels(&self) {
+        let workspace = match self.store.load_workspace() {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                tracing::debug!(%error, "the panel host could not read the workspace");
+                return;
+            }
+        };
+        lock(&self.panels.shown).1 = Some(workspace.clone());
+        let listed = load::list(
+            &self.project.root,
+            &workspace,
+            self.model(),
+            &self.panels.sessions,
+        );
+        {
+            let mut hosted = lock(&self.panels.hosted);
+            let mut tracked = lock(&self.panels.tracked);
+            tracked.retain(|id, _| {
+                let now = listed.iter().find(|panel| &panel.id == id);
+                let before = hosted.get(id);
+                now.is_some_and(|now| before.is_none_or(|before| before.spec == now.spec))
+            });
+            *hosted = listed
+                .iter()
+                .map(|panel| (panel.id.clone(), panel.clone()))
+                .collect();
+        }
+        let mut sent = lock(&self.panels.sent);
+        if sent.as_ref() != Some(&listed) {
+            *sent = Some(listed.clone());
+            self.emit(Event::Panel(PanelEvent::Listed(listed)));
+        }
+    }
+
+    /// Tell the UI what views need of the model besides slices.
+    pub(crate) fn emit_model(&self) {
+        let snapshot = load::snapshot(self.model());
+        self.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+    }
+
+    /// The model changed: push the slices that depend on what changed,
+    /// what views need of it, the panels' check when kinds changed, and
+    /// History's timeline.
+    pub(crate) fn model_changed(&self, changed: &Changed) {
+        self.refresh_slices(changed);
+        self.emit_model();
+        if !changed.kinds.is_empty() {
+            self.sync_panels();
+        }
+        if changed.seq.is_some() {
+            self.emit_timeline();
+        }
+    }
+
+    /// Handle a [`PanelCommand`] from a panel on screen.
+    pub(crate) fn panel(self: &Arc<Self>, command: PanelCommand) {
+        self.start_panels();
+        match command {
+            PanelCommand::Resolve { panel, requests } => {
+                self.spawn(Box::new(move |service| {
+                    service.resolve_slices(&panel, requests);
+                }));
+            }
+            PanelCommand::Submit {
+                panel,
+                component,
+                pack,
+                mutations,
+            } => self.spawn(Box::new(move |service| {
+                service.submit(&panel, &component, &pack, mutations);
+            })),
+            PanelCommand::Invoke { panel, ask } => {
+                self.spawn(Box::new(move |service| service.invoke(&panel, &ask)));
+            }
+            PanelCommand::Run { panel, command } => {
+                self.spawn(Box::new(move |service| {
+                    service.run_command(&panel, &command)
+                }));
+            }
+            PanelCommand::Approve {
+                panel,
+                run,
+                verdict,
+            } => self.spawn(Box::new(move |service| {
+                service.approve_run(&panel, run, verdict);
+            })),
+            PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
+            PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
+            PanelCommand::SaveViewState { panel, state } => {
+                self.panels.sessions.save(&panel, &state);
+            }
+            PanelCommand::LoadPicture { panel, item, slot } => {
+                self.spawn(Box::new(move |service| {
+                    let picture =
+                        pictures::load(&service.project.root, service.model(), &item, &slot);
+                    service.emit(Event::Panel(PanelEvent::Picture {
+                        panel,
+                        item,
+                        slot,
+                        picture,
+                    }));
+                }));
+            }
+        }
+    }
+
+    /// Apply one interaction's `mutations`, from the pack `pack` of the
+    /// component `component` of the panel `panel`, as the user. Each is
+    /// checked and applied on its own; a refusal does not stop the rest.
+    fn submit(&self, panel: &str, component: &str, pack: &str, mutations: Vec<Mutation>) {
+        let origin = Origin::Panel {
+            id: panel.to_owned(),
+        };
+        let at = Where::new().panel(panel).component(component).pack(pack);
+        let mut errors = Vec::new();
+        for mutation in mutations {
+            let kind = match &mutation {
+                Mutation::CreateItem { kind, .. } => Some(kind.clone()),
+                _ => None,
+            };
+            // The user asked for a new one: duplicates are theirs to judge.
+            let envelope = Envelope::new(mutation, Actor::User, origin.clone())
+                .on_duplicate(OnDuplicate::CreateAnyway);
+            match self.model().apply(envelope) {
+                Ok(applied) => {
+                    if let (Some(kind), Some(key)) = (kind, applied.created) {
+                        self.emit(Event::Panel(PanelEvent::Created {
+                            panel: panel.to_owned(),
+                            kind,
+                            key,
+                        }));
+                    }
+                }
+                Err(refusal) => errors.push(refusal.panel_error().at(at.clone())),
+            }
+        }
+        self.refused(panel, errors);
+    }
+
+    /// Tell the panel `panel` of `errors`, when there are any.
+    pub(crate) fn refused(&self, panel: &str, errors: Vec<PanelError>) {
+        if !errors.is_empty() {
+            self.emit(Event::Panel(PanelEvent::Refused {
+                panel: panel.to_owned(),
+                errors,
+            }));
+        }
+    }
+
+    /// The user pressed an agent button on the panel `panel`.
+    fn invoke(self: &Arc<Self>, panel: &str, ask: &InvokeAsk) {
+        let title = self.panel_title(panel);
+        match self.invoke_once(panel, &title, ask) {
+            Ok(Dispatched::Started(..)) => {}
+            Ok(Dispatched::Going(_, title)) => self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: format!("“{title}” is already working on this."),
+            }),
+            Err(why) => {
+                let error = PanelError::new(ErrorCode::MutationNotPermitted, why)
+                    .at(Where::new().panel(panel));
+                self.refused(panel, vec![error]);
+            }
+        }
+    }
+
+    /// The title of the panel `panel`, or its id when it isn't known.
+    pub(crate) fn panel_title(&self, panel: &str) -> String {
+        lock(&self.panels.hosted)
+            .get(panel)
+            .map_or_else(|| panel.to_owned(), |known| known.title.clone())
+    }
+
+    /// The user asked the Project Agent to fix the panel `panel`'s
+    /// `errors`, from the open conversation; refused when none is open.
+    fn ask_fix(self: &Arc<Self>, panel: &str, errors: &[PanelError]) {
+        let title = self.panel_title(panel);
+        let problems: Vec<String> = errors
+            .iter()
+            .map(|error| serde_json::to_string(&error.to_json()).unwrap_or_default())
+            .collect();
+        let text = format!(
+            "The \"{title}\" panel ({panel}) has problems. Please fix its spec, \
+             .polywright/panels/{panel}.yaml.\n\n{}",
+            problems.join("\n")
+        );
+        let current = self.state().current.clone();
+        match current {
+            Some(id) => self.send_message(&id, text, Some(panel.to_owned()), None),
+            None => self.refuse_with(
+                NoticeLevel::Warning,
+                Subject::View(panel.to_owned()),
+                "Open a conversation before asking the Project Agent to fix a panel.".to_owned(),
+            ),
+        }
+    }
+
+    /// The root-relative paths under `.polywright/` the host watches, for
+    /// tests: where a panel's view state goes.
+    #[cfg(test)]
+    pub(crate) fn session_file(&self, panel: &str) -> Option<std::path::PathBuf> {
+        self.panels.sessions.file(panel)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

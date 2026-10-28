@@ -1,0 +1,383 @@
+//! The worker protocol's panel half: what a panel on screen asks of the
+//! project's panel host ([`PanelCommand`]) and what it is told back
+//! ([`PanelEvent`]).
+//!
+//! The UI never touches the model store. Each frame a panel's view asks
+//! its host for the slice each binding resolves to; the UI's host answers
+//! from a cache, and for a binding it has no slice for (or only a stale
+//! one) it sends [`PanelCommand::Resolve`] and shows the panel's pending
+//! state (or the stale slice) meanwhile. The worker resolves through the
+//! store, answers with [`PanelEvent::Slices`], remembers what each slice
+//! depends on, and when the store's change bus says something it depends
+//! on changed, resolves it again and pushes the new slice unasked.
+//!
+//! ```text
+//!  UI (panel-egui PanelView)          worker (panel host)            store
+//!  resolve(binding, state) ─miss─▶ Resolve{key, binding, state} ─▶ resolve
+//!  Pending / stale slice      ◀──── Slices{key → slice} ◀────────────┘
+//!                                   bus Changed ─▶ re-resolve deps ─▶ Slices
+//!  FrameOutput.submissions ───────▶ Submit ─▶ Store::apply (user, panel)
+//!                             ◀──── Refused / Created
+//! ```
+//!
+//! A slice's key is [`slice_key`]: the binding and the selections it
+//! reads, so the UI and the worker name the same slice the same way.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use panel_spec::slice::{ModelSlice, Mutation, Region, ViewState};
+use panel_spec::spec::PanelSpec;
+use panel_spec::{Binding, EditPolicy, PanelError};
+use serde_json::Value;
+
+use super::DecodedImage;
+
+/// A request to the project's panel host, from a panel on screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelCommand {
+    /// Resolve these bindings of the panel; answered with
+    /// [`PanelEvent::Slices`], and again whenever what they show changes.
+    Resolve {
+        /// The panel.
+        panel: String,
+        /// The bindings, each with the selections it reads.
+        requests: Vec<SliceRequest>,
+    },
+    /// Apply one interaction's mutations as the user, from the panel.
+    /// Refusals come back as [`PanelEvent::Refused`]; a creation as
+    /// [`PanelEvent::Created`].
+    Submit {
+        /// The panel.
+        panel: String,
+        /// The component instance whose pack emitted them.
+        component: String,
+        /// The pack.
+        pack: String,
+        /// The mutations, already checked against the pack's `emits`.
+        mutations: Vec<Mutation>,
+    },
+    /// The user pressed an agent button (`ctl.invoke`): start the agent on
+    /// what the component is bound to.
+    Invoke {
+        /// The panel.
+        panel: String,
+        /// What to ask.
+        ask: InvokeAsk,
+    },
+    /// The user pressed a run button (`ctl.run`): run the command item,
+    /// behind the project's approvals.
+    Run {
+        /// The panel.
+        panel: String,
+        /// The `command` item's key.
+        command: String,
+    },
+    /// The user answered a run's approval strip.
+    Approve {
+        /// The panel.
+        panel: String,
+        /// The run waiting.
+        run: u64,
+        /// The answer.
+        verdict: RunVerdict,
+    },
+    /// The user stopped a run.
+    Cancel {
+        /// The panel.
+        panel: String,
+        /// The run.
+        run: u64,
+    },
+    /// The user asked the Project Agent to fix the panel's problems.
+    AskFix {
+        /// The panel.
+        panel: String,
+        /// The problems, as the panel shows them.
+        errors: Vec<PanelError>,
+    },
+    /// The panel's view state changed: kept on this machine, written once
+    /// changes settle.
+    SaveViewState {
+        /// The panel.
+        panel: String,
+        /// The whole state.
+        state: ViewState,
+    },
+    /// Decode the picture in `slot` of `item`; answered with
+    /// [`PanelEvent::Picture`].
+    LoadPicture {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+}
+
+/// One binding to resolve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SliceRequest {
+    /// Its key ([`slice_key`]), echoed back with its slice.
+    pub key: String,
+    /// The binding, its named bindings expanded.
+    pub binding: Binding,
+    /// The view state it reads its selections from.
+    pub state: ViewState,
+}
+
+/// What an agent button asks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InvokeAsk {
+    /// The agent, by id.
+    pub agent: String,
+    /// What the user typed (or the pack's default prompt).
+    pub prompt: String,
+    /// The keys of the items the component is bound to.
+    pub items: Vec<String>,
+    /// The region selected, when the agent should work on part of it.
+    pub region: Option<Region>,
+    /// How much read-only surround to give around the region.
+    pub halo: Option<f64>,
+}
+
+/// The user's answer to a run's approval strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RunVerdict {
+    /// Run it this once.
+    Once,
+    /// Run it, and don't ask again for this command in this panel until
+    /// it changes (two-way commands only).
+    Always,
+    /// Don't run it.
+    Deny,
+}
+
+/// News from the project's panel host.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelEvent {
+    /// Every panel of the workspace, checked: on project open, and
+    /// whenever a panel file, the workspace or the model's kinds change.
+    Listed(Vec<HostedPanel>),
+    /// Slices for a panel's bindings, asked for or changed.
+    Slices {
+        /// The panel.
+        panel: String,
+        /// Each slice by its key.
+        slices: Vec<(String, ModelSlice)>,
+    },
+    /// What views need of the model besides slices.
+    Model(Arc<ModelSnapshot>),
+    /// The store refused some of a panel's mutations, or the host could
+    /// not do what it asked.
+    Refused {
+        /// The panel.
+        panel: String,
+        /// Why, each agent-legible.
+        errors: Vec<PanelError>,
+    },
+    /// A panel's create made an item.
+    Created {
+        /// The panel.
+        panel: String,
+        /// The kind.
+        kind: String,
+        /// The new item's key.
+        key: String,
+    },
+    /// A run waits for the user's approval.
+    Approval {
+        /// The panel.
+        panel: String,
+        /// What to ask.
+        ask: RunAsk,
+    },
+    /// A run's approval was answered or is no longer waited on.
+    ApprovalClosed {
+        /// The panel.
+        panel: String,
+        /// The run.
+        run: u64,
+    },
+    /// A run started or ended.
+    Running {
+        /// The panel.
+        panel: String,
+        /// The run.
+        run: u64,
+        /// Its title.
+        title: String,
+        /// Whether it is still going.
+        going: bool,
+    },
+    /// The answer to a [`PanelCommand::LoadPicture`].
+    Picture {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The pixels, or why there are none.
+        picture: Result<DecodedImage, String>,
+    },
+}
+
+/// One panel, as the host loaded and checked it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostedPanel {
+    /// The panel's id.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// Its spec, when it parsed.
+    pub spec: Option<Arc<PanelSpec>>,
+    /// What its check found: a parse error, or the validation errors.
+    pub errors: Vec<PanelError>,
+    /// Its view state, as last saved on this machine.
+    pub saved: Option<ViewState>,
+}
+
+impl HostedPanel {
+    /// Whether it can't be shown as it is: it did not parse, or its check
+    /// found problems.
+    pub fn failed(&self) -> bool {
+        self.spec.is_none() || !self.errors.is_empty()
+    }
+}
+
+/// What views need of the model besides slices: each kind's field schema
+/// and edit policy, and the items a ref field can point at.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelSnapshot {
+    /// Each kind, by id.
+    pub kinds: BTreeMap<String, KindView>,
+    /// Each kind's items, as `(key, label)`.
+    pub pickable: BTreeMap<String, Vec<(String, String)>>,
+}
+
+/// One kind, as views see it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindView {
+    /// Its fields' JSON Schema, when it has one.
+    pub schema: Option<Value>,
+    /// What edits its items allow.
+    pub policy: EditPolicy,
+}
+
+/// A run waiting for approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAsk {
+    /// The run.
+    pub run: u64,
+    /// The `command` item's key.
+    pub command: String,
+    /// What it is called.
+    pub title: String,
+    /// What it runs.
+    pub argv: Vec<String>,
+    /// Its category's name (`check`, `deploy`).
+    pub category: String,
+    /// Whether it can be always allowed (two-way commands only).
+    pub can_remember: bool,
+}
+
+/// The key a slice is known by: the binding and the selections it reads,
+/// as canonical JSON. The UI asks with it and the worker answers with it,
+/// so a slice is cached once per binding and selection.
+pub fn slice_key(binding: &Binding, state: &ViewState) -> String {
+    let mut selections = serde_json::Map::new();
+    for name in binding.selections() {
+        if let Some(value) = state.selections.get(name) {
+            let value = serde_json::to_value(value).unwrap_or_default();
+            selections.insert(name.to_owned(), value);
+        }
+    }
+    let key = serde_json::json!([binding.to_value(), selections]);
+    key.to_string()
+}
+
+/// `state` cut down to the selections `binding` reads, for a request.
+pub fn selections_for(binding: &Binding, state: &ViewState) -> ViewState {
+    let mut out = ViewState::default();
+    for name in binding.selections() {
+        if let Some(value) = state.selections.get(name) {
+            out.selections.insert(name.to_owned(), value.clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use panel_spec::{ItemRef, Source};
+
+    use super::*;
+
+    fn selected(asset: &str) -> ViewState {
+        let mut state = ViewState::default();
+        state.select("asset", vec![asset.to_owned()]);
+        state.select("other", vec!["x/y".to_owned()]);
+        state.scroll.insert("main".to_owned(), [0.0, 4.0]);
+        state
+    }
+
+    #[test]
+    fn a_slice_is_keyed_by_its_binding_and_the_selections_it_reads() {
+        let bound = Binding::new(Source::Item(ItemRef::parse("$asset")));
+        let a = slice_key(&bound, &selected("brand/a"));
+        let b = slice_key(&bound, &selected("brand/b"));
+        assert_ne!(a, b);
+        assert_ne!(
+            slice_key(&bound, &ViewState::default()),
+            a,
+            "nothing selected"
+        );
+        // Scroll and other selections are not part of it.
+        let mut moved = selected("brand/a");
+        moved.scroll.clear();
+        moved.selections.remove("other");
+        assert_eq!(slice_key(&bound, &moved), a);
+        let cut = selections_for(&bound, &selected("brand/a"));
+        assert_eq!(
+            cut.selections.keys().collect::<Vec<_>>(),
+            [&"asset".to_owned()]
+        );
+        assert!(cut.scroll.is_empty());
+        // A binding that reads no selection has one key, whatever is
+        // selected; an empty selection is left out.
+        let fixed = Binding::new(Source::Items {
+            kind: "brand".to_owned(),
+            filter: serde_json::Map::new(),
+        });
+        assert_eq!(
+            slice_key(&fixed, &selected("brand/a")),
+            slice_key(&fixed, &ViewState::default())
+        );
+        assert_eq!(
+            selections_for(&bound, &ViewState::default()),
+            ViewState::default()
+        );
+    }
+
+    #[test]
+    fn a_panel_fails_without_a_spec_or_with_problems() {
+        let mut panel = HostedPanel {
+            id: "a".to_owned(),
+            title: "A".to_owned(),
+            spec: None,
+            errors: Vec::new(),
+            saved: None,
+        };
+        assert!(panel.failed());
+        let spec = panel_spec::parse_panel("panel_id: a\ntitle: A\nlayout: main\n").unwrap();
+        panel.spec = Some(Arc::new(spec));
+        assert!(!panel.failed());
+        panel.errors.push(PanelError::new(
+            panel_spec::ErrorCode::UnknownComponent,
+            "no such component",
+        ));
+        assert!(panel.failed());
+    }
+}

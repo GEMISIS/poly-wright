@@ -104,7 +104,7 @@ fn a_check_is_asked_by_id_or_path_and_says_where_the_json_slips() {
     let document = json!({"pipeui": 1, "title": "Its own", "ui": {"kind": "text", "id": "t"}});
     put(
         &site.work,
-        ".polywright/panels/board.json",
+        ".polywright/panels/board.yaml",
         &format!("{document}}}"),
     );
     let (text, error) = check(&validate, None, &site, &json!({"id": "board"}));
@@ -114,7 +114,7 @@ fn a_check_is_asked_by_id_or_path_and_says_where_the_json_slips() {
     // Fixed, it checks, with its file's own title when none is given.
     put(
         &site.work,
-        ".polywright/panels/board.json",
+        ".polywright/panels/board.yaml",
         &document.to_string(),
     );
     assert_eq!(
@@ -148,7 +148,7 @@ fn a_panel_far_smaller_than_its_brief_is_warned_about_as_a_placeholder() {
     let stub = json!({"pipeui": 1, "ui": {"kind": "text", "text": "hi"}});
     put(
         &site.work,
-        ".polywright/panels/editor.json",
+        ".polywright/panels/editor.yaml",
         &stub.to_string(),
     );
     let brief = PanelBrief {
@@ -271,7 +271,7 @@ fn the_server_speaks_mcp_over_lines() {
     let result = &answers[3]["result"];
     assert_eq!(result["isError"], true);
     let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("board.json, isn't there"), "{text}");
+    assert!(text.contains("board.yaml, isn't there"), "{text}");
     assert_eq!(answers[4]["error"]["code"], -32602);
     assert_eq!(answers[5]["error"]["code"], -32601);
     assert_eq!(answers[6]["error"]["code"], -32700);
@@ -628,7 +628,7 @@ fn an_editor_that_could_save_the_wrong_item_does_not_check() {
     });
     put(
         &site.work,
-        ".polywright/panels/hero.json",
+        ".polywright/panels/hero.yaml",
         &hero.to_string(),
     );
     let (text, error) = check(

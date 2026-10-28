@@ -15,7 +15,6 @@
 //! says "Updated just now" for [`UPDATED_SECS`], fading at the end.
 
 use eframe::egui::{self, Align, Id, Layout, Margin, Stroke, Ui};
-use polywright_core::worker::PipePanel;
 use polywright_core::{Command, Project};
 
 use super::{Ctx, nav};
@@ -23,8 +22,8 @@ use crate::model::workspace::Workspace;
 use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::{
-    Out, Page, Unsent, agents, decisions, editor, history, notices, panel_frame, project_start,
-    versions,
+    Out, Page, Unsent, agents, decisions, editor, history, inbox, notices, panel_frame,
+    project_start, versions,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
@@ -85,6 +84,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             max_width: shell::GRID_WIDTH,
         },
         Page::History => built_in("History", HISTORY_ABOUT, f32::INFINITY),
+        Page::Inbox => built_in("Inbox", inbox::INTRO, shell::READING_WIDTH),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
         Page::Agents => built_in("Agents", agents::INTRO, shell::READING_WIDTH),
         // An agent's page draws its own hero under a breadcrumb.
@@ -133,27 +133,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
     }
 }
 
-/// The frame of the pipeui panel `panel`: its title and description, a
-/// `proposed` tag until it is accepted, its "…" menu and ask bar.
-pub(crate) fn pipe_frame(panel: &PipePanel) -> PageFrame {
-    PageFrame {
-        title: Some(panel.title.clone()),
-        description: Some(panel.description.clone()).filter(|d| !d.is_empty()),
-        tag: (!panel.accepted).then_some(("proposed", Tone::Warning)),
-        panel: Some(panel.id.clone()),
-        ask_about: Some(panel.title.clone()),
-        max_width: shell::GRID_WIDTH,
-    }
-}
-
-/// The pipeui panel the current page shows, if it shows one.
-fn pipe_panel(ctx: &Ctx<'_>) -> Option<PipePanel> {
-    match &ctx.ui_state.page {
-        Page::Panel(id) => ctx.model.pipes.get(id).cloned(),
-        _ => None,
-    }
-}
-
 /// How visible the "Updated just now" tag is `age` seconds after the user
 /// saw the change: whole at first, fading out over the last two seconds,
 /// then gone.
@@ -164,10 +143,7 @@ pub(crate) fn updated_opacity(age: f64) -> f32 {
 /// Draw the current page in the container.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
-    let frame = match pipe_panel(ctx) {
-        Some(panel) => pipe_frame(&panel),
-        None => page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace),
-    };
+    let frame = page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace);
     if let Page::Panel(id) = &ctx.ui_state.page {
         // Seen: new no more.
         ctx.model.workspace.fresh.remove(id);
@@ -215,7 +191,6 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             fade(ui, area);
         }
     });
-    panel_frame::move_dialog(ui, ctx.ui_state, ctx.outbox);
     let panel_versions = &mut ctx.model.panel_versions;
     versions::dialog(ui, panel_versions, ctx.ui_state, ctx.outbox, ctx.wall);
 }
@@ -338,7 +313,7 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm:
         ctx.ui_state.versions = Some(dialog);
     }
     let workspace = &ctx.model.workspace;
-    panel_frame::storage_item(ui, workspace, panel, title, ctx.ui_state, ctx.outbox);
+    panel_frame::storage_item(ui, workspace, panel, ctx.outbox);
     ui.add_enabled_ui(index > 0, |ui| {
         if menu_item(ui, None, "Move up", false).clicked() {
             ctx.outbox.push(Command::MoveView {
@@ -367,7 +342,17 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::ProjectStart => {
             project_start::show(ui, ctx.project, ctx.model, ctx.ui_state, &mut out, ctx.wall)
         }
-        Page::History => history::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out, ctx.wall),
+        Page::History => {
+            let timeline = ctx.model.panels.timeline.as_deref().unwrap_or_default();
+            let tasks = &ctx.model.tasks;
+            history::show(ui, (tasks, timeline), ctx.ui_state, &mut out, ctx.wall);
+        }
+        Page::Inbox => inbox::show(
+            ui,
+            ctx.model.panels.inbox.as_deref(),
+            ctx.ui_state,
+            &mut out,
+        ),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Agent(id) => agents::page::show(ui, &id, ctx.model, ctx.ui_state, &mut out, ctx.wall),
@@ -376,23 +361,23 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     }
 }
 
-/// The panel `id`'s body: its banner, refusal and pill, then the panel as
-/// pipeui draws it; the error of a panel whose file is broken; or
+/// The panel `id`'s body: its banner and refusal, then the panel as its
+/// spec lays it out; the error of a panel whose file is broken; or
 /// skeleton rows while it is on its way.
 fn panel_body(ui: &mut Ui, ctx: &mut Ctx<'_>, id: &str) {
-    let pipe = ctx.model.pipes.get(id).cloned();
+    let hosted = ctx.model.panels.get(id).cloned();
     let spec = ctx.model.workspace.get(id).map(|view| view.spec.clone());
-    let accepted = match (&pipe, &spec) {
-        (Some(panel), _) => Some(panel.accepted),
-        (None, Some(spec)) => Some(spec.accepted),
-        (None, None) => None,
-    };
-    if let Some(accepted) = accepted {
+    if let Some(spec) = &spec {
         let workspace = &ctx.model.workspace;
-        panel_frame::notes(ui, id, accepted, workspace, ctx.ui_state, ctx.outbox);
+        panel_frame::notes(ui, id, spec.accepted, workspace, ctx.outbox);
     }
-    match (pipe, spec) {
-        (Some(panel), _) => super::pipe::scrolled(ui, ctx, &panel),
+    match (hosted, spec) {
+        (Some(panel), _) => {
+            egui::ScrollArea::vertical()
+                .id_salt(("polywright-panel", id))
+                .auto_shrink([false, false])
+                .show(ui, |ui| super::panels::show(ui, ctx, &panel));
+        }
         (None, Some(spec)) => match &spec.error {
             Some(error) => panel_frame::error(ui, &spec, error, ctx.ui_state),
             None => loading(ui),

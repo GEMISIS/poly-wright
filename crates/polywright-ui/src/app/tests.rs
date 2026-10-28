@@ -23,12 +23,11 @@ mod editor;
 mod files;
 mod filing;
 mod history;
-mod live_view_tests;
 mod media;
 mod menus;
 mod panel_files;
+mod panels;
 mod permissions;
-mod pipe;
 mod refusals;
 mod release;
 mod report;
@@ -215,26 +214,16 @@ pub(crate) struct WebLog {
 }
 
 impl WebLog {
-    /// The last pipeui frame it was sent.
-    pub(crate) fn last_pipe(&self) -> pipeui_web::Frame {
-        let frames = self.pipe_frames.lock().expect("pipe frames");
-        frames.last().cloned().expect("a pipeui frame")
+    /// Every frame the host was sent, oldest first.
+    pub(crate) fn frames(&self) -> Vec<pipeui_web::Frame> {
+        self.pipe_frames.lock().expect("pipe frames").clone()
     }
 
-    /// Every signal delivered since the last call.
-    pub(crate) fn take_delivered(&self) -> Vec<(String, String, pipeui_core::payload::Signal)> {
-        std::mem::take(&mut *self.delivered.lock().expect("delivered"))
-    }
-
-    /// Say the view `key` has the keyboard, or none does.
-    pub(crate) fn focus(&self, key: Option<&str>) {
-        *self.focused.lock().expect("focused") = key.map(str::to_owned);
-    }
-
-    /// Say the views `keys` could not be made, for `why`, at the next sync.
-    pub(crate) fn fail(&self, keys: &[&str], why: &str) {
-        let failures = keys.iter().map(|key| ((*key).to_owned(), why.to_owned()));
-        self.failures.lock().expect("failures").extend(failures);
+    /// Say the view `key` has the keyboard, and the host wants another
+    /// sync in `wake` seconds.
+    pub(crate) fn focus_and_wake(&self, key: &str, wake: f64) {
+        *self.focused.lock().expect("focused") = Some(key.to_owned());
+        *self.wake.lock().expect("wake") = Some(wake);
     }
 }
 
@@ -582,7 +571,10 @@ impl Rig {
     }
 
     pub(crate) fn has_label_containing(&self, label: &str) -> bool {
-        self.harness.query_by_label_contains(label).is_some()
+        self.harness
+            .query_all_by_label_contains(label)
+            .next()
+            .is_some()
     }
 
     pub(crate) fn label_count(&self, label: &str) -> usize {

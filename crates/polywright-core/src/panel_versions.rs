@@ -5,7 +5,7 @@
 //! .polywright/local/panel-versions/<id>/
 //!   000017/
 //!     meta.json     when, who and why, its hash, where the panel was kept
-//!     panel.json    the panel file's text
+//!     panel.yaml    the panel file's text
 //!     assets/       its versioned assets: web/, transforms/, schemas/
 //! ```
 //!
@@ -44,7 +44,7 @@ pub const ASSET_DIRS: [&str; 3] = ["web", "transforms", "schemas"];
 const META_FILE: &str = "meta.json";
 
 /// A version's copy of the panel file.
-const PANEL_FILE: &str = "panel.json";
+const PANEL_FILE: &str = "panel.yaml";
 
 /// A version's folder of assets.
 const ASSETS: &str = "assets";

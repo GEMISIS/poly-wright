@@ -47,7 +47,7 @@ impl Service {
     /// each one's conversation.
     pub(crate) fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        self.stop_pipeui();
+        self.stop_panels();
         self.browser.stop();
         let mut state = self.state();
         let running: Vec<_> = state

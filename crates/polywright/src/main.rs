@@ -155,8 +155,8 @@ fn panel_validator() -> (PanelValidator, Arc<pipeui_wasm::WasmRunner>) {
     (validate_panel, transforms)
 }
 
-/// The real service parts for `project`, in `profile`, sharing `live_gpu`
-/// with its live app views.
+/// The real service parts for `project`, in `profile`, drawing built panels
+/// on the window's GPU in `live_gpu` when it shares one.
 fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>) -> ServiceParts {
     let (validate_panel, transforms) = panel_validator();
     let makers = Makers {
@@ -186,7 +186,6 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
     let gpu = live_gpu.as_ref().map(|live| live.gpu.clone());
     let camera = polywright::panel_shot::OffscreenCamera::new(gpu);
     ServiceParts {
-        live_gpu,
         panel_camera: Some(Arc::new(camera)),
         ..parts::build(project, &SystemEnv, makers)
     }

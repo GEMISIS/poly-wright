@@ -1126,8 +1126,6 @@ pub(crate) struct Rig {
     pub(crate) world: tempfile::TempDir,
     /// What runs pipeui panels' JS and wasm transforms.
     pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// The window's GPU, for live views' GPU profiles.
-    pub(crate) live_gpu: Option<crate::LiveGpu>,
     /// Draws built panels for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     /// How panels are checked: [`validator`] unless a test says otherwise.
@@ -1206,7 +1204,6 @@ impl Rig {
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
             transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
-            live_gpu: None,
             camera: None,
             validate: validator(),
         }
@@ -1265,7 +1262,6 @@ impl Rig {
             validate_panel: Arc::clone(&self.validate),
             surroundings: self.surroundings(),
             transforms: Arc::clone(&self.transforms),
-            live_gpu: self.live_gpu.clone(),
             panel_camera: self.camera.clone(),
             watch_poll: Some(WATCH_POLL),
         }
@@ -1624,7 +1620,7 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
 pub(crate) fn version_line_of(view: &polywright_core::workspace::ViewSpec) -> String {
     let state = polywright_core::panel_versions::PanelState {
         storage: view.storage,
-        panel: polywright_core::panel::to_json(&view.panel_file()),
+        panel: polywright_core::panel::to_text(&view.panel_file()),
         assets: BTreeMap::new(),
     };
     crate::context::version_line(Some(state.hash()))

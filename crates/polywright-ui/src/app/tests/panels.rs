@@ -1,0 +1,634 @@
+//! Panels in the project window, against a fake worker: a listed panel's
+//! bindings are asked for and its slices drawn; selections pick the detail;
+//! problems, approvals, runs and refusals show above it with their
+//! controls; pictures are asked for and uploaded; the Spec drawer says what
+//! the panel is made of; and nothing reaches the worker that the user did
+//! not do.
+
+use std::sync::Arc;
+
+use eframe::egui;
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::PanelError;
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
+use polywright_core::worker::{
+    DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk,
+    RunVerdict,
+};
+use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::{Command, Event};
+use polywright_testkit::tracing_guard;
+use serde_json::{Value, json};
+
+use super::{Rig, Setup};
+use crate::screens::project::panels::{
+    ALWAYS_ALLOW, ASK_FIX, BROKEN, DENY, PROBLEMS, RUN_ONCE, SPEC, STOP,
+};
+use crate::tests::fixtures::view;
+
+/// The Brand Assets panel: a table that selects, a gallery of pictures and
+/// the selected asset's fields.
+const BRAND: &str = "\
+panel_id: brand
+title: Brand Assets
+layout:
+  split:
+    direction: horizontal
+    a: assets
+    b: { split: { direction: vertical, a: pictures, b: details } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: pictures
+    component: view.gallery
+    bind: { items: [brand_asset] }
+    props: { asset: content }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [ctl.field_edit]
+";
+
+/// The panel as the worker lists it, with `errors`.
+fn hosted(errors: Vec<PanelError>) -> HostedPanel {
+    let spec = panel_spec::parse_panel(BRAND).unwrap();
+    HostedPanel {
+        id: "brand".to_owned(),
+        title: "Brand Assets".to_owned(),
+        spec: Some(Arc::new(spec)),
+        errors,
+        saved: None,
+    }
+}
+
+/// A brand asset titled `title`, with a picture.
+fn asset(id: &str, title: &str) -> SliceItem {
+    let mut item = SliceItem::new("brand_asset", id);
+    item.fields.insert("title".to_owned(), json!(title));
+    item.parts.push(SlicePart {
+        sha256: Some(format!("sha-{id}")),
+        status: PartStatus::Made,
+        ..SlicePart::made("content", &format!("art/{id}.png"), "image/png")
+    });
+    item
+}
+
+/// A loaded rig showing `panel`, the workspace listing it.
+fn rig_with(panel: HostedPanel) -> Rig {
+    rig_in(false, panel, BRAND)
+}
+
+/// A loaded rig, with a web host when `web`, showing `panel` made from
+/// `yaml`.
+fn rig_in(web: bool, panel: HostedPanel, yaml: &str) -> Rig {
+    let mut rig = Setup {
+        size: eframe::egui::vec2(1280.0, 1400.0),
+        web,
+        ..Setup::default()
+    }
+    .build()
+    .loaded();
+    let doc = serde_json::to_string(&panel_spec::from_yaml::<Value>(yaml).unwrap()).unwrap();
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![view("brand", "Brand Assets", &doc, true)],
+    }));
+    let mut snapshot = ModelSnapshot::default();
+    let policy = panel_spec::EditPolicy::Authored;
+    let schema = json!({"type": "object", "properties": {"title": {"type": "string"}}});
+    snapshot.kinds.insert(
+        "brand_asset".to_owned(),
+        KindView {
+            schema: Some(schema),
+            policy,
+        },
+    );
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![panel])));
+    settle(&mut rig);
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.harness
+        .query_all_by_label("Brand Assets")
+        .find(|node| node.accesskit_node().role() == egui::accesskit::Role::Tab)
+        .expect("the nav row")
+        .click();
+    settle(&mut rig);
+    rig
+}
+
+/// Draw a few frames: a pending slice spins, so the shell never settles
+/// on its own.
+fn settle(rig: &mut Rig) {
+    for _ in 0..4 {
+        rig.harness.step();
+    }
+}
+
+/// The panel commands sent since the last call.
+fn panel_commands(rig: &Rig) -> Vec<PanelCommand> {
+    rig.commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Panel(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Answer every Resolve among `commands` with `slice_for` its binding's
+/// text, returning how many were answered.
+fn answer(
+    rig: &mut Rig,
+    commands: &[PanelCommand],
+    slice_for: &dyn Fn(&str) -> ModelSlice,
+) -> usize {
+    let mut answered = 0;
+    for command in commands {
+        if let PanelCommand::Resolve { panel, requests } = command {
+            let slices = requests
+                .iter()
+                .map(|request| {
+                    let bound = request.binding.to_value().to_string();
+                    (request.key.clone(), slice_for(&bound))
+                })
+                .collect();
+            answered += requests.len();
+            rig.emit(Event::Panel(PanelEvent::Slices {
+                panel: panel.clone(),
+                slices,
+            }));
+        }
+    }
+    settle(rig);
+    answered
+}
+
+/// The slices of the Brand Assets panel's bindings.
+fn brand_slices(bound: &str) -> ModelSlice {
+    match bound.contains("$asset") {
+        true => ModelSlice::Item {
+            item: asset("shore", "Honolulu shoreline"),
+        },
+        false => ModelSlice::Collection {
+            items: vec![asset("shore", "Honolulu shoreline"), asset("logo", "Logo")],
+        },
+    }
+}
+
+#[test]
+fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    let first = panel_commands(&rig);
+    let asked = answer(&mut rig, &first, &brand_slices);
+    assert!(asked >= 1, "{first:?}");
+    // The first asset is selected by default, so its details are asked for
+    // next; the selection is saved, debounced by the worker.
+    let next = panel_commands(&rig);
+    answer(&mut rig, &next, &brand_slices);
+    assert!(rig.has_label_containing("Honolulu shoreline"));
+    assert!(rig.has_label_containing("Logo"));
+    let later = panel_commands(&rig);
+    let all: Vec<&PanelCommand> = next.iter().chain(&later).collect();
+    assert!(
+        all.iter()
+            .any(|command| matches!(command, PanelCommand::SaveViewState { panel, .. } if panel == "brand")),
+        "{all:?}"
+    );
+    // The gallery asked for its pictures, each once.
+    let pictures: Vec<&PanelCommand> = first
+        .iter()
+        .chain(&next)
+        .chain(&later)
+        .filter(|command| matches!(command, PanelCommand::LoadPicture { .. }))
+        .collect();
+    assert!(!pictures.is_empty(), "{all:?}");
+    // A picture that arrives is uploaded; a broken one is a placeholder.
+    for (item, picture) in [
+        (
+            "brand_asset/shore",
+            Ok(DecodedImage {
+                width: 2,
+                height: 1,
+                rgba: Arc::from(vec![255u8; 8]),
+            }),
+        ),
+        ("brand_asset/logo", Err("not a picture".to_owned())),
+        ("brand_asset/other", Err("never asked".to_owned())),
+    ] {
+        rig.emit(Event::Panel(PanelEvent::Picture {
+            panel: "brand".to_owned(),
+            item: item.to_owned(),
+            slot: "content".to_owned(),
+            picture,
+        }));
+    }
+    settle(&mut rig);
+    // A picture whose fingerprint changed is asked for again.
+    let mut changed = asset("shore", "Honolulu shoreline");
+    changed.parts[0].sha256 = Some("sha-new".to_owned());
+    let key = match &first[0] {
+        PanelCommand::Resolve { requests, .. } => requests[0].key.clone(),
+        other => panic!("{other:?}"),
+    };
+    rig.emit(Event::Panel(PanelEvent::Slices {
+        panel: "brand".to_owned(),
+        slices: vec![(
+            key,
+            ModelSlice::Collection {
+                items: vec![changed],
+            },
+        )],
+    }));
+    settle(&mut rig);
+    let again = panel_commands(&rig);
+    assert!(
+        again.iter().any(|command| matches!(command, PanelCommand::LoadPicture { item, .. } if item == "brand_asset/shore")),
+        "{again:?}"
+    );
+    // A creation is handed to the view, and slices for another panel are
+    // passed over.
+    rig.emit(Event::Panel(PanelEvent::Created {
+        panel: "brand".to_owned(),
+        kind: "brand_asset".to_owned(),
+        key: "brand_asset/new".to_owned(),
+    }));
+    rig.emit(Event::Panel(PanelEvent::Slices {
+        panel: "other".to_owned(),
+        slices: Vec::new(),
+    }));
+    settle(&mut rig);
+}
+
+#[test]
+fn problems_show_above_the_panel_and_ask_to_fix_sends_them() {
+    let _trace = tracing_guard();
+    let error = PanelError::new(panel_spec::ErrorCode::UnknownPack, "no pack ctl.paint")
+        .suggest(["ctl.tile_paint"]);
+    let mut rig = rig_with(hosted(vec![error.clone()]));
+    assert!(rig.has_label(PROBLEMS));
+    assert!(rig.has_label("no pack ctl.paint"));
+    panel_commands(&rig);
+    rig.click(ASK_FIX);
+    let sent = panel_commands(&rig);
+    assert!(
+        sent.iter().any(|command| matches!(command, PanelCommand::AskFix { errors, .. } if errors.as_slice() == std::slice::from_ref(&error))),
+        "{sent:?}"
+    );
+    // The Spec drawer lists the components and the problems, with its own
+    // Ask to fix.
+    let mut rig = rig_with(hosted(vec![error.clone()]));
+    panel_commands(&rig);
+    rig.reveal_and_click(SPEC);
+    assert!(rig.has_label_containing("assets · view.table"));
+    assert!(rig.has_label_containing("view only"));
+    rig.reveal_and_click(&format!("{ASK_FIX} (Spec)"));
+    assert!(
+        panel_commands(&rig)
+            .iter()
+            .any(|command| matches!(command, PanelCommand::AskFix { .. }))
+    );
+}
+
+#[test]
+fn a_panel_that_does_not_parse_says_so_and_can_be_fixed() {
+    let _trace = tracing_guard();
+    let error = PanelError::new(panel_spec::ErrorCode::ParseError, "bad YAML at line 2");
+    let broken = HostedPanel {
+        spec: None,
+        ..hosted(vec![error])
+    };
+    let mut rig = rig_with(broken);
+    assert!(rig.has_label(BROKEN));
+    rig.click(SPEC);
+    assert!(rig.label_count(BROKEN) >= 2);
+}
+
+/// A run waiting on the panel.
+fn ask(run: u64, can_remember: bool) -> RunAsk {
+    RunAsk {
+        run,
+        command: "command/tests".to_owned(),
+        title: "Tests".to_owned(),
+        argv: vec!["cargo".to_owned(), "test".to_owned()],
+        category: "check".to_owned(),
+        can_remember,
+    }
+}
+
+#[test]
+fn approvals_runs_and_refusals_have_their_controls() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    let panel = || "brand".to_owned();
+    for run in [1, 2] {
+        rig.emit(Event::Panel(PanelEvent::Approval {
+            panel: panel(),
+            ask: ask(run, run == 1),
+        }));
+    }
+    settle(&mut rig);
+    panel_commands(&rig);
+    rig.click(&format!("{ALWAYS_ALLOW} Tests"));
+    let sent = panel_commands(&rig);
+    assert!(sent.contains(&PanelCommand::Approve {
+        panel: panel(),
+        run: 1,
+        verdict: RunVerdict::Always,
+    }));
+    rig.emit(Event::Panel(PanelEvent::ApprovalClosed {
+        panel: panel(),
+        run: 1,
+    }));
+    settle(&mut rig);
+    // A one-way command offers no Always allow.
+    assert_eq!(rig.label_count(&format!("{ALWAYS_ALLOW} Tests")), 0);
+    rig.click(&format!("{RUN_ONCE} Tests"));
+    rig.emit(Event::Panel(PanelEvent::ApprovalClosed {
+        panel: panel(),
+        run: 2,
+    }));
+    rig.emit(Event::Panel(PanelEvent::Approval {
+        panel: panel(),
+        ask: ask(3, true),
+    }));
+    settle(&mut rig);
+    rig.click(&format!("{DENY} Tests"));
+    let sent = panel_commands(&rig);
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        PanelCommand::Approve {
+            run: 2,
+            verdict: RunVerdict::Once,
+            ..
+        }
+    )));
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        PanelCommand::Approve {
+            run: 3,
+            verdict: RunVerdict::Deny,
+            ..
+        }
+    )));
+    // A run going can be stopped; when it ends, the stop goes.
+    rig.emit(Event::Panel(PanelEvent::Running {
+        panel: panel(),
+        run: 4,
+        title: "Tests".to_owned(),
+        going: true,
+    }));
+    settle(&mut rig);
+    rig.click(&format!("{STOP} Tests"));
+    assert!(panel_commands(&rig).contains(&PanelCommand::Cancel {
+        panel: panel(),
+        run: 4
+    }));
+    rig.emit(Event::Panel(PanelEvent::Running {
+        panel: panel(),
+        run: 4,
+        title: "Tests".to_owned(),
+        going: false,
+    }));
+    // A refusal shows its message, and goes when dismissed.
+    rig.emit(Event::Panel(PanelEvent::Refused {
+        panel: panel(),
+        errors: vec![PanelError::new(
+            panel_spec::ErrorCode::MutationNotPermitted,
+            "That asset is locked.",
+        )],
+    }));
+    settle(&mut rig);
+    assert!(rig.has_label("That asset is locked."));
+    assert_eq!(rig.label_count(&format!("{STOP} Tests")), 0);
+    rig.click("Dismiss");
+    assert!(!rig.has_label("That asset is locked."));
+}
+
+/// A panel that is one web view of a project page.
+const SITE: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { split: { direction: vertical, a: main, b: clip } }
+components:
+  - slot: main
+    component: view.web
+    props: { entry: site/index.html }
+  - slot: clip
+    component: view.video
+    bind: { items: [brand_asset] }
+";
+
+#[test]
+fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(SITE).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(true, panel.clone(), SITE);
+    // The video shows its file through a surface this build has no player
+    // for.
+    let mut clip = asset("clip", "Clip");
+    clip.parts[0] = SlicePart {
+        sha256: Some("sha-clip".to_owned()),
+        status: PartStatus::Made,
+        ..SlicePart::made("content", "clip.mp4", "video/mp4")
+    };
+    let asked = panel_commands(&rig);
+    answer(&mut rig, &asked, &|_| ModelSlice::Asset {
+        item: clip.clone(),
+        slot: "content".to_owned(),
+    });
+    let frames = rig.web.frames();
+    let shown = frames
+        .iter()
+        .flat_map(|frame| frame.surfaces.iter())
+        .find(|surface| surface.page.key == "brand:main")
+        .expect("the page is shown");
+    assert_eq!(
+        shown.page.source,
+        pipeui_web::Source::Site {
+            dir: "site".to_owned(),
+            page: "index.html".to_owned(),
+            live: true,
+        }
+    );
+    // Without a web host it says it is not available; an entry with no
+    // folder is served from the project root.
+    let rig = rig_in(false, panel, SITE);
+    assert!(rig.web.frames().is_empty());
+    let placed = panel_egui::view::SurfacePlacement {
+        component: "main".to_owned(),
+        kind: panel_egui::view::SurfaceKind::Web,
+        source: "index.html".to_owned(),
+        slot: None,
+        rect: eframe::egui::Rect::ZERO,
+    };
+    let page = crate::screens::project::panels::web_page(std::path::Path::new("/p"), "x", &placed);
+    assert!(matches!(page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+}
+
+/// A panel whose buttons make, run and ask, and whose table writes a
+/// selection it never declared.
+const GESTURES: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { split: { direction: horizontal, a: assets, b: details } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+header:
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset, label: New asset }]
+  - controllers: [{ pack: ctl.run, command: command/tests, label: Run tests }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers:
+      - { pack: ctl.select, into: elsewhere }
+      - { pack: ctl.invoke, agent: painter, label: Ask painter }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+";
+
+#[test]
+fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel.clone(), GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    rig.click("New asset");
+    rig.click("Run tests");
+    rig.click("Ask painter");
+    let sent = panel_commands(&rig);
+    assert!(
+        sent.iter().any(
+            |command| matches!(command, PanelCommand::Submit { mutations, .. }
+        if matches!(mutations[0], panel_spec::Mutation::CreateItem { .. }))
+        ),
+        "{sent:?}"
+    );
+    assert!(sent.contains(&PanelCommand::Run {
+        panel: "brand".to_owned(),
+        command: "command/tests".to_owned(),
+    }));
+    assert!(
+        sent.iter()
+            .any(|command| matches!(command, PanelCommand::Invoke { ask, .. }
+        if ask.agent == "painter" && ask.items.contains(&"brand_asset/shore".to_owned()))),
+        "{sent:?}"
+    );
+    // The Spec drawer of a panel with no problems: controls with no
+    // binding, and no Ask to fix.
+    rig.reveal_and_click(SPEC);
+    assert!(rig.has_label_containing("(controls only)"));
+    // News for a panel the window has no view of is passed over.
+    rig.emit(Event::Panel(PanelEvent::Created {
+        panel: "other".to_owned(),
+        kind: "brand_asset".to_owned(),
+        key: "brand_asset/x".to_owned(),
+    }));
+    rig.emit(Event::Panel(PanelEvent::Picture {
+        panel: "other".to_owned(),
+        item: "brand_asset/x".to_owned(),
+        slot: "content".to_owned(),
+        picture: Err("none".to_owned()),
+    }));
+    // The Inbox counts what waits.
+    let waiting = polywright_core::inbox::InboxEntry {
+        id: "a".to_owned(),
+        run: "r".to_owned(),
+        proposal: polywright_core::inbox::Envelope::new(
+            panel_spec::Mutation::DeleteItem {
+                item: "brand_asset/x".to_owned(),
+            },
+            panel_spec::Actor::User,
+            panel_spec::Origin::System,
+        ),
+        target: None,
+        diff: String::new(),
+        created: chrono::Utc::now(),
+    };
+    rig.emit(Event::Inbox(vec![waiting]));
+    settle(&mut rig);
+    // A row's press writes a selection the spec never declared: the panel
+    // says so above itself.
+    rig.harness
+        .query_all_by_label("Logo")
+        .next()
+        .expect("the row")
+        .click();
+    settle(&mut rig);
+    assert!(!rig.project_screen().model.panels.refusals["brand"].is_empty());
+    // A changed spec is a new view in the same place; a panel that stops
+    // parsing has none.
+    let mut changed = panel_spec::parse_panel(GESTURES).unwrap();
+    changed.title = "Brands".to_owned();
+    let renamed = HostedPanel {
+        spec: Some(Arc::new(changed)),
+        ..panel.clone()
+    };
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![renamed.clone()])));
+    settle(&mut rig);
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![renamed])));
+    settle(&mut rig);
+    assert!(rig.project_screen().panels.pages.contains_key("brand"));
+    let broken = HostedPanel {
+        spec: None,
+        ..panel
+    };
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![broken])));
+    settle(&mut rig);
+    assert!(!rig.project_screen().panels.pages.contains_key("brand"));
+}
+
+#[test]
+fn the_compact_rail_reaches_the_inbox_the_panels_and_a_new_one() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    rig.click("Toggle compact navigation");
+    settle(&mut rig);
+    let tabs = |rig: &Rig| -> usize {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .count()
+    };
+    assert!(tabs(&rig) >= 7, "start, four pages, a panel, new");
+    for at in [2, 5, 6] {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .nth(at)
+            .expect("a rail row")
+            .click();
+        settle(&mut rig);
+    }
+    assert!(rig.project_screen().ui_state.nav_compact);
+}
+
+#[test]
+fn the_web_host_is_told_of_focus_wakes_and_a_closed_project() {
+    let _trace = tracing_guard();
+    let mut rig = Setup {
+        web: true,
+        ..Setup::default()
+    }
+    .build()
+    .loaded();
+    rig.web.focus_and_wake("brand:main", 0.5);
+    settle(&mut rig);
+    rig.click(crate::screens::project::toolbar::BACK);
+    settle(&mut rig);
+    assert!(rig.web.frames().len() > 1);
+}

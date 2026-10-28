@@ -47,7 +47,6 @@ use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::live_view;
 use crate::model_hint::with_model_hint;
-use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::record::part_of;
 use crate::redraw::Undrawn;
@@ -335,9 +334,6 @@ impl Service {
             ("project".to_string(), project),
             ("request".to_string(), requests),
         ];
-        // The files panels show, for the specialists that keep them current.
-        let maintained = self.maintained(&definition);
-        context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
         // The app view protocol, for a task that writes a live view's client.
         let program = std::env::current_exe().ok();
         context.extend(live_view::give(&args, program.as_deref()));

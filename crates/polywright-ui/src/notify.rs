@@ -85,7 +85,6 @@ pub(crate) fn notification(alert: &Alert, name: &str, root: &Path) -> Notificati
             title,
             failed: Some(why),
         } => (format!("“{title}” failed"), why.clone(), Some(task)),
-        Alert::PanelNotify { title, body } => (title.clone(), body.clone(), None),
         Alert::CantOpen { why } | Alert::CantChange { why } => {
             (why.clone(), format!("In {name}."), None)
         }
@@ -139,6 +138,15 @@ mod tests {
             words(ready(Some("4 panels"), true))
                 .1
                 .contains("some steps didn’t")
+        );
+    }
+
+    #[test]
+    fn what_cant_be_opened_says_why_in_the_project() {
+        let why = "There's no panel “x” to open.".to_string();
+        assert_eq!(
+            words(Alert::CantOpen { why: why.clone() }),
+            (why, "In web demo.".to_string(), None)
         );
     }
 

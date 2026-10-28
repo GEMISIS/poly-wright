@@ -449,22 +449,6 @@ fn file_nodes(document: &Value) -> impl Iterator<Item = &Value> {
         .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
 }
 
-/// Point every `file` source and sink of the panel document `document`
-/// that reads or writes `from` at `to` instead.
-pub(crate) fn rebind(document: &mut Value, from: &str, to: &str) {
-    for key in ["sources", "sinks"] {
-        let Some(nodes) = document.get_mut(key).and_then(Value::as_object_mut) else {
-            continue;
-        };
-        for node in nodes.values_mut() {
-            let file = node.get("kind").and_then(Value::as_str) == Some("file");
-            if file && node.get("path").and_then(Value::as_str) == Some(from) {
-                node["path"] = Value::String(to.to_string());
-            }
-        }
-    }
-}
-
 /// Every kind `document` names that `kinds` doesn't have: in its `edits`,
 /// and the `of` of its `items` sources and item sinks, each pointing at
 /// where it is named.

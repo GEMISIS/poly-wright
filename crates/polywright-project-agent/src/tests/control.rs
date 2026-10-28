@@ -655,8 +655,7 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
             Event::Notice { .. }
                 | Event::Refused { .. }
                 | Event::Workspace(_)
-                | Event::PipeSurfaces(_)
-                | Event::PipePanels(_)
+                | Event::Panel(_)
                 | Event::ConversationOpened { .. }
         )),
         0

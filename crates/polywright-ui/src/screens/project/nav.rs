@@ -1,9 +1,8 @@
 //! The nav: the project's own panels, then its tools.
 //!
 //! "NORTHSTAR PANELS" (the project's name), Project start, the panels in
-//! workspace order (then any pipeui panel the workspace has not listed
-//! yet), and "New panel"; then a quieter group with
-//! History, Decisions and Agents, each with its count. Settings is not here: it is
+//! workspace order, and "New panel"; then a quieter group with History,
+//! Inbox, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
 //!
@@ -246,6 +245,7 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let entries = [
         (Page::ProjectStart, Icon::Home),
         (Page::History, Icon::Diff),
+        (Page::Inbox, Icon::Bell),
         (Page::Decisions, Icon::Book),
         (Page::Agents, Icon::Sparkle),
     ];
@@ -269,21 +269,6 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ..NavItem::default()
         };
         if nav_row(ui, item).on_hover_text(&view.spec.title).clicked() {
-            ctx.ui_state.page = page;
-        }
-    }
-    for panel in &ctx.model.pipes.panels {
-        if ctx.model.workspace.get(&panel.id).is_some() {
-            continue;
-        }
-        let page = Page::Panel(panel.id.clone());
-        let item = NavItem {
-            label: "",
-            selected: ctx.ui_state.page == page,
-            icon: Some(Icon::Panel),
-            ..NavItem::default()
-        };
-        if nav_row(ui, item).on_hover_text(&panel.title).clicked() {
             ctx.ui_state.page = page;
         }
     }
@@ -326,12 +311,6 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             for index in 0..count {
                 panel_row(ui, ctx, index, count);
             }
-            for index in 0..ctx.model.pipes.panels.len() {
-                let id = &ctx.model.pipes.panels[index].id;
-                if ctx.model.workspace.get(id).is_none() {
-                    pipe_row(ui, ctx, index);
-                }
-            }
             let new_panel = NavItem {
                 label: "New panel",
                 icon: Some(Icon::Plus),
@@ -347,6 +326,9 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let waiting = needing_you(ctx);
             let waiting = (waiting > 0).then(|| waiting.to_string());
             page_row(ui, ctx, Page::History, Icon::Diff, waiting.as_deref());
+            let inbox = ctx.model.panels.inbox.as_ref().map_or(0, Vec::len);
+            let inbox = (inbox > 0).then(|| inbox.to_string());
+            page_row(ui, ctx, Page::Inbox, Icon::Bell, inbox.as_deref());
             let decisions = ctx.model.ledger.records.len();
             let counted = decisions > 0 && ctx.prefs.detail().every_badge();
             let decisions = counted.then(|| decisions.to_string());
@@ -373,47 +355,19 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
     };
     if nav_row(ui, item).clicked() {
         match page {
-            // The Agents page reads the list fresh each time it opens, and
-            // History what has landed.
+            // The Agents page reads the list fresh each time it opens,
+            // History what has landed and changed, and the Inbox what
+            // waits.
             Page::Agents => ctx.outbox.push(Command::LoadAgents),
-            Page::History => ctx.outbox.push(Command::LoadHistory),
+            Page::History => {
+                ctx.outbox.push(Command::LoadHistory);
+                ctx.outbox.push(Command::LoadTimeline);
+            }
+            Page::Inbox => ctx.outbox.push(Command::LoadInbox),
             _ => {}
         }
         ctx.ui_state.page = page;
     }
-}
-
-/// The row of the pipeui panel at `index` the workspace has not listed
-/// yet, with its context menu: it shows the panel, and removes it after a
-/// confirmation.
-fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
-    let panel = &ctx.model.pipes.panels[index];
-    let (id, title) = (panel.id.clone(), panel.title.clone());
-    let state = match (panel.accepted, panel.compiled.is_some()) {
-        (_, false) => NavState::Failed,
-        (false, true) => NavState::Proposed,
-        (true, true) => NavState::Idle,
-    };
-    let page = Page::Panel(id.clone());
-    let item = NavItem {
-        label: &title,
-        selected: ctx.ui_state.page == page,
-        state,
-        icon: Some(panel_icon(ctx, &id)),
-        ..NavItem::default()
-    };
-    let response = nav_row(ui, item);
-    if response.clicked() {
-        ctx.ui_state.page = page;
-    }
-    let confirm = Id::unique(("polywright-remove-pipe-from-nav", &id));
-    context_menu(&response, |ui| {
-        ui.set_max_width(MENU_WIDTH);
-        if menu_item(ui, None, "Remove panel", true).clicked() {
-            ask_removal(ui, confirm);
-        }
-    });
-    confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
 }
 
 /// The row of the panel at `index` of `count`: a field while it is being
@@ -432,7 +386,7 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     }
     let page = Page::Panel(id.clone());
     let selected = ctx.ui_state.page == page;
-    let failed = ctx.model.pipes.failed(&id);
+    let failed = ctx.model.panels.failed(&id);
     let item = NavItem {
         label: &title,
         selected,

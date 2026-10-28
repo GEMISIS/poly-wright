@@ -58,10 +58,16 @@ fn copy(from: &Path, to: &Path) {
 
 /// Put the panels of the fixture `name` in the workspace at `work`.
 fn left(work: &Path, name: &str) {
-    copy(
-        &fixtures().join(name).join("panels"),
-        &work.join(".polywright/panels"),
-    );
+    let panels = work.join(".polywright/panels");
+    copy(&fixtures().join(name).join("panels"), &panels);
+    // The fixtures keep the builders' JSON as they wrote it; a panel's
+    // file is `<id>.yaml` now, which reads JSON text too.
+    for entry in std::fs::read_dir(&panels).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            std::fs::rename(&path, path.with_extension("yaml")).unwrap();
+        }
+    }
 }
 
 /// A site whose workspace holds the panels of the fixture `name`.
@@ -204,7 +210,7 @@ fn the_check_remembers_what_it_last_said_of_each_panel_s_own_file() {
     let site = site_of(temp.path(), "schema-renamed");
     let validate = real_validator();
     // Another file, checked by path, is not the panel's own.
-    let by_path = json!({"path": ".polywright/panels/playtest-build.json"});
+    let by_path = json!({"path": ".polywright/panels/playtest-build.yaml"});
     let (_, error) = check(&validate, None, &site, &by_path);
     assert!(error);
     assert_eq!(last_check(&site.work, "playtest-build"), None);
@@ -257,7 +263,7 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
     put(&dir, "docs/notes.md", "# Next\n");
     put(
         &dir,
-        ".polywright/panels/notes.json",
+        ".polywright/panels/notes.yaml",
         &serde_json::to_string_pretty(&notes()).unwrap(),
     );
     let site = CheckSite {
@@ -351,7 +357,7 @@ fn panels_builders_left_unfinished_go_to_the_repair_round_then_are_finished_or_n
         unit.rig
             .project
             .root
-            .join(".polywright/panels/notes.json")
+            .join(".polywright/panels/notes.yaml")
             .exists()
     );
     let report = expected("shared-ids");
@@ -407,7 +413,7 @@ fn judged_notes(unit: &crate::tests::support::Unit, verdict: LookVerdict) -> (Pa
     let dir = lander.open(&task()).unwrap().dir;
     put(&dir, "docs/notes.md", "# Next\n");
     let text = serde_json::to_string_pretty(&notes()).unwrap();
-    put(&dir, ".polywright/panels/notes.json", &text);
+    put(&dir, ".polywright/panels/notes.yaml", &text);
     let verdict = LookVerdict {
         hash: panel_hash(&text),
         ..verdict
@@ -506,7 +512,7 @@ fn a_working_panel_whose_look_found_only_polish_lands_with_its_notes() {
         unit.rig
             .project
             .root
-            .join(".polywright/panels/notes.json")
+            .join(".polywright/panels/notes.yaml")
             .exists()
     );
     assert_eq!(now.polish["notes"], polish);

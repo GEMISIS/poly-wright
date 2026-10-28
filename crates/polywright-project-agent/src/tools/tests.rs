@@ -237,7 +237,7 @@ fn git_and_polywright_state_are_never_read_or_walked() {
     // Its panels, committed or local, send it to its panel tools.
     for path in [
         ".polywright/panels",
-        ".polywright/panels/board.json",
+        ".polywright/panels/board.yaml",
         ".polywright/local/panels",
         ".polywright/local/notes",
     ] {

@@ -77,6 +77,7 @@ mod layout;
 mod rules;
 mod runs;
 mod statics;
+mod support;
 mod templates;
 mod uses;
 mod world;
@@ -1166,7 +1167,7 @@ fn collect_ids(value: &Value, ids: &mut Vec<String>) {
 
 /// An `agent_status` source's ports, for `status`.
 pub(crate) fn status_named(status: &AgentStatus) -> Vec<Named> {
-    crate::pipeui::status_outputs(status)
+    support::status_outputs(status)
 }
 
 /// The `items` source's value of `items`, as a host source sends it.

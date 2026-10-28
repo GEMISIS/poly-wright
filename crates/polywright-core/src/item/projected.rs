@@ -24,8 +24,8 @@ use crate::task::TaskRecord;
 use crate::workspace::ViewSpec;
 use crate::{ConversationId, ItemId, MARKER_DIR};
 
-/// The mime type of a pipeui document.
-pub const PIPEUI_MIME: &str = "application/vnd.pipeui+json";
+/// The mime type of a panel spec.
+pub const PANEL_MIME: &str = "application/yaml";
 /// The mime type of a TOML file.
 pub const TOML_MIME: &str = "application/toml";
 
@@ -91,11 +91,11 @@ pub fn panel_item(view: &ViewSpec, registry: &MimeRegistry) -> ItemRecord {
                 PanelStorage::Committed => format!("{MARKER_DIR}/panels"),
                 PanelStorage::Local => format!("{MARKER_DIR}/local/panels"),
             };
-            let path = format!("{folder}/{}.json", view.id);
-            let bytes = panel::to_json(&view.panel_file()).into_bytes();
+            let path = format!("{folder}/{}.{}", view.id, panel::PANEL_EXTENSION);
+            let bytes = panel::to_text(&view.panel_file()).into_bytes();
             record
                 .parts
-                .extend(part("doc", &path, PIPEUI_MIME, bytes, registry));
+                .extend(part("doc", &path, PANEL_MIME, bytes, registry));
         }
     }
     record

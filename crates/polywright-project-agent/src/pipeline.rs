@@ -1130,7 +1130,7 @@ impl LandingAssets {
         landing: Option<&BTreeSet<String>>,
     ) -> Self {
         let folder = panel_file(storage, id);
-        let folder = format!("{}/", folder.trim_end_matches(".json"));
+        let folder = format!("{}/", folder.trim_end_matches(".yaml"));
         Self {
             work: FolderAssets {
                 dir: panel_folder(work, storage, id),

@@ -74,6 +74,7 @@ mod json_error;
 mod kept;
 mod laid_out;
 mod land;
+mod live_gpu;
 mod live_view;
 mod look_desk;
 mod made;
@@ -91,19 +92,19 @@ mod panel_blocks;
 pub mod panel_check;
 mod panel_doc;
 mod panel_edit;
+mod panel_host;
 mod panel_item_editor;
 mod panel_look;
 mod panel_mend;
+mod panel_moves;
 mod panel_parts;
 mod panel_recipe;
 mod panel_sections;
 mod panel_smoke;
 pub mod panel_tools;
-mod panel_watch;
 mod panels;
 mod pictures;
 mod pipeline;
-mod pipeui;
 pub mod policy;
 mod record;
 mod recover;
@@ -133,6 +134,7 @@ mod task_messages;
 mod task_report;
 mod task_tools;
 mod tasks;
+mod timeline;
 mod tools;
 mod turn;
 mod verdict;
@@ -140,10 +142,10 @@ mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
+pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
 pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, ProjectFiles, SHOT_SIZE};
 pub use panel_smoke::{PanelStates, panel_states, project_panel_states};
-pub use pipeui::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.
@@ -177,14 +179,10 @@ pub struct ServiceParts {
     /// Runs pipeui panels' JS and wasm transforms. The composition root
     /// passes pipeui-wasm's runner; tests pass pipeui-core's fakes.
     pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// The window's GPU, for live app views' GPU profiles; `None` (a
-    /// window that renders without wgpu, or none) leaves them the `file`
-    /// profile.
-    pub live_gpu: Option<LiveGpu>,
     /// Draws built panels off screen for their visual check and preview;
     /// `None` skips both.
     pub panel_camera: Option<Arc<dyn PanelCamera>>,
-    /// How often pipeui's watch looks at the panels' files itself, instead
+    /// How often the panels' watch looks at the panels' files itself, instead
     /// of hearing from the OS; `None` (the app) hears from the OS, polling
     /// only where it can't. Tests poll: the OS's notifications are best
     /// effort, and a busy machine's (macOS's `fseventsd` behind a full test
@@ -244,8 +242,8 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
 }
 
 /// Whether `command` must not wait behind the commands before it: a stop or
-/// a cancel, which only flags running work, or a pipeui panel's command,
-/// which only hands the driver a message (a click must answer at once).
+/// a cancel, which only flags running work, or a panel's request,
+/// which only hands work to the panel host (a click must answer at once).
 fn urgent(command: &Command) -> bool {
     matches!(
         command,
@@ -253,7 +251,7 @@ fn urgent(command: &Command) -> bool {
             | Command::Cancel(_)
             | Command::CancelTask(_)
             | Command::StopTask(_)
-            | Command::Pipe(_)
+            | Command::Panel(_)
     )
 }
 

@@ -1,23 +1,26 @@
-//! History: what tasks changed in the project, newest first, and the way
-//! to undo it.
+//! History: what changed in the project, newest first, and the way to undo
+//! it. One timeline holds both kinds of change:
 //!
-//! A task's changes land on their own, so History is where they are seen:
-//! every landed task in a list on the left, with the ones still settling a
-//! conflict and the ones that did not land; on the right, the selected
-//! task's summary, the files it changed, Undo (or Land anyway for a task
-//! that failed, Try again for one whose landing went wrong, Decide for a
-//! file that waits), and its diff.
+//! - every change to the model (a field edited in a panel, an item an agent
+//!   made, a file changed outside PolyWright), from the mutation log, each
+//!   with who made it, from where, and Undo;
+//! - every task's landing, with the ones still settling a conflict and the
+//!   ones that did not land. The selected task shows its summary, the files
+//!   it changed, Undo (or Land anyway for a task that failed, Try again for
+//!   one whose landing went wrong, Decide for a file that waits), and its
+//!   diff.
 
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, Stroke, Ui, pos2, vec2};
-use polywright_core::TaskId;
 use polywright_core::conversation::shown_summary;
 use polywright_core::landing::{self, LandRecord};
 use polywright_core::task::{self as task_types, ChangedFile, TaskRecord};
+use polywright_core::timeline::{TimelineEntry, TimelineKind};
 use polywright_core::worker::split_details;
+use polywright_core::{Command, TaskId};
 
 use super::decisions::relative;
 use super::diff_view;
@@ -29,7 +32,8 @@ use crate::icons::{self, Icon};
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
 use crate::widgets::{
-    Banner, CardOpts, banner, card, empty_state, section_label, skeleton, spinner, status_dot, tag,
+    Banner, Button, CardOpts, Size, banner, card, empty_state, section_label, skeleton, spinner,
+    status_dot, tag,
 };
 
 /// How wide the task list is, in points.
@@ -40,7 +44,49 @@ pub(crate) const NO_HISTORY: &str = "When a task's changes land in your project,
     here, newest first, so you can see what changed and undo it.";
 
 /// What the right pane says before a task is picked.
-pub(crate) const PICK_TASK: &str = "Pick a task on the left to see what it changed.";
+pub(crate) const PICK_TASK: &str = "Pick a change on the left to see what it did.";
+
+/// The button that undoes a change.
+pub(crate) const UNDO: &str = "Undo";
+
+/// The button that undoes a change though what it changed changed since.
+pub(crate) const UNDO_ANYWAY: &str = "Undo anyway";
+
+/// What an undone change says.
+pub(crate) const UNDONE: &str = "Undone";
+
+/// One row of History: a task, or a change to the model.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Row<'a> {
+    /// A task's changes.
+    Task(Entry<'a>),
+    /// A change to the model, from the log.
+    Change(&'a TimelineEntry),
+}
+
+impl Row<'_> {
+    /// When it happened.
+    fn at(&self) -> DateTime<Utc> {
+        match self {
+            Row::Task(entry) => entry.at,
+            Row::Change(change) => change.at,
+        }
+    }
+}
+
+/// Every row History lists, newest first: the tasks, and the timeline's
+/// changes to the model (its landings are the tasks').
+pub(crate) fn rows<'a>(tasks: &'a Tasks, timeline: &'a [TimelineEntry]) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row<'a>> = entries(tasks).into_iter().map(Row::Task).collect();
+    rows.extend(
+        timeline
+            .iter()
+            .filter(|change| change.kind == TimelineKind::Mutation)
+            .map(Row::Change),
+    );
+    rows.sort_by_key(|row| Reverse(row.at()));
+    rows
+}
 
 /// What a task the history knows of only by its landing is called.
 pub(crate) const UNKNOWN_TASK: &str = "A task";
@@ -142,15 +188,15 @@ pub(crate) fn spent_line(micros: u64) -> String {
     format!("Spent so far: {}", crate::format::dollars(micros))
 }
 
-/// Draw the History page.
+/// Draw the History page: `tasks` and the model's `timeline`.
 pub(crate) fn show(
     ui: &mut Ui,
-    tasks: &Tasks,
+    (tasks, timeline): (&Tasks, &[TimelineEntry]),
     ui_state: &mut UiState,
     out: &mut Out<'_>,
     wall: SystemTime,
 ) {
-    let entries = entries(tasks);
+    let entries = rows(tasks, timeline);
     if entries.is_empty() {
         if tasks.loading || tasks.history_loading {
             ui.label(Text::Caption.color("Loading the history…", colors(ui).text_tertiary));
@@ -177,11 +223,14 @@ pub(crate) fn show(
         }))
         .show(ui, |ui| list(ui, (&entries, tasks.spent()), ui_state, out));
     let selected = ui_state.selected_task.clone();
-    match entries
-        .iter()
-        .find(|entry| Some(entry.task) == selected.as_ref())
-    {
-        Some(entry) => detail(ui, entry, tasks, ui_state, out, wall),
+    let change = ui_state.selected_change;
+    let found = entries.iter().find(|row| match row {
+        Row::Task(entry) => change.is_none() && Some(entry.task) == selected.as_ref(),
+        Row::Change(entry) => change == Some(entry.seq),
+    });
+    match found {
+        Some(Row::Task(entry)) => detail(ui, entry, tasks, ui_state, out, wall),
+        Some(Row::Change(entry)) => change_detail(ui, entry, out, wall),
         None => {
             ui.add_space(space::S48);
             empty_state(ui, Icon::Diff, "Select a task", PICK_TASK, None);
@@ -189,10 +238,10 @@ pub(crate) fn show(
     }
 }
 
-/// The list of tasks, under what they cost altogether when any said.
+/// The list of rows, under what tasks cost altogether when any said.
 fn list(
     ui: &mut Ui,
-    (entries, spent): (&[Entry<'_>], Option<u64>),
+    (entries, spent): (&[Row<'_>], Option<u64>),
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
@@ -207,9 +256,21 @@ fn list(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::S8;
             for entry in entries {
-                let selected = ui_state.selected_task.as_ref() == Some(entry.task);
-                if row(ui, entry, selected).clicked() {
-                    ui_state.select_task(entry.task, out.outbox);
+                match entry {
+                    Row::Task(entry) => {
+                        let selected = ui_state.selected_change.is_none()
+                            && ui_state.selected_task.as_ref() == Some(entry.task);
+                        if row(ui, entry, selected).clicked() {
+                            ui_state.selected_change = None;
+                            ui_state.select_task(entry.task, out.outbox);
+                        }
+                    }
+                    Row::Change(change) => {
+                        let selected = ui_state.selected_change == Some(change.seq);
+                        if change_row(ui, change, selected).clicked() {
+                            ui_state.selected_change = Some(change.seq);
+                        }
+                    }
                 }
             }
         });
@@ -247,6 +308,86 @@ fn row(ui: &mut Ui, entry: &Entry<'_>, selected: bool) -> egui::Response {
         );
     }
     response
+}
+
+/// One change to the model in the list: what it did, and who did it.
+fn change_row(ui: &mut Ui, change: &TimelineEntry, selected: bool) -> egui::Response {
+    let opts = CardOpts {
+        interactive: true,
+        padding: space::S12,
+        name: &change.summary,
+        ..CardOpts::default()
+    };
+    let response = card(ui, opts, |ui| {
+        let p = colors(ui);
+        ui.spacing_mut().item_spacing.y = space::S4;
+        ui.add(egui::Label::new(Text::BodyStrong.color(&change.summary, p.text)).truncate());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            ui.label(Text::Mono.color(&change.actor, p.text_tertiary));
+            let (words, tone) = match change.undone {
+                true => (UNDONE, Tone::Neutral),
+                false => ("Applied", Tone::Success),
+            };
+            status_dot(ui, tone, false);
+            ui.label(Text::Caption.color(words, p.tone(tone)));
+        });
+    });
+    if selected {
+        let accent = colors(ui).accent;
+        ui.painter().rect_stroke(
+            response.rect,
+            radius::CARD,
+            Stroke::new(1.5, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response
+}
+
+/// The selected change to the model: what it did, who, from where, when,
+/// the items it touched, and Undo (or Undo anyway).
+fn change_detail(ui: &mut Ui, change: &TimelineEntry, out: &mut Out<'_>, wall: SystemTime) {
+    let p = colors(ui);
+    ui.horizontal_top(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            if change.undoable() {
+                if Button::primary(UNDO).size(Size::Small).show(ui).clicked() {
+                    out.outbox.push(Command::UndoEntry {
+                        seq: change.seq,
+                        force: false,
+                    });
+                }
+                let anyway = Button::ghost(UNDO_ANYWAY).size(Size::Small);
+                if anyway.show(ui).clicked() {
+                    out.outbox.push(Command::UndoEntry {
+                        seq: change.seq,
+                        force: true,
+                    });
+                }
+            }
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                let title = Text::Headline.color(&change.summary, p.text);
+                ui.add(egui::Label::new(title).wrap());
+                ui.add_space(space::S4);
+                let line = format!(
+                    "{} · {} · {}",
+                    change.actor,
+                    change.origin,
+                    when(change.at, wall)
+                );
+                ui.label(Text::Caption.color(line, p.text_tertiary));
+                if change.undone {
+                    ui.label(Text::Caption.color(UNDONE, p.text_secondary));
+                }
+            });
+        });
+    });
+    ui.add_space(space::S12);
+    for key in &change.keys {
+        ui.label(Text::Mono.color(key, p.text_secondary));
+    }
 }
 
 /// Where the changes stand in words after a dot, or after an x when they

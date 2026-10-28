@@ -1,13 +1,12 @@
 //! Opening what panels ask for: each target, and the toast for what isn't
 //! there.
 
-use pipeui_core::driver::DriverEvent;
+use polywright_core::worker::{HostedPanel, PanelEvent};
 use polywright_core::{Project, TaskStatus};
 use polywright_testkit::TempProject;
 use serde_json::json;
 
 use super::*;
-use crate::model::pipe::tests::panel;
 use crate::tests::fixtures::{Parts, decision, task};
 
 /// The request `value` describes.
@@ -18,15 +17,10 @@ fn asked(value: serde_json::Value) -> OpenRequest {
 /// Open each of `requests` as panel `tests` asked, in `project`; what the
 /// toasts say.
 fn open_all(parts: &mut Parts, project: &Project, requests: &[serde_json::Value]) -> Vec<String> {
+    let egui = Context::default();
     for request in requests {
-        let event = DriverEvent::Open {
-            panel: "tests".to_owned(),
-            node: "go".to_owned(),
-            request: asked(request.clone()),
-        };
-        parts.model.pipes.driver(event, &mut Vec::new());
+        super::request(&egui, &mut parts.ctx(project), &asked(request.clone()));
     }
-    opens(&Context::default(), &mut parts.ctx(project));
     let alerts = parts.model.take_alerts().into_iter();
     alerts
         .map(|alert| match alert {
@@ -77,7 +71,14 @@ fn panels_tasks_and_pages_open_and_what_isn_t_there_is_toasted() {
         name: "nowhere".to_owned(),
     };
     let mut parts = Parts::default();
-    parts.model.pipes.listed(vec![panel("todos", None)]);
+    let todos = HostedPanel {
+        id: "todos".to_owned(),
+        title: "Todos".to_owned(),
+        spec: None,
+        errors: Vec::new(),
+        saved: None,
+    };
+    parts.model.panels.apply(PanelEvent::Listed(vec![todos]));
     parts
         .model
         .tasks

@@ -3,8 +3,8 @@
 //! ```text
 //! .polywright/
 //!   project.toml          the manifest (commit it)
-//!   workspace.toml        the panels' order, and which are accepted (commit it)
-//!   panels/               one JSON file per panel (commit it)
+//!   workspace.yaml        the panels' order, and which are accepted (commit it)
+//!   panels/               one YAML spec per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project specialist (commit it)
 //!   kinds/                one YAML file per project kind (commit it)
@@ -194,7 +194,7 @@ pub trait StateStore: ItemStore + Send + Sync {
 /// The manifest's file name in `.polywright/`.
 pub const MANIFEST_FILE: &str = "project.toml";
 /// The generated workspace's file name in `.polywright/`.
-pub const WORKSPACE_FILE: &str = "workspace.toml";
+pub const WORKSPACE_FILE: &str = "workspace.yaml";
 /// The decision ledger's file name in `.polywright/`.
 pub const DECISIONS_FILE: &str = "decisions.jsonl";
 /// The transcripts' directory in `.polywright/`.
@@ -388,28 +388,24 @@ impl StateStore for FsStateStore {
         Ok(tasks)
     }
 
-    /// `workspace.toml` and the panel files together; panels still inline
-    /// in an older `workspace.toml` are read as they are.
+    /// `workspace.yaml` and the panel files together.
     fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
         let path = self.file(WORKSPACE_FILE);
         let file: WorkspaceFile = match files::read_if_exists(&path).map_err(io(&path))? {
-            Some(text) => toml::from_str(&text).map_err(|e| invalid(&path, &e))?,
+            Some(text) => panel_spec::from_yaml(&text).map_err(|e| invalid(&path, &e))?,
             None => WorkspaceFile::default(),
         };
         Ok(file.assemble(panels::found(&self.root)?))
     }
 
-    /// `workspace.toml` first, then the panel files that changed, then the
-    /// removal of the ones the workspace no longer has, so inline panels
-    /// move to their files. Makes sure `.gitignore` keeps local panels out
+    /// `workspace.yaml` first, then the panel files that changed, then the
+    /// removal of the ones the workspace no longer has. Makes sure `.gitignore` keeps local panels out
     /// of git.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
         self.require()?;
         panels::ignore_local(&self.dir())?;
         let path = self.file(WORKSPACE_FILE);
-        // Each panel is an id and a flag; nothing in it can fail to serialize.
-        let text = toml::to_string_pretty(&WorkspaceFile::of(workspace))
-            .expect("a workspace file holds only strings and bools");
+        let text = panel_spec::yaml::to_yaml(&WorkspaceFile::of(workspace));
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))?;
         panels::write(&self.root, workspace)
     }

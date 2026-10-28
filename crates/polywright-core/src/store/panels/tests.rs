@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::manifest::ProjectManifest;
-use crate::panel::PanelFile;
+use crate::panel::{PanelError, PanelFile};
 use crate::store::{FsStateStore, GITIGNORE, GITIGNORE_FILE, StateStore, WORKSPACE_FILE};
 use crate::workspace::ViewSpec;
 use polywright_testkit::TempProject;
@@ -12,10 +12,7 @@ fn panel(id: &str) -> PanelFile {
         id: id.to_string(),
         title: format!("Panel {id}"),
         description: String::new(),
-        doc: json!({
-            "pipeui": 1, "id": id, "title": format!("Panel {id}"), "description": "",
-            "ui": {"kind": "text", "text": id},
-        }),
+        doc: json!({"panel_id": id, "title": format!("Panel {id}"), "layout": "main"}),
     }
 }
 
@@ -57,25 +54,26 @@ fn panels_are_files_and_the_workspace_file_keeps_their_order() {
     assert_eq!(
         std::fs::read_to_string(panel::panel_path(root, PanelStorage::Committed, "roadmap"))
             .unwrap(),
-        panel::to_json(&panel("roadmap"))
+        panel::to_text(&panel("roadmap"))
     );
     assert!(panel::panel_path(root, PanelStorage::Local, "arch").is_file());
     assert_eq!(
         std::fs::read_to_string(store.dir().join(WORKSPACE_FILE)).unwrap(),
-        "[[panels]]\nid = \"roadmap\"\naccepted = false\n\n[[panels]]\nid = \"arch\"\naccepted = true\n"
+        "panels:\n  - id: roadmap\n    accepted: false\n  - id: arch\n    accepted: true\n"
     );
     assert_eq!(gitignore(&store), GITIGNORE);
 }
 
 #[test]
-fn a_panel_from_before_pipeui_is_passed_over_and_kept() {
+fn an_old_json_panel_is_passed_over_and_kept() {
     let (temp, store) = initialized();
-    let old = panel::panel_path(temp.path(), PanelStorage::Committed, "old");
-    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-    let text = r#"{"id": "old", "title": "Old", "a2ui": {"components": []}}"#;
+    let dir = panel::panels_dir(temp.path(), PanelStorage::Committed);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("old.json");
+    let text = r#"{"pipeui": 1, "id": "old", "title": "Old"}"#;
     std::fs::write(&old, text).unwrap();
     let path = store.dir().join(WORKSPACE_FILE);
-    std::fs::write(&path, "[[panels]]\nid = \"old\"\naccepted = true\n").unwrap();
+    std::fs::write(&path, "panels:\n  - id: old\n    accepted: true\n").unwrap();
     assert_eq!(
         store.load_workspace().unwrap(),
         WorkspaceManifest::default()
@@ -90,6 +88,9 @@ fn a_panel_from_before_pipeui_is_passed_over_and_kept() {
         text,
         "never removed"
     );
+    // A workspace file that is not YAML says so.
+    std::fs::write(&path, "panels: [").unwrap();
+    assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
 }
 
 #[test]
@@ -107,12 +108,12 @@ fn a_panel_file_that_cannot_be_read_comes_back_named() {
     let (temp, _store) = initialized();
     let root = temp.path();
     let committed = panel::panels_dir(root, PanelStorage::Committed);
-    std::fs::create_dir_all(committed.join("folder.json")).unwrap();
-    std::fs::write(committed.join("broken.json"), "{").unwrap();
+    std::fs::create_dir_all(committed.join("folder.yaml")).unwrap();
+    std::fs::write(committed.join("broken.yaml"), "a: [").unwrap();
     std::fs::write(committed.join("notes.txt"), "x").unwrap();
     panel::write_panel(root, PanelStorage::Local, &panel("wrong")).unwrap();
     let local = panel::panels_dir(root, PanelStorage::Local);
-    std::fs::rename(local.join("wrong.json"), local.join("other.json")).unwrap();
+    std::fs::rename(local.join("wrong.yaml"), local.join("other.yaml")).unwrap();
     let found = found(root).unwrap();
     let names: Vec<(&str, PanelStorage)> = found
         .iter()
@@ -142,11 +143,11 @@ fn a_broken_panel_file_is_never_rewritten() {
     let (temp, store) = initialized();
     let path = panel::panel_path(temp.path(), PanelStorage::Committed, "broken");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, "{").unwrap();
+    std::fs::write(&path, "a: [").unwrap();
     let workspace = store.load_workspace().unwrap();
     assert!(workspace.views[0].error.is_some());
     store.save_workspace(&workspace).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a: [");
 }
 
 #[test]

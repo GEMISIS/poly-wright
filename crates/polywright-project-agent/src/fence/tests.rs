@@ -87,15 +87,15 @@ fn the_fence_keeps_docs_and_the_panels_the_run_owns() {
     let at = |path: &str| fenced(path, &written, &owned);
     assert_eq!(at("docs/architecture.md"), Fenced::Kept);
     assert_eq!(at("docs/deep/notes.md"), Fenced::Kept);
-    assert_eq!(at(".polywright/panels/architecture.json"), Fenced::Kept);
+    assert_eq!(at(".polywright/panels/architecture.yaml"), Fenced::Kept);
     assert_eq!(
-        at(".polywright/local/panels/architecture.json"),
+        at(".polywright/local/panels/architecture.yaml"),
         Fenced::Kept
     );
     assert_eq!(at(".polywright/panels/roadmap/roadmap.json"), Fenced::Kept);
     // Its file only PolyWright writes, from a builder's checked panel.
-    assert_eq!(at(".polywright/panels/roadmap.json"), Fenced::Panel);
-    assert_eq!(at(".polywright/panels/tests.json"), Fenced::Panel);
+    assert_eq!(at(".polywright/panels/roadmap.yaml"), Fenced::Panel);
+    assert_eq!(at(".polywright/panels/tests.yaml"), Fenced::Panel);
     assert_eq!(at(".polywright/panels/README.md"), Fenced::Panel);
     assert_eq!(
         at(".polywright/local/panels/tests/data.json"),
@@ -159,7 +159,7 @@ fn a_panel_folder_keeps_only_allowed_assets_within_their_caps() {
         assert_eq!(at(&panel(out)), Fenced::Out, "{out}");
     }
     // The panel's file and paths outside a folder are as `fenced` says.
-    assert_eq!(at(".polywright/panels/roadmap.json"), Fenced::Kept);
+    assert_eq!(at(".polywright/panels/roadmap.yaml"), Fenced::Kept);
     assert_eq!(at(".polywright/panels/tests/a.js"), Fenced::Panel);
     assert_eq!(at("docs/a.exe"), Fenced::Kept);
     assert!(!asset_allowed(&folder.join("big.json")));
@@ -227,7 +227,7 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
     let root = unit.rig.project.root.clone();
     write_panel(&root, PanelStorage::Committed, &panel("roadmap")).unwrap();
     write_panel(&root, PanelStorage::Local, &panel("tests")).unwrap();
-    std::fs::write(root.join(".polywright/panels/broken.json"), "{").unwrap();
+    std::fs::write(root.join(".polywright/panels/broken.yaml"), "{").unwrap();
     let mut workspace = unit.rig.store.load_workspace().unwrap();
     workspace.views.push(ViewSpec {
         id: "open-todos".to_string(),
@@ -419,7 +419,7 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         &record.id,
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
-            Landed::Added(".polywright/panels/roadmap.json".to_string()),
+            Landed::Added(".polywright/panels/roadmap.yaml".to_string()),
         ],
     );
     let mut clean = gathered();
@@ -432,18 +432,18 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
             Landed::Modified("src/App.tsx".to_string()),
-            Landed::Added(".polywright/panels/tests.json".to_string()),
+            Landed::Added(".polywright/panels/tests.yaml".to_string()),
             Landed::Modified("package.json".to_string()),
         ],
     );
     let mut fenced = gathered();
     unit.service.fence(&record, &mut fenced);
-    assert_eq!(fenced.reverted, [".polywright/panels/tests.json"]);
+    assert_eq!(fenced.reverted, [".polywright/panels/tests.yaml"]);
     assert_eq!(fenced.kept_out, ["package.json", "src/App.tsx"]);
     assert_eq!(fenced.unfenced, None);
     assert_eq!(
         lander.calls().last().unwrap(),
-        "revert task_d .polywright/panels/tests.json package.json src/App.tsx"
+        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx"
     );
 
     // When they cannot be put back, or listed, the task says so.

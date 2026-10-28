@@ -46,7 +46,7 @@ impl Service {
         let on_disk = [PanelStorage::Committed, PanelStorage::Local]
             .into_iter()
             .find_map(|storage| panel_versions::read_state(root, storage, id))
-            .filter(|state| panel::from_json(&state.panel).is_ok());
+            .filter(|state| panel::from_text(&state.panel).is_ok());
         on_disk.or_else(|| {
             let workspace = self.store.load_workspace().ok()?;
             let view = workspace
@@ -55,7 +55,7 @@ impl Service {
                 .find(|view| view.id == id && view.error.is_none())?;
             Some(PanelState {
                 storage: view.storage,
-                panel: panel::to_json(&view.panel_file()),
+                panel: panel::to_text(&view.panel_file()),
                 assets: panel_versions::read_assets(root, view.storage, id),
             })
         })
@@ -130,7 +130,7 @@ impl Service {
         let kept = panel_versions::load(&self.project.root, id, seq)?;
         let now = self.panel_state(id);
         let file = crate::pipeline::panel_file(kept.storage, id);
-        let folder = file.trim_end_matches(".json").to_string();
+        let folder = file.trim_end_matches(".yaml").to_string();
         let mut diff = String::new();
         let before = now.as_ref().map(|now| now.panel.as_bytes());
         if before != Some(kept.panel.as_bytes()) {
@@ -179,7 +179,7 @@ impl Service {
             .find(|version| version.seq == seq)
             .ok_or_else(|| no_version(id, seq))?;
         let state = panel_versions::load(root, id, seq).ok_or_else(|| no_version(id, seq))?;
-        let file = panel::from_json(&state.panel)
+        let file = panel::from_text(&state.panel)
             .ok()
             .filter(|file| file.id == id)
             .ok_or_else(|| format!("Version {seq} of the panel \"{id}\" is not a panel file."))?;
@@ -221,7 +221,7 @@ pub(crate) fn touched_panels<'a>(paths: impl IntoIterator<Item = &'a str>) -> Ve
         .filter_map(|path| PANEL_DIRS.iter().find_map(|dir| path.strip_prefix(dir)))
         .map(|rest| match rest.split_once('/') {
             Some((id, _)) => id.to_string(),
-            None => rest.trim_end_matches(".json").to_string(),
+            None => rest.trim_end_matches(".yaml").to_string(),
         })
         .filter(|id| panel::valid_panel_id(id))
         .collect();

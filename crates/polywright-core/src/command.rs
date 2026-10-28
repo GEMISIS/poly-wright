@@ -1,0 +1,230 @@
+//! Commands as items: a `command` item declares something to run (its
+//! argv, working folder, environment, category and time limit), and each
+//! time it runs a `run` item records how it went. Both are core kinds (see
+//! [`crate::kind::COMMAND`] and [`crate::kind::RUN`]); a panel shows them
+//! with `view.command` and `view.log`, and runs one only when the user
+//! presses its `ctl.run` button, behind the project's approvals.
+//!
+//! ```yaml
+//! # .polywright/items/command/tests.yaml
+//! fields:
+//!   title: Tests
+//!   argv: [cargo, test]
+//!   category: check
+//!   timeout_s: 600
+//! ```
+//!
+//! "Always allow" is pinned to a command's [`CommandSpec::template_hash`]:
+//! any change to what it runs asks again.
+
+use std::collections::BTreeMap;
+
+use pipeui_core::host::CommandCategory;
+use pipeui_core::payload::ContentHash;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+/// The most output a run item keeps of each stream, in bytes: the end of
+/// it, which is where a failure says why.
+pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// A `command` item's declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandSpec {
+    /// What it is called.
+    #[serde(default)]
+    pub title: String,
+    /// The program and its arguments; never run through a shell.
+    pub argv: Vec<String>,
+    /// The folder it runs in, relative to the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Variables added to its environment.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    /// Named parameters the panel may fill (kept for the template).
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
+    /// What it does, which decides whether it may run without asking.
+    #[serde(default = "check")]
+    pub category: CommandCategory,
+    /// How long it may run, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<u64>,
+}
+
+/// The default category: a check.
+fn check() -> CommandCategory {
+    CommandCategory::Check
+}
+
+impl CommandSpec {
+    /// The declaration a command item's `fields` hold.
+    ///
+    /// # Errors
+    ///
+    /// When they are not one, or name no program.
+    pub fn from_fields(fields: &Map<String, Value>) -> Result<Self, String> {
+        let spec: CommandSpec = serde_json::from_value(Value::Object(fields.clone()))
+            .map_err(|error| format!("this isn't a command: {error}"))?;
+        match spec.argv.first().is_some_and(|program| !program.is_empty()) {
+            true => Ok(spec),
+            false => Err("this command names no program to run".to_owned()),
+        }
+    }
+
+    /// The hash of what it runs: its argv, folder, environment, category
+    /// and time limit (not its title). "Always allow" is pinned to it.
+    pub fn template_hash(&self) -> ContentHash {
+        let template = json!({
+            "argv": self.argv,
+            "cwd": self.cwd,
+            "env": self.env,
+            "category": self.category,
+            "timeout_s": self.timeout_s,
+        });
+        ContentHash::of(template.to_string().as_bytes())
+    }
+
+    /// What it is called: its title, else its program.
+    pub fn label(&self) -> String {
+        match self.title.trim() {
+            "" => self.argv.join(" "),
+            title => title.to_owned(),
+        }
+    }
+}
+
+/// Where a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// Waiting for the user's approval.
+    Waiting,
+    /// Running.
+    Running,
+    /// It exited with success.
+    Succeeded,
+    /// It exited with failure, or could not start.
+    Failed,
+    /// The user stopped it, or denied it.
+    Cancelled,
+    /// It ran past its time limit.
+    TimedOut,
+}
+
+impl RunStatus {
+    /// Its name, as the item's `status` field holds it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed_out",
+        }
+    }
+}
+
+/// `text` cut to its last [`MAX_OUTPUT_BYTES`] bytes at a character
+/// boundary, with a note when it was cut.
+pub fn tail(text: &str) -> String {
+    if text.len() <= MAX_OUTPUT_BYTES {
+        return text.to_owned();
+    }
+    let from = text.len() - MAX_OUTPUT_BYTES;
+    let start = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .find(|at| *at >= from)
+        .unwrap_or(text.len());
+    let kept = text.get(start..).unwrap_or_default();
+    format!("[earlier output cut]\n{kept}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_command_item_declares_what_it_runs() {
+        let spec = CommandSpec::from_fields(&fields(json!({
+            "title": "Tests", "argv": ["cargo", "test"], "category": "check",
+            "timeout_s": 60, "env": {"RUST_LOG": "info"}, "cwd": "crates",
+            "params": {"filter": ""},
+        })))
+        .unwrap();
+        assert_eq!(spec.label(), "Tests");
+        assert_eq!(spec.category, CommandCategory::Check);
+        let bare = CommandSpec::from_fields(&fields(json!({"argv": ["make"]}))).unwrap();
+        assert_eq!(bare.category, CommandCategory::Check, "a check by default");
+        assert_eq!(bare.label(), "make");
+        let err = CommandSpec::from_fields(&fields(json!({"argv": []}))).unwrap_err();
+        assert!(err.contains("no program"), "{err}");
+        let err = CommandSpec::from_fields(&fields(json!({"argv": [""]}))).unwrap_err();
+        assert!(err.contains("no program"), "{err}");
+        let err = CommandSpec::from_fields(&fields(json!({"title": "x"}))).unwrap_err();
+        assert!(err.starts_with("this isn't a command"), "{err}");
+    }
+
+    #[test]
+    fn the_template_hash_follows_what_runs_not_the_title() {
+        let spec = CommandSpec::from_fields(&fields(json!({"argv": ["a"]}))).unwrap();
+        let renamed = CommandSpec {
+            title: "A".to_owned(),
+            ..spec.clone()
+        };
+        assert_eq!(spec.template_hash(), renamed.template_hash());
+        let changed = CommandSpec {
+            argv: vec!["b".to_owned()],
+            ..spec.clone()
+        };
+        assert_ne!(spec.template_hash(), changed.template_hash());
+        let deploys = CommandSpec {
+            category: CommandCategory::External,
+            ..spec.clone()
+        };
+        assert_ne!(spec.template_hash(), deploys.template_hash());
+    }
+
+    #[test]
+    fn statuses_and_output_tails() {
+        let names: Vec<&str> = [
+            RunStatus::Waiting,
+            RunStatus::Running,
+            RunStatus::Succeeded,
+            RunStatus::Failed,
+            RunStatus::Cancelled,
+            RunStatus::TimedOut,
+        ]
+        .iter()
+        .map(|status| status.as_str())
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "waiting",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "timed_out"
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(RunStatus::TimedOut).unwrap(),
+            "timed_out"
+        );
+        assert_eq!(tail("short"), "short");
+        let long = format!("é{}", "x".repeat(MAX_OUTPUT_BYTES - 1));
+        let cut = tail(&long);
+        assert!(cut.starts_with("[earlier output cut]\n"));
+        assert!(cut.ends_with('x'));
+        assert!(cut.len() <= MAX_OUTPUT_BYTES + 32);
+    }
+}

@@ -14,8 +14,8 @@ use polywright_core::pipe_status::{AgentState, AgentStatus, LastRun};
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
 
+use super::support::{nothing_picked, part_content, part_status};
 use super::{ReadFile, items_named, status_named};
-use crate::pipeui::{nothing_picked, part_content, part_status};
 
 /// The most docs [`project_docs`] lists.
 const MOST_DOCS: usize = 40;
