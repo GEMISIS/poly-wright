@@ -71,17 +71,7 @@ pub(crate) struct Call {
 
 /// Where a task in `status` leaves its button.
 pub(crate) fn task_state(status: &TaskStatus) -> ActionState {
-    match status {
-        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => {
-            ActionState::Running
-        }
-        TaskStatus::NeedsAttention { .. } => ActionState::Waiting,
-        TaskStatus::Succeeded => ActionState::Done,
-        TaskStatus::Failed { message } => ActionState::Failed {
-            reason: message.clone(),
-        },
-        TaskStatus::Cancelled => ActionState::Stopped,
-    }
+    status.action_state()
 }
 
 /// A command run's state, with the run it is.

@@ -385,6 +385,7 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             live: &ctx.panels.live,
             model: &model,
             actions: &actions,
+            tasks: &ctx.model.tasks.records,
         };
         let mut out = page.view.show(ui, &host);
         ctx.panels.live.presented();

@@ -34,8 +34,47 @@ fn an_agent_shows_its_name_its_status_and_what_it_is_doing() {
     );
     assert!(harness.query_by_label("ready").is_some());
     assert!(harness.query_by_label("Idle").is_some());
+    // An agent that says nothing is there to ask; another item, unknown.
     let harness = view_harness(AgentStatus, ViewBench::new(agent(json!({}))), size());
-    assert!(harness.query_by_label("unknown").is_some());
+    assert!(harness.query_by_label(READY).is_some());
+    let other = ModelSlice::Item {
+        item: item("robot", "r2", json!({})),
+    };
+    let harness = view_harness(AgentStatus, ViewBench::new(other), size());
+    assert!(harness.query_by_label(UNKNOWN).is_some());
+}
+
+#[test]
+fn an_agent_shows_where_its_newest_task_leaves_it() {
+    use panel_spec::ActionState;
+    let shown = |state: ActionState| {
+        let mut bench = ViewBench::new(agent(json!({"name": "Maker", "status": "setting up"})));
+        bench.host.agents.insert("maker".into(), state);
+        view_harness(AgentStatus, bench, size())
+    };
+    let harness = shown(ActionState::Running);
+    assert!(harness.query_by_label("running").is_some());
+    let harness = shown(ActionState::Waiting);
+    assert!(harness.query_by_label("waiting").is_some());
+    // Idle once its last task ended well, or was stopped.
+    for ended in [ActionState::Done, ActionState::Stopped] {
+        let harness = shown(ended);
+        assert!(harness.query_by_label(READY).is_some());
+    }
+    let mut harness = shown(ActionState::Failed {
+        reason: "no model".into(),
+    });
+    let badge = harness.get_by_label("failed");
+    badge.hover();
+    harness.run_ok();
+    assert!(harness.query_by_label_contains("no model").is_some());
+    // With no task, what the item says: an agent still being set up.
+    let harness = view_harness(
+        AgentStatus,
+        ViewBench::new(agent(json!({"name": "Maker", "status": "setting up"}))),
+        size(),
+    );
+    assert!(harness.query_by_label("setting up").is_some());
 }
 
 #[test]

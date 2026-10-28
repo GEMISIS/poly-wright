@@ -33,7 +33,8 @@ use eframe::egui::{ColorImage, Context, TextureFilter, TextureHandle, TextureId,
 use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, SliceItem, SlicePart, ViewState};
-use panel_spec::{Action, Binding, EditPolicy};
+use panel_spec::{Action, ActionState, Binding, EditPolicy};
+use polywright_core::task::TaskRecord;
 use polywright_core::worker::{
     DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
 };
@@ -304,6 +305,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) model: &'a ModelSnapshot,
     /// Where its buttons' work stands, as shown this frame.
     pub(crate) actions: &'a [Action],
+    /// Every task, as the worker last told them: where each agent stands.
+    pub(crate) tasks: &'a [TaskRecord],
 }
 
 impl UiHost<'_> {
@@ -334,6 +337,10 @@ impl UiHost<'_> {
 impl ViewHost for UiHost<'_> {
     fn actions(&self) -> Vec<Action> {
         self.actions.to_vec()
+    }
+
+    fn agent_state(&self, agent: &str) -> Option<ActionState> {
+        polywright_core::task::agent_state(self.tasks, agent)
     }
 
     fn kind_schema(&self, kind: &str) -> Option<Value> {

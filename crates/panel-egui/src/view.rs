@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Id, Rect, TextureId, Ui};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, Playback, Region};
-use panel_spec::{Action, EditPolicy, Origin};
+use panel_spec::{Action, ActionState, EditPolicy, Origin};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -151,6 +151,14 @@ pub trait ViewHost {
     /// by its key; status views and badges read them too.
     fn actions(&self) -> Vec<Action> {
         Vec::new()
+    }
+
+    /// Where the agent `agent` stands, by its newest task wherever it was
+    /// started (a panel's button, the conversation): going, waiting on the
+    /// user, or how it last ended; `None` when it has done nothing yet, or
+    /// the host doesn't know.
+    fn agent_state(&self, _agent: &str) -> Option<ActionState> {
+        None
     }
 }
 
