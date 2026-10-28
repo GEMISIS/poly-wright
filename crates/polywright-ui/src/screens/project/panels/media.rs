@@ -47,14 +47,21 @@ impl<T: Clone> Loaded<T> {
 /// A layer's place: item, slot, layer.
 type LayerAt = (String, String, String);
 
+/// Each layer's pixels, with the payload fingerprint they were asked at.
+type Layers = BTreeMap<LayerAt, (String, Loaded<Arc<Raster>>)>;
+
+/// Each file's timeline by item and slot, with the fingerprint it was
+/// asked at.
+type Tracks = BTreeMap<(String, String), (Option<String>, Loaded<TrackInfo>)>;
+
 /// One panel's layers and tracks, each with the fingerprint it was asked
 /// at.
 #[derive(Debug, Default)]
 pub(crate) struct Media {
     /// Each image layer's pixels.
-    layers: RefCell<BTreeMap<LayerAt, (String, Loaded<Arc<Raster>>)>>,
+    layers: RefCell<Layers>,
     /// Each sound's or video's timeline, by item and slot.
-    tracks: RefCell<BTreeMap<(String, String), (Option<String>, Loaded<TrackInfo>)>>,
+    tracks: RefCell<Tracks>,
     /// What to ask for after the frame.
     wanted: RefCell<Vec<PanelCommand>>,
 }

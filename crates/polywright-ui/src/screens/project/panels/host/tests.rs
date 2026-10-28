@@ -281,7 +281,6 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     }
     assert_eq!(cache.part_path("art/a", "take").as_deref(), Some("a.wav"));
     assert_eq!(cache.part_path("art/a", "nope"), None);
-    drop(host);
     // Another fingerprint asks again; what the worker couldn't do is none.
     show(&mut cache, layered("a", json!({"sha256": "y"}), "s2"));
     let host = UiHost {

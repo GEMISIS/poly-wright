@@ -109,7 +109,7 @@ fn what_isnt_a_wav_this_build_reads_is_none() {
         b"RIFX....WAVE".to_vec(),
         b"RIFF....AVI ".to_vec(),
         b"RIFF".to_vec(),
-        riff(&[data.clone()]),
+        riff(std::slice::from_ref(&data)),
         riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false))]),
         riff(&[(b"fmt ", fmt(2, 1, 8_000, 16, false)), data.clone()]),
         riff(&[(b"fmt ", fmt(3, 1, 8_000, 16, false)), data.clone()]),
