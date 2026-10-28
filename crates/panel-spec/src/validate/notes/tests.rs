@@ -187,3 +187,67 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
         "{all:#?}"
     );
 }
+
+#[test]
+fn a_button_that_remakes_a_part_but_asks_for_file_changes_is_noted() {
+    // Live run 6: a button fixed to a level asked for script changes.
+    let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, slot: image, \
+                  label: A, prompt: \"Adjust scripts/player.gd and scenes/main.tscn.\"}]\n  - \
+                  controllers: [{pack: ctl.invoke, agent: coder, item: $level, label: B, prompt: \
+                  \"Fix scripts/player.gd\"}]\n  - controllers: [{pack: ctl.invoke, agent: \
+                  painter, item: $tile, slot: image, label: C, prompt: \"Redraw it\"}]";
+    let found: Vec<_> = notes(&panel(SPLIT, header))
+        .into_iter()
+        .filter(|(code, _)| *code == ErrorCode::OutOfScope)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0]
+            .1
+            .contains("changes to scripts/player.gd, scenes/main.tscn"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn files_a_prompt_names_have_a_folder_and_an_extension() {
+    assert_eq!(
+        named_files("Fix (scripts/player.gd), art/a.png. Not v1.2, http://x.org/a.png or a/b."),
+        ["scripts/player.gd", "art/a.png"]
+    );
+}
+
+#[test]
+fn a_frames_view_on_a_bare_file_an_item_owns_is_noted_with_the_item() {
+    let yaml = "panel_id: p\ntitle: P\nlayout: {split: {direction: horizontal, a: a, b: b}}\n\
+                components:\n  - slot: a\n    component: view.animation\n    bind: {item: \
+                file/art/hero.png, asset: content}\n  - slot: b\n    component: view.animation\n    \
+                bind: {item: file/art/other.png, asset: content}\n";
+    let spec = parse_panel(yaml).unwrap();
+    let model = model()
+        .with_kind(
+            "file",
+            crate::model::KindInfo::new(crate::shape::Shape::any_record())
+                .part("content", "image/png"),
+        )
+        .with_item("file/art/hero.png")
+        .with_item("file/art/other.png")
+        .with_file_part("art/hero.png", "game.sprite/hero", "frames");
+    let found = validate_all(
+        &spec,
+        &Catalog::builtin(),
+        &model,
+        &ValidateOptions::default(),
+    );
+    let frames: Vec<_> = found
+        .iter()
+        .filter(|note| note.message.contains("bare file"))
+        .collect();
+    assert_eq!(frames.len(), 1, "{found:#?}");
+    assert_eq!(frames[0].severity, Severity::Note);
+    assert_eq!(
+        frames[0].suggestions,
+        ["bind: {item: game.sprite/hero, asset: frames}"]
+    );
+    assert!(frames[0].message.contains("game.sprite/hero's frames part"));
+}

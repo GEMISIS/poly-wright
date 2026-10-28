@@ -147,7 +147,14 @@ components:
         sprite_host(),
         egui::vec2(600.0, 400.0),
     );
-    assert!(harness.query_by_label(NOT_LINKED).is_some());
+    // On a sheet's frames that are no sprite's, the controls could change
+    // nothing: none are drawn, and no note says so in jargon (live run 6).
+    assert!(harness.query_by_label(PICK).is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Frames can be changed")
+            .is_none()
+    );
     let mut host = sprite_host();
     host.items.get_mut("frame/f0").unwrap().policy = EditPolicy::Derived;
     let linked = sheet.replace(

@@ -138,7 +138,7 @@ impl ViewComponent for Tree {
             return ViewResponse::default();
         }
         let items = match slice {
-            ModelSlice::Collection { items } => items.clone(),
+            ModelSlice::Collection { items } => super::with_extensions(items, props),
             ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item.clone()],
             other => {
                 states::unsupported(ui, cx.theme, self.id(), other);

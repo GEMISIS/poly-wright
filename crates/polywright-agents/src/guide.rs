@@ -17,6 +17,9 @@ A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes)
 - Bind to the project's real kinds and items, never sample rows.
 - A table of items shows what each is first: its `columns` start with the kind's title (or its identity field), then its status and other columns, as in `columns: [title, part_status:music]`. A table of status columns alone names no row.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
+- Tune only the values the project's code reads: `jobs` lists, for each real item, the values the code reads and those it doesn't. A slider or field on a value no code reads changes nothing; leave it out, or show it read-only.
+- Bind a sprite's animation or sheet to the item that owns it, by its part (`bind: {item: character/frog, asset: sprite}`), never to its bare file (`file/art/frog.png`): the item knows its frames, the file is one picture. Show one animated part with one view.animation (it has the transport and the state tabs); add a view.sprite_sheet beside it only to show the whole sheet, with no ctl.transport of its own (two transports on one sprite play it twice, out of step).
+- A list of the project's files for its code (view.table or view.tree bound to `{items: [file]}`) keeps only the code's types with the `extensions` prop (`extensions: [gd, tscn, godot]`), so its pictures and sounds, which have panels of their own, aren't listed among it.
 - An agent is started from a panel with ctl.invoke (Buttons, below); view.agent_status bound to it shows its state.
 - Tasks, agents, panels, decisions and conversations are PolyWright's own and read-only: show them, never ctl.create or edit them. A task is made by an agent button.
 - The check (check_panel_spec) answers with every problem, each with where, what was expected and `suggestions`: the exact edit that fixes it. Make that edit."#;

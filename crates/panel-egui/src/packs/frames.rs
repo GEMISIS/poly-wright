@@ -9,8 +9,9 @@
 //! so it shares the picture, `AddLink` from the sprite, and the orders
 //! after it), remove it from the sprite (`RemoveLink`; the frame item
 //! stays), and set how long it shows (`SetField` of `duration_ms`). Off,
-//! with the reason, when the frames' edit policy refuses, or the strip
-//! is not a sprite's frames.
+//! with the reason, when the frames' edit policy refuses; not drawn at
+//! all when the strip is not a sprite's frames (a sheet's one picture),
+//! where it could change nothing.
 
 use egui::Ui;
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, SliceItem, ViewState};
@@ -23,8 +24,6 @@ use crate::packs::arrange::moves;
 use crate::packs::{pack_state, reason};
 use crate::view::{Reorder, ViewNeeds, ViewResponse};
 
-/// Why the controls are off on a strip that is not a sprite's frames.
-pub const NOT_LINKED: &str = "Frames can be changed when the strip shows a sprite's linked frames";
 /// Why they wait for a pick.
 pub const PICK: &str = "Pick a frame to change it";
 
@@ -149,8 +148,11 @@ impl ControllerPack for SpriteFrames {
         needs.reorder = true;
     }
 
-    fn has_affordances(&self, _cx: &PackCx<'_>, _slice: &ModelSlice) -> bool {
-        true
+    /// Only on a sprite's linked frames: on anything else (a sheet's one
+    /// picture) the controls could do nothing, so none are drawn.
+    fn has_affordances(&self, cx: &PackCx<'_>, _slice: &ModelSlice) -> bool {
+        cx.binding
+            .is_some_and(|binding| matches!(binding.source, Source::Linked { .. }))
     }
 
     fn affordances(
@@ -162,8 +164,9 @@ impl ControllerPack for SpriteFrames {
     ) -> PackOutput {
         let mut out = PackOutput::default();
         let linked = sprite(cx.binding, state);
+        // Not a sprite's frames (yet: its selection is empty, or they are
+        // loading): nothing to change, so nothing is drawn.
         let (ModelSlice::Collection { items }, Some((from, link))) = (slice, linked) else {
-            reason(ui, cx, NOT_LINKED);
             return out;
         };
         if let Some(why) = refused(items) {
