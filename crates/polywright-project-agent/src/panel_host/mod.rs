@@ -20,9 +20,12 @@
 //!   ([`previews`]). Both only ever come from a press.
 //! - **Media.** Pictures, working copies' image layers and sounds' and
 //!   videos' timelines and still frames are read and decoded here, never
-//!   on the UI thread ([`pictures`], [`track`], [`frames`]); other changed
-//!   files are told to the
-//!   window, whose web views reload.
+//!   on the UI thread ([`pictures`], [`track`], [`frames`]), a few at a
+//!   time and each once however many ask ([`media`]); other changed files
+//!   are told to the window, whose web views reload.
+//! - **Order.** The bus's changes are handled one at a time, in order, and
+//!   every slice sent says the model's generation it was read at, so the
+//!   UI keeps the newest whatever order they arrive in.
 //! - **View state** is debounced into `.polywright/local/session/`
 //!   ([`session`]).
 
@@ -32,6 +35,7 @@ mod frames;
 mod heavy;
 mod jobs;
 mod load;
+mod media;
 mod pictures;
 mod previews;
 mod runner;
@@ -42,10 +46,10 @@ mod track;
 mod watch;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use panel_spec::slice::{Actor, Origin};
 use panel_spec::{ErrorCode, PanelError, Where};
@@ -58,10 +62,13 @@ use polywright_core::worker::{
 };
 use polywright_core::workspace::WorkspaceManifest;
 
-use crate::service::Service;
+use crate::resolve::model::ModelConflict;
+use crate::service::{BusyGuard, Service};
 pub(crate) use dispatch::{Dispatched, Going, SELECTION};
 use frames::Frames;
+use jobs::Lane;
 pub(crate) use jobs::Jobs;
+use media::Media;
 pub(crate) use load::snapshot;
 use previews::Previews;
 use runs::Runs;
@@ -72,6 +79,11 @@ use watch::{Hub, Seen};
 
 /// How long the change listener waits before it looks whether to stop.
 const LISTEN_EVERY: Duration = Duration::from_millis(200);
+
+/// How often at most a panel's Resolve looks at the project's files: a
+/// selection that moves asks again each time, and the watch hears of
+/// edits meanwhile.
+pub(crate) const CHECK_FILES_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -105,6 +117,29 @@ pub(crate) struct PanelHost {
     pub(crate) previews: Previews,
     /// Videos' still frames, decoded and kept.
     pub(crate) frames: Frames,
+    /// Media asks being decoded.
+    pub(crate) media: Media,
+    /// The model's generation: how many changes the bus has told of. Each
+    /// slice sent says the one it was read at.
+    pub(crate) generation: AtomicU64,
+    /// Where the bus's changes are handled, one at a time, in order.
+    changes: Arc<Lane>,
+    /// Held while a Refresh starts its steps.
+    pub(crate) refreshing: Mutex<()>,
+    /// Heavy steps waiting for their tasks.
+    pub(crate) heavy: heavy::Waiting,
+    /// Held while History's timeline is read and sent, so they go in order.
+    pub(crate) timeline: Mutex<()>,
+    /// When a Resolve last looked at the project's files.
+    files_looked: Mutex<Option<Instant>>,
+    /// What runs before each media decode (tests: a slow decoder, or one
+    /// with a bug).
+    #[cfg(test)]
+    pub(crate) decoding: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// What runs between a Resolve's read and its look at the generation
+    /// (tests: a change landing meanwhile).
+    #[cfg(test)]
+    pub(crate) resolving: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
     /// The service, once the host started.
@@ -133,6 +168,17 @@ impl PanelHost {
             transforms: OnceLock::new(),
             previews: Previews::default(),
             frames: Frames::default(),
+            media: Media::default(),
+            generation: AtomicU64::new(0),
+            changes: Lane::new("reflecting a model change", 1),
+            refreshing: Mutex::default(),
+            heavy: heavy::Waiting::default(),
+            timeline: Mutex::default(),
+            files_looked: Mutex::new(None),
+            #[cfg(test)]
+            decoding: Mutex::new(None),
+            #[cfg(test)]
+            resolving: Mutex::new(None),
             hub: Mutex::new(None),
             service: OnceLock::new(),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -143,6 +189,17 @@ impl PanelHost {
     /// Whether it has stopped for good.
     pub(crate) fn stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Whether a Resolve should look at the project's files now: not
+    /// within [`CHECK_FILES_EVERY`] of the last look.
+    pub(crate) fn files_due(&self) -> bool {
+        let mut looked = lock(&self.files_looked);
+        let due = looked.is_none_or(|at| at.elapsed() >= CHECK_FILES_EVERY);
+        if due {
+            *looked = Some(Instant::now());
+        }
+        due
     }
 }
 
@@ -202,7 +259,7 @@ impl Service {
                 while !stopped.load(Ordering::SeqCst) {
                     match changes.recv_timeout(LISTEN_EVERY) {
                         Ok(changed) => with_service(&listening, |service| {
-                            service.spawn(Box::new(move |service| service.model_changed(&changed)));
+                            service.model_change(changed);
                         }),
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -225,8 +282,15 @@ impl Service {
     /// is not asked: nobody started anything), and what views show of the
     /// model is sent again when a record's badge changed.
     pub(crate) fn files_checked(self: &Arc<Self>, report: FilesReport) {
-        for stale in &report.stale {
-            self.resolve_stale(&stale.item, &stale.slot, false);
+        let stale: Vec<ModelConflict> = report
+            .stale
+            .iter()
+            .filter_map(|stale| self.model().stale_conflict(&stale.item, &stale.slot))
+            .map(ModelConflict::StaleWorkingCopy)
+            .collect();
+        // Settled together: one look at what is open, one write.
+        if !stale.is_empty() {
+            self.settle_conflicts(stale, false);
         }
         if !report.problems.is_empty() {
             self.emit_model();
@@ -243,6 +307,7 @@ impl Service {
         }
         host.runs.stop_all();
         host.previews.close_all();
+        self.heavy_closed();
         host.sessions.writes.flush();
     }
 
@@ -319,18 +384,28 @@ impl Service {
             self.model(),
             &self.panels.sessions,
         );
+        let mut gone = Vec::new();
         {
             let mut hosted = lock(&self.panels.hosted);
             let mut tracked = lock(&self.panels.tracked);
-            tracked.retain(|id, _| {
+            tracked.retain(|id, kept| {
                 let now = listed.iter().find(|panel| &panel.id == id);
                 let before = hosted.get(id);
-                now.is_some_and(|now| before.is_none_or(|before| before.spec == now.spec))
+                let keep =
+                    now.is_some_and(|now| before.is_none_or(|before| before.spec == now.spec));
+                if !keep {
+                    gone.push((id.clone(), kept.keys()));
+                }
+                keep
             });
             *hosted = listed
                 .iter()
                 .map(|panel| (panel.id.clone(), panel.clone()))
                 .collect();
+        }
+        // A changed spec's slices are resolved again when it asks.
+        for (panel, keys) in gone {
+            self.untracked(&panel, keys);
         }
         let mut sent = lock(&self.panels.sent);
         if sent.as_ref() != Some(&listed) {
@@ -356,6 +431,19 @@ impl Service {
         self.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
     }
 
+    /// The bus told of a change: a new generation, and the change handled
+    /// after those before it.
+    fn model_change(self: &Arc<Self>, changed: Changed) {
+        self.panels.generation.fetch_add(1, Ordering::SeqCst);
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let guard = BusyGuard(Arc::clone(&self.busy));
+        let service = Arc::clone(self);
+        self.panels.changes.run(&self.panels.jobs, move || {
+            let _guard = guard;
+            service.model_changed(&changed);
+        });
+    }
+
     /// The model changed: push the slices that depend on what changed,
     /// what views need of it, the panels' check when kinds changed, and
     /// History's timeline.
@@ -376,8 +464,11 @@ impl Service {
         match command {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
-                    // A panel coming into view looks at its files first.
-                    service.files_checked(service.model().check_files());
+                    // A panel coming into view looks at its files first,
+                    // unless they were looked at a moment ago.
+                    if service.panels.files_due() {
+                        service.files_checked(service.model().check_files());
+                    }
                     service.resolve_slices(&panel, requests);
                 }));
             }
@@ -426,63 +517,13 @@ impl Service {
             } => self.spawn(Box::new(move |service| {
                 service.preview_command(&panel, &command, &source);
             })),
-            PanelCommand::LoadFrame {
-                panel,
-                item,
-                slot,
-                at_ms,
-            } => self.spawn(Box::new(move |service| {
-                let root = &service.project.root;
-                let picture =
-                    service
-                        .panels
-                        .frames
-                        .load(root, service.model(), &item, &slot, at_ms);
-                service.emit(Event::Panel(PanelEvent::Frame {
-                    panel,
-                    item,
-                    slot,
-                    at_ms,
-                    picture,
-                }));
-            })),
-            PanelCommand::LoadLayer {
-                panel,
-                item,
-                slot,
-                layer,
-            } => self.spawn(Box::new(move |service| {
-                let picture = track::layer(service.model(), &item, &slot, &layer);
-                service.emit(Event::Panel(PanelEvent::Layer {
-                    panel,
-                    item,
-                    slot,
-                    layer,
-                    picture,
-                }));
-            })),
-            PanelCommand::LoadTrack { panel, item, slot } => {
-                self.spawn(Box::new(move |service| {
-                    let track = track::load(&service.project.root, service.model(), &item, &slot);
-                    service.emit(Event::Panel(PanelEvent::Track {
-                        panel,
-                        item,
-                        slot,
-                        track,
-                    }));
-                }));
-            }
-            PanelCommand::LoadPicture { panel, item, slot } => {
-                self.spawn(Box::new(move |service| {
-                    let picture =
-                        pictures::load(&service.project.root, service.model(), &item, &slot);
-                    service.emit(Event::Panel(PanelEvent::Picture {
-                        panel,
-                        item,
-                        slot,
-                        picture,
-                    }));
-                }));
+            media @ (PanelCommand::LoadPicture { .. }
+            | PanelCommand::LoadFrame { .. }
+            | PanelCommand::LoadLayer { .. }
+            | PanelCommand::LoadTrack { .. }) => {
+                if let Ok((panel, ask)) = media::Ask::of(media) {
+                    self.load_media(panel, ask);
+                }
             }
         }
     }

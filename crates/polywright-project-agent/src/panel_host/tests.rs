@@ -299,6 +299,7 @@ fn refusals_creations_and_gestures_with_nowhere_to_go_come_back_to_the_panel() {
         panel: panel(),
         item: "brand_asset/shore".to_owned(),
         slot: "content".to_owned(),
+        sha256: None,
     });
     let picture = wait_for(&unit, "the picture", |event| match event {
         Event::Panel(PanelEvent::Picture { picture, .. }) => Some(picture.clone()),
@@ -310,6 +311,7 @@ fn refusals_creations_and_gestures_with_nowhere_to_go_come_back_to_the_panel() {
             panel: panel(),
             item: item.to_owned(),
             slot: "content".to_owned(),
+            sha256: None,
         });
         let picture = wait_for(&unit, "the missing picture", |event| match event {
             Event::Panel(PanelEvent::Picture { picture, .. }) => Some(picture.clone()),
@@ -887,4 +889,101 @@ fn a_save_over_a_file_changed_outside_asks_the_resolver() {
     assert_eq!(refused[0].code, ErrorCode::StaleWorkingCopy);
     let request = unit.rig.backend.wait_started(1)[0].clone();
     assert_eq!(request.specialist, crate::resolve::CONFLICT_RESOLVER);
+}
+
+/// The generation the slices in `event` were read at.
+fn generation(event: &Event) -> Option<u64> {
+    match event {
+        Event::Panel(PanelEvent::Slices { generation, .. }) => Some(*generation),
+        _ => None,
+    }
+}
+
+#[test]
+fn slices_say_the_generation_they_were_read_at_and_a_read_overtaken_reads_again() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.start_panels();
+    wait_for(&unit, "the panels", listed);
+    let (table, _) = bindings();
+    let asked = || vec![request(table.clone(), &ViewState::default())];
+    let now = || service.panels.generation.load(Ordering::SeqCst);
+    unit.link.drain();
+    service.resolve_slices("brand-assets", asked());
+    let first = wait_for(&unit, "the slices", generation);
+    assert_eq!(first, now());
+    // A change lands while every read goes on: read again, up to the
+    // tries, and sent as old as it is.
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let reads = Arc::clone(&reads);
+        let host = Arc::clone(service);
+        *lock(&service.panels.resolving) = Some(Box::new(move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            host.panels.generation.fetch_add(1, Ordering::SeqCst);
+        }));
+    }
+    service.resolve_slices("brand-assets", asked());
+    assert_eq!(reads.load(Ordering::SeqCst), slices::RESOLVE_TRIES);
+    let overtaken = wait_for(&unit, "the overtaken slices", generation);
+    assert_eq!(overtaken, now() - 1, "the last read's");
+    lock(&service.panels.resolving).take();
+    // A change on the bus is a new generation, and its push says so.
+    let before = now();
+    service
+        .model()
+        .apply(user(Mutation::SetField {
+            item: "brand_asset/logo".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("Logo 2"),
+        }))
+        .unwrap();
+    let pushed = wait_for(&unit, "the pushed slices", generation);
+    assert!(pushed > before, "{pushed} > {before}");
+    service.stop_panels();
+}
+
+#[test]
+fn slices_no_longer_kept_live_are_told_to_the_ui() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.start_panels();
+    wait_for(&unit, "the panels", listed);
+    let (_, details) = bindings();
+    let asked: Vec<SliceRequest> = (0..=slices::MAX_TRACKED)
+        .map(|n| {
+            let mut state = ViewState::default();
+            state.select("asset", vec![format!("brand_asset/{n}")]);
+            request(details.clone(), &state)
+        })
+        .collect();
+    let oldest = asked[0].key.clone();
+    let rest: Vec<String> = asked[1..].iter().map(|request| request.key.clone()).collect();
+    service.resolve_slices("brand-assets", asked);
+    let gone = wait_for(&unit, "the untracked slice", |event| match event {
+        Event::Panel(PanelEvent::Untracked { keys, .. }) => Some(keys.clone()),
+        _ => None,
+    });
+    assert_eq!(gone, [oldest]);
+    // A panel gone from the workspace takes its slices with it.
+    let workspace = WorkspaceManifest { views: Vec::new() };
+    unit.rig.store.inner.save_workspace(&workspace).unwrap();
+    service.sync_panels();
+    let (panel, gone) = wait_for(&unit, "the panel's slices", |event| match event {
+        Event::Panel(PanelEvent::Untracked { panel, keys }) => Some((panel.clone(), keys.clone())),
+        _ => None,
+    });
+    assert_eq!(panel, "brand-assets");
+    assert_eq!(gone, rest);
+    service.stop_panels();
+}
+
+#[test]
+fn a_resolve_looks_at_the_files_at_most_every_so_often() {
+    let unit = Rig::new(Vec::new()).unit();
+    let host = &unit.service.panels;
+    assert!(host.files_due(), "the first time");
+    assert!(!host.files_due(), "a moment later");
+    *lock(&host.files_looked) = Instant::now().checked_sub(CHECK_FILES_EVERY);
+    assert!(host.files_due(), "once a while passed");
 }

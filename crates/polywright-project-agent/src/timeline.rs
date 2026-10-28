@@ -91,8 +91,10 @@ impl Service {
             })
     }
 
-    /// Send History's timeline.
+    /// Send History's timeline. Read and sent under one lock, so a
+    /// timeline read earlier is never sent after one read later.
     pub(crate) fn emit_timeline(&self) {
+        let _in_order = crate::panel_host::lock(&self.panels.timeline);
         let query = LogQuery {
             limit: None,
             ..LogQuery::default()

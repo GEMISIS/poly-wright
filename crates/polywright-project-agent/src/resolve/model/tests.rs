@@ -557,3 +557,31 @@ fn ids_kinds_and_blocks_describe_each_conflict() {
     std::fs::write(&path, "not json").unwrap();
     assert!(unit.service.pending_conflicts().is_empty());
 }
+
+#[test]
+fn a_conflict_looked_at_again_unchanged_writes_and_sends_nothing() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    write(&unit, &png(WHITE, Some([0, 0])));
+    unit.service.resolve_stale(HERO, PICTURE, false);
+    assert_eq!(open(&unit).len(), 1);
+    // Kept compact by hand: a write would make it pretty again.
+    let file = unit.service.pending_path();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let compact = serde_json::to_string(&kept).unwrap();
+    std::fs::write(&file, &compact).unwrap();
+    unit.link.drain();
+    unit.service.resolve_stale(HERO, PICTURE, false);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), compact, "no write");
+    let sent = unit.link.drain();
+    let model = |event: &polywright_core::worker::Event| {
+        matches!(
+            event,
+            polywright_core::worker::Event::Panel(polywright_core::worker::PanelEvent::Model(_))
+        )
+    };
+    assert!(
+        !sent.iter().any(model),
+        "the same model is not sent again: {sent:?}"
+    );
+    assert_eq!(open(&unit).len(), 1);
+}

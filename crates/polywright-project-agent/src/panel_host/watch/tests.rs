@@ -19,6 +19,7 @@ fn shared(root: &Path, on_seen: OnSeen) -> Arc<Shared> {
         root: root.to_path_buf(),
         on_seen,
         live: AtomicBool::new(true),
+        noise: Mutex::new(Noise::of(root)),
     })
 }
 
@@ -31,11 +32,46 @@ fn event(paths: &[&Path]) -> DebouncedEvent {
 }
 
 fn seen_of(paths: &[&str]) -> Seen {
+    let noise = Noise::of(Path::new("/polywright-no-such-project"));
     let mut seen = Seen::default();
     for path in paths {
-        classify(path, &mut seen);
+        classify(path, &noise, &mut seen);
     }
     seen
+}
+
+#[test]
+fn build_output_caches_and_what_the_project_ignores_go_nowhere() {
+    let seen = seen_of(&[
+        "target/debug/app",
+        "web/dist/main.js",
+        "build/out.o",
+        ".venv/lib/x.py",
+        "src/__pycache__/a.pyc",
+        ".next/cache/x",
+        "src/main.rs",
+        "src/main.rs",
+        ".polywright/items/note/a.yaml",
+        ".polywright/items/note/a.yaml",
+    ]);
+    // Each once, however often a batch names it.
+    assert_eq!(seen.files, ["src/main.rs"]);
+    assert_eq!(seen.records.len(), 1);
+    // The project's .gitignore, read again when it changes.
+    let temp = TempProject::named("t");
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    let (on_seen, seens) = recorder();
+    let shared = shared(&root, on_seen);
+    shared.deliver(["out/a.txt".to_owned()], false);
+    assert_eq!(seens.lock().unwrap()[0].files, ["out/a.txt"]);
+    std::fs::write(root.join(GITIGNORE), "out/\n*.log\n").unwrap();
+    let batch = [".gitignore", "out/a.txt", "run.log", "notes.md"].map(str::to_owned);
+    shared.deliver(batch, false);
+    assert_eq!(seens.lock().unwrap()[1].files, [".gitignore", "notes.md"]);
+    // Ignored, a polled batch still checks the parts' files.
+    shared.deliver(["out/b.txt".to_owned()], true);
+    assert!(seens.lock().unwrap()[2].polled);
+    assert!(seens.lock().unwrap()[2].files.is_empty());
 }
 
 #[test]

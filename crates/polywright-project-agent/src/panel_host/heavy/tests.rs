@@ -74,14 +74,23 @@ fn each_heavy_transform_asks_its_question_and_reads_its_answer() {
     );
 }
 
+/// Start `job` as a heavy step: its answer, when it comes.
+fn start(unit: &Unit, job: &HeavyRequest) -> std::sync::mpsc::Receiver<Result<Output, String>> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let done: Completion = Box::new(move |outcome| answer.send(outcome).unwrap());
+    unit.service.start_heavy(job, done);
+    answered
+}
+
 #[test]
 fn a_heavy_step_runs_as_a_media_reader_task_on_a_model_that_reads_it() {
     let unit = unit(true);
-    let service = Arc::clone(&unit.service);
-    let job = request(&unit, "tf.ocr");
-    let running = std::thread::spawn(move || service.run_heavy(&job));
+    let answered = start(&unit, &request(&unit, "tf.ocr"));
+    // Nothing waits on a thread while the task goes: its end answers.
+    assert!(answered.try_recv().is_err());
+    assert!(format!("{:?}", unit.service.panels.heavy).contains("task_"));
     finish(&unit, TaskStatus::Succeeded, "{\"text\": \"EXIT\"}");
-    let output = running.join().unwrap().unwrap();
+    let output = answered.recv().unwrap().unwrap();
     assert_eq!(output.items[0].fields["text"], "EXIT");
     let started = unit.rig.backend.started().remove(0);
     assert_eq!(started.specialist, polywright_agents::MEDIA_READER_ID);
@@ -91,18 +100,19 @@ fn a_heavy_step_runs_as_a_media_reader_task_on_a_model_that_reads_it() {
     );
     assert_eq!(started.attachments.len(), 1, "the sheet");
     assert!(started.instructions.starts_with("Read all the text"));
+    // Answered once: a task's end heard again finds no one waiting.
+    let record = unit.service.task_record(&started.task).unwrap();
+    unit.service.heavy_ended(&record);
 }
 
 #[test]
 fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     let unit = unit(true);
-    let service = Arc::clone(&unit.service);
-    let job = request(&unit, "tf.image_regions");
-    let running = std::thread::spawn(move || service.run_heavy(&job));
+    let answered = start(&unit, &request(&unit, "tf.image_regions"));
     finish(&unit, TaskStatus::Cancelled, "");
     assert!(
-        running
-            .join()
+        answered
+            .recv()
             .unwrap()
             .unwrap_err()
             .contains("ended without an answer")
@@ -110,7 +120,7 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     // With no model set up, nothing reads audio.
     let bare = self::unit(false);
     let audio = request(&bare, "tf.transcribe");
-    let said = bare.service.run_heavy(&audio).unwrap_err();
+    let said = start(&bare, &audio).recv().unwrap().unwrap_err();
     assert!(
         said.starts_with("No model you set up reads audio/*"),
         "{said}"
@@ -118,7 +128,7 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     // Not heavy, or nothing to read.
     assert!(
         unit.service
-            .run_heavy(&request(&unit, "tf.thumbnail"))
+            .launch_heavy(&request(&unit, "tf.thumbnail"))
             .is_err()
     );
     let empty = HeavyRequest {
@@ -127,7 +137,7 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     };
     assert!(
         unit.service
-            .run_heavy(&empty)
+            .launch_heavy(&empty)
             .unwrap_err()
             .contains("no item to read")
     );
@@ -143,7 +153,7 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     assert!(
         unread
             .service
-            .run_heavy(&request(&unread, "tf.ocr"))
+            .launch_heavy(&request(&unread, "tf.ocr"))
             .is_err()
     );
 }
@@ -152,14 +162,54 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
 fn a_task_that_cant_start_or_a_host_that_closes_ends_the_wait() {
     let unit = unit(true);
     unit.rig.lander.fail("open");
-    assert!(unit.service.run_heavy(&request(&unit, "tf.ocr")).is_err());
+    assert!(unit.service.launch_heavy(&request(&unit, "tf.ocr")).is_err());
     let unit = self::unit(true);
-    let service = Arc::clone(&unit.service);
-    let job = request(&unit, "tf.ocr");
-    let running = std::thread::spawn(move || service.run_heavy(&job));
+    let answered = start(&unit, &request(&unit, "tf.ocr"));
     unit.rig.backend.wait_started(1);
-    unit.service.closing.store(true, Ordering::SeqCst);
-    assert!(running.join().unwrap().unwrap_err().contains("closed"));
+    unit.service.stop_panels();
+    assert_eq!(answered.recv().unwrap().unwrap_err(), CLOSED);
+    // Started as the host stops, it ends at once.
+    let late = start(&unit, &request(&unit, "tf.ocr"));
+    assert_eq!(late.recv().unwrap().unwrap_err(), CLOSED);
+}
+
+#[test]
+fn a_double_refresh_starts_one_task() {
+    use panel_spec::binding::Binding;
+    let unit = unit(true);
+    unit.service.start_panels();
+    let binding: Binding = serde_json::from_value(json!({
+        "item": "character/mira",
+        "transform": [{"tf": "tf.ocr"}]
+    }))
+    .unwrap();
+    let request = SliceRequest {
+        key: "text".to_owned(),
+        binding,
+        state: Default::default(),
+    };
+    // Pressed at once from many places, it starts once.
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let presses: Vec<_> = (0..8)
+        .map(|_| {
+            let (service, barrier, request) = (
+                Arc::clone(&unit.service),
+                Arc::clone(&barrier),
+                request.clone(),
+            );
+            std::thread::spawn(move || {
+                barrier.wait();
+                service.refresh_heavy("p", vec![request]);
+            })
+        })
+        .collect();
+    for press in presses {
+        press.join().unwrap();
+    }
+    unit.rig.backend.wait_started(1);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(unit.rig.backend.started().len(), 1);
+    finish(&unit, TaskStatus::Succeeded, "{\"text\": \"\"}");
 }
 
 #[test]

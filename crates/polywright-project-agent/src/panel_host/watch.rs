@@ -10,7 +10,11 @@
 //! announces on its change bus, and every other project file that changed
 //! (for external edits to parts; polling sees only PolyWright's own
 //! folders). Changes inside `.git`, `node_modules` and the rest of
-//! `.polywright/` (where view state and the log are written) go nowhere.
+//! `.polywright/` (where view state and the log are written) go nowhere,
+//! nor, outside `.polywright/`, do build output and caches ([`Noise`]:
+//! `target`, `dist`, `build`, `.venv`, `__pycache__`, `.next`, and what the
+//! project's `.gitignore` ignores), so a build's churn reloads no web view
+//! and rereads no item. Each path is told once per batch.
 //!
 //! The hub is the project's one watch: anything that needs to hear that a
 //! path changed takes it from [`Seen`] through the [`OnSeen`] callback it
@@ -22,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ignore::gitignore::Gitignore;
 use notify::RecursiveMode;
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use polywright_core::MARKER_DIR;
@@ -63,22 +68,65 @@ impl Seen {
 /// Where a hub reports what it [`Seen`].
 pub(crate) type OnSeen = Arc<dyn Fn(Seen) + Send + Sync>;
 
+/// Folders whose changes go nowhere outside `.polywright/`, wherever they
+/// are: build output, caches and installed packages.
+pub(crate) const BUILT_IN_IGNORED: [&str; 6] =
+    ["target", "dist", "build", ".venv", "__pycache__", ".next"];
+
+/// The project's ignore file, read again when it changes.
+pub(crate) const GITIGNORE: &str = ".gitignore";
+
+/// What changes go nowhere outside `.polywright/`: the
+/// [`BUILT_IN_IGNORED`] folders and what the project's `.gitignore`
+/// ignores.
+#[derive(Debug)]
+pub(crate) struct Noise {
+    /// The project's `.gitignore`, as last read (empty when it has none).
+    gitignore: Gitignore,
+}
+
+impl Noise {
+    /// The noise of the project at `root`.
+    pub(crate) fn of(root: &Path) -> Self {
+        let (gitignore, error) = Gitignore::new(root.join(GITIGNORE));
+        if let Some(error) = error {
+            tracing::trace!(%error, "the project's .gitignore wasn't read");
+        }
+        Self { gitignore }
+    }
+
+    /// Whether a change of `path` (relative, `/`-separated, outside
+    /// `.polywright/`) goes nowhere.
+    fn ignores(&self, path: &str) -> bool {
+        path.split('/').any(|part| BUILT_IN_IGNORED.contains(&part))
+            || self
+                .gitignore
+                .matched_path_or_any_parents(path, false)
+                .is_ignore()
+    }
+}
+
 /// What `path` (relative to the project root, `/`-separated) is to the
-/// host, added to `seen`.
-pub(crate) fn classify(path: &str, seen: &mut Seen) {
+/// host, added to `seen`, unless `noise` ignores it.
+pub(crate) fn classify(path: &str, noise: &Noise, seen: &mut Seen) {
     let parts: Vec<&str> = path.split('/').collect();
-    let noise = |part: &&str| part.eq_ignore_ascii_case(".git") || *part == "node_modules";
-    if parts.iter().any(noise) {
+    let git = |part: &&str| part.eq_ignore_ascii_case(".git") || *part == "node_modules";
+    if parts.iter().any(git) {
         return;
     }
     if parts.first() != Some(&MARKER_DIR) {
-        seen.files.push(path.to_owned());
+        if !noise.ignores(path) && !seen.files.iter().any(|known| known == path) {
+            seen.files.push(path.to_owned());
+        }
         return;
     }
     match parts.as_slice() {
         [_, file] if *file == WORKSPACE_FILE => seen.workspace = true,
         [_, dir, ..] if *dir == ITEMS_DIR || *dir == KINDS_DIR => {
-            seen.records.push(PathBuf::from(path));
+            let record = PathBuf::from(path);
+            if !seen.records.contains(&record) {
+                seen.records.push(record);
+            }
         }
         [_, "panels", file] | [_, "local", "panels", file] => {
             let id = file.strip_suffix(".yaml").unwrap_or_default();
@@ -105,6 +153,8 @@ struct Shared {
     on_seen: OnSeen,
     /// Cleared when the hub stops.
     live: AtomicBool,
+    /// What goes nowhere.
+    noise: Mutex<Noise>,
 }
 
 impl Shared {
@@ -113,13 +163,19 @@ impl Shared {
         if !self.live.load(Ordering::SeqCst) {
             return;
         }
+        let paths: Vec<String> = paths.into_iter().collect();
+        let mut noise = self.noise.lock().unwrap_or_else(PoisonError::into_inner);
+        if paths.iter().any(|path| path == GITIGNORE) {
+            *noise = Noise::of(&self.root);
+        }
         let mut seen = Seen {
             polled,
             ..Seen::default()
         };
-        for path in paths {
-            classify(&path, &mut seen);
+        for path in &paths {
+            classify(path, &noise, &mut seen);
         }
+        drop(noise);
         if !seen.is_empty() {
             (self.on_seen)(seen);
         }
@@ -161,6 +217,7 @@ impl Hub {
     pub(crate) fn start(root: &Path, on_seen: OnSeen, poll: Option<Duration>) -> Arc<Self> {
         let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let shared = Arc::new(Shared {
+            noise: Mutex::new(Noise::of(&root)),
             root,
             on_seen,
             live: AtomicBool::new(true),

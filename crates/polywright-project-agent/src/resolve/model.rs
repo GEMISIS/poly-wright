@@ -306,6 +306,7 @@ impl Service {
         asked: bool,
     ) -> Vec<String> {
         let mut pending = self.pending_conflicts();
+        let before = serde_json::to_value(&pending).ok();
         let mut open = Vec::new();
         for conflict in conflicts {
             let id = conflict.id();
@@ -342,11 +343,19 @@ impl Service {
                 });
             }
         }
-        self.save_pending(&pending);
-        if asked && !open.is_empty() {
+        // Nothing settled and nothing new: no write, and views are not
+        // sent the same model again.
+        let changed = serde_json::to_value(&pending).ok() != before;
+        if changed {
+            self.save_pending(&pending);
+        }
+        let resolving = asked && !open.is_empty();
+        if resolving {
             self.start_model_resolver(&open);
         }
-        self.emit_model();
+        if changed || resolving {
+            self.emit_model();
+        }
         open
     }
 
