@@ -160,6 +160,7 @@ fn answer(
             rig.emit(Event::Panel(PanelEvent::Slices {
                 panel: panel.clone(),
                 slices,
+                generation: 0,
             }));
         }
     }
@@ -225,6 +226,7 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
             item: item.to_owned(),
             slot: "content".to_owned(),
             picture,
+            sha256: None,
         }));
     }
     settle(&mut rig);
@@ -243,6 +245,7 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
                 items: vec![changed],
             },
         )],
+        generation: 0,
     }));
     settle(&mut rig);
     let again = panel_commands(&rig);
@@ -260,6 +263,7 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
     rig.emit(Event::Panel(PanelEvent::Slices {
         panel: "other".to_owned(),
         slices: Vec::new(),
+        generation: 0,
     }));
     settle(&mut rig);
 }
@@ -315,6 +319,10 @@ fn ask(run: u64, can_remember: bool) -> RunAsk {
         command: "command/tests".to_owned(),
         title: "Tests".to_owned(),
         argv: vec!["cargo".to_owned(), "test".to_owned()],
+        cwd: None,
+        env: Default::default(),
+        timeout_s: None,
+        scripts: Vec::new(),
         category: "check".to_owned(),
         can_remember,
     }
@@ -605,6 +613,7 @@ fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
         item: "brand_asset/x".to_owned(),
         slot: "content".to_owned(),
         picture: Err("none".to_owned()),
+        sha256: None,
     }));
     // The Inbox counts what waits.
     let waiting = polywright_core::inbox::InboxEntry {
@@ -843,6 +852,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         item: "brand_asset/shore".to_owned(),
         slot: "content".to_owned(),
         picture: Ok(picture),
+        sha256: None,
     }));
     settle(&mut rig);
     sent.extend(panel_commands(&rig));
@@ -881,6 +891,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             item: item.to_owned(),
             slot: "content".to_owned(),
             track,
+            sha256: None,
         }));
     }
     let image = DecodedImage {
@@ -1028,6 +1039,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         panel: "brand".to_owned(),
         source: "command/game".to_owned(),
         surface: Some(live.surface().to_owned()),
+        run: 1,
     }));
     settle(&mut rig);
     assert!(live.take_frame().is_none(), "the frame was taken and shown");
@@ -1035,6 +1047,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         panel: "brand".to_owned(),
         source: "command/game".to_owned(),
         surface: None,
+        run: 1,
     }));
     settle(&mut rig);
     assert!(rig.project_screen().model.panels.previews.is_empty());
@@ -1086,6 +1099,7 @@ fn a_gallerys_videos_ask_for_their_poster_frames_and_show_them() {
                 height: 1,
                 rgba: Arc::from(vec![255u8; 8]),
             }),
+            sha256: None,
         }));
     }
     settle(&mut rig);

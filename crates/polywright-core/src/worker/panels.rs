@@ -122,6 +122,9 @@ pub enum PanelCommand {
         item: String,
         /// The asset slot.
         slot: String,
+        /// The part's `sha256` as the asking slice shows it, echoed in
+        /// the answer so an answer to an older ask can be told apart.
+        sha256: Option<String>,
     },
     /// Decode the frame shown `at_ms` into the video in `slot` of `item`
     /// (a poster, a scrub position, a thumbnail); answered with
@@ -135,6 +138,9 @@ pub enum PanelCommand {
         slot: String,
         /// Where in the video, in milliseconds.
         at_ms: u64,
+        /// The part's `sha256` as the asking slice shows it, echoed in
+        /// the answer.
+        sha256: Option<String>,
     },
     /// Decode the image layer `layer` of the working copy of `slot` of
     /// `item`; answered with [`PanelEvent::Layer`].
@@ -157,6 +163,9 @@ pub enum PanelCommand {
         item: String,
         /// The asset slot.
         slot: String,
+        /// The part's `sha256` as the asking slice shows it, echoed in
+        /// the answer.
+        sha256: Option<String>,
     },
     /// The user pressed the run button of a live preview
     /// (`view.preview_frame` with `ctl.run`): run the command item behind
@@ -270,6 +279,21 @@ pub enum PanelEvent {
         panel: String,
         /// Each slice by its key.
         slices: Vec<(String, ModelSlice)>,
+        /// How new they are: the host's count of model changes when they
+        /// were read. It never goes down, so a slice that arrives with a
+        /// lower generation than the one kept for its key is older and is
+        /// dropped; an equal one replaces it.
+        generation: u64,
+    },
+    /// The host no longer keeps these slices of a panel live (it keeps at
+    /// most so many, the oldest asked for go first, or the panel's spec
+    /// changed): a cached copy won't be updated, so it should be dropped
+    /// and asked for again when it is needed.
+    Untracked {
+        /// The panel.
+        panel: String,
+        /// The slices' keys.
+        keys: Vec<String>,
     },
     /// What views need of the model besides slices.
     Model(Arc<ModelSnapshot>),
@@ -323,7 +347,10 @@ pub enum PanelEvent {
         item: String,
         /// The asset slot.
         slot: String,
-        /// The pixels, or why there are none.
+        /// The `sha256` it was asked at, as the ask said it.
+        sha256: Option<String>,
+        /// The pixels, or why there are none (a failed or crashed decode
+        /// answers too).
         picture: Result<DecodedImage, String>,
     },
     /// The answer to a [`PanelCommand::LoadFrame`].
@@ -336,7 +363,10 @@ pub enum PanelEvent {
         slot: String,
         /// Where in the video it was asked for, in milliseconds.
         at_ms: u64,
-        /// The pixels, or why there are none.
+        /// The `sha256` it was asked at, as the ask said it.
+        sha256: Option<String>,
+        /// The pixels, or why there are none (a failed or crashed decode
+        /// answers too).
         picture: Result<DecodedImage, String>,
     },
     /// The answer to a [`PanelCommand::LoadLayer`].
@@ -360,7 +390,10 @@ pub enum PanelEvent {
         item: String,
         /// The asset slot.
         slot: String,
-        /// What its file says, or why it couldn't be read.
+        /// The `sha256` it was asked at, as the ask said it.
+        sha256: Option<String>,
+        /// What its file says, or why it couldn't be read (a failed or
+        /// crashed read answers too).
         track: Result<TrackInfo, String>,
     },
     /// The project's live previews, sent once, when the first opens.
@@ -369,6 +402,9 @@ pub enum PanelEvent {
     Preview {
         /// The panel.
         panel: String,
+        /// The run it is the preview of: a close removes the panel's
+        /// preview only when it is this run's.
+        run: u64,
         /// What it shows, as [`PanelCommand::Preview`] named it.
         source: String,
         /// Its surface id in [`PreviewSurfaces`], while it is open.
@@ -437,6 +473,16 @@ pub struct RunAsk {
     pub title: String,
     /// What it runs.
     pub argv: Vec<String>,
+    /// The folder it runs in, relative to the project root (the root
+    /// when `None`).
+    pub cwd: Option<String>,
+    /// Variables added to its environment.
+    pub env: BTreeMap<String, String>,
+    /// How long it may run, in seconds (no limit when `None`).
+    pub timeout_s: Option<u64>,
+    /// The project files its argv names whose contents "Always allow" is
+    /// pinned to (a script it runs), relative to the root.
+    pub scripts: Vec<String>,
     /// Its category's name (`check`, `deploy`).
     pub category: String,
     /// Whether it can be always allowed (two-way commands only).

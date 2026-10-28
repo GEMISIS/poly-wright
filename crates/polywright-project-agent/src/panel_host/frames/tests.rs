@@ -134,6 +134,7 @@ fn the_worker_answers_a_panels_ask_for_a_frame() {
         item: "clip/none".to_owned(),
         slot: "content".to_owned(),
         at_ms: 1_200,
+        sha256: None,
     });
     let (at_ms, picture) = wait_for(&unit, "the frame", |event| match event {
         Event::Panel(PanelEvent::Frame { at_ms, picture, .. }) => Some((*at_ms, picture.clone())),

@@ -245,3 +245,86 @@ fn a_run_going_when_the_host_stops_is_stopped_with_it() {
     assert!(lock(&runs.going).is_empty(), "nothing is left going");
     assert_eq!(ended_run(&unit)["status"], "cancelled");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_second_press_while_a_command_waits_or_goes_starts_nothing() {
+    let unit = unit_with(
+        AutonomyLevel::Balanced,
+        &[("slow", &["sleep", "30"], "check")],
+    );
+    press(&unit, "slow");
+    let first = asked(&unit);
+    // A double press while it waits: told, not asked again.
+    press(&unit, "slow");
+    let told = wait_for(&unit, "the notice", |event| match event {
+        Event::Notice { text, .. } if text.contains("already running") => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(told, "“Run slow” is already running.");
+    assert_eq!(lock(&unit.service.panels.runs.waiting).len(), 1);
+    // Another panel's press of the same command is its own.
+    unit.service.panel(PanelCommand::Run {
+        panel: "other".to_owned(),
+        command: "command/slow".to_owned(),
+    });
+    let other = asked(&unit);
+    unit.service.cancel_run("other", other.run);
+    // Denied, it can be pressed again; going, a press starts nothing.
+    unit.service
+        .approve_run("checks", first.run, RunVerdict::Deny);
+    press(&unit, "slow");
+    let again = asked(&unit);
+    unit.service
+        .approve_run("checks", again.run, RunVerdict::Once);
+    wait_for(&unit, "the run going", |event| match event {
+        Event::Panel(PanelEvent::Running { going: true, .. }) => Some(()),
+        _ => None,
+    });
+    press(&unit, "slow");
+    wait_for(&unit, "the notice", |event| match event {
+        Event::Notice { text, .. } if text.contains("already running") => Some(()),
+        _ => None,
+    });
+    assert!(lock(&unit.service.panels.runs.waiting).is_empty());
+    // Once it ended, a press runs it again.
+    unit.service.cancel_run("checks", again.run);
+    ended_run(&unit);
+    wait_until("the command freed", &mut || {
+        lock(&unit.service.panels.runs.busy).is_empty()
+    });
+    press(&unit, "slow");
+    asked(&unit);
+    unit.service.stop_panels();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_ends_before_it_is_noted_going_leaves_nothing_going() {
+    let unit = unit_with(AutonomyLevel::Autonomous, &[("quick", &["true"], "check")]);
+    // The process ends while its start is still on the way.
+    *lock(&unit.service.panels.runs.pause) = std::time::Duration::from_millis(300);
+    press(&unit, "quick");
+    assert_eq!(ended_run(&unit)["status"], "succeeded");
+    wait_for(&unit, "the run ended", |event| match event {
+        Event::Panel(PanelEvent::Running { going: false, .. }) => Some(()),
+        _ => None,
+    });
+    // The press's work is done too.
+    wait_until("the press handled", &mut || {
+        unit.service.busy.load(Ordering::SeqCst) == 0
+    });
+    assert!(
+        lock(&unit.service.panels.runs.going).is_empty(),
+        "a run that ended is not left going"
+    );
+    // The approval card says what the command runs.
+    let unit = unit_with(
+        AutonomyLevel::GuideMe,
+        &[("ok", &["sh", "-c", "echo ok"], "check")],
+    );
+    press(&unit, "ok");
+    let ask = asked(&unit);
+    assert_eq!((ask.cwd, ask.timeout_s), (None, None));
+    assert!(ask.env.is_empty() && ask.scripts.is_empty());
+}

@@ -43,6 +43,8 @@ pipeui-surface = { workspace = true }
 # Their GPU profiles: the platform's backend per view, and the textures it
 # hands over, registered with the window's renderer.
 pipeui-sys = { workspace = true }
+# The project's ignore file, for the changes the panels' watch leaves out.
+ignore = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 # Mime types and part references, for the items a task works from and makes.

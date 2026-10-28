@@ -20,6 +20,10 @@ fn ask(run: u64) -> RunAsk {
         command: "command/t".to_owned(),
         title: "T".to_owned(),
         argv: vec!["t".to_owned()],
+        cwd: None,
+        env: Default::default(),
+        timeout_s: None,
+        scripts: Vec::new(),
         category: "check".to_owned(),
         can_remember: true,
     }
@@ -38,8 +42,15 @@ fn what_the_host_says_is_kept_until_the_screen_takes_it() {
     panels.apply(PanelEvent::Slices {
         panel: "a".to_owned(),
         slices: vec![("k".to_owned(), ModelSlice::Pending)],
+        generation: 0,
     });
     assert_eq!(panels.take_slices().len(), 1);
+    assert!(panels.take_slices().is_empty());
+    // Slices the host no longer keeps live are not kept here either.
+    panels.apply(PanelEvent::Untracked {
+        panel: "a".to_owned(),
+        keys: vec!["k".to_owned()],
+    });
     assert!(panels.take_slices().is_empty());
     panels.apply(PanelEvent::Created {
         panel: "a".to_owned(),
@@ -52,6 +63,7 @@ fn what_the_host_says_is_kept_until_the_screen_takes_it() {
         item: "k/1".to_owned(),
         slot: "s".to_owned(),
         picture: Err("x".to_owned()),
+        sha256: None,
     });
     assert_eq!(panels.take_pictures().len(), 1);
     panels.apply(PanelEvent::Model(Arc::new(ModelSnapshot::default())));

@@ -229,6 +229,7 @@ impl Pictures {
                 panel: panel.to_owned(),
                 item,
                 slot,
+                sha256: None,
             })
             .collect()
     }

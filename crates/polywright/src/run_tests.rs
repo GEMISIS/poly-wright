@@ -1383,8 +1383,10 @@ fn context_mcp_serves_the_store_to_a_run() {
     let args = ["context-mcp", "--project", dir, "--run", "task_1"];
     let outcome = run_with(&args, &FakeEnv::default(), seams);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    // A run with no desk is served the reads only.
+    assert!(outcome.out.contains("\"read_item\""), "{}", outcome.out);
     assert!(
-        outcome.out.contains("\"propose_create\""),
+        !outcome.out.contains("\"propose_create\""),
         "{}",
         outcome.out
     );
