@@ -90,7 +90,7 @@ pub(crate) fn snapshot(store: &Store) -> ModelSnapshot {
     // A catalog that can't be read describes the core kinds only.
     for def in store.catalog().unwrap_or_default().kinds() {
         let view = KindView {
-            schema: def.fields.clone(),
+            schema: def.view_schema(),
             policy: def.policy,
         };
         snapshot.kinds.insert(def.id.to_string(), view);

@@ -676,3 +676,54 @@ fn an_image_size_must_be_width_by_height_in_pixels() {
         assert!(error.contains(&format!("{bad:?}")), "{bad}: {error}");
     }
 }
+
+#[test]
+fn a_kinds_view_schema_shows_its_links_as_item_pickers() {
+    // A link to many: a list of pickers, after the fields in order.
+    let mut character = character();
+    character.fields = Some(json!({
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "x-order": ["name"]
+    }));
+    let schema = character.view_schema().unwrap();
+    assert_eq!(
+        schema["properties"]["scenes"],
+        json!({"type": "array", "items": {"type": "string", "format": "ref:scene"},
+               "x-link": true})
+    );
+    assert_eq!(schema["x-order"], json!(["name", "scenes"]));
+    // A link to one, described; one to any kind; a field of the same name
+    // wins.
+    let mut level = bare("level");
+    let link = |name: &str, kind: Option<KindId>, description: &str| RefDef {
+        name: name.into(),
+        kind,
+        many: false,
+        description: description.into(),
+    };
+    level.refs = vec![
+        link("tileset", Some(id("tileset")), "The tile set"),
+        link("anything", None, ""),
+        link("title", None, ""),
+    ];
+    level.fields = Some(json!({"properties": {"title": {"type": "string"}}}));
+    let schema = level.view_schema().unwrap();
+    assert_eq!(
+        schema["properties"]["tileset"],
+        json!({"type": "string", "format": "ref:tileset", "x-link": true,
+               "description": "The tile set"})
+    );
+    assert_eq!(schema["properties"]["anything"]["format"], json!("ref:"));
+    assert_eq!(schema["properties"]["title"], json!({"type": "string"}));
+    // With no fields, the links alone; with no links, the fields as they
+    // are; fields that are not an object, or whose properties are not, as
+    // they are.
+    level.fields = None;
+    assert_eq!(level.view_schema().unwrap()["type"], json!("object"));
+    assert_eq!(bare("plain").view_schema(), None);
+    level.fields = Some(json!(true));
+    assert_eq!(level.view_schema(), Some(json!(true)));
+    level.fields = Some(json!({"properties": 3}));
+    assert_eq!(level.view_schema(), Some(json!({"properties": 3})));
+}

@@ -100,7 +100,10 @@ fn mutations_outside_the_emits_list_are_dropped_and_reported() {
     assert_eq!(kept.mutations, [set_field()]);
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, ErrorCode::MutationNotPermitted);
-    assert_eq!(errors[0].expected.as_deref(), Some("SetField"));
+    assert_eq!(
+        errors[0].expected.as_deref(),
+        Some("SetField, AddLink, RemoveLink")
+    );
     assert_eq!(errors[0].actual.as_deref(), Some("DeleteItem"));
     assert_eq!(errors[0].at.pack.as_deref(), Some("ctl.field_edit"));
     // A pack that emits nothing may emit nothing.

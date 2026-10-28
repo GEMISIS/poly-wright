@@ -3,12 +3,16 @@
 //!
 //! The view draws the inputs once a pack that takes edits is attached
 //! ([`crate::ViewNeeds::edits`]) and the item's edit policy permits; the
-//! pack turns each reported edit into a `SetField`. Where the policy
+//! pack turns each reported edit into a `SetField`, or, for one of the
+//! item's links (a property its kind's view schema marks
+//! [`panel_spec::schema::LINK_MARK`]), into the `AddLink` and
+//! `RemoveLink` that make it point at what was picked. Where the policy
 //! refuses, the pack shows why instead, so a read-only item is never a
 //! mystery.
 
 use egui::Ui;
 use panel_spec::PackRef;
+use panel_spec::schema::LINK_MARK;
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, Region, ViewState};
 use serde_json::{Value, json};
 
@@ -63,20 +67,81 @@ fn set_texts(response: &ViewResponse) -> Vec<Mutation> {
         .collect()
 }
 
-/// `SetField` for each edit the view reported.
-fn set_fields(response: &ViewResponse) -> PackOutput {
-    PackOutput {
-        mutations: response
-            .edits
-            .iter()
-            .map(|edit| Mutation::SetField {
+/// `SetField` for each edit the view reported; for an edit of one of
+/// the item's links, the links added and removed.
+fn set_fields(cx: &PackCx<'_>, slice: &ModelSlice, response: &ViewResponse) -> PackOutput {
+    let mut mutations = Vec::new();
+    for edit in &response.edits {
+        match linked(cx, slice, edit) {
+            Some((link, now)) => mutations.extend(relink(edit, link, &now)),
+            None => mutations.push(Mutation::SetField {
                 item: edit.item.clone(),
                 path: edit.path.clone(),
                 value: edit.value.clone(),
-            })
-            .collect(),
+            }),
+        }
+    }
+    PackOutput {
+        mutations,
         ..PackOutput::default()
     }
+}
+
+/// When `edit` is of one of its item's links: the link's name and the
+/// keys it points at now.
+fn linked<'a>(
+    cx: &PackCx<'_>,
+    slice: &ModelSlice,
+    edit: &'a crate::view::FieldEdit,
+) -> Option<(&'a str, Vec<String>)> {
+    let (item, _) = single_item(slice)?;
+    let name = edit.path.trim_start_matches('/');
+    let schema = cx.host.kind_schema(&item.kind)?;
+    let mark = format!("/properties/{name}/{LINK_MARK}");
+    (schema.pointer(&mark) == Some(&Value::Bool(true)))
+        .then(|| (name, item.refs.get(name).cloned().unwrap_or_default()))
+}
+
+/// The links that make `link` of the edited item point at what the edit
+/// picked (a key, keys, or nothing) rather than `now`: each key dropped
+/// unlinked, each new one linked. A link to one is moved by linking the
+/// new key alone (the store lets go of the old), so one pick is one
+/// change.
+fn relink(edit: &crate::view::FieldEdit, link: &str, now: &[String]) -> Vec<Mutation> {
+    if let Value::String(key) = &edit.value
+        && !key.is_empty()
+    {
+        let moved = Mutation::AddLink {
+            from: edit.item.clone(),
+            link: link.to_owned(),
+            to: key.clone(),
+        };
+        return match now.contains(key) {
+            true => Vec::new(),
+            false => vec![moved],
+        };
+    }
+    let picked: Vec<String> = match &edit.value {
+        Value::Array(keys) => keys
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let dropped = now.iter().filter(|key| !picked.contains(key));
+    let added = picked.iter().filter(|key| !now.contains(key));
+    let unlink = dropped.map(|to| Mutation::RemoveLink {
+        from: edit.item.clone(),
+        link: link.to_owned(),
+        to: to.clone(),
+    });
+    let link_to = added.map(|to| Mutation::AddLink {
+        from: edit.item.clone(),
+        link: link.to_owned(),
+        to: to.clone(),
+    });
+    unlink.chain(link_to).collect()
 }
 
 /// The caption that tells why editing is off.
@@ -128,12 +193,12 @@ impl ControllerPack for FieldEdit {
 
     fn handle_input(
         &self,
-        _cx: &PackCx<'_>,
+        cx: &PackCx<'_>,
         _state: &mut ViewState,
-        _slice: &ModelSlice,
+        slice: &ModelSlice,
         response: &ViewResponse,
     ) -> PackOutput {
-        set_fields(response)
+        set_fields(cx, slice, response)
     }
 }
 
@@ -162,12 +227,12 @@ impl ControllerPack for TextEdit {
 
     fn handle_input(
         &self,
-        _cx: &PackCx<'_>,
+        cx: &PackCx<'_>,
         _state: &mut ViewState,
-        _slice: &ModelSlice,
+        slice: &ModelSlice,
         response: &ViewResponse,
     ) -> PackOutput {
-        let mut out = set_fields(response);
+        let mut out = set_fields(cx, slice, response);
         out.mutations.extend(set_texts(response));
         out
     }

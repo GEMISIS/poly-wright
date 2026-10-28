@@ -148,9 +148,10 @@ pub fn packs() -> Vec<PackSpec> {
         )),
         pack(
             "ctl.field_edit",
-            "Edit fields in place",
+            "Edit fields in place; a field named for one of the item's links (its kind's \
+             refs) is an item picker that relinks it",
             &["view.field_grid", "view.item_card"],
-            &[SetField],
+            &[SetField, AddLink, RemoveLink],
             Some(record()),
             object(json!({"fields": strings()}), &[]),
         ),

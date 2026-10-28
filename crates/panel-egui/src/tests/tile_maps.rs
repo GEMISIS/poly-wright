@@ -4,7 +4,7 @@
 //! `tiles` slot holds its tiles, as separate files or one atlas sheet.
 
 use egui::{Pos2, Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::slice::{Mutation, SlicePart};
 use serde_json::{Value, json};
 
@@ -357,6 +357,99 @@ fn the_canvas_picks_which_tile_of_a_set_to_paint() {
             Mutation::AddEditLayer { slot, .. } if slot == "tiles#3"
         )),
         "{changes:?}"
+    );
+}
+
+/// Run 6's level fields, its links among them.
+const LEVEL_FIELDS: &str = r#"
+panel_id: levels
+title: "Levels"
+layout: { single: fields }
+components:
+  - slot: fields
+    component: view.field_grid
+    bind: { item: "level/level-1" }
+    props: { fields: [title, tileset, soundtrack] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The level kind's schema as the worker hands it to views: its title
+/// field, and its links marked as such.
+fn level_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "tileset": {"type": "string", "format": "ref:tileset", "x-link": true},
+            "soundtrack": {"type": "string", "format": "ref:soundtrack", "x-link": true},
+        }
+    })
+}
+
+#[test]
+fn a_levels_links_are_picked_in_its_form() {
+    let mut host = host_with(separate_set());
+    host.schemas.insert("level".into(), level_schema());
+    let other = item("tileset", "cave-tiles", json!({"title": "Cave Tiles"}));
+    host.items.insert(other.key.clone(), other);
+    let track = item("soundtrack", "loop", json!({"title": "Lily Pad Loop"}));
+    host.items.insert(track.key.clone(), track);
+    let mut harness = harness_of(LEVEL_FIELDS, host);
+    // The tile set it links to is shown and can be changed.
+    let tileset = harness.get_by_role_and_label(Role::ComboBox, "Tileset");
+    assert_eq!(
+        tileset.accesskit_node().value().as_deref(),
+        Some("Pond Tiles")
+    );
+    tileset.click();
+    harness.run_ok();
+    harness
+        .get_all_by_label("Cave Tiles")
+        .last()
+        .unwrap()
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::AddLink {
+            from: "level/level-1".into(),
+            link: "tileset".into(),
+            to: "tileset/cave-tiles".into(),
+        }]
+    );
+    // None unlinks it.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Tileset")
+        .click();
+    harness.run_ok();
+    harness.get_by_label("None").click();
+    harness.run_ok();
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::RemoveLink {
+            from: "level/level-1".into(),
+            link: "tileset".into(),
+            to: "tileset/pond-tiles".into(),
+        }]
+    );
+    // A link with nothing linked yet is linked.
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Soundtrack")
+        .click();
+    harness.run_ok();
+    harness
+        .get_all_by_label("Lily Pad Loop")
+        .last()
+        .unwrap()
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::AddLink {
+            from: "level/level-1".into(),
+            link: "soundtrack".into(),
+            to: "soundtrack/loop".into(),
+        }]
     );
 }
 

@@ -4,6 +4,7 @@
 //! the item's own values so every kind still renders. Pure and unit-tested
 //! without a window.
 
+use panel_spec::schema::LINK_MARK;
 use serde_json::{Map, Value};
 
 /// What a field edits.
@@ -31,6 +32,10 @@ pub enum FieldKind {
         kind: String,
         /// Whether it is a list of items rather than one.
         many: bool,
+        /// Whether it is one of the item's links (marked
+        /// [`panel_spec::schema::LINK_MARK`]) rather than a field: its
+        /// value is what the link points at.
+        link: bool,
     },
     /// A nested object's fields (one level deep).
     Object(Vec<Field>),
@@ -271,12 +276,22 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
     if type_name == Some("array")
         && let Some(kind) = property.get("items").and_then(ref_kind)
     {
-        return FieldKind::Item { kind, many: true };
+        let link = property.get(LINK_MARK) == Some(&Value::Bool(true));
+        return FieldKind::Item {
+            kind,
+            many: true,
+            link,
+        };
     }
     if type_name == Some("string")
         && let Some(kind) = ref_kind(property)
     {
-        return FieldKind::Item { kind, many: false };
+        let link = property.get(LINK_MARK) == Some(&Value::Bool(true));
+        return FieldKind::Item {
+            kind,
+            many: false,
+            link,
+        };
     }
     match type_name {
         Some("string") => FieldKind::Text,

@@ -87,7 +87,7 @@ fn is_identity(spec: &str) -> bool {
 
 /// The title (what each row is), then the first few short fields of the
 /// items' kind, else of their values: no second title-like field, no
-/// prose, nothing a cell can't show.
+/// prose, no link, nothing a cell can't show.
 fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
     let Some(first) = items.first() else {
         return Vec::new();
@@ -111,7 +111,12 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
             .filter(|field| {
                 !field.multiline
                     && !is_identity(&field.key)
-                    && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
+                    && !matches!(
+                        field.kind,
+                        FieldKind::Unsupported
+                            | FieldKind::Object(_)
+                            | FieldKind::Item { link: true, .. }
+                    )
             })
             .map(|field| field.key),
     );

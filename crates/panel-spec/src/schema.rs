@@ -64,6 +64,13 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-widget",
 ];
 
+/// What marks a property of a kind's view schema (the schema hosts hand
+/// views, never one [`check`] is given) as one of the kind's links rather
+/// than a field: `{"type": "string", "format": "ref:<kind>", "x-link":
+/// true}` (an array of those for a link to many). A form shows it as an
+/// item picker, and a change to it is a link added or removed.
+pub const LINK_MARK: &str = "x-link";
+
 /// Keywords that constrain a value.
 pub const ASSERTIONS: &[&str] = &[
     "type",

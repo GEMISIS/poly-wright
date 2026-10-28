@@ -101,9 +101,10 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     let mut odd = crate::tests::FakeHost::brand();
     odd.schemas.insert(
         "brand_asset".into(),
-        json!({"type": "object", "x-order": ["status", "notes", "name", "meta", "size"],
+        json!({"type": "object", "x-order": ["status", "notes", "name", "meta", "set", "size"],
         "properties": {
             "status": {"enum": ["open", "done"]},
+            "set": {"type": "string", "format": "ref:tileset", "x-link": true},
             "notes": {"type": "string", "format": "textarea"},
             "name": {"type": "string"},
             "meta": {"type": "object", "properties": {"a": {"type": "string"}}},

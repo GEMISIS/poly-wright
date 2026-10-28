@@ -19,7 +19,7 @@ fn each_schema_property_becomes_the_field_that_edits_it() {
             "mood": {"enum": ["calm", "wild"]},
             "tags": {"type": "array", "items": {"enum": ["a", "b"]}},
             "friends": {"type": "array", "items": {"type": "string", "format": "ref:person"}},
-            "best": {"type": "string", "format": "ref:person"},
+            "best": {"type": "string", "format": "ref:person", "x-link": true},
             "notes": {"type": "array", "items": {"type": "string"}},
             "ratio": {"type": "number", "format": "unit:kg"},
             "blob": {"type": "array", "items": {"type": "object"}},
@@ -54,14 +54,16 @@ fn each_schema_property_becomes_the_field_that_edits_it() {
         by_key(&fields, "friends").kind,
         FieldKind::Item {
             kind: "person".into(),
-            many: true
+            many: true,
+            link: false
         }
     );
     assert_eq!(
         by_key(&fields, "best").kind,
         FieldKind::Item {
             kind: "person".into(),
-            many: false
+            many: false,
+            link: true
         }
     );
     assert_eq!(by_key(&fields, "notes").kind, FieldKind::Strings);

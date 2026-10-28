@@ -185,6 +185,26 @@ fn sync_drafts(state: &mut ComponentState, item: &SliceItem) {
     }
 }
 
+/// What `item` holds for `field`: its value, or for a link (see
+/// [`FieldKind::Item`]) the key it points at (the keys, for a link to
+/// many); null when there is none.
+fn stored(item: &SliceItem, field: &Field) -> Value {
+    match &field.kind {
+        FieldKind::Item {
+            link: true, many, ..
+        } => {
+            let keys = item.refs.get(&field.key).cloned().unwrap_or_default();
+            match many {
+                true => json!(keys),
+                false => keys.first().map_or(Value::Null, |key| json!(key)),
+            }
+        }
+        _ => lookup(&item.fields, &field.pointer)
+            .cloned()
+            .unwrap_or(Value::Null),
+    }
+}
+
 /// One form's drawing context.
 struct Grid<'a> {
     cx: &'a ViewCx<'a>,
@@ -200,9 +220,8 @@ impl Grid<'_> {
         self.state
             .get("draft")
             .and_then(|draft| draft.get(&field.pointer))
-            .or_else(|| lookup(&self.item.fields, &field.pointer))
             .cloned()
-            .unwrap_or(Value::Null)
+            .unwrap_or_else(|| stored(self.item, field))
     }
 
     /// Whether the user may edit `field`.
@@ -220,9 +239,7 @@ impl Grid<'_> {
 
     /// Remember the draft; when `commit`, report it as an edit.
     fn edited(&mut self, field: &Field, value: Value, commit: bool) {
-        let original = lookup(&self.item.fields, &field.pointer)
-            .cloned()
-            .unwrap_or(Value::Null);
+        let original = stored(self.item, field);
         self.state["draft"][&field.pointer] = value.clone();
         // What was sent for this version of the item is not sent again, so
         // a settle that lasts two frames makes one edit.
@@ -341,7 +358,7 @@ impl Grid<'_> {
                 let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
                 self.chips(ui, field, id, &labels, options, chosen);
             }
-            FieldKind::Item { kind, many } => {
+            FieldKind::Item { kind, many, .. } => {
                 let items = self.cx.host.pickable(kind);
                 self.item(ui, field, id, items, *many, current);
             }
