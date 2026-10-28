@@ -357,6 +357,24 @@ fn empty_pending_and_wrong_slices_say_so() {
     );
     let harness = grid(bench(ModelSlice::Value { value: json!([[]]) }));
     assert!(harness.query_by_label("Nothing here").is_some());
+    // A layout kept in a part not made yet says so; a made one that is
+    // empty, the panel's hint.
+    let bare = ModelSlice::Item {
+        item: item("level", "two", json!({})),
+    };
+    let harness = grid(bench_with(bare, json!({"part": "layout"})));
+    assert!(harness.query_by_label(crate::media::NOT_MADE).is_some());
+    let mut made = item("level", "three", json!({}));
+    made.parts.push(panel_spec::slice::SlicePart::made(
+        "layout",
+        "levels/three.json",
+        "application/json",
+    ));
+    let harness = grid(bench_with(
+        ModelSlice::Item { item: made },
+        json!({"part": "layout"}),
+    ));
+    assert!(harness.query_by_label("Nothing here").is_some());
 }
 
 #[test]

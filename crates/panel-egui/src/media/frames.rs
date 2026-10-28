@@ -23,7 +23,9 @@ use egui::{Rect, Sense, Stroke, TextureId, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::Value;
 
-use crate::media::{aspect, contained, file_of, is_made, note, picture_size, well};
+use crate::media::{
+    NOT_MADE, aspect, contained, file_of, is_made, note, picture_size, slot_file, well,
+};
 use crate::playback::{self, clock};
 use crate::states;
 use crate::theme::Theme;
@@ -167,6 +169,15 @@ pub fn frames_of(
             one(format!("{}#{index}", item.key), cell, tick)
         })
         .collect()
+}
+
+/// What a sprite with no frames says: that its sheet is not made yet, for
+/// one whose slot has no file; else the panel's hint.
+fn empty_hint<'a>(cx: &ViewCx<'a>, slice: &ModelSlice) -> &'a str {
+    match slot_file(slice, "image/") {
+        Some((_, part)) if !is_made(&part) => NOT_MADE,
+        _ => cx.empty_hint,
+    }
 }
 
 /// One frame's length at `fps`, in whole milliseconds, at least one.
@@ -360,7 +371,7 @@ impl ViewComponent for SpriteSheet {
         let shown = state_picker(ui, cx, slice, props, state);
         let frames = frames_of(ui, cx, slice, props, shown.as_deref());
         if frames.is_empty() {
-            states::empty(ui, cx.theme, cx.empty_hint);
+            states::empty(ui, cx.theme, empty_hint(cx, slice));
             return out;
         }
         let playing = (cx.needs.transport && cx.playback.playing)
@@ -431,7 +442,7 @@ impl ViewComponent for Animation {
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
         well(ui, cx.theme, rect);
         if frames.is_empty() {
-            note(ui, cx.theme, rect, cx.empty_hint);
+            note(ui, cx.theme, rect, empty_hint(cx, slice));
             return out;
         }
         // On its own it loops by the clock; with a transport it follows

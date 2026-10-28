@@ -20,8 +20,8 @@ use serde_json::Value;
 
 use crate::controls::{self, ButtonStyle};
 use crate::media::{
-    NO_PICTURE, aspect, badge, composite, contained, file_name, file_of, is_made, note,
-    picture_size, well,
+    NO_PICTURE, aspect, badge, composite, contained, file_name, is_made, note, picture_size,
+    slot_file, well,
 };
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
@@ -383,22 +383,11 @@ impl ViewComponent for ImageCanvas {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some((item, part)) = file_of(slice, "image/") else {
-            if matches!(slice, ModelSlice::Asset { .. }) {
-                // An item with no such part yet: nothing made.
-                show_picture(
-                    ui,
-                    cx,
-                    (None, None),
-                    ([0.0, 0.0], 1.0),
-                    NO_PICTURE,
-                    NO_PICTURE,
-                );
-            } else {
-                states::unsupported(ui, cx.theme, self.id(), slice);
-            }
+        let Some((item, part)) = slot_file(slice, "image/") else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
+        let part = part.as_ref();
         let layers = part
             .working
             .as_ref()

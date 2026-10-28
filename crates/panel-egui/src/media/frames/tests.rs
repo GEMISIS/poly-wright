@@ -108,7 +108,7 @@ fn a_sheet_is_cut_into_frames() {
     };
     item.parts[0].status = panel_spec::slice::PartStatus::Missing;
     let harness = strip(bench(ModelSlice::Asset { item, slot }, json!({})));
-    assert!(harness.query_by_label("Nothing here").is_some());
+    assert!(harness.query_by_label("Not made yet").is_some());
 }
 
 #[test]

@@ -232,7 +232,7 @@ fn a_sound_without_analysis_or_file_says_so() {
     let harness = audio(empty);
     assert!(harness.query_by_label(NO_WAVE).is_some());
     let harness = audio(ViewBench::new(sound(PartStatus::Missing)));
-    assert!(harness.query_by_label("No sound yet").is_some());
+    assert!(harness.query_by_label("Not made yet").is_some());
     let harness = audio(ViewBench::new(ModelSlice::Pending));
     assert!(harness.query_by_label("Working on it...").is_some());
     let harness = audio(ViewBench::new(ModelSlice::Collection { items: vec![] }));

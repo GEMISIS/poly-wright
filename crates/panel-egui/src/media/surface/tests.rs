@@ -60,7 +60,7 @@ fn a_video_shows_its_frame_leaves_room_for_a_player_and_has_a_timeline() {
         Video,
         ViewBench::new(file("clip", "film/a.mp4", "video/mp4", PartStatus::Missing)),
     );
-    assert!(harness.query_by_label("No video yet").is_some());
+    assert!(harness.query_by_label("Not made yet").is_some());
     assert!(surface_of(&harness).is_none());
     let harness = draw(Video, ViewBench::new(ModelSlice::Pending));
     assert!(harness.query_by_label("Working on it...").is_some());
@@ -107,7 +107,7 @@ fn a_model_shows_a_thumbnail_and_leaves_room_for_a_viewer() {
             PartStatus::Missing,
         )),
     );
-    assert!(harness.query_by_label("No model yet").is_some());
+    assert!(harness.query_by_label("Not made yet").is_some());
     let harness = draw(Model3d, ViewBench::new(ModelSlice::Pending));
     assert!(harness.query_by_label("Working on it...").is_some());
     let harness = draw(
