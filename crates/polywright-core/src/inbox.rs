@@ -63,7 +63,7 @@ pub fn read(root: &Path) -> io::Result<Vec<InboxEntry>> {
 ///
 /// When the file can't be written.
 pub fn append(root: &Path, entry: &InboxEntry) -> io::Result<()> {
-    let line = serde_json::to_string(entry).map_err(io::Error::other)?;
+    let line = serde_json::to_string(entry).expect("an inbox entry serializes");
     append_line(&inbox_path(root), &line)
 }
 
@@ -104,7 +104,7 @@ pub fn retarget(root: &Path, id: &str, target: &str) -> io::Result<Option<InboxE
 fn rewrite(root: &Path, entries: &[InboxEntry]) -> io::Result<()> {
     let mut text = String::new();
     for entry in entries {
-        text.push_str(&serde_json::to_string(entry).map_err(io::Error::other)?);
+        text.push_str(&serde_json::to_string(entry).expect("an inbox entry serializes"));
         text.push('\n');
     }
     write_atomic(&inbox_path(root), text.as_bytes())

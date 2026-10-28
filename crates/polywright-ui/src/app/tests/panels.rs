@@ -79,13 +79,20 @@ fn asset(id: &str, title: &str) -> SliceItem {
 
 /// A loaded rig showing `panel`, the workspace listing it.
 fn rig_with(panel: HostedPanel) -> Rig {
+    rig_in(false, panel, BRAND)
+}
+
+/// A loaded rig, with a web host when `web`, showing `panel` made from
+/// `yaml`.
+fn rig_in(web: bool, panel: HostedPanel, yaml: &str) -> Rig {
     let mut rig = Setup {
         size: eframe::egui::vec2(1280.0, 1400.0),
+        web,
         ..Setup::default()
     }
     .build()
     .loaded();
-    let doc = serde_json::to_string(&panel_spec::from_yaml::<Value>(BRAND).unwrap()).unwrap();
+    let doc = serde_json::to_string(&panel_spec::from_yaml::<Value>(yaml).unwrap()).unwrap();
     rig.emit(Event::Workspace(WorkspaceManifest {
         views: vec![view("brand", "Brand Assets", &doc, true)],
     }));
@@ -365,4 +372,54 @@ fn approvals_runs_and_refusals_have_their_controls() {
     assert_eq!(rig.label_count(&format!("{STOP} Tests")), 0);
     rig.click("Dismiss");
     assert!(!rig.has_label("That asset is locked."));
+}
+
+/// A panel that is one web view of a project page.
+const SITE: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: main
+components:
+  - slot: main
+    component: view.web
+    props: { entry: site/index.html }
+";
+
+#[test]
+fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(SITE).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let rig = rig_in(true, panel.clone(), SITE);
+    let frames = rig.web.pipe_frames.lock().unwrap();
+    let shown = frames
+        .iter()
+        .flat_map(|frame| frame.surfaces.iter())
+        .find(|surface| surface.page.key == "brand:main")
+        .expect("the page is shown");
+    assert_eq!(
+        shown.page.source,
+        pipeui_web::Source::Site {
+            dir: "site".to_owned(),
+            page: "index.html".to_owned(),
+            live: true,
+        }
+    );
+    drop(frames);
+    // Without a web host it says it is not available; an entry with no
+    // folder is served from the project root.
+    let rig = rig_in(false, panel, SITE);
+    assert!(rig.web.pipe_frames.lock().unwrap().is_empty());
+    let placed = panel_egui::view::SurfacePlacement {
+        component: "main".to_owned(),
+        kind: panel_egui::view::SurfaceKind::Web,
+        source: "index.html".to_owned(),
+        slot: None,
+        rect: eframe::egui::Rect::ZERO,
+    };
+    let page = crate::screens::project::panels::web_page(std::path::Path::new("/p"), "x", &placed);
+    assert!(matches!(page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
 }

@@ -98,9 +98,6 @@ impl PanelViews {
     /// Before the window draws: take what the worker reported since the
     /// last frame.
     pub(crate) fn sync(&mut self, egui: &Context, panels: &mut Panels) {
-        // Panels host no web pages in this build: what pages reported has
-        // no element to show it.
-        drop(crate::web::take_page_problems(egui));
         if panels.take_changed() {
             self.listed(&panels.listed);
         }
@@ -238,17 +235,52 @@ fn handle(
             state,
         }));
     }
-    let p = colors(ui);
+    let live = crate::web::state(ui.ctx(), |web| web.live);
     for surface in &out.surfaces {
-        if matches!(surface.kind, SurfaceKind::Web | SurfaceKind::Preview) {
-            ui.painter().text(
-                surface.rect.center(),
-                Align2::CENTER_CENTER,
-                NOT_AVAILABLE,
-                Text::Caption.font(),
-                p.text_tertiary,
-            );
+        match (surface.kind, live) {
+            (SurfaceKind::Web, true) => {
+                let page = web_page(&ctx.project.root, panel, surface);
+                crate::web::show_pipe(ui, panel, page, surface.rect);
+            }
+            (SurfaceKind::Web | SurfaceKind::Preview, _) => {
+                let p = colors(ui);
+                ui.painter().text(
+                    surface.rect.center(),
+                    Align2::CENTER_CENTER,
+                    NOT_AVAILABLE,
+                    Text::Caption.font(),
+                    p.text_tertiary,
+                );
+            }
+            (SurfaceKind::Video | SurfaceKind::Model, _) => {}
         }
+    }
+}
+
+/// The page a `view.web` component shows: its entry, a project file,
+/// served read-only with its folder as a site and reloaded when it
+/// changes. It has no bridge to the model in this build.
+pub(crate) fn web_page(
+    root: &std::path::Path,
+    panel: &str,
+    surface: &panel_egui::view::SurfacePlacement,
+) -> pipeui_web::WebPage {
+    let (dir, page) = match surface.source.rsplit_once('/') {
+        Some((dir, page)) => (dir.to_owned(), page.to_owned()),
+        None => (String::new(), surface.source.clone()),
+    };
+    pipeui_web::WebPage {
+        key: format!("{panel}:{}", surface.component),
+        root: root.to_path_buf(),
+        source: pipeui_web::Source::Site {
+            dir,
+            page,
+            live: true,
+        },
+        files: Vec::new(),
+        network: Vec::new(),
+        ports: pipeui_web::Ports::default(),
+        seeds: Vec::new(),
     }
 }
 

@@ -336,7 +336,7 @@ impl ProjectScreen {
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
         self.ui_state.watch = shell.prefs.agents;
         self.open_landed_panel(ui.ctx());
-        web::before(ui.ctx(), self, shell.prefs);
+        web::before(ui.ctx(), self);
         self.panels.sync(ui.ctx(), &mut self.model.panels);
         let mut ctx = Ctx {
             project: &self.project,

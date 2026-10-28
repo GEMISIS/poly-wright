@@ -7,15 +7,13 @@
 //! do a live app view fed a descriptor and frames, and a whole panel fed
 //! its elements' values.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{Id, Ui};
 use pipeui_core::engine::{ElementEvent, Update};
 use pipeui_core::open::OpenRequest;
 use pipeui_core::payload::{Payload, Signal};
-use pipeui_core::wellknown::SURFACE;
-use pipeui_egui::{FrameHost, ImageCache, PanelView};
+use pipeui_egui::{ImageCache, PanelView};
 use serde_json::{Value, json};
 
 use crate::screens::project::preview_host::{self as host, PipeHost, Place};
@@ -53,9 +51,9 @@ type Kept = Arc<Mutex<Option<(String, PanelView)>>>;
 
 /// Draw the Mermaid `source`, keeping its view under `key`, with paths
 /// under `root`. Returns what the user asked to open this frame.
-pub(crate) fn show(ui: &mut Ui, key: Id, source: &str, root: &Path) -> Vec<OpenRequest> {
+pub(crate) fn show(ui: &mut Ui, key: Id, source: &str) -> Vec<OpenRequest> {
     let graph = json!({"kind": "graph", "source": source, "fit": true});
-    show_element(ui, key, &graph, root)
+    show_element(ui, key, &graph)
 }
 
 /// Draw the pipeui graph `graph` (a [`pipeui_core::wellknown::GRAPH`]
@@ -68,7 +66,7 @@ pub(crate) fn show_graph(ui: &mut Ui, key: Id, graph: &Value, height: u32) -> Op
         graph,
     );
     let values = [("shown", "value", value)];
-    let events = show_panel(ui, key, &document(&element), Path::new(""), &values, None);
+    let events = show_panel(ui, key, &document(&element), &values);
     events
         .into_iter()
         .filter(|event| event.port == "click")
@@ -81,9 +79,9 @@ pub(crate) fn show_graph(ui: &mut Ui, key: Id, graph: &Value, height: u32) -> Op
 /// sink, such as a graph or a tree), keeping its view under `key`, with
 /// paths under `root`. Returns what the user asked to open this frame.
 /// Panics when `element` doesn't compile.
-fn show_element(ui: &mut Ui, key: Id, element: &Value, root: &Path) -> Vec<OpenRequest> {
+fn show_element(ui: &mut Ui, key: Id, element: &Value) -> Vec<OpenRequest> {
     let catalog = polywright_core::pipe_catalog::catalog();
-    let events = show_panel(ui, key, &document(element), root, &[], None);
+    let events = show_panel(ui, key, &document(element), &[]);
     let targets = catalog.open_targets();
     let opened = events.into_iter().filter(|event| event.port == "open");
     opened
@@ -92,16 +90,14 @@ fn show_element(ui: &mut Ui, key: Id, element: &Value, root: &Path) -> Vec<OpenR
 }
 
 /// Draw the panel `doc`, keeping its view under `key`, with paths under
-/// `root`, each of `values` (node, port, payload) on its element's port,
-/// and live app views' frames from `frames`. Returns what it emitted this
-/// frame. Panics when `doc` doesn't compile.
+/// `root`, and each of `values` (node, port, payload) on its element's
+/// port. Returns what it emitted this frame. Panics when `doc` doesn't
+/// compile.
 fn show_panel(
     ui: &mut Ui,
     key: Id,
     doc: &Value,
-    root: &Path,
     values: &[(&str, &str, Payload)],
-    frames: Option<&mut dyn FrameHost>,
 ) -> Vec<ElementEvent> {
     let catalog = polywright_core::pipe_catalog::catalog();
     let kept: Kept = ui.data_mut(|data| data.get_temp_mut_or_default::<Kept>(key).clone());
@@ -127,17 +123,10 @@ fn show_panel(
     let (_, view) = kept.as_mut().expect("made above");
     let mut images = ImageCache::new();
     let mut host = PipeHost {
-        place: Place {
-            panel: "preview",
-            folder: "",
-            root,
-            allowed: &[],
-            catalog: &catalog,
-        },
+        place: Place { panel: "preview" },
         images: &mut images,
         controls: PipeControls,
         theme: host::theme(ui.ctx()),
-        frames: frames.map(|frames| frames as &mut dyn FrameHost),
     };
     view.show(ui, &mut host)
 }
@@ -145,33 +134,14 @@ fn show_panel(
 /// Draw the Mermaid `source` as the app does, for the gallery.
 pub fn preview(ui: &mut Ui, source: &str) {
     let key = Id::unique(("polywright-graph-preview", source));
-    show(ui, key, source, Path::new(""));
+    show(ui, key, source);
 }
 
 /// Draw the pipeui `element`, its data in its props (a tree's `source`),
 /// as a panel does, for the gallery. Panics when it doesn't compile.
 pub fn element_preview(ui: &mut Ui, element: &Value) {
     let key = Id::unique(("polywright-element-preview", element.to_string()));
-    show_element(ui, key, element, Path::new(""));
-}
-
-/// Draw the `live_view` `element` showing the live view `src` (a surface
-/// descriptor) with frames from `frames`, as a panel does, for the
-/// gallery. Panics when it doesn't compile.
-pub fn live_view_preview(ui: &mut Ui, element: &Value, src: &Value, frames: &mut dyn FrameHost) {
-    let mut element = element.clone();
-    element["id"] = json!("shown");
-    let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview", "ui": element});
-    let key = Id::unique(("polywright-live-view-preview", doc.to_string()));
-    let src = Payload::json_as(pipeui_egui::decode::mime(SURFACE), src);
-    show_panel(
-        ui,
-        key,
-        &doc,
-        Path::new(""),
-        &[("shown", "src", src)],
-        Some(frames),
-    );
+    show_element(ui, key, element);
 }
 
 /// Draw the panel `doc`, each of `values` (node, port, JSON) on its
@@ -186,7 +156,7 @@ pub fn panel_preview(ui: &mut Ui, doc: &Value, values: &[(&str, &str, Value)]) {
         .scope_id()
         .with(("polywright-panel-preview", doc.to_string()));
     pipeui_egui::page::scroll(ui, key, |ui| {
-        show_panel(ui, key, doc, Path::new(""), &values, None);
+        show_panel(ui, key, doc, &values);
     });
 }
 

@@ -25,7 +25,7 @@ fn a_node_s_link_opens_its_file() {
     let mut harness = crate::tests::themed(
         |ui, bench: &mut Bench| {
             let key = Id::unique("polywright-graph-test");
-            let opened = show(ui, key, &bench.source.clone(), Path::new("/p"));
+            let opened = show(ui, key, &bench.source.clone());
             bench.opened.extend(opened);
         },
         bench,
@@ -76,7 +76,7 @@ fn a_graph_already_being_drawn_waits_a_frame() {
         move |ui, opened: &mut Option<usize>| {
             let kept: Kept = ui.data_mut(|data| data.get_temp_mut_or_default::<Kept>(key).clone());
             let _held = kept.try_lock().expect("free");
-            *opened = Some(show(ui, key, LINKED, Path::new("/p")).len());
+            *opened = Some(show(ui, key, LINKED).len());
         },
         None,
     );
@@ -85,45 +85,16 @@ fn a_graph_already_being_drawn_waits_a_frame() {
     assert!(harness.query_by_label("Node API").is_none(), "not drawn");
 }
 
-/// One 2×1 frame for surface `s1`.
-struct OneFrame(Vec<u8>);
-
-impl FrameHost for OneFrame {
-    fn frame(&mut self, surface: &str) -> Option<pipeui_egui::Frame<'_>> {
-        let image = pipeui_egui::CpuImage {
-            rgba: &self.0,
-            stride: 8,
-            base: 0,
-            damage: &[],
-        };
-        let frame = pipeui_egui::Frame {
-            size: [2, 1],
-            version: 1,
-            dropped: 0,
-            image: pipeui_egui::FrameImage::Cpu(image),
-        };
-        (surface == "s1").then_some(frame)
-    }
-}
-
 #[test]
-fn the_gallery_s_preview_draws_a_live_live_view() {
-    let src = json!({
-        "surface": "s1", "panel": "preview", "producer": "game", "profile": "file",
-        "width": 2, "height": 1, "scale": 1.0, "format": "rgba8", "generation": 1,
-        "status": "live", "title": "Spinner"
-    });
-    let element = json!({"kind": "live_view", "height": 200, "placeholder": "Press Run"});
-    let mut harness = crate::tests::themed(
-        move |ui, frames: &mut OneFrame| live_view_preview(ui, &element, &src, frames),
-        OneFrame(vec![255; 8]),
-    );
+fn a_preview_shows_surfaces_and_unknown_elements_as_placeholders() {
+    let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview",
+        "ui": {"kind": "column", "children": [
+            {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120}
+        ]}});
+    let mut harness = crate::tests::themed(move |ui, _: &mut ()| panel_preview(ui, &doc, &[]), ());
     harness.run();
-    assert!(harness.query_by_label("Spinner: Live").is_some());
-    assert!(
-        harness.query_by_label("Press Run").is_none(),
-        "the frame shows"
-    );
+    let note = crate::screens::project::preview_host::placeholder_note("video");
+    assert!(harness.query_by_label_contains(&note).is_some());
 }
 
 /// A panel built to run off the side of a narrow page, with the table's

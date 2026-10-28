@@ -369,9 +369,8 @@ impl PolyWrightApp {
         }
     }
 
-    /// Tell the web host what the frame showed, hand its pages what their
-    /// elements were given, and take what they emitted. While a page has
-    /// the keyboard, no egui text field keeps it.
+    /// Tell the web host what the frame showed. While a page has the
+    /// keyboard, no egui text field keeps it.
     fn web(&mut self, ctx: &egui::Context, window: &eframe::Frame, now: f64) {
         let Some(host) = self.services.web_panels.as_mut() else {
             return;
@@ -381,28 +380,12 @@ impl PolyWrightApp {
         }
         let frame = web::frame(ctx, now);
         web::failed(ctx, host.sync(window, &frame));
-        // What the elements were given goes to their pages, what the pages
-        // emitted goes to the elements next frame, and changed files reload
-        // the sites serving them.
-        let (deliveries, files) = web::state(ctx, |web| {
-            let deliveries = std::mem::take(&mut web.deliveries);
-            (deliveries, std::mem::take(&mut web.files_changed))
-        });
-        for (key, port, signal) in &deliveries {
-            if let Err(why) = host.deliver(key, port, signal) {
-                tracing::debug!(%key, %port, %why, "a web view was not given a signal");
-            }
-        }
-        let emitted = host.drain();
-        if !emitted.is_empty() {
-            web::emitted(ctx, emitted);
-            ctx.request_repaint();
-        }
-        let problems = host.take_page_problems();
-        if !problems.is_empty() {
-            web::page_problems(ctx, problems);
-            ctx.request_repaint();
-        }
+        // Changed files reload the sites serving them. Panels' web views
+        // have no bridge in this build, so nothing is delivered to their
+        // pages and what they emit or report goes nowhere.
+        let files = web::state(ctx, |web| std::mem::take(&mut web.files_changed));
+        drop(host.drain());
+        drop(host.take_page_problems());
         if !files.is_empty() {
             host.files_changed(&files);
         }
