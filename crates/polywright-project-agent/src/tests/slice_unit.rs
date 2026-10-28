@@ -273,6 +273,9 @@ type = "number"
         unread["character"].iter().collect::<Vec<_>>(),
         ["hop_strength"]
     );
+    // Kinds that can't be read tune nothing.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.tunable_fields().is_empty());
 }
 
 /// A plan with `items`, `code` and `media`, approved.
@@ -1214,11 +1217,15 @@ states = [{ name = "idle", frames = 4 }]
         "application/json",
         index.as_bytes(),
     ));
+    let mut png = Vec::new();
+    image::RgbaImage::new(64, 32)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
     hero.parts.push(super::kinds::part(
         "sprite",
         "art/frog-sprite.png",
         "image/png",
-        b"png",
+        &png,
     ));
     rig.store.inner.save_item(&hero).unwrap();
     let mut record = approved(json!({
@@ -1243,7 +1250,7 @@ states = [{ name = "idle", frames = 4 }]
         [
             "- character/frog's sprite: art/frog-sprite.json (application/json), its index: \
              {\"states\":[{\"frames\":[{\"x\":0,\"y\":0}],\"name\":\"idle\"}]}; \
-             art/frog-sprite.png (image/png)"
+             art/frog-sprite.png (image/png, 64x32)"
         ]
     );
     assert_eq!(landed.missing, ["- track/loop: failed: no model"]);

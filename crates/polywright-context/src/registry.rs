@@ -624,7 +624,8 @@ impl ModelInfo for Store {
     }
 
     fn file_part(&self, path: &str) -> Option<(String, String)> {
-        let items = self.backend().load_all_items().ok()?;
+        // A store that can't be read holds no item's part.
+        let items = self.backend().load_all_items().unwrap_or_default();
         items.iter().find_map(|item| {
             let part = item.parts.iter().find(|part| part.path.as_str() == path)?;
             Some((item.key().to_string(), part.slot.clone()))

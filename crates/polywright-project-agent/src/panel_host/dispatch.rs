@@ -71,7 +71,7 @@ impl Going {
     pub(crate) fn claim(
         &self,
         key: &ActionKey,
-        live: impl Fn(&TaskId) -> bool,
+        live: &dyn Fn(&TaskId) -> bool,
     ) -> Result<(), String> {
         let mut going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         going.retain(|_, claim| claim.as_ref().is_none_or(|(task, _)| live(task)));
@@ -180,7 +180,7 @@ impl Service {
         };
         let key = ask.key();
         let going = &self.panels.going;
-        if let Err(title) = going.claim(&key, live) {
+        if let Err(title) = going.claim(&key, &live) {
             return Ok(Dispatched::Going(title));
         }
         let (task, started) = self
@@ -369,11 +369,11 @@ mod tests {
             vec!["sprite/beetle".into()],
             Some("sheet".into()),
         );
-        assert_eq!(going.claim(&frog, |_| true), Ok(()));
+        assert_eq!(going.claim(&frog, &|_| true), Ok(()));
         // A second press while the first is starting starts nothing.
-        assert_eq!(going.claim(&frog, |_| true), Err("painter".to_owned()));
+        assert_eq!(going.claim(&frog, &|_| true), Err("painter".to_owned()));
         // Another context goes on its own.
-        assert_eq!(going.claim(&beetle, |_| true), Ok(()));
+        assert_eq!(going.claim(&beetle, &|_| true), Ok(()));
         going.release(&beetle);
         going.started(
             &frog,
@@ -381,11 +381,11 @@ mod tests {
             "painter on sprite/frog".to_owned(),
         );
         assert_eq!(
-            going.claim(&frog, |_| true),
+            going.claim(&frog, &|_| true),
             Err("painter on sprite/frog".to_owned())
         );
         // Once its task ended, the key is free again.
-        assert_eq!(going.claim(&frog, |_| false), Ok(()));
-        assert_eq!(going.claim(&beetle, |_| true), Ok(()));
+        assert_eq!(going.claim(&frog, &|_| false), Ok(()));
+        assert_eq!(going.claim(&beetle, &|_| true), Ok(()));
     }
 }

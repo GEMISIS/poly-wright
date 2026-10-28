@@ -170,6 +170,25 @@ components:
 }
 
 #[test]
+fn a_sprite_s_frames_with_no_sprite_picked_draw_no_controls() {
+    let yaml = r#"
+panel_id: hero
+title: "Hero"
+layout: { single: strip }
+selections:
+  sprite: { kind: sprite }
+components:
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: [$sprite, frames] }
+    controllers: [ctl.sprite_frames]
+"#;
+    let harness = panel_harness(view_of(yaml, None), sprite_host(), egui::vec2(600.0, 400.0));
+    assert!(harness.query_by_label(PICK).is_none());
+    assert!(harness.query_by_label("Move earlier").is_none());
+}
+
+#[test]
 fn the_first_frame_cannot_move_earlier_nor_the_last_later() {
     let yaml = r#"
 panel_id: hero

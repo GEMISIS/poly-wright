@@ -573,8 +573,8 @@ mod tests {
         assert_eq!(agent_state(&tasks, "coder"), Some(ActionState::Waiting));
         assert_eq!(agent_state(&tasks, "painter"), Some(ActionState::Done));
         assert_eq!(agent_state(&tasks, "nobody"), None);
-        let newest = newest_task(&tasks, "coder").map(|task| &task.status);
-        assert!(matches!(newest, Some(TaskStatus::NeedsAttention { .. })));
+        let newest = newest_task(&tasks, "coder").map(|task| task.created_at);
+        assert_eq!(newest, Some(tasks[0].created_at));
     }
 
     fn record() -> TaskRecord {

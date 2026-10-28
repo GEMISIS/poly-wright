@@ -219,10 +219,11 @@ fn files_a_prompt_names_have_a_folder_and_an_extension() {
 
 #[test]
 fn a_frames_view_on_a_bare_file_an_item_owns_is_noted_with_the_item() {
-    let yaml = "panel_id: p\ntitle: P\nlayout: {split: {direction: horizontal, a: a, b: b}}\n\
+    let yaml = "panel_id: p\ntitle: P\nlayout: {grid: {rows: 1, cols: 3, cells: [a, b, c]}}\n\
                 components:\n  - slot: a\n    component: view.animation\n    bind: {item: \
                 file/art/hero.png, asset: content}\n  - slot: b\n    component: view.animation\n    \
-                bind: {item: file/art/other.png, asset: content}\n";
+                bind: {item: file/art/other.png, asset: content}\n  - slot: c\n    component: \
+                view.animation\n    bind: {item: game.sprite/hero, asset: frames}\n";
     let spec = parse_panel(yaml).unwrap();
     let model = model()
         .with_kind(
@@ -232,6 +233,7 @@ fn a_frames_view_on_a_bare_file_an_item_owns_is_noted_with_the_item() {
         )
         .with_item("file/art/hero.png")
         .with_item("file/art/other.png")
+        .with_item("game.sprite/hero")
         .with_file_part("art/hero.png", "game.sprite/hero", "frames");
     let found = validate_all(
         &spec,

@@ -425,6 +425,35 @@ fn an_invoke_whose_slice_selection_is_its_bound_item_asks_about_it_once() {
 }
 
 #[test]
+fn an_invoke_on_a_list_asks_about_its_items_and_its_selection_once_each() {
+    // On a list, the button isn't about one item: it asks about the
+    // list's items, the picked one among them only once.
+    let yaml = HEADER_INVOKE
+        .replace(
+            "  - controllers: [{ pack: ctl.invoke, agent: maker, slice: $asset, label: \"Make it\", prompt: \"Go\" }]\n",
+            "  - component: view.agent_status\n    bind: { item: agent/maker }\n",
+        )
+        .replace(
+            "controllers: [{ pack: ctl.select, into: asset }]",
+            "controllers: [{ pack: ctl.select, into: asset }, { pack: ctl.invoke, agent: maker, \
+             slice: $asset, label: \"Make it\", prompt: \"Go\" }]",
+        );
+    let mut harness = run(&yaml, FakeHost::brand(), None);
+    harness.run_ok();
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert!(!out.invokes[0].only);
+    let all = FakeHost::brand()
+        .items
+        .keys()
+        .filter(|key| key.starts_with("brand_asset/"))
+        .count();
+    assert_eq!(out.invokes[0].items.len(), all);
+}
+
+#[test]
 fn a_header_invoke_asks_about_the_items_its_slice_selection_holds() {
     let mut harness = run(HEADER_INVOKE, FakeHost::brand(), None);
     harness.run_ok();

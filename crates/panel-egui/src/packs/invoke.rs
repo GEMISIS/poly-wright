@@ -219,7 +219,7 @@ fn live_button(
 /// key or by a selection): its key, or the selection's name as `$name`.
 fn bound_one<'a>(cx: &'a PackCx<'_>) -> Option<&'a ItemRef> {
     match &cx.binding?.source {
-        Source::Item(item) | Source::Field { item, .. } => Some(item),
+        Source::Item(item) => Some(item),
         _ => None,
     }
 }

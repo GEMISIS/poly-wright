@@ -132,9 +132,11 @@ pub(crate) fn code_files(root: &Path) -> Vec<String> {
     let mut files: Vec<String> = walk
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-        .filter_map(|entry| {
-            let path = entry.path().strip_prefix(root).ok()?;
-            Some(path.to_string_lossy().replace('\\', "/"))
+        .map(|entry| {
+            // The walk is of `root`: every path it finds is under it.
+            let path = entry.path();
+            let path = path.strip_prefix(root).unwrap_or(path);
+            path.to_string_lossy().replace('\\', "/")
         })
         .collect();
     files.sort();
@@ -196,7 +198,7 @@ pub(crate) fn missing(root: &Path) -> Vec<Missing> {
 /// extension, then the shortest.
 pub(crate) fn closest(wanted: &str, files: &[String]) -> Option<String> {
     let path = Path::new(wanted);
-    let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
+    let stem = path.file_stem()?.to_string_lossy().to_ascii_lowercase();
     let folder = path.parent();
     let ext = path.extension();
     let alike = files.iter().filter(|file| {
