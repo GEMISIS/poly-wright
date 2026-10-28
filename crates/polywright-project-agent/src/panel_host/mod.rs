@@ -69,7 +69,7 @@ use frames::Frames;
 pub(crate) use jobs::Jobs;
 use jobs::Lane;
 pub(crate) use load::snapshot;
-use media::Media;
+use media::{Ask, Media};
 use previews::Previews;
 use runs::Runs;
 use session::Sessions;
@@ -517,14 +517,39 @@ impl Service {
             } => self.spawn(Box::new(move |service| {
                 service.preview_command(&panel, &command, &source);
             })),
-            media @ (PanelCommand::LoadPicture { .. }
-            | PanelCommand::LoadFrame { .. }
-            | PanelCommand::LoadLayer { .. }
-            | PanelCommand::LoadTrack { .. }) => {
-                if let Some((panel, ask)) = media::Ask::of(media) {
-                    self.load_media(panel, ask);
-                }
+            PanelCommand::LoadPicture {
+                panel,
+                item,
+                slot,
+                sha256,
+            } => self.load_media(panel, Ask::Picture { item, slot, sha256 }),
+            PanelCommand::LoadFrame {
+                panel,
+                item,
+                slot,
+                at_ms,
+                sha256,
+            } => {
+                let ask = Ask::Frame {
+                    item,
+                    slot,
+                    at_ms,
+                    sha256,
+                };
+                self.load_media(panel, ask);
             }
+            PanelCommand::LoadLayer {
+                panel,
+                item,
+                slot,
+                layer,
+            } => self.load_media(panel, Ask::Layer { item, slot, layer }),
+            PanelCommand::LoadTrack {
+                panel,
+                item,
+                slot,
+                sha256,
+            } => self.load_media(panel, Ask::Track { item, slot, sha256 }),
         }
     }
 

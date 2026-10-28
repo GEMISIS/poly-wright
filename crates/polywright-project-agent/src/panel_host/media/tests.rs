@@ -116,21 +116,3 @@ fn a_decode_with_a_bug_still_answers_every_asker() {
     // Nothing is left waiting: the next ask decodes again.
     assert_eq!(service.panels.media.asked(), 0);
 }
-
-#[test]
-fn only_media_commands_are_media_asks() {
-    let cancel = PanelCommand::Cancel {
-        panel: "a".to_owned(),
-        run: 1,
-    };
-    assert_eq!(Ask::of(cancel), None);
-    let layer = PanelCommand::LoadLayer {
-        panel: "a".to_owned(),
-        item: "art/a".to_owned(),
-        slot: "content".to_owned(),
-        layer: "l".to_owned(),
-    };
-    let (panel, ask) = Ask::of(layer).unwrap();
-    assert_eq!(panel, "a");
-    assert!(matches!(ask, Ask::Layer { .. }));
-}

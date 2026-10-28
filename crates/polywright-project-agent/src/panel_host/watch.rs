@@ -88,10 +88,9 @@ pub(crate) struct Noise {
 impl Noise {
     /// The noise of the project at `root`.
     pub(crate) fn of(root: &Path) -> Self {
-        let (gitignore, error) = Gitignore::new(root.join(GITIGNORE));
-        if let Some(error) = error {
-            tracing::trace!(%error, "the project's .gitignore wasn't read");
-        }
+        // A project with no .gitignore (or one that can't be read) ignores
+        // only the built-in folders: what was read is kept either way.
+        let (gitignore, _unread) = Gitignore::new(root.join(GITIGNORE));
         Self { gitignore }
     }
 

@@ -178,8 +178,8 @@ fn a_preview_waits_for_its_approval_and_closes_with_the_project() {
     assert_eq!(opened, ask.run);
     assert!(unit.service.panels.previews.surface(ask.run).is_some());
     assert!(format!("{:?}", unit.service.panels.previews).contains(&ask.run.to_string()));
-    unit.service.stop_panels();
-    assert_eq!(unit.service.panels.previews.surface(ask.run), None);
+    // Stopped, its run's end closes its preview.
+    unit.service.cancel_run("play", ask.run);
     let closed = wait_for(&unit, "the preview closed", |event| match event {
         Event::Panel(PanelEvent::Preview {
             run, surface: None, ..
@@ -187,6 +187,16 @@ fn a_preview_waits_for_its_approval_and_closes_with_the_project() {
         _ => None,
     });
     assert_eq!(closed, ask.run);
+    // The project closing closes every preview still open.
+    press(&unit);
+    let again = wait_for(&unit, "the next approval", |event| match event {
+        Event::Panel(PanelEvent::Approval { ask, .. }) => Some(ask.run),
+        _ => None,
+    });
+    unit.service.approve_run("play", again, RunVerdict::Once);
+    assert!(preview(&unit, "the next preview").is_some());
+    unit.service.stop_panels();
+    assert_eq!(unit.service.panels.previews.surface(again), None);
 }
 
 #[cfg(unix)]

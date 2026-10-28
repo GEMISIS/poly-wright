@@ -1,4 +1,4 @@
-//! Panels' media asks ([`PanelCommand::LoadPicture`], `LoadFrame`,
+//! Panels' media asks ([`polywright_core::worker::PanelCommand::LoadPicture`], `LoadFrame`,
 //! `LoadLayer`, `LoadTrack`), each decoded off the UI thread and answered
 //! with its event.
 //!
@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use polywright_core::worker::{DecodedImage, Event, PanelCommand, PanelEvent, TrackInfo};
+use polywright_core::worker::{DecodedImage, Event, PanelEvent, TrackInfo};
 
 use super::jobs::Lane;
 use super::{lock, pictures, track};
@@ -62,46 +62,6 @@ pub(crate) enum Ask {
 type Loaded = (Result<DecodedImage, String>, Result<TrackInfo, String>);
 
 impl Ask {
-    /// The panel asking and what it asks, for a media command.
-    pub(crate) fn of(command: PanelCommand) -> Option<(String, Self)> {
-        match command {
-            PanelCommand::LoadPicture {
-                panel,
-                item,
-                slot,
-                sha256,
-            } => Some((panel, Self::Picture { item, slot, sha256 })),
-            PanelCommand::LoadFrame {
-                panel,
-                item,
-                slot,
-                at_ms,
-                sha256,
-            } => Some((
-                panel,
-                Self::Frame {
-                    item,
-                    slot,
-                    at_ms,
-                    sha256,
-                },
-            )),
-            PanelCommand::LoadLayer {
-                panel,
-                item,
-                slot,
-                layer,
-            } => Some((panel, Self::Layer { item, slot, layer })),
-            PanelCommand::LoadTrack {
-                panel,
-                item,
-                slot,
-                sha256,
-            } => Some((panel, Self::Track { item, slot, sha256 })),
-            _ => None,
-        }
-    }
-
     /// What a decode of it that hit a bug comes to.
     fn failed() -> Loaded {
         (Err(DECODE_BUG.to_owned()), Err(DECODE_BUG.to_owned()))

@@ -989,4 +989,11 @@ fn a_resolve_looks_at_the_files_at_most_every_so_often() {
     assert!(!host.files_due(), "a moment later");
     *lock(&host.files_looked) = Instant::now().checked_sub(CHECK_FILES_EVERY);
     assert!(host.files_due(), "once a while passed");
+    // A Resolve a moment after the last look resolves without one.
+    unit.service.panel(PanelCommand::Resolve {
+        panel: "p".to_owned(),
+        requests: Vec::new(),
+    });
+    wait_for(&unit, "the slices", slices);
+    assert!(!host.files_due(), "not looked at again");
 }
