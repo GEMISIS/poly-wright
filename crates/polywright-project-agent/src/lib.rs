@@ -116,6 +116,7 @@ mod slice;
 mod slice_build;
 mod slice_dispatch;
 mod slice_wait;
+mod spec_fixes;
 mod specialists;
 mod starting;
 mod task_bug;

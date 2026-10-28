@@ -3035,7 +3035,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     for phrase in [
         "Start from the preset the brief names",
         "items__write_panel_spec",
-        "at most three times",
+        "the exact edit that fixes it",
+        "`rounds_left` says how many rounds of fixes you have left",
         "items__look_panel",
         "write once more; polish never holds it back",
     ] {
@@ -3062,6 +3063,62 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
             .iter()
             .any(|tool| tool.starts_with("ask_user"))
     );
+}
+
+#[test]
+fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
+    let guide = guide::panel_guide();
+    for syntax in [
+        "{split: {direction: horizontal, ratio: 0.6, a: <layout>, b: <layout>}}",
+        "`horizontal` (a left, b right) or `vertical` (a above, b below)",
+        "There is no `first`, `second` or `children`, and no `row` or `column`",
+        "{tabs: [{title: Frames, content: frames}",
+        "{grid: {rows: 2, cols: 2, cells: [a, b, c, d]}}",
+        "exactly one key: `split`, `tabs`, `grid` or `single`",
+        "A slot holds one component.",
+        "`side: [tiles, card]`",
+        "{pack: ctl.select, into: asset}",
+        "slice: $asset}",
+        "A `$name` with no `selections` entry is an error.",
+        "never an item key",
+        "`suggestions`: the exact edit that fixes it",
+    ] {
+        assert!(guide.contains(syntax), "{syntax}");
+    }
+    // Each template with its slots, which are required, and how a list
+    // in one stacks.
+    assert!(guide.contains(
+        "- editor (bottom: a list stacked horizontal; main: required, a list stacked vertical; \
+         side: a list stacked vertical): "
+    ));
+    assert!(guide.contains("- dashboard (cards: required, a list stacked grid): "));
+}
+
+#[test]
+fn the_panel_guides_example_passes_the_check() {
+    use panel_spec::model::{KindInfo, MemoryModel};
+    use panel_spec::shape::Shape;
+    let (_, example) = guide::LAYOUT.split_once("```yaml\n").unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    let spec = panel_spec::yaml::parse_panel(example).unwrap();
+    let model = MemoryModel::new()
+        .with_kind(
+            "brand_asset",
+            KindInfo::new(Shape::record([
+                ("title", Shape::Text),
+                ("type", Shape::Text),
+            ]))
+            .part("content", "image/png"),
+        )
+        .with_kind(
+            "agent",
+            KindInfo::new(Shape::record([("name", Shape::Text)])),
+        )
+        .with_item("brand_asset/shoreline")
+        .with_item("agent/brand-asset-maker");
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let errors = panel_spec::validate::validate(&spec, &catalog, &model);
+    assert_eq!(errors, Vec::new());
 }
 
 #[test]
@@ -3102,7 +3159,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     }
     assert!(catalog.components.contains_key("view.agent_status"));
     // Small: the catalog in brief, never the old 53 KB guide.
-    assert!(guide.len() < 12_000, "{} bytes", guide.len());
+    assert!(guide.len() < 16_000, "{} bytes", guide.len());
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
         .graph
         .clone();
