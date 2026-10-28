@@ -232,9 +232,15 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             "key_pose",
             "keep_key",
             "states",
-            "load_walk_left",
-            "draw_walk_left",
-            "keep_walk_left",
+            "load_walk_left_1",
+            "draw_walk_left_1",
+            "keep_walk_left_1",
+            "load_walk_left_2",
+            "draw_walk_left_2",
+            "keep_walk_left_2",
+            "load_walk_left_3",
+            "draw_walk_left_3",
+            "keep_walk_left_3",
             "done_walk_left",
             "report"
         ]
@@ -245,7 +251,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         "brush-1"
     );
     assert_eq!(
-        stage(&graph, "draw_walk_left")["model"]["models"][0]["model"],
+        stage(&graph, "draw_walk_left_1")["model"]["models"][0]["model"],
         "brush-1"
     );
     assert_eq!(
@@ -284,27 +290,68 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     assert!(!hidden.contains(&json!("character")) && !hidden.contains(&json!("brief")));
     // Each worker loads the key pose and the frame before into reference
     // (never a seed, which holds text alone), draws from them, and saves.
-    let load = stage(&graph, "load_walk_left");
+    let load = stage(&graph, "load_walk_left_1");
     assert_eq!(load["allow_as_worker"], true);
+    assert_eq!(stage(&graph, "load_walk_left_2")["allow_as_worker"], false);
     assert_eq!(
         load["tools"],
         json!(["list_dir", "context_attach", "context_write"])
     );
+    // Each frame's load step names its frame and the frames before it.
     let prompt = load["system_prompt"].as_str().unwrap();
-    assert!(prompt.contains("under the key \"previous\""), "{prompt}");
-    assert!(prompt.contains(".pw-animation/walk-left-1.png, .pw-animation/walk-left-2.png"));
+    assert!(
+        prompt.contains(
+            "drawing frame 1 of the walk-left state, saved as .pw-animation/walk-left-1.png"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains("attach the key pose alone"), "{prompt}");
+    let third = stage(&graph, "load_walk_left_3")["system_prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        third.contains(
+            "Under the key \"previous\", attach the frame before it: the first of \
+             .pw-animation/walk-left-2.png, .pw-animation/walk-left-1.png that is in"
+        ),
+        "{third}"
+    );
     assert_eq!(region(&graph, "reference").get("seed"), None);
-    let draw = stage(&graph, "draw_walk_left");
+    let draw = stage(&graph, "draw_walk_left_1");
     assert_eq!(draw["prompt_regions"], json!(["brief"]));
     let hidden = draw["hide"].as_array().unwrap();
     assert!(!hidden.contains(&json!("reference")) && hidden.contains(&json!("frames")));
-    assert_eq!(draw["max_revisits"], 4);
+    // Its picture region starts empty, so what is there after is new.
+    assert_eq!(draw["reset"], json!(["conversation", "frames"]));
     let fan = &stage(&graph, "states")["mode"]["fan_out"];
-    assert_eq!(fan["workers_available"][0]["stage"], "load_walk_left");
+    assert_eq!(fan["workers_available"][0]["stage"], "load_walk_left_1");
     assert_eq!(fan["max_items"], 1);
-    assert_eq!(
-        stage(&graph, "keep_walk_left")["tools"],
-        json!(["list_dir", "context_list", "context_export"])
+    let keep = stage(&graph, "keep_walk_left_2");
+    assert_eq!(keep["tools"], json!(["context_list", "context_export"]));
+    let saves = keep["system_prompt"].as_str().unwrap();
+    assert!(
+        saves.contains("as .pw-animation/walk-left-2.png, as it is"),
+        "{saves}"
+    );
+    // No step of the frames' loop, nor the key pose's keep, gets the
+    // store's tools; the plan, the one open step, does.
+    for name in [
+        "keep_key",
+        "load_walk_left_1",
+        "keep_walk_left_3",
+        "done_walk_left",
+    ] {
+        assert_eq!(
+            stage(&graph, name)[crate::context_mcp::OWN_TOOLS],
+            true,
+            "{name}"
+        );
+    }
+    assert!(
+        stage(&graph, "plan")
+            .get(crate::context_mcp::OWN_TOOLS)
+            .is_none()
     );
     let key_handoff = graph["edges"]
         .as_array()
@@ -322,31 +369,96 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             .unwrap()["gate"]
             .clone()
     };
-    let loaded = gate("load_walk_left", "draw_walk_left");
+    let loaded = gate("load_walk_left_1", "draw_walk_left_1");
     assert_eq!(
         loaded["require_region_entries"],
         json!({"region": "reference", "at_least": 1})
     );
     // A retry for each frame before the gate gives up.
-    assert_eq!(gate("draw_walk_left", "keep_walk_left")["max_attempts"], 3);
+    assert_eq!(
+        gate("draw_walk_left_1", "keep_walk_left_1")["max_attempts"],
+        3
+    );
     let all = edges(&graph);
     for (from, to) in [
         ("plan", "key_pose"),
-        ("keep_walk_left", "load_walk_left"),
-        ("draw_walk_left", "keep_walk_left"),
+        ("draw_walk_left_1", "keep_walk_left_1"),
+        ("keep_walk_left_1", "load_walk_left_2"),
+        ("keep_walk_left_3", "done_walk_left"),
     ] {
         assert!(
             all.contains(&(from.to_owned(), to.to_owned())),
             "{from} -> {to}"
         );
     }
-    // A draw cut off at its limit still saves what there is.
-    let short = graph["edges"]
-        .as_array()
+    // Nothing loops back, so no step needs a revisit.
+    let stages = graph["stages"].as_array().unwrap();
+    for stage in stages.iter().filter(|stage| stage["name"] != "plan") {
+        assert!(stage.get("max_revisits").is_none(), "{}", stage["name"]);
+    }
+    // Live run 6: the keep step was left to choose between going round
+    // again and finishing, and finished with half its frames. Every
+    // frame step now has one way on when it ends, which no model picks.
+    let normal = |from: &str| -> Vec<Value> {
+        let edges = graph["edges"].as_array().unwrap().iter();
+        edges
+            .filter(|edge| edge["from"] == from && edge.get("when").is_none())
+            .cloned()
+            .collect()
+    };
+    for n in 1..=3 {
+        for lead in ["load", "draw", "keep"] {
+            let from = format!("{lead}_walk_left_{n}");
+            let ways = normal(&from);
+            assert_eq!(ways.len(), 1, "{from}: {ways:?}");
+            assert!(ways[0].get("hint").is_none(), "{from}");
+        }
+    }
+    // A frame not drawn, or a step that fails, moves on to the next frame
+    // without saving: never the last picture again as a new frame.
+    let when = |from: &str, when: &str| {
+        graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["from"] == from && edge["when"] == when)
+            .map(|edge| edge["to"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(
+        when("draw_walk_left_1", "max_iterations").as_deref(),
+        Some("load_walk_left_2")
+    );
+    assert_eq!(
+        when("draw_walk_left_3", "max_iterations").as_deref(),
+        Some("done_walk_left")
+    );
+    assert_eq!(
+        when("draw_walk_left_2", "error").as_deref(),
+        Some("load_walk_left_3")
+    );
+    assert_eq!(
+        when("keep_walk_left_2", "dead_end").as_deref(),
+        Some("done_walk_left")
+    );
+}
+
+#[test]
+fn a_state_redrawn_in_part_draws_its_first_frame_from_the_one_before_it() {
+    let mut planned = job(KeyPose::Keep);
+    planned.states[0].frames = vec![2, 3];
+    let graph = graph(&artist_graph(), &planned).unwrap();
+    let first = stage(&graph, "load_walk_left_2")["system_prompt"]
+        .as_str()
         .unwrap()
-        .iter()
-        .any(|edge| edge["from"] == "draw_walk_left" && edge["when"] == "max_iterations");
-    assert!(short);
+        .to_owned();
+    assert!(
+        first.contains("the first of .pw-animation/previous.png that is in"),
+        "{first}"
+    );
+    assert_eq!(
+        stage(&graph, "states")["mode"]["fan_out"]["workers_available"][0]["stage"],
+        "load_walk_left_2"
+    );
 }
 
 fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
@@ -425,8 +537,8 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
     for name in [
         "keep_key",
         "states",
-        "load_walk_left",
-        "keep_walk_left",
+        "load_walk_left_1",
+        "keep_walk_left_1",
         "done_walk_left",
         "report",
     ] {
@@ -447,8 +559,8 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
             .contains(&json!(region))
     };
     for name in [
-        "load_walk_left",
-        "keep_walk_left",
+        "load_walk_left_1",
+        "keep_walk_left_1",
         "done_walk_left",
         "keep_key",
     ] {
@@ -471,8 +583,8 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
             "{name}"
         );
     }
-    assert!(!hides("load_walk_left", "task"));
-    assert!(hides("keep_walk_left", "task") && hides("keep_walk_left", "brief"));
+    assert!(!hides("load_walk_left_1", "task"));
+    assert!(hides("keep_walk_left_1", "task") && hides("keep_walk_left_1", "brief"));
     // The hand-out reads the plan, the report the workers' results.
     assert!(!hides("states", "animation") && !hides("states", "poses"));
     assert!(hides("states", "reference") && hides("states", "items"));
@@ -510,8 +622,8 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
         "the one open step keeps the design's model"
     );
     for name in [
-        "load_walk_left",
-        "keep_walk_left",
+        "load_walk_left_1",
+        "keep_walk_left_1",
         "done_walk_left",
         "keep_key",
         "states",
@@ -523,12 +635,12 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
             "{name}"
         );
     }
-    assert_eq!(shown(&graph, "load_walk_left"), ["task", "conversation"]);
-    for name in ["keep_walk_left", "done_walk_left", "keep_key"] {
+    assert_eq!(shown(&graph, "load_walk_left_1"), ["task", "conversation"]);
+    for name in ["keep_walk_left_1", "done_walk_left", "keep_key"] {
         assert_eq!(shown(&graph, name), ["conversation"], "{name}");
     }
     // The picture stage still sees the brief, the references and its
     // reference frames, and nothing of the task's context.
-    let draw = shown(&graph, "draw_walk_left");
+    let draw = shown(&graph, "draw_walk_left_1");
     assert_eq!(draw, ["artwork", "brief", "reference"]);
 }

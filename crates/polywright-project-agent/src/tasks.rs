@@ -548,6 +548,9 @@ impl Service {
             self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
         }
+        // However its context tools went, Leviath is sent no mark of
+        // PolyWright's own.
+        crate::context_mcp::unmark(&mut graph);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,

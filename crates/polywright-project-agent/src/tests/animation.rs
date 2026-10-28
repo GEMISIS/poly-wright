@@ -128,24 +128,49 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
     h.say(&conversation, "Animate the knight");
     h.task_started();
     let request = h.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(
-        names(&request.graph),
-        [
-            "plan",
-            "key_pose",
-            "keep_key",
-            "states",
-            "load_idle",
-            "draw_idle",
-            "keep_idle",
-            "done_idle",
-            "load_walk",
-            "draw_walk",
-            "keep_walk",
-            "done_walk",
-            "report"
-        ]
-    );
+    let mut expected: Vec<String> = ["plan", "key_pose", "keep_key", "states"]
+        .map(str::to_owned)
+        .to_vec();
+    for (state, frames) in [("idle", 2), ("walk", 3)] {
+        for n in 1..=frames {
+            for lead in ["load", "draw", "keep"] {
+                expected.push(format!("{lead}_{state}_{n}"));
+            }
+        }
+        expected.push(format!("done_{state}"));
+    }
+    expected.push("report".to_owned());
+    assert_eq!(names(&request.graph), expected);
+    // Live run 6: the store's tools in the frame steps were where the keep
+    // step wandered off to. Only the plan, the one open step, has them;
+    // and Leviath is sent no mark of PolyWright's own.
+    let stages = request.graph["stages"].as_array().unwrap();
+    for stage in stages {
+        let tools = stage["tools"].as_array().cloned().unwrap_or_default();
+        let store = tools
+            .iter()
+            .any(|tool| tool.as_str().unwrap().starts_with("items__"));
+        assert_eq!(store, stage["name"] == "plan", "{}", stage["name"]);
+        assert!(
+            stage.get(crate::context_mcp::OWN_TOOLS).is_none(),
+            "{}",
+            stage["name"]
+        );
+    }
+    // And Leviath takes the graph as it is sent.
+    let mut sent = request.graph.clone();
+    sent["layout"]["total_budget_tokens"] = json!(100_000);
+    // The fixture's design leaves its regions' budgets out.
+    for region in sent["layout"]["regions"].as_array_mut().unwrap() {
+        if region.get("budget").is_none() {
+            region["budget"] = json!("2%");
+        }
+    }
+    let parsed: leviath_runtime::spec::graph::RunGraph =
+        serde_json::from_value(sent).expect("Leviath reads the graph");
+    let root = leviath_runtime::spec::issues::SpecPath::root();
+    let checked = parsed.validate(&root.field("graph"));
+    assert!(checked.is_ok(), "{checked:?}");
     let brief = request
         .context
         .iter()
