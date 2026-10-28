@@ -112,8 +112,11 @@ pub(crate) fn web_page(fill: &Fill<'_>, surface: &SurfacePlacement) -> WebPage {
 fn media_page(fill: &Fill<'_>, surface: &SurfacePlacement, name: &str) -> Option<WebPage> {
     let slot = surface.slot.as_deref()?;
     let path = fill.cache.part_path(&surface.source, slot)?;
-    let elements = Elements::baseline();
-    let spec = elements.get(name)?;
+    // The built-in pages' ports are the baseline elements' of their name.
+    let ports = Elements::baseline()
+        .get(name)
+        .map(Ports::of_spec)
+        .unwrap_or_default();
     Some(WebPage {
         key: surface_key(fill.panel, surface),
         root: fill.root.to_path_buf(),
@@ -123,7 +126,7 @@ fn media_page(fill: &Fill<'_>, surface: &SurfacePlacement, name: &str) -> Option
         },
         files: Vec::new(),
         network: Vec::new(),
-        ports: Ports::of_spec(spec),
+        ports,
         seeds: vec![("src".to_owned(), file_ref(&path))],
     })
 }

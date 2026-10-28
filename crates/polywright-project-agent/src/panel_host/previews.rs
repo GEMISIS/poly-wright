@@ -191,7 +191,7 @@ impl Service {
 }
 
 /// Hand `view`'s frames to the window (`live`, then a wake of `registry`)
-/// until it is `closed`, its app is gone, or its own threads stopped.
+/// until it is `closed` or its own threads stopped.
 fn forward(view: &View, live: &LiveView, registry: &SurfaceRegistry, closed: &AtomicBool) {
     while !closed.load(Ordering::SeqCst) {
         let waited = Instant::now();
@@ -200,7 +200,8 @@ fn forward(view: &View, live: &LiveView, registry: &SurfaceRegistry, closed: &At
                 live.frame_ready(ready);
                 registry.wake();
             }
-            Some(ViewEvent::Ended(_)) => return,
+            // An app that went away may come back while its run goes; the
+            // run's end closes the preview.
             Some(other) => tracing::trace!(?other, "a live preview said something"),
             // Its threads stopped: nothing more will come.
             None if waited.elapsed() < POLL => return,

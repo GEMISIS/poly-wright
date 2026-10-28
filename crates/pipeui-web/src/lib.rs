@@ -19,7 +19,10 @@
 //! - [`bridge`] and [`script`]: `window.pipeui` (`on`, `ready`, `emit`,
 //!   `theme`, `onTheme`), each message checked against the instance's
 //!   declared ports ([`registry`]); what goes wrong in a page comes back
-//!   as [`problems`], for its element's issue strip.
+//!   as [`problems`], for its element's issue strip. A served site with
+//!   the panel bridge's ports ([`Ports::panel_bridge`]) also gets
+//!   `window.pw` (`slice`, `onChange`, `propose`) over the same channel,
+//!   under the site's own strict policy.
 //! - [`views`]: the webviews' lifecycle, frame by frame, with the jank
 //!   fixes: a covered view is parked off-window instead of hidden, size
 //!   changes are coalesced, and every change is counted ([`stats`]).

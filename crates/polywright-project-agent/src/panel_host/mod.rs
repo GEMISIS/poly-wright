@@ -16,7 +16,12 @@
 //!   panel as agent-legible errors.
 //! - **Gestures.** An agent button starts a task ([`dispatch`]); a run
 //!   button runs a `command` item behind the project's approvals
-//!   ([`runs`]). Both only ever come from a press.
+//!   ([`runs`]), into a live preview for `view.preview_frame`
+//!   ([`previews`]). Both only ever come from a press.
+//! - **Media.** Pictures, working copies' image layers and sounds' and
+//!   videos' timelines are read and decoded here, never on the UI thread
+//!   ([`pictures`], [`track`]); other changed files are told to the
+//!   window, whose web views reload.
 //! - **View state** is debounced into `.polywright/local/session/`
 //!   ([`session`]).
 
