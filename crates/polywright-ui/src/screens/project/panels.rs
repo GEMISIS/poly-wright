@@ -69,6 +69,11 @@ pub(crate) const ALWAYS_ALLOW: &str = "Always allow";
 /// See [`RUN_ONCE`].
 pub(crate) const DENY: &str = "Deny";
 
+/// What a web page's waiting changes' buttons say.
+pub(crate) const APPLY_PAGE: &str = "Apply changes";
+/// See [`APPLY_PAGE`].
+pub(crate) const DISCARD_PAGE: &str = "Discard";
+
 /// What a running command's stop button says.
 pub(crate) const STOP: &str = "Stop";
 
@@ -568,6 +573,19 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }
         ui.add_space(space::S8);
     }
+    if let Some(page) = ctx.panels.pages.get(id) {
+        for (instance, changes) in page.bridge.parked() {
+            match proposals(ui, &instance, &changes) {
+                Some(true) => {
+                    page.bridge.approve(&instance);
+                    ui.ctx().request_repaint();
+                }
+                Some(false) => page.bridge.discard(&instance),
+                None => {}
+            }
+            ui.add_space(space::S8);
+        }
+    }
     let running = ctx
         .model
         .panels
@@ -661,6 +679,48 @@ fn conflict_options(ui: &mut Ui, card: &ConflictCard, chosen: &mut Option<String
             *chosen = Some(option.choice.clone());
         }
     }
+}
+
+/// What a web page's waiting changes say, for its strip: how many.
+pub(crate) fn proposals_title(count: usize) -> String {
+    match count {
+        1 => "This page wants to make a change".to_owned(),
+        n => format!("This page wants to make {n} changes"),
+    }
+}
+
+/// The changes a web page of `instance` proposed, waiting on the user:
+/// what each changes, with Apply and Discard. `Some(true)` when Apply was
+/// pressed, `Some(false)` for Discard.
+fn proposals(ui: &mut Ui, instance: &str, changes: &[panel_spec::slice::Mutation]) -> Option<bool> {
+    let p = colors(ui);
+    let mut answer = None;
+    let what: Vec<String> = changes
+        .iter()
+        .map(|change| format!("{:?} on {}", change.kind(), change.subject()))
+        .collect();
+    ui.label(Text::BodyStrong.color(proposals_title(changes.len()), p.text));
+    ui.label(Text::Caption.color(what.join(" · "), p.text_secondary));
+    ui.horizontal_wrapped(|ui| {
+        let pressed = |ui: &mut Ui, label: &str, primary: bool| {
+            let button = match primary {
+                true => Button::primary(label),
+                false => Button::secondary(label),
+            };
+            button
+                .size(Size::Small)
+                .name(format!("{label} {instance}"))
+                .show(ui)
+                .clicked()
+        };
+        if pressed(ui, APPLY_PAGE, true) {
+            answer = Some(true);
+        }
+        if pressed(ui, DISCARD_PAGE, false) {
+            answer = Some(false);
+        }
+    });
+    answer
 }
 
 /// Where and how a run runs, in one line for its approval strip: its

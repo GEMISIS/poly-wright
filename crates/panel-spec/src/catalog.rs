@@ -123,6 +123,14 @@ pub struct PackSpec {
     /// rather than items.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub selects_region: bool,
+    /// Whether it may ask an agent to work (an agent button); the host
+    /// drops an agent request from any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_invoke: bool,
+    /// Whether it may ask to run a command (a run button); the host drops
+    /// a run request from any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_run: bool,
 }
 
 impl PackSpec {

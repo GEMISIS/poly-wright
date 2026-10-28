@@ -87,7 +87,7 @@ pub(crate) fn web_page(fill: &Fill<'_>, surface: &SurfacePlacement) -> WebPage {
         Some((dir, page)) => (dir.to_owned(), page.to_owned()),
         None => (String::new(), surface.source.clone()),
     };
-    let bridged = fill.bridge.slice(&surface.component).is_some();
+    let bridged = fill.bridge.bridged(&surface.component);
     WebPage {
         key: surface_key(fill.panel, surface),
         root: fill.root.to_path_buf(),
@@ -140,9 +140,8 @@ fn deliver(ui: &Ui, fill: &Fill<'_>, surface: &SurfacePlacement, page: &WebPage)
     // time) is let go each frame.
     let emitted = crate::web::take_emitted(ctx, &page.key);
     let bridged = page.ports.accept(SLICE_PORT).is_some();
-    if let Some(slice) = fill.bridge.slice(&surface.component).filter(|_| bridged) {
-        let signal = Signal::Value(Payload::json(&slice));
-        crate::web::offer(ctx, &page.key, SLICE_PORT, signal);
+    if let Some((payload, hash)) = fill.bridge.payload(&surface.component).filter(|_| bridged) {
+        crate::web::offer_value(ctx, &page.key, SLICE_PORT, payload, hash);
         for (port, value) in emitted {
             if port == PROPOSE_PORT {
                 fill.bridge.propose(&surface.component, value);

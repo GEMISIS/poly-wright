@@ -982,11 +982,14 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     }
     settle(&mut rig);
     assert!(rig.has_label_containing("0:03"), "the sound's length");
-    // What the page proposes is checked against the pack's emits.
+    // What the page proposes waits on the user, and is then checked
+    // against the pack's emits; a change to what it isn't bound to never
+    // waits.
     let set =
         json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "Shore"});
     let create = json!({"op": "CreateItem", "kind": "brand_asset", "fields": {}});
-    let proposed = json!([set, create, {"op": "Nope"}]);
+    let elsewhere = json!({"op": "DeleteItem", "item": "project/important"});
+    let proposed = json!([set, create, elsewhere, {"op": "Nope"}]);
     rig.web.emitting.try_lock().unwrap().extend([
         panel_web::Emitted {
             key: "brand:page".to_owned(),
@@ -1013,10 +1016,24 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         },
     ]);
     settle(&mut rig);
-    let submitted: Vec<PanelCommand> = panel_commands(&rig)
-        .into_iter()
-        .filter(|command| matches!(command, PanelCommand::Submit { .. }))
-        .collect();
+    let submits = |commands: Vec<PanelCommand>| -> Vec<PanelCommand> {
+        commands
+            .into_iter()
+            .filter(|command| matches!(command, PanelCommand::Submit { .. }))
+            .collect()
+    };
+    assert!(
+        submits(panel_commands(&rig)).is_empty(),
+        "nothing without the user"
+    );
+    assert!(rig.has_label(&crate::screens::project::panels::proposals_title(2)));
+    assert!(rig.has_label_containing("SetField on brand_asset/shore"));
+    rig.click(&format!(
+        "{} page",
+        crate::screens::project::panels::APPLY_PAGE
+    ));
+    settle(&mut rig);
+    let submitted = submits(panel_commands(&rig));
     assert_eq!(submitted.len(), 1, "{submitted:?}");
     let PanelCommand::Submit {
         pack, mutations, ..
@@ -1042,6 +1059,13 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             .any(|error| error.message.contains("isn't a mutation")),
         "{refused:?}"
     );
+    assert!(
+        refused
+            .iter()
+            .any(|error| error.message.contains("project/important")),
+        "{refused:?}"
+    );
+    assert!(!rig.has_label_containing("This page wants"), "applied");
     // The video follows its transport.
     rig.reveal_and_click(panel_egui::packs::transport::PLAY);
     settle(&mut rig);

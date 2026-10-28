@@ -10,18 +10,73 @@
 //!   (a region only for a region selection, by a pack that selects
 //!   regions, which may also clear one with an empty write); a `one`
 //!   selection takes one item;
-//! - a pending create is kept only with its `CreateItem`.
+//! - a pending create is kept only with its `CreateItem`;
+//! - a pack whose `emits` come from its params (a web page's bridge) may
+//!   only change what its component is bound to: each item it writes is
+//!   one the slice shows, and it creates only items of the bound kind;
+//! - an agent request needs a pack that may invoke, and a run request a
+//!   pack that may run, naming a `command` item.
 //!
 //! The store re-checks every mutation against the edit policy; this is the
 //! panel's half.
 
 use std::collections::BTreeMap;
 
-use panel_spec::slice::{SelectionValue, ViewState};
+use panel_spec::slice::{ModelSlice, Mutation, SelectionValue, ViewState};
 use panel_spec::spec::{Cardinality, SelectionDecl};
-use panel_spec::{ErrorCode, PackRef, PackSpec, PanelError, Where};
+use panel_spec::{Binding, ErrorCode, PackRef, PackSpec, PanelError, Source, Where};
 
-use crate::pack::{PackOutput, SelectionWrite};
+use crate::pack::{PackOutput, SelectionWrite, bound_items};
+
+/// What a pack's component is bound to this frame: its slice, and its
+/// binding (named bindings expanded) when it has one.
+#[derive(Debug, Clone, Copy)]
+pub struct Bound<'a> {
+    /// The slice it resolved to.
+    pub slice: &'a ModelSlice,
+    /// Its binding.
+    pub binding: Option<&'a Binding>,
+}
+
+impl Bound<'_> {
+    /// Whether `mutation` only changes what this is bound to: the items
+    /// it writes are ones the slice shows, and a creation is of the bound
+    /// kind (a registration of a kind never is).
+    pub fn covers(&self, mutation: &Mutation) -> bool {
+        let items = bound_items(self.slice);
+        let shown = |key: &str| items.iter().any(|item| item == key);
+        match mutation {
+            Mutation::CreateItem { kind, .. } => self.kinds().contains(&kind.as_str()),
+            Mutation::RegisterType { .. } => false,
+            Mutation::MergeItems {
+                survivor,
+                duplicate,
+            } => shown(survivor) && shown(duplicate),
+            other => shown(other.subject()),
+        }
+    }
+
+    /// The kinds it is bound to: its binding's, and its items'.
+    fn kinds(&self) -> Vec<&str> {
+        let mut kinds: Vec<&str> = match self.binding.map(|binding| &binding.source) {
+            Some(Source::Items { kind, .. }) => vec![kind.as_str()],
+            _ => Vec::new(),
+        };
+        let items: Vec<&panel_spec::slice::SliceItem> = match self.slice {
+            ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => vec![item],
+            ModelSlice::Collection { items } => items.iter().collect(),
+            _ => Vec::new(),
+        };
+        kinds.extend(items.into_iter().map(|item| item.kind.as_str()));
+        kinds
+    }
+}
+
+/// Whether `key` names a `command` item (`command/<id>`).
+fn is_command(key: &str) -> bool {
+    key.split_once('/')
+        .is_some_and(|(kind, id)| kind == "command" && !id.is_empty())
+}
 
 /// Where an error of `pack` on `instance` happened.
 fn at(panel: &str, instance: &str, pack: &str) -> Where {
@@ -29,13 +84,14 @@ fn at(panel: &str, instance: &str, pack: &str) -> Where {
 }
 
 /// `output` with everything `spec` does not allow removed, and an error
-/// for each thing removed.
+/// for each thing removed. `bound` is what the pack's component shows.
 pub fn enforce(
     panel: &str,
     instance: &str,
     attached: &PackRef,
     spec: &PackSpec,
     decls: &BTreeMap<String, SelectionDecl>,
+    bound: Bound<'_>,
     mut output: PackOutput,
 ) -> (PackOutput, Vec<PanelError>) {
     let mut errors = Vec::new();
@@ -58,9 +114,52 @@ pub fn enforce(
                 })
                 .actual(format!("{kind:?}")),
             );
+            return false;
         }
-        ok
+        // What a page proposes stays on what its component shows.
+        if spec.emits_from_params && !bound.covers(mutation) {
+            errors.push(
+                PanelError::new(
+                    ErrorCode::MutationNotPermitted,
+                    format!(
+                        "{} may only change what it is bound to, so the {kind:?} of {} was dropped",
+                        spec.id,
+                        mutation.subject()
+                    ),
+                )
+                .at(at(panel, instance, &spec.id))
+                .actual(mutation.subject().to_owned()),
+            );
+            return false;
+        }
+        true
     });
+    if output.invoke.is_some() && !spec.may_invoke {
+        output.invoke = None;
+        errors.push(
+            PanelError::new(
+                ErrorCode::MutationNotPermitted,
+                format!(
+                    "{} may not ask an agent to work, so it was dropped",
+                    spec.id
+                ),
+            )
+            .at(at(panel, instance, &spec.id)),
+        );
+    }
+    let run_ok = |command: &str| spec.may_run && is_command(command);
+    if let Some(run) = output.run.take_if(|run| !run_ok(&run.command)) {
+        errors.push(
+            PanelError::new(
+                ErrorCode::MutationNotPermitted,
+                format!(
+                    "{} may not run {:?}: only a pack that runs commands may, and only a command item",
+                    spec.id, run.command
+                ),
+            )
+            .at(at(panel, instance, &spec.id)),
+        );
+    }
     let writes = std::mem::take(&mut output.selection_writes);
     for write in writes {
         match check_write(panel, instance, spec, decls, write) {

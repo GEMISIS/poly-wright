@@ -151,15 +151,36 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
 /// Queue `signal` for the view `key`'s input `port`, after this frame: a
 /// value only when it differs from the last one delivered there.
 pub(crate) fn offer(ctx: &Context, key: &str, port: &str, signal: Signal) {
-    state(ctx, |web| {
-        if let Signal::Value(payload) = &signal {
-            let delivered = web.delivered.entry(key.to_owned()).or_default();
+    match signal {
+        Signal::Value(payload) => {
             let hash = payload.hash();
-            if delivered.get(port) == Some(&hash) {
-                return;
-            }
-            delivered.insert(port.to_owned(), hash);
+            offer_value(ctx, key, port, payload, hash);
         }
+        event => state(ctx, |web| {
+            web.deliveries
+                .push((key.to_owned(), port.to_owned(), event));
+        }),
+    }
+}
+
+/// Queue the value `payload`, fingerprinted `hash`, for the view `key`'s
+/// input `port`, after this frame, when it differs from the last one
+/// delivered there: a caller that keeps the fingerprint offers a large
+/// value every frame without hashing it again.
+pub(crate) fn offer_value(
+    ctx: &Context,
+    key: &str,
+    port: &str,
+    payload: panel_web::Payload,
+    hash: ContentHash,
+) {
+    state(ctx, |web| {
+        let delivered = web.delivered.entry(key.to_owned()).or_default();
+        if delivered.get(port) == Some(&hash) {
+            return;
+        }
+        delivered.insert(port.to_owned(), hash);
+        let signal = Signal::Value(payload);
         web.deliveries
             .push((key.to_owned(), port.to_owned(), signal));
     });

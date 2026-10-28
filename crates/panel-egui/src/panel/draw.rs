@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::{Instance, PanelView};
 use crate::controls;
-use crate::enforce::{apply_write, enforce};
+use crate::enforce::{Bound, apply_write, enforce};
 use crate::fields::{humanize, plural};
 use crate::host::{FrameOutput, PanelHost, RefreshRequest, Submission};
 use crate::pack::{PackCx, PackOutput, RunRequest};
@@ -561,7 +561,11 @@ impl PanelView {
                     }
                 });
             }
-            let moved = self.absorb(instance, outputs, out);
+            let bound = Bound {
+                slice: &slice,
+                binding,
+            };
+            let moved = self.absorb(instance, bound, outputs, out);
             if moved {
                 ui.ctx().request_repaint();
             }
@@ -583,6 +587,7 @@ impl PanelView {
     fn absorb(
         &mut self,
         instance: &Instance,
+        bound: Bound<'_>,
         outputs: Vec<(usize, PackOutput)>,
         out: &mut FrameOutput,
     ) -> bool {
@@ -598,6 +603,7 @@ impl PanelView {
                 &attached.pack,
                 &attached.spec,
                 &self.spec.selections,
+                bound,
                 output,
             );
             out.errors.extend(errors);
