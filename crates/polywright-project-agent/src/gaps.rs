@@ -4,13 +4,15 @@
 //! the project itself, from the panels' own specs ([`gaps`]):
 //!
 //! - every kind of the project's own is editable somewhere: a component
-//!   bound to its items (by kind, by key, or through a selection of that
-//!   kind) carries a pack that edits them ([`editing`]);
+//!   bound to its items (by kind, by key, through a selection of that
+//!   kind, or through a link to items of that kind) carries a pack that
+//!   edits them ([`editing`]);
 //! - every agent that makes items, and every agent a job that needs a panel
 //!   starts, can be started from a panel: a `ctl.invoke` names it, or a
 //!   `view.agent_status` is bound to it;
 //! - every file the slice made is editable somewhere: a text file in
-//!   PolyWright's editor, any other in a panel whose spec names it;
+//!   PolyWright's editor, any other in a panel whose spec names it as a
+//!   value (not inside a longer one, nor in a title or a description);
 //! - every job that needs a panel is covered by one that landed, as the
 //!   designer said ([`Jobs::covers`]), for a panel that is there.
 //!
@@ -132,27 +134,51 @@ pub(crate) struct Subjects {
     pub(crate) files: Vec<String>,
     /// The jobs that need a panel, with the agents each starts.
     pub(crate) jobs: Vec<(String, Vec<String>)>,
+    /// The kind each link of a kind points at, by kind and link name.
+    pub(crate) links: BTreeMap<(String, String), String>,
 }
 
 /// The kind of the items `instance` in `spec` is bound to: its binding's
-/// kind, the kind of a key it names, or the kind of the selection it
-/// reads.
-fn bound_kind(spec: &PanelSpec, instance: &ComponentInstance) -> Option<String> {
+/// kind, the kind of a key it names, the kind of the selection it reads,
+/// or, for a link, the kind the link points at (by `links`).
+fn bound_kind(
+    spec: &PanelSpec,
+    instance: &ComponentInstance,
+    links: &BTreeMap<(String, String), String>,
+) -> Option<String> {
     let binding = instance.bind.as_ref()?;
     let binding = match &binding.source {
         Source::Named(name) => spec.bindings.get(name)?,
         _ => binding,
     };
-    let item = match &binding.source {
-        Source::Items { kind, .. } => return Some(kind.clone()),
-        Source::Selection(name) => return spec.selections.get(name)?.kind.clone(),
-        Source::Item(item) | Source::Field { item, .. } | Source::Linked { from: item, .. } => item,
-        Source::Log(_) | Source::Named(_) => return None,
-    };
-    match item {
+    let kind_of = |item: &ItemRef| match item {
         ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
         ItemRef::Selection(name) => spec.selections.get(name)?.kind.clone(),
+    };
+    match &binding.source {
+        Source::Items { kind, .. } => Some(kind.clone()),
+        Source::Selection(name) => spec.selections.get(name)?.kind.clone(),
+        Source::Item(item) | Source::Field { item, .. } => kind_of(item),
+        Source::Linked { from, link } => links.get(&(kind_of(from)?, link.clone())).cloned(),
+        Source::Log(_) | Source::Named(_) => None,
     }
+}
+
+/// Whether the panel file `text` names `file` as a value of its own: a
+/// whole string, anywhere but a title or a description.
+fn names_file(text: &str, file: &str) -> bool {
+    fn walk(value: &Value, file: &str) -> bool {
+        match value {
+            Value::String(text) => text == file,
+            Value::Array(values) => values.iter().any(|value| walk(value, file)),
+            Value::Object(map) => map
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "title" | "description"))
+                .any(|(_, value)| walk(value, file)),
+            _ => false,
+        }
+    }
+    panel_spec::yaml::from_yaml::<Value>(text).is_ok_and(|value| walk(&value, file))
 }
 
 /// Whether `instance` carries a pack that edits what it is bound to
@@ -169,12 +195,17 @@ pub(crate) fn editing(catalog: &Catalog, instance: &ComponentInstance) -> bool {
     })
 }
 
-/// The kinds `spec` edits, and the agents it can start.
-fn reach(catalog: &Catalog, spec: &PanelSpec) -> (BTreeSet<String>, BTreeSet<String>) {
+/// The kinds `spec` edits (its links' kinds by `links`), and the agents
+/// it can start.
+fn reach(
+    catalog: &Catalog,
+    spec: &PanelSpec,
+    links: &BTreeMap<(String, String), String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut edited, mut started) = (BTreeSet::new(), BTreeSet::new());
     for instance in spec.header.iter().chain(&spec.components) {
         if editing(catalog, instance) {
-            edited.extend(bound_kind(spec, instance));
+            edited.extend(bound_kind(spec, instance, links));
         }
         for pack in instance.controllers.iter().filter(|pack| pack.id == INVOKE) {
             started.extend(
@@ -212,7 +243,7 @@ pub(crate) fn gaps(
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     for (spec, _) in specs {
         ids.insert(spec.panel_id.as_str());
-        let (kinds, agents) = reach(&catalog, spec);
+        let (kinds, agents) = reach(&catalog, spec, &subjects.links);
         edited.extend(kinds);
         dispatched.extend(agents);
     }
@@ -236,7 +267,7 @@ pub(crate) fn gaps(
     let texts: Vec<&str> = specs.iter().map(|(_, text)| text.as_str()).collect();
     let mut listed = BTreeSet::new();
     for file in &subjects.files {
-        let shown = texts.iter().any(|text| text.contains(file.as_str()));
+        let shown = texts.iter().any(|text| names_file(text, file));
         if listed.insert(file.as_str()) && !shown && !is_text(file, &registry) {
             lines.push(format!("The file {file} is editable in no panel."));
         }
@@ -355,7 +386,23 @@ impl Service {
             .map(|plan| plan.code.into_iter().flat_map(|code| code.files).collect())
             .unwrap_or_default();
         let files = needing_a_panel(&self.project.root, files);
+        let links = self
+            .kinds()
+            .map(|(catalog, _)| {
+                let mut links = BTreeMap::new();
+                for kind in catalog.kinds() {
+                    for link in &kind.refs {
+                        if let Some(to) = &link.kind {
+                            let key = (kind.id.to_string(), link.name.clone());
+                            links.insert(key, to.to_string());
+                        }
+                    }
+                }
+                links
+            })
+            .unwrap_or_default();
         Subjects {
+            links,
             kinds: self.seen().kinds,
             agents: self
                 .project_specialists()
