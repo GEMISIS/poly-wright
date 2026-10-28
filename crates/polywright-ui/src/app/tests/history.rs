@@ -202,7 +202,13 @@ fn changes_to_the_model_share_the_timeline_and_undo_from_it() {
     rig.click("Set /title of brand_asset/shore");
     assert!(rig.has_label("brand_asset/shore"));
     rig.click(crate::views::history::UNDO);
+    // Undo anyway asks first: cancelled, it does nothing.
     rig.click(crate::views::history::UNDO_ANYWAY);
+    assert!(rig.has_label(crate::views::history::UNDO_ANYWAY_TITLE));
+    rig.click("Cancel");
+    assert!(!rig.has_label(crate::views::history::UNDO_ANYWAY_TITLE));
+    rig.click(crate::views::history::UNDO_ANYWAY);
+    rig.click(crate::views::history::UNDO_OVERWRITE);
     assert_eq!(
         rig.commands(),
         [

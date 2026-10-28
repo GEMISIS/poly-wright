@@ -32,8 +32,8 @@ use crate::icons::{self, Icon};
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
 use crate::widgets::{
-    Banner, Button, CardOpts, Size, banner, card, empty_state, section_label, skeleton, spinner,
-    status_dot, tag,
+    Banner, Button, CardOpts, Confirm, Size, banner, card, confirm_popover_end, empty_state,
+    section_label, skeleton, spinner, status_dot, tag,
 };
 
 /// How wide the task list is, in points.
@@ -51,6 +51,13 @@ pub(crate) const UNDO: &str = "Undo";
 
 /// The button that undoes a change though what it changed changed since.
 pub(crate) const UNDO_ANYWAY: &str = "Undo anyway";
+
+/// What Undo anyway asks before it undoes.
+pub(crate) const UNDO_ANYWAY_TITLE: &str = "Undo over later changes?";
+/// See [`UNDO_ANYWAY_TITLE`].
+pub(crate) const UNDO_ANYWAY_BODY: &str = "Later changes touched the same items. Undoing this anyway puts back what it replaced, over what they did.";
+/// Its confirming button.
+pub(crate) const UNDO_OVERWRITE: &str = "Undo and overwrite";
 
 /// What an undone change says.
 pub(crate) const UNDONE: &str = "Undone";
@@ -359,13 +366,25 @@ fn change_detail(ui: &mut Ui, change: &TimelineEntry, out: &mut Out<'_>, wall: S
                         force: false,
                     });
                 }
-                let anyway = Button::ghost(UNDO_ANYWAY).size(Size::Small);
-                if anyway.show(ui).clicked() {
+                // Undo anyway skips the check that later changes didn't
+                // touch the same items: asked first, never one click.
+                let anyway = Button::ghost(UNDO_ANYWAY).size(Size::Small).show(ui);
+                let asking = anyway.id.with("asking");
+                let mut open = ui.data(|data| data.get_temp::<bool>(asking)) == Some(true);
+                open |= anyway.clicked();
+                let ask = Confirm {
+                    title: UNDO_ANYWAY_TITLE,
+                    body: UNDO_ANYWAY_BODY,
+                    confirm: UNDO_OVERWRITE,
+                    destructive: true,
+                };
+                if confirm_popover_end(&anyway, &mut open, ask) == Some(true) {
                     out.outbox.push(Command::UndoEntry {
                         seq: change.seq,
                         force: true,
                     });
                 }
+                ui.data_mut(|data| data.insert_temp(asking, open));
             }
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 let title = Text::Headline.color(&change.summary, p.text);
