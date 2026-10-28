@@ -1,18 +1,26 @@
 //! Sounds and videos for panels' timelines, read on the worker: how long
 //! the file runs and, for a sound, its loudness ([`TrackInfo`]).
 //!
-//! - **WAV** (PCM at 8, 16, 24 or 32 bits, or 32-bit float, extensible
-//!   headers included) is decoded here: its length from its header, its
-//!   loudness as the peak of each of [`PEAKS`] equal spans.
-//! - **MP4 and QuickTime** (`.mp4`, `.m4a`, `.m4v`, `.mov`): only the
-//!   length, from the movie header, read box by box without loading the
-//!   media.
+//! - **WAV, MP3, FLAC, Ogg Vorbis, AAC** are decoded with Symphonia,
+//!   packet by packet: the length from the samples, the loudness as the
+//!   peak of each of up to [`PEAKS`] spans.
+//! - **MP4 and QuickTime** (`.mp4`, `.m4a`, `.m4v`, `.mov`): the length
+//!   from the movie header, read box by box without loading the media;
+//!   the loudness from the soundtrack, when there is one to decode.
 //! - Anything else has neither: the view says its waveform isn't there
 //!   and falls back to the item's own `duration_ms`.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
+
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::meta::MetadataOptions;
 
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
@@ -22,8 +30,9 @@ use polywright_core::worker::{DecodedImage, TrackInfo};
 /// How many spans a sound's loudness is kept in.
 pub(crate) const PEAKS: usize = 1024;
 
-/// The largest WAV file decoded, in bytes.
-pub(crate) const MAX_WAV_BYTES: u64 = 256 * 1024 * 1024;
+/// How many frames each span of loudness covers before it is folded down
+/// to [`PEAKS`]; an hour of sound at 48 kHz is about 700,000 spans.
+const SPAN: usize = 256;
 
 /// The most boxes looked at while finding a movie's header.
 const MAX_BOXES: usize = 4096;
@@ -57,20 +66,23 @@ pub(crate) fn load(
         .rsplit_once('.')
         .map(|(_, kind)| kind.to_ascii_lowercase())
         .unwrap_or_default();
+    let full =
+        project_file::contained(root, &path).map_err(|why| format!("{item}'s {slot}: {why}."))?;
+    let mut file = File::open(&full).map_err(|error| format!("{path}: {error}"))?;
     match kind.as_str() {
-        "wav" | "wave" => match project_file::read_bytes(root, &path, MAX_WAV_BYTES)? {
-            Some(bytes) => {
-                wav(&bytes).ok_or_else(|| format!("{path} isn't a WAV PolyWright reads."))
-            }
-            None => Err(format!("{item}'s {slot} isn't made yet.")),
-        },
+        "wav" | "wave" | "mp3" | "flac" | "ogg" | "oga" | "aac" => {
+            decode(file, &kind).map_err(|why| format!("{path}: {why}."))
+        }
+        // A movie's length is its header's; its soundtrack, when it has
+        // one PolyWright reads, gives the waveform.
         "mp4" | "m4a" | "m4v" | "mov" => {
-            let full = project_file::contained(root, &path)?;
-            let read = File::open(&full).and_then(|mut file| movie_duration(&mut file));
-            let duration_ms = read.map_err(|error| format!("{path}: {error}"))?;
+            let duration_ms = movie_duration(&mut file)
+                .and_then(|length| file.rewind().map(|()| length))
+                .map_err(|error| format!("{path}: {error}"))?;
+            let sound = decode(file, &kind).ok();
             Ok(TrackInfo {
-                duration_ms,
-                peaks: Vec::new(),
+                duration_ms: duration_ms.or(sound.as_ref().and_then(|sound| sound.duration_ms)),
+                peaks: sound.map(|sound| sound.peaks).unwrap_or_default(),
             })
         }
         _ => Ok(TrackInfo::default()),
@@ -111,101 +123,90 @@ fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     Some(out)
 }
 
-/// How a WAV's samples are written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Format {
-    /// Whether they are floats (else signed integers, or unsigned bytes).
-    float: bool,
-    /// How many channels each frame holds.
-    channels: usize,
-    /// Frames a second.
-    rate: u32,
-    /// Bits a sample.
-    bits: u16,
+/// Why a sound couldn't be read.
+fn unreadable(error: &SymphoniaError) -> String {
+    format!("it isn't a sound PolyWright reads ({error})")
 }
 
-impl Format {
-    /// The sample at `bytes`, from -1 to 1.
-    fn sample(self, bytes: &[u8]) -> f32 {
-        match (self.float, self.bits) {
-            (true, _) => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-            (false, 8) => (f32::from(bytes[0]) - 128.0) / 128.0,
-            (false, 16) => f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32_768.0,
-            (false, 24) => {
-                let value = i32::from_le_bytes([0, bytes[0], bytes[1], bytes[2]]) >> 8;
-                value as f32 / 8_388_608.0
-            }
-            (false, _) => {
-                i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f32
-                    / 2_147_483_648.0
+/// A sound's length and loudness, decoded packet by packet so the file is
+/// never held whole: the loudest sample of each span of [`SPAN`] frames,
+/// then folded down to at most [`PEAKS`] spans. `extension` hints the
+/// container. Err when it has no readable audio track.
+pub(crate) fn decode(file: File, extension: &str) -> Result<TrackInfo, String> {
+    let stream = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    let mut hint = Hint::new();
+    hint.with_extension(extension);
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|error| unreadable(&error))?;
+    let (id, params) = {
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or("it has no sound")?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(CodecParameters::audio)
+            .ok_or("it has no sound")?
+            .clone();
+        (track.id, params)
+    };
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|error| unreadable(&error))?;
+    let rate = params.sample_rate.filter(|rate| *rate > 0);
+    let rate = rate.ok_or("it doesn't say how fast it plays")?;
+    let mut spans: Vec<f32> = Vec::new();
+    let mut frames = 0_usize;
+    let mut samples: Vec<f32> = Vec::new();
+    // The end, or a read that can't go on, ends the sound where it got to.
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != id {
+            continue;
+        }
+        // A corrupt packet gives no buffer and is skipped.
+        for buffer in decoder.decode(&packet).iter() {
+            let channels = buffer.spec().channels().count().max(1);
+            buffer.copy_to_vec_interleaved(&mut samples);
+            for frame in samples.chunks_exact(channels) {
+                let loudest = frame
+                    .iter()
+                    .fold(0.0_f32, |most, sample| most.max(sample.abs()));
+                if frames.is_multiple_of(SPAN) {
+                    spans.push(0.0);
+                }
+                if let Some(span) = spans.last_mut() {
+                    *span = span.max(loudest.min(1.0));
+                }
+                frames += 1;
             }
         }
     }
-}
-
-/// The `fmt ` chunk's format, when this build reads it.
-fn format(chunk: &[u8]) -> Option<Format> {
-    let tag = u16::from_le_bytes(bytes_at(chunk, 0)?);
-    let channels = u16::from_le_bytes(bytes_at(chunk, 2)?);
-    let rate = u32::from_le_bytes(bytes_at(chunk, 4)?);
-    let bits = u16::from_le_bytes(bytes_at(chunk, 14)?);
-    // An extensible header names its real format first in its sub-format.
-    let tag = match tag {
-        0xFFFE => u16::from_le_bytes(bytes_at(chunk, 24)?),
-        tag => tag,
-    };
-    let float = match (tag, bits) {
-        (1, 8 | 16 | 24 | 32) => false,
-        (3, 32) => true,
-        _ => return None,
-    };
-    (channels > 0 && rate > 0).then_some(Format {
-        float,
-        channels: usize::from(channels),
-        rate,
-        bits,
+    if frames == 0 {
+        return Err("it has no sound".to_owned());
+    }
+    Ok(TrackInfo {
+        duration_ms: Some(frames as u64 * 1_000 / u64::from(rate)),
+        peaks: fold(&spans),
     })
 }
 
-/// A WAV file's length and loudness, when this build reads it.
-pub(crate) fn wav(bytes: &[u8]) -> Option<TrackInfo> {
-    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
-        return None;
+/// `spans` folded to at most [`PEAKS`], keeping the loudest of each group.
+fn fold(spans: &[f32]) -> Vec<f32> {
+    if spans.len() <= PEAKS {
+        return spans.to_vec();
     }
-    let mut at = 12;
-    let mut found = None;
-    let mut data = None;
-    while let Some(id) = bytes.get(at..at + 4) {
-        let size = u32::from_le_bytes(bytes_at(bytes, at + 4)?) as usize;
-        let body = at + 8;
-        let end = body.saturating_add(size).min(bytes.len());
-        match id {
-            b"fmt " => found = format(&bytes[body..end]),
-            b"data" => data = Some(&bytes[body..end]),
-            _ => {}
-        }
-        // Chunks are padded to an even length.
-        at = body.saturating_add(size).saturating_add(size % 2);
+    let mut peaks = vec![0.0_f32; PEAKS];
+    for (index, span) in spans.iter().enumerate() {
+        let peak = &mut peaks[index * PEAKS / spans.len()];
+        *peak = peak.max(*span);
     }
-    let (format, data) = (found?, data?);
-    let width = usize::from(format.bits / 8);
-    let frame = width * format.channels;
-    let frames = data.len() / frame;
-    let duration_ms = (frames as u64 * 1_000) / u64::from(format.rate);
-    let mut peaks = vec![0.0_f32; PEAKS.min(frames.max(1))];
-    let spans = peaks.len();
-    for (index, samples) in data.chunks_exact(frame).enumerate() {
-        let loudest = samples
-            .chunks_exact(width)
-            .map(|sample| format.sample(sample).abs())
-            .fold(0.0_f32, f32::max);
-        let span = &mut peaks[index * spans / frames];
-        *span = span.max(loudest.min(1.0));
-    }
-    Some(TrackInfo {
-        duration_ms: Some(duration_ms),
-        peaks,
-    })
+    peaks
 }
 
 /// A big-endian `u32` at `at` in `bytes`.

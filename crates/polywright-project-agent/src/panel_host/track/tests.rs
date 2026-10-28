@@ -2,6 +2,7 @@
 //! and samples of every width, QuickTime box walks, and what the worker
 //! answers for an item's file or layer.
 
+use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use panel_spec::slice::{Actor, EditLayer, LayerKind, Mutation, Origin};
@@ -42,11 +43,21 @@ fn fmt(tag: u16, channels: u16, rate: u32, bits: u16, extensible: bool) -> Vec<u
     out.extend_from_slice(&bits.to_le_bytes());
     if extensible {
         out.extend_from_slice(&22_u16.to_le_bytes());
-        out.extend_from_slice(&[0; 6]);
+        out.extend_from_slice(&bits.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
         out.extend_from_slice(&tag.to_le_bytes());
-        out.extend_from_slice(&[0; 14]);
+        out.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
     }
     out
+}
+
+/// `bytes` written to a file named `name` in a fresh folder, decoded.
+fn sound(name: &str, bytes: &[u8]) -> Result<TrackInfo, String> {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let extension = name.rsplit('.').next().unwrap();
+    decode(File::open(path).unwrap(), extension)
 }
 
 #[test]
@@ -56,14 +67,17 @@ fn wavs_of_every_width_give_their_length_and_peaks() {
     for value in [0_i16, 0, 1_000, -32_768] {
         samples.extend_from_slice(&value.to_le_bytes());
     }
-    let track = wav(&riff(&[
-        (b"LIST", vec![1, 2, 3]),
-        (b"fmt ", fmt(1, 2, 4, 16, false)),
-        (b"data", samples),
-    ]))
+    let track = sound(
+        "a.wav",
+        &riff(&[
+            (b"LIST", b"INFO".to_vec()),
+            (b"fmt ", fmt(1, 2, 4, 16, false)),
+            (b"data", samples),
+        ]),
+    )
     .unwrap();
     assert_eq!(track.duration_ms, Some(500));
-    assert_eq!(track.peaks, vec![0.0, 1.0]);
+    assert_eq!(track.peaks, vec![1.0]);
     // 8-bit unsigned, 24-bit, 32-bit integer and 32-bit float, mono.
     let cases: [(u16, u16, bool, Vec<u8>, f32); 4] = [
         (1, 8, false, vec![128, 255], 127.0 / 128.0),
@@ -82,58 +96,84 @@ fn wavs_of_every_width_give_their_length_and_peaks() {
             (b"fmt ", fmt(tag, 1, 1_000, bits, extensible)),
             (b"data", data),
         ]);
-        let track = wav(&file).unwrap();
+        let track = sound("b.wav", &file).unwrap();
         let peak = track.peaks.iter().copied().fold(0.0, f32::max);
-        assert!((peak - loudest).abs() < 1e-6, "{bits} bits: {peak}");
+        assert!((peak - loudest).abs() < 1e-3, "{bits} bits: {peak}");
     }
-    // A long sound is kept in PEAKS spans.
-    let long = vec![0_u8; PEAKS * 4];
-    let track = wav(&riff(&[
-        (b"fmt ", fmt(1, 1, 8_000, 16, false)),
-        (b"data", long),
-    ]))
+    // A long sound is folded into PEAKS spans: a loud second at the end.
+    let mut long = vec![0_u8; SPAN * PEAKS * 4 * 2];
+    let end = long.len();
+    long[end - 2..].copy_from_slice(&16_384_i16.to_le_bytes());
+    let track = sound(
+        "c.wav",
+        &riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false)), (b"data", long)]),
+    )
     .unwrap();
     assert_eq!(track.peaks.len(), PEAKS);
-    // A silent, empty one has one span.
-    let empty = wav(&riff(&[
-        (b"fmt ", fmt(1, 1, 8_000, 16, false)),
-        (b"data", Vec::new()),
-    ]));
-    assert_eq!(empty.unwrap().peaks, vec![0.0]);
+    assert_eq!(track.peaks[PEAKS - 1], 0.5);
+    assert_eq!(track.peaks[0], 0.0);
 }
 
 #[test]
-fn what_isnt_a_wav_this_build_reads_is_none() {
+fn what_isnt_a_readable_sound_is_an_error_not_a_panic() {
     let data = (b"data", vec![0_u8; 4]);
     for file in [
         b"RIFX....WAVE".to_vec(),
-        b"RIFF....AVI ".to_vec(),
-        b"RIFF".to_vec(),
+        b"".to_vec(),
+        b"not a sound at all, just text".repeat(100),
         riff(std::slice::from_ref(&data)),
-        riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false))]),
+        // An empty one has no sound, and a format nobody decodes none.
+        riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false)), (b"data", vec![])]),
         riff(&[(b"fmt ", fmt(2, 1, 8_000, 16, false)), data.clone()]),
-        riff(&[(b"fmt ", fmt(3, 1, 8_000, 16, false)), data.clone()]),
-        riff(&[(b"fmt ", fmt(1, 0, 8_000, 16, false)), data.clone()]),
-        riff(&[(b"fmt ", fmt(1, 1, 0, 16, false)), data.clone()]),
-        b"RI".to_vec(),
-        riff(&[(b"fmt ", vec![1]), data.clone()]),
         riff(&[(b"fmt ", vec![1, 0, 1]), data.clone()]),
-        riff(&[(b"fmt ", vec![1, 0, 1, 0, 0, 0]), data.clone()]),
-        riff(&[
-            (b"fmt ", fmt(1, 1, 8_000, 16, false)[..10].to_vec()),
-            data.clone(),
-        ]),
-        riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false)[..16].to_vec())]),
     ] {
-        assert_eq!(wav(&file), None);
+        assert!(sound("x.wav", &file).is_err());
     }
-    // An extensible header cut short is none too, and so is a chunk whose
-    // size runs past the file's end.
-    let cut = fmt(1, 1, 8_000, 16, true)[..20].to_vec();
-    assert_eq!(wav(&riff(&[(b"fmt ", cut), data])), None);
-    let mut short = riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false))]);
-    short.extend_from_slice(b"data");
-    assert_eq!(wav(&short), None);
+}
+
+/// The committed fixture `name`: a second of a tone, a few KB.
+fn fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/panel_host/track/fixtures")
+        .join(name);
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn compressed_sounds_give_their_length_and_waveform() {
+    for name in ["tone.mp3", "tone.flac", "tone.ogg", "tone.m4a"] {
+        let track = sound(name, &fixture(name)).unwrap();
+        let length = track.duration_ms.unwrap();
+        assert!((900..=1_250).contains(&length), "{name}: {length} ms");
+        assert!(
+            !track.peaks.is_empty() && track.peaks.len() <= PEAKS,
+            "{name}"
+        );
+        let loudest = track.peaks.iter().copied().fold(0.0, f32::max);
+        assert!(loudest > 0.05, "{name}: {loudest}");
+    }
+}
+
+#[test]
+fn a_cut_short_sound_gives_what_was_read_and_a_cut_header_none() {
+    let flac = fixture("tone.flac");
+    let cut = sound("cut.flac", &flac[..flac.len() - 100]).unwrap();
+    assert!(cut.duration_ms.unwrap() < 950, "{cut:?}");
+    // Corrupt frames in the middle are skipped, not fatal.
+    let mut worn = flac.clone();
+    for byte in &mut worn[flac.len() / 3..flac.len() / 2] {
+        *byte = !*byte;
+    }
+    assert!(sound("worn.flac", &worn).is_ok());
+    for name in ["tone.mp3", "tone.m4a", "tone.ogg"] {
+        let whole = fixture(name);
+        let mut worn = whole.clone();
+        for (at, byte) in worn.iter_mut().enumerate().skip(whole.len() / 3) {
+            *byte = (at * 31) as u8;
+        }
+        let _ = sound(name, &worn);
+    }
+    assert!(sound("head.flac", &flac[..20]).is_err());
 }
 
 /// A box of `kind` holding `body`.
@@ -251,8 +291,11 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     let unit = clips(&[
         ("take", "audio/take.WAV", &sound),
         ("noise", "audio/noise.wav", b"not a wav"),
+        ("tune", "audio/tune.mp3", &fixture("tone.mp3")),
+        ("show", "media/show.mp4", &fixture("clip.mp4")),
+        ("mute", "media/mute.mp4", &fixture("silent.mp4")),
         ("film", "media/film.mov", &movie),
-        ("song", "audio/song.mp3", b"ID3"),
+        ("song", "audio/song.xyz", b"ID3"),
         ("art", "art/a.png", &png(2, 2, [255, 0, 0, 255])),
     ]);
     let (root, store) = (&unit.service.project.root, unit.service.model());
@@ -260,7 +303,14 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     assert_eq!(take.duration_ms, Some(500));
     assert!(take.peaks.iter().all(|peak| *peak > 0.99));
     let noise = load(root, store, "clip/noise", "content").unwrap_err();
-    assert!(noise.contains("isn't a WAV"), "{noise}");
+    assert!(noise.contains("audio/noise.wav"), "{noise}");
+    let tune = load(root, store, "clip/tune", "content").unwrap();
+    assert!(tune.duration_ms.unwrap() > 900 && !tune.peaks.is_empty());
+    // A video with a soundtrack has a waveform, one without only a length.
+    let show = load(root, store, "clip/show", "content").unwrap();
+    assert!(show.duration_ms.unwrap() > 900 && !show.peaks.is_empty());
+    let mute = load(root, store, "clip/mute", "content").unwrap();
+    assert!(mute.duration_ms.unwrap() > 900 && mute.peaks.is_empty());
     let film = load(root, store, "clip/film", "content").unwrap();
     assert_eq!((film.duration_ms, film.peaks.len()), (Some(4_000), 0));
     assert_eq!(
@@ -280,7 +330,7 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     assert!(
         load(root, store, "clip/take", "content")
             .unwrap_err()
-            .contains("isn't made")
+            .contains("doesn't exist")
     );
     std::fs::remove_file(root.join("media/film.mov")).unwrap();
     assert!(load(root, store, "clip/film", "content").is_err());

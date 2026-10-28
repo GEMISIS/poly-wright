@@ -112,6 +112,11 @@ egui = "0.37"
 # decoders are off because every cue is synthesized in code.
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
+# Audio decoding on the worker for panels' waveforms and durations: only the
+# formats a sound or a video's soundtrack comes in (MP3, FLAC, Ogg Vorbis,
+# AAC in MP4/M4A, WAV/PCM). MPL-2.0.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac", "vorbis", "ogg", "aac", "isomp4", "wav", "pcm"] }
+
 clap = { version = "4.6", features = ["derive"] }
 anyhow = "1"
 thiserror = "2"
