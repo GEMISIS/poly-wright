@@ -172,7 +172,12 @@ fn a_hand_edited_record_is_checked_and_badged_never_dropped() {
     assert!(report.problems[0].message.contains("holds"), "{report:?}");
     // Fixed: the badge goes.
     std::fs::write(&record, &good).unwrap();
-    assert!(p.store.records_seen(&[record.clone()]).problems.is_empty());
+    assert!(
+        p.store
+            .records_seen(std::slice::from_ref(&record))
+            .problems
+            .is_empty()
+    );
     assert!(p.store.record_problems().is_empty());
     // Removed: nothing to badge.
     std::fs::remove_file(&record).unwrap();

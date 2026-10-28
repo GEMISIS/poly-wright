@@ -172,7 +172,7 @@ fn an_unsafe_stale_copy_is_badged_with_its_choices_until_the_user_picks() {
     assert!(card.options.iter().all(|o| !o.loses.is_empty()));
     // A choice that isn't one, or for nothing open, changes nothing.
     unit.service.settle_by_user(&card.id, "both");
-    assert_eq!(open(&unit), [card.id.clone()]);
+    assert_eq!(open(&unit), std::slice::from_ref(&card.id));
     assert_eq!(unit.service.pending_conflicts()[0].why, NOT_SAID);
     unit.service.settle_by_user("stale:nothing#here", "fork");
     unit.service.settle_by_user(&card.id, "theirs");
@@ -396,7 +396,7 @@ fn a_held_change_is_kept_or_dropped_as_the_user_chooses() {
     let held = held_after(&unit, title("Agent's"), "User's");
     let id = unit
         .service
-        .settle_conflicts(vec![ModelConflict::HeldPlacement(held)], false)[0]
+        .settle_conflicts(vec![ModelConflict::HeldPlacement(Box::new(held))], false)[0]
         .clone();
     unit.service.settle_by_user(&id, "theirs");
     assert_eq!(hero_title(&unit), "Agent's");
@@ -404,7 +404,7 @@ fn a_held_change_is_kept_or_dropped_as_the_user_chooses() {
     let held = held_after(&unit, title("Agent's 2"), "User's 2");
     let id = unit
         .service
-        .settle_conflicts(vec![ModelConflict::HeldPlacement(held)], false)[0]
+        .settle_conflicts(vec![ModelConflict::HeldPlacement(Box::new(held))], false)[0]
         .clone();
     unit.service.settle_by_user(&id, "discard");
     assert_eq!(hero_title(&unit), "User's 2");
@@ -417,7 +417,7 @@ fn a_held_change_that_moved_on_or_cannot_be_carried_out_stays_open() {
     let held = held_after(&unit, title("Agent's"), "User's");
     let id = unit
         .service
-        .settle_conflicts(vec![ModelConflict::HeldPlacement(held)], false)[0]
+        .settle_conflicts(vec![ModelConflict::HeldPlacement(Box::new(held))], false)[0]
         .clone();
     // A merge without its value isn't a way to settle it.
     let mut pending = unit.service.pending_conflicts();
@@ -542,7 +542,7 @@ fn ids_kinds_and_blocks_describe_each_conflict() {
         proposal: user(title("t")),
         current: None,
     };
-    let held = ModelConflict::HeldPlacement(held);
+    let held = ModelConflict::HeldPlacement(Box::new(held));
     let block = held.block("y", "why", unit.service.model());
     assert!(
         block.contains("(no longer known)") && block.contains("(removed)"),

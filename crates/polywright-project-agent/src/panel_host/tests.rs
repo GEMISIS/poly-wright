@@ -799,7 +799,7 @@ fn files_changed_outside_are_checked_badged_and_settled_from_the_card() {
         ..Seen::default()
     });
     let id = "stale:sprite/hero#picture".to_owned();
-    assert_eq!(open_conflicts(&unit), [id.clone()]);
+    assert_eq!(open_conflicts(&unit), std::slice::from_ref(&id));
     let model = last_model(&unit).expect("the badge is sent");
     assert_eq!(model.conflicts[0].id, id);
     assert!(unit.rig.backend.started().is_empty(), "nobody asked");

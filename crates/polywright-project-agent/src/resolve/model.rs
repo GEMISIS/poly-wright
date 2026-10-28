@@ -63,7 +63,7 @@ pub(crate) enum ModelConflict {
     /// A working copy whose file changed under it.
     StaleWorkingCopy(StaleWorkingCopy),
     /// An agent's change held because its item changed since.
-    HeldPlacement(HeldPlacement),
+    HeldPlacement(Box<HeldPlacement>),
 }
 
 /// An open model conflict, as it is kept.
@@ -93,7 +93,7 @@ impl ModelConflict {
             }
             ModelConflict::HeldPlacement(held) => {
                 let proposal = serde_json::to_vec(&held.proposal.mutation).unwrap_or_default();
-                let short = &sha256_hex(&proposal)[..8];
+                let short: String = sha256_hex(&proposal).chars().take(8).collect();
                 format!("held:{}@{}:{short}", held.key, held.fed_version)
             }
         }
@@ -318,9 +318,9 @@ impl Service {
                         Settled::Applied(_) | Settled::Done => None,
                     }
                 }
-                ModelConflict::HeldPlacement(held) => match self.model().settle_held(held) {
+                ModelConflict::HeldPlacement(held) => match self.model().settle_held(*held) {
                     Settled::Open { why, conflict } => {
-                        Some((why, ModelConflict::HeldPlacement(conflict)))
+                        Some((why, ModelConflict::HeldPlacement(Box::new(conflict))))
                     }
                     Settled::Applied(_) | Settled::Done => None,
                 },
@@ -360,7 +360,10 @@ impl Service {
         expect(dead_code, reason = "placement hands its held proposals here")
     )]
     pub(crate) fn resolve_held(self: &Arc<Self>, held: Vec<HeldPlacement>) -> Vec<String> {
-        let conflicts = held.into_iter().map(ModelConflict::HeldPlacement).collect();
+        let conflicts = held
+            .into_iter()
+            .map(|held| ModelConflict::HeldPlacement(Box::new(held)))
+            .collect();
         self.settle_conflicts(conflicts, true)
     }
 
