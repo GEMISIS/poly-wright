@@ -426,7 +426,7 @@ impl Service {
         if record.open_conflicts().is_empty() {
             return self.finish_landing(record, workspace);
         }
-        if !fresh.is_empty() && self.rounds(record) < MAX_ROUNDS {
+        if !fresh.is_empty() && self.rounds(&record.id) < MAX_ROUNDS {
             record.disposition = TaskDisposition::Resolving;
             self.save_and_show(record);
             return self.start_resolver(record, fresh);
@@ -435,13 +435,15 @@ impl Service {
         self.emit_history();
     }
 
-    /// How many resolver tasks have worked for `record` so far.
-    fn rounds(&self, record: &TaskRecord) -> usize {
-        self.store
-            .load_tasks()
-            .unwrap_or_default()
+    /// How many resolver tasks have worked for the task `id` so far. When
+    /// that can't be told, the tasks unreadable, it has had them all.
+    fn rounds(&self, id: &TaskId) -> usize {
+        let Ok(tasks) = self.store.load_tasks() else {
+            return MAX_ROUNDS;
+        };
+        tasks
             .iter()
-            .filter(|task| task.resolves.as_ref() == Some(&record.id))
+            .filter(|task| task.resolves.as_ref() == Some(id))
             .count()
     }
 

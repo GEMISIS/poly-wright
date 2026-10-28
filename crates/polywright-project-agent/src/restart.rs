@@ -113,6 +113,7 @@ impl Service {
             .filter(|record| !record.status.is_terminal())
             .filter_map(|record| record.resolves.as_ref())
             .collect();
+        self.release_batches(&resolving);
         let old = Utc::now() - chrono::Duration::days(KEEP_FAILED_DAYS);
         for mut record in records.iter().cloned() {
             match record.disposition {

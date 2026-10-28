@@ -968,12 +968,13 @@ pub enum Resolution {
     Merged,
     /// The project's version wins.
     Ours,
-    /// The task's version wins.
+    /// The task's version wins (for a held placement, the agent's change).
     Theirs,
     /// A stale working copy moves onto the new version of its file.
     Rebase,
-    /// A stale working copy, or a held change, becomes a new item, a
-    /// `variant_of` the one it was for.
+    /// A stale working copy's edits become a new item, a `variant_of` the
+    /// one they were for. Only a stale working copy forks: a held change
+    /// is taken (`Theirs`) or dropped (`Discard`).
     Fork,
     /// A stale working copy, or a held change, is dropped.
     Discard,

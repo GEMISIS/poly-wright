@@ -174,6 +174,9 @@ pub(crate) struct Service {
     pub(crate) closing: AtomicBool,
     /// Whether the tasks left running last time have been picked up again.
     pub(crate) resumed: AtomicBool,
+    /// Held across each read, change and write of the open model
+    /// conflicts, so two settling at once never lose each other's.
+    pub(crate) pending_lock: Mutex<()>,
     /// The backend's status at its last probe.
     pub(crate) backend_status: Mutex<BackendStatus>,
     /// Where the user's Meta key stood in Leviath's provider preference when
@@ -282,6 +285,7 @@ impl Service {
             actions,
             closing: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
+            pending_lock: Mutex::new(()),
             backend_status: Mutex::new(BackendStatus::Unknown),
             meta_preference: Mutex::new(ProviderPreference::Unknown),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),

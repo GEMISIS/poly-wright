@@ -14,6 +14,15 @@ fn conflict(path: &str) -> Conflict {
 }
 
 #[test]
+fn rounds_that_cannot_be_counted_are_all_used() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let task = TaskId("task_1".to_owned());
+    assert_eq!(unit.service.rounds(&task), 0);
+    unit.rig.store.fail.set("load_tasks");
+    assert_eq!(unit.service.rounds(&task), MAX_ROUNDS);
+}
+
+#[test]
 fn the_answer_is_read_alone_or_in_a_fenced_block() {
     let json = r#"{"files": [{"path": "a.js", "outcome": "merged", "why": "both"}]}"#;
     for summary in [

@@ -367,8 +367,7 @@ when = "dead_end"
 name = "resolve_stale"
 description = "Choose how to settle each working copy whose file changed under it"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_append", "context_read"]
-allow_blocking_tools = true
+tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
@@ -383,14 +382,11 @@ loses:
 - fork: the layers are kept on a new item, a variant of this one, made
   from the old version; this item keeps only the new version.
 - discard: the layers are dropped; only the new version stays.
-Settle it yourself only when one choice plainly loses nothing the user
-would want (the layers are tiny, or the change outside is elsewhere).
-Otherwise ask the user with ask_user_choice, naming the item and these
-options with their losses: "Move my edits onto the new version" (rebase),
-"Keep my edits as a variant" (fork), "Drop my edits" (discard), and "Leave
-it for me" (unresolved). If no answer comes, or you have no ask tool, it is
-unresolved. Ask one
-conflict at a time.
+- unresolved: you can't tell which the user would want.
+Every one of these loses or moves the user's edits, so you only recommend:
+PolyWright shows your choice and why on the item's card, beside the
+others, and the user decides. Don't ask the user yourself; recommend the
+choice that loses least, and say what it loses.
 
 After each, append one line to `resolutions` (context_append):
 `<id> | rebase, fork, discard or unresolved | why | what it loses`. Then
@@ -422,25 +418,24 @@ when = "dead_end"
 name = "resolve_held"
 description = "Choose how to settle each agent's change held because its item changed since"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_append", "context_read"]
-allow_blocking_tools = true
+tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 Each conflict in `conflicts` is an agent's proposed change to an item that
 someone changed after the agent was shown it. Its block gives the item as
 the agent was fed it, the proposal, the item now, and why code could not
-merge it by itself. Settle each one way, saying what it loses:
+merge it by itself. Prepare each one way, saying what it loses:
 - merged: for a field both changed, a value that keeps what both wanted;
-  give it as `value` in the report. Only for a field change.
+  give it as `value` in the report. Only for a field change, and only when
+  it plainly keeps everything both sides changed.
 - theirs: the agent's change wins over what changed since.
 - discard: the agent's change is dropped; the item stays as it is now.
-- unresolved: the user decides.
-When choosing would lose something only the user can judge, ask with
-ask_user_choice, naming the item and what each side wants in a sentence
-each: "Use the agent's change" (theirs), "Keep it as it is" (discard), and
-"Leave it for me" (unresolved). If no answer comes, or you have no ask
-tool, it is unresolved.
+- unresolved: you can't tell which the user would want.
+Only a merged value is carried out by PolyWright as you give it. Theirs
+and discard are recommendations: PolyWright shows your choice and why on
+the item's card, beside the others, and the user decides. Don't ask the
+user yourself.
 
 After each, append one line to `resolutions` (context_append):
 `<id> | merged, theirs, discard or unresolved | why | what it loses`, with

@@ -2479,7 +2479,7 @@ fn askers(id: &str) -> &'static [&'static str] {
         PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         AGENT_CREATOR_ID => &["study"],
-        CONFLICT_RESOLVER_ID => &["resolve", "review", "resolve_stale", "resolve_held"],
+        CONFLICT_RESOLVER_ID => &["resolve", "review"],
         _ => &[],
     }
 }

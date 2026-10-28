@@ -272,11 +272,7 @@ fn answer(site: &ContextSite, line: &str) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let access = match Run::open(site) {
-                Ok(run) if run.desk.slice.is_some() => Access::Slice,
-                Ok(run) if designs(&run.desk) => Access::Design,
-                _ => Access::Propose,
-            };
+            let access = Run::open(site).map_or(Access::Read, |run| access(&run.desk));
             Ok(json!({"tools": tool_specs(access)}))
         }
         "tools/call" => {
@@ -366,6 +362,11 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         Ok(run) => run,
         Err(error) => return refused(&error),
     };
+    let granted = access(&run.desk);
+    if !tool_names(granted).contains(&name) {
+        let why = format!("this run may not use {name}: it was not given that tool");
+        return refused(&PanelError::new(ErrorCode::OutOfScope, why));
+    }
     let outcome = match name {
         "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
         "find_items" => parse::<FindQuery>(args)
@@ -659,6 +660,23 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
     Ok((file, errors))
 }
 
+/// What the run at `desk` may do, which both what the server lists and
+/// what it answers follow: a slice run replaces its selection, a panel
+/// designer's writes its panels, a run that may change nothing only reads
+/// (a read-only specialist's), and any other proposes.
+fn access(desk: &RunDesk) -> Access {
+    if desk.slice.is_some() {
+        return Access::Slice;
+    }
+    if designs(desk) {
+        return Access::Design;
+    }
+    match desk.scope == polywright_context::RunScope::default() {
+        true => Access::Read,
+        false => Access::Propose,
+    }
+}
+
 /// Whether `desk` is a panel designer's: it may write panels.
 fn designs(desk: &RunDesk) -> bool {
     !desk.panels.is_empty() || desk.new_panels > 0
@@ -747,6 +765,12 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 /// already is not looked at again.
 fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
     let id = string(args, "panel")?;
+    if !polywright_core::panel::valid_panel_id(&id) {
+        return Err(PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("{id:?} is not a panel id"),
+        ));
+    }
     let root = copy(run)?;
     let path = polywright_core::panel::panel_path(root, storage(&run.desk), &id);
     let text = std::fs::read_to_string(&path).map_err(|_| {
