@@ -618,14 +618,14 @@ impl ModelInfo for Store {
 
     fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
         let key = crate::item::ItemKey::parse(key).ok()?;
-        let item = self.backend().load_item(&key).ok()??;
+        let item = self.backend().load_item(&key).ok().flatten()?;
         let part = item.parts.iter().find(|part| part.slot == slot)?;
         Some(part.blob.mime_type.to_string())
     }
 
     fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
         let key = crate::item::ItemKey::parse(&format!("{}/{id}", crate::kind::AGENT)).ok()?;
-        let agent = self.backend().load_item(&key).ok()??;
+        let agent = self.backend().load_item(&key).ok().flatten()?;
         let kinds = |field: &str| -> Vec<String> {
             let list = agent
                 .fields

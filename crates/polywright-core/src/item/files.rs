@@ -14,6 +14,7 @@
 //! [`MAX_TEXT_BYTES`]), so a text view shows it.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -48,22 +49,26 @@ pub struct Files {
 
 impl Files {
     /// The files of the project at `root` git would keep, as items, in
-    /// walk order, at most [`MAX_FILES`].
+    /// walk order, at most [`MAX_FILES`]. A file whose name can't be a
+    /// project path (`c:d.txt`) is left out.
     pub fn list(&self, root: &Path, registry: &MimeRegistry) -> Vec<ItemRecord> {
         let walk = project_walk(root, Some(MAX_DEPTH), Box::new(|_| true));
-        let paths: Vec<String> = walk
+        let files: Vec<(ProjectPath, Metadata)> = walk
             .flatten()
-            .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-            .map(|entry| relative(root, entry.path()))
+            .filter_map(|entry| {
+                let path = ProjectPath::new(&relative(root, entry.path())).ok();
+                path.zip(entry.metadata().ok())
+            })
+            .filter(|(_, metadata)| metadata.is_file())
             .take(MAX_FILES)
             .collect();
-        let listed: HashSet<&String> = paths.iter().collect();
+        let listed: HashSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
         let mut kept = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.retain(|path, _| listed.contains(path));
+        kept.retain(|path, _| listed.contains(path.as_str()));
         drop(kept);
-        paths
+        files
             .iter()
-            .filter_map(|path| self.record(root, registry, path))
+            .map(|(path, metadata)| self.record(root, registry, path, metadata))
             .collect()
     }
 
@@ -71,11 +76,16 @@ impl Files {
     /// text when it is text; `None` when it is not a file git would keep
     /// (ignored, hidden, in a tool's folder) or not there.
     pub fn load(&self, root: &Path, registry: &MimeRegistry, path: &str) -> Option<ItemRecord> {
-        if !kept(root, path) {
-            return None;
-        }
-        let mut record = self.record(root, registry, path)?;
-        let text = match project_file::read(root, path).ok()?.content {
+        let named = ProjectPath::new(path).ok().filter(|_| kept(root, path));
+        let metadata = named
+            .as_ref()
+            .and_then(|_| std::fs::metadata(root.join(path)).ok());
+        let opened = metadata
+            .as_ref()
+            .and_then(|_| project_file::read(root, path).ok());
+        let ((named, metadata), opened) = named.zip(metadata).zip(opened)?;
+        let mut record = self.record(root, registry, &named, &metadata);
+        let text = match opened.content {
             FileContent::Text(text) if text.len() <= MAX_TEXT_BYTES => Some((text, false)),
             FileContent::Text(text) => Some((cut(&text), true)),
             FileContent::TooLarge { head, .. } => Some((cut(&head), true)),
@@ -90,39 +100,41 @@ impl Files {
         Some(record)
     }
 
-    /// The file at `path` as an item, its part described anew only when
-    /// its stamp moved; `None` when it is not there or not a file.
-    fn record(&self, root: &Path, registry: &MimeRegistry, path: &str) -> Option<ItemRecord> {
-        let project_path = ProjectPath::new(path).ok()?;
-        let metadata = std::fs::metadata(root.join(path))
-            .ok()
-            .filter(std::fs::Metadata::is_file)?;
+    /// The file at `path`, whose `metadata` was just read, as an item, its
+    /// part described anew only when its stamp moved.
+    fn record(
+        &self,
+        root: &Path,
+        registry: &MimeRegistry,
+        path: &ProjectPath,
+        metadata: &Metadata,
+    ) -> ItemRecord {
         let size = metadata.len();
         let stamp: Stamp = Some((metadata.modified().ok(), size));
         let mut kept = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
-        let part = match kept.get(path) {
+        let part = match kept.get(path.as_str()) {
             Some((known, part)) if *known == stamp => part.clone(),
             _ => {
                 let part = (size <= MAX_PART_BYTES)
-                    .then(|| std::fs::read(root.join(path)).ok())
+                    .then(|| std::fs::read(root.join(path.as_str())).ok())
                     .flatten()
-                    .map(|bytes| PartRef::detect("content", project_path.clone(), bytes, registry));
-                kept.insert(path.to_owned(), (stamp, part.clone()));
+                    .map(|bytes| PartRef::detect("content", path.clone(), bytes, registry));
+                kept.insert(path.to_string(), (stamp, part.clone()));
                 part
             }
         };
         drop(kept);
         let kind = KindId::new(kind::FILE).expect("the core file kind's id is a kind id");
-        let mut record = ItemRecord::new(kind, ItemId(path.to_owned()));
+        let mut record = ItemRecord::new(kind, ItemId(path.to_string()));
         let fields = json!({
-            "path": path,
-            "name": project_path.file_name(),
+            "path": path.as_str(),
+            "name": path.file_name(),
             "size": size,
         });
         record.fields = fields.as_object().cloned().unwrap_or_default();
         record.updated = metadata.modified().ok().map(DateTime::<Utc>::from);
         record.parts.extend(part);
-        Some(record)
+        record
     }
 }
 

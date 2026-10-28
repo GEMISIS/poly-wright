@@ -39,6 +39,8 @@ fn keys(records: &[ItemRecord]) -> Vec<String> {
 #[test]
 fn the_files_git_keeps_are_listed_as_file_items_typed_by_what_they_hold() {
     let temp = project();
+    // A name that can't be a project path is left out.
+    std::fs::write(temp.path().join("c:d.txt"), b"odd").unwrap();
     let files = Files::default();
     let registry = MimeRegistry::builtin();
     let listed = files.list(temp.path(), &registry);

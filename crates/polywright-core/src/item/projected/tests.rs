@@ -398,9 +398,11 @@ impl crate::store::ItemStore for Failing {
         self.inner.delete_kind(id, token)
     }
     fn load_item(&self, key: &crate::item::ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        self.check("item")?;
         self.inner.load_item(key)
     }
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("item")?;
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
@@ -678,6 +680,15 @@ fn with_core_reads_the_projects_files_as_file_items() {
     assert_eq!(core.load_all_items().unwrap().len(), 1);
     let listing = WithCore::new(Arc::clone(&store), MimeRegistry::builtin()).listing_core();
     assert_eq!(listing.load_all_items().unwrap().len(), 3);
+    // A store whose records can't be read fails a file kept as a record,
+    // and the listing.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "item",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin());
+    assert!(core.load_item(&make).is_err());
+    assert!(core.load_items(&file_kind).is_err());
     // A store not on disk has no files.
     let memory: Arc<dyn StateStore> = Arc::new(MemoryStateStore::default());
     let core = WithCore::new(memory, MimeRegistry::builtin());
