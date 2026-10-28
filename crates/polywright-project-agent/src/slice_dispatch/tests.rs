@@ -230,6 +230,42 @@ fn text_and_cells_are_spliced_into_their_field_with_a_note_on_the_selection() {
 }
 
 #[test]
+fn a_selection_on_a_changed_item_or_turned_inside_out_splices_nothing() {
+    let f = fixture();
+    let text = Region::TextRange { start: 0, end: 1 };
+    // The item moved on since it was given to the run.
+    f.desk(|desk| {
+        desk.fed.insert("shot/opening".to_owned(), 0);
+        desk.slice = Some(scope("shot/opening", None, Some("/title"), text.clone()));
+    });
+    let stale = Run::open(&f.site).unwrap();
+    let error = replacement(&stale, &json!({"text": "x"})).unwrap_err();
+    assert_eq!(error.code, ErrorCode::MutationNotPermitted);
+    assert!(error.message.contains("changed since the selection"));
+    // A cell range whose last cell comes before its first.
+    let store = Run::open(&f.site).unwrap().store;
+    let mut opening = record(&f, "shot/opening");
+    opening
+        .fields
+        .insert("grid".to_owned(), json!([[1, 2], [3, 4]]));
+    store.backend().save_item(&opening).unwrap();
+    for (row0, col0) in [(1, 0), (0, 1)] {
+        let inside_out = Region::CellRange {
+            row0,
+            col0,
+            row1: 0,
+            col1: 0,
+        };
+        let run = run(
+            &f,
+            Some(scope("shot/opening", None, Some("/grid"), inside_out)),
+        );
+        let error = replacement(&run, &json!({"rows": [[1]]})).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ShapeMismatch);
+    }
+}
+
+#[test]
 fn a_run_with_no_selection_or_no_item_to_splice_is_refused() {
     let f = fixture();
     let run = run(&f, None);

@@ -631,10 +631,12 @@ fn a_slice_run_replaces_its_selection_and_nothing_else() {
     let (replaced, error) = f.call(REPLACE_TOOL, json!({"text": "Clos"}));
     assert!(!error, "{replaced}");
     assert_eq!(f.staged().len(), 3, "the note, the field and its mark");
+    // A second replacement would splice the same part over the first.
     assert_eq!(
-        f.refused(REPLACE_TOOL, json!({"rows": []})),
-        "ShapeMismatch"
+        f.refused(REPLACE_TOOL, json!({"text": "Late"})),
+        "OutOfScope"
     );
+    assert_eq!(f.staged().len(), 3);
 }
 
 /// A clean one-component spec of the panel `id`.
