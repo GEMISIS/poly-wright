@@ -25,10 +25,12 @@ mod dispatch;
 mod jobs;
 mod load;
 mod pictures;
+mod previews;
 mod runner;
 mod runs;
 mod session;
 mod slices;
+mod track;
 mod watch;
 
 use std::collections::BTreeMap;
@@ -50,6 +52,7 @@ use polywright_core::workspace::WorkspaceManifest;
 use crate::service::Service;
 pub(crate) use dispatch::{Dispatched, Going};
 pub(crate) use jobs::Jobs;
+use previews::Previews;
 use runs::Runs;
 use session::Sessions;
 use slices::Tracked;
@@ -82,6 +85,8 @@ pub(crate) struct PanelHost {
     pub(crate) runs: Runs,
     /// What agent buttons started, for the busy guard.
     pub(crate) going: Going,
+    /// Live previews, open while their runs go.
+    pub(crate) previews: Previews,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
     /// The service, once the host started.
@@ -106,6 +111,7 @@ impl PanelHost {
             shown: Mutex::default(),
             tracked: Mutex::default(),
             going: Going::default(),
+            previews: Previews::default(),
             hub: Mutex::new(None),
             service: OnceLock::new(),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -194,6 +200,7 @@ impl Service {
             hub.stop();
         }
         host.runs.stop_all();
+        host.previews.close_all();
         host.sessions.writes.flush();
     }
 
@@ -217,8 +224,13 @@ impl Service {
 
     /// What the watch saw: records changed behind the store's back are
     /// read again (and announced on its bus); a changed panel file or
-    /// workspace is shown again.
+    /// workspace is shown again; other files are told to the window, whose
+    /// web views reload.
     fn panel_files_seen(self: &Arc<Self>, seen: Seen) {
+        if !seen.files.is_empty() {
+            let files = seen.files.clone();
+            self.emit(Event::Panel(PanelEvent::FilesChanged(files)));
+        }
         if !seen.records.is_empty() {
             self.model().reload_from_disk(&seen.records);
         }
@@ -330,6 +342,39 @@ impl Service {
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
             PanelCommand::SaveViewState { panel, state } => {
                 self.panels.sessions.save(&panel, &state);
+            }
+            PanelCommand::Preview {
+                panel,
+                command,
+                source,
+            } => self.spawn(Box::new(move |service| {
+                service.preview_command(&panel, &command, &source);
+            })),
+            PanelCommand::LoadLayer {
+                panel,
+                item,
+                slot,
+                layer,
+            } => self.spawn(Box::new(move |service| {
+                let picture = track::layer(service.model(), &item, &slot, &layer);
+                service.emit(Event::Panel(PanelEvent::Layer {
+                    panel,
+                    item,
+                    slot,
+                    layer,
+                    picture,
+                }));
+            })),
+            PanelCommand::LoadTrack { panel, item, slot } => {
+                self.spawn(Box::new(move |service| {
+                    let track = track::load(&service.project.root, service.model(), &item, &slot);
+                    service.emit(Event::Panel(PanelEvent::Track {
+                        panel,
+                        item,
+                        slot,
+                        track,
+                    }));
+                }));
             }
             PanelCommand::LoadPicture { panel, item, slot } => {
                 self.spawn(Box::new(move |service| {

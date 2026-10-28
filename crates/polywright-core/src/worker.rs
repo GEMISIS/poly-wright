@@ -41,7 +41,7 @@ mod media;
 mod panels;
 
 pub use browse::{BrowseCommand, BrowseEvent};
-pub use media::DecodedImage;
+pub use media::{DecodedImage, PreviewSurfaces, TrackInfo};
 pub use panels::{
     HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk, RunVerdict,
     SliceRequest, selections_for, slice_key,

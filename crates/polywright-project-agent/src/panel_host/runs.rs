@@ -45,6 +45,8 @@ pub(crate) struct Waiting {
     command: String,
     /// What it runs.
     spec: CommandSpec,
+    /// What its live preview shows, when it runs into one.
+    preview: Option<String>,
 }
 
 /// The project's command runs.
@@ -95,6 +97,19 @@ impl Service {
     /// The user pressed the run button for the `command` item `command` on
     /// the panel `panel`: run it, or ask first.
     pub(crate) fn run_command(self: &Arc<Self>, panel: &str, command: &str) {
+        self.run_command_into(panel, command, None);
+    }
+
+    /// The user pressed the run button of a live preview of `source` for
+    /// the `command` item `command` on the panel `panel`: run it into a
+    /// live view, or ask first.
+    pub(crate) fn preview_command(self: &Arc<Self>, panel: &str, command: &str, source: &str) {
+        self.run_command_into(panel, command, Some(source.to_owned()));
+    }
+
+    /// Run the `command` item `command` for the panel `panel`, into a live
+    /// preview of `preview` when there is one, or ask first.
+    fn run_command_into(self: &Arc<Self>, panel: &str, command: &str, preview: Option<String>) {
         let spec = match self.command_spec(command) {
             Ok(spec) => spec,
             Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
@@ -104,7 +119,7 @@ impl Service {
         let can_remember = !spec.category.is_one_way();
         let remembered = can_remember && runs.approvals.remembered(panel, spec.template_hash());
         match policy::panel_command(&self.preferences(), spec.category, remembered) {
-            Verdict::Proceed => self.begin_run(panel, run, command, &spec),
+            Verdict::Proceed => self.begin_run(panel, run, command, &spec, preview.as_deref()),
             Verdict::Ask(_) => {
                 let ask = RunAsk {
                     run,
@@ -118,6 +133,7 @@ impl Service {
                     panel: panel.to_owned(),
                     command: command.to_owned(),
                     spec,
+                    preview,
                 };
                 lock(&runs.waiting).insert(run, waiting);
                 self.emit(Event::Panel(PanelEvent::Approval {
@@ -161,7 +177,8 @@ impl Service {
             }
         }
         if verdict != RunVerdict::Deny {
-            self.begin_run(panel, run, &waiting.command, &waiting.spec);
+            let preview = waiting.preview.as_deref();
+            self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
         }
     }
 
@@ -202,8 +219,16 @@ impl Service {
     }
 
     /// Run `spec` (the command `command`) as `run` of the panel `panel`:
-    /// a `run` item, an activity, and the process.
-    fn begin_run(self: &Arc<Self>, panel: &str, run: u64, command: &str, spec: &CommandSpec) {
+    /// a `run` item, an activity, and the process, launched into a live
+    /// preview of `preview` when there is one.
+    fn begin_run(
+        self: &Arc<Self>,
+        panel: &str,
+        run: u64,
+        command: &str,
+        spec: &CommandSpec,
+        preview: Option<&str>,
+    ) {
         let origin = Origin::Panel {
             id: panel.to_owned(),
         };
@@ -251,7 +276,15 @@ impl Service {
                 .inspect(|service| service.end_run(&ended, &exit, &output));
         });
         let root = self.panels.runs.root.clone();
-        match runner::start(&root, spec, &self.panels.jobs, done) {
+        let launched = match preview {
+            Some(source) => self.open_preview(panel, source, run).map(|env| {
+                let mut spec = spec.clone();
+                spec.env.extend(env);
+                spec
+            }),
+            None => Ok(spec.clone()),
+        };
+        match launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done)) {
             Ok(stop) => {
                 let runs = &self.panels.runs;
                 let mut going = lock(&runs.going);
@@ -261,6 +294,7 @@ impl Service {
                 going.insert(run, (panel.to_owned(), stop));
             }
             Err(why) => {
+                self.close_preview(run);
                 self.record_run(&origin, &item, RunStatus::Failed, None, "", &why);
                 self.finish_activity(
                     activity,
@@ -283,6 +317,7 @@ impl Service {
     /// its activity.
     fn end_run(&self, ended: &Ended, exit: &Exit, output: &Output) {
         lock(&self.panels.runs.going).remove(&ended.run);
+        self.close_preview(ended.run);
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
