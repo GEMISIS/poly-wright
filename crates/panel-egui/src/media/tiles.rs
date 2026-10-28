@@ -380,13 +380,10 @@ impl Grid<'_> {
                 .legend
                 .tiles()
                 .into_iter()
-                .filter_map(|mark| {
-                    let tile = mark.tile?;
-                    Some(Swatch {
-                        tile,
-                        value: self.written(&mark.value),
-                        name: mark.name.clone().or_else(|| name_of(tile)),
-                    })
+                .map(|(tile, mark)| Swatch {
+                    tile,
+                    value: self.written(&mark.value),
+                    name: mark.name.clone().or_else(|| name_of(tile)),
                 })
                 .collect();
         }
@@ -621,8 +618,9 @@ fn ink(state: &ComponentState) -> Option<Look> {
     }
 }
 
-/// Follow a paint gesture: report its cells once, when it ends (a click
-/// is one cell), and draw its cells painted with the tile in hand until
+/// Follow a paint gesture: report its cells once, when it ends (a click,
+/// pressed and let go even in one frame, is one cell: egui sees the press
+/// on the map), and draw its cells painted with the tile in hand until
 /// the map shows them.
 fn paint_gesture(
     ui: &Ui,
@@ -656,13 +654,6 @@ fn paint_gesture(
         out.cells = painting.cells.clone();
         painting.ended = Some(now);
         painting.version = version;
-    } else if let Some(cell) = at.filter(|_| response.clicked()) {
-        out.cells = vec![cell];
-        painting = Painting {
-            cells: vec![cell],
-            ended: Some(now),
-            version,
-        };
     }
     let painter = ui.painter().with_clip_rect(response.rect);
     let drawn = Drawn {

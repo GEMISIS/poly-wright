@@ -70,7 +70,7 @@ pub struct TileSet {
 pub fn tile_size(value: Option<&Value>) -> Option<[u32; 2]> {
     let side = |value: f64| (value >= 1.0).then_some(value as u32);
     match value? {
-        Value::Number(number) => side(number.as_f64()?).map(|side| [side, side]),
+        Value::Number(number) => side(number.as_f64().unwrap_or_default()).map(|side| [side, side]),
         Value::String(text) => {
             let (w, h) = text.split_once(['x', 'X'])?;
             Some([side(w.trim().parse().ok()?)?, side(h.trim().parse().ok()?)?])
@@ -346,16 +346,16 @@ impl Legend {
 
     /// The tiles the legend names, each once, by place, with the first
     /// value that stands for it.
-    pub fn tiles(&self) -> Vec<&Mark> {
-        let mut tiles: Vec<&Mark> = Vec::new();
+    pub fn tiles(&self) -> Vec<(usize, &Mark)> {
+        let mut tiles: Vec<(usize, &Mark)> = Vec::new();
         for mark in &self.marks {
             if let Some(tile) = mark.tile
-                && !tiles.iter().any(|known| known.tile == Some(tile))
+                && !tiles.iter().any(|(known, _)| *known == tile)
             {
-                tiles.push(mark);
+                tiles.push((tile, mark));
             }
         }
-        tiles.sort_by_key(|mark| mark.tile);
+        tiles.sort_by_key(|(tile, _)| *tile);
         tiles
     }
 }

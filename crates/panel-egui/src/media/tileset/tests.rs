@@ -30,6 +30,11 @@ fn tile_sizes_are_numbers_or_width_by_height() {
     assert_eq!(tile_size(Some(&json!("16"))), None);
     assert_eq!(tile_size(Some(&json!("ax4"))), None);
     assert_eq!(tile_size(Some(&json!("4xb"))), None);
+    assert_eq!(tile_size(Some(&json!("0x4"))), None);
+    assert_eq!(tile_size(Some(&json!("4x0"))), None);
+    // A width with no height is no size.
+    let half = item("tileset", "half", json!({"tile_width": 16}));
+    assert_eq!(item_tile_size(&half), None);
     assert_eq!(tile_size(Some(&json!([16, 16]))), None);
     assert_eq!(tile_size(None), None);
 }
@@ -185,7 +190,7 @@ fn a_legend_places_names_by_the_sets_order_else_its_own() {
     let tiles: Vec<(Option<usize>, &str)> = legend
         .tiles()
         .into_iter()
-        .map(|mark| (mark.tile, mark.value.as_str()))
+        .map(|(tile, mark)| (Some(tile), mark.value.as_str()))
         .collect();
     assert_eq!(
         tiles,

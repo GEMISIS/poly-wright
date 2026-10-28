@@ -461,4 +461,87 @@ fn an_atlas_sheet_on_the_canvas_shows_its_tiles() {
             .query_by_label_contains("6 tiles of 16 x 16")
             .is_some()
     );
+    // A sheet of two rows, its pictures not here yet: the gallery's cards
+    // wait in a well, the canvas still cuts it.
+    let mut host = tileset_host(atlas_set());
+    host.sizes
+        .insert("tileset/pond-tiles@tiles".into(), [32, 32]);
+    let harness = harness_of(TILESET, host);
+    assert!(
+        harness
+            .query_by_label_contains("4 tiles of 16 x 16")
+            .is_some()
+    );
+    let mut host = tileset_host(atlas_set());
+    host.sizes
+        .insert("tileset/pond-tiles@tiles".into(), [32, 32]);
+    host.images.clear();
+    let harness = harness_of(TILESET, host);
+    assert!(
+        harness
+            .query_by_role_and_label(egui::Role::Button, "Pond Tiles 4")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_sets_files_wait_for_their_pictures_and_a_canvas_with_no_state_picks_one() {
+    let mut host = tileset_host(separate_set());
+    host.images.remove("tileset/pond-tiles@tiles#2");
+    let mut harness = harness_of(TILESET, host);
+    let mut saved = harness.state().view.view_state().clone();
+    saved.components.remove("canvas");
+    harness.state_mut().view.restore(saved);
+    harness.run_ok();
+    harness.get_by_label("pond-tiles-tiles-2.png").click();
+    harness.run_ok();
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components["canvas"]["file"], json!("tiles#2"));
+}
+
+#[test]
+fn unknown_values_draw_as_warnings_and_a_map_of_characters_erases_to_a_dot() {
+    // A value the legend doesn't name is drawn, marked, as a warning.
+    let mut host = host_with(separate_set());
+    let mut level = level();
+    level.parts[0].value = Some(json!({"grid": [[0, 9, 1, 1]], "legend": legend()}));
+    host.items.insert(level.key.clone(), level);
+    let harness = harness_of(LEVEL_CHECK, host);
+    assert!(harness.query_by_label("Tile map, 4 x 1 cells").is_some());
+    // Characters with no empty one named: a dot.
+    let rows = item("level", "rows", json!({"cells": ["ab"]}));
+    let slice = ModelSlice::Item { item: rows };
+    let empty = serde_json::Map::new();
+    let host = FakeHost::default();
+    let grid = crate::media::grid_of(&slice, &crate::view::Props::new(&empty), None, &host);
+    assert_eq!(grid.unwrap().eraser(), json!("."));
+}
+
+#[test]
+fn a_link_to_many_shows_what_it_points_at() {
+    let yaml = r#"
+panel_id: levels
+title: "Levels"
+layout: { single: fields }
+components:
+  - slot: fields
+    component: view.field_grid
+    bind: { item: "level/level-1" }
+    props: { fields: [tracks] }
+"#;
+    let mut host = host_with(separate_set());
+    host.schemas.insert(
+        "level".into(),
+        json!({"properties": {"tracks": {"type": "array",
+            "items": {"type": "string", "format": "ref:soundtrack"}, "x-link": true}}}),
+    );
+    let track = item("soundtrack", "loop", json!({"title": "Lily Pad Loop"}));
+    host.items.insert(track.key.clone(), track);
+    let mut level = level();
+    level
+        .refs
+        .insert("tracks".into(), vec!["soundtrack/loop".into()]);
+    host.items.insert(level.key.clone(), level);
+    let harness = harness_of(yaml, host);
+    assert!(harness.query_by_label_contains("Lily Pad Loop").is_some());
 }

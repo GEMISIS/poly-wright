@@ -503,10 +503,9 @@ fn files(
         }
     });
     if let Some(address) = picked {
-        if !state.is_object() {
-            *state = serde_json::json!({});
-        }
-        state["file"] = Value::String(address);
+        let mut view = state.as_object().cloned().unwrap_or_default();
+        view.insert("file".to_owned(), Value::String(address));
+        *state = Value::Object(view);
     }
     let at = pictures
         .iter()
