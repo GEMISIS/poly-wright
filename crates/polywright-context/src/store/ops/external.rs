@@ -25,8 +25,9 @@ use crate::working;
 
 /// Take the file `path` of `item` as it is now, whose SHA-256 the watcher
 /// saw as `sha256`, and mark the working copy over the version before
-/// stale. Nothing to write when the record already names the file as it
-/// is (a commit, an undo or our own write explains the change). Refused
+/// stale (or not stale, when the file is back at the copy's version).
+/// Nothing to write when the record already names the file as it is (a
+/// commit, an undo or our own write explains the change). Refused
 /// for anyone but the watcher and PolyWright itself, for a file that is
 /// gone (its part is orphaned, not edited), and for one that changed
 /// again since the watcher looked.
@@ -64,11 +65,12 @@ pub(super) fn external_edit(
     changed.parts[at] = PartRef::detect(&part.slot, part.path.clone(), bytes, &ctx.registry()?);
     let key = record.key();
     let mut writes = vec![Write::Item(Box::new(changed))];
+    // A copy is stale exactly when the file is not the version it sits
+    // on: an edit made stale, or one changed back to it.
     if let Some(mut copy) = ctx.backend.load_working(&key, &part.slot)?
-        && copy.base_sha256 != now
-        && !copy.stale
+        && copy.stale != (copy.base_sha256 != now)
     {
-        copy.stale = true;
+        copy.stale = !copy.stale;
         writes.push(copy_write(key, &part.slot, Some(copy)));
     }
     Ok(Plan::new(writes))

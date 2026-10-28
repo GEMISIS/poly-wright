@@ -185,6 +185,7 @@ fn a_prior_names_the_record_of_its_own_item_only() {
     let kind = Prior::Kind {
         id: "shot".into(),
         def: None,
+        after_sha256: None,
     };
     assert_eq!(kind.item("shot/a"), None);
 }

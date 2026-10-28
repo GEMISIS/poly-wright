@@ -51,6 +51,11 @@ pub enum Prior {
         id: String,
         /// Its definition before.
         def: Option<Box<KindDef>>,
+        /// The SHA-256 of its definition after (of nothing, when removed),
+        /// so undo can tell it changed since; `None` in entries logged
+        /// before it was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_sha256: Option<String>,
     },
     /// An item's working copy of an asset slot; `None` when it had none.
     Working {
@@ -70,9 +75,22 @@ pub enum Prior {
         path: String,
         /// The SHA-256 of its bytes before, in the blob cache.
         sha256: String,
-        /// The SHA-256 of its bytes after.
+        /// The SHA-256 of its bytes after; empty when it was removed.
         after_sha256: String,
+        /// Whether it was there before; undo removes one that was not.
+        #[serde(default = "existed", skip_serializing_if = "is_true")]
+        existed: bool,
     },
+}
+
+/// A file a [`Prior::File`] logged before it said whether it existed did.
+fn existed() -> bool {
+    true
+}
+
+/// Whether `flag` is set, so a file that existed says nothing of it.
+fn is_true(flag: &bool) -> bool {
+    *flag
 }
 
 impl Prior {

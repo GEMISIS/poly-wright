@@ -222,6 +222,17 @@ pub fn write_file(root: Option<&Path>, path: &ProjectPath, bytes: &[u8]) -> Resu
     files::write_atomic(&full, bytes).map_err(io(&full))
 }
 
+/// Remove the project file `path` in the project at `root`; one that is
+/// not there is not an error.
+pub fn remove_file(root: Option<&Path>, path: &ProjectPath) -> Result<(), StoreError> {
+    let root = root.ok_or(StoreError::NotInitialized)?;
+    let full = inside(root, path)?;
+    match std::fs::remove_file(&full) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&full)(error)),
+        _ => Ok(()),
+    }
+}
+
 /// The project file `path` in the project at `root`, refused when a link
 /// on the way (a folder or the file itself) leads outside the project: a
 /// [`ProjectPath`] is checked by its spelling only.

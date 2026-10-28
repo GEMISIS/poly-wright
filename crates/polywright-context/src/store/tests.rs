@@ -1237,6 +1237,44 @@ fn undo_reads_as_the_opposite_change() {
     assert!(store.catalog().unwrap().get("prop").is_none());
 }
 
+#[test]
+fn undoing_a_kind_change_is_held_when_it_changed_since_and_never_orphans_items() {
+    let p = project();
+    let store = &p.store;
+    let register = |definition: serde_json::Value| {
+        store
+            .apply(env(Mutation::RegisterType {
+                kind: "prop".into(),
+                definition,
+            }))
+            .unwrap()
+    };
+    let made = register(json!({"name": "P"}));
+    let edited = register(json!({"name": "Prop"}));
+    // Undoing the registration would lose the edit: held, unless forced.
+    let held = store
+        .undo(made.seq.unwrap(), Actor::User, false)
+        .unwrap_err();
+    assert_eq!(code(&held), ErrorCode::StaleWorkingCopy);
+    assert!(held.to_string().contains("prop"), "{held}");
+    // Undoing the edit puts the first definition back, as it was kept.
+    store.undo(edited.seq.unwrap(), Actor::User, false).unwrap();
+    let back = store
+        .backend()
+        .load_kind_record(&KindId::new("prop").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.name, "P");
+    // A kind with items is not removed.
+    create(store, "prop", "lamp", json!({})).unwrap();
+    let orphaning = store
+        .undo(made.seq.unwrap(), Actor::User, false)
+        .unwrap_err();
+    assert_eq!(code(&orphaning), ErrorCode::MutationNotPermitted);
+    assert_eq!(orphaning.panel_error().suggestions, ["prop/lamp"]);
+    assert!(store.catalog().unwrap().get("prop").is_some());
+}
+
 /// A landing undo that records what it undid, or fails.
 struct Undoer {
     fail: bool,
@@ -1811,6 +1849,7 @@ fn undoing_reports_what_it_could_not_read_or_restore() {
     let unnamed = bad(Prior::Kind {
         id: "Not An Id".into(),
         def: None,
+        after_sha256: None,
     });
     assert!(p.store.undo(unnamed, Actor::User, false).is_err());
     // Nothing to remove for a create whose item is already gone.

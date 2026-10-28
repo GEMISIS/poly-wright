@@ -203,6 +203,16 @@ impl ItemStore for FsItems {
             .collect())
     }
 
+    fn load_kind_record(&self, id: &KindId) -> Result<Option<KindDef>, StoreError> {
+        let path = self.kind_path(id);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => yaml::from_yaml(&text)
+                .map(Some)
+                .map_err(|e| invalid(&path, &e)),
+            None => Ok(None),
+        }
+    }
+
     fn write_kind(&self, kind: &KindDef, _: WriteToken) -> Result<(), StoreError> {
         self.require()?;
         let path = self.kind_path(&kind.id);
