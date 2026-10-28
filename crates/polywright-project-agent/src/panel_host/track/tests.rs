@@ -115,7 +115,14 @@ fn what_isnt_a_wav_this_build_reads_is_none() {
         riff(&[(b"fmt ", fmt(3, 1, 8_000, 16, false)), data.clone()]),
         riff(&[(b"fmt ", fmt(1, 0, 8_000, 16, false)), data.clone()]),
         riff(&[(b"fmt ", fmt(1, 1, 0, 16, false)), data.clone()]),
-        riff(&[(b"fmt ", vec![1, 0]), data.clone()]),
+        b"RI".to_vec(),
+        riff(&[(b"fmt ", vec![1]), data.clone()]),
+        riff(&[(b"fmt ", vec![1, 0, 1]), data.clone()]),
+        riff(&[(b"fmt ", vec![1, 0, 1, 0, 0, 0]), data.clone()]),
+        riff(&[
+            (b"fmt ", fmt(1, 1, 8_000, 16, false)[..10].to_vec()),
+            data.clone(),
+        ]),
         riff(&[(b"fmt ", fmt(1, 1, 8_000, 16, false)[..16].to_vec())]),
     ] {
         assert_eq!(wav(&file), None);
@@ -170,6 +177,8 @@ fn a_movies_length_is_read_from_its_header() {
     big.extend_from_slice(&((header.len() + 16) as u64).to_be_bytes());
     big.extend(header);
     assert_eq!(length([ftyp.clone(), big].concat()), Some(3_500));
+    let cut_v1 = mp4_box(b"mvhd", &body[..28]);
+    assert_eq!(length(mp4_box(b"moov", &cut_v1)), None);
     let mut rest = 0_u32.to_be_bytes().to_vec();
     rest.extend_from_slice(b"moov");
     rest.extend(mvhd0(10, 25));

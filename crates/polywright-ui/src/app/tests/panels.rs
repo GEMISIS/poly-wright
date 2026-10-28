@@ -870,6 +870,19 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
                 &json!(1),
             )),
         },
+        // Text isn't JSON, and a page no longer shown is let go.
+        pipeui_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: "other".to_owned(),
+            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::text("hi")),
+        },
+        pipeui_web::Emitted {
+            key: "gone:page".to_owned(),
+            port: "time".to_owned(),
+            signal: pipeui_core::payload::Signal::Value(pipeui_core::payload::Payload::json(
+                &json!(2.5),
+            )),
+        },
     ]);
     settle(&mut rig);
     let submitted: Vec<PanelCommand> = panel_commands(&rig)

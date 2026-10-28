@@ -104,9 +104,11 @@ pub(crate) fn layer(
     })
 }
 
-/// A little-endian number of `N` bytes at `at` in `bytes`.
-fn le<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
-    bytes.get(at..at + N)?.try_into().ok()
+/// The `N` bytes at `at` in `bytes`.
+fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    out.copy_from_slice(bytes.get(at..at + N)?);
+    Some(out)
 }
 
 /// How a WAV's samples are written.
@@ -143,13 +145,13 @@ impl Format {
 
 /// The `fmt ` chunk's format, when this build reads it.
 fn format(chunk: &[u8]) -> Option<Format> {
-    let tag = u16::from_le_bytes(le(chunk, 0)?);
-    let channels = u16::from_le_bytes(le(chunk, 2)?);
-    let rate = u32::from_le_bytes(le(chunk, 4)?);
-    let bits = u16::from_le_bytes(le(chunk, 14)?);
+    let tag = u16::from_le_bytes(bytes_at(chunk, 0)?);
+    let channels = u16::from_le_bytes(bytes_at(chunk, 2)?);
+    let rate = u32::from_le_bytes(bytes_at(chunk, 4)?);
+    let bits = u16::from_le_bytes(bytes_at(chunk, 14)?);
     // An extensible header names its real format first in its sub-format.
     let tag = match tag {
-        0xFFFE => u16::from_le_bytes(le(chunk, 24)?),
+        0xFFFE => u16::from_le_bytes(bytes_at(chunk, 24)?),
         tag => tag,
     };
     let float = match (tag, bits) {
@@ -174,7 +176,7 @@ pub(crate) fn wav(bytes: &[u8]) -> Option<TrackInfo> {
     let mut found = None;
     let mut data = None;
     while let Some(id) = bytes.get(at..at + 4) {
-        let size = u32::from_le_bytes(le(bytes, at + 4)?) as usize;
+        let size = u32::from_le_bytes(bytes_at(bytes, at + 4)?) as usize;
         let body = at + 8;
         let end = body.saturating_add(size).min(bytes.len());
         match id {
@@ -208,14 +210,12 @@ pub(crate) fn wav(bytes: &[u8]) -> Option<TrackInfo> {
 
 /// A big-endian `u32` at `at` in `bytes`.
 fn be32(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from(u32::from_be_bytes(
-        bytes.get(at..at + 4)?.try_into().ok()?,
-    )))
+    bytes_at::<4>(bytes, at).map(|raw| u64::from(u32::from_be_bytes(raw)))
 }
 
 /// A big-endian `u64` at `at` in `bytes`.
 fn be64(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+    bytes_at::<8>(bytes, at).map(u64::from_be_bytes)
 }
 
 /// The length of an MP4 or QuickTime movie, from its `moov/mvhd` box,

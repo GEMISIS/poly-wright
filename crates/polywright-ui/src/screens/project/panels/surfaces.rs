@@ -141,12 +141,14 @@ fn event(value: &Value) -> Signal {
 /// pack.
 fn deliver(ui: &Ui, fill: &Fill<'_>, surface: &SurfacePlacement, page: &WebPage) {
     let ctx = ui.ctx();
-    if page.ports.accept(SLICE_PORT).is_some() {
-        if let Some(slice) = fill.bridge.slice(&surface.component) {
-            let signal = Signal::Value(Payload::json(&slice));
-            crate::web::offer(ctx, &page.key, SLICE_PORT, signal);
-        }
-        for (port, value) in crate::web::take_emitted(ctx, &page.key) {
+    // Only a bridged page's proposals count; what others emit (a video's
+    // time) is let go each frame.
+    let emitted = crate::web::take_emitted(ctx, &page.key);
+    let bridged = page.ports.accept(SLICE_PORT).is_some();
+    if let Some(slice) = fill.bridge.slice(&surface.component).filter(|_| bridged) {
+        let signal = Signal::Value(Payload::json(&slice));
+        crate::web::offer(ctx, &page.key, SLICE_PORT, signal);
+        for (port, value) in emitted {
             if port == PROPOSE_PORT {
                 fill.bridge.propose(&surface.component, value);
             }

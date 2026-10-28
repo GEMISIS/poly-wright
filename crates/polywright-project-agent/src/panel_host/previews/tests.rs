@@ -41,7 +41,6 @@ fn a_views_frames_reach_the_window_until_it_closes_or_its_app_goes() {
         max_frames: Some(2),
         ..Script::default()
     };
-    let app = FakeApp::launch(view.env(), script);
     let closed = Arc::new(AtomicBool::new(false));
     let forwarding = {
         let (view, live, registry, closed) = (
@@ -52,6 +51,9 @@ fn a_views_frames_reach_the_window_until_it_closes_or_its_app_goes() {
         );
         std::thread::spawn(move || forward(&view, &live, &registry, &closed))
     };
+    // A wait with nothing to hand on goes on waiting.
+    std::thread::sleep(POLL * 3);
+    let app = FakeApp::launch(view.env(), script);
     let mut framed = false;
     wait_until("a frame", &mut || {
         framed |= live.take_frame().is_some();

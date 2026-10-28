@@ -93,5 +93,8 @@ mod tests {
         let other = PreviewSurfaces(Arc::new(SurfaceRegistry::new(Arc::new(|| {}))));
         assert_ne!(one, other);
         assert_eq!(format!("{one:?}"), "PreviewSurfaces(0 open)");
+        // Their wakes do nothing here.
+        registry.wake();
+        other.0.wake();
     }
 }

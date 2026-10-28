@@ -42,6 +42,8 @@ struct Open {
     view: Arc<View>,
     /// Whether it closed.
     closed: Arc<AtomicBool>,
+    /// The window's views it is one of.
+    registry: Arc<SurfaceRegistry>,
     /// Its panel.
     panel: String,
     /// What it shows, as its panel named it.
@@ -56,6 +58,16 @@ pub(crate) struct Previews {
     registry: OnceLock<Arc<SurfaceRegistry>>,
     /// The open previews, by run.
     open: Mutex<BTreeMap<u64, Open>>,
+}
+
+impl Open {
+    /// Close it: its forwarding stops, the window lets it go, and its app
+    /// is told `bye`.
+    fn shut(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.registry.remove(self.view.surface());
+        self.view.close();
+    }
 }
 
 impl std::fmt::Debug for Previews {
@@ -101,11 +113,7 @@ impl Previews {
     /// Close every preview: the project is closing.
     pub(crate) fn close_all(&self) {
         for open in std::mem::take(&mut *lock(&self.open)).into_values() {
-            open.closed.store(true, Ordering::SeqCst);
-            if let Some(registry) = self.registry.get() {
-                registry.remove(open.view.surface());
-            }
-            open.view.close();
+            open.shut();
         }
     }
 }
@@ -143,10 +151,11 @@ impl Service {
             .open(ViewConfig::new(FIRST_SIZE), Vec::new())
             .map_err(|error| format!("The live preview couldn't be set up: {error}."))?;
         let view = Arc::new(view);
-        let shown = Arc::clone(&view);
+        // The window draws a preview only while its panel shows; it never
+        // says when it hides, so the app's pacing is all there is.
         let live = Arc::new(LiveView::new(
             Arc::clone(&view),
-            Box::new(move |visible| shown.post_visible(visible)),
+            Box::new(std::mem::drop::<bool>),
         ));
         registry.insert(Arc::clone(&live));
         let closed = Arc::new(AtomicBool::new(false));
@@ -157,6 +166,7 @@ impl Service {
             Open {
                 view: Arc::clone(&view),
                 closed: Arc::clone(&closed),
+                registry: Arc::clone(&registry),
                 panel: panel.to_owned(),
                 source: source.to_owned(),
             },
@@ -177,11 +187,7 @@ impl Service {
         let Some(open) = lock(&self.panels.previews.open).remove(&run) else {
             return;
         };
-        open.closed.store(true, Ordering::SeqCst);
-        if let Some(registry) = self.panels.previews.registry.get() {
-            registry.remove(open.view.surface());
-        }
-        open.view.close();
+        open.shut();
         self.emit(Event::Panel(PanelEvent::Preview {
             panel: open.panel,
             source: open.source,
