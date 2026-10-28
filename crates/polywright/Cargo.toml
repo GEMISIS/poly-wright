@@ -46,11 +46,9 @@ polywright-landing = { workspace = true }
 pipeui-surface = { workspace = true }
 pipeui-sys = { workspace = true }
 # Written panels drawn off screen for their visual check: their specs,
-# laid out by panel-egui (on pipeui-egui's scrolling page), rendered by
-# eframe's wgpu, read back as PNG.
+# laid out by panel-egui, rendered by eframe's wgpu, read back as PNG.
 panel-spec = { workspace = true }
 panel-egui = { workspace = true }
-pipeui-egui = { workspace = true }
 image = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
@@ -81,6 +79,8 @@ pipeui-web = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }
+# A test project's items, resolved for the panels drawn off screen.
+polywright-context = { workspace = true }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for `surface-test --profile`.
 pipeui-sys = { workspace = true, features = ["test-support"] }

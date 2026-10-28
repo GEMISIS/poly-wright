@@ -81,7 +81,6 @@ fn catalog() -> AgentCatalog {
         provider_scout: specialist("provider-scout"),
         bug_filer: specialist("bug-filer"),
         conflict_resolver: specialist("conflict_resolver"),
-        panel_builder: specialist("panel_builder"),
         project_explorer: specialist("project-explorer"),
         slice_planner: specialist("slice-planner"),
         job_deriver: specialist("job-deriver"),
@@ -171,15 +170,6 @@ fn build_landing(
         assert!(creds.key(CredentialSource::Leviath).is_ok());
         Arc::new(ScriptedReasoner::new(Vec::new()))
     };
-    let validate: PanelValidator = Arc::new(|_, _| {
-        let mut report = pipeui_core::Report::new();
-        report.error(pipeui_core::Diagnostic::new(
-            pipeui_core::Code::Json,
-            "",
-            "checked by the test validator",
-        ));
-        report
-    });
     let parts = build(
         project(),
         env,
@@ -194,8 +184,6 @@ fn build_landing(
             backend: &backend,
             reasoner: &reasoner,
             catalog: &catalog,
-            validate_panel: validate,
-            transforms: Arc::new(pipeui_wasm::WasmRunner::new(Default::default())),
             surroundings: polywright_core::evidence::Surroundings {
                 projects: PathBuf::from("/Users/sam/Projects"),
                 ..Default::default()
@@ -243,9 +231,6 @@ fn every_part_is_made_for_the_project_root() {
     assert_eq!(calls.base_urls, ["http://127.0.0.1:9/v1"]);
     assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
     assert_eq!(parts.catalog, catalog());
-    let assets = pipeui_core::recipes::get("json-table").unwrap().reader();
-    let report = (parts.validate_panel)(&serde_json::json!({}), &assets);
-    assert_eq!(report.errors[0].message, "checked by the test validator");
     assert!(parts.credentials.key(CredentialSource::Leviath).is_ok());
     assert!(!parts.vcs.is_repo());
     assert!(!parts.store.exists());
@@ -310,28 +295,4 @@ fn the_test_doubles_answer_as_documented() {
     assert!(vcs.show("base", "b").is_err());
     assert!(vcs.remove_worktree(here).is_err());
     assert!(Vars(BTreeMap::new()).current_dir().is_err());
-}
-
-/// The item recipes' scripts pass their inline tests in the real sandbox,
-/// as the panel check the composition root builds runs them.
-#[test]
-fn every_item_recipe_passes_its_transform_tests_in_the_sandbox() {
-    let runner = pipeui_wasm::WasmRunner::new(Default::default());
-    let catalog = polywright_core::pipe_catalog::catalog();
-    for recipe in polywright_core::pipe_recipes::ITEM_RECIPES
-        .iter()
-        .chain(polywright_core::pipe_recipes::CODE_RECIPES)
-    {
-        let report = pipeui_core::check(
-            &recipe.document(),
-            &catalog,
-            &recipe.reader(),
-            Some(&runner),
-        );
-        assert!(
-            report.is_ok() && report.warnings.is_empty(),
-            "{}:\n{report}",
-            recipe.name
-        );
-    }
 }

@@ -3,9 +3,9 @@
 //!
 //! When a writer asks for a look (`look_panel`, through the look desk:
 //! [`crate::look_desk`]), its spec is drawn by the window's own renderer,
-//! off screen, in a window of [`SHOT_SIZE`], whole: as tall as the page
-//! scrolls, up to [`MAX_SHOT_HEIGHT`], so the look sees what is below the
-//! window's fold too. It is drawn twice ([`PanelCamera`]): with its bindings
+//! off screen, in a window of [`SHOT_SIZE`], which a panel fits (what
+//! doesn't fit scrolls inside its component). It is drawn twice
+//! ([`PanelCamera`]): with its bindings
 //! resolved against the project's items as they are, and with every binding
 //! empty. The picture with items is kept as the panel's preview
 //! ([`PREVIEWS_DIR`]). Both go to Muse, with the panel's brief and a
@@ -79,10 +79,8 @@ pub(crate) fn picture(
 
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
-    /// The panel `scene` shows, laid out in a window of `size` (width and
-    /// height in points) and drawn whole, `size`'s width and as tall as
-    /// its page scrolls (never less than `size`'s height, nor more than
-    /// [`MAX_SHOT_HEIGHT`]), as PNG bytes, or why it could not be.
+    /// The panel `scene` shows, laid out and drawn in a window of `size`
+    /// (width and height in points), as PNG bytes, or why it could not be.
     fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String>;
 }
 
@@ -93,9 +91,6 @@ pub(crate) const LOOK_TOKENS: u32 = 8_000;
 
 /// The window a panel is laid out in: a laptop's workspace.
 pub const SHOT_SIZE: [u32; 2] = [1200, 800];
-
-/// The tallest a panel is drawn: four windows of its page.
-pub const MAX_SHOT_HEIGHT: u32 = 3_200;
 
 /// Where each panel's preview is kept, in the project: `<id>.png` with
 /// items, `<id>-empty.png` without.
@@ -110,9 +105,8 @@ pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 
 /// What Muse is told to look for.
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
-1200x800-point window, drawn whole: 1200 points wide and as tall as the panel scrolls, so its \
-top 800 points are what the window shows without scrolling, and the rest is what scrolling \
-shows. First with the project's items, then with no items. The panel already passed \
+1200x800-point window, which the panel fits: what doesn't fit scrolls inside its component. \
+First with the project's items, then with no items. The panel already passed \
 PolyWright's check of its spec against the catalog and the project's items: judge what it looks \
 like, against its brief, as a demanding product designer, and sort every finding by what it \
 is about. Each finding takes one category:
@@ -126,7 +120,7 @@ no items, nothing says what to do first.
 - overlapping: elements overlap, or one is stretched to fill the window (a badge or a row as \
 tall as the panel).
 - controls: a control the brief asks for is not there, or the primary action is not visible \
-without scrolling (in the top 800 points).
+without scrolling inside a component.
 - editor: the brief asks for an editor (pixel art, a tile map, a timeline) and the panel shows \
 a table or a form of numbers instead.
 Polish (kept with the panel for a later pass; it is accepted with them):

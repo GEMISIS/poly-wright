@@ -258,7 +258,6 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             wait: &wait,
             wake,
             spawn_app: &crate::surface_test::tests::fake_spawn,
-            panel_validator: &|| (Arc::new(|_, _| pipeui_core::Report::new()), None),
         },
     );
     Outcome {

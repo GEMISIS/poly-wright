@@ -132,7 +132,7 @@ mod versions;
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
-pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, Pictures, SHOT_SIZE, Scene, Slices};
+pub use panel_look::{PanelCamera, Pictures, SHOT_SIZE, Scene, Slices};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.
