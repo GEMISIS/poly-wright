@@ -2,6 +2,11 @@
 //! code and diffs, both under the SIL Open Font License (their `OFL.txt`
 //! files sit beside them in `assets/fonts/`).
 //!
+//! JetBrains Mono is its "NL" cut (v2.304), the one without ligatures:
+//! egui shapes text with the font's default features and has no way to
+//! turn one off, so the ligature cut drew `!=` as `≠` and `->` as an
+//! arrow in code. Code shows the characters it holds.
+//!
 //! Each weight is its own named family, and egui's default fonts follow each
 //! one as fallbacks, so any glyph Inter lacks still renders. Code asks for a
 //! weight through [`family`] or [`font`], never by family name.
@@ -47,11 +52,11 @@ const FONTS: [(&str, &[u8]); 6] = [
     ),
     (
         "jetbrains-mono",
-        include_bytes!("../../assets/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"),
+        include_bytes!("../../assets/fonts/JetBrainsMono/JetBrainsMonoNL-Regular.ttf"),
     ),
     (
         "jetbrains-mono-medium",
-        include_bytes!("../../assets/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf"),
+        include_bytes!("../../assets/fonts/JetBrainsMono/JetBrainsMonoNL-Medium.ttf"),
     ),
 ];
 
