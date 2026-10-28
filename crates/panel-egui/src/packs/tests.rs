@@ -694,3 +694,66 @@ fn every_pack_this_crate_runs_is_in_the_catalog() {
         assert!(catalog.pack(pack.id()).is_some(), "{}", pack.id());
     }
 }
+
+const SCRIPT: &str = r#"
+panel_id: script
+title: Script
+layout: { single: code }
+components:
+  - slot: code
+    component: view.text_doc
+    bind: { item: file/scripts/hop.gd }
+    props: { language: gdscript }
+    controllers: [ctl.text_edit]
+"#;
+
+/// The fake host with the project file `scripts/hop.gd` read as an item,
+/// its policy `policy` and its fields `fields`.
+fn with_script(policy: EditPolicy, fields: serde_json::Value) -> FakeHost {
+    let mut host = FakeHost::brand();
+    let mut file = item("file", "scripts/hop.gd", fields);
+    let mut part = panel_spec::slice::SlicePart::made("content", "scripts/hop.gd", "text/plain");
+    part.sha256 = Some("v1".into());
+    file.parts.push(part);
+    file.policy = policy;
+    host.items.insert(file.key.clone(), file);
+    host
+}
+
+#[test]
+fn a_project_file_s_text_is_saved_whole_and_a_locked_one_says_why() {
+    let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
+    let mut harness = run(SCRIPT, host, None);
+    harness.get_text_input("extends Node").focus();
+    harness.run_ok();
+    harness.get_text_input("extends Node").type_text("2D");
+    harness.run_ok();
+    harness.get_by_label("Preview").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(
+        out.mutations(),
+        [&Mutation::SetFileText {
+            item: "file/scripts/hop.gd".into(),
+            text: "extends Node2D".into(),
+            base_sha256: "v1".into(),
+        }]
+    );
+    let big = with_script(
+        EditPolicy::Locked,
+        json!({"text": "start", "truncated": true}),
+    );
+    let harness = run(SCRIPT, big, None);
+    assert!(
+        harness
+            .query_by_label_contains("Read-only. This file is too large to edit here.")
+            .is_some()
+    );
+    let picture = with_script(EditPolicy::Locked, json!({"size": 4}));
+    let harness = run(SCRIPT, picture, None);
+    assert!(
+        harness
+            .query_by_label_contains("Read-only. This file is not text.")
+            .is_some()
+    );
+}

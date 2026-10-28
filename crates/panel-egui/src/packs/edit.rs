@@ -34,11 +34,33 @@ pub struct Annotate;
 /// Why the item `slice` is about cannot be edited, if it cannot.
 fn why_not(slice: &ModelSlice, kind: MutationKind) -> Option<String> {
     let (item, policy) = single_item(slice)?;
+    // A project file is locked for what it is: too large, or not text.
+    let file = item.kind == "file" && !policy.permits(kind);
+    if file {
+        let truncated = item.fields.get("truncated") == Some(&Value::Bool(true));
+        return Some(match truncated {
+            true => "This file is too large to edit here".to_owned(),
+            false => "This file is not text".to_owned(),
+        });
+    }
     refusal(
         policy,
         kind,
         &format!("This {}", item.kind.replace('_', " ")),
     )
+}
+
+/// `SetFileText` for each project file's text the view reported edited.
+fn set_texts(response: &ViewResponse) -> Vec<Mutation> {
+    response
+        .file_edits
+        .iter()
+        .map(|edit| Mutation::SetFileText {
+            item: edit.item.clone(),
+            text: edit.text.clone(),
+            base_sha256: edit.base_sha256.clone(),
+        })
+        .collect()
 }
 
 /// `SetField` for each edit the view reported.
@@ -145,7 +167,9 @@ impl ControllerPack for TextEdit {
         _slice: &ModelSlice,
         response: &ViewResponse,
     ) -> PackOutput {
-        set_fields(response)
+        let mut out = set_fields(response);
+        out.mutations.extend(set_texts(response));
+        out
     }
 }
 

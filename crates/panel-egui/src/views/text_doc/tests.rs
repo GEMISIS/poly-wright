@@ -245,3 +245,74 @@ fn a_shown_document_is_parsed_once_not_every_frame() {
     assert!(!std::sync::Arc::ptr_eq(&first, &other));
     assert_eq!(first.len(), 2);
 }
+
+/// The project file `scripts/hop.gd` read as an item, at the version
+/// `sha256`, holding `text`.
+fn script(text: &str, sha256: &str) -> ModelSlice {
+    let mut file = item("file", "scripts/hop.gd", json!({"text": text}));
+    let mut part = panel_spec::slice::SlicePart::made("content", "scripts/hop.gd", "text/plain");
+    part.sha256 = Some(sha256.into());
+    file.parts.push(part);
+    ModelSlice::Item { item: file }
+}
+
+fn file_edits(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<FileEdit> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .flat_map(|response| response.file_edits.clone())
+        .collect()
+}
+
+/// Focus the input holding `value`, type `more`, and leave it.
+fn type_into(harness: &mut egui_kittest::Harness<'static, ViewBench>, value: &str, more: &str) {
+    harness.get_text_input(value).focus();
+    harness.run_ok();
+    if !more.is_empty() {
+        harness.get_text_input(value).type_text(more);
+        harness.run_ok();
+    }
+    harness.get_by_label("Preview").click();
+    harness.run_ok();
+    harness.get_by_label("Edit").click();
+    harness.run_ok();
+}
+
+#[test]
+fn a_project_file_saves_its_whole_text_from_the_version_it_started_from_once() {
+    let bench = editable(script("extends Node", "v1")).props(json!({"language": "gdscript"}));
+    let mut harness = view_harness(TextDoc, bench, size());
+    type_into(&mut harness, "extends Node", "\n# hop");
+    let made = file_edits(&harness);
+    assert_eq!(
+        made,
+        [FileEdit {
+            item: "file/scripts/hop.gd".into(),
+            text: "extends Node\n# hop".into(),
+            base_sha256: "v1".into(),
+        }]
+    );
+    assert!(edits(&harness).is_empty());
+    // Leaving it again, unchanged since, saves nothing more.
+    type_into(&mut harness, "extends Node\n# hop", "");
+    assert_eq!(file_edits(&harness).len(), 1);
+    // The save lands: the draft is the file, and the next edit starts
+    // from the new version.
+    harness.state_mut().slice = script("extends Node\n# hop", "v2");
+    harness.run_ok();
+    type_into(&mut harness, "extends Node\n# hop", "!");
+    assert_eq!(file_edits(&harness)[1].base_sha256, "v2");
+}
+
+#[test]
+fn a_saved_draft_whose_file_moved_on_disk_gives_way_to_the_file() {
+    let mut harness = view_harness(TextDoc, editable(script("one", "v1")), size());
+    type_into(&mut harness, "one", " two");
+    assert_eq!(file_edits(&harness).len(), 1);
+    // Refused as stale: the file is what another program wrote.
+    harness.state_mut().slice = script("theirs", "v9");
+    harness.run_ok();
+    assert!(harness.text_input("theirs").is_some());
+    assert!(harness.text_input("one two").is_none());
+}

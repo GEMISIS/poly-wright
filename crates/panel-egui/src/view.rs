@@ -264,6 +264,17 @@ pub struct FieldEdit {
     pub value: Value,
 }
 
+/// A project file's text the user edited, as a view reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEdit {
+    /// The file's item, `file/<path>`.
+    pub item: String,
+    /// Its new text.
+    pub text: String,
+    /// The SHA-256 of the file the edit started from.
+    pub base_sha256: String,
+}
+
 /// A drag to reorder: `key` was dropped at position `to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reorder {
@@ -284,6 +295,8 @@ pub struct ViewResponse {
     pub region: Option<Region>,
     /// Fields edited, when edits are wanted.
     pub edits: Vec<FieldEdit>,
+    /// Project files' text edited, when edits are wanted.
+    pub file_edits: Vec<FileEdit>,
     /// A drag to reorder, when it is wanted.
     pub reorder: Option<Reorder>,
     /// The pan the user dragged, in points, when navigation is wanted.

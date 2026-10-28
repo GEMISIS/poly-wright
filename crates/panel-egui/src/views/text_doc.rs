@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
-use panel_spec::slice::{ModelSlice, MutationKind};
+use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
 use crate::controls::{self, settled};
@@ -19,7 +19,9 @@ use crate::fields::lookup;
 use crate::mdparse::{self, Block, Span};
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::view::{
+    ComponentState, FieldEdit, FileEdit, Props, ViewComponent, ViewCx, ViewResponse,
+};
 
 /// The fields a document is looked for in, when the `field` prop names none.
 pub const DOC_FIELDS: [&str; 5] = ["text", "body", "content", "description", "notes"];
@@ -39,6 +41,20 @@ struct Source {
     permitted: bool,
     /// Identifies what the text is now, so a draft is dropped when it moves.
     base: Value,
+    /// For a project file read as an item, the SHA-256 of the file as it
+    /// is now: an edit saves its whole text, from that version.
+    file: Option<String>,
+}
+
+/// The SHA-256 of the file `item` is, when it is a project file read as
+/// an item (`file/<path>`, its part that file).
+fn file_sha(item: &SliceItem) -> Option<String> {
+    let path = item.key.strip_prefix("file/")?;
+    let part = item
+        .parts
+        .iter()
+        .find(|part| part.path.as_deref() == Some(path))?;
+    part.sha256.clone()
 }
 
 /// Where `slice` keeps its text, or `None` if it has none.
@@ -69,6 +85,7 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
                 base: json!({"key": item.key, "version": item.version, "field": field}),
                 target: Some((item.key.clone(), pointer)),
                 permitted: item.policy.permits(MutationKind::SetField),
+                file: (item.kind == "file").then(|| file_sha(item)).flatten(),
                 text,
             })
         }
@@ -79,6 +96,7 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
             target: Some((item.clone(), path.clone())),
             permitted: true,
             base: json!({"key": item, "path": path, "value": value}),
+            file: None,
         }),
         ModelSlice::Value { value } => Some(Source {
             text: value
@@ -87,6 +105,7 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
             target: None,
             permitted: false,
             base: value.clone(),
+            file: None,
         }),
         _ => None,
     }
@@ -117,7 +136,6 @@ impl ViewComponent for TextDoc {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let mut out = ViewResponse::default();
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
         if state.get("base") != Some(&source.base) {
             *state = json!({"base": source.base, "mode": 0});
@@ -131,35 +149,81 @@ impl ViewComponent for TextDoc {
             }
             ui.add_space(cx.theme.gap);
         }
-        if editable && mode == 0 {
-            let draft = state
-                .get("draft")
-                .and_then(Value::as_str)
-                .unwrap_or(&source.text)
-                .to_owned();
-            let mut text = draft;
-            let response = controls::text_field(ui, cx.id.with("edit"), "", "", true, &mut text);
-            if response.changed() || settled(&response) {
-                state["draft"] = json!(text);
-            }
-            if settled(&response)
-                && text != source.text
-                && let Some((item, path)) = source.target
-            {
-                out.edits.push(FieldEdit {
-                    item,
-                    path,
-                    value: Value::String(text),
-                });
-            }
-            return out;
+        if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
+            let code = props.str("language").is_some();
+            return edit(ui, cx, &source, target, code, state);
         }
         match props.str("language") {
             Some(_) => code_block(ui, cx.theme, &source.text),
             None => markdown(ui, cx.theme, &source.text),
         }
-        out
+        ViewResponse::default()
     }
+}
+
+/// The text area editing `source`, its draft kept in `state`: what was
+/// typed, from which version of a file, and what was last saved. An edit
+/// is reported once, when the area loses focus. A draft is dropped once
+/// the text is what it says (it was saved), and, for a file, once the
+/// file moved under a draft no longer being typed into: that draft was
+/// saved and refused, and what was refused is kept by the host to settle.
+/// `code` is edited in mono.
+fn edit(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    source: &Source,
+    (item, path): (String, String),
+    code: bool,
+    state: &mut ComponentState,
+) -> ViewResponse {
+    let mut out = ViewResponse::default();
+    let id = cx.id.with("edit");
+    let typing = ui.memory(|memory| memory.has_focus(id));
+    let draft = state.get("draft").and_then(Value::as_str);
+    let from = state.get("from").and_then(Value::as_str);
+    let saved = draft == Some(source.text.as_str());
+    let moved = !typing && source.file.is_some() && from != source.file.as_deref();
+    if (saved || (draft.is_some() && moved))
+        && let Some(kept) = state.as_object_mut()
+    {
+        for key in ["draft", "from", "sent"] {
+            kept.remove(key);
+        }
+    }
+    let mut text = state
+        .get("draft")
+        .and_then(Value::as_str)
+        .unwrap_or(&source.text)
+        .to_owned();
+    // Code is edited in the mono it is shown in.
+    if code {
+        ui.style_mut().override_font_id = Some(cx.theme.mono());
+    }
+    let response = controls::text_field(ui, id, "", "", true, &mut text);
+    if response.changed() {
+        if state.get("draft").is_none() {
+            state["from"] = json!(source.file);
+        }
+        state["draft"] = json!(text);
+    }
+    let sent = state.get("sent").and_then(Value::as_str) == Some(text.as_str());
+    if !settled(&response) || text == source.text || sent {
+        return out;
+    }
+    state["sent"] = json!(text);
+    match state.get("from").and_then(Value::as_str) {
+        Some(from) => out.file_edits.push(FileEdit {
+            item,
+            text,
+            base_sha256: from.to_owned(),
+        }),
+        _ => out.edits.push(FieldEdit {
+            item,
+            path,
+            value: Value::String(text),
+        }),
+    }
+    out
 }
 
 /// Source in mono, on the inset background, wrapped to the room.
