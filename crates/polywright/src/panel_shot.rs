@@ -96,8 +96,7 @@ impl OffscreenCamera {
     fn draw(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
         let gpu = self.gpu()?;
         let (shapes, textures) = lay_out(scene, (size, gpu.max_texture_side()));
-        let rgba = render(&gpu, &shapes, textures.first(textures.len()), size)?;
-        png(size, rgba)
+        render(&gpu, &shapes, textures.first(textures.len()), size).and_then(|rgba| png(size, rgba))
     }
 }
 

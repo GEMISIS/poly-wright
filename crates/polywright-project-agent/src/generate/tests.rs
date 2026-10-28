@@ -116,3 +116,18 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
     args.starting_setup = "  ".to_string();
     assert!(starting_request(&args).ends_with("Why: Plain files."));
 }
+
+#[test]
+fn another_task_s_stage_changes_nothing_on_the_panels_step() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let task = TaskId("task_d".to_string());
+    let writing = TaskEvent::Status {
+        task: task.clone(),
+        status: TaskStatus::Running {
+            stage: Some("write".to_string()),
+        },
+    };
+    // The setup is not waiting on this task.
+    unit.service.designer_progress(&task, &writing);
+    assert!(unit.events().is_empty());
+}

@@ -167,7 +167,8 @@ fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
             ));
             continue;
         }
-        let unknown = unknown_field(&error).and_then(|field| Some((table.remove(&field)?, field)));
+        let unknown = unknown_field(&error)
+            .and_then(|field| table.remove(&field).map(|value| (value, field)));
         let Some((value, field)) = unknown else {
             break;
         };
@@ -571,7 +572,7 @@ pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNe
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter_map(|(mime, region)| Some((mime.as_str(), region.as_str()?)))
+                .filter_map(|(mime, region)| region.as_str().map(|region| (mime.as_str(), region)))
                 .collect();
             let mut reads = Vec::new();
             let seen = layout["regions"].as_array().into_iter().flatten();
@@ -645,7 +646,7 @@ pub(crate) fn stage_needs_with(
             .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(mime, region)| Some((mime.as_str(), region.as_str()?)))
+            .filter_map(|(mime, region)| region.as_str().map(|region| (mime.as_str(), region)))
             .collect::<Vec<_>>();
         for want in declared
             .iter()

@@ -132,9 +132,10 @@ pub(crate) fn nulls(graph: &mut Value) -> Vec<String> {
             notes.push(format!("Left out {at}`{key}`, written null."));
         }
     };
-    if let Some(table) = graph.as_object_mut() {
-        clear("", table);
-    }
+    graph
+        .as_object_mut()
+        .into_iter()
+        .for_each(|table| clear("", table));
     for list in ["inputs", "stages", "edges"] {
         for (index, item) in objects(graph, &[list]).enumerate() {
             clear(&format!("{list}[{index}]."), item);
@@ -351,9 +352,10 @@ pub(crate) fn output_stage(graph: &mut Value) -> Vec<String> {
         .filter(|stage| !has_edge(graph, stage, "error"))
         .cloned()
         .collect();
-    if let Some(stages) = graph["stages"].as_array_mut() {
-        stages.push(report);
-    }
+    graph["stages"]
+        .as_array_mut()
+        .into_iter()
+        .for_each(|stages| stages.push(report.clone()));
     for stage in &ends {
         let edge =
             json!({"name": name, "from": stage, "to": name, "hint": "The work is done: report it"});

@@ -317,9 +317,7 @@ impl Service {
             // The gaps' round adds to the panels the first made.
             self.change_record(&mut |record| {
                 for id in &ids {
-                    if !record.panels.contains(id) {
-                        record.panels.push(id.clone());
-                    }
+                    crate::repair::push_new(&mut record.panels, id.clone());
                 }
             });
         }

@@ -144,23 +144,23 @@ pub(crate) fn decode(file: File, extension: &str) -> Result<TrackInfo, String> {
             MetadataOptions::default(),
         )
         .map_err(unreadable)?;
-    let (id, params) = {
-        let track = format
-            .default_track(TrackType::Audio)
-            .ok_or("it has no sound")?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(CodecParameters::audio)
-            .ok_or("it has no sound")?
-            .clone();
-        (track.id, params)
-    };
-    let mut decoder = symphonia::default::get_codecs()
+    let (id, params) = format
+        .default_track(TrackType::Audio)
+        .and_then(|track| {
+            let params = track.codec_params.as_ref();
+            params
+                .and_then(CodecParameters::audio)
+                .map(|params| (track.id, params.clone()))
+        })
+        .ok_or("it has no sound")?;
+    let decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(unreadable)?;
-    let rate = params.sample_rate.filter(|rate| *rate > 0);
-    let rate = rate.ok_or("it doesn't say how fast it plays")?;
+        .map_err(unreadable);
+    let rate = params
+        .sample_rate
+        .filter(|rate| *rate > 0)
+        .ok_or_else(|| "it doesn't say how fast it plays".to_owned());
+    let (mut decoder, rate) = decoder.and_then(|decoder| rate.map(|rate| (decoder, rate)))?;
     let mut spans: Vec<f32> = Vec::new();
     let mut frames = 0_usize;
     let mut samples: Vec<f32> = Vec::new();
@@ -180,9 +180,10 @@ pub(crate) fn decode(file: File, extension: &str) -> Result<TrackInfo, String> {
                 if frames.is_multiple_of(SPAN) {
                     spans.push(0.0);
                 }
-                if let Some(span) = spans.last_mut() {
-                    *span = span.max(loudest.min(1.0));
-                }
+                spans
+                    .last_mut()
+                    .into_iter()
+                    .for_each(|span| *span = span.max(loudest.min(1.0)));
                 frames += 1;
             }
         }
@@ -219,9 +220,15 @@ fn be64(bytes: &[u8], at: usize) -> Option<u64> {
     bytes_at::<8>(bytes, at).map(u64::from_be_bytes)
 }
 
+/// Anything a movie's header can be read from: one function reads them all,
+/// so a file and a test's stand-in share every line of it.
+pub(crate) trait Source: Read + Seek {}
+
+impl<T: Read + Seek> Source for T {}
+
 /// The length of an MP4 or QuickTime movie, from its `moov/mvhd` box,
 /// read box by box; `None` when it has no header.
-pub(crate) fn movie_duration<R: Read + Seek>(file: &mut R) -> io::Result<Option<u64>> {
+pub(crate) fn movie_duration(file: &mut dyn Source) -> io::Result<Option<u64>> {
     let end = file.seek(SeekFrom::End(0))?;
     let mut at = 0;
     let mut stop = end;

@@ -484,3 +484,29 @@ fn a_text_that_cant_be_copied_to_check_says_why() {
     // With nothing written there is nothing to copy.
     assert!(rehearsal_copy(None, &blocked).is_ok());
 }
+
+#[test]
+fn a_save_whose_check_copy_cannot_be_made_writes_nothing() {
+    let unit = story();
+    let temp = tempfile::tempdir().unwrap();
+    let blocked = temp.path().join("blocked");
+    std::fs::write(&blocked, "a file").unwrap();
+    let said = unit
+        .service
+        .save_item_in(
+            &SaveItemArgs {
+                text: text("script", "Once"),
+                ..saving("scene", "pilot")
+            },
+            &blocked,
+        )
+        .unwrap_err();
+    assert!(said.starts_with("PolyWright couldn't check "), "{said}");
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+}

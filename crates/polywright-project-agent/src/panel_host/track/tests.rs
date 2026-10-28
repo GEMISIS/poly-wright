@@ -488,3 +488,13 @@ fn a_folder_where_a_file_should_be_cant_be_read() {
         }
     }
 }
+
+#[test]
+fn a_sound_that_does_not_say_how_fast_it_plays_is_refused() {
+    let data = (b"data", vec![0_u8; 8]);
+    let silent = riff(&[(b"fmt ", fmt(1, 1, 0, 16, false)), data]);
+    assert_eq!(
+        sound("x.wav", &silent).unwrap_err(),
+        "it doesn't say how fast it plays"
+    );
+}

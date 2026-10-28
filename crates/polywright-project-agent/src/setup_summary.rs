@@ -130,12 +130,15 @@ impl Service {
     /// `record`, when it was started again because its models were gone
     /// ([`crate::retired`]).
     fn retried(&self, record: &CreationRecord, part: &str) -> Option<String> {
-        let result = self.task_record(record.task(part)?)?.result?;
-        let note = result
-            .notes
-            .into_iter()
-            .find(|note| note.contains(RETRIED_WITH))?;
-        Some(note.trim_end_matches('.').to_string())
+        let result = record
+            .task(part)
+            .and_then(|task| self.task_record(task))
+            .and_then(|task| task.result);
+        let note = result.and_then(|result| {
+            let mut notes = result.notes.into_iter();
+            notes.find(|note| note.contains(RETRIED_WITH))
+        });
+        note.map(|note| note.trim_end_matches('.').to_string())
     }
 }
 

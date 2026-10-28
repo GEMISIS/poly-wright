@@ -412,14 +412,20 @@ fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
     let key = string(args, "item")?;
     let parsed = ItemKey::parse(&key)
         .map_err(|message| PanelError::new(ErrorCode::BindingUnresolvable, message))?;
-    let record = run.store.backend().load_item(&parsed).map_err(failed)?;
+    // Both read the project's kinds, so a project that can't be read fails
+    // the item and the catalog together.
+    let (record, catalog) = run
+        .store
+        .backend()
+        .load_item(&parsed)
+        .and_then(|record| run.store.catalog().map(|catalog| (record, catalog)))
+        .map_err(failed)?;
     let record = record.ok_or_else(|| {
         PanelError::new(
             ErrorCode::BindingUnresolvable,
             format!("there is no item {key}"),
         )
     })?;
-    let catalog = run.store.catalog().map_err(failed)?;
     let root = run.store.root();
     let item = polywright_context::query::slice_item(&record, &catalog, root.as_deref());
     // What it proposes from now on is guarded by what it saw.

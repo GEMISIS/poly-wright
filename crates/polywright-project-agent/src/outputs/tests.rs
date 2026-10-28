@@ -985,6 +985,23 @@ fn the_one_file_a_named_slot_takes_lands_there_whatever_the_run_called_it() {
     );
 }
 
+#[test]
+fn a_slot_that_holds_many_with_a_type_whose_extension_makes_no_path_says_so() {
+    let (unit, _dir) = rig();
+    let rows: toml::Table =
+        toml::from_str("[\"image/x-polywright-odd\"]\nextensions = [\"a/../b\"]\n").unwrap();
+    unit.rig.store.inner.save_mime_rows(&rows).unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far", "image/x-polywright-odd")],
+    );
+    assert!(notes[0].starts_with("\"far\" wasn't kept: "), "{notes:?}");
+}
+
 fn result_of(outputs: Vec<RunOutput>) -> TaskResult {
     result(outputs)
 }
@@ -1018,6 +1035,15 @@ fn a_type_that_doesnt_parse_fits_no_slot() {
         serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["image/*"]})).unwrap();
     assert!(!takes(&slot, "not a type"));
     assert!(takes(&slot, "image/png"));
+    // A picture is also taken where it can be redrawn to fit; nothing else is.
+    let jpeg: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["image/jpeg"]}))
+            .unwrap();
+    let sound: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["audio/*"]})).unwrap();
+    assert!(takes(&jpeg, "image/webp"));
+    assert!(!takes(&sound, "image/webp"));
+    assert!(!takes(&sound, "video/webm"));
 }
 
 #[test]

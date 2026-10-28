@@ -531,4 +531,19 @@ fn a_redraw_with_nothing_to_draw_on_or_nowhere_to_talk_says_why_it_cant_start() 
         notes[0].contains("its task belongs to no conversation"),
         "{notes:?}"
     );
+    // Nor can an animator start when the project's kinds can't be read.
+    unit.rig.store.fail.set("load_kinds");
+    let mut again = ended(
+        "task_0",
+        "fighter-animator",
+        job(None, None),
+        TaskStatus::Succeeded,
+    );
+    unit.service
+        .redraw_left_out(&mut again, undrawn(&["attack"]));
+    let notes = again.result.unwrap().notes;
+    assert!(
+        notes[0].contains("couldn't read this project's kinds"),
+        "{notes:?}"
+    );
 }

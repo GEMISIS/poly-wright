@@ -393,9 +393,12 @@ impl Service {
         let specs: Vec<(PanelSpec, String)> = panel::read_panels(&self.project.root)
             .into_iter()
             .filter_map(|(_, read)| {
-                let text = panel::to_text(&read.ok()?);
-                let spec = panel_spec::yaml::parse_panel(&text).ok()?;
-                Some((spec, text))
+                read.ok().and_then(|file| {
+                    let text = panel::to_text(&file);
+                    panel_spec::yaml::parse_panel(&text)
+                        .ok()
+                        .map(|spec| (spec, text))
+                })
             })
             .collect();
         let subjects = self.subjects(record);

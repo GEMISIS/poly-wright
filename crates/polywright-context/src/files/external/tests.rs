@@ -292,3 +292,10 @@ fn record_paths_too_deep_or_unreadable() {
         "{report:?}"
     );
 }
+
+#[test]
+fn a_copy_that_is_not_stale_is_not_reported() {
+    let p = project();
+    drawn(&p);
+    assert!(p.store.stale_copies().is_empty());
+}

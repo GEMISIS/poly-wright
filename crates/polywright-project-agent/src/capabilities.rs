@@ -870,9 +870,9 @@ impl Service {
     /// Agent in the call's result.
     fn release(self: &Arc<Self>, request: &CapabilityRequestId, why: &str) {
         let closed = self.state().capabilities.remove(request);
-        if let Some(closed) = &closed {
-            self.remember_declined(closed.needs.clone());
-        }
+        closed
+            .iter()
+            .for_each(|closed| self.remember_declined(closed.needs.clone()));
         if let Some((held, needs)) =
             closed.and_then(|closed| closed.held.map(|held| (held, closed.needs)))
         {

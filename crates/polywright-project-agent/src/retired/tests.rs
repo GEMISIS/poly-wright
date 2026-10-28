@@ -95,6 +95,10 @@ fn what_went_says_whether_it_was_retired_or_is_only_not_served_now() {
          (tried again in a day)"
     );
     assert_eq!(
+        said(&[one("sora-2", "OpenAI", true), one("sora-2", "OpenAI", true)]),
+        "sora-2 was retired by OpenAI"
+    );
+    assert_eq!(
         said(&[one("veo", "", false)]),
         "veo isn't being served by its provider right now (tried again in a day)"
     );

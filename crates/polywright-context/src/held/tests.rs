@@ -63,6 +63,7 @@ fn the_same_field_changed_both_ways_stays_open() {
     let held = held(&store, set("/role", json!("villain")));
     let settled = store.settle_held(held);
     assert!(settled.is_open());
+    assert!(!Settled::<HeldPlacement>::Done.is_open());
     let Settled::Open { why, conflict } = settled else {
         unreachable!()
     };
@@ -252,4 +253,17 @@ fn a_fed_version_is_read_back_from_a_store_on_disk() {
     let held = held(&p.store, set("/age", json!(5)));
     assert_eq!(held.fed(&p.store).unwrap().version, fed);
     assert!(matches!(p.store.settle_held(held), Settled::Applied(_)));
+}
+
+#[test]
+fn a_log_that_cannot_be_read_leaves_the_fed_version_unknown() {
+    let p = project();
+    drawn(&p);
+    let held = held(&p.store, set("/age", json!(5)));
+    let dir = p.root().join(".polywright/local/log");
+    for file in crate::backend::list_files(&dir, "jsonl").unwrap() {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+    }
+    assert!(held.fed(&p.store).is_none());
 }

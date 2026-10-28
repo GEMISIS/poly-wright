@@ -157,6 +157,7 @@ fn areas_follow_the_map_one_folder_deep() {
         "crates/polywright-core/src/task.rs",
         "crates/README.md",
         "docs/guide.md",
+        "docsy/notes.md",
         "web/app/src/main.ts",
         "scripts/build.sh",
         "Cargo.toml",
@@ -169,6 +170,7 @@ fn areas_follow_the_map_one_folder_deep() {
             "crates/polywright-core",
             "crates",
             "docs",
+            "docsy",
             "web/app/src",
             "scripts",
             TOP_LEVEL

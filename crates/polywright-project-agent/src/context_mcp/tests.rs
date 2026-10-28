@@ -795,3 +795,131 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     assert_eq!(f.refused(LOOK_TOOL, args), "MutationNotPermitted");
     assert!(own_program().is_absolute() || own_program() == Path::new(PROGRAM));
 }
+
+#[test]
+fn every_tool_names_the_argument_it_is_missing() {
+    let f = fixture();
+    f.desk(|_| {});
+    let tools: [(&str, &[&str]); 12] = [
+        ("propose_create", &["kind"]),
+        ("propose_set_field", &["item", "path"]),
+        ("propose_set_asset", &["item", "slot", "path"]),
+        ("propose_link", &["from", "link", "to"]),
+        ("propose_unlink", &["from", "link", "to"]),
+        ("propose_annotate", &["item", "note"]),
+        ("propose_layer", &["item", "slot"]),
+        ("register_type", &["kind"]),
+        ("read_asset", &["item", "slot"]),
+        ("check_panel_spec", &["spec"]),
+        ("write_panel_spec", &["spec"]),
+        (LOOK_TOOL, &["panel"]),
+    ];
+    for (tool, fields) in tools {
+        for missing in fields {
+            let args: serde_json::Map<String, Value> = fields
+                .iter()
+                .filter(|field| *field != missing)
+                .map(|field| ((*field).to_owned(), json!("x")))
+                .collect();
+            let code = f.refused(tool, Value::Object(args));
+            assert_eq!(code, "SchemaViolation", "{tool} without {missing}");
+        }
+    }
+}
+
+/// A writer that fails: on every write, or only when flushed.
+pub(crate) struct Breaks {
+    pub(crate) flush_only: bool,
+}
+
+impl io::Write for Breaks {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self.flush_only {
+            true => Ok(bytes.len()),
+            false => Err(io::Error::other("the pipe is closed")),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::other("the pipe is closed"))
+    }
+}
+
+#[test]
+fn a_connection_that_breaks_ends_the_server_with_the_error() {
+    let f = fixture();
+    let hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n";
+    for flush_only in [false, true] {
+        let mut out = Breaks { flush_only };
+        assert!(serve(&f.site, hello.as_bytes(), &mut out).is_err());
+    }
+    let mut out = Vec::new();
+    assert!(serve(&f.site, &[0xff, b'\n'][..], &mut out).is_err());
+}
+
+#[test]
+fn only_a_run_with_panels_to_write_is_a_designer() {
+    assert!(!designs(&RunDesk::default()));
+    let new = RunDesk {
+        new_panels: 1,
+        ..RunDesk::default()
+    };
+    assert!(designs(&new));
+}
+
+#[test]
+fn items_and_kinds_that_cannot_be_read_are_reported_not_guessed() {
+    let f = fixture();
+    f.desk(|_| {});
+    let dir = f.root().join(".polywright");
+    std::fs::create_dir_all(dir.join("items/shot")).unwrap();
+    std::fs::create_dir_all(dir.join("items/shot/broken.yaml")).unwrap();
+    let run = Run::open(&f.site).unwrap();
+    assert_eq!(run.base("shot/broken"), None);
+    std::fs::create_dir_all(dir.join("kinds/bad.yaml")).unwrap();
+    assert_eq!(
+        f.refused("read_item", json!({"item": "shot/opening"})),
+        "MutationNotPermitted"
+    );
+}
+
+#[test]
+fn a_replacement_that_cannot_be_judged_or_staged_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    f.desk(|desk| {
+        desk.scope = RunScope {
+            mutate_items: ["shot/opening".to_owned()].into(),
+            ..RunScope::default()
+        };
+        desk.slice = Some(SliceScope {
+            item: "shot/opening".to_owned(),
+            slot: None,
+            field: Some("/title".to_owned()),
+            region: Region::TextRange { start: 0, end: 4 },
+            halo: Some(0.2),
+        });
+    });
+    // Blocked: nowhere to write what it stages.
+    let dir = StagedRun::new(f.root(), "task_1").dir().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let blocked = f.refused(REPLACE_TOOL, json!({"text": "Clos"}));
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(blocked, "MutationNotPermitted");
+    // A run that may not change the item has its replacement refused
+    // when it is judged, and nothing is staged.
+    f.desk(|desk| {
+        desk.slice = Some(SliceScope {
+            item: "shot/opening".to_owned(),
+            slot: None,
+            field: Some("/title".to_owned()),
+            region: Region::TextRange { start: 0, end: 4 },
+            halo: Some(0.2),
+        });
+        desk.scope = RunScope::default();
+    });
+    assert_eq!(
+        f.refused(REPLACE_TOOL, json!({"text": "Clos"})),
+        "OutOfScope"
+    );
+    assert!(f.staged().is_empty());
+}
