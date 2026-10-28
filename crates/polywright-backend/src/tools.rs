@@ -1110,6 +1110,34 @@ mod tests {
     }
 
     #[test]
+    fn the_model_tools_take_their_arguments() {
+        let edit: EditPanelArgs =
+            serde_json::from_value(json!({"id": "p", "patch": {"title": "T"}})).unwrap();
+        assert_eq!(edit.patch, Some(json!({"title": "T"})));
+        assert_eq!(edit.summary, "");
+        let place: PlaceOutputArgs =
+            serde_json::from_value(json!({"entry": "e", "target": "a/b"})).unwrap();
+        assert_eq!(place.why, "");
+        let merge: MergeItemsArgs =
+            serde_json::from_value(json!({"survivor": "a/b", "duplicate": "a/c"})).unwrap();
+        assert_eq!(merge.duplicate, "a/c");
+        let find: FindItemsArgs = serde_json::from_value(json!({"kind": "a"})).unwrap();
+        assert_eq!(
+            find,
+            FindItemsArgs {
+                kind: Some("a".to_owned()),
+                ..FindItemsArgs::default()
+            }
+        );
+        for args in [json!(edit), json!(place), json!(merge), json!(find)] {
+            assert!(args.is_object());
+        }
+        for name in [EDIT_PANEL, PLACE_OUTPUT, MERGE_ITEMS, FIND_ITEMS] {
+            assert!(name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+        }
+    }
+
+    #[test]
     fn the_environment_takes_nothing_and_version_control_a_reason() {
         let none: CheckEnvironmentArgs = serde_json::from_value(json!({})).unwrap();
         assert_eq!(none, CheckEnvironmentArgs::default());

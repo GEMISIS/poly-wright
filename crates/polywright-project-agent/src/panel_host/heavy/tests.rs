@@ -99,13 +99,7 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
     let service = Arc::clone(&unit.service);
     let job = request(&unit, "tf.image_regions");
     let running = std::thread::spawn(move || service.run_heavy(&job));
-    finish(
-        &unit,
-        TaskStatus::Failed {
-            message: "no".to_owned(),
-        },
-        "",
-    );
+    finish(&unit, TaskStatus::Cancelled, "");
     assert!(
         running
             .join()
@@ -113,9 +107,10 @@ fn a_task_that_fails_or_a_model_that_cant_read_it_is_the_steps_failure() {
             .unwrap_err()
             .contains("ended without an answer")
     );
-    // Nothing reads audio.
-    let audio = request(&unit, "tf.transcribe");
-    let said = unit.service.run_heavy(&audio).unwrap_err();
+    // With no model set up, nothing reads audio.
+    let bare = self::unit(false);
+    let audio = request(&bare, "tf.transcribe");
+    let said = bare.service.run_heavy(&audio).unwrap_err();
     assert!(
         said.starts_with("No model you set up reads audio/*"),
         "{said}"
@@ -205,7 +200,7 @@ fn a_refresh_starts_the_heavy_steps_and_resolves_again() {
     unit.service.start_panels();
     let binding: Binding = serde_json::from_value(json!({
         "item": "character/mira",
-        "transform": [{"id": "tf.ocr"}]
+        "transform": [{"tf": "tf.ocr"}]
     }))
     .unwrap();
     let request = SliceRequest {
@@ -219,7 +214,7 @@ fn a_refresh_starts_the_heavy_steps_and_resolves_again() {
     // A binding that doesn't resolve is said, not started.
     let bad = SliceRequest {
         binding: serde_json::from_value(
-            json!({"item": "character/ghost", "transform": [{"id": "tf.nope"}]}),
+            json!({"item": "character/ghost", "transform": [{"tf": "tf.nope"}]}),
         )
         .unwrap(),
         ..request
