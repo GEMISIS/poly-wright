@@ -27,7 +27,7 @@
 //!   project, only for the panels the run was given and as many new ones
 //!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
 //!   a written panel and judge its screenshot, and waits for the verdict
-//!   ([`crate::look_desk`]). A panel designer's run ([`Access::Design`])
+//!   (the look desk). A panel designer's run ([`Access::Design`])
 //!   gets these and the reading tools, and proposes nothing.
 
 use std::io::{self, BufRead, Write};

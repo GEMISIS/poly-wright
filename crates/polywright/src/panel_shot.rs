@@ -10,7 +10,7 @@
 //! made the first time a panel is drawn. Each picture has an egui context
 //! and renderer of its own, so pictures never share state with the window.
 //! Its items' pictures are decoded and uploaded as its views ask for them
-//! ([`SceneHost`]).
+//! by the scene's host.
 //!
 //! A bug in drawing a panel (a picture too big for the GPU, once) fails
 //! just that picture: [`OffscreenCamera::shoot`] catches the panic and
