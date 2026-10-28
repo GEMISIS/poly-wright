@@ -42,6 +42,7 @@ fn a_view_that_draws_nothing_reports_nothing() {
     let needs = ViewNeeds::default();
     let _harness = crate::tests::ui_harness((), egui::vec2(100.0, 100.0), move |ui, _| {
         let cx = ViewCx {
+            linked: None,
             theme: &theme,
             host: &host,
             id: egui::Id::unique("v"),

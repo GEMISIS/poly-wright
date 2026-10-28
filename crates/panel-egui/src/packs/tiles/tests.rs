@@ -17,7 +17,7 @@ fn level(policy: EditPolicy) -> ModelSlice {
 fn paint(
     slice: &ModelSlice,
     state: &mut ViewState,
-    cell: [u32; 2],
+    cells: &[[u32; 2]],
     params: serde_json::Value,
 ) -> PackOutput {
     let theme = Theme::default();
@@ -32,7 +32,7 @@ fn paint(
     binding.props.insert("tiles_via_link".into(), json!("set"));
     let cx = pack_cx(&theme, &host, &attached, &decls, Some(&binding));
     let response = ViewResponse {
-        cell: Some(cell),
+        cells: cells.to_vec(),
         ..ViewResponse::default()
     };
     TilePaint.handle_input(&cx, state, slice, &response)
@@ -50,7 +50,7 @@ fn hand(tile: serde_json::Value) -> ViewState {
 fn a_cell_takes_the_tile_in_hand_unless_it_has_it() {
     let slice = level(EditPolicy::Authored);
     // The first tile until one is picked.
-    let out = paint(&slice, &mut ViewState::default(), [1, 0], json!({}));
+    let out = paint(&slice, &mut ViewState::default(), &[[1, 0]], json!({}));
     assert_eq!(
         out.mutations,
         [Mutation::SetField {
@@ -59,27 +59,40 @@ fn a_cell_takes_the_tile_in_hand_unless_it_has_it() {
             value: json!(0),
         }]
     );
-    assert!(paint(&slice, &mut ViewState::default(), [0, 0], json!({})).is_empty());
-    let out = paint(&slice, &mut hand(json!("erase")), [0, 1], json!({}));
+    assert!(paint(&slice, &mut ViewState::default(), &[[0, 0]], json!({})).is_empty());
+    let out = paint(&slice, &mut hand(json!("erase")), &[[0, 1]], json!({}));
     assert_eq!(out.mutations.len(), 1);
-    assert!(paint(&slice, &mut hand(json!("select")), [0, 1], json!({})).is_empty());
-    // Past the grid: nothing.
-    assert!(paint(&slice, &mut hand(json!(1)), [5, 5], json!({})).is_empty());
+    assert!(paint(&slice, &mut hand(json!("select")), &[[0, 1]], json!({})).is_empty());
+    // A tile the palette no longer has paints nothing.
+    assert!(paint(&slice, &mut hand(json!(99)), &[[0, 1]], json!({})).is_empty());
+    // No gesture, or past the grid: nothing.
+    assert!(paint(&slice, &mut hand(json!(1)), &[], json!({})).is_empty());
+    assert!(paint(&slice, &mut hand(json!(1)), &[[5, 5]], json!({})).is_empty());
     // The field the params name.
     let out = paint(
         &slice,
         &mut hand(json!(1)),
-        [1, 1],
+        &[[1, 1]],
         json!({"field": "cells"}),
     );
     assert_eq!(out.mutations.len(), 1);
     let elsewhere = paint(
         &slice,
         &mut hand(json!(1)),
-        [1, 1],
+        &[[1, 1]],
         json!({"field": "other"}),
     );
     assert!(elsewhere.is_empty());
+    // A stroke over a row is one change of the row.
+    let out = paint(&slice, &mut hand(json!(2)), &[[0, 0], [0, 1]], json!({}));
+    assert_eq!(
+        out.mutations,
+        [Mutation::SetField {
+            item: "level/one".into(),
+            path: "/cells/0".into(),
+            value: json!([2, 2]),
+        }]
+    );
 }
 
 #[test]
@@ -89,7 +102,7 @@ fn a_field_is_painted_where_it_is_and_others_are_refused() {
         path: "/layers/0".into(),
         value: json!([[0]]),
     };
-    let out = paint(&field, &mut hand(json!(2)), [0, 0], json!({}));
+    let out = paint(&field, &mut hand(json!(2)), &[[0, 0]], json!({}));
     assert_eq!(
         out.mutations,
         [Mutation::SetField {
@@ -99,8 +112,16 @@ fn a_field_is_painted_where_it_is_and_others_are_refused() {
         }]
     );
     let locked = level(EditPolicy::Locked);
-    assert!(paint(&locked, &mut hand(json!(1)), [1, 0], json!({})).is_empty());
-    assert!(paint(&ModelSlice::Pending, &mut hand(json!(1)), [0, 0], json!({})).is_empty());
+    assert!(paint(&locked, &mut hand(json!(1)), &[[1, 0]], json!({})).is_empty());
+    assert!(
+        paint(
+            &ModelSlice::Pending,
+            &mut hand(json!(1)),
+            &[[0, 0]],
+            json!({})
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -122,22 +143,29 @@ components:
     host.items.insert(item.key.clone(), item);
     let mut harness = panel_harness(view_of(yaml, None), host, egui::vec2(600.0, 500.0));
     assert!(harness.query_by_label(&format!("Tile {PLAIN}")).is_some());
+    // The first tile is in hand, and the view is told what it paints.
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components["map"]["ink"], json!(0));
     harness.get_by_label("Tile 3").click();
     harness.run_ok();
     let state = harness.state().view.view_state();
     assert_eq!(state.components["map/ctl.tile_paint"]["tile"], json!(2));
     assert_eq!(state.components["map"]["tool"], json!("paint"));
+    assert_eq!(state.components["map"]["ink"], json!(2));
+    harness.get_by_label(ERASE).click();
+    harness.run_ok();
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components["map"]["ink"], json!("erase"));
     // A map state that is not an object is replaced.
     let mut saved = harness.state().view.view_state().clone();
     saved.components.insert("map".into(), json!(1));
     harness.state_mut().view.restore(saved);
     harness.run_ok();
-    harness.get_by_label("Select").click();
+    harness.get_by_label(SELECT).click();
     harness.run_ok();
-    assert_eq!(
-        harness.state().view.view_state().components["map"]["tool"],
-        json!("select")
-    );
+    let state = harness.state().view.view_state();
+    assert_eq!(state.components["map"]["tool"], json!("select"));
+    assert_eq!(state.components["map"]["ink"], Value::Null);
     let mut locked = FakeHost::default();
     let ModelSlice::Item { item } = level(EditPolicy::Locked) else {
         unreachable!()
@@ -165,7 +193,7 @@ fn without_a_binding_the_defaults_name_the_field_and_link() {
     let attached = PackRef::new("ctl.tile_paint");
     let cx = pack_cx(&theme, &host, &attached, &decls, None);
     let response = ViewResponse {
-        cell: Some([1, 0]),
+        cells: vec![[1, 0]],
         ..ViewResponse::default()
     };
     let slice = level(EditPolicy::Authored);
@@ -207,9 +235,9 @@ fn a_part_s_rows_of_characters_are_painted_back_into_its_file() {
     let one = laid_out(EditPolicy::Authored);
     host.items.insert(one.key.clone(), one);
     let mut harness = panel_harness(view_of(LAYOUT, None), host, egui::vec2(600.0, 500.0));
-    // The legend's tiles, marked with their characters.
-    assert!(harness.query_by_label("Tile 1 (#)").is_some());
-    harness.get_by_label("Tile 3 (=)").click();
+    // The legend's tiles, by name.
+    assert!(harness.query_by_label("Tile ground").is_some());
+    harness.get_by_label("Tile platform").click();
     harness.run_ok();
     let state = harness.state().view.view_state();
     assert_eq!(state.components["map/ctl.tile_paint"]["tile"], json!(2));
@@ -227,7 +255,7 @@ fn a_part_s_rows_of_characters_are_painted_back_into_its_file() {
         ..pack_cx(&theme, &host, &attached, &decls, Some(&binding))
     };
     let response = ViewResponse {
-        cell: Some([0, 0]),
+        cells: vec![[0, 0]],
         ..ViewResponse::default()
     };
     let slice = ModelSlice::Item {
@@ -241,6 +269,21 @@ fn a_part_s_rows_of_characters_are_painted_back_into_its_file() {
             slot: "layout".into(),
             path: "/tiles/0".into(),
             value: json!("#.="),
+        }]
+    );
+    // Erase writes the legend's empty character.
+    let response = ViewResponse {
+        cells: vec![[1, 0]],
+        ..ViewResponse::default()
+    };
+    let out = TilePaint.handle_input(&cx, &mut hand(json!("erase")), &slice, &response);
+    assert_eq!(
+        out.mutations,
+        [Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/tiles/1".into(),
+            value: json!(".#."),
         }]
     );
     // A locked level's part is not painted, and says why.
@@ -266,4 +309,27 @@ fn a_part_s_rows_of_characters_are_painted_back_into_its_file() {
             .handle_input(&cx, &mut hand(json!(0)), &value, &response)
             .is_empty()
     );
+}
+
+#[test]
+fn a_swatch_says_what_it_writes() {
+    // Hovering a named tile tells its name and value; an unnamed one its
+    // number and value.
+    let mut host = FakeHost::default();
+    let one = laid_out(EditPolicy::Authored);
+    host.items.insert(one.key.clone(), one);
+    let mut harness = panel_harness(view_of(LAYOUT, None), host, egui::vec2(600.0, 500.0));
+    harness.get_by_label("Tile ground").hover();
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label_contains("ground (writes #)")
+            .is_some()
+    );
+    let swatch = Swatch {
+        tile: 0,
+        value: json!(null),
+        name: None,
+    };
+    assert_eq!(swatch.label(), "Tile 1");
 }

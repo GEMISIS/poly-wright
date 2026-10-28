@@ -1,37 +1,33 @@
-//! `view.tile_grid`: a tile map, its cells drawn from linked tiles.
+//! `view.tile_grid`: a tile map, each cell drawn as its tile.
 //!
 //! The rows of cells are an item's grid field (`cells_from`, `cells` by
-//! default) or, with a `part` binding prop, a JSON part's content (the
-//! whole value when it is a list of rows, else its `cells_from` member,
-//! else the first of [`GRID_MEMBERS`] that is a list): a level's layout
-//! file, say. A row is a list of cells or a string of one character per
-//! cell. A listed cell is a tile's place in the item's tile link
-//! (`tiles_via_link`, `tiles` by default), a tile's key, or empty (null or
-//! negative). A character names its tile through a legend: the `legend`
-//! prop, else the part's `legend` or `tile_legend` member, mapping each
-//! character to a tile's place, a tile's name (its place in the part's
-//! `tile_order`, else in the order names first appear) or null for empty;
-//! a character no legend names is a tile of its own, and `.` and a space
-//! are empty. Each tile's picture is its linked item's `tile_asset` part
-//! (`content` by default), from the host; a tile with no picture yet is a
-//! swatch, numbered, or marked with its character. A grid field or value
-//! bound on its own shows numbered swatches.
+//! default) or, with a `part` prop, a JSON part's content (the whole value
+//! when it is a list of rows, else its `cells_from` member, else the first
+//! of [`GRID_MEMBERS`] that is a list): a level's layout file, say. A row
+//! is a list of cells or a string of one character per cell. Which tile a
+//! cell holds, and where that tile's picture is (a tile set's separate
+//! files, or the cells of one atlas sheet), follows one rule, the
+//! legend's ([`crate::media::tileset`]): the cells show their tiles'
+//! pictures, an empty cell shows nothing, and a tile with no picture yet
+//! is a swatch marked with the cell's value.
 //!
-//! With `ctl.tile_paint` (and a tile in hand) pressing or dragging over
-//! cells reports each cell painted; else with `ctl.select_region` a drag
-//! selects a range of cells; else with `ctl.navigate` it pans. A
-//! secondary drag pans and a pinch zooms.
+//! With `ctl.tile_paint` (and a tile in hand) a press, or a drag over
+//! cells, is one paint gesture: the cells it passed are reported once,
+//! when it ends, and drawn with the tile in hand until the map shows
+//! them; else with `ctl.select_region` a drag selects a range of cells;
+//! else with `ctl.navigate` it pans. A secondary drag pans and a pinch
+//! zooms.
 
-use std::collections::HashMap;
-
-use egui::{PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::media::canvas::{controls_row, navigate, tool};
+use crate::media::tileset::{CONTENT, Legend, TileSet, tile_size, typed, value_text};
 use crate::media::{NOT_MADE, is_made, well};
 use crate::states;
-use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::theme::Theme;
+use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewHost, ViewResponse};
 use crate::views::flow;
 
 /// A cell's side at zoom 1 when the `cell_size` prop names none.
@@ -43,8 +39,13 @@ pub const MAX_HEIGHT: f32 = 480.0;
 pub const GRID_MEMBERS: [&str; 6] = ["cells", "tiles", "grid", "rows", "layout", "map"];
 /// The members of a JSON part looked in for its legend.
 pub const LEGEND_MEMBERS: [&str; 2] = ["legend", "tile_legend"];
-/// The characters that are empty cells when no legend says otherwise.
-pub const BLANKS: [char; 2] = ['.', ' '];
+/// The link a map's tiles come through when `tiles_via_link` names none.
+pub const TILE_LINK: &str = "tiles";
+/// The smallest cell that is marked with its value.
+pub const MIN_MARKED: f32 = 12.0;
+/// How long a painted cell is drawn painted while the map does not show
+/// the change yet, in seconds: past that, the change was not made.
+pub const PAINTED_FOR: f64 = 3.0;
 
 /// `view.tile_grid`.
 pub struct TileGrid;
@@ -73,7 +74,8 @@ pub enum Target {
 }
 
 impl Target {
-    /// The change that sets the value `below` the rows (`/2/5`) to `value`.
+    /// The change that sets the value `below` the rows (`/2/5`, or `""`
+    /// for the rows themselves) to `value`.
     fn write(&self, below: &str, value: Value) -> Option<Mutation> {
         match self {
             Target::Field { item, path } => Some(Mutation::SetField {
@@ -92,102 +94,47 @@ impl Target {
     }
 }
 
-/// What characters stand for, in a grid of strings.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Legend {
-    /// Each character and the tile's place it stands for (`None`: empty),
-    /// in the order given.
-    pub marks: Vec<(char, Option<usize>)>,
-}
-
-impl Legend {
-    /// The legend of `rows`: what `given` (a legend map) says, with the
-    /// names it uses placed by `order` (else as they first appear), and
-    /// every other character in the rows a tile of its own (or empty, for
-    /// a blank).
-    fn of(given: Option<&Map<String, Value>>, order: &[String], rows: &[Vec<char>]) -> Self {
-        let mut names: Vec<String> = order.to_vec();
-        let mut place = |name: &str| match names.iter().position(|known| known == name) {
-            Some(at) => at,
-            None => {
-                names.push(name.to_owned());
-                names.len() - 1
-            }
-        };
-        let mut marks: Vec<(char, Option<usize>)> = Vec::new();
-        for (text, value) in given.into_iter().flatten() {
-            let mut chars = text.chars();
-            let (Some(mark), None) = (chars.next(), chars.next()) else {
-                continue;
-            };
-            let tile = match value {
-                Value::Number(number) => number.as_u64().map(|at| at as usize),
-                Value::String(name) => Some(place(name)),
-                _ => None,
-            };
-            marks.push((mark, tile));
-        }
-        for &mark in rows.iter().flatten() {
-            if !marks.iter().any(|(known, _)| *known == mark) {
-                let tile = (!BLANKS.contains(&mark)).then(|| place(&mark.to_string()));
-                marks.push((mark, tile));
-            }
-        }
-        Self { marks }
-    }
-
-    /// The tile's place `mark` stands for; `None` for an empty cell.
-    pub fn tile(&self, mark: char) -> Option<usize> {
-        self.marks
-            .iter()
-            .find(|(known, _)| *known == mark)
-            .and_then(|(_, tile)| *tile)
-    }
-
-    /// The character that stands for the tile at `tile` (`None`: an empty
-    /// cell's), when there is one.
-    pub fn mark(&self, tile: Option<usize>) -> Option<char> {
-        let found = self.marks.iter().find(|(_, known)| *known == tile);
-        match (found, tile) {
-            (Some((mark, _)), _) => Some(*mark),
-            (None, None) => Some(BLANKS[0]),
-            (None, Some(_)) => None,
-        }
-    }
-
-    /// The tiles the legend names, each once, by place.
-    pub fn tiles(&self) -> Vec<(usize, char)> {
-        let mut tiles: Vec<(usize, char)> = Vec::new();
-        for (mark, tile) in &self.marks {
-            if let Some(tile) = tile
-                && !tiles.iter().any(|(known, _)| known == tile)
-            {
-                tiles.push((*tile, *mark));
-            }
-        }
-        tiles.sort_unstable();
-        tiles
-    }
-}
-
 /// A grid's rows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rows<'a> {
     /// Lists of cells, borrowed from the slice: nothing is copied.
     Cells(Vec<&'a [Value]>),
-    /// Strings of one character per cell, and what each character means.
-    Text(Vec<Vec<char>>, Legend),
+    /// Strings of one character per cell.
+    Text(Vec<Vec<char>>),
 }
 
-/// What one cell shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shown<'a> {
-    /// The tile's place in the link.
+/// What one cell holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Look {
+    /// Nothing.
+    Empty,
+    /// The tile at this place in the set.
+    Tile(usize),
+    /// The item of this key, as a tile of its own (a map of keys).
+    Item(String),
+    /// A value the legend does not name.
+    Unknown,
+}
+
+/// One tile a palette offers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swatch {
+    /// The tile's place in the set.
     pub tile: usize,
-    /// The tile's key, when there is one.
-    pub key: Option<&'a str>,
-    /// The character it is written as, in a grid of strings.
-    pub mark: Option<char>,
+    /// What painting it writes into a cell.
+    pub value: Value,
+    /// Its name, when the legend or the set gives one.
+    pub name: Option<String>,
+}
+
+impl Swatch {
+    /// What a person calls it: its name, else its number from 1.
+    pub fn label(&self) -> String {
+        match &self.name {
+            Some(name) => format!("Tile {name}"),
+            None => format!("Tile {}", self.tile + 1),
+        }
+    }
 }
 
 /// A grid as a tile map shows it.
@@ -199,12 +146,16 @@ pub struct Grid<'a> {
     pub target: Target,
     /// The rows.
     pub rows: Rows<'a>,
-    /// The tiles' keys, in link order.
-    pub tiles: &'a [String],
+    /// What its values stand for.
+    pub legend: Legend,
+    /// Its tiles.
+    pub set: TileSet,
+    /// Whether its listed cells are numbers (so a value is written as one).
+    pub numeric: bool,
 }
 
 /// The rows in `value`: lists of cells, or, when any row is a string,
-/// strings, their legend still to find (a row that is neither is empty).
+/// strings (a row that is neither is empty).
 fn rows_of(value: Option<&Value>) -> Rows<'_> {
     let rows: &[Value] = value.and_then(Value::as_array).map_or(&[], Vec::as_slice);
     if rows.iter().any(Value::is_string) {
@@ -212,7 +163,7 @@ fn rows_of(value: Option<&Value>) -> Rows<'_> {
             .iter()
             .map(|row| row.as_str().unwrap_or_default().chars().collect())
             .collect();
-        return Rows::Text(text, Legend::default());
+        return Rows::Text(text);
     }
     Rows::Cells(
         rows.iter()
@@ -239,19 +190,9 @@ fn in_part<'a>(doc: &'a Value, props: &Props<'_>) -> (String, Option<&'a Value>)
     }
 }
 
-/// `rows` with their legend: the `legend` prop, else `doc`'s.
-fn with_legend<'a>(rows: Rows<'a>, doc: Option<&Value>, props: &Props<'_>) -> Rows<'a> {
-    let Rows::Text(text, _) = rows else {
-        return rows;
-    };
-    let given = props.object("legend").or_else(|| {
-        let doc = doc?;
-        LEGEND_MEMBERS
-            .into_iter()
-            .find_map(|name| doc.get(name).and_then(Value::as_object))
-    });
-    let order: Vec<String> = doc
-        .and_then(|doc| doc.get("tile_order"))
+/// The names a part gives its tiles, in order (`tile_order`).
+fn tile_order(doc: Option<&Value>) -> Vec<String> {
+    doc.and_then(|doc| doc.get("tile_order"))
         .and_then(Value::as_array)
         .map(|names| {
             names
@@ -259,57 +200,103 @@ fn with_legend<'a>(rows: Rows<'a>, doc: Option<&Value>, props: &Props<'_>) -> Ro
                 .filter_map(|name| name.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default();
-    let legend = Legend::of(given, &order, &text);
-    Rows::Text(text, legend)
+        .unwrap_or_default()
 }
 
-/// The grid `slice` holds, with the field or part, link and legend the
-/// props name.
-pub fn grid_of<'a>(slice: &'a ModelSlice, props: &Props<'_>) -> Option<Grid<'a>> {
-    let (target, value, doc, item, tiles) = match slice {
-        ModelSlice::Item { item } => {
-            let link = props.str("tiles_via_link").unwrap_or("tiles");
-            let tiles = item.refs.get(link).map_or(&[][..], Vec::as_slice);
-            match props.str("part") {
-                Some(slot) => {
-                    let doc = item
-                        .part_of_type(slot, "application/json")
-                        .and_then(|part| part.value.as_ref());
-                    let (path, value) =
-                        doc.map_or((String::new(), None), |doc| in_part(doc, props));
-                    let target = Target::Part {
-                        item: item.key.clone(),
-                        slot: slot.to_owned(),
-                        path,
-                    };
-                    (target, value, doc, Some(item), tiles)
-                }
-                None => {
-                    let field = props.str("cells_from").unwrap_or("cells");
-                    let target = Target::Field {
-                        item: item.key.clone(),
-                        path: format!("/{field}"),
-                    };
-                    (target, item.fields.get(field), None, Some(item), tiles)
-                }
+/// The items `linked` holds (a tile map's tile set).
+fn linked_items(linked: Option<&ModelSlice>) -> Vec<&SliceItem> {
+    match linked {
+        Some(ModelSlice::Collection { items }) => items.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The grid `slice` holds, with the field or part, legend and tiles the
+/// props name; the tile link's items are `linked`, their pictures'
+/// sizes the `host`'s.
+pub fn grid_of<'a>(
+    slice: &'a ModelSlice,
+    props: &Props<'_>,
+    linked: Option<&ModelSlice>,
+    host: &dyn ViewHost,
+) -> Option<Grid<'a>> {
+    let (target, value, doc, item) = match slice {
+        ModelSlice::Item { item } => match props.str("part") {
+            Some(slot) => {
+                let doc = item
+                    .part_of_type(slot, "application/json")
+                    .and_then(|part| part.value.as_ref());
+                let (path, value) = doc.map_or((String::new(), None), |doc| in_part(doc, props));
+                let target = Target::Part {
+                    item: item.key.clone(),
+                    slot: slot.to_owned(),
+                    path,
+                };
+                (target, value, doc, Some(item))
             }
-        }
+            None => {
+                let field = props.str("cells_from").unwrap_or("cells");
+                let target = Target::Field {
+                    item: item.key.clone(),
+                    path: format!("/{field}"),
+                };
+                (target, item.fields.get(field), None, Some(item))
+            }
+        },
         ModelSlice::Field { item, path, value } => {
             let target = Target::Field {
                 item: item.clone(),
                 path: path.clone(),
             };
-            (target, Some(value), None, None, &[][..])
+            (target, Some(value), None, None)
         }
-        ModelSlice::Value { value } => (Target::Nowhere, Some(value), None, None, &[][..]),
+        ModelSlice::Value { value } => (Target::Nowhere, Some(value), None, None),
         _ => return None,
+    };
+    let link = props.str("tiles_via_link").unwrap_or(TILE_LINK);
+    let keys = item
+        .and_then(|item| item.refs.get(link))
+        .map_or(&[][..], Vec::as_slice);
+    let fallback = tile_size(props.value("tile_size"))
+        .or_else(|| tile_size(doc.and_then(|doc| doc.get("tile_size"))));
+    let set = TileSet::of(
+        keys,
+        &linked_items(linked),
+        props.str("tile_asset"),
+        fallback,
+        &|item, slot| host.image_size(item, slot),
+    );
+    let rows = rows_of(value);
+    let given = props.object("legend").or_else(|| {
+        let doc = doc?;
+        LEGEND_MEMBERS
+            .into_iter()
+            .find_map(|name| doc.get(name).and_then(Value::as_object))
+    });
+    let names = set.names();
+    let order = match names.is_empty() {
+        true => tile_order(doc),
+        false => names,
+    };
+    let (legend, numeric) = match &rows {
+        Rows::Text(text) => {
+            let mut cells = text.iter().flatten().map(char::to_string);
+            (Legend::of(given, &order, &mut cells, true), false)
+        }
+        Rows::Cells(cells) => {
+            let all = || cells.iter().flat_map(|row| row.iter());
+            let numeric = all().any(Value::is_number) || !all().any(Value::is_string);
+            let legend = Legend::of(given, &order, &mut std::iter::empty(), false);
+            (legend, numeric)
+        }
     };
     Some(Grid {
         item,
         target,
-        rows: with_legend(rows_of(value), doc, props),
-        tiles,
+        rows,
+        legend,
+        set,
+        numeric,
     })
 }
 
@@ -318,7 +305,7 @@ impl Grid<'_> {
     pub fn size(&self) -> [usize; 2] {
         match &self.rows {
             Rows::Cells(rows) => [rows.len(), rows.iter().map(|r| r.len()).max().unwrap_or(0)],
-            Rows::Text(rows, _) => [rows.len(), rows.iter().map(Vec::len).max().unwrap_or(0)],
+            Rows::Text(rows) => [rows.len(), rows.iter().map(Vec::len).max().unwrap_or(0)],
         }
     }
 
@@ -326,118 +313,235 @@ impl Grid<'_> {
     fn width(&self, row: usize) -> usize {
         match &self.rows {
             Rows::Cells(rows) => rows[row].len(),
-            Rows::Text(rows, _) => rows[row].len(),
+            Rows::Text(rows) => rows[row].len(),
         }
     }
 
-    /// What the cell `[row, col]` (one that is there) shows; `None` when
-    /// it is empty.
-    fn shown<'t>(&'t self, tiles: &Tiles<'t>, row: usize, col: usize) -> Option<Shown<'t>> {
+    /// The value of the cell `[row, col]` (one that is there) as text: its
+    /// character, number or text; `None` for anything else.
+    pub fn text(&self, row: usize, col: usize) -> Option<String> {
         match &self.rows {
-            Rows::Cells(rows) => tiles.of(&rows[row][col]).map(|(tile, key)| Shown {
-                tile,
-                key,
-                mark: None,
-            }),
-            Rows::Text(rows, legend) => {
-                let mark = rows[row][col];
-                legend.tile(mark).map(|tile| Shown {
-                    tile,
-                    key: self.tiles.get(tile).map(String::as_str),
-                    mark: Some(mark),
-                })
+            Rows::Cells(rows) => value_text(&rows[row][col]),
+            Rows::Text(rows) => Some(rows[row][col].to_string()),
+        }
+    }
+
+    /// What the cell `[row, col]` (one that is there) holds.
+    pub fn look(&self, row: usize, col: usize) -> Look {
+        let text = self.text(row, col);
+        let named = |text: &str| match self.legend.get(text) {
+            Some(mark) => mark.tile.map_or(Look::Empty, Look::Tile),
+            None => Look::Unknown,
+        };
+        match (&self.rows, text) {
+            (Rows::Cells(rows), _) if rows[row][col].is_null() => Look::Empty,
+            (Rows::Text(_), Some(text)) => named(&text),
+            (Rows::Cells(_), Some(text)) if self.legend.given => named(&text),
+            (Rows::Cells(rows), Some(text)) => self.unnamed(&rows[row][col], text),
+            (_, None) => Look::Unknown,
+        }
+    }
+
+    /// What a listed cell holding `value` (`text`) is with no legend: a
+    /// whole number is a tile's place (empty below 0), a text a linked
+    /// tile's key, else a tile's name, else an item's key.
+    fn unnamed(&self, value: &Value, text: String) -> Look {
+        match value {
+            Value::Number(number) => match number.as_i64() {
+                Some(at) if at < 0 => Look::Empty,
+                Some(at) => Look::Tile(at as usize),
+                None => Look::Unknown,
+            },
+            _ => {
+                let at = self.set.tiles.iter().position(|tile| tile.item == text);
+                let named = || {
+                    self.set
+                        .tiles
+                        .iter()
+                        .position(|tile| tile.name.as_deref() == Some(text.as_str()))
+                };
+                at.or_else(named).map_or(Look::Item(text), Look::Tile)
             }
         }
     }
 
-    /// The tiles a palette offers: each tile's place and the character it
-    /// is written as (a grid of lists has none, and offers each linked
-    /// tile, or `plain` numbered ones when nothing is linked).
-    pub fn palette(&self, plain: usize) -> Vec<(usize, Option<char>)> {
-        match &self.rows {
-            Rows::Text(_, legend) => legend
+    /// The tiles a palette offers, each with what it writes: each tile the
+    /// legend names (a map of characters always has one); with no legend,
+    /// each tile of the set, or `plain` numbered ones when it has none.
+    pub fn palette(&self, plain: usize) -> Vec<Swatch> {
+        let name_of = |tile: usize| {
+            self.set
+                .tiles
+                .get(tile)
+                .and_then(|known| known.name.clone())
+        };
+        if matches!(self.rows, Rows::Text(_)) || self.legend.given {
+            return self
+                .legend
                 .tiles()
                 .into_iter()
-                .map(|(tile, mark)| (tile, Some(mark)))
-                .collect(),
-            Rows::Cells(_) => {
-                let count = match self.tiles.len() {
-                    0 => plain,
-                    linked => linked,
-                };
-                (0..count).map(|tile| (tile, None)).collect()
-            }
+                .filter_map(|mark| {
+                    let tile = mark.tile?;
+                    Some(Swatch {
+                        tile,
+                        value: self.written(&mark.value),
+                        name: mark.name.clone().or_else(|| name_of(tile)),
+                    })
+                })
+                .collect();
+        }
+        let count = match self.set.tiles.len() {
+            0 => plain,
+            linked => linked,
+        };
+        (0..count)
+            .map(|tile| Swatch {
+                tile,
+                value: json!(tile),
+                name: name_of(tile),
+            })
+            .collect()
+    }
+
+    /// A legend's value `text` as a cell is written with it.
+    fn written(&self, text: &str) -> Value {
+        match self.rows {
+            Rows::Text(_) => json!(text),
+            Rows::Cells(_) => typed(text, self.numeric),
         }
     }
 
-    /// The change that paints the cell `[row, col]` with the tile at
-    /// `tile` (`None`: empties it); none when the cell is not there,
-    /// already holds it, or the grid can't be written.
-    pub fn paint(&self, [row, col]: [u32; 2], tile: Option<usize>) -> Option<Mutation> {
-        let (row, col) = (row as usize, col as usize);
+    /// What erasing writes into a cell: the legend's empty value, else
+    /// `.` in a map of characters and `null` in a map of lists.
+    pub fn eraser(&self) -> Value {
+        match (self.legend.value_of(None), &self.rows) {
+            (Some(text), _) => self.written(text),
+            (None, Rows::Text(_)) => json!(".".to_owned()),
+            (None, Rows::Cells(_)) => Value::Null,
+        }
+    }
+
+    /// The one change that sets each of `cells` to `value` (a cell's
+    /// value; a one-character text in a map of characters): the cell
+    /// alone when one changes, its row when they are all in one row, else
+    /// all the rows. None when no cell there changes, or the grid can't
+    /// be written.
+    pub fn paint(&self, cells: &[[u32; 2]], value: &Value) -> Option<Mutation> {
+        let mut changed: Vec<[usize; 2]> = Vec::new();
+        for &[row, col] in cells {
+            let at = [row as usize, col as usize];
+            let there = at[0] < self.size()[0] && at[1] < self.width(at[0]);
+            if there && !changed.contains(&at) && self.holds(at) != *value {
+                changed.push(at);
+            }
+        }
+        let first = *changed.first()?;
+        let mark = match &self.rows {
+            Rows::Text(_) => Some(value.as_str()?.chars().next()?),
+            Rows::Cells(_) => None,
+        };
+        if changed.len() == 1 && mark.is_none() {
+            let [row, col] = first;
+            return self.target.write(&format!("/{row}/{col}"), value.clone());
+        }
+        let mut rows = self.values();
+        for &[row, col] in &changed {
+            rows[row][col] = mark.map_or_else(|| value.clone(), |mark| json!(mark.to_string()));
+        }
+        let row_value = |row: &Vec<Value>| match mark {
+            Some(_) => json!(row.iter().filter_map(Value::as_str).collect::<String>()),
+            None => Value::Array(row.clone()),
+        };
+        if changed.iter().all(|at| at[0] == first[0]) {
+            let row = first[0];
+            return self.target.write(&format!("/{row}"), row_value(&rows[row]));
+        }
+        let all = rows.iter().map(row_value).collect();
+        self.target.write("", Value::Array(all))
+    }
+
+    /// The value the cell `[row, col]` (one that is there) holds, as a
+    /// change to it would write it.
+    fn holds(&self, [row, col]: [usize; 2]) -> Value {
         match &self.rows {
-            Rows::Cells(rows) => {
-                let have = rows.get(row)?.get(col)?;
-                let value = tile.map_or(Value::Null, |tile| json!(tile));
-                (*have != value)
-                    .then(|| self.target.write(&format!("/{row}/{col}"), value))
-                    .flatten()
-            }
-            Rows::Text(rows, legend) => {
-                let cells = rows.get(row)?;
-                let have = *cells.get(col)?;
-                let mark = legend.mark(tile)?;
-                if have == mark {
-                    return None;
-                }
-                let mut painted = cells.clone();
-                painted[col] = mark;
-                let text: String = painted.into_iter().collect();
-                self.target.write(&format!("/{row}"), json!(text))
-            }
+            Rows::Cells(rows) => rows[row][col].clone(),
+            Rows::Text(rows) => json!(rows[row][col].to_string()),
+        }
+    }
+
+    /// Every cell's value, row by row (a character as a one-character
+    /// text).
+    fn values(&self) -> Vec<Vec<Value>> {
+        match &self.rows {
+            Rows::Cells(rows) => rows.iter().map(|row| row.to_vec()).collect(),
+            Rows::Text(rows) => rows
+                .iter()
+                .map(|row| row.iter().map(|c| json!(c.to_string())).collect())
+                .collect(),
         }
     }
 }
 
-/// A grid's tiles, with each key's place, so a cell naming its tile by key
-/// is found at once rather than by a search per cell.
-struct Tiles<'a> {
-    /// The keys, in link order.
-    keys: &'a [String],
-    /// Each key's first place.
-    places: HashMap<&'a str, usize>,
+/// Where a tile is drawn from, and how.
+pub(crate) struct Drawn<'a> {
+    /// The tiles.
+    pub set: &'a TileSet,
+    /// The slot a key's own picture is in (a map of keys).
+    pub asset: &'a str,
+    /// The corners' rounding.
+    pub rounding: f32,
 }
 
-impl<'a> Tiles<'a> {
-    /// `keys`, indexed.
-    fn new(keys: &'a [String]) -> Self {
-        let mut places = HashMap::with_capacity(keys.len());
-        for (at, key) in keys.iter().enumerate() {
-            places.entry(key.as_str()).or_insert(at);
+/// Draw `look` into `rect`: its tile's picture (the atlas cell of it, for
+/// a tile cut from a sheet), else a swatch in the tile's hue marked with
+/// `label` when there is room; an unknown value a warning swatch;
+/// nothing for an empty cell.
+pub(crate) fn draw_look(
+    painter: &Painter,
+    host: &dyn ViewHost,
+    theme: &Theme,
+    drawn: &Drawn<'_>,
+    (look, rect): (&Look, Rect),
+    label: Option<&str>,
+) {
+    let max = (rect.width() * 2.0).ceil() as u32;
+    let (picture, hue) = match look {
+        Look::Empty => return,
+        Look::Tile(at) => {
+            let tile = drawn.set.tiles.get(*at);
+            let picture = tile.and_then(|tile| {
+                let texture = host.image(&tile.item, &tile.slot, max)?;
+                let [left, top, right, bottom] = tile.cell.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+                Some((
+                    texture,
+                    Rect::from_min_max(pos2(left, top), pos2(right, bottom)),
+                ))
+            });
+            (picture, theme.series(*at).gamma_multiply(0.7))
         }
-        Self { keys, places }
-    }
-
-    /// What `cell` holds: its tile's place in the link (when it has one)
-    /// and its key (when there is one).
-    fn of<'c>(&self, cell: &'c Value) -> Option<(usize, Option<&'c str>)>
-    where
-        'a: 'c,
-    {
-        match cell {
-            Value::Number(number) => {
-                let at = usize::try_from(number.as_i64()?).ok()?;
-                Some((at, self.keys.get(at).map(String::as_str)))
+        Look::Item(key) => {
+            let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let picture = host.image(key, drawn.asset, max).map(|id| (id, full));
+            let hue = theme.series(drawn.set.tiles.len());
+            (picture, hue.gamma_multiply(0.7))
+        }
+        Look::Unknown => (None, theme.warn.gamma_multiply(0.5)),
+    };
+    match picture {
+        Some((texture, uv)) => {
+            painter.image(texture, rect, uv, Color32::WHITE);
+        }
+        None => {
+            painter.rect_filled(rect.shrink(1.0), drawn.rounding, hue);
+            if let Some(label) = label.filter(|_| rect.width() >= MIN_MARKED) {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    theme.font((rect.width() * 0.5).min(theme.body_size)),
+                    theme.text,
+                );
             }
-            Value::String(key) => {
-                let at = self
-                    .places
-                    .get(key.as_str())
-                    .copied()
-                    .unwrap_or(self.keys.len());
-                Some((at, Some(key)))
-            }
-            _ => None,
         }
     }
 }
@@ -498,6 +602,107 @@ fn range(a: [u32; 2], b: [u32; 2]) -> Region {
     }
 }
 
+/// A paint gesture, kept in egui's memory for the instance: the cells it
+/// passed, and, once it ended, when and on which version of the item, so
+/// its cells are drawn painted until the map shows the change.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Painting {
+    /// The cells, in the order passed.
+    cells: Vec<[u32; 2]>,
+    /// When it ended, in seconds of the app's clock.
+    ended: Option<f64>,
+    /// The item's version when it ended.
+    version: Option<u64>,
+}
+
+/// What the tile in hand paints, as `ctl.tile_paint` keeps it in the
+/// instance's state (`ink`: a tile's place, or `erase`); `None` when it
+/// says nothing.
+fn ink(state: &ComponentState) -> Option<Look> {
+    match state.get("ink")? {
+        Value::String(word) if word == "erase" => Some(Look::Empty),
+        tile => tile.as_u64().map(|tile| Look::Tile(tile as usize)),
+    }
+}
+
+/// Follow a paint gesture: report its cells once, when it ends (a click
+/// is one cell), and draw its cells painted with the tile in hand until
+/// the map shows them.
+fn paint_gesture(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    (grid, layout, response): (&Grid<'_>, &Layout, &egui::Response),
+    state: &ComponentState,
+    out: &mut ViewResponse,
+) {
+    let key = cx.id.with("painting");
+    let mut painting: Painting = ui.ctx().data(|data| data.get_temp(key)).unwrap_or_default();
+    let now = ui.input(|input| input.time);
+    let version = grid.item.map(|item| item.version);
+    if let Some(ended) = painting.ended
+        && (painting.version != version || now - ended > PAINTED_FOR)
+    {
+        painting = Painting::default();
+    }
+    let at = response
+        .interact_pointer_pos()
+        .and_then(|at| layout.cell_at(at));
+    let down = response.is_pointer_button_down_on()
+        && ui.input(|input| input.pointer.button_down(PointerButton::Primary));
+    if down {
+        if painting.ended.is_some() {
+            painting = Painting::default();
+        }
+        if let Some(cell) = at.filter(|cell| !painting.cells.contains(cell)) {
+            painting.cells.push(cell);
+        }
+    } else if painting.ended.is_none() && !painting.cells.is_empty() {
+        out.cells = painting.cells.clone();
+        painting.ended = Some(now);
+        painting.version = version;
+    } else if let Some(cell) = at.filter(|_| response.clicked()) {
+        out.cells = vec![cell];
+        painting = Painting {
+            cells: vec![cell],
+            ended: Some(now),
+            version,
+        };
+    }
+    let painter = ui.painter().with_clip_rect(response.rect);
+    let drawn = Drawn {
+        set: &grid.set,
+        asset: CONTENT,
+        rounding: 0.0,
+    };
+    let look = ink(state);
+    for &[row, col] in &painting.cells {
+        let rect = layout.rect(row as usize, col as usize);
+        if let Some(look) = &look {
+            painter.rect_filled(rect, 0.0, cx.theme.inset);
+            draw_look(&painter, cx.host, cx.theme, &drawn, (look, rect), None);
+        }
+        if painting.ended.is_none() {
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(2.0, cx.theme.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    if painting.ended.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(PAINTED_FOR));
+    }
+    ui.ctx()
+        .data_mut(|data| match painting == Painting::default() {
+            true => data.remove::<Painting>(key),
+            false => {
+                data.insert_temp(key, painting);
+            }
+        });
+}
+
 impl ViewComponent for TileGrid {
     fn id(&self) -> &'static str {
         "view.tile_grid"
@@ -515,7 +720,7 @@ impl ViewComponent for TileGrid {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some(grid) = grid_of(slice, props) else {
+        let Some(grid) = grid_of(slice, props, cx.linked, cx.host) else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
@@ -546,8 +751,11 @@ impl ViewComponent for TileGrid {
             size,
         };
         let painter = ui.painter().with_clip_rect(rect);
-        let asset = props.str("tile_asset").unwrap_or("content");
-        let tiles = Tiles::new(grid.tiles);
+        let drawn = Drawn {
+            set: &grid.set,
+            asset: props.str("tile_asset").unwrap_or(CONTENT),
+            rounding: 0.0,
+        };
         let [rows, cols] = layout.visible(rect);
         for row in rows {
             let width = grid.width(row);
@@ -559,37 +767,16 @@ impl ViewComponent for TileGrid {
                     Stroke::new(1.0, theme.hairline),
                     egui::StrokeKind::Inside,
                 );
-                let Some(Shown {
-                    tile: index,
-                    key,
-                    mark,
-                }) = grid.shown(&tiles, row, col)
-                else {
-                    continue;
-                };
-                match key.and_then(|key| cx.host.image(key, asset, (cell * 2.0) as u32)) {
-                    Some(texture) => {
-                        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        painter.image(texture, at, full, egui::Color32::WHITE);
-                    }
-                    None => {
-                        painter.rect_filled(
-                            at.shrink(1.0),
-                            0.0,
-                            theme.series(index).gamma_multiply(0.7),
-                        );
-                        if cell >= 14.0 {
-                            let label = mark.map_or_else(|| index.to_string(), String::from);
-                            painter.text(
-                                at.center(),
-                                egui::Align2::CENTER_CENTER,
-                                label,
-                                theme.font((cell * 0.4).min(theme.caption_size)),
-                                theme.text,
-                            );
-                        }
-                    }
-                }
+                let look = grid.look(row, col);
+                let label = grid.text(row, col);
+                draw_look(
+                    &painter,
+                    cx.host,
+                    theme,
+                    &drawn,
+                    (&look, at),
+                    label.as_deref(),
+                );
             }
         }
         if let Some(Region::CellRange {
@@ -614,12 +801,9 @@ impl ViewComponent for TileGrid {
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         let at = response.interact_pointer_pos();
-        let primary = ui.input(|input| input.pointer.button_down(PointerButton::Primary));
         let key = cx.id.with("cells");
         if cx.needs.cells && tool(state) != "select" {
-            if primary || response.clicked() {
-                out.cell = at.and_then(|at| layout.cell_at(at));
-            }
+            paint_gesture(ui, cx, (&grid, &layout, &response), state, &mut out);
         } else if cx.needs.region {
             if let Some(start) = at
                 .filter(|_| response.drag_started_by(PointerButton::Primary))

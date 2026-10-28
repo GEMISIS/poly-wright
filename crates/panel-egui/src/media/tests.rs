@@ -88,6 +88,7 @@ fn a_pictures_size_is_the_hosts_word_then_its_pixels_then_its_texture() {
     let needs = ViewNeeds::default();
     let _harness = ui_harness((), vec2(200.0, 200.0), move |ui, _| {
         let cx = ViewCx {
+            linked: None,
             theme: &theme,
             host: &host,
             id: egui::Id::unique("m"),

@@ -18,6 +18,7 @@ fn run(bridge: &WebBridge, instance: &str, slice: &ModelSlice) -> PackOutput {
     let attached = PackRef::new(WEB_BRIDGE);
     let decls = BTreeMap::new();
     let cx = PackCx {
+        linked: None,
         theme: &theme,
         host: &Bare,
         instance,

@@ -544,6 +544,8 @@ impl PanelView {
                 .slices
                 .get(&instance.id)
                 .map_or(Arc::clone(&self.placeholder), Arc::clone);
+            let linked = self.linked.get(&instance.id).map(Arc::clone);
+            let linked = linked.as_deref();
             let mut needs = ViewNeeds::default();
             for attached in &instance.packs {
                 registry
@@ -590,6 +592,7 @@ impl PanelView {
                         binding,
                         props: &instance.props,
                         playback,
+                        linked,
                     };
                     registry
                         .pack_or_none(&attached.spec.id)
@@ -634,6 +637,7 @@ impl PanelView {
                     empty_hint: &hint,
                     region: region.as_ref(),
                     playback,
+                    linked,
                     fill,
                 };
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
@@ -657,6 +661,7 @@ impl PanelView {
                     binding,
                     props: &instance.props,
                     playback,
+                    linked,
                 };
                 let behavior = registry.pack_or_none(&attached.spec.id);
                 outputs.push((
@@ -682,6 +687,7 @@ impl PanelView {
                             binding,
                             props: &instance.props,
                             playback,
+                            linked,
                         };
                         let output = registry.pack_or_none(&attached.spec.id).affordances(
                             ui,

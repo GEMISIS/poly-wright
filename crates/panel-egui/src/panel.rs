@@ -64,6 +64,9 @@ pub(crate) struct Instance {
     pub component: Option<String>,
     /// Its binding with named bindings expanded.
     pub binding: Option<Binding>,
+    /// The items its binding's item links to, resolved beside it, for a
+    /// view that draws from them ([`linked_binding`]).
+    pub linked: Option<Binding>,
     /// Its props.
     pub props: Map<String, Value>,
     /// The packs attached that this build can run.
@@ -85,6 +88,8 @@ pub struct PanelView {
     instances: Vec<Arc<Instance>>,
     state: ViewState,
     slices: BTreeMap<String, Arc<ModelSlice>>,
+    /// Each instance's linked items, resolved with its slice.
+    linked: BTreeMap<String, Arc<ModelSlice>>,
     placeholder: Arc<ModelSlice>,
     stale: BTreeSet<String>,
     /// What feeds each item selection, worked out once per change of the
@@ -157,6 +162,7 @@ impl PanelView {
             instances,
             state: saved.unwrap_or_default(),
             slices: BTreeMap::new(),
+            linked: BTreeMap::new(),
             placeholder: Arc::new(ModelSlice::Pending),
             stale: BTreeSet::new(),
             pools: None,
@@ -218,6 +224,7 @@ impl PanelView {
     /// binding again at the next frame.
     pub fn refresh(&mut self) {
         self.slices.clear();
+        self.linked.clear();
         self.kind_items.clear();
         self.pools = None;
     }
@@ -310,6 +317,19 @@ impl PanelView {
                 },
                 (Some(binding), None) => self.resolve_binding(host, binding),
             };
+            match instance
+                .linked
+                .as_ref()
+                .filter(|_| instance.fatal.is_none())
+            {
+                Some(linked) => {
+                    let items = self.resolve_binding(host, linked);
+                    self.linked.insert(id.clone(), Arc::new(items));
+                }
+                None => {
+                    self.linked.remove(id);
+                }
+            }
             self.slices.insert(id.clone(), Arc::new(slice));
             self.stale.remove(id);
             self.pools = None;
@@ -581,6 +601,7 @@ fn prepare(
         .flat_map(|binding| binding.props.clone())
         .collect();
     props.extend(component.props.clone());
+    let linked = linked_binding(component.component.as_deref(), binding.as_ref(), &props);
     let heavy = binding.iter().any(|binding| {
         binding
             .transform
@@ -593,12 +614,38 @@ fn prepare(
         header,
         component: component.component.clone(),
         binding,
+        linked,
         props,
         packs,
         heavy,
         fatal,
         problems,
     }
+}
+
+/// The binding of the items a tile map's item links to through its tile
+/// link (`tiles_via_link`, else `tiles`): its tile set, which its cells
+/// and palette are drawn from. `None` for any other component, or one not
+/// bound to one item.
+pub(crate) fn linked_binding(
+    component: Option<&str>,
+    binding: Option<&Binding>,
+    props: &Map<String, Value>,
+) -> Option<Binding> {
+    let Source::Item(from) = &binding?.source else {
+        return None;
+    };
+    if component != Some("view.tile_grid") {
+        return None;
+    }
+    let link = props
+        .get("tiles_via_link")
+        .and_then(Value::as_str)
+        .unwrap_or(crate::media::TILE_LINK);
+    Some(Binding::new(Source::Linked {
+        from: from.clone(),
+        link: link.to_owned(),
+    }))
 }
 
 #[cfg(test)]

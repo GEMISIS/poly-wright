@@ -43,6 +43,7 @@ fn pictures(host: FakeHost, part: SlicePart) -> Vec<Option<TextureId>> {
     let needs = ViewNeeds::default();
     let mut harness = ui_harness((), egui::vec2(100.0, 100.0), move |ui, _| {
         let cx = ViewCx {
+            linked: None,
             theme: &theme,
             host: &host,
             id: egui::Id::unique("c"),

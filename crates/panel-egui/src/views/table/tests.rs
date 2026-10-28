@@ -62,6 +62,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     let theme = crate::theme::Theme::default();
     let needs = ViewNeeds::default();
     let cx = ViewCx {
+        linked: None,
         theme: &theme,
         host: &host,
         id: egui::Id::unique("t"),

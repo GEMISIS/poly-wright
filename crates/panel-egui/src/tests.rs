@@ -503,6 +503,8 @@ pub(crate) struct ViewBench {
     pub region: Option<panel_spec::slice::Region>,
     pub playback: panel_spec::slice::Playback,
     pub fill: bool,
+    /// The items the view's item links to, when it draws from them.
+    pub linked: Option<ModelSlice>,
 }
 
 impl ViewBench {
@@ -519,6 +521,7 @@ impl ViewBench {
             region: None,
             playback: Default::default(),
             fill: false,
+            linked: None,
         }
     }
 
@@ -552,6 +555,7 @@ pub(crate) fn view_harness(
                     empty_hint: "Nothing here",
                     region: bench.region.as_ref(),
                     playback: bench.playback,
+                    linked: bench.linked.as_ref(),
                     fill: bench.fill,
                 };
                 let props = Props::new(&bench.props);
@@ -642,6 +646,7 @@ pub(crate) fn pack_cx<'a>(
     binding: Option<&'a Binding>,
 ) -> crate::pack::PackCx<'a> {
     crate::pack::PackCx {
+        linked: None,
         theme,
         host,
         instance: "main",

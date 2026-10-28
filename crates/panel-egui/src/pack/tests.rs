@@ -124,6 +124,7 @@ fn a_pack_that_does_nothing_draws_nothing_and_emits_nothing() {
         egui::vec2(200.0, 100.0),
         move |ui, state| {
             let cx = PackCx {
+                linked: None,
                 theme: &theme,
                 host: &host,
                 instance: "i",

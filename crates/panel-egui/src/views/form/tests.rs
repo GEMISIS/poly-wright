@@ -139,6 +139,7 @@ fn a_field_the_form_cannot_edit_is_never_an_input() {
     let harness =
         crate::tests::ui_harness((fields, Value::Null), size(), move |ui, (fields, state)| {
             let cx = ViewCx {
+                linked: None,
                 theme: &theme,
                 host: &host,
                 id: egui::Id::unique("g"),

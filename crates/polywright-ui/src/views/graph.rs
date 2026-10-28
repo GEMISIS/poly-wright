@@ -24,6 +24,7 @@ pub(crate) fn show_chart(ui: &mut Ui, key: Id, chart: &Flowchart) -> Option<Stri
     let theme = panel_theme(ui.ctx());
     let needs = ViewNeeds::default();
     let cx = ViewCx {
+        linked: None,
         theme: &theme,
         host: &NoModel,
         id: key,

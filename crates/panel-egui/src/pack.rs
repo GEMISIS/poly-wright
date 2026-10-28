@@ -134,6 +134,9 @@ pub struct PackCx<'a> {
     pub props: &'a Map<String, Value>,
     /// Where the component's playhead is now.
     pub playback: Playback,
+    /// The items the component's binding's item links to, as its view
+    /// has them ([`crate::ViewCx::linked`]).
+    pub linked: Option<&'a ModelSlice>,
 }
 
 impl PackCx<'_> {

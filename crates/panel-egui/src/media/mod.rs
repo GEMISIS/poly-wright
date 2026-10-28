@@ -20,6 +20,7 @@ mod composite;
 mod frames;
 mod surface;
 mod tiles;
+pub mod tileset;
 mod timeline;
 
 use std::borrow::Cow;
@@ -34,7 +35,11 @@ pub use canvas::{ImageCanvas, MAX_HEIGHT, MIN_HEIGHT, STALE, Viewport};
 pub use composite::{fitted_size, shrink};
 pub use frames::{Animation, Frame, SpriteSheet, frame_at, frames_of};
 pub use surface::{Model3d, PreviewFrame, Video, Web};
-pub use tiles::{CELL as TILE_CELL, Grid, Legend, Rows, Shown, Target, TileGrid, grid_of};
+pub use tiles::{
+    CELL as TILE_CELL, Grid, Look, Rows, Swatch, TILE_LINK, Target, TileGrid, grid_of,
+};
+pub(crate) use tiles::{Drawn, draw_look};
+pub use tileset::{Legend, Tile, TileSet};
 pub use timeline::{Audio, Lanes};
 
 /// Every media view.

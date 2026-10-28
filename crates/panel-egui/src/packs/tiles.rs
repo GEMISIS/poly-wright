@@ -1,29 +1,30 @@
 //! `ctl.tile_paint`: painting a tile map's cells.
 //!
 //! It paints what the view shows ([`grid_of`]): an item's grid field or,
-//! with a `part` binding prop, a JSON part's rows. Its palette is the
-//! map's tiles: for rows of lists, each linked tile (the `link` param,
-//! else `tiles_via_link`, else `tiles`), drawn from its picture (`asset`,
-//! else `tile_asset`, else `content`), or [`PLAIN`] numbered ones when
-//! none is linked; for rows of strings, each tile the legend names, marked
-//! with its character. Then Erase and, to hand drags back to selecting
-//! and panning, Select. Pressing or dragging over a cell with a tile in
-//! hand sets that cell: a field's by `SetField` (`/<field>/<row>/<column>`,
-//! the field from the `field` param, else `cells_from`, else `cells`), a
-//! part's by `SetPartValue` at the same place in its file; a row of
-//! characters is written whole with the cell's character changed. A
-//! listed cell takes the tile's place in the link, a character the one
-//! its legend gives the tile; Erase empties it. A cell that already holds
-//! the tile is left alone. Off, with its reason, when the map's edit
+//! with a `part` prop, a JSON part's rows. Its palette is the map's tiles
+//! as the legend names them ([`crate::media::tileset`]): each tile the
+//! legend gives a value, drawn from its picture (a tile set's file, or an
+//! atlas sheet's cell) and called by its name; with no legend, each tile
+//! of the set (the `link` param, else `tiles_via_link`, else `tiles`; the
+//! `asset` param, else `tile_asset`), or [`PLAIN`] numbered ones when none
+//! is linked. Then Erase and, to hand drags back to selecting and panning,
+//! Select. One press, or one drag over cells, with a tile in hand is one
+//! change: the cells it passed take the value the legend gives the tile
+//! (Erase: the legend's empty value), written as one `SetField`
+//! (`/<field>/...`, the field from the `field` param, else `cells_from`,
+//! else `cells`) or `SetPartValue` at the same place in the part's file:
+//! the cell alone when one changes, its row when all are in one row, else
+//! all the rows. A row of characters is written whole. Cells that already
+//! hold the tile are left alone. Off, with its reason, when the map's edit
 //! policy refuses.
 
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Sense, Ui, vec2};
 use panel_spec::PackRef;
 use panel_spec::slice::{ModelSlice, MutationKind, ViewState};
 use serde_json::{Map, Value, json};
 
 use crate::fields::humanize;
-use crate::media::{Grid, Target, grid_of};
+use crate::media::{Drawn, Grid, Look, Swatch, Target, draw_look, grid_of, tileset};
 use crate::pack::{ControllerPack, PackCx, PackOutput, refusal};
 use crate::packs::{pack_state, reason};
 use crate::view::{Props, ViewNeeds, ViewResponse};
@@ -31,7 +32,11 @@ use crate::view::{Props, ViewNeeds, ViewResponse};
 /// How many numbered tiles a grid with no tile link offers.
 pub const PLAIN: usize = 8;
 /// A palette swatch's side.
-pub const SWATCH: f32 = 28.0;
+pub const SWATCH: f32 = 32.0;
+/// What the eraser is called.
+pub const ERASE: &str = "Erase";
+/// What the hand-back-to-selecting tool is called.
+pub const SELECT: &str = "Select";
 
 /// `ctl.tile_paint`.
 pub struct TilePaint;
@@ -60,8 +65,12 @@ fn props_of(cx: &PackCx<'_>) -> Map<String, Value> {
 }
 
 /// The map `slice` is, or why it cannot be painted.
-fn map_of<'a>(slice: &'a ModelSlice, props: &Props<'_>) -> Result<Grid<'a>, String> {
-    let grid = grid_of(slice, props)
+fn map_of<'a>(
+    slice: &'a ModelSlice,
+    props: &Props<'_>,
+    cx: &PackCx<'_>,
+) -> Result<Grid<'a>, String> {
+    let grid = grid_of(slice, props, cx.linked, cx.host)
         .filter(|grid| grid.target != Target::Nowhere)
         .ok_or_else(|| "There is no map to paint here".to_owned())?;
     if let Some(item) = grid.item {
@@ -76,15 +85,81 @@ fn map_of<'a>(slice: &'a ModelSlice, props: &Props<'_>) -> Result<Grid<'a>, Stri
     Ok(grid)
 }
 
-/// What the hand holds: `None` to select rather than paint, else the
-/// tile's place (`None` for Erase); the palette's first tile until one
-/// is picked.
-fn ink(state: &mut ViewState, cx: &PackCx<'_>, first: Option<usize>) -> Option<Option<usize>> {
+/// What the hand holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Hand<'a> {
+    /// A tile of the palette.
+    Tile(&'a Swatch),
+    /// The eraser.
+    Erase,
+    /// Nothing: drags select and pan.
+    Select,
+    /// A tile the palette no longer has.
+    Gone,
+}
+
+/// What the hand holds, as the pack's state keeps it (`tile`: a tile's
+/// place, `erase` or `select`): the palette's first tile until one is
+/// picked.
+fn hand<'a>(state: &mut ViewState, cx: &PackCx<'_>, palette: &'a [Swatch]) -> Hand<'a> {
+    let tile = |at: Option<u64>| {
+        palette
+            .iter()
+            .find(|swatch| Some(swatch.tile as u64) == at)
+            .map_or(Hand::Gone, Hand::Tile)
+    };
     match pack_state(state, cx).get("tile") {
-        None => Some(first),
-        Some(Value::String(word)) => (word == "erase").then_some(None),
-        Some(tile) => Some(tile.as_u64().map(|tile| tile as usize)),
+        None => palette.first().map_or(Hand::Gone, Hand::Tile),
+        Some(Value::String(word)) if word == "erase" => Hand::Erase,
+        Some(Value::String(word)) if word == "select" => Hand::Select,
+        Some(other) => tile(other.as_u64()),
     }
+}
+
+/// The view's own state, an object.
+fn view_state<'a>(state: &'a mut ViewState, cx: &PackCx<'_>) -> &'a mut Value {
+    let here = state
+        .components
+        .entry(cx.instance.to_owned())
+        .or_insert_with(|| json!({}));
+    if !here.is_object() {
+        *here = json!({});
+    }
+    here
+}
+
+/// Draw one swatch of the palette; whether it was clicked.
+fn swatch(ui: &mut Ui, cx: &PackCx<'_>, map: &Grid<'_>, one: &Swatch, picked: bool) -> bool {
+    let (rect, press) = ui.allocate_exact_size(vec2(SWATCH, SWATCH), Sense::click());
+    let drawn = Drawn {
+        set: &map.set,
+        asset: tileset::CONTENT,
+        rounding: 4.0,
+    };
+    let mark = tileset::value_text(&one.value);
+    ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
+    draw_look(
+        ui.painter(),
+        cx.host,
+        cx.theme,
+        &drawn,
+        (&Look::Tile(one.tile), rect),
+        mark.as_deref(),
+    );
+    let stroke = match picked {
+        true => egui::Stroke::new(2.0, cx.theme.accent),
+        false => egui::Stroke::new(1.0, cx.theme.hairline),
+    };
+    ui.painter()
+        .rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Outside);
+    let name = one.label();
+    let tip = match (&one.name, mark) {
+        (Some(name), Some(mark)) => format!("{name} (writes {mark})"),
+        (_, mark) => format!("{name} (writes {})", mark.unwrap_or_default()),
+    };
+    let press = press.on_hover_text(tip);
+    press.widget_info(move || egui::WidgetInfo::selected(egui::Role::Button, true, picked, &name));
+    press.clicked()
 }
 
 impl ControllerPack for TilePaint {
@@ -109,100 +184,46 @@ impl ControllerPack for TilePaint {
     ) -> PackOutput {
         let props = props_of(cx);
         let props = Props::new(&props);
-        let map = match map_of(slice, &props) {
+        let map = match map_of(slice, &props, cx) {
             Ok(map) => map,
             Err(why) => {
                 reason(ui, cx, &why);
                 return PackOutput::default();
             }
         };
-        let asset = props.str("tile_asset").unwrap_or("content");
         let palette = map.palette(PLAIN);
-        let first = palette.first().map(|(tile, _)| json!(tile));
-        let hand = pack_state(state, cx)
-            .get("tile")
-            .cloned()
-            .or(first)
-            .unwrap_or_default();
+        let held = hand(state, cx, &palette);
         let mut chosen: Option<Value> = None;
         ui.horizontal_wrapped(|ui| {
-            for (at, mark) in palette {
-                let (rect, press) = ui.allocate_exact_size(vec2(SWATCH, SWATCH), Sense::click());
-                let texture = map
-                    .tiles
-                    .get(at)
-                    .and_then(|key| cx.host.image(key, asset, 64));
-                match texture {
-                    Some(texture) => {
-                        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        ui.painter()
-                            .image(texture, rect, full, egui::Color32::WHITE);
-                    }
-                    None => {
-                        ui.painter().rect_filled(
-                            rect,
-                            4.0,
-                            cx.theme.series(at).gamma_multiply(0.7),
-                        );
-                        if let Some(mark) = mark {
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                mark,
-                                cx.theme.font(cx.theme.caption_size),
-                                cx.theme.text,
-                            );
-                        }
-                    }
-                }
-                let picked = hand == json!(at);
-                if picked {
-                    ui.painter().rect_stroke(
-                        rect,
-                        4.0,
-                        egui::Stroke::new(2.0, cx.theme.accent),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                let name = match mark {
-                    Some(mark) => format!("Tile {} ({mark})", at + 1),
-                    None => format!("Tile {}", at + 1),
-                };
-                press.widget_info(move || {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, picked, name.clone())
-                });
-                if press.clicked() {
-                    chosen = Some(json!(at));
+            for one in &palette {
+                if swatch(ui, cx, &map, one, held == Hand::Tile(one)) {
+                    chosen = Some(json!(one.tile));
                 }
             }
-            if ui
-                .selectable_label(hand == json!("erase"), "Erase")
-                .clicked()
-            {
+            if ui.selectable_label(held == Hand::Erase, ERASE).clicked() {
                 chosen = Some(json!("erase"));
             }
-            if ui
-                .selectable_label(hand == json!("select"), "Select")
-                .clicked()
-            {
+            if ui.selectable_label(held == Hand::Select, SELECT).clicked() {
                 chosen = Some(json!("select"));
             }
         });
-        let tool = match &chosen {
-            Some(Value::String(word)) if word == "select" => Some("select"),
-            Some(_) => Some("paint"),
-            None => None,
-        };
-        if let (Some(choice), Some(tool)) = (chosen, tool) {
+        if let Some(choice) = chosen.clone() {
             pack_state(state, cx)["tile"] = choice;
-            let here = state
-                .components
-                .entry(cx.instance.to_owned())
-                .or_insert_with(|| json!({}));
-            if !here.is_object() {
-                *here = json!({});
-            }
+        }
+        // The view draws a gesture with what the hand holds, and drags
+        // select rather than paint with nothing in it.
+        let held = hand(state, cx, &palette);
+        let (tool, ink) = match held {
+            Hand::Tile(one) => ("paint", json!(one.tile)),
+            Hand::Erase => ("paint", json!("erase")),
+            Hand::Select | Hand::Gone => ("select", Value::Null),
+        };
+        let here = view_state(state, cx);
+        if chosen.is_some() {
             here["tool"] = json!(tool);
+        }
+        if here.get("ink") != Some(&ink) {
+            here["ink"] = ink;
         }
         PackOutput::default()
     }
@@ -215,15 +236,21 @@ impl ControllerPack for TilePaint {
         response: &ViewResponse,
     ) -> PackOutput {
         let mut out = PackOutput::default();
+        if response.cells.is_empty() {
+            return out;
+        }
         let props = props_of(cx);
         let props = Props::new(&props);
-        let (Some(cell), Ok(map)) = (response.cell, map_of(slice, &props)) else {
+        let Ok(map) = map_of(slice, &props, cx) else {
             return out;
         };
-        let first = map.palette(PLAIN).first().map(|(tile, _)| *tile);
-        if let Some(tile) = ink(state, cx, first) {
-            out.mutations.extend(map.paint(cell, tile));
-        }
+        let palette = map.palette(PLAIN);
+        let value = match hand(state, cx, &palette) {
+            Hand::Tile(one) => one.value.clone(),
+            Hand::Erase => map.eraser(),
+            Hand::Select | Hand::Gone => return out,
+        };
+        out.mutations.extend(map.paint(&response.cells, &value));
         out
     }
 }

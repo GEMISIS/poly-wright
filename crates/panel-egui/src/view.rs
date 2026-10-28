@@ -211,6 +211,10 @@ pub struct ViewCx<'a> {
     pub region: Option<&'a Region>,
     /// Where its playhead is now (advancing while it plays).
     pub playback: Playback,
+    /// The items its binding's item links to, resolved beside its own
+    /// slice, for a view that draws from them (a tile map's tile set,
+    /// through `tiles_via_link`); `None` when it asks for none.
+    pub linked: Option<&'a ModelSlice>,
     /// Whether it is alone in a pane with an end and should take the
     /// room's height (a list running to the pane's bottom); else it takes
     /// what it needs and shares the room with what is beside it.
@@ -227,6 +231,11 @@ impl<'a> Props<'a> {
     /// The props in `map`.
     pub fn new(map: &'a Map<String, Value>) -> Self {
         Self { map }
+    }
+
+    /// A prop as it is written, of any type.
+    pub fn value(&self, name: &str) -> Option<&'a Value> {
+        self.map.get(name)
     }
 
     /// A text prop.
@@ -317,8 +326,10 @@ pub struct ViewResponse {
     pub stroke: Option<Vec<[i64; 2]>>,
     /// A click on the picture, in its pixels, when painting is wanted.
     pub tap: Option<[i64; 2]>,
-    /// The cell `[row, column]` painted this frame, when cells are wanted.
-    pub cell: Option<[u32; 2]>,
+    /// A finished paint gesture's cells `[row, column]`, in the order it
+    /// passed them (one, for a click), when cells are wanted: reported
+    /// once, when the gesture ends.
+    pub cells: Vec<[u32; 2]>,
     /// Where the user asked the playhead to go, when transport is wanted.
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.

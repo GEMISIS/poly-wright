@@ -1,13 +1,15 @@
 use egui::{Role, vec2};
 use egui_kittest::kittest::Queryable;
+use panel_spec::slice::SlicePart;
 use serde_json::{Map, json};
 
 use super::*;
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
-use panel_spec::slice::Mutation;
 
 const MAP: &str = "Tile map, 3 x 2 cells";
 
+/// A level whose cells field names tiles by place and key, two linked
+/// tile items.
 fn level() -> ModelSlice {
     let mut one = item(
         "level",
@@ -30,6 +32,10 @@ fn bench(slice: ModelSlice) -> ViewBench {
     bench
 }
 
+fn bench_with(slice: ModelSlice, props: serde_json::Value) -> ViewBench {
+    bench(slice).props(props)
+}
+
 fn grid(bench: ViewBench) -> egui_kittest::Harness<'static, ViewBench> {
     view_harness(TileGrid, bench, vec2(400.0, 400.0))
 }
@@ -39,13 +45,6 @@ fn cell_center(harness: &egui_kittest::Harness<'static, ViewBench>, row: f32, co
     rect.min + vec2((col + 0.5) * CELL, (row + 0.5) * CELL)
 }
 
-fn cells(grid: &Grid<'_>) -> usize {
-    match &grid.rows {
-        Rows::Cells(rows) => rows.len(),
-        Rows::Text(rows, _) => rows.len(),
-    }
-}
-
 fn field_target(item: &str, path: &str) -> Target {
     Target::Field {
         item: item.into(),
@@ -53,44 +52,115 @@ fn field_target(item: &str, path: &str) -> Target {
     }
 }
 
+fn of<'a>(slice: &'a ModelSlice, props: &Map<String, Value>) -> Grid<'a> {
+    grid_of(slice, &Props::new(props), None, &FakeHost::default()).unwrap()
+}
+
+fn looks(grid: &Grid<'_>) -> Vec<Look> {
+    let [rows, _] = grid.size();
+    (0..rows)
+        .flat_map(|row| (0..grid.width(row)).map(move |col| (row, col)))
+        .map(|(row, col)| grid.look(row, col))
+        .collect()
+}
+
 #[test]
 fn grids_come_from_an_items_field_a_field_or_a_value() {
     let empty = Map::new();
-    let props = Props::new(&empty);
     let slice = level();
-    let found = grid_of(&slice, &props).unwrap();
+    let found = of(&slice, &empty);
     assert_eq!(found.target, field_target("level/one", "/cells"));
-    assert_eq!(cells(&found), 2);
-    assert_eq!(found.tiles.len(), 2);
+    assert_eq!(found.size(), [2, 3]);
+    assert_eq!(found.set.tiles.len(), 2);
     let field = ModelSlice::Field {
         item: "level/one".into(),
         path: "/rows".into(),
         value: json!([[1, 2], 3]),
     };
-    let found = grid_of(&field, &props).unwrap();
+    let found = of(&field, &empty);
     assert_eq!(found.target, field_target("level/one", "/rows"));
     assert_eq!(found.size(), [2, 2]);
     assert_eq!(found.width(1), 0);
     let value = ModelSlice::Value {
         value: json!([[3]]),
     };
-    let found = grid_of(&value, &props).unwrap();
+    let found = of(&value, &empty);
     assert_eq!(found.target, Target::Nowhere);
-    assert_eq!(found.paint([0, 0], Some(1)), None);
-    assert!(grid_of(&ModelSlice::Pending, &props).is_none());
+    assert_eq!(found.paint(&[[0, 0]], &json!(1)), None);
+    let none = grid_of(
+        &ModelSlice::Pending,
+        &Props::new(&empty),
+        None,
+        &FakeHost::default(),
+    );
+    assert!(none.is_none());
     let mut named = Map::new();
     named.insert("cells_from".into(), json!("ground"));
     named.insert("tiles_via_link".into(), json!("set"));
-    let found = grid_of(&slice, &Props::new(&named)).unwrap();
-    assert!(cells(&found) == 0 && found.tiles.is_empty());
+    let found = of(&slice, &named);
+    assert!(found.size() == [0, 0] && found.set.tiles.is_empty());
 }
 
-/// A level whose layout is a JSON part: rows of characters, a legend
-/// naming tiles, and a tile order.
+#[test]
+fn listed_cells_with_no_legend_are_places_keys_or_names() {
+    let empty = Map::new();
+    let slice = level();
+    let found = of(&slice, &empty);
+    assert_eq!(
+        looks(&found),
+        [
+            Look::Tile(0),
+            Look::Tile(1),
+            Look::Empty,
+            Look::Empty,
+            Look::Tile(1),
+            Look::Tile(7),
+        ]
+    );
+    // A text that is no linked key nor name is an item's key; a fraction
+    // and a boolean are unknown; a name the set gives is its tile.
+    let mut odd = item(
+        "level",
+        "odd",
+        json!({"cells": [["tile/sand", 1.5, true, "grass"]]}),
+    );
+    odd.refs.insert("tiles".into(), vec!["tileset/pond".into()]);
+    let mut set = item("tileset", "pond", json!({"tile_names": ["grass"]}));
+    set.parts
+        .push(SlicePart::made("tiles", "a.png", "image/png"));
+    let linked = ModelSlice::Collection { items: vec![set] };
+    let slice = ModelSlice::Item { item: odd };
+    let host = FakeHost::default();
+    let found = grid_of(&slice, &Props::new(&empty), Some(&linked), &host).unwrap();
+    assert_eq!(
+        looks(&found),
+        [
+            Look::Item("tile/sand".into()),
+            Look::Unknown,
+            Look::Unknown,
+            Look::Tile(0),
+        ]
+    );
+    // The palette: each linked tile, named when the set names it; with no
+    // tiles linked, plain numbered ones.
+    let palette = found.palette(8);
+    assert_eq!(palette.len(), 1);
+    assert_eq!(palette[0].label(), "Tile grass");
+    let plain = ModelSlice::Value {
+        value: json!([[0]]),
+    };
+    let palette = of(&plain, &empty).palette(3);
+    assert_eq!(palette.len(), 3);
+    assert_eq!(palette[2].label(), "Tile 3");
+    assert_eq!(palette[2].value, json!(2));
+    // With no legend, erasing writes null.
+    assert_eq!(of(&plain, &empty).eraser(), Value::Null);
+}
+
+/// A level whose layout is a JSON part.
 fn laid_out(layout: serde_json::Value) -> ModelSlice {
     let mut one = item("level", "one", json!({"title": "One"}));
-    let mut part =
-        panel_spec::slice::SlicePart::made("layout", "levels/one.json", "application/json");
+    let mut part = SlicePart::made("layout", "levels/one.json", "application/json");
     part.value = Some(layout);
     one.parts.push(part);
     one.refs.insert("tileset".into(), vec!["tile/grass".into()]);
@@ -120,7 +190,7 @@ fn pond() -> serde_json::Value {
 fn a_part_s_rows_of_characters_name_tiles_through_its_legend() {
     let slice = laid_out(pond());
     let map = part_props(json!({}));
-    let found = grid_of(&slice, &Props::new(&map)).unwrap();
+    let found = of(&slice, &map);
     assert_eq!(
         found.target,
         Target::Part {
@@ -130,32 +200,27 @@ fn a_part_s_rows_of_characters_name_tiles_through_its_legend() {
         }
     );
     assert_eq!(found.size(), [2, 3]);
-    let Rows::Text(_, legend) = &found.rows else {
-        panic!("{:?}", found.rows)
-    };
     // Named tiles by the tile order; an unknown character after them.
-    assert_eq!(legend.tile('#'), Some(0));
-    assert_eq!(legend.tile('='), Some(2));
-    assert_eq!(legend.tile('X'), Some(3));
-    assert_eq!(legend.tile('.'), None);
-    assert_eq!(legend.tiles(), [(0, '#'), (2, '='), (3, 'X')]);
-    let tiles = Tiles::new(found.tiles);
     assert_eq!(
-        found.shown(&tiles, 1, 0),
-        Some(Shown {
-            tile: 0,
-            key: Some("tile/grass"),
-            mark: Some('#'),
-        })
+        looks(&found),
+        [
+            Look::Empty,
+            Look::Empty,
+            Look::Tile(2),
+            Look::Tile(0),
+            Look::Tile(3),
+            Look::Tile(0),
+        ]
     );
-    assert_eq!(found.shown(&tiles, 0, 0), None);
-    assert_eq!(
-        found.palette(8),
-        [(0, Some('#')), (2, Some('=')), (3, Some('X'))]
-    );
+    let palette: Vec<(usize, Value)> = found
+        .palette(8)
+        .into_iter()
+        .map(|swatch| (swatch.tile, swatch.value))
+        .collect();
+    assert_eq!(palette, [(0, json!("#")), (2, json!("=")), (3, json!("X"))]);
     // Painting rewrites the row with the tile's character.
     assert_eq!(
-        found.paint([0, 0], Some(0)),
+        found.paint(&[[0, 0]], &json!("#")),
         Some(Mutation::SetPartValue {
             item: "level/one".into(),
             slot: "layout".into(),
@@ -163,39 +228,67 @@ fn a_part_s_rows_of_characters_name_tiles_through_its_legend() {
             value: json!("#.="),
         })
     );
+    // Cells in two rows: every row.
     assert_eq!(
-        found.paint([1, 1], None).map(|m| m.subject().to_owned()),
-        Some("level/one".to_owned())
+        found.paint(&[[0, 0], [1, 1], [0, 0]], &json!("=")),
+        Some(Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/tiles".into(),
+            value: json!(["=.=", "#=#"]),
+        })
     );
-    // Already so, past the row, or a tile with no character: nothing.
-    assert_eq!(found.paint([0, 2], Some(2)), None);
-    assert_eq!(found.paint([0, 9], Some(2)), None);
-    assert_eq!(found.paint([9, 0], Some(2)), None);
-    assert_eq!(found.paint([0, 0], Some(7)), None);
+    assert_eq!(found.eraser(), json!("."));
+    // Already so, past the row, or not a character: nothing.
+    assert_eq!(found.paint(&[[0, 2]], &json!("=")), None);
+    assert_eq!(found.paint(&[[0, 9]], &json!("=")), None);
+    assert_eq!(found.paint(&[[9, 0]], &json!("=")), None);
+    assert_eq!(found.paint(&[[0, 0]], &json!(1)), None);
+    assert_eq!(found.paint(&[[0, 0]], &json!("")), None);
+    assert_eq!(found.paint(&[], &json!("=")), None);
 }
 
 #[test]
-fn a_legend_comes_from_the_props_numbers_or_names_and_blanks_are_empty() {
+fn a_legend_comes_from_the_props_and_erase_writes_its_empty_value() {
     // The props' legend wins; numbers are places; a blank needs no legend.
     let slice = laid_out(json!({"rows": ["ab .", "c"]}));
     let map = part_props(json!({"legend": {"a": 4, "b": "water", "c": true}}));
-    let found = grid_of(&slice, &Props::new(&map)).unwrap();
-    let Rows::Text(_, legend) = &found.rows else {
-        panic!()
-    };
-    assert_eq!(legend.tile('a'), Some(4));
-    assert_eq!(legend.tile('b'), Some(0));
-    assert_eq!(legend.tile('c'), None);
-    assert_eq!(legend.tile(' '), None);
-    // Erase writes the first empty character the legend has, else a dot.
-    assert_eq!(legend.mark(None), Some('c'));
-    assert_eq!(Legend::default().mark(None), Some('.'));
-    assert_eq!(Legend::default().mark(Some(1)), None);
-    // A part that is a list of rows, of lists.
-    let slice = laid_out(json!([[0, null], [1, 0]]));
-    let found = grid_of(&slice, &Props::new(&part_props(json!({})))).unwrap();
+    let found = of(&slice, &map);
+    assert_eq!(found.legend.tile("a"), Some(4));
+    assert_eq!(found.legend.tile("b"), Some(0));
+    assert_eq!(found.legend.tile("c"), None);
+    assert_eq!(found.legend.tile(" "), None);
+    assert_eq!(found.eraser(), json!("c"));
+    // Run 6's shape: numbers, a legend naming 0 empty. Erase writes 0;
+    // a value the legend doesn't name is unknown.
+    let slice = laid_out(json!({"grid": [[0, 1, 9]], "legend": {"0": "empty", "1": "grass"}}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.eraser(), json!(0));
+    assert_eq!(looks(&found), [Look::Empty, Look::Tile(0), Look::Unknown]);
     assert_eq!(
-        found.paint([0, 1], Some(0)),
+        found.paint(&[[0, 2]], &json!(1)),
+        Some(Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/grid/0/2".into(),
+            value: json!(1),
+        })
+    );
+    // Cells of text: the legend's values are written as text; a legend
+    // with no empty value erases to null.
+    let slice = laid_out(json!({"grid": [["g", null]], "legend": {"g": "grass"}}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.palette(8)[0].value, json!("g"));
+    assert_eq!(found.eraser(), Value::Null);
+    assert_eq!(looks(&found), [Look::Tile(0), Look::Empty]);
+}
+
+#[test]
+fn a_gesture_is_one_change_of_the_cell_its_row_or_every_row() {
+    let slice = laid_out(json!([[0, null], [1, 0]]));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(
+        found.paint(&[[0, 1]], &json!(0)),
         Some(Mutation::SetPartValue {
             item: "level/one".into(),
             slot: "layout".into(),
@@ -203,19 +296,34 @@ fn a_legend_comes_from_the_props_numbers_or_names_and_blanks_are_empty() {
             value: json!(0),
         })
     );
-    assert_eq!(found.paint([0, 0], Some(0)), None);
-    assert_eq!(found.paint([0, 9], Some(0)), None);
-    assert_eq!(found.paint([9, 0], Some(0)), None);
-    assert_eq!(found.palette(8).len(), 1);
+    assert_eq!(
+        found.paint(&[[0, 0], [0, 1]], &json!(2)),
+        Some(Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/0".into(),
+            value: json!([2, 2]),
+        })
+    );
+    assert_eq!(
+        found.paint(&[[0, 0], [1, 1]], &json!(2)),
+        Some(Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "".into(),
+            value: json!([[2, null], [1, 2]]),
+        })
+    );
+    // Cells that already hold it are left alone.
+    assert_eq!(found.paint(&[[0, 0]], &json!(0)), None);
     // An item's field of rows of characters, with no legend: each its own
     // tile, blanks empty.
     let text = item("level", "two", json!({"cells": ["ab", ".a"]}));
     let slice = ModelSlice::Item { item: text };
-    let empty = Map::new();
-    let found = grid_of(&slice, &Props::new(&empty)).unwrap();
-    assert_eq!(found.palette(8), [(0, Some('a')), (1, Some('b'))]);
+    let found = of(&slice, &Map::new());
+    assert_eq!(found.palette(8).len(), 2);
     assert_eq!(
-        found.paint([1, 0], Some(1)),
+        found.paint(&[[1, 0]], &json!("b")),
         Some(Mutation::SetField {
             item: "level/two".into(),
             path: "/cells/1".into(),
@@ -225,44 +333,14 @@ fn a_legend_comes_from_the_props_numbers_or_names_and_blanks_are_empty() {
     // A named member; a part with no grid, or none at all.
     let slice = laid_out(json!({"ground": [[1]], "cells": [[2]]}));
     let map = part_props(json!({"cells_from": "ground"}));
-    let found = grid_of(&slice, &Props::new(&map)).unwrap();
-    assert_eq!(found.paint([0, 0], None).unwrap().subject(), "level/one");
+    let found = of(&slice, &map);
+    let change = found.paint(&[[0, 0]], &json!(5)).unwrap();
+    assert_eq!(change.subject(), "level/one");
     let slice = laid_out(json!({"name": "no grid"}));
-    let found = grid_of(&slice, &Props::new(&part_props(json!({})))).unwrap();
-    assert_eq!(found.size(), [0, 0]);
+    assert_eq!(of(&slice, &part_props(json!({}))).size(), [0, 0]);
     let map = part_props(json!({"part": "missing"}));
     let slice = laid_out(pond());
-    let found = grid_of(&slice, &Props::new(&map)).unwrap();
-    assert_eq!(found.size(), [0, 0]);
-}
-
-#[test]
-fn a_part_s_tile_map_draws_its_characters() {
-    let mut bench = bench(laid_out(pond()));
-    bench = bench.props(serde_json::Value::Object(part_props(json!({}))));
-    let harness = grid(bench);
-    assert!(harness.query_by_label("3 x 2 cells").is_some());
-}
-
-#[test]
-fn cells_name_tiles_by_place_or_key() {
-    let tiles = vec!["tile/grass".to_owned()];
-    assert_eq!(
-        Tiles::new(&tiles).of(&json!(0)),
-        Some((0, Some("tile/grass")))
-    );
-    assert_eq!(Tiles::new(&tiles).of(&json!(3)), Some((3, None)));
-    assert_eq!(Tiles::new(&tiles).of(&json!(-1)), None);
-    assert_eq!(Tiles::new(&tiles).of(&json!(1.5)), None);
-    assert_eq!(
-        Tiles::new(&tiles).of(&json!("tile/grass")),
-        Some((0, Some("tile/grass")))
-    );
-    assert_eq!(
-        Tiles::new(&tiles).of(&json!("tile/sand")),
-        Some((1, Some("tile/sand")))
-    );
-    assert_eq!(Tiles::new(&tiles).of(&json!(null)), None);
+    assert_eq!(of(&slice, &map).size(), [0, 0]);
 }
 
 #[test]
@@ -279,29 +357,86 @@ fn a_map_draws_its_cells_and_reports_nothing_when_view_only() {
     let at = cell_center(&harness, 0.0, 0.0);
     crate::tests::media_panels::drag(&mut harness, at, at + vec2(20.0, 0.0));
     assert!(harness.state().responses.iter().all(ViewResponse::is_idle));
-    // Tiny cells draw no numbers.
+    // The linked tiles are drawn from their own pictures.
+    let drawn = harness.state().host.asked.borrow().clone();
+    assert!(drawn.contains(&"tile/grass@content".to_owned()));
+    assert!(drawn.contains(&"tile/water@content".to_owned()));
+    // Tiny cells draw no marks.
     let small = bench_with(level(), json!({"cell_size": 8}));
     grid(small);
-}
-
-fn bench_with(slice: ModelSlice, props: serde_json::Value) -> ViewBench {
-    bench(slice).props(props)
+    // A map of keys draws a key's picture from the tile asset.
+    let keys = item("level", "keys", json!({"cells": [["tile/sand"]]}));
+    let mut bench = bench_with(
+        ModelSlice::Item { item: keys },
+        json!({"tile_asset": "art"}),
+    );
+    bench
+        .host
+        .images
+        .insert("tile/sand@art".into(), egui::TextureId::Managed(4));
+    let harness = view_harness(TileGrid, bench, vec2(400.0, 400.0));
+    let drawn = harness.state().host.asked.borrow().clone();
+    assert!(drawn.contains(&"tile/sand@art".to_owned()));
 }
 
 #[test]
-fn painting_reports_the_cell_under_the_pointer() {
-    let mut bench = bench(level());
+fn an_atlas_tile_is_drawn_from_its_cell_of_the_sheet() {
+    let mut level = item("level", "one", json!({"cells": [[0, 1]]}));
+    level
+        .refs
+        .insert("tiles".into(), vec!["tileset/pond".into()]);
+    let mut set = item("tileset", "pond", json!({"tile_size": "16x16"}));
+    set.parts
+        .push(SlicePart::made("tiles", "pond.png", "image/png"));
+    let mut bench = bench(ModelSlice::Item { item: level });
+    bench.linked = Some(ModelSlice::Collection { items: vec![set] });
+    bench
+        .host
+        .sizes
+        .insert("tileset/pond@tiles".into(), [32, 16]);
+    bench
+        .host
+        .images
+        .insert("tileset/pond@tiles".into(), egui::TextureId::Managed(9));
+    let harness = view_harness(TileGrid, bench, vec2(400.0, 400.0));
+    assert!(harness.query_by_label("2 x 1 cells").is_some());
+    let drawn = harness.state().host.asked.borrow().clone();
+    let sheet = drawn
+        .iter()
+        .filter(|one| *one == "tileset/pond@tiles")
+        .count();
+    assert!(sheet >= 2, "{drawn:?}");
+}
+
+fn painting(slice: ModelSlice, state: Value) -> egui_kittest::Harness<'static, ViewBench> {
+    let mut bench = bench(slice);
     bench.needs.cells = true;
-    let mut harness = grid(bench);
+    bench.state = state;
+    grid(bench)
+}
+
+fn painted(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<Vec<[u32; 2]>> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .filter(|r| !r.cells.is_empty())
+        .map(|r| r.cells.clone())
+        .collect()
+}
+
+#[test]
+fn a_press_is_reported_once_when_it_ends() {
+    let mut harness = painting(level(), json!({"ink": 1}));
     let at = cell_center(&harness, 1.0, 2.0);
-    harness.get_by_role_and_label(Role::Image, MAP);
     harness.hover_at(at);
     harness.drag_at(at);
     harness.run_ok();
+    // Held down: drawn painted, not reported yet.
+    assert!(painted(&harness).is_empty());
     harness.drop_at(at);
     harness.run_ok();
-    let painted = harness.state().responses.iter().find_map(|r| r.cell);
-    assert_eq!(painted, Some([1, 2]));
+    assert_eq!(painted(&harness), [vec![[1, 2]]]);
     // Past the last cell, nothing.
     harness.state_mut().responses.clear();
     let past = cell_center(&harness, 1.0, 6.0);
@@ -310,7 +445,96 @@ fn painting_reports_the_cell_under_the_pointer() {
     harness.run_ok();
     harness.drop_at(past);
     harness.run_ok();
-    assert!(harness.state().responses.iter().all(|r| r.cell.is_none()));
+    assert!(painted(&harness).is_empty());
+}
+
+#[test]
+fn a_drag_over_cells_is_reported_once_with_each_cell_in_order() {
+    let mut harness = painting(level(), json!({"ink": "erase"}));
+    let from = cell_center(&harness, 0.0, 0.0);
+    let to = cell_center(&harness, 0.0, 2.0);
+    crate::tests::media_panels::drag(&mut harness, from, to);
+    assert_eq!(painted(&harness), [vec![[0, 0], [0, 1], [0, 2]]]);
+    // The painted cells stay drawn painted until the map shows the
+    // change; the item moving on lets them go.
+    let mut moved = level();
+    if let ModelSlice::Item { item } = &mut moved {
+        item.version += 1;
+    }
+    harness.state_mut().slice = moved;
+    harness.run_ok();
+    let key = egui::Id::unique("view").with("painting");
+    assert!(
+        harness
+            .ctx
+            .data(|data| data.get_temp::<Painting>(key))
+            .is_none()
+    );
+    // A press a moment later is a gesture of its own.
+    harness.state_mut().responses.clear();
+    let at = cell_center(&harness, 1.0, 0.0);
+    harness.hover_at(at);
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    assert_eq!(painted(&harness), [vec![[1, 0]]]);
+}
+
+#[test]
+fn a_change_the_map_never_shows_is_let_go_after_a_while() {
+    let mut harness = painting(level(), json!({"ink": [1]}));
+    let at = cell_center(&harness, 0.0, 1.0);
+    harness.hover_at(at);
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    assert_eq!(painted(&harness), [vec![[0, 1]]]);
+    let key = egui::Id::unique("view").with("painting");
+    let kept = harness.ctx.data(|data| data.get_temp::<Painting>(key));
+    assert!(kept.is_some_and(|painting| painting.ended.is_some()));
+    // Long after: let go.
+    harness.ctx.data_mut(|data| {
+        data.insert_temp(
+            key,
+            Painting {
+                cells: vec![[0, 1]],
+                ended: Some(-PAINTED_FOR * 2.0),
+                version: Some(1),
+            },
+        )
+    });
+    harness.run_ok();
+    assert!(
+        harness
+            .ctx
+            .data(|data| data.get_temp::<Painting>(key))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_click_pressed_and_let_go_in_one_frame_is_one_gesture() {
+    let mut harness = painting(level(), json!({"ink": 0}));
+    let at = cell_center(&harness, 1.0, 1.0);
+    harness.hover_at(at);
+    harness.run_ok();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run_ok();
+    assert_eq!(painted(&harness), [vec![[1, 1]]]);
+    // A click with no pointer (a screen reader's) paints nothing.
+    harness.state_mut().responses.clear();
+    harness.get_by_role_and_label(Role::Image, MAP).click();
+    harness.run_ok();
+    assert!(painted(&harness).is_empty());
 }
 
 #[test]
@@ -365,7 +589,7 @@ fn empty_pending_and_wrong_slices_say_so() {
     let harness = grid(bench_with(bare, json!({"part": "layout"})));
     assert!(harness.query_by_label(crate::media::NOT_MADE).is_some());
     let mut made = item("level", "three", json!({}));
-    made.parts.push(panel_spec::slice::SlicePart::made(
+    made.parts.push(SlicePart::made(
         "layout",
         "levels/three.json",
         "application/json",

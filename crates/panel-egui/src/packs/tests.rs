@@ -647,6 +647,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
     let no_decls = std::collections::BTreeMap::new();
     let attached = panel_spec::PackRef::new("ctl.select");
     let cx = PackCx {
+        linked: None,
         theme: &theme,
         host: &host,
         instance: "list",
