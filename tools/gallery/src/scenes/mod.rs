@@ -17,39 +17,26 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
-//! | `graph.rs` | Mermaid flowcharts drawn as graphs | graphs |
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
-//! | `tree.rs` | project files drawn by the tree element | trees |
-//! | `live_view.rs` | a live view's frame, one waiting to connect, and a fake app's real frame | live views |
-//! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
-//! | `editors.rs` | pipeui's editor recipes: a sprite, a level, a cut | editing primitives |
-//! | `animation.rs` | the animation editor: a slime's states, and a blank one | animations |
-//! | `item_editors.rs` | the item editors: an item's sprite, map and cut, with items and without | item editors |
-//! | `levels.rs` | a levels panel: cards in a split, a tool row, a map, empty and open | panel layout |
 
 mod about;
 mod agent_editing;
 mod agent_page;
 mod agents;
-mod animation;
+mod catalog;
 mod common;
 mod components;
 mod creator;
 mod drawer;
 mod editor;
-mod editors;
 mod files;
-mod graph;
-mod item_editors;
-mod levels;
+mod kit;
 mod landing;
-mod live_view;
-mod narrow;
 mod onboarding;
 mod panels;
 mod permissions;
@@ -60,7 +47,6 @@ mod settings;
 mod setup;
 mod start;
 mod task_agents;
-mod tree;
 
 use eframe::egui;
 
@@ -97,6 +83,9 @@ pub enum Kind {
     },
     /// A bare `Ui` styled like the app, for showing widgets on their own.
     Ui(fn(&mut egui::Ui)),
+    /// The real app opened on a project, then scripted by a closure (a
+    /// panel scene made from its spec).
+    Script(Box<dyn Fn(&mut Stage)>),
 }
 
 /// A named state of the app.
@@ -108,6 +97,14 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// A scene of the app opened on a project and scripted by `run`.
+    pub fn script(name: &'static str, run: impl Fn(&mut Stage) + 'static) -> Self {
+        Self {
+            name,
+            kind: Kind::Script(Box::new(run)),
+        }
+    }
+
     /// A scene of the app opened as `launch` and scripted by `run`.
     pub const fn app(name: &'static str, launch: Launch, run: fn(&mut Stage)) -> Self {
         Self {
@@ -157,18 +154,11 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(permissions::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
-    scenes.extend(graph::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(pipeline::scenes());
-    scenes.extend(tree::scenes());
-    scenes.extend(live_view::scenes());
-    scenes.extend(narrow::scenes());
     scenes.extend(task_agents::scenes());
     scenes.extend(files::scenes());
-    scenes.extend(editors::scenes());
-    scenes.extend(animation::scenes());
-    scenes.extend(item_editors::scenes());
-    scenes.extend(levels::scenes());
+    scenes.extend(catalog::scenes());
     scenes
 }

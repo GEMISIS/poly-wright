@@ -262,6 +262,7 @@ fn crash() -> CrashReport {
         message: "index out of bounds: the len is 3 but the index is 3".to_string(),
         backtrace: String::new(),
         unclean_exit: false,
+        contained: false,
         thread: Some("main".to_string()),
         location: Some("crates/polywright-ui/src/views/panel_frame.rs:212:9".to_string()),
         log_tail: Vec::new(),

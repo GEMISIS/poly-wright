@@ -143,6 +143,50 @@ impl Stage {
         }
     }
 
+    /// Answer the panel commands the app sends from `model`, the way the
+    /// worker's panel host would, until it asks for nothing more. Every
+    /// other command is dropped.
+    pub fn serve(&mut self, model: &crate::model::Model) {
+        for _ in 0..16 {
+            self.settle();
+            let mut commands = Vec::new();
+            if let Some(endpoint) = self.endpoints.lock().expect("endpoints").last() {
+                while let Some(command) = endpoint.try_recv() {
+                    commands.push(command);
+                }
+            }
+            let answers: Vec<Event> = commands
+                .iter()
+                .filter_map(|command| match command {
+                    polywright_core::Command::Panel(command) => Some(model.answer(command)),
+                    _ => None,
+                })
+                .flatten()
+                .map(Event::Panel)
+                .collect();
+            if answers.is_empty() {
+                break;
+            }
+            for event in answers {
+                self.emit(event);
+            }
+        }
+        self.settle();
+    }
+
+    /// Click the tab named `label`, such as a panel's row in the nav.
+    pub fn click_tab(&mut self, label: &str) {
+        let tab = self
+            .harness
+            .query_all_by_label(label)
+            .find(|node| node.accesskit_node().role() == Role::Tab);
+        match tab {
+            Some(node) => node.click(),
+            None => eprintln!("    (no tab named {label:?})"),
+        }
+        self.settle();
+    }
+
     /// Let the app draw a few frames.
     pub fn settle(&mut self) {
         self.harness.run_steps(8);
