@@ -196,12 +196,79 @@ fn the_projects_record_is_the_base_and_what_cant_be_staged_is_said() {
 }
 
 #[test]
+fn only_the_runs_own_items_in_its_scope_take_a_file() {
+    let (unit, dir) = rig(None);
+    // A level only the project has, made after the run's copy: not the
+    // run's.
+    let later = ItemRecord::new(kind("level"), ItemId("later".to_string()));
+    unit.rig.store.inner.save_item(&later).unwrap();
+    write(
+        &unit,
+        &dir,
+        &[
+            ("art/levels/later-map.json", MAP),
+            ("art/levels/frozen-spring-map.json", MAP),
+        ],
+    );
+    let staged = StagedRun::new(&unit.service.project.root, "task_1");
+    // A desk that may change nothing: nothing is attached.
+    let mut desk = polywright_context::stage::RunDesk {
+        run: "task_1".to_owned(),
+        ..Default::default()
+    };
+    staged.write_desk(&desk).unwrap();
+    keep(&unit, TaskStatus::Succeeded);
+    assert!(staged.records().unwrap().is_empty());
+    // One that may change the level: its map, and only its.
+    desk.scope
+        .mutate_items
+        .insert("level/frozen-spring".to_owned());
+    staged.write_desk(&desk).unwrap();
+    keep(&unit, TaskStatus::Succeeded);
+    let keys: Vec<String> = staged
+        .records()
+        .unwrap()
+        .iter()
+        .map(|record| record.key().to_string())
+        .collect();
+    assert_eq!(keys, ["level/frozen-spring"]);
+    // By kind, or as one it may make (the project has none yet).
+    for scope in [
+        polywright_context::RunScope {
+            mutate_kinds: ["level".to_owned()].into(),
+            ..Default::default()
+        },
+        polywright_context::RunScope {
+            create_kinds: ["level".to_owned()].into(),
+            ..Default::default()
+        },
+    ] {
+        staged.clear().unwrap();
+        desk.scope = scope;
+        staged.write_desk(&desk).unwrap();
+        keep(&unit, TaskStatus::Succeeded);
+        assert_eq!(staged.records().unwrap().len(), 1);
+    }
+    // One it may make, but the project has it: not its to make.
+    let made = made(&dir).load_item(&key("level/frozen-spring")).unwrap();
+    unit.rig.store.inner.save_item(&made.unwrap()).unwrap();
+    staged.clear().unwrap();
+    staged.write_desk(&desk).unwrap();
+    keep(&unit, TaskStatus::Succeeded);
+    assert!(staged.records().unwrap().is_empty());
+}
+
+#[test]
 fn an_item_of_an_unknown_kind_or_a_file_that_is_gone_is_passed_over() {
     let (unit, dir) = rig(None);
-    // An item whose kind the project doesn't have.
+    // An item whose kind the project doesn't have, or keeps no files of.
     let store = FsStateStore::new(&dir);
     let ghost = ItemRecord::new(kind("ghost"), ItemId("boo".to_string()));
     store.save_item(&ghost).unwrap();
+    let note: KindDef = toml::from_str("id = \"note\"\nname = \"Note\"\n").unwrap();
+    unit.rig.store.inner.save_kind(&note).unwrap();
+    let loose = ItemRecord::new(kind("note"), ItemId("loose".to_string()));
+    store.save_item(&loose).unwrap();
     // The task says it wrote the map, but the file isn't there.
     unit.rig.lander.set_changes(
         &task(),

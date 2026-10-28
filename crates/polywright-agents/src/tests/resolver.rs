@@ -330,3 +330,23 @@ fn the_conflict_resolver_s_answers_match_their_types() {
     let bad = json!({"path": "a", "outcome": "both", "why": "b"});
     assert!(check(item, &bad, "file").is_err(), "an unknown outcome");
 }
+
+#[test]
+fn the_model_conflict_stages_only_recommend_what_loses_the_users_work() {
+    let catalog = catalog();
+    let graph = &catalog.conflict_resolver.graph;
+    for name in ["resolve_stale", "resolve_held"] {
+        let stage = resolver_stage(graph, name);
+        assert!(
+            !tools_of(stage)
+                .iter()
+                .any(|tool| tool.starts_with("ask_user")),
+            "{name}: the card asks the user, not the stage"
+        );
+        let words = prompt(stage);
+        assert!(words.contains("the user decides"), "{name}");
+        assert!(words.contains("Don't ask the user yourself"), "{name}");
+    }
+    let held = prompt(resolver_stage(graph, "resolve_held"));
+    assert!(held.contains("Only a merged value is carried out by PolyWright"));
+}

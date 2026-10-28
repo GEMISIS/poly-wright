@@ -176,6 +176,7 @@ impl Service {
         });
         self.emit(Event::Panel(PanelEvent::Preview {
             panel: panel.to_owned(),
+            run,
             source: source.to_owned(),
             surface: Some(surface),
         }));
@@ -190,6 +191,7 @@ impl Service {
         open.shut();
         self.emit(Event::Panel(PanelEvent::Preview {
             panel: open.panel,
+            run,
             source: open.source,
             surface: None,
         }));

@@ -181,3 +181,21 @@ fn polish_rides_along_and_is_kept_only_with_a_panel_nothing_blocks() {
     std::fs::write(work.path().join(LOOK_DIR).join("old.verdict.json"), older).unwrap();
     assert!(read_verdict(work.path(), "old").unwrap().polish.is_empty());
 }
+
+#[test]
+fn an_id_that_is_no_panels_reads_and_writes_nothing_outside_the_desk() {
+    let _t = tracing_guard();
+    let work = tempfile::tempdir().unwrap();
+    let inside = work.path().join("a/b");
+    std::fs::create_dir_all(&inside).unwrap();
+    let escape = "../../x";
+    assert_eq!(
+        ask(&inside, escape, &request("a"), WAIT, POLL),
+        Looked::Skipped
+    );
+    write_verdict(&inside, escape, &verdict("a", Judged::Good));
+    assert_eq!(read_verdict(&inside, escape), None);
+    assert!(!work.path().join("x.request.json").exists());
+    assert!(!work.path().join("x.verdict.json").exists());
+    assert!(!inside.join(LOOK_DIR).exists(), "nothing is written at all");
+}

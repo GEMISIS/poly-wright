@@ -120,11 +120,12 @@ impl Media {
         let mut tracks = self.tracks.borrow_mut();
         let fresh = tracks.get(&at).is_none_or(|(had, _)| *had != sha);
         if fresh {
-            tracks.insert(at.clone(), (sha, Loaded::Asked));
+            tracks.insert(at.clone(), (sha.clone(), Loaded::Asked));
             self.wanted.borrow_mut().push(PanelCommand::LoadTrack {
                 panel: panel.to_owned(),
                 item: at.0,
                 slot: at.1,
+                sha256: sha,
             });
             return None;
         }

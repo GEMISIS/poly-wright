@@ -238,6 +238,18 @@ fn the_resolver_prepares_the_choices_when_the_user_s_save_found_it() {
         TaskStatus::Succeeded,
         vec![said(id, Resolution::Rebase, None)],
     );
+    // Moving the user's edits is theirs to choose: the resolver's choice
+    // is only its recommendation, on the card.
+    assert_eq!(open(&unit), [id]);
+    let card = &unit.service.conflict_cards()[0];
+    assert_eq!(
+        card.why,
+        "The conflict resolver suggests \"Move my edits onto the new version\": because"
+    );
+    let run = batch_run(&unit);
+    assert_eq!(run.disposition, TaskDisposition::Landed);
+    assert!(run.landing.unwrap().files.is_empty());
+    unit.service.settle_by_user(id, "rebase");
     assert!(open(&unit).is_empty());
     let copy = unit
         .service
@@ -246,9 +258,6 @@ fn the_resolver_prepares_the_choices_when_the_user_s_save_found_it() {
         .unwrap()
         .unwrap();
     assert!(!copy.stale);
-    let run = batch_run(&unit);
-    assert_eq!(run.disposition, TaskDisposition::Landed);
-    assert_eq!(run.landing.unwrap().files, [id]);
 }
 
 #[test]
@@ -265,7 +274,7 @@ fn a_conflict_that_changed_meanwhile_goes_round_again_then_waits() {
         &unit,
         run,
         TaskStatus::Succeeded,
-        vec![said(id, Resolution::Discard, None)],
+        vec![said(id, Resolution::Unresolved, None)],
     );
     assert_eq!(open(&unit), [id], "looked at again, still open");
     unit.rig.backend.wait_started(2);
@@ -304,6 +313,83 @@ fn a_resolver_that_cannot_start_leaves_the_conflict_to_the_user() {
     unit.rig.lander.fail("open");
     unit.service.resolve_stale(HERO, PICTURE, true);
     assert!(unit.service.pending_conflicts()[0].batch.is_none());
+    // A run that never started used none of its rounds: it can go again.
+    assert_eq!(unit.service.pending_conflicts()[0].rounds, 0);
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    unit.rig.lander.clear("open");
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    assert!(unit.service.pending_conflicts()[0].batch.is_some());
+}
+
+#[test]
+fn a_resolver_runs_workspace_closes_when_it_ends() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    write(&unit, &png(WHITE, Some([0, 0])));
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    unit.rig.backend.wait_started(1);
+    let run = batch_run(&unit);
+    assert!(unit.rig.lander.open_workspaces().contains(&run.id));
+    let id = run.id.clone();
+    finish(&unit, run, TaskStatus::Succeeded, Vec::new());
+    assert!(!unit.rig.lander.open_workspaces().contains(&id));
+    // One whose workspace can't be removed is logged; nothing else changes.
+    let _t = polywright_testkit::tracing_guard();
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    unit.rig.backend.wait_started(2);
+    let run = batch_run(&unit);
+    unit.rig.lander.fail("close");
+    finish(&unit, run, TaskStatus::Succeeded, Vec::new());
+    assert_eq!(open(&unit).len(), 1);
+}
+
+#[test]
+fn a_batch_left_by_a_restart_waits_for_the_user_and_can_go_again() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    write(&unit, &png(WHITE, Some([0, 0])));
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    unit.rig.backend.wait_started(1);
+    assert!(unit.service.pending_conflicts()[0].batch.is_some());
+    // Its run still going, it keeps it.
+    unit.service.tidy();
+    assert!(unit.service.pending_conflicts()[0].batch.is_some());
+    // A stale copy stays when a task's held changes are forgotten.
+    unit.service.forget_held("task_9");
+    assert_eq!(open(&unit).len(), 1);
+    // PolyWright closed: the run is gone from the records.
+    let mut run = batch_run(&unit);
+    run.status = TaskStatus::Failed {
+        message: "PolyWright closed".to_owned(),
+    };
+    unit.rig.store.inner.save_task(&run).unwrap();
+    unit.service.tidy();
+    let pending = unit.service.pending_conflicts();
+    assert!(pending[0].batch.is_none());
+    assert_eq!(pending[0].why, crate::restart::INTERRUPTED);
+    // Nothing more to release.
+    unit.service.tidy();
+    unit.service.resolve_stale(HERO, PICTURE, true);
+    assert_eq!(unit.rig.backend.started().len(), 2, "picked again");
+}
+
+#[test]
+fn the_open_conflicts_are_changed_under_one_lock() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    write(&unit, &png(WHITE, Some([0, 0])));
+    let service = Arc::clone(&unit.service);
+    let locked = unit.service.pending_locked();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        service.resolve_stale(HERO, PICTURE, false);
+        done.send(()).unwrap();
+    });
+    let waited = finished.recv_timeout(std::time::Duration::from_millis(200));
+    assert!(waited.is_err(), "it waits while another settles");
+    drop(locked);
+    finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(open(&unit).len(), 1);
 }
 
 /// A held proposal from an agent fed the hero at its version then, after
@@ -388,6 +474,44 @@ fn held_changes_merge_by_code_or_go_to_the_resolver_and_land_as_it_chose() {
     finish(&unit, run, TaskStatus::Succeeded, vec![merged]);
     assert!(open(&unit).is_empty());
     assert_eq!(hero_title(&unit), "Both");
+    assert_eq!(batch_run(&unit).landing.unwrap().files, [id]);
+}
+
+#[test]
+fn the_resolver_never_overrides_the_users_change_by_itself() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    let held = held_after(&unit, title("Agent's"), "User's");
+    let id = unit.service.resolve_held(vec![held])[0].clone();
+    unit.rig.backend.wait_started(1);
+    let run = batch_run(&unit);
+    finish(
+        &unit,
+        run,
+        TaskStatus::Succeeded,
+        vec![said(&id, Resolution::Theirs, None)],
+    );
+    // The user's edit stays; the card recommends the agent's.
+    assert_eq!(hero_title(&unit), "User's");
+    assert_eq!(open(&unit), std::slice::from_ref(&id));
+    let card = &unit.service.conflict_cards()[0];
+    assert_eq!(
+        card.why,
+        "The conflict resolver suggests \"Use the agent's change\": because"
+    );
+    // A choice with no why says so plainly; one the card doesn't offer is
+    // no choice at all.
+    let pending = unit.service.pending_conflicts();
+    let mut quiet = said(&id, Resolution::Discard, None);
+    quiet.why = " ".to_owned();
+    assert_eq!(
+        recommended(&pending[0].conflict, &quiet),
+        "The conflict resolver suggests \"Keep it as it is\"."
+    );
+    let fork = said(&id, Resolution::Fork, None);
+    assert_eq!(recommended(&pending[0].conflict, &fork), NOT_A_CHOICE);
+    // Only the user carries it out.
+    unit.service.settle_by_user(&id, "theirs");
+    assert_eq!(hero_title(&unit), "Agent's");
 }
 
 #[test]
@@ -556,4 +680,32 @@ fn ids_kinds_and_blocks_describe_each_conflict() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "not json").unwrap();
     assert!(unit.service.pending_conflicts().is_empty());
+}
+
+#[test]
+fn a_conflict_looked_at_again_unchanged_writes_and_sends_nothing() {
+    let unit = disk_unit(Rig::new(Vec::new()));
+    write(&unit, &png(WHITE, Some([0, 0])));
+    unit.service.resolve_stale(HERO, PICTURE, false);
+    assert_eq!(open(&unit).len(), 1);
+    // Kept compact by hand: a write would make it pretty again.
+    let file = unit.service.pending_path();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let compact = serde_json::to_string(&kept).unwrap();
+    std::fs::write(&file, &compact).unwrap();
+    unit.link.drain();
+    unit.service.resolve_stale(HERO, PICTURE, false);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), compact, "no write");
+    let sent = unit.link.drain();
+    let model = |event: &polywright_core::worker::Event| {
+        matches!(
+            event,
+            polywright_core::worker::Event::Panel(polywright_core::worker::PanelEvent::Model(_))
+        )
+    };
+    assert!(
+        !sent.iter().any(model),
+        "the same model is not sent again: {sent:?}"
+    );
+    assert_eq!(open(&unit).len(), 1);
 }

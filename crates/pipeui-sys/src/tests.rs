@@ -1,5 +1,7 @@
 //! The crate's shared test helpers, and [`profiles`]' tests.
 
+#![forbid(unsafe_code)]
+
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use pipeui_surface::proto::Rect;

@@ -28,10 +28,13 @@ use polywright_backend::tools::{
 };
 use polywright_context::registry::FindQuery;
 use polywright_context::{Envelope, Refusal};
+use polywright_core::conversation::{Question, QuestionOption};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::files;
 use polywright_core::inbox;
 use polywright_core::item::{ItemKey, ItemRecord, ItemRef, PartRef};
 use polywright_core::kind::KindCatalog;
+use polywright_core::{ConversationId, QuestionId};
 
 use crate::service::Service;
 
@@ -124,6 +127,51 @@ fn refused(key: &str, refusal: &Refusal) -> String {
             "PolyWright couldn't save {key}: {}",
             other.panel_error().message
         ),
+    }
+}
+
+/// Put the file at `full` back to `before`; gone when it was not there.
+/// One that can't be put back is logged.
+fn put_back(full: &std::path::Path, before: Option<&[u8]>) {
+    let restored = match before {
+        Some(bytes) => files::write_atomic(full, bytes),
+        None => std::fs::remove_file(full),
+    };
+    if let Err(error) = restored {
+        let file = full.display();
+        tracing::warn!(%error, %file, "a refused save's file could not be put back");
+    }
+}
+
+/// The decision card asking the user whether `args.duplicate` is the
+/// same item as `args.survivor`, as the Project Agent thinks.
+fn merge_question(args: &MergeItemsArgs) -> Question {
+    let (survivor, duplicate) = (&args.survivor, &args.duplicate);
+    Question {
+        id: QuestionId::generate(),
+        prompt: format!(
+            "The Project Agent thinks {duplicate} is the same as {survivor}. Merge {duplicate} \
+             into {survivor}?"
+        ),
+        options: vec![
+            QuestionOption {
+                label: "Merge them".to_owned(),
+                description: format!(
+                    "Links to {duplicate} move to {survivor}, fields only it has join it, and it \
+                     is left a tombstone. History can undo it."
+                ),
+            },
+            QuestionOption {
+                label: "Keep both".to_owned(),
+                description: "Nothing changes.".to_owned(),
+            },
+        ],
+        recommended: Some(0),
+        allow_free_text: false,
+        long_answer: false,
+        door: Door::TwoWay,
+        category: DecisionCategory::Design,
+        impact: Impact::Low,
     }
 }
 
@@ -220,17 +268,30 @@ impl Service {
         if let Some(refusal) = judged.into_iter().find_map(Result::err) {
             return Err(refused(&key.to_string(), &refusal));
         }
+        // The file is written for its part to read, and put back as it
+        // was when the item's change is refused before the part takes it
+        // (the item changed meanwhile), so a refused save changes nothing.
+        let mut was: Option<(std::path::PathBuf, Option<Vec<u8>>)> = None;
         if let Some((part, bytes)) = &written {
             let full = self.project.root.join(part.path.as_str());
             let parent = full.parent().unwrap_or(&self.project.root);
+            let before = std::fs::read(&full).ok();
             std::fs::create_dir_all(parent)
                 .and_then(|()| files::write_atomic(&full, bytes))
                 .map_err(|error| format!("PolyWright couldn't write {}: {error}", part.path))?;
+            was = Some((full, before));
         }
         for envelope in envelopes {
-            store
-                .apply(envelope)
-                .map_err(|refusal| refused(&key.to_string(), &refusal))?;
+            let part = matches!(envelope.mutation, Mutation::SetAsset { .. });
+            if let Err(refusal) = store.apply(envelope) {
+                if let Some((full, before)) = was.take() {
+                    put_back(&full, before.as_deref());
+                }
+                return Err(refused(&key.to_string(), &refusal));
+            }
+            if part {
+                was = None;
+            }
         }
         let verb = if made { "Made" } else { "Saved" };
         let file = written.map_or(String::new(), |(part, _)| {
@@ -265,13 +326,46 @@ impl Service {
         Ok(lines.join("\n"))
     }
 
-    /// merge_items: merge `args.duplicate` into `args.survivor`.
-    pub(crate) fn merge_items_call(&self, args: &MergeItemsArgs) -> Result<String, String> {
+    /// merge_items: merge `args.duplicate` into `args.survivor`, guarded by
+    /// the survivor's version now. Items of a kind the user sees are the
+    /// user's to merge: a decision card in `conversation` asks them, and
+    /// the merge is made only when they say so. An agent's internal items
+    /// are merged at once.
+    pub(crate) fn merge_items_call(
+        &self,
+        conversation: &ConversationId,
+        args: &MergeItemsArgs,
+    ) -> Result<String, String> {
+        let read = |text: &str| -> Result<ItemRecord, String> {
+            let key = ItemKey::parse(text)?;
+            match self.store.load_item(&key) {
+                Ok(Some(record)) => Ok(record),
+                _ => Err(format!(
+                    "There is no item {key}; name items that exist, by kind/id."
+                )),
+            }
+        };
+        let (survivor, duplicate) = (read(&args.survivor)?, read(&args.duplicate)?);
         let mutation = Mutation::MergeItems {
             survivor: args.survivor.clone(),
             duplicate: args.duplicate.clone(),
         };
-        let envelope = Envelope::new(mutation, project_agent(), Origin::System);
+        let envelope =
+            Envelope::new(mutation, project_agent(), Origin::System).base(survivor.version);
+        let store = self.model();
+        let seen = [&survivor, &duplicate]
+            .iter()
+            .any(|record| !crate::place::internal(store, record.kind.as_str()));
+        if seen {
+            let question = merge_question(args);
+            self.duplicates().ask(question.id.clone(), envelope);
+            self.ask_duplicate(conversation, &question);
+            return Ok(format!(
+                "Asked the user whether {} and {} are the same item, on a card. Nothing is \
+                 merged unless they choose to merge them.",
+                args.duplicate, args.survivor
+            ));
+        }
         let applied = self
             .model()
             .apply(envelope)
@@ -293,14 +387,15 @@ impl Service {
     /// saying why, for the user to accept.
     pub(crate) fn place_output_call(&self, args: &PlaceOutputArgs) -> Result<String, String> {
         let target = ItemKey::parse(&args.target)?;
-        if !matches!(self.store.load_item(&target), Ok(Some(_))) {
+        let Ok(Some(record)) = self.store.load_item(&target) else {
             return Err(format!(
                 "There is no item {target}; name one that exists, by kind/id."
             ));
-        }
+        };
         let root = &self.project.root;
+        let aimed = (args.target.as_str(), Some(record.version));
         let moved =
-            inbox::retarget(root, &args.entry, &args.target, &args.why).map_err(unwritten_inbox)?;
+            inbox::retarget(root, &args.entry, aimed, &args.why).map_err(unwritten_inbox)?;
         if moved.is_none() {
             return Err(format!("There is no inbox entry {:?}.", args.entry));
         }

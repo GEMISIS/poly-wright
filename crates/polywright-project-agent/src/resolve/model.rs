@@ -274,6 +274,51 @@ impl Service {
             .collect()
     }
 
+    /// The open model conflicts' lock: held across reading, changing and
+    /// writing them.
+    pub(crate) fn pending_locked(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.pending_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Conflicts a resolver run was working on when PolyWright closed, a
+    /// run that is no longer `resolving`, wait for the user.
+    pub(crate) fn release_batches(&self, resolving: &[&TaskId]) {
+        let _locked = self.pending_locked();
+        let mut pending = self.pending_conflicts();
+        let mut changed = false;
+        for open in &mut pending {
+            let gone = open
+                .batch
+                .as_ref()
+                .is_some_and(|batch| !resolving.iter().any(|task| task.0 == *batch));
+            if gone {
+                open.batch = None;
+                open.why = crate::restart::INTERRUPTED.to_owned();
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_pending(&pending);
+        }
+    }
+
+    /// Drop the held changes `run` made, its task undone: choosing "Use
+    /// the agent's change" on one would put back what was undone.
+    pub(crate) fn forget_held(&self, run: &str) {
+        let _locked = self.pending_locked();
+        let mut pending = self.pending_conflicts();
+        let before = pending.len();
+        pending.retain(|open| match &open.conflict {
+            ModelConflict::HeldPlacement(held) => !crate::place::from_run(&held.proposal, run),
+            ModelConflict::StaleWorkingCopy(_) => true,
+        });
+        if pending.len() != before {
+            self.save_pending(&pending);
+        }
+    }
+
     /// Keep `pending` as the open model conflicts.
     fn save_pending(&self, pending: &[Pending]) {
         let text = serde_json::to_string_pretty(pending).unwrap_or_default();
@@ -305,7 +350,9 @@ impl Service {
         conflicts: Vec<ModelConflict>,
         asked: bool,
     ) -> Vec<String> {
+        let locked = self.pending_locked();
         let mut pending = self.pending_conflicts();
+        let before = serde_json::to_value(&pending).ok();
         let mut open = Vec::new();
         for conflict in conflicts {
             let id = conflict.id();
@@ -342,11 +389,20 @@ impl Service {
                 });
             }
         }
-        self.save_pending(&pending);
-        if asked && !open.is_empty() {
+        // Nothing settled and nothing new: no write, and views are not
+        // sent the same model again.
+        let changed = serde_json::to_value(&pending).ok() != before;
+        if changed {
+            self.save_pending(&pending);
+        }
+        drop(locked);
+        let resolving = asked && !open.is_empty();
+        if resolving {
             self.start_model_resolver(&open);
         }
-        self.emit_model();
+        if changed || resolving {
+            self.emit_model();
+        }
         open
     }
 
@@ -380,7 +436,11 @@ impl Service {
             tracing::info!(%problem, "the conflict resolver could not start");
             return;
         }
+        // Chosen and kept under the lock; launched without it, since a run
+        // may end (and settle) before its launch returns.
+        let locked = self.pending_locked();
         let mut pending = self.pending_conflicts();
+        let mut batches = Vec::new();
         for kind in [STALE, HELD] {
             let batch = format!("{BATCH}{}", uuid_like());
             let mut chosen = Vec::new();
@@ -394,20 +454,28 @@ impl Service {
                 open.rounds += 1;
                 chosen.push(open.clone());
             }
-            if chosen.is_empty() {
-                continue;
+            if !chosen.is_empty() {
+                batches.push((batch, chosen));
             }
+        }
+        self.save_pending(&pending);
+        drop(locked);
+        for (batch, chosen) in batches {
             if let Err(problem) = self.launch(self.model_launch(&batch, &chosen)) {
                 tracing::info!(%problem, "the conflict resolver could not start");
+                // A run that never started used none of their rounds.
+                let _locked = self.pending_locked();
+                let mut pending = self.pending_conflicts();
                 for open in pending
                     .iter_mut()
                     .filter(|o| o.batch.as_ref() == Some(&batch))
                 {
                     open.batch = None;
+                    open.rounds = open.rounds.saturating_sub(1);
                 }
+                self.save_pending(&pending);
             }
         }
-        self.save_pending(&pending);
     }
 
     /// The resolver run `batch` for `chosen`.
@@ -485,6 +553,13 @@ impl Service {
         let origin = Origin::Run {
             id: resolver.id.0.clone(),
         };
+        // It wrote nothing: its workspace only goes.
+        if let Some(workspace) = self.lander.find(&resolver.id)
+            && let Err(error) = self.lander.close(&workspace)
+        {
+            tracing::warn!(%error, "the conflict resolver's workspace could not be removed");
+        }
+        let locked = self.pending_locked();
         let mut pending = self.pending_conflicts();
         let mut again = Vec::new();
         let mut settled = Vec::new();
@@ -494,6 +569,13 @@ impl Service {
         {
             open.batch = None;
             let said = answer.files.iter().find(|file| file.path == open.id);
+            // Only a merge, which keeps what both sides changed, is the
+            // resolver's to carry out; any other choice loses someone's
+            // work, so it is the user's, on the card, recommended.
+            if let Some(said) = said.filter(|said| !automatic(said.outcome)) {
+                open.why = recommended(&open.conflict, said);
+                continue;
+            }
             match self.carry_out(open, said, &actor, &origin) {
                 Ok(()) => settled.push(open.id.clone()),
                 Err(why) if why == CHANGED_AGAIN => again.push(open.id.clone()),
@@ -507,6 +589,7 @@ impl Service {
             .map(|open| open.conflict.clone())
             .collect();
         self.save_pending(&pending);
+        drop(locked);
         resolver.landing = Some(polywright_core::task::TaskLanding {
             files: settled,
             ..polywright_core::task::TaskLanding::default()
@@ -521,6 +604,7 @@ impl Service {
 
     /// The user chose `choice` for the open conflict `id` on its card.
     pub(crate) fn settle_by_user(self: &Arc<Self>, id: &str, choice: &str) {
+        let locked = self.pending_locked();
         let mut pending = self.pending_conflicts();
         let Some(open) = pending.iter_mut().find(|open| open.id == id) else {
             return;
@@ -538,6 +622,7 @@ impl Service {
             Err(why) => open.why = why,
         }
         self.save_pending(&pending);
+        drop(locked);
         self.emit_model();
     }
 
@@ -623,6 +708,30 @@ fn unsettled(outcome: Resolution, why: &str) -> String {
         (Resolution::Unresolved, "") => NOT_SAID.to_owned(),
         (Resolution::Unresolved, why) => why.to_owned(),
         _ => NOT_A_CHOICE.to_owned(),
+    }
+}
+
+/// Whether the resolver may carry out `outcome` by itself: a merge, or
+/// leaving it open. Every other choice drops or overrides someone's work.
+fn automatic(outcome: Resolution) -> bool {
+    matches!(outcome, Resolution::Merged | Resolution::Unresolved)
+}
+
+/// Why `conflict` waits for the user after the resolver chose `said`,
+/// which only the user may carry out: its recommendation, by the card's
+/// label for it.
+fn recommended(conflict: &ModelConflict, said: &FileResolved) -> String {
+    let choice = json_name(said.outcome);
+    let Some(option) = conflict
+        .options()
+        .into_iter()
+        .find(|option| option.choice == choice)
+    else {
+        return NOT_A_CHOICE.to_owned();
+    };
+    match said.why.trim() {
+        "" => format!("The conflict resolver suggests \"{}\".", option.label),
+        why => format!("The conflict resolver suggests \"{}\": {why}", option.label),
     }
 }
 

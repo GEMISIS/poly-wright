@@ -4,10 +4,17 @@
 //! pushes them to the UI unasked.
 //!
 //! A panel keeps at most [`MAX_TRACKED`] slices; the oldest asked for go
-//! first (a selection moved away from them, most likely), and come back
+//! first (a selection moved away from them, most likely), the UI is told
+//! ([`PanelEvent::Untracked`]) so it drops its copies, and they come back
 //! when asked for again.
+//!
+//! Each batch sent says the model's generation it was read at
+//! ([`PanelEvent::Slices`]). A resolve that saw the generation move while
+//! it read reads again (up to [`RESOLVE_TRIES`] times), so a slice read
+//! before a change is never sent as new as the change's own.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::Ordering;
 
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, PanelSpec};
@@ -23,6 +30,11 @@ use crate::service::Service;
 /// The most slices one panel keeps live.
 pub(crate) const MAX_TRACKED: usize = 64;
 
+/// How many times a resolve reads again when the model changed while it
+/// read; the last read is sent whatever happened meanwhile (the change's
+/// own push follows it).
+pub(crate) const RESOLVE_TRIES: usize = 3;
+
 /// One panel's live slices.
 #[derive(Debug, Default)]
 pub(crate) struct Tracked {
@@ -36,13 +48,13 @@ pub(crate) struct Tracked {
 
 impl Tracked {
     /// Keep `request`, resolved to `slice`, live; the oldest go past
-    /// [`MAX_TRACKED`].
+    /// [`MAX_TRACKED`]: their keys.
     fn track(
         &mut self,
         request: SliceRequest,
         slice: &ModelSlice,
         named: &BTreeMap<String, Binding>,
-    ) {
+    ) -> Vec<String> {
         let key = request.key.clone();
         self.subscriptions
             .track(&key, &request.binding, slice, named);
@@ -50,10 +62,17 @@ impl Tracked {
         self.order.push_back(key.clone());
         self.requests.insert(key, request);
         let excess = self.order.len().saturating_sub(MAX_TRACKED);
-        for oldest in self.order.drain(..excess).collect::<Vec<_>>() {
-            self.requests.remove(&oldest);
-            self.subscriptions.untrack(&oldest);
+        let gone: Vec<String> = self.order.drain(..excess).collect();
+        for oldest in &gone {
+            self.requests.remove(oldest);
+            self.subscriptions.untrack(oldest);
         }
+        gone
+    }
+
+    /// The keys it keeps.
+    pub(crate) fn keys(&self) -> Vec<String> {
+        self.order.iter().cloned().collect()
     }
 
     /// How many it keeps.
@@ -94,23 +113,52 @@ impl Service {
     }
 
     /// Resolve `requests` of the panel `panel`, keep them live, and send
-    /// the slices.
+    /// the slices with the generation they were read at; tell the UI of
+    /// those no longer kept live.
     pub(crate) fn resolve_slices(&self, panel: &str, requests: Vec<SliceRequest>) {
         let named = self.named(panel);
-        let mut slices = Vec::new();
-        for request in requests {
-            let at = (self.model(), self.transforms());
-            let slice = resolve(at, &request.binding, &request.state, &named);
-            lock(&self.panels.tracked)
-                .entry(panel.to_owned())
-                .or_default()
-                .track(request.clone(), &slice, &named);
-            slices.push((request.key, slice));
+        let generation = &self.panels.generation;
+        let mut gone = Vec::new();
+        for tries in 1..=RESOLVE_TRIES {
+            let read_at = generation.load(Ordering::SeqCst);
+            let mut slices = Vec::new();
+            for request in &requests {
+                let at = (self.model(), self.transforms());
+                let slice = resolve(at, &request.binding, &request.state, &named);
+                gone.extend(
+                    lock(&self.panels.tracked)
+                        .entry(panel.to_owned())
+                        .or_default()
+                        .track(request.clone(), &slice, &named),
+                );
+                slices.push((request.key.clone(), slice));
+            }
+            #[cfg(test)]
+            if let Some(meanwhile) = lock(&self.panels.resolving).as_ref() {
+                meanwhile();
+            }
+            // Tracked before this look: a change after it pushes them again.
+            if tries == RESOLVE_TRIES || generation.load(Ordering::SeqCst) == read_at {
+                self.emit(Event::Panel(PanelEvent::Slices {
+                    panel: panel.to_owned(),
+                    slices,
+                    generation: read_at,
+                }));
+                break;
+            }
         }
-        self.emit(Event::Panel(PanelEvent::Slices {
-            panel: panel.to_owned(),
-            slices,
-        }));
+        self.untracked(panel, gone);
+    }
+
+    /// Tell the UI that the panel `panel`'s slices `keys` are no longer
+    /// kept live, when there are any.
+    pub(crate) fn untracked(&self, panel: &str, keys: Vec<String>) {
+        if !keys.is_empty() {
+            self.emit(Event::Panel(PanelEvent::Untracked {
+                panel: panel.to_owned(),
+                keys,
+            }));
+        }
     }
 
     /// Resolve again every live slice `changed` touches, and send them.

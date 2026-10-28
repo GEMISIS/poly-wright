@@ -12,7 +12,9 @@
 use std::sync::{Arc, Weak};
 
 use panel_spec::slice::Actor;
+use polywright_context::item::ItemKey;
 use polywright_context::log::{LandingUndo, LogQuery};
+use polywright_context::{HeldPlacement, Refusal};
 use polywright_core::TaskId;
 use polywright_core::inbox;
 use polywright_core::landing::Landing;
@@ -20,6 +22,7 @@ use polywright_core::timeline::{TimelineKind, timeline};
 use polywright_core::worker::Event;
 use serde_json::{Value, json};
 
+use crate::resolve::model::ModelConflict;
 use crate::service::Service;
 
 /// The most entries the timeline shows.
@@ -91,8 +94,10 @@ impl Service {
             })
     }
 
-    /// Send History's timeline.
+    /// Send History's timeline. Read and sent under one lock, so a
+    /// timeline read earlier is never sent after one read later.
     pub(crate) fn emit_timeline(&self) {
+        let _in_order = crate::panel_host::lock(&self.panels.timeline);
         let query = LogQuery {
             limit: None,
             ..LogQuery::default()
@@ -125,21 +130,39 @@ impl Service {
         }
     }
 
-    /// Accept the inbox entry `id`: apply its proposal, pointed at its
-    /// target when it names one, then drop it.
-    pub(crate) fn inbox_accept(&self, id: &str) {
-        let taken = inbox::read(&self.project.root)
-            .map(|entries| entries.into_iter().find(|entry| entry.id == id));
-        match taken {
-            Ok(Some(entry)) => match self.model().apply(entry.proposal) {
-                Ok(_) => {
-                    let taken = inbox::take(&self.project.root, id);
-                    crate::panel_host::logged("updating the inbox", taken);
+    /// Accept the inbox entry `id`: take it out (so a second press finds
+    /// nothing), then apply its proposal, which its target was written
+    /// into, guarded by the version its item was at when it was parked or
+    /// pointed there. One its item changed since becomes a conflict on the
+    /// item's card; one that can't be placed goes back in the inbox.
+    pub(crate) fn inbox_accept(self: &Arc<Self>, id: &str) {
+        let root = &self.project.root;
+        match inbox::take(root, id) {
+            Ok(Some(entry)) => match self.model().apply(entry.proposal.clone()) {
+                Ok(_) => {}
+                Err(Refusal::Held { item, base, .. }) => {
+                    let current = ItemKey::parse(&item)
+                        .ok()
+                        .and_then(|key| self.model().backend().load_item(&key).ok().flatten());
+                    let held = HeldPlacement {
+                        key: item,
+                        fed_version: base,
+                        proposal: entry.proposal,
+                        current,
+                    };
+                    self.settle_conflicts(
+                        vec![ModelConflict::HeldPlacement(Box::new(held))],
+                        false,
+                    );
                 }
-                Err(refusal) => self.warn(format!(
-                    "That output couldn't be placed: {}",
-                    refusal.panel_error().message
-                )),
+                Err(refusal) => {
+                    self.warn(format!(
+                        "That output couldn't be placed: {}",
+                        refusal.panel_error().message
+                    ));
+                    let back = inbox::append(root, &entry);
+                    crate::panel_host::logged("putting an output back in the inbox", back);
+                }
             },
             Ok(None) => {}
             Err(error) => self.warn(format!("Could not read the inbox: {error}")),
@@ -157,7 +180,11 @@ impl Service {
 
     /// Point the inbox entry `id` at `target`.
     pub(crate) fn inbox_retarget(&self, id: &str, target: &str) {
-        if let Err(error) = inbox::retarget(&self.project.root, id, target, "") {
+        let version = ItemKey::parse(target)
+            .ok()
+            .and_then(|key| self.model().backend().load_item(&key).ok().flatten())
+            .map(|record| record.version);
+        if let Err(error) = inbox::retarget(&self.project.root, id, (target, version), "") {
             self.warn(format!("Could not update the inbox: {error}"));
         }
         self.emit_inbox();

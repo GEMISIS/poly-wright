@@ -26,7 +26,7 @@ use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
 use polywright_core::command::{CommandSpec, RunStatus, tail};
 use polywright_core::kind::RUN;
-use polywright_core::worker::{Event, PanelEvent, RunAsk, RunVerdict};
+use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
 use serde_json::{Map, json};
 
@@ -64,6 +64,13 @@ pub(crate) struct Runs {
     going: Mutex<BTreeMap<u64, (String, Arc<Stop>)>>,
     /// Runs the user stopped before their process started, by number.
     stopped: Mutex<BTreeSet<u64>>,
+    /// The commands waiting or going, by panel and command item: a press
+    /// while one is starts nothing.
+    busy: Mutex<BTreeSet<(String, String)>>,
+    /// How long a run's start waits once its process started, before it
+    /// is noted going (tests: a process that ends first).
+    #[cfg(test)]
+    pub(crate) pause: Mutex<std::time::Duration>,
 }
 
 impl Runs {
@@ -76,6 +83,9 @@ impl Runs {
             waiting: Mutex::default(),
             going: Mutex::default(),
             stopped: Mutex::default(),
+            busy: Mutex::default(),
+            #[cfg(test)]
+            pause: Mutex::default(),
         }
     }
 
@@ -84,6 +94,18 @@ impl Runs {
         for (_, stop) in std::mem::take(&mut *lock(&self.going)).into_values() {
             stop.cancel();
         }
+    }
+
+    /// Note the `command` item `command` of the panel `panel` waiting or
+    /// going: false when it already is.
+    fn claim(&self, panel: &str, command: &str) -> bool {
+        lock(&self.busy).insert((panel.to_owned(), command.to_owned()))
+    }
+
+    /// The `command` item `command` of the panel `panel` is no longer
+    /// waiting or going.
+    fn free(&self, panel: &str, command: &str) {
+        lock(&self.busy).remove(&(panel.to_owned(), command.to_owned()));
     }
 }
 
@@ -108,16 +130,24 @@ impl Service {
     }
 
     /// Run the `command` item `command` for the panel `panel`, into a live
-    /// preview of `preview` when there is one, or ask first.
+    /// preview of `preview` when there is one, or ask first; nothing when
+    /// it is waiting or going already (a double press).
     fn run_command_into(self: &Arc<Self>, panel: &str, command: &str, preview: Option<String>) {
         let spec = match self.command_spec(command) {
             Ok(spec) => spec,
             Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
         };
         let runs = &self.panels.runs;
+        if !runs.claim(panel, command) {
+            return self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: format!("“{}” is already running.", spec.label()),
+            });
+        }
         let run = runs.next.fetch_add(1, Ordering::SeqCst);
         let can_remember = !spec.category.is_one_way();
-        let remembered = can_remember && runs.approvals.remembered(panel, spec.template_hash());
+        let hash = spec.template_hash(&runs.root);
+        let remembered = can_remember && runs.approvals.remembered(panel, hash);
         match policy::panel_command(&self.preferences(), spec.category, remembered) {
             Verdict::Proceed => self.begin_run(panel, run, command, &spec, preview.as_deref()),
             Verdict::Ask(_) => {
@@ -126,6 +156,10 @@ impl Service {
                     command: command.to_owned(),
                     title: spec.label(),
                     argv: spec.argv.clone(),
+                    cwd: spec.cwd.clone(),
+                    env: spec.env.clone(),
+                    timeout_s: spec.timeout_s,
+                    scripts: spec.scripts(&runs.root),
                     category: spec.category.as_str().to_owned(),
                     can_remember,
                 };
@@ -169,16 +203,19 @@ impl Service {
                 )),
                 false => runs
                     .approvals
-                    .remember(panel, waiting.spec.template_hash())
+                    .remember(panel, waiting.spec.template_hash(&runs.root))
                     .map_err(|error| format!("PolyWright couldn't remember that: {error}")),
             };
             if let Err(why) = remembered {
                 self.refused(panel, vec![run_error(panel, why)]);
             }
         }
-        if verdict != RunVerdict::Deny {
-            let preview = waiting.preview.as_deref();
-            self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
+        match verdict {
+            RunVerdict::Deny => runs.free(panel, &waiting.command),
+            _ => {
+                let preview = waiting.preview.as_deref();
+                self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
+            }
         }
     }
 
@@ -186,7 +223,9 @@ impl Service {
     /// approval goes away.
     pub(crate) fn cancel_run(&self, panel: &str, run: u64) {
         let runs = &self.panels.runs;
-        if lock(&runs.waiting).remove(&run).is_some() {
+        let waited = lock(&runs.waiting).remove(&run);
+        if let Some(waiting) = waited {
+            runs.free(&waiting.panel, &waiting.command);
             self.emit(Event::Panel(PanelEvent::ApprovalClosed {
                 panel: panel.to_owned(),
                 run,
@@ -249,7 +288,10 @@ impl Service {
             .on_duplicate(polywright_context::store::OnDuplicate::CreateAnyway);
         let item = match self.model().apply(envelope) {
             Ok(applied) => applied.created.unwrap_or_default(),
-            Err(refusal) => return self.refused(panel, vec![refusal.panel_error()]),
+            Err(refusal) => {
+                self.panels.runs.free(panel, command);
+                return self.refused(panel, vec![refusal.panel_error()]);
+            }
         };
         let activity = self.announce(title.clone(), ActivityKind::Background, true);
         self.state()
@@ -265,6 +307,7 @@ impl Service {
         let ended = Ended {
             panel: panel.to_owned(),
             run,
+            command: command.to_owned(),
             item: item.clone(),
             title,
             activity,
@@ -284,10 +327,16 @@ impl Service {
             }),
             None => Ok(spec.clone()),
         };
-        match launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done)) {
+        let runs = &self.panels.runs;
+        // Held from before the process starts until it is noted going, so
+        // a process that ends at once is never noted after its end.
+        let mut going = lock(&runs.going);
+        let started =
+            launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done));
+        #[cfg(test)]
+        std::thread::sleep(*lock(&runs.pause));
+        match started {
             Ok(stop) => {
-                let runs = &self.panels.runs;
-                let mut going = lock(&runs.going);
                 // Stopped before it started: by the user, or with the host,
                 // whose stop may have looked at the runs going before this
                 // one was among them.
@@ -297,6 +346,8 @@ impl Service {
                 going.insert(run, (panel.to_owned(), stop));
             }
             Err(why) => {
+                drop(going);
+                runs.free(panel, command);
                 self.close_preview(run);
                 self.record_run(&origin, &item, RunStatus::Failed, None, "", &why);
                 self.finish_activity(
@@ -320,6 +371,7 @@ impl Service {
     /// its activity.
     fn end_run(&self, ended: &Ended, exit: &Exit, output: &Output) {
         lock(&self.panels.runs.going).remove(&ended.run);
+        self.panels.runs.free(&ended.panel, &ended.command);
         self.close_preview(ended.run);
         let origin = Origin::Panel {
             id: ended.panel.clone(),
@@ -388,6 +440,8 @@ struct Ended {
     panel: String,
     /// The run.
     run: u64,
+    /// The `command` item it runs.
+    command: String,
     /// Its `run` item's key.
     item: String,
     /// What it is called.

@@ -20,6 +20,7 @@ fn subjects() -> Subjects {
             ("tune-enemy".to_string(), vec!["artist".to_string()]),
             ("lay-out-level".to_string(), vec!["mapper".to_string()]),
         ],
+        links: BTreeMap::new(),
     }
 }
 
@@ -40,6 +41,7 @@ components:
   - slot: list
     component: view.table
     bind: { items: [enemy] }
+    props: { sheet: art/sheet.png }
     controllers: [{ pack: ctl.select, into: picked }]
   - slot: fields
     component: view.field_grid
@@ -247,12 +249,38 @@ components:
     component: view.table
     bind: { linked: [\"enemy/a\", friends] }
     controllers: [ctl.field_edit]
+  - slot: f
+    component: view.table
+    bind: { linked: [$ghost, friends] }
+    controllers: [ctl.field_edit]
 ";
 
 #[test]
 fn a_part_bound_to_nothing_known_edits_no_kind() {
     let spec = panel_spec::yaml::parse_panel(ODD).unwrap();
-    let (edited, started) = reach(&Catalog::builtin(), &spec);
-    assert_eq!(edited, BTreeSet::from(["enemy".to_string()]));
+    // The linked items are of the kind the link points at, not the
+    // enemy's.
+    let links = BTreeMap::from([(
+        ("enemy".to_string(), "friends".to_string()),
+        "ally".to_string(),
+    )]);
+    let (edited, started) = reach(&Catalog::builtin(), &spec, &links);
+    assert_eq!(edited, BTreeSet::from(["ally".to_string()]));
     assert!(started.is_empty());
+    // A link no kind declares edits no kind.
+    let (edited, _) = reach(&Catalog::builtin(), &spec, &BTreeMap::new());
+    assert!(edited.is_empty());
+}
+
+#[test]
+fn a_file_is_named_only_as_a_whole_value_outside_titles_and_descriptions() {
+    let text = "panel_id: p\ntitle: art/a.png\ndescription: art/a.png\nlayout: main\n\
+        components:\n  - slot: main\n    component: view.table\n    \
+        props: { files: [metadata/art/a.png, art/b.png], n: 3 }\n";
+    assert!(
+        !names_file(text, "art/a.png"),
+        "a title, a description, a longer path"
+    );
+    assert!(names_file(text, "art/b.png"));
+    assert!(!names_file("- [not: a panel", "art/b.png"));
 }

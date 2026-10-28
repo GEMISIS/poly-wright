@@ -272,11 +272,7 @@ fn answer(site: &ContextSite, line: &str) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let access = match Run::open(site) {
-                Ok(run) if run.desk.slice.is_some() => Access::Slice,
-                Ok(run) if designs(&run.desk) => Access::Design,
-                _ => Access::Propose,
-            };
+            let access = Run::open(site).map_or(Access::Read, |run| access(&run.desk));
             Ok(json!({"tools": tool_specs(access)}))
         }
         "tools/call" => {
@@ -366,6 +362,11 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         Ok(run) => run,
         Err(error) => return refused(&error),
     };
+    let granted = access(&run.desk);
+    if !tool_names(granted).contains(&name) {
+        let why = format!("this run may not use {name}: it was not given that tool");
+        return refused(&PanelError::new(ErrorCode::OutOfScope, why));
+    }
     let outcome = match name {
         "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
         "find_items" => parse::<FindQuery>(args)
@@ -463,13 +464,9 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
 type Asked = (Mutation, OnDuplicate, Placement, String);
 
 /// The mutation the propose tool `name` asks for with `args`.
+/// A slice run is never answered one but `propose_annotate`: its access
+/// gives it no other ([`tool_names`]).
 fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
-    if run.desk.slice.is_some() && name != "propose_annotate" {
-        return Err(PanelError::new(
-            ErrorCode::OutOfScope,
-            format!("this run replaces its selection only: hand it back with {REPLACE_TOOL}"),
-        ));
-    }
     let placement = match args["placement"].as_str() {
         Some("review") => Placement::Review,
         Some("direct") => Placement::Direct,
@@ -488,11 +485,11 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
             path: field("path")?,
             value: args["value"].clone(),
         },
-        "propose_set_asset" => Mutation::SetAsset {
-            item: field("item")?,
-            slot: field("slot")?,
-            path: field("path")?,
-        },
+        "propose_set_asset" => {
+            let (item, slot, path) = (field("item")?, field("slot")?, field("path")?);
+            wrote(run, &path)?;
+            Mutation::SetAsset { item, slot, path }
+        }
         "propose_link" | "propose_unlink" => {
             let (from, link, to) = (field("from")?, field("link")?, field("to")?);
             match name == "propose_link" {
@@ -524,6 +521,33 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
         placement,
         note,
     ))
+}
+
+/// Whether the run wrote the file at the project path `path`: it is in
+/// its copy of the project, and not as the project has it. A slot is
+/// pointed only at a file the run made, never at another of the
+/// project's.
+fn wrote(run: &Run, path: &str) -> Result<(), PanelError> {
+    let at = panel_spec::path::ProjectPath::new(path)
+        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
+    let copy = run
+        .desk
+        .workspace
+        .as_deref()
+        .map(|copy| copy.join(at.as_str()))
+        .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+        .and_then(|file| std::fs::read(file).ok());
+    let project = run
+        .store
+        .root()
+        .and_then(|root| std::fs::read(root.join(at.as_str())).ok());
+    match copy {
+        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(()),
+        _ => Err(PanelError::new(
+            ErrorCode::OutOfScope,
+            format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
+        )),
+    }
 }
 
 /// The duplicate choice `value` names; ask when it names none.
@@ -659,6 +683,23 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
     Ok((file, errors))
 }
 
+/// What the run at `desk` may do, which both what the server lists and
+/// what it answers follow: a slice run replaces its selection, a panel
+/// designer's writes its panels, a run that may change nothing only reads
+/// (a read-only specialist's), and any other proposes.
+fn access(desk: &RunDesk) -> Access {
+    if desk.slice.is_some() {
+        return Access::Slice;
+    }
+    if designs(desk) {
+        return Access::Design;
+    }
+    match desk.scope == polywright_context::RunScope::default() {
+        true => Access::Read,
+        false => Access::Propose,
+    }
+}
+
 /// Whether `desk` is a panel designer's: it may write panels.
 fn designs(desk: &RunDesk) -> bool {
     !desk.panels.is_empty() || desk.new_panels > 0
@@ -747,6 +788,12 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 /// already is not looked at again.
 fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
     let id = string(args, "panel")?;
+    if !polywright_core::panel::valid_panel_id(&id) {
+        return Err(PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("{id:?} is not a panel id"),
+        ));
+    }
     let root = copy(run)?;
     let path = polywright_core::panel::panel_path(root, storage(&run.desk), &id);
     let text = std::fs::read_to_string(&path).map_err(|_| {

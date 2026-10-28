@@ -92,7 +92,7 @@ impl Duplicates {
     }
 
     /// Wait on the user's answer to `question`, which decides `envelope`.
-    fn ask(&self, question: QuestionId, envelope: Envelope) {
+    pub(crate) fn ask(&self, question: QuestionId, envelope: Envelope) {
         let mut waiting = self.lock();
         waiting.insert(question, envelope);
         self.save(&waiting);
@@ -104,6 +104,17 @@ impl Duplicates {
         let envelope = waiting.remove(question)?;
         self.save(&waiting);
         Some(envelope)
+    }
+
+    /// Forget the cards `run`'s creates asked, its task undone: answering
+    /// one makes nothing now.
+    pub(crate) fn forget_run(&self, run: &str) {
+        let mut waiting = self.lock();
+        let before = waiting.len();
+        waiting.retain(|_, envelope| !from_run(envelope, run));
+        if waiting.len() != before {
+            self.save(&waiting);
+        }
     }
 
     /// Whether `question` is a duplicate's decision card.
@@ -127,6 +138,25 @@ pub(crate) struct Settled {
     pub(crate) notes: Vec<String>,
     /// The versions the run's own changes left its items at.
     versions: RunVersions,
+}
+
+/// Whether `envelope` is a change `run` made: by its agent in it, from it,
+/// or placed from it.
+pub(crate) fn from_run(envelope: &Envelope, run: &str) -> bool {
+    let by = matches!(&envelope.actor, panel_spec::slice::Actor::Agent { run: Some(of), .. } if of == run);
+    let from = matches!(&envelope.origin, Origin::Run { id: of } | Origin::Placement { run: of } if of == run);
+    by || from
+}
+
+/// The card option an agent's `choice` for a possible duplicate names,
+/// which the card recommends; `None` for asking.
+fn hinted(choice: OnDuplicate) -> Option<usize> {
+    match choice {
+        OnDuplicate::Ask => None,
+        OnDuplicate::Reuse => Some(0),
+        OnDuplicate::Link { .. } => Some(1),
+        OnDuplicate::CreateAnyway => Some(2),
+    }
 }
 
 /// The decision card for `envelope`'s create, which may duplicate
@@ -162,7 +192,7 @@ pub(crate) fn duplicate_question(envelope: &Envelope, existing: &[String]) -> Qu
                     .to_string(),
             },
         ],
-        recommended: Some(0),
+        recommended: Some(hinted(envelope.on_duplicate).unwrap_or(0)),
         allow_free_text: false,
         long_answer: false,
         door: Door::TwoWay,
@@ -192,7 +222,7 @@ fn decided(candidates: &[polywright_context::registry::Candidate]) -> OnDuplicat
 }
 
 /// Whether `kind` is an agent's internal kind, which the user never sees.
-fn internal(store: &Store, kind: &str) -> bool {
+pub(crate) fn internal(store: &Store, kind: &str) -> bool {
     store
         .catalog()
         .ok()
@@ -352,8 +382,13 @@ impl Service {
                 return settled;
             }
         };
-        for entry in entries {
-            match entry {
+        // Each change leaves the staged file once it is placed, so placing
+        // again after a crash never places it twice; one the project
+        // couldn't be read or written for stays, to be placed again.
+        let mut rest: std::collections::VecDeque<Staged> = entries.into();
+        let mut kept: Vec<Staged> = Vec::new();
+        while let Some(entry) = rest.pop_front() {
+            let placed = match entry.clone() {
                 Staged::Proposal {
                     envelope,
                     placement,
@@ -373,20 +408,28 @@ impl Service {
                     actor,
                     origin,
                 } => self.place_record(*record, fed.map(|fed| *fed), (actor, origin), &mut settled),
+            };
+            if !placed {
+                kept.push(entry);
+            }
+            let left: Vec<Staged> = kept.iter().chain(&rest).cloned().collect();
+            if let Err(error) = staged.replace(&left) {
+                tracing::warn!(%error, %run, "a placed change could not be taken off the run's staged list");
             }
         }
-        if let Some(conversation) = conversation {
-            for question in &settled.asked {
-                self.ask_duplicate(conversation, question);
-            }
-        }
-        if let Err(error) = staged.clear() {
+        let cleared = match kept.is_empty() {
+            true => staged.clear(),
+            false => Ok(()),
+        };
+        if let Err(error) = cleared {
             tracing::warn!(%error, %run, "a placed run's staged folder could not be removed");
         }
         settled
     }
 
-    /// Place one proposal of `run`'s.
+    /// Place one proposal of `run`'s: whether it was settled (placed,
+    /// parked, asked about, held or refused for good), not left for another
+    /// try because the project couldn't be read or written.
     fn place_proposal(
         &self,
         run: &str,
@@ -395,31 +438,57 @@ impl Service {
         note: &str,
         conversation: Option<&ConversationId>,
         settled: &mut Settled,
-    ) {
+    ) -> bool {
         if placement == Placement::Review {
             return self.to_inbox(run, envelope, note, settled);
         }
         let store = self.model();
         let mut envelope = envelope;
         settled.versions.guard(&mut envelope);
-        match store.apply(envelope.clone()) {
+        // For a kind the user sees, a possible duplicate is theirs to
+        // settle: what the agent chose is only the card's recommendation.
+        let what = match &envelope.mutation {
+            Mutation::CreateItem { kind, .. } => Some((kind.clone(), envelope.on_duplicate)),
+            _ => None,
+        };
+        let hint = match what {
+            Some((kind, choice)) if choice != OnDuplicate::Ask && !internal(store, &kind) => {
+                Some(choice)
+            }
+            _ => None,
+        };
+        let applied = match hint {
+            Some(_) => store.apply(envelope.clone().on_duplicate(OnDuplicate::Ask)),
+            None => store.apply(envelope.clone()),
+        };
+        match applied {
             Ok(applied) => {
                 settled.versions.applied(&applied);
                 settled.applied.extend(applied.keys);
             }
             Err(Refusal::PossibleDuplicate { candidates }) => {
                 let kind = envelope.mutation.subject().to_owned();
-                match (envelope.on_duplicate, internal(store, &kind)) {
-                    (OnDuplicate::Ask, true) => {
+                match (envelope.on_duplicate, internal(store, &kind), conversation) {
+                    (OnDuplicate::Ask, true, _) => {
                         let decided = envelope.clone().on_duplicate(decided(&candidates));
-                        self.place_proposal(run, decided, placement, note, conversation, settled);
+                        return self.place_proposal(
+                            run,
+                            decided,
+                            placement,
+                            note,
+                            conversation,
+                            settled,
+                        );
                     }
-                    (_, _) if conversation.is_none() => self.to_inbox(run, envelope, note, settled),
-                    _ => {
+                    (_, _, None) => return self.to_inbox(run, envelope, note, settled),
+                    (_, _, Some(conversation)) => {
                         let keys: Vec<String> =
                             candidates.into_iter().map(|c| c.existing).collect();
                         let question = duplicate_question(&envelope, &keys);
+                        // Kept, then asked at once: the change leaves the
+                        // run's staged list only once both are done.
                         self.duplicates().ask(question.id.clone(), envelope);
+                        self.ask_duplicate(conversation, &question);
                         settled.asked.push(question);
                     }
                 }
@@ -435,20 +504,45 @@ impl Service {
                     current,
                 });
             }
+            Err(Refusal::Failed { message }) => {
+                settled.notes.push(format!(
+                    "A change to {} wasn't placed yet: {message}. It is placed when the task \
+                     lands again.",
+                    envelope.mutation.subject(),
+                ));
+                return false;
+            }
             Err(refusal) => settled.notes.push(format!(
                 "A change to {} wasn't placed: {}",
                 envelope.mutation.subject(),
                 refusal.panel_error().message
             )),
         }
+        true
     }
 
-    /// Put `envelope` in the outputs inbox, as `run`'s.
-    fn to_inbox(&self, run: &str, envelope: Envelope, note: &str, settled: &mut Settled) {
+    /// Put `envelope` in the outputs inbox, as `run`'s, guarded by the
+    /// version its item is at now when the run didn't pin one, so
+    /// accepting it later never writes over what changed since. Whether
+    /// it went in.
+    fn to_inbox(
+        &self,
+        run: &str,
+        mut envelope: Envelope,
+        note: &str,
+        settled: &mut Settled,
+    ) -> bool {
         let target = match &envelope.mutation {
             Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
             other => Some(other.subject().to_owned()),
         };
+        if envelope.base_version.is_none() {
+            envelope.base_version = target
+                .as_deref()
+                .and_then(|target| ItemKey::parse(target).ok())
+                .and_then(|key| self.model().backend().load_item(&key).ok().flatten())
+                .map(|record| record.version);
+        }
         let mut diff = diff(&envelope);
         if !note.is_empty() {
             diff = format!("{note}\n{diff}");
@@ -462,35 +556,46 @@ impl Service {
             created: Utc::now(),
         };
         match inbox::append(&self.project.root, &entry) {
-            Ok(()) => settled.inbox += 1,
-            Err(error) => settled
-                .notes
-                .push(format!("PolyWright couldn't add to the inbox: {error}")),
+            Ok(()) => {
+                settled.inbox += 1;
+                true
+            }
+            Err(error) => {
+                settled
+                    .notes
+                    .push(format!("PolyWright couldn't add to the inbox: {error}"));
+                false
+            }
         }
     }
 
     /// Save a whole record PolyWright made over `fed`, merging it with the
-    /// item's changes since when there are any.
+    /// item's changes since when there are any. Whether it was settled,
+    /// as for a proposal.
     fn place_record(
         &self,
         record: ItemRecord,
         fed: Option<ItemRecord>,
         (actor, origin): (panel_spec::slice::Actor, Origin),
         settled: &mut Settled,
-    ) {
+    ) -> bool {
         let store = self.model();
         let key = record.key().to_string();
         // A new item is made only if nothing took its key meanwhile.
         let base = Some(fed.as_ref().map_or(0, |fed| fed.version));
         let saved = store.apply_record(record.clone(), actor.clone(), origin.clone(), base);
         match saved {
-            Ok(applied) => return settled.applied.extend(applied.keys),
+            Ok(applied) => {
+                settled.applied.extend(applied.keys);
+                return true;
+            }
             Err(Refusal::Held { .. }) => {}
             Err(refusal) => {
-                return settled.notes.push(format!(
+                settled.notes.push(format!(
                     "{key} wasn't recorded: {}",
                     refusal.panel_error().message
                 ));
+                return !matches!(refusal, Refusal::Failed { .. });
             }
         }
         let current = ItemKey::parse(&key)
@@ -503,12 +608,13 @@ impl Service {
                 id: Some(record.id.0.clone()),
                 fields: record.fields.clone(),
             };
-            return settled.held.push(HeldPlacement {
+            settled.held.push(HeldPlacement {
                 key,
                 fed_version: 0,
                 proposal: Envelope::new(mutation, actor, origin),
                 current,
             });
+            return true;
         };
         let (merged, conflicts) = merged(&fed, &record, &theirs);
         if merged != theirs {
@@ -529,6 +635,7 @@ impl Service {
                 current: Some(theirs.clone()),
             });
         }
+        true
     }
 
     /// Place what `record`'s task staged, now that it landed: what went
@@ -552,17 +659,15 @@ impl Service {
     pub(crate) fn unplace_task(&self, record: &mut TaskRecord) {
         let store = self.model();
         let entries = store.log().entries().unwrap_or_default();
-        let undone: BTreeSet<u64> = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                polywright_context::log::Entry::Mutation(entry) => match entry.origin {
-                    Origin::Undo { seq } => Some(seq),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
+        let undone = polywright_core::timeline::undone(&entries);
         let run = &record.id.0;
+        // What still waits to be placed goes with it: its outputs in the
+        // inbox, its duplicate cards and its held changes.
+        let root = &self.project.root;
+        let forgotten = inbox::forget_run(root, run);
+        crate::panel_host::logged("taking an undone task's outputs from the inbox", forgotten);
+        self.duplicates().forget_run(run);
+        self.forget_held(run);
         let placed = entries.iter().rev().filter_map(|entry| match entry {
             polywright_context::log::Entry::Mutation(entry) if !undone.contains(&entry.seq) => {
                 match &entry.origin {
@@ -621,7 +726,7 @@ impl Service {
     }
 
     /// Ask `question` in `conversation`.
-    fn ask_duplicate(&self, id: &ConversationId, question: &Question) {
+    pub(crate) fn ask_duplicate(&self, id: &ConversationId, question: &Question) {
         let mut state = self.state();
         let conversation = crate::turn::conversation(&mut state, id);
         self.post(
@@ -645,7 +750,13 @@ impl Service {
         let Some(envelope) = self.duplicates().take(&question.id) else {
             return;
         };
-        let envelope = envelope.on_duplicate(choice_of(index));
+        // A merge the Project Agent asked about is made only on "Merge
+        // them"; a create is made as the user chose.
+        let envelope = match (&envelope.mutation, index) {
+            (Mutation::MergeItems { .. }, 0) => envelope,
+            (Mutation::MergeItems { .. }, _) => return,
+            _ => envelope.on_duplicate(choice_of(index)),
+        };
         if let Err(refusal) = self.model().apply(envelope) {
             self.warn(format!(
                 "That item couldn't be made: {}",

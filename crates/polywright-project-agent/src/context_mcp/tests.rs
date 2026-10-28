@@ -187,7 +187,8 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, tool_names(Access::Propose));
+    // With no desk yet, the reads only.
+    assert_eq!(names, tool_names(Access::Read));
     assert_eq!(answers[3]["error"]["code"], -32602);
     assert_eq!(answers[4]["error"]["code"], -32601);
     assert_eq!(answers[6]["error"]["code"], -32700);
@@ -630,10 +631,12 @@ fn a_slice_run_replaces_its_selection_and_nothing_else() {
     let (replaced, error) = f.call(REPLACE_TOOL, json!({"text": "Clos"}));
     assert!(!error, "{replaced}");
     assert_eq!(f.staged().len(), 3, "the note, the field and its mark");
+    // A second replacement would splice the same part over the first.
     assert_eq!(
-        f.refused(REPLACE_TOOL, json!({"rows": []})),
-        "ShapeMismatch"
+        f.refused(REPLACE_TOOL, json!({"text": "Late"})),
+        "OutOfScope"
     );
+    assert_eq!(f.staged().len(), 3);
 }
 
 /// A clean one-component spec of the panel `id`.
@@ -815,6 +818,12 @@ fn every_tool_names_the_argument_it_is_missing() {
         (LOOK_TOOL, &["panel"]),
     ];
     for (tool, fields) in tools {
+        // The look is a designer's.
+        f.desk(|desk| {
+            if tool == LOOK_TOOL {
+                desk.panels = vec!["shots".to_owned()];
+            }
+        });
         for missing in fields {
             let args: serde_json::Map<String, Value> = fields
                 .iter()
@@ -922,4 +931,96 @@ fn a_replacement_that_cannot_be_judged_or_staged_is_refused() {
         "OutOfScope"
     );
     assert!(f.staged().is_empty());
+}
+
+#[test]
+fn a_run_is_answered_only_the_tools_its_access_gives() {
+    let f = fixture();
+    // A read-only specialist's desk changes nothing: it is listed and
+    // answered the reads only.
+    f.desk(|desk| desk.scope = RunScope::default());
+    let listed = rpc(
+        &f.site,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+    );
+    let names: Vec<&str> = listed[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, READ_TOOLS);
+    let create = json!({"kind": "shot", "id": "two"});
+    assert_eq!(f.refused("propose_create", create), "OutOfScope");
+    assert!(f.staged().is_empty());
+    assert!(!f.call("find_items", json!({})).1);
+    // A run proposing may not look at panels; a designer may not propose.
+    f.desk(|_| {});
+    let look = json!({"panel": "shots"});
+    assert_eq!(f.refused(LOOK_TOOL, look), "OutOfScope");
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let create = json!({"kind": "shot", "id": "two"});
+    assert_eq!(f.refused("propose_create", create), "OutOfScope");
+    assert!(f.staged().is_empty());
+    // With no desk at all, only the reads are listed.
+    let desk = StagedRun::new(f.root(), &f.site.run).dir().join("run.json");
+    std::fs::remove_file(desk).unwrap();
+    let listed = rpc(
+        &f.site,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+    );
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn a_slot_is_pointed_only_at_a_file_the_run_wrote() {
+    let f = fixture();
+    f.desk(|_| {});
+    let set = |path: &str| json!({"item": "shot/opening", "slot": "frame", "path": path});
+    // The project's own file, which the run's copy holds unchanged.
+    std::fs::create_dir_all(f.workspace.path().join("art")).unwrap();
+    std::fs::write(f.workspace.path().join("art/mira.png"), png(2, 2)).unwrap();
+    assert_eq!(
+        f.refused("propose_set_asset", set("art/mira.png")),
+        "OutOfScope"
+    );
+    // One the project has and the copy doesn't, or a path out of it.
+    std::fs::write(f.root().join(".env"), "SECRET=1").unwrap();
+    assert_eq!(f.refused("propose_set_asset", set(".env")), "OutOfScope");
+    assert_eq!(
+        f.refused("propose_set_asset", set("../outside.png")),
+        "SchemaViolation"
+    );
+    // A link in the copy is not a file it wrote.
+    #[cfg(unix)]
+    {
+        let link = f.workspace.path().join("art/link.png");
+        std::os::unix::fs::symlink(f.root().join("art/mira.png"), link).unwrap();
+        assert_eq!(
+            f.refused("propose_set_asset", set("art/link.png")),
+            "OutOfScope"
+        );
+    }
+    // The same file changed by the run is its own.
+    std::fs::write(f.workspace.path().join("art/mira.png"), png(3, 3)).unwrap();
+    let (answer, error) = f.call("propose_set_asset", set("art/mira.png"));
+    assert!(!error, "{answer}");
+    // With no copy, nothing was written.
+    f.desk(|desk| desk.workspace = None);
+    assert_eq!(
+        f.refused("propose_set_asset", set("art/mira.png")),
+        "OutOfScope"
+    );
+    assert!(f.staged().len() == 1);
+}
+
+#[test]
+fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
+    let f = fixture();
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let outside = f.workspace.path().join("x.yaml");
+    std::fs::write(&outside, spec("x")).unwrap();
+    let args = json!({"panel": "../../x"});
+    assert_eq!(f.refused(LOOK_TOOL, args), "SchemaViolation");
+    assert!(!f.workspace.path().join("x.request.json").exists());
 }

@@ -32,6 +32,34 @@ fn set(seq: u64, origin: Origin) -> Entry {
 }
 
 #[test]
+fn an_undo_undone_puts_back_what_it_undid() {
+    let panel = Origin::Panel {
+        id: "notes".to_owned(),
+    };
+    // #5 undone by #9, #9 undone by #10: #5 is back.
+    let mut entries = vec![
+        set(5, panel.clone()),
+        set(9, Origin::Undo { seq: 5 }),
+        set(10, Origin::Undo { seq: 9 }),
+    ];
+    let line = timeline(&entries);
+    let state = |line: &[TimelineEntry], seq: u64| {
+        line.iter().find(|entry| entry.seq == seq).unwrap().undone
+    };
+    assert!(!state(&line, 5), "back in effect");
+    assert!(line.iter().find(|e| e.seq == 5).unwrap().undoable());
+    assert!(state(&line, 9));
+    assert!(!state(&line, 10));
+    // Undoing #10 takes #9's undo back, so #5 is out again.
+    entries.push(set(11, Origin::Undo { seq: 10 }));
+    let line = timeline(&entries);
+    assert!(state(&line, 5));
+    assert!(!state(&line, 9));
+    assert!(state(&line, 10));
+    assert_eq!(undone(&entries), HashSet::from([5, 10]));
+}
+
+#[test]
 fn the_timeline_is_newest_first_and_knows_what_was_undone() {
     let panel = Origin::Panel {
         id: "notes".to_owned(),

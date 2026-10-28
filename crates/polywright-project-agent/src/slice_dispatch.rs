@@ -22,7 +22,7 @@ use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::slice::{EditLayer, LayerKind, Mutation, Region};
 use polywright_context::item::ItemRecord;
 use polywright_context::kind::KindCatalog;
-use polywright_context::stage::SliceScope;
+use polywright_context::stage::{SliceScope, Staged};
 use serde_json::{Value, json};
 
 use crate::context_mcp::Run;
@@ -95,6 +95,28 @@ pub(crate) fn replacement(run: &Run, args: &Value) -> Result<Replacement, PanelE
             "this run has no selection to replace: propose changes with the other tools",
         )
     })?;
+    // One replacement per selection: a second would splice the same
+    // part again, over the first.
+    let replaced = run
+        .staged
+        .entries()
+        .unwrap_or_default()
+        .into_iter()
+        .any(|staged| {
+            matches!(
+                staged,
+                Staged::Proposal {
+                    selection: Some(_),
+                    ..
+                }
+            )
+        });
+    if replaced {
+        return Err(PanelError::new(
+            ErrorCode::OutOfScope,
+            "the selection was replaced already: a run hands back one replacement",
+        ));
+    }
     let note = args["note"].as_str().map_or_else(
         || format!("{} replaced this part", run.desk.agent),
         str::to_owned,
@@ -189,6 +211,17 @@ fn spliced(
                 format!("there is no item {key}"),
             )
         })?;
+    // The selection was made on the item as the run was given it: one
+    // changed since would be spliced at the wrong place.
+    if run.desk.fed.get(&slice.item) != Some(&record.version) {
+        return Err(PanelError::new(
+            ErrorCode::MutationNotPermitted,
+            format!(
+                "{key} changed since the selection was made, so it no longer lines up: nothing \
+                 was replaced"
+            ),
+        ));
+    }
     let fields = Value::Object(record.fields);
     let now = fields.pointer(field).cloned().unwrap_or(Value::Null);
     let value = match (&slice.region, now) {
@@ -224,7 +257,15 @@ fn spliced(
                 *row1 as usize,
                 *col1 as usize,
             );
-            let want = (row1 + 1 - row0, col1 + 1 - col0);
+            let size = |from: usize, to: usize| to.checked_sub(from).map(|span| span + 1);
+            let (Some(rows_wanted), Some(cols_wanted)) = (size(row0, row1), size(col0, col1))
+            else {
+                return Err(mismatch(
+                    "a selection whose first cell comes before its last".to_owned(),
+                    format!("{row0},{col0} to {row1},{col1}"),
+                ));
+            };
+            let want = (rows_wanted, cols_wanted);
             let given: Vec<Vec<Value>> = args["rows"]
                 .as_array()
                 .into_iter()

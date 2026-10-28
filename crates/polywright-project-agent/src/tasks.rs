@@ -859,6 +859,11 @@ impl Service {
                 self.filed(&record, &result);
             }
             self.designer_finished(&record);
+            // A panel's heavy step waits for its media reader's answer.
+            self.heavy_ended(&TaskRecord {
+                result: Some(result.clone()),
+                ..record.clone()
+            });
             self.setup_task_ended(&record);
             self.offer_panel_update();
             return;

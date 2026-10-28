@@ -4,6 +4,8 @@
 //! every task landing, each with what it did in words, and whether it was
 //! undone since.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use panel_spec::slice::{Mutation, Origin};
 use polywright_context::log::{Entry, actor_name};
@@ -54,19 +56,42 @@ impl TimelineEntry {
     }
 }
 
+/// The entries of `entries` (the log, oldest first) no longer in effect:
+/// each an undo undid, unless that undo was undone in turn, which puts it
+/// back (and its own undo out again, down the chain).
+pub fn undone(entries: &[Entry]) -> HashSet<u64> {
+    let mut undid: HashMap<u64, u64> = HashMap::new();
+    let mut undone = HashSet::new();
+    for entry in entries {
+        let target = match entry {
+            Entry::Mutation(entry) => match entry.origin {
+                Origin::Undo { seq } => seq,
+                _ => continue,
+            },
+            Entry::LandingUndone(entry) => entry.of,
+            Entry::Landed(_) => continue,
+        };
+        undid.insert(entry.seq(), target);
+        // The target goes out; what it undid, if it was an undo, comes
+        // back; what that undid goes out again; and so on.
+        let (mut seq, mut out) = (target, true);
+        loop {
+            match out {
+                true => undone.insert(seq),
+                false => undone.remove(&seq),
+            };
+            let Some(next) = undid.get(&seq) else {
+                break;
+            };
+            (seq, out) = (*next, !out);
+        }
+    }
+    undone
+}
+
 /// `entries` (the log, oldest first) as History's timeline, newest first.
 pub fn timeline(entries: &[Entry]) -> Vec<TimelineEntry> {
-    let undone: Vec<u64> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Mutation(entry) => match entry.origin {
-                Origin::Undo { seq } => Some(seq),
-                _ => None,
-            },
-            Entry::LandingUndone(entry) => Some(entry.of),
-            Entry::Landed(_) => None,
-        })
-        .collect();
+    let undone = undone(entries);
     let mut out: Vec<TimelineEntry> = entries
         .iter()
         .map(|entry| {

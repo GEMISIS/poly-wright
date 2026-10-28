@@ -143,7 +143,7 @@ impl Service {
                 .and_then(|args: FindItemsArgs| self.find_items_call(&args))
                 .map(Some),
             MERGE_ITEMS => tools::parse(name, args, schema)
-                .and_then(|args: MergeItemsArgs| self.merge_items_call(&args))
+                .and_then(|args: MergeItemsArgs| self.merge_items_call(id, &args))
                 .map(Some),
             PLACE_OUTPUT => tools::parse(name, args, schema)
                 .and_then(|args: PlaceOutputArgs| self.place_output_call(&args))
