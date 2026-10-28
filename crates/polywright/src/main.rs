@@ -37,7 +37,7 @@ use polywright_landing::FsLander;
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{LiveGpu, PanelValidator, ServiceParts};
+use polywright_project_agent::{LiveGpu, ServiceParts};
 use polywright_ui::{
     APP_ID, APP_NAME, LaunchConfig, NativeMenu, Notification, Notifier, PolyWrightApp, Services,
     WebPanels, native_options,
@@ -96,13 +96,6 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         wait: &wait,
         wake: bell.repaint(),
         spawn_app: &polywright::surface_test::spawn_app,
-        panel_validator: &|| {
-            let (validate, runner) = panel_validator();
-            (
-                validate,
-                Some(runner as Arc<dyn pipeui_core::host::TransformRunner>),
-            )
-        },
     };
     run_from(std::env::args_os().collect(), host)
 }
@@ -141,24 +134,9 @@ impl SandboxTools for SystemSandboxTools {
     }
 }
 
-/// How panels are checked: `pipeui_core::check` over PolyWright's catalog,
-/// running inline transform tests on the wasm runner it hands back too.
-fn panel_validator() -> (PanelValidator, Arc<pipeui_wasm::WasmRunner>) {
-    let transforms = Arc::new(pipeui_wasm::WasmRunner::new(
-        pipeui_wasm::RunnerOptions::default(),
-    ));
-    let catalog = polywright_core::pipe_catalog::catalog();
-    let checker = Arc::clone(&transforms);
-    let validate_panel: PanelValidator = Arc::new(move |document, assets| {
-        pipeui_core::check(document, &catalog, assets, Some(checker.as_ref()))
-    });
-    (validate_panel, transforms)
-}
-
-/// The real service parts for `project`, in `profile`, drawing built panels
+/// The real service parts for `project`, in `profile`, drawing written panels
 /// on the window's GPU in `live_gpu` when it shares one.
 fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>) -> ServiceParts {
-    let (validate_panel, transforms) = panel_validator();
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),
@@ -172,8 +150,6 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
             Arc::new(MetaReasoner::new(credentials, settings, base_url))
         },
         catalog: &polywright_agents::catalog,
-        validate_panel,
-        transforms,
         surroundings: Surroundings {
             home: dirs::home_dir(),
             projects: profile.projects_folder(),

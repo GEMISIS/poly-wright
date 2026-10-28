@@ -80,7 +80,7 @@ pub(crate) fn show_graph(ui: &mut Ui, key: Id, graph: &Value, height: u32) -> Op
 /// paths under `root`. Returns what the user asked to open this frame.
 /// Panics when `element` doesn't compile.
 fn show_element(ui: &mut Ui, key: Id, element: &Value) -> Vec<OpenRequest> {
-    let catalog = polywright_core::pipe_catalog::catalog();
+    let catalog = polywright_core::open_targets::catalog();
     let events = show_panel(ui, key, &document(element), &[]);
     let targets = catalog.open_targets();
     let opened = events.into_iter().filter(|event| event.port == "open");
@@ -99,7 +99,7 @@ fn show_panel(
     doc: &Value,
     values: &[(&str, &str, Payload)],
 ) -> Vec<ElementEvent> {
-    let catalog = polywright_core::pipe_catalog::catalog();
+    let catalog = polywright_core::open_targets::catalog();
     let kept: Kept = ui.data_mut(|data| data.get_temp_mut_or_default::<Kept>(key).clone());
     // Only this frame's drawing holds it, so it is never busy; when it is,
     // the element waits a frame rather than the window.

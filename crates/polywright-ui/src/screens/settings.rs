@@ -91,7 +91,7 @@ impl SettingsSection {
     }
 
     /// What a panel's `open` request calls it, one of
-    /// [`polywright_core::pipe_catalog::SETTINGS_SECTIONS`].
+    /// [`polywright_core::open_targets::SETTINGS_SECTIONS`].
     pub(crate) fn slug(self) -> &'static str {
         match self {
             Self::General => "general",

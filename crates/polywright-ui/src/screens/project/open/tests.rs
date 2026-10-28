@@ -148,7 +148,7 @@ fn settings_open_at_the_section_named() {
     open_all(&mut parts, &project, &[json!({"target": "settings"})]);
     assert_eq!(parts.ui_state.open_settings, Some(SettingsSection::General));
     let slugs: Vec<&str> = SettingsSection::ALL.iter().map(|s| s.slug()).collect();
-    assert_eq!(slugs, polywright_core::pipe_catalog::SETTINGS_SECTIONS);
+    assert_eq!(slugs, polywright_core::open_targets::SETTINGS_SECTIONS);
     for section in SettingsSection::ALL {
         assert_eq!(SettingsSection::from_slug(section.slug()), Some(section));
     }

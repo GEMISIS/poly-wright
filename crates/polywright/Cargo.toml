@@ -41,16 +41,15 @@ polywright-agents = { workspace = true }
 polywright-project-agent = { workspace = true }
 # The real lander: tasks' workspaces and what landed, in the data folder.
 polywright-landing = { workspace = true }
-# The panel checker the composition root hands the service: pipeui's
-# compiler over PolyWright's catalog, with the wasm transform runner.
-pipeui-core = { workspace = true }
-pipeui-wasm = { workspace = true }
 # `surface-test`: the live view protocol's conformance harness, and the GPU
 # profiles it and the window's live views use.
 pipeui-surface = { workspace = true }
 pipeui-sys = { workspace = true }
-# Built panels drawn off screen for their visual check: pipeui's egui
-# renderer, rendered by eframe's wgpu, read back as PNG.
+# Written panels drawn off screen for their visual check: their specs,
+# laid out by panel-egui (on pipeui-egui's scrolling page), rendered by
+# eframe's wgpu, read back as PNG.
+panel-spec = { workspace = true }
+panel-egui = { workspace = true }
 pipeui-egui = { workspace = true }
 image = { workspace = true }
 eframe = { workspace = true }
