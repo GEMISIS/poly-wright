@@ -337,7 +337,7 @@ fn a_cell_is_where_the_index_says_in_the_sheet() {
     assert_eq!(sized[0].cells, vec![[0, 0, 4, 4]]);
     // A cell no wider or taller than nothing, or with no height to take.
     let flat = states_of(&json!({"frame_size": "4x4", "states": [
-        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 0}, {"x": 0, "y": 0, "h": 0}]},
+        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 0}, {"x": 0, "y": 0, "h": 0}, {"y": 0}]},
     ]}));
     assert!(flat.is_empty());
     let no_size =
