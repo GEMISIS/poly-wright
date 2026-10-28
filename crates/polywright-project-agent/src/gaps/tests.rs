@@ -670,7 +670,10 @@ fn the_notice_says_what_is_uncovered_apart_from_what_is_not_made_yet() {
     let unit = crate::tests::support::Rig::new(Vec::new()).unit();
     let home = ConversationId("conv_home".to_string());
     let fresh = unit.service.fresh(&home, ConversationKind::ProjectAgent);
-    unit.service.state().conversations.insert(home.clone(), fresh);
+    unit.service
+        .state()
+        .conversations
+        .insert(home.clone(), fresh);
     let said = |found: &[&str]| {
         let found: Vec<String> = found.iter().map(|line| line.to_string()).collect();
         unit.service.gap_notice(&home, &found);

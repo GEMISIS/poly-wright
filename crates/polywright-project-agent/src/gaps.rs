@@ -297,14 +297,17 @@ fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option
         let packs = spec.header.iter().chain(&spec.components);
         let mut packs = packs.flat_map(|instance| &instance.controllers);
         let found = packs.find(|pack| {
-            let aimed = pack.param_str("item").is_some_and(|aim| match aim.strip_prefix('$') {
-                Some(selection) => spec
-                    .selections
-                    .get(selection)
-                    .and_then(|selection| selection.kind.as_deref())
-                    == Some(kind),
-                None => aim == item,
-            });
+            let aimed = pack
+                .param_str("item")
+                .is_some_and(|aim| match aim.strip_prefix('$') {
+                    Some(selection) => {
+                        spec.selections
+                            .get(selection)
+                            .and_then(|selection| selection.kind.as_deref())
+                            == Some(kind)
+                    }
+                    None => aim == item,
+                });
             let slot = pack.param_str("slot").is_none_or(|slot| slot == part);
             pack.id == INVOKE && aimed && slot
         })?;

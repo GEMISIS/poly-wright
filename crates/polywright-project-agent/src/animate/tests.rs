@@ -477,3 +477,57 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
     assert!(hides("states", "reference") && hides("states", "items"));
     assert!(!hides("report", "worker_results") && hides("report", "frames"));
 }
+
+/// The regions stage `name` of `graph` shows its model.
+fn shown(graph: &Value, name: &str) -> Vec<String> {
+    let hidden = stage(graph, name)["hide"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .filter(|name| !hidden.contains(&json!(name)))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone() {
+    // Live run 5: the Pixel Artist's brief stage plans on Wonder, so every
+    // load and keep stage of the frame loop ran on Wonder too, seeing the
+    // key pose, the frame before and the frames region: about 37K prompt
+    // tokens a load visit, $0.28 a frame for a $0.01 picture.
+    let design: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/pixel_artist_graph.json")).unwrap();
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0",
+        "the one open step keeps the design's model"
+    );
+    for name in [
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "keep_key",
+        "states",
+        "report",
+    ] {
+        assert_eq!(
+            stage(&graph, name)["model"]["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+    }
+    assert_eq!(shown(&graph, "load_walk_left"), ["task", "conversation"]);
+    for name in ["keep_walk_left", "done_walk_left", "keep_key"] {
+        assert_eq!(shown(&graph, name), ["conversation"], "{name}");
+    }
+    // The picture stage still sees the brief, the references and its
+    // reference frames, and nothing of the task's context.
+    let draw = shown(&graph, "draw_walk_left");
+    assert_eq!(draw, ["artwork", "brief", "reference"]);
+}

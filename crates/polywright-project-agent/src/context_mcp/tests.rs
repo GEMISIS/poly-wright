@@ -777,9 +777,15 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     assert_eq!(noted["next"], APPLY_NOTES, "{noted}");
     assert_eq!(written["next"], APPLY_NOTES, "{written}");
     let next = unwritten["next"].as_str().unwrap();
-    assert!(next.starts_with("Make exactly the suggested edits"), "{next}");
+    assert!(
+        next.starts_with("Make exactly the suggested edits"),
+        "{next}"
+    );
     assert!(next.ends_with(ALSO_NOTES), "{next}");
-    assert!(checked.get("next").is_none(), "no notes, nothing to say: {checked}");
+    assert!(
+        checked.get("next").is_none(),
+        "no notes, nothing to say: {checked}"
+    );
     // A string with `: ` left unquoted is told to quote it.
     let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
     let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
