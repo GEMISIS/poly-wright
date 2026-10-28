@@ -18,6 +18,8 @@ pub const MAX_HEIGHT: f32 = 480.0;
 pub const MIN_HEIGHT: f32 = 140.0;
 /// The most a diagram zooms in, and the least it zooms out.
 pub const ZOOM: (f32, f32) = (0.25, 4.0);
+/// The space between the canvas's edge and the diagram.
+pub const MARGIN: f32 = 12.0;
 /// A node's least width and its height with one line.
 pub const NODE: (f32, f32) = (84.0, 34.0);
 
@@ -55,15 +57,31 @@ fn measured(ui: &Ui, theme: &Theme, what: Measure<'_>) -> Size {
                 .subtitle()
                 .map_or(0.0, |text| fit::natural(ui, text, small.clone()));
             let rows = if node.subtitle().is_some() { 2.0 } else { 1.0 };
-            Size::new(
-                (wide.max(sub) + 28.0).max(NODE.0).min(240.0),
-                NODE.1 + (rows - 1.0) * 16.0,
-            )
+            let text = wide.max(sub);
+            let height = NODE.1 + (rows - 1.0) * 16.0;
+            match node.shape {
+                Shape::Diamond => diamond(text, height),
+                _ => Size::new((text + 28.0).max(NODE.0).min(240.0), height),
+            }
         }
         Measure::EdgeLabel(text) => Size::new(fit::natural(ui, text, small) + 10.0, 18.0),
         Measure::Title(text) => Size::new(fit::natural(ui, text, body) + 8.0, 18.0),
     }
 }
+
+/// A diamond around a text `text` wide in a node `height` tall: its text
+/// must sit inside its outline, clear of the edges meeting its tips. A
+/// box `w` by `h` fits in a diamond `W` by `H` when `w/W + h/H <= 1`;
+/// the diamond is made half as tall again, and as wide as that leaves.
+pub fn diamond(text: f32, height: f32) -> Size {
+    let tall = height * 1.5;
+    let inner = (text + DIAMOND_PAD, height - 12.0);
+    let wide = inner.0 / (1.0 - inner.1 / tall);
+    Size::new(wide.max(NODE.0).min(320.0), tall)
+}
+
+/// The room a diamond leaves either side of its text.
+pub const DIAMOND_PAD: f32 = 12.0;
 
 /// The color a tone gives a node, over the theme.
 fn tone(theme: &Theme, tone: Option<Tone>) -> Option<Color32> {
@@ -90,7 +108,8 @@ pub fn draw(
     let layout = pipeui_graph::layout(chart, &|what| measured(ui, theme, what));
     let width = ui.available_width();
     let (pan, zoom) = view_of(state);
-    let fit_scale = (width / layout.size.width.max(1.0)).min(1.0);
+    // The diagram fits inside the canvas's margin on both sides.
+    let fit_scale = ((width - 2.0 * MARGIN) / layout.size.width.max(1.0)).clamp(0.0, 1.0);
     let scale = fit_scale * zoom;
     let natural_height = layout.size.height * scale;
     let height = if cx.needs.navigate {
@@ -123,7 +142,17 @@ pub fn draw(
     }
     let painter = ui.painter().with_clip_rect(canvas);
     painter.rect_filled(canvas, theme.radius, theme.inset);
-    let origin = canvas.min + vec2(pan[0], pan[1]) + vec2(8.0, 8.0);
+    painter.rect_stroke(
+        canvas,
+        theme.radius,
+        Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
+    // Centered in the canvas while it fits, then where the user panned it.
+    let drawn = vec2(layout.size.width, layout.size.height) * scale;
+    let room = canvas.size() - vec2(2.0 * MARGIN, 2.0 * MARGIN);
+    let centered = ((room - drawn) / 2.0).max(vec2(0.0, 0.0));
+    let origin = canvas.min + vec2(pan[0], pan[1]) + vec2(MARGIN, MARGIN) + centered;
     let at =
         |point: pipeui_graph::Point| -> Pos2 { origin + vec2(point.x * scale, point.y * scale) };
     for (index, frame) in layout.subgraphs.iter().enumerate() {

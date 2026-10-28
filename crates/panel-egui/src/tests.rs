@@ -469,6 +469,7 @@ pub(crate) struct ViewBench {
     pub responses: Vec<ViewResponse>,
     pub region: Option<panel_spec::slice::Region>,
     pub playback: panel_spec::slice::Playback,
+    pub fill: bool,
 }
 
 impl ViewBench {
@@ -484,6 +485,7 @@ impl ViewBench {
             responses: Vec::new(),
             region: None,
             playback: Default::default(),
+            fill: false,
         }
     }
 
@@ -517,6 +519,7 @@ pub(crate) fn view_harness(
                     empty_hint: "Nothing here",
                     region: bench.region.as_ref(),
                     playback: bench.playback,
+                    fill: bench.fill,
                 };
                 let props = Props::new(&bench.props);
                 let response = view.render(ui, &cx, &bench.slice, &props, &mut bench.state);

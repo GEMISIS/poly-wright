@@ -270,14 +270,6 @@ pub(crate) fn look(p: &Palette, variant: Variant, enabled: bool) -> Look {
             border_hover: clear,
             text: p.on_accent,
         },
-        (Variant::Primary, false) => Look {
-            fill: p.accent.gamma_multiply(0.35),
-            hover: p.accent.gamma_multiply(0.35),
-            press: p.accent.gamma_multiply(0.35),
-            border: clear,
-            border_hover: clear,
-            text: p.on_accent.gamma_multiply(0.75),
-        },
         (Variant::Secondary, true) => Look {
             fill: p.raised,
             hover: p.raised_hover,
@@ -302,7 +294,9 @@ pub(crate) fn look(p: &Palette, variant: Variant, enabled: bool) -> Look {
             border_hover: clear,
             text: p.danger,
         },
-        (Variant::Secondary, false) => Look {
+        // A disabled primary button is a quiet neutral one, as on macOS: a
+        // faded accent left white text on a pale tint nobody could read.
+        (Variant::Primary | Variant::Secondary, false) => Look {
             fill: p.raised,
             hover: p.raised,
             press: p.raised,

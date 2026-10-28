@@ -32,6 +32,7 @@ pub(crate) fn show_chart(ui: &mut Ui, key: Id, chart: &Flowchart) -> Option<Stri
         empty_hint: "",
         region: None,
         playback: Default::default(),
+        fill: false,
     };
     let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
     let mut state = Value::Null;

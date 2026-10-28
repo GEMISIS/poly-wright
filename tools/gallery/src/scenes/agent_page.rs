@@ -174,7 +174,7 @@ fn page(stage: &mut Stage) {
 
 fn page_stage(stage: &mut Stage) {
     page(stage);
-    stage.harness.get_by_label("Node Generate").click();
+    stage.click("Generate");
     stage.settle();
 }
 

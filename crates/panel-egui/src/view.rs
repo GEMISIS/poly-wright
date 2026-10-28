@@ -188,6 +188,10 @@ pub struct ViewCx<'a> {
     pub region: Option<&'a Region>,
     /// Where its playhead is now (advancing while it plays).
     pub playback: Playback,
+    /// Whether it is alone in a pane with an end and should take the
+    /// room's height (a list running to the pane's bottom); else it takes
+    /// what it needs and shares the room with what is beside it.
+    pub fill: bool,
 }
 
 /// A component instance's `props:` map, with typed readers.

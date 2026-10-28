@@ -31,6 +31,27 @@ pub const MIN_PANE: f32 = 220.0;
 /// The narrowest a cell of a grid gets.
 pub const MIN_CELL: f32 = 220.0;
 
+/// The width a side-by-side pane is given before the other gets less:
+/// a list of rows reads poorly narrower than this.
+pub const COMFORTABLE_PANE: f32 = 320.0;
+/// What side-by-side panes leave under them, for their cards' edges.
+pub const PANE_INSET: f32 = 4.0;
+/// The shortest a room is for each side-by-side pane to scroll on its own;
+/// in less, the panes take their natural height in the panel's scroll.
+pub const MIN_PANE_HEIGHT: f32 = 240.0;
+
+/// The widths of a horizontal split's two panes in `total` with `gap`
+/// between, `ratio` going to the first: a pane short of
+/// [`COMFORTABLE_PANE`] takes it from the other while that one keeps as
+/// much.
+pub fn pane_widths(total: f32, gap: f32, ratio: f32) -> (f32, f32) {
+    let room = total - gap;
+    let first = room * ratio.clamp(0.1, 0.9);
+    let comfortable = COMFORTABLE_PANE.min(room / 2.0);
+    let first = first.clamp(comfortable, (room - comfortable).max(comfortable));
+    (first, room - first)
+}
+
 /// How many columns of at least `least` fit in `width` with `gap`
 /// between, at most `asked`, at least one.
 pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize {
@@ -119,14 +140,29 @@ impl PanelView {
         theme: &Theme,
         out: &mut FrameOutput,
     ) {
+        self.slot_filling(ui, host, slot, theme, false, out);
+    }
+
+    /// The components that fill `slot`, stacked; with `fill`, a lone one
+    /// takes the room's height.
+    fn slot_filling(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        slot: &str,
+        theme: &Theme,
+        fill: bool,
+        out: &mut FrameOutput,
+    ) {
         let here: Vec<Arc<Instance>> = self
             .instances
             .iter()
             .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
             .cloned()
             .collect();
+        let fill = fill && here.len() == 1;
         for instance in &here {
-            self.instance(ui, host, instance, theme, true, out);
+            self.framed(ui, host, instance, theme, fill, out);
         }
     }
 
@@ -142,9 +178,7 @@ impl PanelView {
     ) {
         let gap = theme.group_gap;
         let total = ui.available_width();
-        let ratio = split.ratio.clamp(0.1, 0.9) as f32;
-        let first = (total - gap) * ratio;
-        let second = total - gap - first;
+        let (first, second) = pane_widths(total, gap, split.ratio as f32);
         let side_by_side =
             split.direction == Direction::Horizontal && first >= MIN_PANE && second >= MIN_PANE;
         if !side_by_side {
@@ -154,8 +188,13 @@ impl PanelView {
         }
         // Each pane gets the room's height, as a single slot would: a
         // pane given none squeezes its scrolling views (a text editor, a
-        // long table) to their least.
-        let room = ui.available_height();
+        // long table) to their least. With room enough, each pane scrolls
+        // on its own, so a long detail never pushes the list (or its own
+        // controls) out of the window.
+        // A hair is left under the panes so their cards' bottom edges
+        // show inside the panel's own scroll.
+        let room = ui.available_height() - PANE_INSET;
+        let own_scroll = room.is_finite() && room >= MIN_PANE_HEIGHT;
         // Each pane is placed at its own left edge and clipped to its own
         // width: a pane whose content can't shrink to fit (a strip of
         // frames, a row of buttons) is cut at its edge, never pushing the
@@ -180,20 +219,43 @@ impl PanelView {
                 clip.y_range(),
             ));
             pane.set_width(width);
-            self.layout(
-                &mut pane,
-                host,
-                layout,
-                &format!("{path}/{step}"),
-                theme,
-                out,
-            );
+            let here = format!("{path}/{step}");
+            if own_scroll {
+                egui::ScrollArea::vertical()
+                    .id_salt(("pane", &here))
+                    .max_height(room)
+                    .auto_shrink([false, true])
+                    .show(&mut pane, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.pane(ui, host, layout, &here, theme, out);
+                    });
+            } else {
+                self.pane(&mut pane, host, layout, &here, theme, out);
+            }
             bottom = bottom.max(pane.min_rect().bottom());
         }
         ui.advance_cursor_after_rect(egui::Rect::from_min_max(
             top,
             egui::pos2(top.x + total, bottom),
         ));
+    }
+
+    /// One pane of a side-by-side split: a lone component in it fills the
+    /// pane's height (a list runs to the bottom); anything else is laid
+    /// out as usual.
+    fn pane(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        layout: &Layout,
+        path: &str,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        match layout {
+            Layout::Single(slot) => self.slot_filling(ui, host, slot, theme, true, out),
+            _ => self.layout(ui, host, layout, path, theme, out),
+        }
     }
 
     /// A row of tabs over the selected one's content.
@@ -281,12 +343,31 @@ impl PanelView {
         out: &mut FrameOutput,
     ) {
         if framed {
-            card(ui, theme, |ui| {
-                self.instance_body(ui, host, instance, theme, out)
-            });
+            self.framed(ui, host, instance, theme, false, out);
         } else {
-            self.instance_body(ui, host, instance, theme, out);
+            self.instance_body(ui, host, instance, theme, false, out);
         }
+    }
+
+    /// An instance on a card; with `fill`, the card and the view in it
+    /// take the room's height.
+    fn framed(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        instance: &Arc<Instance>,
+        theme: &Theme,
+        fill: bool,
+        out: &mut FrameOutput,
+    ) {
+        card(ui, theme, |ui| {
+            if fill {
+                // What is left of the room, inside the card's padding.
+                let left = ui.available_height() - theme.card_padding * 2.0 - 2.0;
+                ui.set_min_height(left.max(0.0));
+            }
+            self.instance_body(ui, host, instance, theme, fill, out);
+        });
     }
 
     /// The inside of an instance.
@@ -296,6 +377,7 @@ impl PanelView {
         host: &dyn PanelHost,
         instance: &Arc<Instance>,
         theme: &Theme,
+        fill: bool,
         out: &mut FrameOutput,
     ) {
         ui.push_id(&instance.id, |ui| {
@@ -344,8 +426,49 @@ impl PanelView {
                 ui.ctx().request_repaint();
             }
             let binding = instance.binding.as_ref();
+            let wanted: Vec<usize> = instance
+                .packs
+                .iter()
+                .enumerate()
+                .filter(|(_, attached)| {
+                    let cx = PackCx {
+                        theme,
+                        host,
+                        instance: &instance.id,
+                        id: id.with(&attached.spec.id),
+                        attached: &attached.pack,
+                        decls: &self.spec.selections,
+                        binding,
+                        playback,
+                    };
+                    registry
+                        .pack_or_none(&attached.spec.id)
+                        .has_affordances(&cx, &slice)
+                })
+                .map(|(at, _)| at)
+                .collect();
+            // A view filling its pane leaves the packs' controls under it
+            // in view: with any, it takes what it needs instead.
+            let fill = fill && wanted.is_empty();
             let mut response = ViewResponse::default();
-            if let Some(component) = &instance.component {
+            // A heavy transform with nothing yet waits on a person: only
+            // their press starts it, and until then nothing runs, so it
+            // says so calmly instead of showing a spinner.
+            let pending = matches!(slice.as_ref(), ModelSlice::Pending);
+            if !pending {
+                self.refreshing.remove(&instance.id);
+            }
+            let waiting = binding
+                .filter(|_| instance.heavy && pending && !self.refreshing.contains(&instance.id));
+            if let Some(binding) = waiting {
+                if states::not_computed(ui, theme) {
+                    self.refreshing.insert(instance.id.clone());
+                    out.refreshes.push(RefreshRequest {
+                        component: instance.id.clone(),
+                        binding: binding.clone(),
+                    });
+                }
+            } else if let Some(component) = &instance.component {
                 let view = registry.view_or_none(component);
                 let mut state = self
                     .state
@@ -361,22 +484,12 @@ impl PanelView {
                     empty_hint: &hint,
                     region: region.as_ref(),
                     playback,
+                    fill,
                 };
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
                 if !state.is_null() {
                     self.state.components.insert(instance.id.clone(), state);
                 }
-            }
-            // A heavy transform with nothing yet waits on a person: only
-            // their press starts it.
-            if let (true, ModelSlice::Pending, Some(binding)) =
-                (instance.heavy, slice.as_ref(), binding)
-                && states::refresh(ui)
-            {
-                out.refreshes.push(RefreshRequest {
-                    component: instance.id.clone(),
-                    binding: binding.clone(),
-                });
             }
             if let Some(mut surface) = response.surface.clone() {
                 surface.component = instance.id.clone();
@@ -400,27 +513,6 @@ impl PanelView {
                     behavior.handle_input(&cx, &mut self.state, &slice, &response),
                 ));
             }
-            let wanted: Vec<usize> = instance
-                .packs
-                .iter()
-                .enumerate()
-                .filter(|(_, attached)| {
-                    let cx = PackCx {
-                        theme,
-                        host,
-                        instance: &instance.id,
-                        id: id.with(&attached.spec.id),
-                        attached: &attached.pack,
-                        decls: &self.spec.selections,
-                        binding,
-                        playback,
-                    };
-                    registry
-                        .pack_or_none(&attached.spec.id)
-                        .has_affordances(&cx, &slice)
-                })
-                .map(|(at, _)| at)
-                .collect();
             if !wanted.is_empty() {
                 ui.add_space(theme.gap);
                 ui.vertical(|ui| {

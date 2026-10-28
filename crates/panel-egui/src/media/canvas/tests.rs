@@ -31,13 +31,15 @@ fn bench() -> ViewBench {
 #[test]
 fn a_well_leaves_room_under_it_for_its_controls() {
     // No end to the room: the shape decides, up to the most.
-    assert_eq!(well_height(800.0, 2.0, f32::INFINITY), 400.0);
-    assert_eq!(well_height(2000.0, 1.0, f32::INFINITY), MAX_HEIGHT);
+    assert_eq!(well_height(800.0, 2.0, f32::INFINITY, true), 400.0);
+    assert_eq!(well_height(2000.0, 1.0, f32::INFINITY, false), MAX_HEIGHT);
     // A room with an end keeps the controls under the well in view.
-    assert_eq!(well_height(800.0, 1.0, 500.0), 500.0 - UNDER);
+    assert_eq!(well_height(800.0, 1.0, 500.0, true), 500.0 - UNDER);
+    // Sharing the room, it takes its share and what follows starts in view.
+    assert_eq!(well_height(800.0, 1.0, 500.0, false), 500.0 * SHARED);
     // Never shorter than the least, however small the room.
-    assert_eq!(well_height(800.0, 1.0, 100.0), MIN_HEIGHT);
-    assert_eq!(well_height(100.0, 4.0, 900.0), MIN_HEIGHT);
+    assert_eq!(well_height(800.0, 1.0, 100.0, true), MIN_HEIGHT);
+    assert_eq!(well_height(100.0, 4.0, 900.0, false), MIN_HEIGHT);
 }
 
 fn harness(bench: ViewBench) -> egui_kittest::Harness<'static, ViewBench> {

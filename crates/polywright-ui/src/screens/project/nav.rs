@@ -207,11 +207,21 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         return;
     }
     let full = ui.available_rect_before_wrap();
-    let files = files_height(full.height(), ctx.prefs.files);
+    let pages_id = Id::unique("polywright-nav-pages-height");
+    let needed = ui
+        .data(|data| data.get_temp::<f32>(pages_id))
+        .unwrap_or(PAGES_MIN);
+    let files = files_height(full.height(), ctx.prefs.files, needed);
     let split = full.bottom() - files - SPLIT_GAP;
     let top = Rect::from_min_max(full.min, pos2(full.right(), split - SPLIT_GAP));
     let bottom = Rect::from_min_max(pos2(full.left(), split + SPLIT_GAP), full.max);
-    ui.scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx));
+    let measured = ui
+        .scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx))
+        .inner;
+    if (measured - needed).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(pages_id, measured));
+        ui.ctx().request_repaint();
+    }
     ui.scope_builder(UiBuilder::new().max_rect(bottom), |ui| {
         super::files::show(ui, ctx);
     });
@@ -285,18 +295,25 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 
 /// How tall the files are in a nav `height` tall: their share of it,
 /// keeping room for a few rows and for the pages above; just their header
-/// while folded.
-pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs) -> f32 {
+/// while folded. At the share they start with, they also leave the pages
+/// all of the `pages` height they need, so none of them hides under the
+/// files; a share the user dragged to is theirs.
+pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs, pages: f32) -> f32 {
     if files.folded {
         return SECTION_HEADER;
     }
     let least = SECTION_HEADER + 3.0 * FILE_ROW;
-    let most = (height - PAGES_MIN - 2.0 * SPLIT_GAP).max(least);
+    let pages = match files.share == shell::FILES_SHARE {
+        true => pages.max(PAGES_MIN),
+        false => PAGES_MIN,
+    };
+    let most = (height - pages - 2.0 * SPLIT_GAP).max(least);
     (height * files.share).clamp(least, most)
 }
 
-/// The project's pages and panels, scrolling in their room.
-fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+/// The project's pages and panels, scrolling in their room; the height
+/// they need to show whole.
+fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) -> f32 {
     ui.spacing_mut().item_spacing.y = 2.0;
     let label = format!("{} panels", ctx.project.name);
     egui::ScrollArea::vertical()
@@ -341,7 +358,9 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 .map(|list| list.len().to_string());
             page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
             crate::views::editor::nav_group(ui, ctx);
-        });
+        })
+        .content_size
+        .y
 }
 
 /// A row for a built-in page.

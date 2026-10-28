@@ -79,4 +79,10 @@ fn columns_share_the_room() {
     // A wide column whose share would fall under the least is held to it.
     let out = share(&[10.0, 12.0, 1000.0], 60.0, 25.0);
     assert!(out[2] >= 25.0 - 0.01, "{out:?}");
+    // One squeezed under the least is pinned to it, and the rest shared
+    // again.
+    let out = share(&[10.0, 100.0, 1000.0], 150.0, 40.0);
+    assert_eq!(out[0], 10.0);
+    assert_eq!(out[1], 40.0);
+    assert!((out[2] - 100.0).abs() < 0.01, "{out:?}");
 }

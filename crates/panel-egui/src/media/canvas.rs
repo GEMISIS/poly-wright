@@ -34,13 +34,19 @@ pub const MIN_HEIGHT: f32 = 180.0;
 /// What the well leaves under it, of a room with an end, for the row
 /// under the picture and a pack's buttons: they show without scrolling.
 pub const UNDER: f32 = 120.0;
+/// The share of a room with an end the well takes when the picture is not
+/// alone in it (details under it, a strip of frames): what follows
+/// starts in view.
+pub const SHARED: f32 = 0.42;
 
 /// How tall a well of `shape` (width over height) is, `width` wide, in a
-/// room `room` tall (infinite when the room has no end).
-pub fn well_height(width: f32, shape: f32, room: f32) -> f32 {
-    let most = match room.is_finite() {
-        true => (room - UNDER).clamp(MIN_HEIGHT, MAX_HEIGHT),
-        false => MAX_HEIGHT,
+/// room `room` tall (infinite when the room has no end); `alone` when the
+/// picture has the room to itself.
+pub fn well_height(width: f32, shape: f32, room: f32, alone: bool) -> f32 {
+    let most = match (room.is_finite(), alone) {
+        (true, true) => (room - UNDER).clamp(MIN_HEIGHT, MAX_HEIGHT),
+        (true, false) => (room * SHARED).clamp(MIN_HEIGHT, MAX_HEIGHT),
+        (false, _) => MAX_HEIGHT,
     };
     (width / shape).clamp(MIN_HEIGHT, most)
 }
@@ -172,7 +178,7 @@ pub(crate) fn show_picture(
     let (texture, size) = picture;
     let width = ui.available_width();
     let shape = size.map_or(4.0 / 3.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-    let height = well_height(width, shape, ui.available_height());
+    let height = well_height(width, shape, ui.available_height(), cx.fill);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     well(ui, cx.theme, rect);
     let viewport = match (texture, size) {

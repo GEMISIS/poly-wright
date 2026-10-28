@@ -262,8 +262,72 @@ pub(crate) fn panel_theme(visuals: &eframe::egui::Visuals) -> Theme {
 /// Draw the panel `panel`, which the worker listed: its problems, its
 /// approvals and runs, its view, and its Spec drawer.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
-    let id = panel.id.as_str();
     header(ui, ctx, panel);
+    // The view fills what the Spec drawer (as tall as it was last frame)
+    // leaves, so the drawer is always in sight, open or closed.
+    let room = ui.available_height();
+    let drawer_id = eframe::egui::Id::unique(("spec-drawer", &panel.id));
+    let drawer = ui
+        .data(|data| data.get_temp::<f32>(drawer_id))
+        .unwrap_or(DRAWER_CLOSED);
+    let view = view_height(room, drawer);
+    let width = ui.available_width();
+    ui.allocate_ui(eframe::egui::vec2(width, view), |ui| {
+        ui.set_min_height(view);
+        view_body(ui, ctx, panel);
+    });
+    ui.add_space(DRAWER_GAP);
+    let top = ui.cursor().min;
+    let toggled = spec_drawer(ui, ctx, panel, (room * DRAWER_SHARE).max(DRAWER_LEAST));
+    let bottom = ui.min_rect().bottom();
+    let height = bottom - top.y;
+    if (height - drawer).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(drawer_id, height));
+        ui.ctx().request_repaint();
+    }
+    // Opened, the drawer is brought into view (in a short room the panel
+    // over it keeps its least, and the drawer would open under the fold):
+    // for a few frames, while its height settles.
+    let reveal_id = drawer_id.with("reveal");
+    if toggled {
+        ui.data_mut(|data| data.insert_temp(reveal_id, REVEAL_FRAMES));
+    }
+    let reveal = ui.data(|data| data.get_temp::<u8>(reveal_id)).unwrap_or(0);
+    if reveal > 0 {
+        // Down to past the fade over the room's bottom edge, so its last
+        // line reads.
+        let end = eframe::egui::pos2(top.x, bottom + super::panel::FADE);
+        let rect = eframe::egui::Rect::from_min_max(top, end);
+        ui.scroll_to_rect(rect, Some(eframe::egui::Align::BOTTOM));
+        ui.data_mut(|data| data.insert_temp(reveal_id, reveal - 1));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// How many frames an opened Spec drawer is scrolled into view for.
+pub(crate) const REVEAL_FRAMES: u8 = 3;
+
+/// How tall the closed Spec drawer is, before it was first measured.
+pub(crate) const DRAWER_CLOSED: f32 = 24.0;
+/// The most of the room the open Spec drawer takes; past that, it scrolls.
+pub(crate) const DRAWER_SHARE: f32 = 0.45;
+/// The least the open Spec drawer's contents get in a short room.
+pub(crate) const DRAWER_LEAST: f32 = 160.0;
+/// The space between the panel's view and the Spec drawer.
+pub(crate) const DRAWER_GAP: f32 = space::S8;
+/// The least the panel's view gets, however tall the drawer.
+pub(crate) const VIEW_LEAST: f32 = 120.0;
+
+/// How tall the panel's view is in a `room` with a Spec drawer `drawer`
+/// tall under it, the gap between, and the fade over the room's bottom
+/// edge under that (where nothing reads).
+pub(crate) fn view_height(room: f32, drawer: f32) -> f32 {
+    (room - drawer - DRAWER_GAP - super::panel::FADE).max(VIEW_LEAST)
+}
+
+/// The panel's view itself, with what its frame asks of the host.
+fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
+    let id = panel.id.as_str();
     let model = Arc::clone(&ctx.model.panels.model);
     if let Some(page) = ctx.panels.pages.get_mut(id) {
         let dark = ui.visuals().dark_mode;
@@ -310,8 +374,6 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         let state = out.state_changed.then(|| page.view.view_state().clone());
         handle(ctx, id, out, state);
     }
-    ui.add_space(space::S16);
-    spec_drawer(ui, ctx, panel);
 }
 
 /// What one frame of the panel `panel` asked: commands for the worker and
@@ -611,47 +673,19 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
 }
 
 /// The Spec drawer: each component with its binding and packs, the
-/// selections, and the problems.
-fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
+/// selections, and the problems; open, at most `most` tall, scrolling past
+/// that.
+fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel, most: f32) -> bool {
     let mut asked = false;
-    disclosure(ui, SPEC, |ui| {
-        let p = colors(ui);
-        let Some(spec) = &panel.spec else {
-            ui.label(Text::Caption.color(BROKEN, p.text_tertiary));
-            return;
-        };
-        for (label, instance) in spec.instances() {
-            let component = instance.component.as_deref().unwrap_or("(controls only)");
-            ui.label(Text::BodyStrong.color(format!("{label} · {component}"), p.text));
-            if let Some(binding) = &instance.bind {
-                let bound = binding.to_value().to_string();
-                ui.label(Text::Mono.color(format!("bind {bound}"), p.text_secondary));
-            }
-            let packs: Vec<String> = instance
-                .controllers
-                .iter()
-                .map(|pack| pack.id.clone())
-                .collect();
-            let packs = match packs.is_empty() {
-                true => "view only".to_owned(),
-                false => packs.join(", "),
-            };
-            ui.label(Text::Caption.color(packs, p.text_tertiary));
-            ui.add_space(space::S4);
-        }
-        for (name, selection) in &spec.selections {
-            let declared = serde_json::to_string(selection).unwrap_or_default();
-            ui.label(Text::Mono.color(format!("${name} {declared}"), p.text_secondary));
-        }
-        if !panel.errors.is_empty() {
-            ui.add_space(space::S8);
-            problems(ui, &panel.errors);
-            asked = Button::secondary(ASK_FIX)
-                .size(Size::Small)
-                .name(format!("{ASK_FIX} (Spec)"))
-                .show(ui)
-                .clicked();
-        }
+    let toggle = disclosure(ui, SPEC, |ui| {
+        eframe::egui::ScrollArea::vertical()
+            .id_salt(("spec-drawer", &panel.id))
+            .max_height(most)
+            // Never squeezed by what is left of the window: the page
+            // scrolls to it instead.
+            .min_scrolled_height(most)
+            .auto_shrink([false, true])
+            .show(ui, |ui| asked = spec_contents(ui, panel));
     });
     if asked {
         ctx.outbox.push(Command::Panel(PanelCommand::AskFix {
@@ -660,6 +694,49 @@ fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         }));
         ctx.ui_state.ask_agent(None);
     }
+    toggle.clicked()
+}
+
+/// What the open Spec drawer lists; `true` when Ask to fix was pressed.
+fn spec_contents(ui: &mut Ui, panel: &HostedPanel) -> bool {
+    let p = colors(ui);
+    let Some(spec) = &panel.spec else {
+        ui.label(Text::Caption.color(BROKEN, p.text_tertiary));
+        return false;
+    };
+    for (label, instance) in spec.instances() {
+        let component = instance.component.as_deref().unwrap_or("(controls only)");
+        ui.label(Text::BodyStrong.color(format!("{label} · {component}"), p.text));
+        if let Some(binding) = &instance.bind {
+            let bound = binding.to_value().to_string();
+            ui.label(Text::Mono.color(format!("bind {bound}"), p.text_secondary));
+        }
+        let packs: Vec<String> = instance
+            .controllers
+            .iter()
+            .map(|pack| pack.id.clone())
+            .collect();
+        let packs = match packs.is_empty() {
+            true => "view only".to_owned(),
+            false => packs.join(", "),
+        };
+        ui.label(Text::Caption.color(packs, p.text_tertiary));
+        ui.add_space(space::S4);
+    }
+    for (name, selection) in &spec.selections {
+        let declared = serde_json::to_string(selection).unwrap_or_default();
+        ui.label(Text::Mono.color(format!("${name} {declared}"), p.text_secondary));
+    }
+    if panel.errors.is_empty() {
+        return false;
+    }
+    ui.add_space(space::S8);
+    problems(ui, &panel.errors);
+    Button::secondary(ASK_FIX)
+        .size(Size::Small)
+        .name(format!("{ASK_FIX} (Spec)"))
+        .show(ui)
+        .clicked()
 }
 
 #[cfg(test)]

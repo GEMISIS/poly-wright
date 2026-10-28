@@ -212,11 +212,42 @@ fn a_pending_heavy_binding_offers_refresh_and_only_a_press_asks_for_it() {
     // binding beside it has no button.
     assert!(harness.state_mut().taken().refreshes.is_empty());
     assert_eq!(harness.get_all_by_label("Refresh").count(), 1);
+    // Nothing runs yet, so no spinner: it says so calmly.
+    assert!(
+        harness
+            .query_by_label(crate::states::NOT_COMPUTED)
+            .is_some()
+    );
+    assert_eq!(
+        harness.query_all_by_label(crate::states::PENDING).count(),
+        1,
+        "only the light binding, still resolving, spins"
+    );
     harness.get_by_label("Refresh").click();
     harness.run_ok();
     let refreshes = harness.state_mut().taken().refreshes;
     assert_eq!(refreshes.len(), 1, "{refreshes:?}");
     assert_eq!(refreshes[0].binding.transform[0].id, "tf.ocr");
+    // Once asked, the job runs: a spinner, and no second button.
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label(crate::states::NOT_COMPUTED)
+            .is_none()
+    );
+    assert_eq!(harness.query_all_by_label("Refresh").count(), 0);
+    assert_eq!(
+        harness.query_all_by_label(crate::states::PENDING).count(),
+        2
+    );
+    // When it lands, the spinner gives way to what it made.
+    harness.state_mut().host.pending = false;
+    harness.state_mut().view.refresh();
+    harness.run_ok();
+    assert_eq!(
+        harness.query_all_by_label(crate::states::PENDING).count(),
+        0
+    );
 }
 
 #[test]

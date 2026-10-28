@@ -56,6 +56,71 @@ fn a_horizontal_split_puts_its_halves_side_by_side_and_stacks_when_narrow() {
 }
 
 #[test]
+fn a_pane_short_of_comfortable_takes_it_from_the_other() {
+    // As asked, when both are comfortable.
+    let (first, second) = pane_widths(1010.0, 10.0, 0.5);
+    assert_eq!((first, second), (500.0, 500.0));
+    // A narrow list is widened, the detail keeping as much.
+    let (first, second) = pane_widths(810.0, 10.0, 0.2);
+    assert_eq!(
+        (first, second),
+        (COMFORTABLE_PANE, 800.0 - COMFORTABLE_PANE)
+    );
+    let (first, second) = pane_widths(810.0, 10.0, 0.9);
+    assert_eq!(
+        (first, second),
+        (800.0 - COMFORTABLE_PANE, COMFORTABLE_PANE)
+    );
+    // Too little room for both to be comfortable: halves.
+    let (first, second) = pane_widths(410.0, 10.0, 0.2);
+    assert_eq!((first, second), (200.0, 200.0));
+}
+
+/// A lone list on the left; three cards stacked on the right.
+fn list_and_cards() -> String {
+    let mut yaml = "panel_id: p\ntitle: P\nlayout: { split: { direction: horizontal, a: list, \
+                    b: { split: { direction: vertical, a: one, b: { split: { direction: \
+                    vertical, a: two, b: three } } } } } }\ncomponents:\n  - slot: list\n    \
+                    component: view.table\n    bind: { items: [brand_asset] }\n    \
+                    props: { columns: [title] }\n"
+        .to_owned();
+    for (slot, id) in [("one", "logo"), ("two", "icon"), ("three", "honolulu")] {
+        yaml.push_str(&cell(slot, "brand_asset", id));
+    }
+    yaml
+}
+
+#[test]
+fn side_by_side_panes_scroll_on_their_own_in_a_room_with_an_end() {
+    let harness = panel_harness(
+        view_of(&list_and_cards(), None),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 300.0),
+    );
+    // The list fills its pane from the top, and the first card is in view
+    // beside it; the cards past the room scroll inside their pane.
+    let top = |label: &str| {
+        harness
+            .query_all_by_label(label)
+            .map(|node| node.rect().top())
+            .fold(f32::INFINITY, f32::min)
+    };
+    assert!(top("Title") < 150.0);
+    assert!(top("Primary logo") < 150.0);
+}
+
+#[test]
+fn in_a_short_room_side_by_side_panes_take_their_natural_height() {
+    let harness = panel_harness(
+        view_of(&list_and_cards(), None),
+        FakeHost::brand(),
+        egui::vec2(1000.0, MIN_PANE_HEIGHT - 60.0),
+    );
+    assert!(harness.query_all_by_label("Primary logo").count() >= 1);
+    assert!(harness.query_by_label("Title").is_some());
+}
+
+#[test]
 fn a_vertical_split_stacks() {
     let yaml = spec(
         "{ split: { direction: vertical, ratio: 0.3, a: a, b: b } }",

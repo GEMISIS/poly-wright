@@ -144,9 +144,11 @@ fn editing(stage: &mut Stage) {
 fn models(stage: &mut Stage) {
     opened(stage);
     stage.click("Edit Campaign video maker");
-    stage.harness.get_by_label("Node Generate").scroll_to_me();
+    if let Some(node) = stage.harness.query_all_by_label("Generate").next() {
+        node.scroll_to_me();
+    }
     stage.settle();
-    stage.harness.get_by_label("Node Generate").click();
+    stage.click("Generate");
     stage.settle();
     let add = "Add a model to the Generate stage";
     stage.harness.get_by_label(add).scroll_to_me();

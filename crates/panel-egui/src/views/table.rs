@@ -27,6 +27,9 @@ pub const MAX_ROWS_HEIGHT: f32 = 400.0;
 pub const PAD: f32 = 8.0;
 /// The narrowest a column gets.
 pub const MIN_COLUMN: f32 = 56.0;
+/// The narrowest the first column (what each row is) gets before the
+/// last columns are left out.
+pub const MIN_LEAD: f32 = 100.0;
 /// The most columns a table makes by itself.
 pub const AUTO_COLUMNS: usize = 5;
 /// What marks the sorted column, ascending and descending.
@@ -182,17 +185,20 @@ impl ViewComponent for Table {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let widths = widths(ui, cx, items, &columns);
-                header_hit = header(ui, cx, &columns, &widths, sort);
+                // The columns there is room for, headers whole.
+                let columns = &columns[..widths.len()];
+                header_hit = header(ui, cx, columns, &widths, sort);
                 let arrange = cx.needs.reorder && sort.is_none();
+                let (most, least) = rows_height(cx.fill, ui.available_height(), order.len());
                 egui::ScrollArea::vertical()
                     .id_salt(cx.id.with("rows"))
-                    .max_height(MAX_ROWS_HEIGHT)
-                    .min_scrolled_height((order.len() as f32 * ROW).min(MAX_ROWS_HEIGHT))
-                    .auto_shrink([false, true])
+                    .max_height(most)
+                    .min_scrolled_height(least)
+                    .auto_shrink([false, !cx.fill])
                     .show_rows(ui, ROW, order.len(), |ui, shown| {
                         for at in shown {
                             let item = &items[order[at]];
-                            let response = row(ui, cx, item, &columns, &widths, at);
+                            let response = row(ui, cx, item, columns, &widths, at);
                             if response.clicked() {
                                 out.clicked = Some(item.key.clone());
                             }
@@ -213,9 +219,56 @@ impl ViewComponent for Table {
     }
 }
 
-/// Each column's width: as wide as its widest text, shared out to fit.
+/// The most and least height of the rows under the header, `room` being
+/// the height left in the table: a table filling its pane runs to the
+/// bottom; any other stops at its rows, at most [`MAX_ROWS_HEIGHT`].
+pub fn rows_height(fill: bool, room: f32, rows: usize) -> (f32, f32) {
+    let natural = rows as f32 * ROW;
+    if fill && room.is_finite() {
+        let most = room.max(ROW);
+        return (most, most);
+    }
+    (MAX_ROWS_HEIGHT, natural.min(MAX_ROWS_HEIGHT))
+}
+
+/// Raise each width under its `floor` (a header's own width) to it,
+/// taking what that costs from the columns with more than their floor, in
+/// proportion to what they have to spare. When they don't have enough,
+/// the widths stay as they were.
+pub fn keep_floors(widths: &[f32], floors: &[f32]) -> Vec<f32> {
+    let short: f32 = widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| (floor - width).max(0.0))
+        .sum();
+    let spare: f32 = widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| (width - floor).max(0.0))
+        .sum();
+    if short <= 0.0 || spare < short {
+        return widths.to_vec();
+    }
+    let keep = 1.0 - short / spare;
+    widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| match width < floor {
+            true => *floor,
+            false => floor + (width - floor) * keep,
+        })
+        .collect()
+}
+
+/// Each column's width: as wide as its widest text, shared out to fit,
+/// every header shown whole when there is room for that.
 fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
     let font = cx.theme.font(cx.theme.body_size);
+    let caption = cx.theme.font(cx.theme.caption_size);
+    let floors: Vec<f32> = columns
+        .iter()
+        .map(|column| fit::natural(ui, &column.header, caption.clone()) + 2.0 * PAD + 2.0)
+        .collect();
     let natural: Vec<f32> = columns
         .iter()
         .map(|column| {
@@ -229,7 +282,30 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
                 + 2.0 * PAD
         })
         .collect();
-    share_leading(&natural, ui.available_width(), MIN_COLUMN)
+    let room = ui.available_width();
+    let shown = columns_with_whole_headers(&floors, room);
+    let shared = share_leading(&natural[..shown], room, MIN_COLUMN);
+    keep_floors(&shared, &floors[..shown])
+}
+
+/// How many columns, from the first, fit in `room` with every header
+/// whole (`floors`) and the first column at least [`MIN_LEAD`] wide: the
+/// rest are left out, as a narrow list leaves them to the details beside
+/// it. Always at least one.
+pub fn columns_with_whole_headers(floors: &[f32], room: f32) -> usize {
+    let Some((first, rest)) = floors.split_first() else {
+        return 0;
+    };
+    let mut used = first.max(MIN_LEAD);
+    let mut shown = 1;
+    for floor in rest {
+        used += floor;
+        if used > room {
+            break;
+        }
+        shown += 1;
+    }
+    shown
 }
 
 /// The header row; the column clicked, to sort by.
