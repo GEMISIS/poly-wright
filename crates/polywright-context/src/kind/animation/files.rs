@@ -218,10 +218,15 @@ pub fn picture_part(
     mime: &str,
 ) -> Option<usize> {
     let in_slot = |part: &PartRef| part.slot == slot;
+    // Any index that names its sheet, even one that is not whole.
     let sheet = root
         .filter(|_| mime.starts_with("image/"))
-        .and_then(|root| load_index(root, record, slot))
-        .and_then(|(_, index)| index.sheet);
+        .and_then(|root| {
+            let part = index_part(record, slot)?;
+            let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
+            let index: Value = serde_json::from_slice(&bytes).ok()?;
+            index.get("sheet")?.as_str().map(str::to_owned)
+        });
     let named = sheet.and_then(|sheet| {
         record
             .parts

@@ -180,37 +180,59 @@ impl SliceItem {
         self.parts.iter().find(|part| part.slot == slot)
     }
 
-    /// The first part in `slot` whose media type starts with `mime`
-    /// (`image/`), else its first: a sprite's picture, not the frame index
-    /// kept beside it in the same slot.
+    /// The part in `slot` whose media type starts with `mime` (`image/`),
+    /// else its first: a sprite's picture, not the frame index kept beside
+    /// it in the same slot. A picture is the sheet the slot's index names
+    /// ([`SliceItem::sheet`]), never the key pose beside it.
     pub fn part_of_type(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
-        self.parts
+        self.typed(slot, mime).or_else(|| self.part(slot))
+    }
+
+    /// The part in `slot` that media views show: its picture (as
+    /// [`SliceItem::part_of_type`] finds it), sound, video or model, else
+    /// its first.
+    pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
+        MEDIA
             .iter()
-            .find(|part| {
+            .find_map(|mime| self.typed(slot, mime))
+            .or_else(|| self.part(slot))
+    }
+
+    /// The part in `slot` of a type starting with `mime`: for a picture,
+    /// the sheet the slot's index names when it is there, else the first.
+    fn typed(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
+        let sheet = self.sheet(slot).filter(|_| mime.starts_with("image/"));
+        sheet.or_else(|| {
+            self.parts.iter().find(|part| {
                 part.slot == slot
                     && part
                         .mime
                         .as_deref()
                         .is_some_and(|have| have.starts_with(mime))
             })
-            .or_else(|| self.part(slot))
+        })
     }
 
-    /// The part in `slot` that media views show: its first picture, sound,
-    /// video or model, else its first.
-    pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
-        MEDIA
+    /// The sprite sheet of `slot`: the part its JSON index (a part of the
+    /// slot whose read value has a `sheet`) names by file name.
+    pub fn sheet(&self, slot: &str) -> Option<&SlicePart> {
+        let in_slot = || self.parts.iter().filter(move |part| part.slot == slot);
+        let name = in_slot().find_map(|part| part.value.as_ref()?.get("sheet")?.as_str())?;
+        in_slot().find(|part| {
+            part.path
+                .as_deref()
+                .is_some_and(|path| path.rsplit('/').next() == Some(name))
+        })
+    }
+
+    /// The JSON index of `slot`: the read value of its part that names a
+    /// sheet or its states.
+    pub fn index(&self, slot: &str) -> Option<&Value> {
+        self.parts
             .iter()
-            .find_map(|mime| {
-                self.parts.iter().find(|part| {
-                    part.slot == slot
-                        && part
-                            .mime
-                            .as_deref()
-                            .is_some_and(|have| have.starts_with(mime))
-                })
-            })
-            .or_else(|| self.part(slot))
+            .filter(|part| part.slot == slot)
+            .filter_map(|part| part.value.as_ref())
+            .find(|value| value.get("states").is_some() || value.get("sheet").is_some())
     }
 }
 

@@ -8,13 +8,14 @@
 //! and decoded when it is asked for, synchronously ([`StoreMedia`]).
 //!
 //! A slot can hold several files (a sprite sheet beside its JSON index):
-//! its picture is the first of them that is one.
+//! its picture is the sheet its index names, else the first picture.
 
 use std::path::{Path, PathBuf};
 
 use panel_spec::raster::Raster;
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
+use polywright_context::kind::animation::files::picture_part;
 use polywright_core::project_file::PictureLoad;
 use polywright_core::worker::{DecodedImage, TrackInfo};
 
@@ -25,8 +26,8 @@ use crate::pictures::{self, MAX_PICTURE_BYTES};
 /// What a panel drawn headless shows of its items' files. Each answer is
 /// had at once; `None` when there is none.
 pub trait SceneMedia: Send + Sync {
-    /// The picture in `slot` of `item`, decoded: the first of its files
-    /// that is one.
+    /// The picture in `slot` of `item`, decoded: the sheet the slot's index
+    /// names, else the first of its files that is a picture.
     fn picture(&self, _item: &str, _slot: &str) -> Option<Raster> {
         None
     }
@@ -79,18 +80,18 @@ impl SceneMedia for StoreMedia<'_> {
     fn picture(&self, item: &str, slot: &str) -> Option<Raster> {
         let key = ItemKey::parse(item).ok()?;
         let record = self.store.backend().load_item(&key).ok().flatten()?;
-        record
-            .parts
-            .iter()
-            .filter(|part| part.slot == slot)
-            .find_map(|part| {
-                match pictures::load(&self.root, part.path.as_str(), MAX_PICTURE_BYTES) {
-                    PictureLoad::Ready(picture) => {
-                        Raster::from_rgba(picture.width, picture.height, &picture.rgba)
-                    }
-                    PictureLoad::Missing | PictureLoad::Failed(_) => None,
-                }
-            })
+        // The slot's picture: the sheet its index names, not the key pose.
+        let at = picture_part(Some(&self.root), &record, slot, "image/")?;
+        match pictures::load(
+            &self.root,
+            record.parts[at].path.as_str(),
+            MAX_PICTURE_BYTES,
+        ) {
+            PictureLoad::Ready(picture) => {
+                Raster::from_rgba(picture.width, picture.height, &picture.rgba)
+            }
+            PictureLoad::Missing | PictureLoad::Failed(_) => None,
+        }
     }
 
     fn layer(&self, item: &str, slot: &str, layer: &str) -> Option<Raster> {

@@ -7,6 +7,12 @@
 //! `frame_height`, square frames as tall as the sheet by default). A frame
 //! with no duration lasts one tick at the `fps` prop (8 by default).
 //!
+//! A sheet with a JSON index in its slot (a sprite as its artist writes
+//! it: the index, the key pose and the sheet) is cut where the index says,
+//! one named state at a time at the index's speed ([`states_of`]); with
+//! more than one state, tabs above pick which plays (the `state` prop
+//! first).
+//!
 //! The strip highlights the selected frame (and, while it plays, the one
 //! playing), reports a click on a frame, and with `ctl.sprite_frames`
 //! drags to reorder. The animation plays by itself, or with
@@ -72,8 +78,15 @@ fn image_slot(item: &SliceItem) -> String {
         .map_or_else(|| "content".to_owned(), |part| part.slot.clone())
 }
 
-/// The frames `slice` holds, in play order.
-pub fn frames_of(ui: &Ui, cx: &ViewCx<'_>, slice: &ModelSlice, props: &Props<'_>) -> Vec<Frame> {
+/// The frames `slice` holds, in play order: of a sheet with an index, the
+/// state named `state` (else its first).
+pub fn frames_of(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    slice: &ModelSlice,
+    props: &Props<'_>,
+    state: Option<&str>,
+) -> Vec<Frame> {
     let fps = props
         .f64("fps")
         .filter(|fps| *fps > 0.0)
@@ -113,6 +126,31 @@ pub fn frames_of(ui: &Ui, cx: &ViewCx<'_>, slice: &ModelSlice, props: &Props<'_>
     };
     let texture = cx.host.image(&item.key, &part.slot, 2048);
     let [width, height] = picture_size(ui, cx, &item.key, &part.slot, texture).unwrap_or([1, 1]);
+    let sheet = [width.max(1) as f32, height.max(1) as f32];
+    let one = |key: String, [x, y, w, h]: [u32; 4], duration_ms: u64| Frame {
+        key,
+        item: item.key.clone(),
+        slot: part.slot.clone(),
+        uv: Rect::from_min_size(
+            pos2(x as f32 / sheet[0], y as f32 / sheet[1]),
+            vec2(w as f32 / sheet[0], h as f32 / sheet[1]),
+        ),
+        shape: w.max(1) as f32 / h.max(1) as f32,
+        duration_ms,
+    };
+    // A sheet with an index beside it is cut where the index says, one
+    // state at a time.
+    let states = item.index(&part.slot).map(states_of).unwrap_or_default();
+    if let Some(at) = pick_state(&states, state) {
+        let picked = &states[at];
+        let tick = picked.fps.map_or(tick, ticks);
+        return picked
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(n, cell)| one(format!("{}#{}-{n}", item.key, picked.name), *cell, tick))
+            .collect();
+    }
     let prop = |name: &str, or: u32| {
         props
             .f64(name)
@@ -122,23 +160,131 @@ pub fn frames_of(ui: &Ui, cx: &ViewCx<'_>, slice: &ModelSlice, props: &Props<'_>
     let frame_h = prop("frame_height", height).min(height).max(1);
     let frame_w = prop("frame_width", frame_h).min(width).max(1);
     let (cols, rows) = ((width / frame_w).max(1), (height / frame_h).max(1));
-    let share = vec2(
-        frame_w as f32 / width as f32,
-        frame_h as f32 / height as f32,
-    );
     (0..rows * cols)
         .map(|index| {
-            let (col, row) = ((index % cols) as f32, (index / cols) as f32);
-            Frame {
-                key: format!("{}#{index}", item.key),
-                item: item.key.clone(),
-                slot: part.slot.clone(),
-                uv: Rect::from_min_size(pos2(col * share.x, row * share.y), share),
-                shape: frame_w as f32 / frame_h as f32,
-                duration_ms: tick,
-            }
+            let (col, row) = (index % cols, index / cols);
+            let cell = [col * frame_w, row * frame_h, frame_w, frame_h];
+            one(format!("{}#{index}", item.key), cell, tick)
         })
         .collect()
+}
+
+/// One frame's length at `fps`, in whole milliseconds, at least one.
+fn ticks(fps: f64) -> u64 {
+    (1000.0 / fps).round().max(1.0) as u64
+}
+
+/// One named state of a sprite sheet's index: its frames' cells, each
+/// `[x, y, width, height]` in the sheet's pixels, and its own speed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetState {
+    /// Its name, such as `idle`.
+    pub name: String,
+    /// Its frames' cells, in play order.
+    pub cells: Vec<[u32; 4]>,
+    /// Frames per second, when the index says.
+    pub fps: Option<f64>,
+}
+
+/// The `WxH` of a frame size, such as `32x32`.
+fn size_of(text: &str) -> Option<[u32; 2]> {
+    let (w, h) = text.trim().split_once(['x', 'X'])?;
+    let size: [u32; 2] = [w.trim().parse().ok()?, h.trim().parse().ok()?];
+    size.iter().all(|side| *side > 0).then_some(size)
+}
+
+/// The cells of one state's `frames`: each the top left of a cell
+/// (`{"x": 32, "y": 0}`, with its own `w` and `h` when it is not
+/// frame-sized), or a count of frames laid out in the state's `row`, a
+/// column per frame. A frame it can't place is left out.
+fn cells_of(frames: Option<&Value>, size: Option<[u32; 2]>, row: u32) -> Vec<[u32; 4]> {
+    match frames {
+        Some(Value::Array(frames)) => frames
+            .iter()
+            .filter_map(|frame| {
+                let at = |name: &str| frame.get(name).and_then(Value::as_u64).map(|v| v as u32);
+                let w = at("w").or(size.map(|[w, _]| w)).filter(|w| *w > 0)?;
+                let h = at("h").or(size.map(|[_, h]| h)).filter(|h| *h > 0)?;
+                Some([at("x")?, at("y")?, w, h])
+            })
+            .collect(),
+        Some(Value::Number(count)) => match size {
+            Some([w, h]) => {
+                let count = count.as_u64().unwrap_or(0) as u32;
+                (0..count).map(|n| [n * w, row * h, w, h]).collect()
+            }
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// The states a sprite sheet's JSON index names, as PolyWright and its
+/// agents write it: a `frame_size` (`32x32`) and `fps`, then `states`,
+/// each a `name`, its own `fps` maybe, and its `frames` ([`cells_of`]). A
+/// state with no cells to cut is left out.
+pub fn states_of(index: &Value) -> Vec<SheetState> {
+    let size = index
+        .get("frame_size")
+        .and_then(Value::as_str)
+        .and_then(size_of);
+    let speed = |value: &Value| {
+        value
+            .get("fps")
+            .and_then(Value::as_f64)
+            .filter(|f| *f > 0.0)
+    };
+    let fps = speed(index);
+    let states = index.get("states").and_then(Value::as_array);
+    states
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(row, state)| {
+            let name = state.get("name").and_then(Value::as_str)?.to_owned();
+            let cells = cells_of(state.get("frames"), size, row as u32);
+            (!cells.is_empty()).then(|| SheetState {
+                name,
+                cells,
+                fps: speed(state).or(fps),
+            })
+        })
+        .collect()
+}
+
+/// Which of `states` plays: the one named `wanted`, else the first.
+fn pick_state(states: &[SheetState], wanted: Option<&str>) -> Option<usize> {
+    let named = wanted.and_then(|wanted| states.iter().position(|state| state.name == wanted));
+    named.or((!states.is_empty()).then_some(0))
+}
+
+/// The state picker over a sheet whose index names more than one: tabs of
+/// the states' names, the one picked kept in `state`. The name of the
+/// state to show, when the sheet has an index.
+fn state_picker(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    slice: &ModelSlice,
+    props: &Props<'_>,
+    state: &mut ComponentState,
+) -> Option<String> {
+    let states = file_of(slice, "image/")
+        .and_then(|(item, part)| item.index(&part.slot))
+        .map(states_of)
+        .unwrap_or_default();
+    let wanted = state
+        .get("state")
+        .and_then(Value::as_str)
+        .or_else(|| props.str("state"));
+    let mut at = pick_state(&states, wanted)?;
+    if states.len() > 1 {
+        let names: Vec<String> = states.iter().map(|state| state.name.clone()).collect();
+        if crate::controls::tabs(ui, cx.id.with("state"), &names, &mut at).changed() {
+            state["state"] = Value::String(names[at].clone());
+        }
+        ui.add_space(cx.theme.gap / 2.0);
+    }
+    Some(states[at].name.clone())
 }
 
 /// The frame showing `position_ms` into the loop of `frames`.
@@ -211,7 +357,8 @@ impl ViewComponent for SpriteSheet {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let frames = frames_of(ui, cx, slice, props);
+        let shown = state_picker(ui, cx, slice, props, state);
+        let frames = frames_of(ui, cx, slice, props, shown.as_deref());
         if frames.is_empty() {
             states::empty(ui, cx.theme, cx.empty_hint);
             return out;
@@ -271,13 +418,14 @@ impl ViewComponent for Animation {
         cx: &ViewCx<'_>,
         slice: &ModelSlice,
         props: &Props<'_>,
-        _state: &mut ComponentState,
+        state: &mut ComponentState,
     ) -> ViewResponse {
         let mut out = ViewResponse::default();
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let frames = frames_of(ui, cx, slice, props);
+        let shown = state_picker(ui, cx, slice, props, state);
+        let frames = frames_of(ui, cx, slice, props, shown.as_deref());
         let side = ui.available_width().min(STAGE);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());

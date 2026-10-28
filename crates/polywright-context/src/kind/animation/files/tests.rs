@@ -376,4 +376,22 @@ fn a_slots_picture_is_the_sheet_its_index_names_not_the_key_pose() {
         path(picture_part(root, &item, "sprite", "image/")),
         Some("art/knight/sprite-key.png")
     );
+    // An index that names no sheet, isn't JSON, or isn't there.
+    let index = dir.path().join("art/knight/sprite.json");
+    for text in [r#"{"sheet": 3}"#, "not json"] {
+        std::fs::write(&index, text).unwrap();
+        assert_eq!(
+            path(picture_part(root, &item, "sprite", "image/")),
+            Some("art/knight/sprite-key.png")
+        );
+    }
+    std::fs::remove_file(&index).unwrap();
+    assert_eq!(
+        path(picture_part(root, &item, "sprite", "image/")),
+        Some("art/knight/sprite-key.png")
+    );
+    // A slot with no index.
+    let mut plain = item.clone();
+    plain.parts.remove(0);
+    assert_eq!(picture_part(root, &plain, "sprite", "image/"), Some(0));
 }

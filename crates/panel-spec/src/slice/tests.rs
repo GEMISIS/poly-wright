@@ -387,3 +387,44 @@ fn a_slot_of_many_files_shows_its_picture_not_its_index() {
     assert_eq!(path(item.media_part("sprite")), Some("art/frog.bin".into()));
     assert!(item.media_part("none").is_none());
 }
+
+#[test]
+fn a_sprites_picture_is_the_sheet_its_index_names_not_its_key_pose() {
+    let mut item = SliceItem::new("hero", "frog");
+    let mut index = SlicePart::made("sprite", "art/frog-sprite.json", "application/json");
+    index.value = Some(json!({
+        "sheet": "frog-sprite.png",
+        "key": "frog-sprite-key.png",
+        "states": [],
+    }));
+    item.parts.push(index);
+    item.parts.push(SlicePart::made(
+        "sprite",
+        "art/frog-sprite-key.png",
+        "image/png",
+    ));
+    item.parts.push(SlicePart::made(
+        "sprite",
+        "art/frog-sprite.png",
+        "image/png",
+    ));
+    let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
+    let sheet = Some("art/frog-sprite.png".to_owned());
+    assert_eq!(path(item.media_part("sprite")), sheet);
+    assert_eq!(path(item.part_of_type("sprite", "image/")), sheet);
+    assert_eq!(path(item.sheet("sprite")), sheet);
+    assert_eq!(item.index("sprite").unwrap()["key"], "frog-sprite-key.png");
+    // Asked for the index, the index.
+    assert_eq!(
+        path(item.part_of_type("sprite", "application/json")),
+        Some("art/frog-sprite.json".to_owned())
+    );
+    // An index naming a sheet that isn't there: the first picture.
+    item.parts.pop();
+    assert_eq!(
+        path(item.media_part("sprite")),
+        Some("art/frog-sprite-key.png".to_owned())
+    );
+    assert!(item.sheet("sprite").is_none());
+    assert!(item.index("other").is_none());
+}

@@ -231,3 +231,120 @@ fn a_frame_item_without_a_picture_part_reads_its_content_slot() {
     let harness = strip(bench);
     assert!(harness.query_by_label("Frame 2").is_some());
 }
+
+/// A frog as its artist writes it: the JSON index, the key pose, then the
+/// 128 x 64 sheet, idle on the top row and hop below.
+fn indexed() -> ModelSlice {
+    let mut one = item("hero", "frog", json!({}));
+    let mut index = SlicePart::made("sprite", "art/frog.json", "application/json");
+    index.value = Some(json!({
+        "frame_size": "32x32",
+        "fps": 8,
+        "sheet": "frog.png",
+        "key": "frog-key.png",
+        "states": [
+            {"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0},
+                                        {"x": 64, "y": 0}, {"x": 96, "y": 0}]},
+            {"name": "hop", "fps": 4, "frames": [{"x": 0, "y": 32}, {"x": 32, "y": 32}]},
+        ],
+    }));
+    one.parts.push(index);
+    one.parts
+        .push(SlicePart::made("sprite", "art/frog-key.png", "image/png"));
+    one.parts
+        .push(SlicePart::made("sprite", "art/frog.png", "image/png"));
+    ModelSlice::Asset {
+        item: one,
+        slot: "sprite".into(),
+    }
+}
+
+fn frog_bench(props: serde_json::Value) -> ViewBench {
+    let mut bench = bench(indexed(), props);
+    bench
+        .host
+        .images
+        .insert("hero/frog".into(), egui::TextureId::Managed(0));
+    bench.host.sizes.insert("hero/frog".into(), [128, 64]);
+    bench
+}
+
+#[test]
+fn an_indexed_sheet_plays_its_states_cells_not_its_key_pose() {
+    let harness = animation(frog_bench(json!({})));
+    // Idle: four 32 x 32 cells of the top row, at the index's 8 fps.
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 4 ")
+            .next()
+            .is_some()
+    );
+    let timeline = harness.state().responses[0].timeline.unwrap();
+    assert_eq!(timeline.duration_ms, 4 * 125);
+    // Both states can be picked.
+    assert!(harness.query_by_label("idle").is_some());
+    assert!(harness.query_by_label("hop").is_some());
+}
+
+#[test]
+fn the_state_picker_switches_what_plays() {
+    let mut harness = animation(frog_bench(json!({})));
+    harness.get_by_label("hop").click();
+    harness.run_ok();
+    harness.run_ok();
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 2 ")
+            .next()
+            .is_some()
+    );
+    // At hop's own 4 fps.
+    let timeline = harness.state().responses.last().unwrap().timeline.unwrap();
+    assert_eq!(timeline.duration_ms, 2 * 250);
+    // A strip shows the state the `state` prop names first.
+    let harness = strip(frog_bench(json!({"state": "hop"})));
+    assert!(harness.query_by_label("Frame 2").is_some());
+    assert!(harness.query_by_label("Frame 3").is_none());
+}
+
+#[test]
+fn a_cell_is_where_the_index_says_in_the_sheet() {
+    let cx_free = states_of(&json!({
+        "frame_size": "32X16",
+        "states": [
+            {"name": "walk", "frames": [{"x": 32, "y": 16}, {"x": 0, "y": 0, "w": 8, "h": 4}]},
+            {"name": "count", "frames": 3},
+            {"name": "bad", "frames": [{"x": 1}]},
+            {"frames": 2},
+            {"name": "none"},
+        ],
+    }));
+    assert_eq!(cx_free.len(), 2);
+    assert_eq!(cx_free[0].cells, vec![[32, 16, 32, 16], [0, 0, 8, 4]]);
+    assert_eq!(cx_free[0].fps, None);
+    // A count lays the frames out on the state's own row.
+    assert_eq!(
+        cx_free[1].cells,
+        vec![[0, 16, 32, 16], [32, 16, 32, 16], [64, 16, 32, 16]]
+    );
+    // No frame size: only cells that say their own size; a count can't be
+    // laid out.
+    let sized = states_of(&json!({"states": [
+        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 4, "h": 4}, {"x": 4, "y": 0}]},
+        {"name": "b", "frames": 2},
+    ]}));
+    assert_eq!(sized.len(), 1);
+    assert_eq!(sized[0].cells, vec![[0, 0, 4, 4]]);
+    for bad in [
+        json!({}),
+        json!({"frame_size": "0x4", "states": [{"name": "z", "frames": 1}]}),
+    ] {
+        assert!(states_of(&bad).is_empty(), "{bad}");
+    }
+    assert_eq!(size_of("nope"), None);
+    assert_eq!(size_of("ax2"), None);
+    assert_eq!(size_of("2xb"), None);
+    assert_eq!(pick_state(&cx_free, Some("count")), Some(1));
+    assert_eq!(pick_state(&cx_free, Some("gone")), Some(0));
+    assert_eq!(pick_state(&[], None), None);
+}
