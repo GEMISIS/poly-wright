@@ -112,6 +112,12 @@ mod tests {
         fn panels(&self) -> Vec<(String, String)> {
             vec![("p".to_owned(), "P".to_owned())]
         }
+        fn item_part_mime(&self, key: &str, _slot: &str) -> Option<String> {
+            (key == "sprite/frog").then(|| "image/png".to_owned())
+        }
+        fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
+            (id == "artist").then(panel_spec::AgentKinds::default)
+        }
     }
 
     #[test]
@@ -124,6 +130,12 @@ mod tests {
         assert_eq!(known.item_keys(), ["sprite/frog"]);
         assert_eq!(known.panels(), [("p".to_owned(), "P".to_owned())]);
         assert_eq!(known.agents().unwrap(), ["artist"]);
+        assert_eq!(
+            known.item_part_mime("sprite/frog", "sheet").as_deref(),
+            Some("image/png")
+        );
+        assert!(known.agent_kinds("artist").is_some());
+        assert!(Frog.item_part_mime("x/y", "s").is_none() && Frog.agent_kinds("x").is_none());
     }
 
     #[test]

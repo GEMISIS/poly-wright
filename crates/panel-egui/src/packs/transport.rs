@@ -104,7 +104,8 @@ impl ControllerPack for Transport {
             );
         });
         let mut at = now as f64;
-        let scrub = egui::Slider::new(&mut at, 0.0..=duration as f64).show_value(false);
+        // Nothing to play yet: the playhead rests at the start, not mid-rail.
+        let scrub = egui::Slider::new(&mut at, 0.0..=duration.max(1) as f64).show_value(false);
         // As wide as the room.
         let width = ui.available_width();
         let response = ui
