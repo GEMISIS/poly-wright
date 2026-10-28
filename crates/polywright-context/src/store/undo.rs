@@ -195,7 +195,7 @@ fn restore(
     }
     orphans(backend, &writes)?;
     restale(backend, &mut writes);
-    Ok((undoing(entry), Plan::new(writes)))
+    Ok((undoing(entry, &writes), Plan::new(writes)))
 }
 
 /// Give each working copy `writes` put back the stale flag it has over
@@ -392,9 +392,10 @@ fn prior_of<'a>(entry: &'a MutationEntry, key: &str) -> Option<&'a ItemRecord> {
 }
 
 /// The mutation that reads as undoing `entry`'s: a delete for a create, a
-/// field set back to what it was, an unlink for a link. One with no plain
-/// opposite is logged as itself, from the undo.
-fn undoing(entry: &MutationEntry) -> Mutation {
+/// field set back to what it was, an unlink for a link, a file's text put
+/// back (from `writes`, which undo it). One with no plain opposite is
+/// logged as itself, from the undo.
+fn undoing(entry: &MutationEntry, writes: &[Write]) -> Mutation {
     let first = entry.keys.first().cloned().unwrap_or_default();
     match &entry.mutation {
         Mutation::CreateItem { .. } => Mutation::DeleteItem { item: first },
@@ -437,6 +438,17 @@ fn undoing(entry: &MutationEntry) -> Mutation {
             link: link.clone(),
             to: to.clone(),
         },
+        Mutation::SetFileText { item, text, .. } => {
+            let back = writes.iter().find_map(|write| match write {
+                Write::File { bytes, .. } => Some(bytes.as_slice()),
+                _ => None,
+            });
+            Mutation::SetFileText {
+                item: item.clone(),
+                text: String::from_utf8_lossy(back.unwrap_or_default()).into_owned(),
+                base_sha256: sha256_hex(text.as_bytes()),
+            }
+        }
         other => other.clone(),
     }
 }

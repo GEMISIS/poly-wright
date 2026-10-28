@@ -167,8 +167,9 @@ fn file_touched(
             existed,
         },
         restore,
-        key: None,
-        kind: None,
+        // The file is an item too, `file/<path>`: its views read it again.
+        key: Some(format!("{}/{path}", crate::kind::FILE)),
+        kind: Some(crate::kind::FILE.to_owned()),
         version: None,
     })
 }

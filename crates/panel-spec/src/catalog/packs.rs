@@ -201,9 +201,9 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         pack(
             "ctl.text_edit",
-            "Edit a document or text field",
+            "Edit a document, a text field, or a project file's text",
             &["view.text_doc"],
-            &[SetField],
+            &[SetField, SetFileText],
             Some(one_of(vec![Shape::Document, record()])),
             field(),
         ),

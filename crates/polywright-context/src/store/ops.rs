@@ -22,6 +22,7 @@ mod kinds;
 mod merge;
 mod part;
 pub(super) mod record;
+pub(crate) mod text;
 pub(super) mod working;
 
 /// What judging one change reads.
@@ -121,6 +122,11 @@ impl<'a> Ctx<'a> {
                 path,
                 value,
             } => part::set_part_value(self, item, slot, path, value),
+            Mutation::SetFileText {
+                item,
+                text,
+                base_sha256,
+            } => text::set_file_text(self, item, text, base_sha256),
             Mutation::AddLink { from, link, to } => items::add_link(self, from, link, to),
             Mutation::RemoveLink { from, link, to } => items::remove_link(self, from, link, to),
             Mutation::DeleteItem { item } => items::delete(self, item),
@@ -266,6 +272,19 @@ impl<'a> Ctx<'a> {
                     format!("{key} was merged into {survivor}; change that instead"),
                 )
                 .suggest([survivor.to_string()]),
+            ));
+        }
+        if record.file_text().is_some() && op != MutationKind::SetFileText {
+            return Err(Refusal::Rejected(
+                panel_spec::error::PanelError::new(
+                    ErrorCode::MutationNotPermitted,
+                    format!(
+                        "{key} is the project file {}: a panel changes its text, nothing else",
+                        record.id.0
+                    ),
+                )
+                .expected("SetFileText".to_owned())
+                .actual(format!("{op:?}")),
             ));
         }
         let policy = self.policy(record);

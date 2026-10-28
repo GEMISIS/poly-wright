@@ -538,6 +538,18 @@ pub enum Mutation {
         /// The new value.
         value: Value,
     },
+    /// Replace the text of a project file read as an item
+    /// (`file/<path>`): the file is rewritten with `text`, and the bytes
+    /// it replaces are kept so the change can be undone. Refused when the
+    /// file is no longer the version the edit started from.
+    SetFileText {
+        /// The item's key, `file/<path>`.
+        item: String,
+        /// The file's new text.
+        text: String,
+        /// The SHA-256 of the file the edit started from.
+        base_sha256: String,
+    },
     /// Add a link.
     AddLink {
         /// The linking item.
@@ -690,6 +702,8 @@ pub enum MutationKind {
     SetAsset,
     /// [`Mutation::SetPartValue`].
     SetPartValue,
+    /// [`Mutation::SetFileText`].
+    SetFileText,
     /// [`Mutation::AddLink`].
     AddLink,
     /// [`Mutation::RemoveLink`].
@@ -726,11 +740,12 @@ pub enum MutationKind {
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 20] = [
+    pub const ALL: [MutationKind; 21] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
         MutationKind::SetPartValue,
+        MutationKind::SetFileText,
         MutationKind::AddLink,
         MutationKind::RemoveLink,
         MutationKind::DeleteItem,
@@ -757,6 +772,7 @@ impl MutationKind {
             MutationKind::SetField
                 | MutationKind::SetAsset
                 | MutationKind::SetPartValue
+                | MutationKind::SetFileText
                 | MutationKind::AddEditLayer
                 | MutationKind::UpdateLayer
                 | MutationKind::RemoveLayer
@@ -777,6 +793,7 @@ impl Mutation {
             Mutation::SetField { .. } => MutationKind::SetField,
             Mutation::SetAsset { .. } => MutationKind::SetAsset,
             Mutation::SetPartValue { .. } => MutationKind::SetPartValue,
+            Mutation::SetFileText { .. } => MutationKind::SetFileText,
             Mutation::AddLink { .. } => MutationKind::AddLink,
             Mutation::RemoveLink { .. } => MutationKind::RemoveLink,
             Mutation::DeleteItem { .. } => MutationKind::DeleteItem,
@@ -806,6 +823,7 @@ impl Mutation {
             Mutation::SetField { item, .. }
             | Mutation::SetAsset { item, .. }
             | Mutation::SetPartValue { item, .. }
+            | Mutation::SetFileText { item, .. }
             | Mutation::DeleteItem { item }
             | Mutation::Annotate { item, .. }
             | Mutation::MarkDuplicate { item, .. }

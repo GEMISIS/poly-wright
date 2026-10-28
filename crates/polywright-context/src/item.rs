@@ -255,6 +255,23 @@ impl ItemRecord {
         }
     }
 
+    /// Whether it is a project file read as an item (`file/<path>`, its
+    /// part the file at that path), and then whether it carries the
+    /// file's whole text, which is what can be edited of it: `None` for
+    /// any other item, `Some(false)` for a file that is not text or whose
+    /// text was cut short.
+    pub fn file_text(&self) -> Option<bool> {
+        let file = self.kind.as_str() == crate::kind::FILE
+            && self
+                .parts
+                .iter()
+                .any(|part| part.path.as_str() == self.id.0);
+        file.then(|| {
+            self.fields.get("text").is_some_and(Value::is_string)
+                && self.fields.get("truncated") != Some(&Value::Bool(true))
+        })
+    }
+
     /// Its provenance, made empty first when it has none.
     pub fn provenance_mut(&mut self) -> &mut Provenance {
         self.provenance.get_or_insert_with(Provenance::default)

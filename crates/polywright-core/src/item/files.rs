@@ -35,7 +35,7 @@ pub const MAX_FILES: usize = 2_000;
 /// with its size only.
 pub const MAX_PART_BYTES: u64 = 16 * 1024 * 1024;
 /// The most of a text file's text one loaded on its own carries, in bytes.
-pub const MAX_TEXT_BYTES: usize = 256 * 1024;
+pub const MAX_TEXT_BYTES: usize = polywright_context::store::MAX_FILE_TEXT_BYTES;
 /// How many folders deep a listing walks.
 pub const MAX_DEPTH: usize = 12;
 

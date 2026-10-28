@@ -431,7 +431,22 @@ impl ItemStore for WithCore {
         Ok(items)
     }
     fn write_item(&self, item: &ItemRecord, token: WriteToken) -> Result<(), StoreError> {
-        read_only(&item.key())?;
+        let key = item.key();
+        read_only(&key)?;
+        // A project file read as an item is the file: writing a record
+        // under its id would hide it.
+        let file = key.kind.as_str() == kind::FILE;
+        let kept =
+            file && crate::store::is_record_id(&key.id.0) && self.store.load_item(&key)?.is_some();
+        if file && !kept && self.load_item(&key)?.is_some() {
+            return Err(StoreError::Invalid {
+                path: PathBuf::from(key.to_string()),
+                message: format!(
+                    "{key} is the project file {}: only its text is changed",
+                    key.id.0
+                ),
+            });
+        }
         self.store.write_item(item, token)
     }
     fn delete_item(&self, key: &ItemKey, token: WriteToken) -> Result<(), StoreError> {

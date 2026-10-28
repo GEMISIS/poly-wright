@@ -94,10 +94,15 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
             }
         })
         .collect();
-    let policy = catalog
-        .get(record.kind.as_str())
-        .map(|kind| kind.policy)
-        .unwrap_or_default();
+    // A project file that is not text, or only the start of whose text
+    // was read, can't be edited.
+    let policy = match record.file_text() {
+        Some(false) => panel_spec::EditPolicy::Locked,
+        _ => catalog
+            .get(record.kind.as_str())
+            .map(|kind| kind.policy)
+            .unwrap_or_default(),
+    };
     SliceItem {
         key: record.key().to_string(),
         kind: record.kind.to_string(),
