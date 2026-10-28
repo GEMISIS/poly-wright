@@ -67,7 +67,10 @@ pub(crate) fn picture_options(width: u32, height: u32) -> TextureOptions {
 pub(crate) struct SliceCache {
     /// Each slice the worker sent, by key, with the generation it was read
     /// at; newest last in `order`.
-    slices: BTreeMap<String, (u64, ModelSlice)>,
+    slices: BTreeMap<String, (u64, u64, ModelSlice)>,
+    /// How many slices have arrived: each kept slice's arrival number,
+    /// so the latest of equal generations is known.
+    arrivals: u64,
     /// The keys, oldest first.
     order: Vec<String>,
     /// The keys asked for and not answered yet.
@@ -81,7 +84,7 @@ impl SliceCache {
     /// worker sent, or pending (and asked for) when there is none yet.
     pub(crate) fn resolve(&self, binding: &Binding, state: &ViewState) -> ModelSlice {
         let key = slice_key(binding, state);
-        if let Some((_, slice)) = self.slices.get(&key) {
+        if let Some((_, _, slice)) = self.slices.get(&key) {
             return slice.clone();
         }
         if self.asked.borrow_mut().insert(key.clone()) {
@@ -102,13 +105,14 @@ impl SliceCache {
             if self
                 .slices
                 .get(&key)
-                .is_some_and(|(kept, _)| *kept > generation)
+                .is_some_and(|(kept, _, _)| *kept > generation)
             {
                 continue;
             }
+            self.arrivals += 1;
             self.order.retain(|known| known != &key);
             self.order.push(key.clone());
-            self.slices.insert(key, (generation, slice));
+            self.slices.insert(key, (generation, self.arrivals, slice));
         }
         while self.order.len() > MAX_CACHED {
             let oldest = self.order.remove(0);
@@ -148,19 +152,14 @@ impl SliceCache {
     /// question about an item's parts reads this one copy, so two cached
     /// slices showing it at different fingerprints never disagree.
     pub(crate) fn item(&self, item: &str) -> Option<&SliceItem> {
-        let mut newest: Option<(u64, usize, &SliceItem)> = None;
-        for (at, key) in self.order.iter().enumerate() {
-            let Some((generation, slice)) = self.slices.get(key) else {
-                continue;
-            };
-            let Some(shown) = shown_in(slice).find(|shown| shown.key == item) else {
-                continue;
-            };
-            if newest.is_none_or(|(g, a, _)| (*generation, at) > (g, a)) {
-                newest = Some((*generation, at, shown));
-            }
-        }
-        newest.map(|(_, _, shown)| shown)
+        self.slices
+            .values()
+            .filter_map(|(generation, arrival, slice)| {
+                let shown = shown_in(slice).find(|shown| shown.key == item)?;
+                Some(((*generation, *arrival), shown))
+            })
+            .max_by_key(|(newness, _)| *newness)
+            .map(|(_, shown)| shown)
     }
 
     /// The part in `slot` of `item`, as [`SliceCache::item`] has it.

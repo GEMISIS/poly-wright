@@ -148,19 +148,14 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
     });
 }
 
-/// Queue `signal` for the view `key`'s input `port`, after this frame: a
-/// value only when it differs from the last one delivered there.
+/// Queue the event `signal` for the view `key`'s input `port`, after this
+/// frame (a value goes through [`offer_value`], which delivers it only
+/// when it changed).
 pub(crate) fn offer(ctx: &Context, key: &str, port: &str, signal: Signal) {
-    match signal {
-        Signal::Value(payload) => {
-            let hash = payload.hash();
-            offer_value(ctx, key, port, payload, hash);
-        }
-        event => state(ctx, |web| {
-            web.deliveries
-                .push((key.to_owned(), port.to_owned(), event));
-        }),
-    }
+    state(ctx, |web| {
+        web.deliveries
+            .push((key.to_owned(), port.to_owned(), signal));
+    });
 }
 
 /// Queue the value `payload`, fingerprinted `hash`, for the view `key`'s

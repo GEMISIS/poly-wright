@@ -1066,6 +1066,32 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         "{refused:?}"
     );
     assert!(!rig.has_label_containing("This page wants"), "applied");
+    // One more, discarded: nothing is submitted. A refusal for a panel
+    // not shown changes nothing here.
+    let one =
+        json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "S"});
+    rig.web
+        .emitting
+        .try_lock()
+        .unwrap()
+        .push(panel_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: panel_web::page::PROPOSE_PORT.to_owned(),
+            signal: panel_web::payload::Signal::Event(panel_web::payload::Payload::json(&one)),
+        });
+    rig.emit(Event::Panel(PanelEvent::Refused {
+        panel: "not-shown".to_owned(),
+        errors: Vec::new(),
+    }));
+    settle(&mut rig);
+    assert!(rig.has_label(&crate::screens::project::panels::proposals_title(1)));
+    rig.click(&format!(
+        "{} page",
+        crate::screens::project::panels::DISCARD_PAGE
+    ));
+    settle(&mut rig);
+    assert!(submits(panel_commands(&rig)).is_empty(), "discarded");
+    assert!(!rig.has_label_containing("This page wants"));
     // The video follows its transport.
     rig.reveal_and_click(panel_egui::packs::transport::PLAY);
     settle(&mut rig);
