@@ -104,8 +104,8 @@ pub fn live_state(cx: &PackCx<'_>, state: &mut ViewState, key: &ActionKey) -> Op
     if fresh.is_some() {
         return Some(ActionState::Starting);
     }
-    if let Some(map) = draft.as_object_mut() {
-        map.remove("pressed");
+    if pressed.is_some() {
+        draft["pressed"] = Value::Null;
     }
     reported.map(|action| action.state.clone())
 }

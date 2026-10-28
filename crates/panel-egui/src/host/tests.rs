@@ -37,6 +37,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
         max_side: 64,
     };
     assert!(host.frame(&request).is_none());
+    assert!(host.actions().is_empty());
     let binding = Binding::new(Source::Named("x".into()));
     assert_eq!(
         host.resolve(&binding, &ViewState::default()),

@@ -241,10 +241,16 @@ fn header_buttons_share_a_row_and_a_status_keeps_its_own_line() {
 #[test]
 fn an_agents_status_and_its_items_show_its_work() {
     let mut host = FakeHost::brand();
-    host.actions = vec![action(
-        ActionKey::agent("brand-asset-maker", vec![LOGO.into()], None),
-        ActionState::Running,
-    )];
+    host.actions = vec![
+        action(
+            ActionKey::agent("brand-asset-maker", vec![LOGO.into()], None),
+            ActionState::Running,
+        ),
+        action(
+            ActionKey::command("brand_asset/honolulu"),
+            ActionState::Waiting,
+        ),
+    ];
     let yaml = r#"
 panel_id: board
 title: Board
@@ -267,6 +273,11 @@ components:
     let running = format!("Primary logo ({})", crate::views::RUNNING_BADGE);
     assert_eq!(h.query_all_by_label(&running).count(), 2, "row and tile");
     assert_eq!(h.query_all_by_label("App icon").count(), 2, "not busy");
+    let shore = format!(
+        "Honolulu shoreline reference ({})",
+        crate::views::RUNNING_BADGE
+    );
+    assert_eq!(h.query_all_by_label(&shore).count(), 2, "a run on it too");
 }
 
 #[test]
