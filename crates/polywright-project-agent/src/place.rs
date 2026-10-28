@@ -92,7 +92,7 @@ impl Duplicates {
     }
 
     /// Wait on the user's answer to `question`, which decides `envelope`.
-    fn ask(&self, question: QuestionId, envelope: Envelope) {
+    pub(crate) fn ask(&self, question: QuestionId, envelope: Envelope) {
         let mut waiting = self.lock();
         waiting.insert(question, envelope);
         self.save(&waiting);
@@ -222,7 +222,7 @@ fn decided(candidates: &[polywright_context::registry::Candidate]) -> OnDuplicat
 }
 
 /// Whether `kind` is an agent's internal kind, which the user never sees.
-fn internal(store: &Store, kind: &str) -> bool {
+pub(crate) fn internal(store: &Store, kind: &str) -> bool {
     store
         .catalog()
         .ok()
@@ -730,7 +730,7 @@ impl Service {
     }
 
     /// Ask `question` in `conversation`.
-    fn ask_duplicate(&self, id: &ConversationId, question: &Question) {
+    pub(crate) fn ask_duplicate(&self, id: &ConversationId, question: &Question) {
         let mut state = self.state();
         let conversation = crate::turn::conversation(&mut state, id);
         self.post(
@@ -754,7 +754,13 @@ impl Service {
         let Some(envelope) = self.duplicates().take(&question.id) else {
             return;
         };
-        let envelope = envelope.on_duplicate(choice_of(index));
+        // A merge the Project Agent asked about is made only on "Merge
+        // them"; a create is made as the user chose.
+        let envelope = match (&envelope.mutation, index) {
+            (Mutation::MergeItems { .. }, 0) => envelope,
+            (Mutation::MergeItems { .. }, _) => return,
+            _ => envelope.on_duplicate(choice_of(index)),
+        };
         if let Err(refusal) = self.model().apply(envelope) {
             self.warn(format!(
                 "That item couldn't be made: {}",

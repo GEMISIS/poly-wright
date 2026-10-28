@@ -3,6 +3,7 @@
 
 use polywright_backend::tools::{FindItemsArgs, ItemLinks, MergeItemsArgs, PlaceOutputArgs};
 use polywright_context::testing::Seed;
+use polywright_core::conversation::Answer;
 use polywright_core::kind::KindDef;
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
@@ -41,6 +42,12 @@ name = "Note"
 [[parts]]
 name = "body"
 accepts = ["text/*"]
+"#,
+        r#"
+id = "memo"
+name = "Memo"
+internal = true
+fields = { type = "object", properties = { title = { type = "string" } } }
 "#,
         r#"
 id = "odd"
@@ -161,6 +168,53 @@ fn an_item_is_made_with_its_fields_links_and_script() {
         })
         .unwrap_err();
     assert_eq!(said, "The kind note doesn't say where its files go.");
+}
+
+#[test]
+fn a_save_refused_after_its_text_was_written_puts_the_file_back() {
+    let unit = story();
+    let root = unit.rig.project.root.clone();
+    let script = root.join("scenes/pilot-script.md");
+    // A new item whose record can't be saved leaves no file behind.
+    unit.rig.store.fail.set("save_item");
+    let said = unit.service.save_item(&SaveItemArgs {
+        text: text("script", "# Pilot\n"),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.is_err());
+    assert!(!script.exists(), "nothing written");
+    unit.rig.store.fail.clear("save_item");
+    unit.service
+        .save_item(&SaveItemArgs {
+            text: text("script", "# Pilot\n"),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    // A change refused before its part takes the file keeps the old text.
+    unit.rig.store.fail.set("save_item");
+    let said = unit.service.save_item(&SaveItemArgs {
+        fields: fields(json!({"title": "New"})),
+        text: text("script", "# Rewritten\n"),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.is_err());
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "# Pilot\n");
+    unit.rig.store.fail.clear("save_item");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cant_be_put_back_is_logged() {
+    use std::os::unix::fs::PermissionsExt;
+    let _t = polywright_testkit::tracing_guard();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "x").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    put_back(&file, None);
+    put_back(&file, Some(b"y"));
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
 }
 
 #[test]
@@ -321,26 +375,79 @@ fn items_are_found_merged_and_outputs_placed() {
         }),
         "No item matches."
     );
-    // Merged: the duplicate is left a tombstone.
-    for (id, title) in [("a", "Another"), ("b", "Other")] {
+    // An agent's own items are merged at once: the duplicate is left a
+    // tombstone.
+    for (kind, id, title) in [
+        ("memo", "a", "Another"),
+        ("memo", "b", "Other"),
+        ("scene", "a", "Another"),
+        ("scene", "b", "Other"),
+    ] {
         unit.service
             .save_item(&SaveItemArgs {
                 fields: fields(json!({"title": title})),
-                ..saving("scene", id)
+                ..saving(kind, id)
             })
             .unwrap();
     }
-    let merge = MergeItemsArgs {
-        survivor: "scene/a".to_owned(),
-        duplicate: "scene/b".to_owned(),
+    let conversation = unit.service.open_conversation();
+    let _ = unit.events();
+    let merging = |survivor: &str, duplicate: &str| {
+        let merge = MergeItemsArgs {
+            survivor: survivor.to_owned(),
+            duplicate: duplicate.to_owned(),
+        };
+        unit.service.merge_items_call(&conversation, &merge)
     };
-    let said = unit.service.merge_items_call(&merge).unwrap();
-    assert!(said.starts_with("Merged scene/b into scene/a"), "{said}");
+    let said = merging("memo/a", "memo/b").unwrap();
+    assert!(said.starts_with("Merged memo/b into memo/a"), "{said}");
     assert!(said.contains("Both had title"), "{said}");
-    assert!(load(&unit, "scene/b").tombstone.is_some());
+    assert!(load(&unit, "memo/b").tombstone.is_some());
+    assert!(merging("memo/a", "memo/b").is_err(), "merged once");
     assert!(
-        unit.service.merge_items_call(&merge).is_err(),
-        "merged once"
+        merging("memo/a", "memo/ghost")
+            .unwrap_err()
+            .starts_with("There is no item memo/ghost")
+    );
+    assert!(merging("nope", "memo/b").is_err());
+    // Items the user sees are theirs to merge: a card asks, and "Keep
+    // both" merges nothing.
+    let said = merging("scene/a", "scene/b").unwrap();
+    assert!(said.starts_with("Asked the user"), "{said}");
+    assert!(load(&unit, "scene/b").tombstone.is_none(), "not yet");
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].prompt.contains("Merge scene/b into scene/a?"));
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(1));
+    assert!(load(&unit, "scene/b").tombstone.is_none(), "kept both");
+    // "Merge them" merges.
+    merging("scene/a", "scene/b").unwrap();
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(0));
+    assert!(load(&unit, "scene/b").tombstone.is_some(), "merged");
+    // A card the survivor changed under merges nothing.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "C"})),
+            ..saving("scene", "c")
+        })
+        .unwrap();
+    merging("scene/a", "scene/c").unwrap();
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Changed"})),
+            ..saving("scene", "a")
+        })
+        .unwrap();
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(0));
+    let _ = unit.events();
+    assert!(
+        load(&unit, "scene/c").tombstone.is_none(),
+        "held, not merged"
     );
     // Placed: the entry waits for the user, pointed at its item.
     let root = unit.rig.project.root.clone();
