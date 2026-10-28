@@ -612,6 +612,72 @@ fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
     );
 }
 
+#[test]
+fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() {
+    // Live run 6: the frog's idle came back with 2 of its 4 frames, and
+    // setting up said nothing of it.
+    use polywright_context::testing::Seed;
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    for kind in crate::tests::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    let index = serde_json::json!({"frame_size": "4x4", "fps": 8, "states": [
+        {"name": "idle", "frames": [{"file": "i1.png"}]},
+        {"name": "jump", "frames": [{"file": "j1.png"}]}
+    ]});
+    let path = "art/heroes/knight/sprite.json";
+    let bytes = index.to_string().into_bytes();
+    std::fs::create_dir_all(rig.project.root.join("art/heroes/knight")).unwrap();
+    std::fs::write(rig.project.root.join(path), &bytes).unwrap();
+    let mut knight = crate::tests::kinds::item("hero/knight");
+    knight.parts = vec![crate::tests::kinds::part(
+        "sprite",
+        path,
+        "application/json",
+        &bytes,
+    )];
+    rig.store.inner.save_item(&knight).unwrap();
+    // Walk is left out of the knight's index: an item's own states.
+    let unit = rig.unit();
+    let short = unit.service.subjects(None).short;
+    assert_eq!(
+        short,
+        [(
+            "hero/knight".to_string(),
+            "sprite".to_string(),
+            "has 1 of 2 idle frames".to_string()
+        )]
+    );
+    // With a button that makes the part, it is not made yet; else said.
+    let spec = panel_spec::yaml::parse_panel(LEVEL_AUDIO).unwrap();
+    let specs = vec![(spec, LEVEL_AUDIO.to_string())];
+    let subjects = Subjects {
+        short: vec![
+            (
+                "level/two".to_string(),
+                "tilemap".to_string(),
+                "has 1 of 2 idle frames".to_string(),
+            ),
+            (
+                "hero/knight".to_string(),
+                "sprite".to_string(),
+                "has 1 of 2 idle frames".to_string(),
+            ),
+        ],
+        ..Subjects::default()
+    };
+    assert_eq!(
+        gaps(&subjects, &specs, &BTreeMap::new()),
+        [
+            "level/two's tilemap has 1 of 2 idle frames; the rest is not made yet: Make it in \
+             Level Audio.",
+            "hero/knight's sprite has 1 of 2 idle frames.",
+        ]
+    );
+}
+
 /// Live run 5's Level Audio, cut to its buttons: Remake on the picked
 /// sound effect's audio, Recompose on the picked level's music, and one on
 /// one level by key, for any part.

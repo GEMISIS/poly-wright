@@ -421,9 +421,11 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "animation": {
                     "type": "object",
-                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; and the budget, cheap (2-4 frames a state, a first working version) or full (the frames each state declares, the default). Leave it out to draw the whole animation in full.",
+                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; `states`, only the states this item has when its kind declares more (a frog's idle and hop of a kind whose beetles walk); `missing`, only the frames each state lacks, keeping those it has; and the budget, cheap (2-4 frames a state, a first working version) or full (the frames each state declares, the default). Leave it out to draw the whole animation in full.",
                     "properties": {
                         "state": { "type": "string" },
+                        "states": { "type": "array", "items": { "type": "string" } },
+                        "missing": { "type": "boolean" },
                         "frame": { "type": "integer", "minimum": 1 },
                         "budget": { "type": "string", "enum": ["cheap", "full"] }
                     },
