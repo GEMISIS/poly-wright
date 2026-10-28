@@ -28,9 +28,7 @@ fn the_added_card_names_the_panels() {
 #[test]
 fn the_designer_s_progress_reads_as_its_steps() {
     assert_eq!(PLANNING, "Planning panels");
-    assert_eq!(planned_label(1), "1 panel planned");
-    assert_eq!(planned_label(4), "4 panels planned");
-    assert_eq!(countdown(2, 4), "Building panels · 2 of 4 left");
+    assert_eq!(WRITING, "Writing panels");
     assert_eq!(CHECKING, "Checking");
 }
 

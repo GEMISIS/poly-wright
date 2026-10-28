@@ -63,6 +63,20 @@ pub struct Scene<'a> {
     pub pictures: &'a Pictures<'a>,
 }
 
+/// The picture in `slot` of `item` in `store`, as it shows now (its working
+/// copy's visible layers on top), as PNG bytes; `None` when it has none.
+pub(crate) fn picture(
+    store: &polywright_context::Store,
+    item: &str,
+    slot: &str,
+) -> Option<Arc<[u8]>> {
+    let picture = store.composite(item, slot).ok()?;
+    Some(Arc::from(polywright_context::working::encode(
+        &picture,
+        &[],
+    )))
+}
+
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
     /// The panel `scene` shows, laid out in a window of `size` (width and
@@ -380,13 +394,7 @@ impl Look {
         let empty = |_: &Binding, _: &ViewState| ModelSlice::Empty {
             hint: "Nothing here yet.".to_owned(),
         };
-        let pictures = |item: &str, slot: &str| {
-            let picture = service.model().composite(item, slot).ok()?;
-            Some(Arc::from(polywright_context::working::encode(
-                &picture,
-                &[],
-            )))
-        };
+        let pictures = |item: &str, slot: &str| picture(service.model(), item, slot);
         let none = |_: &str, _: &str| None;
         let blank = ModelSnapshot::default();
         let full = Scene {

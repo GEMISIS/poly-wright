@@ -9,9 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use pipeui_core::host::AssetReader;
 use pipeui_core::path::ProjectPath;
-use pipeui_core::{Code, Diagnostic, Report};
 use polywright_backend::fake::{
     FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
 };
@@ -30,7 +28,6 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
@@ -50,7 +47,7 @@ use serde_json::{Value, json};
 
 use super::lander::FsLander;
 use crate::service::Service;
-use crate::{PanelValidator, ServiceParts, run_service};
+use crate::{ServiceParts, run_service};
 
 // ── Fakes ───────────────────────────────────────────────────────────────
 
@@ -255,18 +252,6 @@ impl StateStore for TestStore {
     fn save_jobs(&self, jobs: &polywright_core::jobs::Jobs) -> Result<(), StoreError> {
         self.check("save_jobs")?;
         self.inner.save_jobs(jobs)
-    }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        self.check("load_panel_plans")?;
-        self.inner.load_panel_plans()
-    }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.check("save_panel_plan")?;
-        self.inner.save_panel_plan(plan)
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.check("remove_panel_plan")?;
-        self.inner.remove_panel_plan(task)
     }
 }
 
@@ -1048,7 +1033,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             ]}),
             ..specialist("conflict_resolver", false)
         },
-        panel_builder: specialist("panel_builder", false),
         // No graph: setting up maps a project from PolyWright's scan alone,
         // unless a test gives the explorer one.
         project_explorer: SpecialistDefinition {
@@ -1078,34 +1062,6 @@ pub(crate) fn slice_catalog() -> AgentCatalog {
     catalog
 }
 
-/// A validator that accepts pipeui documents with a `ui` element whose
-/// assets it can read: every `transforms` entry's `src` must be there.
-pub(crate) fn validator() -> PanelValidator {
-    Arc::new(|document: &Value, assets: &dyn AssetReader| {
-        let mut report = Report::new();
-        if !document.get("ui").is_some_and(Value::is_object) {
-            report.error(Diagnostic::new(
-                Code::Json,
-                "/ui",
-                "a panel needs a ui element",
-            ));
-        }
-        let id = document["id"].as_str().unwrap_or_default();
-        let transforms = document.get("transforms").and_then(Value::as_object);
-        for (name, transform) in transforms.into_iter().flatten() {
-            let src = transform["src"].as_str().unwrap_or_default();
-            if !matches!(assets.read(id, src), Ok(Some(_))) {
-                let at = format!("/transforms/{name}/src");
-                report.error(Diagnostic::new(Code::BadAsset, &at, format!("no {src}")));
-            }
-        }
-        if document.get("description") == Some(&json!("warn")) {
-            report.warning(Diagnostic::new(Code::Unused, "", "a warning"));
-        }
-        report
-    })
-}
-
 // ── Rigs ────────────────────────────────────────────────────────────────
 
 /// Every fake, ready to become [`ServiceParts`].
@@ -1128,12 +1084,8 @@ pub(crate) struct Rig {
     /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
     /// for the Project Creator's evidence.
     pub(crate) world: tempfile::TempDir,
-    /// What runs pipeui panels' JS and wasm transforms.
-    pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// Draws built panels for their visual check.
+    /// Draws written panels for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
-    /// How panels are checked: [`validator`] unless a test says otherwise.
-    pub(crate) validate: PanelValidator,
 }
 
 impl Rig {
@@ -1207,16 +1159,8 @@ impl Rig {
             catalog: catalog(),
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
-            transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
             camera: None,
-            validate: validator(),
         }
-    }
-
-    /// Checking panels with `validate`.
-    pub(crate) fn with_validator(mut self, validate: PanelValidator) -> Self {
-        self.validate = validate;
-        self
     }
 
     /// With a landing engine that copies files between real folders.
@@ -1263,9 +1207,7 @@ impl Rig {
             backend: self.backend.clone(),
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
-            validate_panel: Arc::clone(&self.validate),
             surroundings: self.surroundings(),
-            transforms: Arc::clone(&self.transforms),
             panel_camera: self.camera.clone(),
             watch_poll: Some(WATCH_POLL),
         }

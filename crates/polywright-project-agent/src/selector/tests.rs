@@ -74,21 +74,31 @@ fn a_project_kind_is_named_by_id_or_name_singular_or_plural() {
     assert!(named("shotgun").is_empty());
 }
 
+/// A spec of the panel `board` with `components`, `selections` and
+/// `bindings`, as its view holds it.
+fn board(components: Value, selections: Value, bindings: Value) -> Value {
+    json!({"panel_id": "board", "title": "Board", "layout": "main",
+           "components": components, "selections": selections, "bindings": bindings})
+}
+
 #[test]
-fn a_panel_shows_the_kinds_it_edits_and_its_items_sources_read() {
-    let doc = json!({
-        "edits": ["shot", 3],
-        "sources": {
-            "cast": {"kind": "items", "of": "character", "query": {"id": "mira"}},
-            "all": {"kind": "items"},
-            "notes": {"kind": "file", "path": "notes.md"}
-        }
-    });
+fn a_panel_shows_the_kinds_its_bindings_and_selections_read() {
+    let doc = board(
+        json!([
+            {"slot": "main", "component": "view.table", "bind": {"items": ["shot"]}},
+            {"slot": "cast", "component": "view.table", "bind": "cast"},
+            {"slot": "one", "component": "view.field_grid", "bind": {"item": "shot/opening"}}
+        ]),
+        json!({"picked": {"kind": "location"}, "any": {}}),
+        json!({"cast": {"items": ["character", {"id": "mira"}]}}),
+    );
     let kinds = panel_kinds(&doc);
     assert_eq!(kinds[0], ("shot".to_string(), None));
-    assert_eq!(kinds[1].0, "character");
-    assert_eq!(kinds[1].1.as_ref().unwrap()["id"], "mira");
-    assert_eq!(kinds.len(), 2);
+    // A named binding is read once, with the rest.
+    assert!(kinds.contains(&("location".to_string(), None)), "{kinds:?}");
+    let cast = kinds.iter().find(|(kind, _)| kind == "character").unwrap();
+    assert_eq!(cast.1.as_ref().unwrap()["id"], "mira");
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
     assert!(panel_kinds(&json!({})).is_empty());
 }
 
@@ -248,13 +258,16 @@ fn the_panel_asked_from_brings_the_items_it_shows() {
     let rig = rig();
     with_panel(
         &rig,
-        json!({
-            "edits": ["shot", "Not A Kind"],
-            "sources": {
-                "sheet": {"kind": "file", "path": "art/mira.png"},
-                "cast": {"kind": "items", "of": "character", "query": {"id": "nobody"}}
-            }
-        }),
+        board(
+            json!([
+                {"slot": "main", "component": "view.table", "bind": {"items": ["shot"]}},
+                {"slot": "bad", "component": "view.table", "bind": {"items": ["Not A Kind"]}},
+                {"slot": "cast", "component": "view.table",
+                 "bind": {"items": ["character", {"id": "nobody"}]}}
+            ]),
+            json!({"picked": {"kind": "character"}}),
+            json!({}),
+        ),
     );
     let unit = rig.unit();
     let from = |panel: &str| Asked {
@@ -273,9 +286,11 @@ fn the_panel_asked_from_brings_the_items_it_shows() {
 }
 
 #[test]
-fn a_panel_bound_to_no_files_brings_only_its_kinds() {
+fn a_panel_brings_only_the_kinds_it_shows() {
     let rig = rig();
-    with_panel(&rig, json!({"edits": ["character"]}));
+    let shown =
+        json!([{"slot": "main", "component": "view.table", "bind": {"items": ["character"]}}]);
+    with_panel(&rig, board(shown, json!({}), json!({})));
     let unit = rig.unit();
     let asked = Asked {
         panel: Some("board".to_string()),

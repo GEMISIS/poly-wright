@@ -78,7 +78,7 @@ fn a_panel_moves_on_command_and_the_default_place_is_a_setting() {
 }
 
 #[test]
-fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broken_one() {
+fn the_panel_block_says_a_panel_s_version_and_what_is_wrong_with_a_broken_one() {
     let broken = ViewSpec {
         error: Some("not a panel file: EOF".to_string()),
         storage: PanelStorage::Local,
@@ -96,10 +96,10 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
     h.turn_finished();
     let requests = h.requests(2);
     assert!(
-        block(&requests[0], "origin").ends_with(&format!(
-            "\nIt shows these project files: docs/a.md, docs/b.md{}",
-            version_line_of(&panel("arch", &["docs/a.md", "docs/b.md"]))
-        )),
+        block(&requests[0], "origin").ends_with(&version_line_of(&panel(
+            "arch",
+            &["docs/a.md", "docs/b.md"]
+        ))),
         "{}",
         block(&requests[0], "origin")
     );

@@ -214,8 +214,8 @@ fn the_jobs_input_lists_the_real_items_with_their_parts() {
     let input = unit.service.jobs_input().unwrap();
     assert!(input.contains("- character/mira (parts: sheet)"), "{input}");
     unit.rig.store.fail.set("save_jobs");
-    unit.service
-        .note_covers(&[json!({"id": "p", "jobs": ["j"]})]);
+    let covers = std::collections::BTreeMap::from([("p".to_string(), vec!["j".to_string()])]);
+    unit.service.note_covers(&covers);
     assert_eq!(
         unit.rig.store.inner.load_jobs().unwrap(),
         Some(Jobs::default())

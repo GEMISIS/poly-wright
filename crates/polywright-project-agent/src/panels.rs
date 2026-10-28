@@ -50,6 +50,10 @@ pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel desi
 /// What the summary says about panels that could not be added.
 pub(crate) const FIX_THEM: &str = "Not added (ask the panel designer again for each):";
 
+/// What a writer that ended without its answer did, in place of Leviath's
+/// words.
+pub(crate) const RAN_OUT: &str = "its writer ran out of replies before submitting";
+
 /// What the summary says before what would polish the panels added: each
 /// works, and these are left for a later pass or the user.
 pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWright's look of \
@@ -60,7 +64,8 @@ pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWr
 pub(crate) struct Gathered {
     /// The panels added, as their id and title, in id order.
     pub(crate) added: Vec<(String, String)>,
-    /// The jobs each panel added covers, by its id, as the designer said.
+    /// The jobs each panel it planned covers, by its id, as the designer
+    /// said.
     pub(crate) covers: BTreeMap<String, Vec<String>>,
     /// What the look found would only polish each panel added, by id
     /// ([`crate::panel_look`]): said in the summary, for a later pass.
@@ -143,12 +148,15 @@ impl Service {
                 Err(why) => gathered.refused.push((id, why)),
             }
         }
+        // A panel planned for a job but not added still covers it as
+        // planned: the gap review reports it, never plans it again.
         let designed = designed(result).unwrap_or_default();
-        for panel in designed.panels {
-            let added = gathered.added.iter().any(|(id, _)| *id == panel.id);
-            if added && !panel.jobs.is_empty() {
-                gathered.covers.insert(panel.id, panel.jobs);
-            }
+        for panel in designed
+            .panels
+            .into_iter()
+            .filter(|panel| !panel.jobs.is_empty())
+        {
+            gathered.covers.insert(panel.id, panel.jobs);
         }
         self.fence(record, &mut gathered);
         self.note_covers(&gathered.covers);
@@ -257,7 +265,10 @@ impl Gathered {
                     .failed
                     .iter()
                     .filter(|failed| !said.contains(failed.id.as_str()))
-                    .map(|failed| format!("- {}: {}", failed.id, failed.why)),
+                    .map(|failed| {
+                        let why = crate::refusals::reword(&failed.why, RAN_OUT);
+                        format!("- {}: {why}", failed.id)
+                    }),
             );
         }
         if !missing.is_empty() {

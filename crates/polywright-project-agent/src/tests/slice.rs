@@ -2,7 +2,7 @@
 //! new game plans a slice, asks to spend on it, builds it in pieces, works
 //! out its jobs, plans its panels from them and reviews what they cover;
 //! a project that already exists starts at its jobs, and what its panels
-//! leave uncovered goes back to the planner once, then is reported.
+//! leave uncovered goes back to the designer once, then is reported.
 
 use polywright_backend::TaskRequest;
 use polywright_backend::tools::PROPOSE_PROJECT;
@@ -16,7 +16,7 @@ use polywright_core::{Command, ConversationId, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
-use super::designer::{answer, finish, running_in, with_designer};
+use super::designer::{finish, running_in, with_designer};
 use super::support::*;
 use crate::gaps::{GAP_TASK, GAPS_BACK, NO_GAPS, NO_NEW_PANELS};
 use crate::panels::PANEL_DESIGNER;
@@ -73,15 +73,27 @@ pub(crate) fn jobs() -> String {
     .to_string()
 }
 
-/// A plan of one panel, `id`, covering `jobs`.
-fn plan_of(id: &str, jobs: &[&str]) -> String {
-    json!({"panels": [{"id": id, "title": id, "brief": "b", "jobs": jobs}], "notes": ""})
-        .to_string()
+/// The designer's answer: each of `panels` written, with the jobs it
+/// covers.
+fn designed(panels: &[(&str, &[&str])]) -> String {
+    let panels: Vec<Value> = panels
+        .iter()
+        .map(|(id, jobs)| json!({"id": id, "title": id, "jobs": jobs}))
+        .collect();
+    json!({"panels": panels, "failed": [], "notes": ""}).to_string()
 }
 
-/// A panel document `id` that edits `edits`.
-fn editing(edits: &[&str]) -> Value {
-    json!({"pipeui": 1, "ui": {"kind": "text", "text": "x"}, "edits": edits})
+/// The spec of a panel `id` that edits the kind `edits`, or none (a table
+/// of the tasks).
+fn editing(id: &str, edits: Option<&str>) -> String {
+    match edits {
+        Some(kind) => format!(
+            "panel_id: {id}\ntitle: {id}\nlayout: main\nselections:\n  picked: {{ kind: {kind}, \
+             default: first }}\ncomponents:\n  - slot: main\n    component: view.field_grid\n    \
+             bind: {{ item: $picked }}\n    controllers: [ctl.field_edit]\n"
+        ),
+        None => super::designer::spec(id, id),
+    }
 }
 
 /// The context `name` a task was started with.
@@ -116,41 +128,21 @@ fn reached(h: &mut Harness, step: CreationStep, state: StepState) -> CreationPro
     latest(&h.all(), step).unwrap()
 }
 
-/// Plan and build the panels of a designer task with `plan`, its builder
-/// answering with the panel `id` editing `edits`.
-fn design(h: &mut Harness, plan: &str, id: &str, edits: &[&str]) {
-    let task = h.task_started();
-    assert_eq!(started(h, &task).specialist, PANEL_DESIGNER);
-    finish(h, &task, TaskStatus::Succeeded, plan);
-    build(h, &task, id, edits);
-}
-
-/// Build the planned panels of designer task `task`: its builder answers
-/// with the panel `id` editing `edits`, which lands.
-fn build(h: &mut Harness, task: &TaskId, id: &str, edits: &[&str]) {
-    let task = task.clone();
-    wait_until("the designer's builder run to start", &mut || {
-        h.rig
-            .backend
-            .started()
-            .iter()
-            .filter(|request| request.task == task)
-            .count()
-            >= 2
-    });
-    h.rig
-        .backend
-        .inner
-        .set_worker_outputs(Ok(vec![answer(id, id, editing(edits), false)]));
-    running_in(h, &task, &format!("run_{id}"), "build");
-    let path = panel::panel_path(&h.rig.project.root, PanelStorage::Committed, id);
-    wait_until("the panel to land", &mut || path.exists());
-    finish(
-        h,
-        &task,
-        TaskStatus::Succeeded,
-        r#"{"panels": [], "failed": []}"#,
-    );
+/// Have the designer task `task` write each of `written` (its id and the
+/// kind it edits) in its copy, then end saying `answer`; wait for each to
+/// land.
+fn design(h: &mut Harness, task: &TaskId, written: &[(&str, Option<&str>)], answer: &str) {
+    let request = started(h, task);
+    assert_eq!(request.specialist, PANEL_DESIGNER);
+    running_in(h, task, "run_design", "plan");
+    for (id, edits) in written {
+        super::designer::write_spec(&request, id, &editing(id, *edits));
+    }
+    finish(h, task, TaskStatus::Succeeded, answer);
+    for (id, _) in written {
+        let path = panel::panel_path(&h.rig.project.root, PanelStorage::Committed, id);
+        wait_until("the panel to land", &mut || path.exists());
+    }
 }
 
 /// A new game, accepted under `autonomy`, until the slice planner starts:
@@ -291,13 +283,12 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         "{given}"
     );
     assert!(given.contains("Real items:\n- enemy/slime"), "{given}");
-    finish(
-        &h,
+    design(
+        &mut h,
         &designer,
-        TaskStatus::Succeeded,
-        &plan_of("enemies", &["tune-enemy"]),
+        &[("enemies", Some("enemy"))],
+        &designed(&[("enemies", &["tune-enemy"])]),
     );
-    build(&mut h, &designer, "enemies", &["enemy"]);
 
     // Everything has a place: setting up is over.
     let review = reached(&mut h, CreationStep::GapReview, StepState::Done);
@@ -439,12 +430,18 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
     );
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    // The planner's panel edits nothing and covers no job.
-    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    // The designer's panel edits nothing and covers no job.
+    let designer = h.task_started();
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[])]),
+    );
     let review = reached(&mut h, CreationStep::GapReview, StepState::Running);
     assert_eq!(
         review.detail.as_deref(),
-        Some("Sending 1 gap back to the panel planner")
+        Some("Sending 1 gap back to the panel designer")
     );
     let again = h.task_started();
     let request = started(&h, &again);
@@ -467,25 +464,20 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         "{}",
         context(&request, "scope")
     );
-    // The planner plans the panel there is again, and a new one: only the
-    // new one is built. Still nothing covers the gaps: they are reported,
-    // once.
-    let both = json!({"panels": [
-        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
-        {"id": "more-notes", "title": "more-notes", "brief": "b", "jobs": []}
-    ], "notes": ""});
-    finish(&h, &again, TaskStatus::Succeeded, &both.to_string());
-    build(&mut h, &again, "more-notes", &[]);
-    let builder = h
-        .rig
-        .backend
-        .started()
-        .into_iter()
-        .rfind(|request| request.task == again)
+    // Its desk lets it write new panels only, never the one there is.
+    let desk = polywright_context::stage::StagedRun::new(&h.rig.project.root, &again.0)
+        .desk()
+        .unwrap()
         .unwrap();
-    let briefs = context(&builder, "briefs");
-    assert!(briefs.contains("more-notes"), "{briefs}");
-    assert!(!briefs.contains("\"notes\""), "{briefs}");
+    assert!(desk.panels.is_empty());
+    // It writes a new one. Still nothing covers the gaps: they are
+    // reported, once.
+    design(
+        &mut h,
+        &again,
+        &[("more-notes", None)],
+        &designed(&[("more-notes", &[])]),
+    );
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
     assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
     let notice = h.message("the gaps", &|content| {
@@ -506,15 +498,14 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
 fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
     let (mut h, home, deriver) = existing();
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    // Two panels are planned, one for the job; only the other is built.
-    let plan = json!({"panels": [
-        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
-        {"id": "enemies", "title": "enemies", "brief": "b", "jobs": ["tune-enemy"]}
-    ], "notes": ""});
+    // Two panels are planned, one for the job; only the other is written.
     let designer = h.task_started();
-    assert_eq!(started(&h, &designer).specialist, PANEL_DESIGNER);
-    finish(&h, &designer, TaskStatus::Succeeded, &plan.to_string());
-    build(&mut h, &designer, "notes", &[]);
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[]), ("enemies", &["tune-enemy"])]),
+    );
     // No job is left that no panel was planned for: no gap round.
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
     assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
@@ -544,14 +535,20 @@ fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
 }
 
 #[test]
-fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() {
+fn a_gap_round_that_plans_no_new_panel_writes_nothing_and_the_review_finishes() {
     let (mut h, home, deriver) = existing();
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    let designer = h.task_started();
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[])]),
+    );
     reached(&mut h, CreationStep::GapReview, StepState::Running);
     let again = h.task_started();
-    // It plans only the panel there is again: no builder starts.
-    finish(&h, &again, TaskStatus::Succeeded, &plan_of("notes", &[]));
+    // It writes no new panel.
+    finish(&h, &again, TaskStatus::Succeeded, &designed(&[]));
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
     assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
     let panels = latest(&h.all(), CreationStep::Panels).unwrap();
@@ -564,7 +561,7 @@ fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() 
         .iter()
         .filter(|request| request.task == again)
         .count();
-    assert_eq!(runs, 1, "only its planner ran");
+    assert_eq!(runs, 1, "it ran once");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
@@ -655,13 +652,12 @@ fn an_agent_added_later_is_offered_a_panel_update_through_the_jobs() {
     let kept = h.rig.store.inner.load_jobs().unwrap().unwrap();
     assert_eq!(kept.offered.agents, ["sfx"], "never offered again");
     // What its panels leave uncovered is said.
-    finish(
-        &h,
+    design(
+        &mut h,
         &designer,
-        TaskStatus::Succeeded,
-        &plan_of("sounds", &[]),
+        &[("sounds", None)],
+        &designed(&[("sounds", &[])]),
     );
-    build(&mut h, &designer, "sounds", &[]);
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });

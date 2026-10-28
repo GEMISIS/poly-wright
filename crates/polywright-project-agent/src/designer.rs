@@ -247,4 +247,4 @@ pub(crate) fn panel_file(storage: PanelStorage, id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

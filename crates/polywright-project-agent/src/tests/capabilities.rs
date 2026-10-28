@@ -1170,7 +1170,7 @@ fn a_sign_in_the_scout_found_is_watched_until_it_lands_and_learned() {
         provider: "chimecloud".to_string(),
     };
     let dir = tempfile::tempdir().unwrap();
-    let mut record = crate::pipeline::tests::record(dir.path(), None);
+    let mut record = crate::designer::tests::record(dir.path(), None);
     record.status = TaskStatus::Succeeded;
     let result = polywright_core::task::TaskResult {
         summary: json!({

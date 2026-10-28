@@ -1,437 +1,45 @@
-//! Checking and writing the panel designer's panels, and what its task's
-//! summary says about them.
+//! The panel designer's panels read back from its copy: held to its scope
+//! and checked again, fenced, their jobs kept, and said in its summary.
 
 use chrono::Utc;
-use polywright_core::TaskId;
-use polywright_core::landing::Lander;
-use polywright_core::task::{TaskDisposition, TaskStatus};
-use serde_json::{Value, json};
+use polywright_backend::tools::{PanelFailed, PanelNamed};
+use polywright_core::jobs::Jobs;
+use polywright_core::landing::{FileChange as Landed, Lander};
+use polywright_core::store::StateStore;
+use polywright_core::task::TaskDisposition;
+use polywright_core::{ConversationId, TaskId};
 
 use super::*;
-use crate::fence::Scope;
-use crate::panel_assets::{FolderAssets, panel_folder};
-use crate::pipeline::{Answer, Building, PanelTask};
-use crate::tests::support::Rig;
+use crate::fence::NEW_PANELS_LINE;
+use crate::look_desk::{Judged, LookVerdict, write_verdict};
+use crate::tests::kinds::with_story;
+use crate::tests::support::{Rig, Unit};
 
-fn view() -> Value {
-    json!({"pipeui": 1, "id": "x", "title": "X", "ui": {"kind": "text", "text": "Hi"}})
-}
-
-fn answer(id: &str, title: &str, pipeui: Value) -> String {
-    json!({"id": id, "title": title, "description": "What it shows", "pipeui": pipeui}).to_string()
-}
-
-/// pipeui's own checker over PolyWright's catalog, without a JS runner.
-fn real() -> PanelValidator {
-    std::sync::Arc::new(
-        |document: &Value, assets: &dyn pipeui_core::host::AssetReader| {
-            pipeui_core::check(
-                document,
-                &polywright_core::pipe_catalog::catalog(),
-                assets,
-                None,
-            )
-        },
+/// A spec of the panel `id` that checks against the story's kinds.
+pub(crate) fn shots_spec(id: &str) -> String {
+    format!(
+        "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    \
+         component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n    \
+         controllers: [ctl.field_edit]\n"
     )
 }
 
-/// [`checked`] against the assets in the panel's folder under `root`,
-/// kept in `storage`.
-fn checked_in(
-    root: &Path,
-    storage: PanelStorage,
-    content: &str,
-) -> Result<PanelFile, (String, String)> {
-    checked(&real(), content, PanelAt::own(root, storage), |id| {
-        FolderAssets {
-            dir: panel_folder(root, storage, id),
-        }
-    })
-}
-
-#[test]
-fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let committed = PanelStorage::Committed;
-    let named = json!({"id": "board", "title": "Board", "description": "Cards"}).to_string();
-    // No file yet: it says where to write it.
-    let (id, why) = checked_in(root, committed, &named).unwrap_err();
-    assert_eq!(id, "board");
-    assert!(
-        why.starts_with("its panel file, .polywright/panels/board.yaml, isn't there: write"),
-        "{why}"
-    );
-    // One closing brace too many, at the very end.
-    let file = root.join(".polywright/panels/board.yaml");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let document = view().to_string();
-    std::fs::write(&file, format!("{document}}}")).unwrap();
-    let (_, why) = checked_in(root, committed, &named).unwrap_err();
-    let column = document.len() + 1;
-    assert!(
-        why.starts_with(&format!(
-            "its panel file, .polywright/panels/board.yaml, isn't JSON: line 1, column \
-             {column}: trailing characters\n"
-        )),
-        "{why}"
-    );
-    assert!(why.contains("an extra closing `}` at the end"), "{why}");
-    // Fixed, it checks, with the answer's id, title and description.
-    std::fs::write(&file, &document).unwrap();
-    let panel = checked_in(root, committed, &named).unwrap();
-    assert_eq!(
-        (panel.doc["id"].as_str(), panel.doc["title"].as_str()),
-        (Some("board"), Some("Board"))
-    );
-    assert_eq!(panel.doc["ui"], view()["ui"]);
-    // A file that holds a whole answer gives its document.
-    std::fs::write(&file, answer("board", "Board", view())).unwrap();
-    let panel = checked_in(root, committed, &named).unwrap();
-    assert_eq!(panel.doc["ui"], view()["ui"]);
-    // One that can't be read says so.
-    std::fs::remove_file(&file).unwrap();
-    std::fs::create_dir(&file).unwrap();
-    let (_, why) = checked_in(root, committed, &named).unwrap_err();
-    assert!(why.contains("board.yaml, can't be read: "), "{why}");
-    assert_eq!(PanelAt::own(root, committed).text("board"), None);
-    // Another file, by its path.
-    std::fs::write(root.join("other.json"), &document).unwrap();
-    let other = PanelAt {
-        path: Some("other.json"),
-        ..PanelAt::own(root, committed)
-    };
-    assert_eq!(other.file("board"), "other.json");
-    assert_eq!(other.text("board"), Some(document));
-    // An answer that is not JSON says where.
-    let (_, why) = checked_in(root, committed, r#"{"id": "board",}"#).unwrap_err();
-    assert!(why.contains("There is a trailing comma"), "{why}");
-}
-
-#[test]
-fn a_panel_names_only_kinds_the_project_has() {
-    let document = json!({
-        "edits": ["file", "fil", 3],
-        "sources": {"cards": {"kind": "items", "of": "card"}, "f": {"kind": "file", "path": "a"}},
-        "sinks": {"save": {"kind": "item_update", "of": "panel"}, "n": {"kind": "notify"}}
-    });
-    let problems = kind_problems(&document, &KindCatalog::core());
-    let found: Vec<(&str, Option<&str>)> = problems
-        .iter()
-        .map(|problem| (problem.pointer.as_str(), problem.hint.as_deref()))
-        .collect();
-    assert_eq!(
-        found,
-        [
-            ("/edits/1", Some("did you mean \"file\"?")),
-            ("/sources/cards/of", None)
-        ]
-    );
-    assert!(
-        problems[1]
-            .message
-            .starts_with("the project has no kind \"card\"; its kinds are")
-    );
-    assert!(kind_problems(&json!({}), &KindCatalog::core()).is_empty());
-}
-
-#[test]
-fn the_service_holds_panels_to_the_project_s_kinds() {
-    let unit = Rig::new(Vec::new()).unit();
-    let service = &unit.service;
-    assert!(service.kinds().unwrap().0.get("file").is_some());
-    let panel = |edits: Value| PanelFile {
-        id: "board".to_owned(),
-        title: "Board".to_owned(),
-        description: String::new(),
-        doc: json!({"edits": edits}),
-    };
-    assert!(service.kinds_fit(panel(json!(["file"]))).is_ok());
-    let (id, why) = service.kinds_fit(panel(json!(["card"]))).unwrap_err();
-    assert_eq!(id, "board");
-    assert!(why.starts_with("its panel doesn't check:"), "{why}");
-    let mut report = pipeui_core::Report::new();
-    service.check_kinds(&json!({"edits": ["card"]}), &mut report);
-    assert!(!report.is_ok());
-}
-
-#[test]
-fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let local = PanelStorage::Local;
-    let refused = |content: String| checked_in(root, local, &content).unwrap_err();
-    let panel = checked_in(root, local, &answer("roadmap", "Roadmap", view())).unwrap();
-    assert_eq!(panel.title, "Roadmap");
-    assert_eq!(panel.doc["id"], "roadmap", "the panel's own id wins");
-    assert_eq!(panel.doc["description"], "What it shows");
-    assert_eq!(refused("not json".to_string()).0, UNNAMED);
-    let (id, why) = refused(json!({"title": "No id"}).to_string());
-    assert_eq!(id, UNNAMED);
-    assert!(why.starts_with("not a panel: "), "{why}");
-    let (id, why) = refused(answer("Bad Id", "Bad", view()));
-    assert_eq!(id, "Bad Id");
-    assert!(why.contains("lowercase"), "{why}");
-    let (id, why) = refused(answer("broken", "Broken", json!({"pipeui": 1})));
-    assert_eq!(id, "broken");
-    assert!(why.starts_with("its panel doesn't check:\n"), "{why}");
-    // A transform's script must be in the panel's folder, kept where it is.
-    let scripted = json!({
-        "pipeui": 1, "id": "x", "title": "X",
-        "ui": {"kind": "text", "id": "out"},
-        "transforms": {"t": {"kind": "js", "src": "transforms/t.js",
-                             "in": {"in": "application/json"}, "out": {"out": "text/plain"}}},
-        "sources": {"s": {"kind": "state"}},
-        "pipes": [{"from": "s.value", "to": "out.value", "via": ["t"]}]
-    });
-    let (_, why) = refused(answer("tests", "Tests", scripted.clone()));
-    assert!(why.contains("transforms/t.js"), "{why}");
-    let folder = panel_folder(root, local, "tests");
-    std::fs::create_dir_all(folder.join("transforms")).unwrap();
-    std::fs::write(folder.join("transforms/t.js"), "export function run() {}").unwrap();
-    let report = checked_in(root, local, &answer("tests", "Tests", scripted));
-    assert!(report.is_ok(), "{report:?}");
-}
-
-#[test]
-fn a_panel_whose_file_cannot_be_written_says_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let content = answer("architecture", "Architecture", view());
-    let panel = checked_in(dir.path(), PanelStorage::Local, &content).unwrap();
-    assert_eq!(
-        write(dir.path(), PanelStorage::Local, panel.clone()).map(|panel| panel.id),
-        Ok("architecture".to_string())
-    );
-    let file = panel::panel_path(dir.path(), PanelStorage::Local, "architecture");
-    let written = panel::from_text(&std::fs::read_to_string(file).unwrap())
-        .unwrap()
-        .doc;
-    assert_eq!(written["pipeui"], 1, "the file is the document itself");
-    // `.polywright` is a file, so the panels folder cannot be made.
-    let blocked = tempfile::tempdir().unwrap();
-    std::fs::write(blocked.path().join(".polywright"), "").unwrap();
-    let (id, why) = write(blocked.path(), PanelStorage::Local, panel).unwrap_err();
-    assert_eq!(id, "architecture");
-    assert!(
-        why.starts_with("PolyWright couldn't write its file: "),
-        "{why}"
-    );
-}
-
-#[test]
-fn bound_files_are_a_panels_file_sources_and_sinks() {
-    let document = json!({
-        "pipeui": 1,
-        "sources": {
-            "config": {"kind": "file", "path": "deploy.config.json"},
-            "all": {"kind": "files", "globs": ["src/**"]},
-            "odd": {"kind": "file"},
-        },
-        "sinks": {
-            "save": {"kind": "file", "path": "deploy.config.json"},
-            "notes": {"kind": "file", "path": "docs/notes.md"},
-            "tell": {"kind": "agent"},
-        },
-    });
-    assert_eq!(
-        bound_files(&document),
-        BTreeSet::from([
-            "deploy.config.json".to_string(),
-            "docs/notes.md".to_string()
-        ])
-    );
-    assert!(bound_files(&json!({"pipeui": 1, "sources": []})).is_empty());
-    // A document that isn't an object is left as it is.
-    assert_eq!(panel_document(json!(3), "a", "A", ""), json!(3));
-}
-
-#[test]
-fn titles_read_as_a_sentence() {
-    assert_eq!(join(&[]), "");
-    assert_eq!(join(&["Architecture"]), "Architecture");
-    assert_eq!(
-        join(&["Architecture", "Roadmap"]),
-        "Architecture and Roadmap"
-    );
-    assert_eq!(
-        join(&["Architecture", "Roadmap", "Next steps"]),
-        "Architecture, Roadmap and Next steps"
-    );
-}
-
-fn summarized(gathered: &Gathered, summary: &str) -> String {
-    let mut result = TaskResult {
-        summary: summary.to_string(),
-        ..TaskResult::default()
-    };
-    gathered.report(&mut result);
-    result.summary
-}
-
-#[test]
-fn the_summary_says_what_was_added_and_what_to_fix() {
-    let gathered = Gathered {
-        added: vec![
-            ("architecture".to_string(), "Architecture".to_string()),
-            ("roadmap".to_string(), "Roadmap".to_string()),
-        ],
-        refused: vec![(
-            "huge".to_string(),
-            "its view cannot be drawn: too big".to_string(),
-        )],
-        ..Gathered::default()
-    };
-    let designed = json!({
-        "panels": [{"id": "architecture", "title": "Architecture"}],
-        "failed": [{"id": "tests", "why": "There are no tests yet."}],
-        "notes": "The roadmap waits for docs/roadmap.json."
-    });
-    assert_eq!(
-        summarized(&gathered, &designed.to_string()),
-        format!(
-            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: refused: its view cannot be \
-             drawn: too big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
-        )
-    );
-    // Words that are not the designer's JSON are kept, ahead of the rest.
-    let none = Gathered {
-        unread: Some("Leviath is not running".to_string()),
-        ..Gathered::default()
-    };
-    assert_eq!(
-        summarized(&none, "  It stopped early.  "),
-        "It stopped early.\n\nNo panels were added.\n\nPolyWright couldn't read the builders' \
-         panels: Leviath is not running"
-    );
-    // What the guardrails kept out, and a workspace that could not be
-    // checked, which keeps the task from being applied.
-    let fenced = Gathered {
-        outside: vec![("roadmap".to_string(), "it is an existing panel".to_string())],
-        reverted: vec![".polywright/panels/roadmap.yaml".to_string()],
-        kept_out: vec!["src/App.tsx".to_string(), "package.json".to_string()],
-        unfenced: Some("git status failed".to_string()),
-        ..Gathered::default()
-    };
-    let mut result = TaskResult::default();
-    fenced.report(&mut result);
-    assert_eq!(
-        result.summary,
-        format!(
-            "No panels were added.\n\n{OUTSIDE}\n- roadmap: it is an existing panel\n\n\
-             {REVERTED} .polywright/panels/roadmap.yaml.\n\nKept out: src/App.tsx, \
-             package.json. Panel designers only write docs/ and panel files."
-        )
-    );
-    assert_eq!(result.notes, [format!("{UNFENCED}git status failed")]);
-    let quiet = json!({"panels": [], "failed": [], "notes": " "}).to_string();
-    assert_eq!(
-        summarized(&Gathered::default(), ""),
-        "No panels were added."
-    );
-    assert_eq!(
-        summarized(&Gathered::default(), &quiet),
-        "No panels were added."
-    );
-    // A task that ended with its plan, before it built: the plan's notes.
-    let plan = json!({"panels": [], "notes": "Nothing fits yet."}).to_string();
-    assert_eq!(
-        summarized(&Gathered::default(), &plan),
-        "No panels were added.\n\nNothing fits yet."
-    );
-}
-
-#[test]
-fn the_planner_s_notes_are_said_when_the_builder_has_none() {
-    let gathered = Gathered {
-        added: vec![("build".to_string(), "Build".to_string())],
-        plan_notes: " Its live view needs a client first. ".to_string(),
-        ..Gathered::default()
-    };
-    let quiet = json!({"panels": [{"id": "build", "title": "Build"}], "failed": [], "notes": ""});
-    assert_eq!(
-        summarized(&gathered, &quiet.to_string()),
-        "Added Build.\n\nIts live view needs a client first."
-    );
-    // With notes of its own, the builder's follow the planner's.
-    let noted = json!({
-        "panels": [{"id": "build", "title": "Build"}],
-        "failed": [],
-        "notes": "Built fine."
-    });
-    assert_eq!(
-        summarized(&gathered, &noted.to_string()),
-        "Added Build.\n\nIts live view needs a client first.\n\nBuilt fine."
-    );
-    // A builder saying none were built is contradicted, and its notes go;
-    // the planner's stay.
-    let wrong = json!({"panels": [], "failed": [], "notes": "None were submitted."});
-    assert_eq!(
-        summarized(&gathered, &wrong.to_string()),
-        "Added Build.\n\nIts live view needs a client first."
-    );
-    // The same words are said once: a task that ended with its plan.
-    let plan = json!({"panels": [], "notes": "Its live view needs a client first."});
-    assert_eq!(
-        summarized(
-            &Gathered {
-                added: Vec::new(),
-                ..gathered
-            },
-            &plan.to_string()
-        ),
-        "No panels were added.\n\nIts live view needs a client first."
-    );
-}
-
-#[test]
-fn what_polywright_accepted_wins_over_what_the_designer_says() {
-    let gathered = Gathered {
-        added: vec![
-            ("build".to_string(), "Build".to_string()),
-            ("docs".to_string(), "Docs".to_string()),
-        ],
-        ..Gathered::default()
-    };
-    // It says a panel that was added failed: that entry and its notes go.
-    let wrong = json!({
-        "panels": [{"id": "docs", "title": "Docs"}],
-        "failed": [
-            {"id": "build", "why": "It was never submitted."},
-            {"id": "tests", "why": "There are no tests yet."}
-        ],
-        "notes": "Build was not submitted."
-    });
-    assert_eq!(
-        summarized(&gathered, &wrong.to_string()),
-        format!("Added Build and Docs.\n\n{FIX_THEM}\n- tests: There are no tests yet.")
-    );
-    // It says none were built, though some were added: its notes go.
-    let none = json!({"panels": [], "failed": [], "notes": "None were submitted."});
-    assert_eq!(
-        summarized(&gathered, &none.to_string()),
-        "Added Build and Docs."
-    );
-    // With nothing added, saying none were built is no contradiction.
-    assert_eq!(
-        summarized(&Gathered::default(), &none.to_string()),
-        "No panels were added.\n\nNone were submitted."
-    );
-}
-
-fn designer_task(workdir: &Path) -> TaskRecord {
+/// A designer's task record, its workspace at `workdir`, asking for the
+/// new panels `new`.
+fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
     TaskRecord {
         id: TaskId("task_d".to_string()),
-        conversation: None,
+        conversation: Some(ConversationId("c1".to_string())),
         specialist: PANEL_DESIGNER.to_string(),
-        title: "Design the starting panels".to_string(),
-        instructions: "Design them".to_string(),
-        constraints: Vec::new(),
+        title: "Shots".to_string(),
+        instructions: "Make the shots panels.".to_string(),
+        constraints: vec![format!("{NEW_PANELS_LINE}{new}.")],
         workdir: workdir.to_path_buf(),
-        branch: Some("polywright/task_d".to_string()),
-        base: Some("abc123".to_string()),
+        branch: None,
+        base: None,
         created_at: Utc::now(),
         status: TaskStatus::Succeeded,
-        run_id: Some("run_1".to_string()),
+        run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
@@ -442,176 +50,264 @@ fn designer_task(workdir: &Path) -> TaskRecord {
     }
 }
 
+/// The story's project, with the panel `locked` it already has.
+fn unit() -> Unit {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let locked = panel::from_text(&shots_spec("locked")).unwrap();
+    panel::write_panel(&rig.project.root, PanelStorage::Committed, &locked).unwrap();
+    rig.unit()
+}
+
+/// Write `text` as the panel `id`'s file in `work`.
+fn put(work: &Path, id: &str, text: &str) {
+    let path = panel::panel_path(work, PanelStorage::Committed, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
 #[test]
-fn a_designer_task_is_gathered_from_what_its_builder_built() {
-    let unit = Rig::new(Vec::new()).unit();
-    let dir = tempfile::tempdir().unwrap();
-    let service = &unit.service;
-    let record = designer_task(dir.path());
-    unit.rig.lander.open(&record.id).unwrap();
-    unit.rig.lander.set_changes(&record.id, Vec::new());
+fn only_a_panel_file_written_or_changed_is_a_written_panel() {
+    let at = |change: Landed| written_panel(&change);
+    assert_eq!(
+        at(Landed::Added(".polywright/panels/a.yaml".to_string())).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        at(Landed::Modified(
+            ".polywright/local/panels/b.yaml".to_string()
+        ))
+        .as_deref(),
+        Some("b")
+    );
+    for path in [
+        ".polywright/panels/a/data.json",
+        ".polywright/panels/a.json",
+        "docs/a.yaml",
+    ] {
+        assert_eq!(at(Landed::Added(path.to_string())), None, "{path}");
+    }
+    assert_eq!(
+        at(Landed::Deleted(".polywright/panels/a.yaml".to_string())),
+        None
+    );
+}
+
+#[test]
+fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_d".to_string())).unwrap().dir;
+    let record = designer_task(&work, "shots, broken, cut");
+    put(&work, "shots", &shots_spec("shots"));
+    put(
+        &work,
+        "broken",
+        &shots_spec("broken").replace("field_grid", "nothing"),
+    );
+    put(&work, "cut", "panel_id: cut\ntitle: Cut\nlayout: [\n");
+    put(
+        &work,
+        "locked",
+        &shots_spec("locked").replace("Shots", "Mine"),
+    );
+    let polish = LookVerdict {
+        hash: "h".to_string(),
+        judged: Judged::Good,
+        problems: Vec::new(),
+        polish: vec!["naming: say Shots, not Items.".to_string()],
+        summary: "Fine.".to_string(),
+    };
+    write_verdict(&work, "shots", &polish);
+    let changed = |id: &str| format!(".polywright/panels/{id}.yaml");
+    lander.set_changes(
+        &record.id,
+        vec![
+            Landed::Added(changed("shots")),
+            Landed::Added(changed("broken")),
+            Landed::Added(changed("cut")),
+            Landed::Modified(changed("locked")),
+            Landed::Deleted(changed("gone")),
+            Landed::Added("docs/shots.md".to_string()),
+        ],
+    );
+    unit.rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let designed = PanelsDesigned {
+        panels: vec![
+            PanelNamed {
+                id: "shots".to_string(),
+                title: "Shots".to_string(),
+                jobs: vec!["frame-shot".to_string()],
+            },
+            PanelNamed {
+                id: "broken".to_string(),
+                title: "Broken".to_string(),
+                jobs: vec!["never".to_string()],
+            },
+        ],
+        failed: vec![
+            PanelFailed {
+                id: "later".to_string(),
+                why: crate::refusals::WORKER_WITHOUT_OUTPUT.to_string(),
+            },
+            PanelFailed {
+                id: "shots".to_string(),
+                why: "it did not finish".to_string(),
+            },
+        ],
+        notes: "The shots fill in as they are made.".to_string(),
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    assert_eq!(gathered.added, [("shots".to_string(), "Shots".to_string())]);
+    let refused: Vec<&str> = gathered.refused.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(refused, ["broken", "cut"]);
+    assert!(
+        gathered.refused[0]
+            .1
+            .starts_with("its spec doesn't check: ")
+    );
+    assert_eq!(gathered.outside.len(), 1);
+    assert_eq!(gathered.outside[0].0, "locked");
+    assert_eq!(
+        gathered.covers,
+        BTreeMap::from([
+            ("broken".to_string(), vec!["never".to_string()]),
+            ("shots".to_string(), vec!["frame-shot".to_string()]),
+        ])
+    );
+    assert_eq!(gathered.polish["shots"], polish.polish);
+    // The jobs keep which panel covers which.
+    let jobs = unit.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert_eq!(jobs.covers, gathered.covers);
+    // What may not land went back.
+    assert_eq!(
+        gathered.reverted,
+        [
+            changed("broken"),
+            changed("cut"),
+            changed("gone"),
+            changed("locked")
+        ]
+    );
+    gathered.report(&mut result);
+    let summary = &result.summary;
+    for line in [
+        "Added Shots.",
+        &format!("{POLISH}\n- shots: naming: say Shots, not Items."),
+        &format!("{FIX_THEM}\n- broken: refused: its spec doesn't check: "),
+        "- cut: refused: ",
+        &format!("- later: {RAN_OUT}"),
+        &format!("{OUTSIDE}\n- locked: it is an existing panel"),
+        REVERTED,
+        "The shots fill in as they are made.",
+    ] {
+        assert!(summary.contains(line), "{line:?} in {summary}");
+    }
+    // What PolyWright added wins over the designer saying it failed.
+    assert!(!summary.contains("it did not finish"), "{summary}");
+}
+
+#[test]
+fn another_task_has_no_panels_and_a_designer_picked_up_has_its_scope() {
+    let unit = unit();
+    let work = tempfile::tempdir().unwrap();
     let coder = TaskRecord {
         specialist: "coder".to_string(),
-        ..record.clone()
+        ..designer_task(work.path(), "shots")
     };
-    assert_eq!(service.gather_panels(&coder, None), None);
-    // One that never built is only fenced.
-    assert_eq!(
-        service.gather_panels(&record, None),
-        Some(Gathered::default())
-    );
-    let mut building = Building::new(2, PanelStorage::Committed, Scope::default());
-    building.built = vec![("roadmap".to_string(), "Roadmap".to_string())];
-    building.workers.insert(
-        "run_a".to_string(),
-        Answer::Refused {
-            content: "{}".to_string(),
-            panel: None,
-            id: UNNAMED.to_string(),
-            why: "not a panel".to_string(),
-            outside: false,
-            ended: true,
-        },
-    );
-    service.state().panel_tasks.insert(
-        record.id.clone(),
-        PanelTask {
-            phase: crate::pipeline::Phase::Building(Box::new(building)),
-            hold: false,
-            asked: false,
-        },
-    );
-    let gathered = service.gather_panels(&record, None).unwrap();
-    assert_eq!(
-        gathered.added,
-        [("roadmap".to_string(), "Roadmap".to_string())]
-    );
-    assert_eq!(
-        gathered.refused,
-        [(UNNAMED.to_string(), "not a panel".to_string())]
-    );
-    assert!(service.state().panel_tasks.is_empty(), "forgotten");
-}
-
-/// A checker that fails every test whose name says so, and finds any
-/// `broken` node an error of another kind.
-fn strict_tests() -> PanelValidator {
-    std::sync::Arc::new(
-        |document: &Value, _assets: &dyn pipeui_core::host::AssetReader| {
-            let mut report = Report::new();
-            let transforms = document["transforms"]
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            for (id, transform) in transforms {
-                if id == "broken" {
-                    report.error(Diagnostic::new(Code::BadValue, "/ui", "broken"));
-                }
-                let tests = transform["tests"].as_array().cloned().unwrap_or_default();
-                if id == "hidden" && tests.is_empty() {
-                    report.error(Diagnostic::new(Code::BadValue, "/ui", "hidden fault"));
-                }
-                for (index, test) in tests.iter().enumerate() {
-                    if test["name"] == "fails" {
-                        report.error(Diagnostic::new(
-                            Code::TransformTest,
-                            &format!("/transforms/{id}/tests/{index}"),
-                            "it failed",
-                        ));
-                    }
-                }
-            }
-            report
-        },
-    )
-}
-
-#[test]
-fn a_panel_whose_only_fault_is_a_failing_test_of_its_own_lands_without_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let check = |pipeui: Value| {
-        checked_with_report(
-            &strict_tests(),
-            &answer("board", "Board", pipeui),
-            PanelAt::own(dir.path(), PanelStorage::Committed),
-            |_| pipeui_core::test_support::FakeAssets::new(),
-        )
+    assert_eq!(unit.service.gather_panels(&coder, None), None);
+    // Untracked, read with no workspace and an answer that isn't JSON.
+    let record = designer_task(work.path(), "shots");
+    put(work.path(), "shots", &shots_spec("shots"));
+    let gathered = unit.service.gather_panels(&record, None).unwrap();
+    assert!(gathered.added.is_empty());
+    assert!(gathered.unfenced.is_some());
+    let mut result = TaskResult {
+        summary: "I made one.".to_string(),
+        ..TaskResult::default()
     };
-    let test = |name: &str| json!({"name": name, "inputs": {}, "expect": {}});
-    let mut pipeui = view();
-    pipeui["transforms"] = json!({
-        "note": {"tests": [test("fails"), test("passes"), test("fails")]},
-        "rows": {"tests": [test("fails")]}
-    });
-    let (panel, report, _) = check(pipeui.clone()).unwrap();
-    assert_eq!(
-        panel.doc["transforms"]["note"]["tests"],
-        json!([test("passes")])
-    );
-    assert_eq!(panel.doc["transforms"]["rows"]["tests"], json!([]));
-    assert_eq!(report.warnings.len(), 3, "{report}");
-    assert!(report.warnings[0].message.contains("left out"));
-    // Another fault keeps it refused, with its tests as they were.
-    pipeui["transforms"]["broken"] = json!({"tests": [test("fails")]});
-    let (id, why) = check(pipeui).unwrap_err();
-    assert_eq!(id, "board");
-    assert!(why.contains("it failed") && why.contains("broken"), "{why}");
-    // A fault the failing test hid stays refused, with its tests.
-    let mut hiding = view();
-    hiding["transforms"] = json!({"hidden": {"tests": [test("fails")]}});
-    let (_, why) = check(hiding).unwrap_err();
+    gathered.report(&mut result);
     assert!(
-        why.contains("it failed") && !why.contains("hidden fault"),
-        "{why}"
+        result
+            .summary
+            .starts_with("I made one.\n\nNo panels were added.")
     );
-    // A failing test whose pointer names no test is another fault too.
-    let odd: Report = {
-        let mut report = Report::new();
-        report.error(Diagnostic::new(
-            Code::TransformTest,
-            "/transforms/x",
-            "no test",
-        ));
-        report
-    };
-    assert!(failing_tests(&odd).is_none());
-    let mut unnumbered = Report::new();
-    unnumbered.error(Diagnostic::new(
-        Code::TransformTest,
-        "/transforms/x/tests/first",
-        "no number",
-    ));
-    assert!(failing_tests(&unnumbered).is_none());
-    assert!(failing_tests(&Report::new()).is_none());
-    // Tests named past the end, or of no transform, are left alone.
-    let mut doc = json!({"transforms": {"t": {"tests": [1]}}});
-    drop_tests(&mut doc, &[("t".to_owned(), 5), ("gone".to_owned(), 0)]);
-    assert_eq!(doc["transforms"]["t"]["tests"], json!([1]));
+    assert!(result.notes[0].starts_with(UNFENCED), "{:?}", result.notes);
 }
 
 #[test]
-fn a_run_that_fails_after_its_panels_were_added_succeeded_with_them() {
-    let failed = || TaskStatus::Failed {
-        message: "the run finished without the final output it requires".to_owned(),
-    };
-    let added = Gathered {
-        added: vec![("cards".to_owned(), "Cards".to_owned())],
+fn a_panel_that_reads_wrong_says_why() {
+    let unit = unit();
+    let work = tempfile::tempdir().unwrap();
+    assert!(unit.service.checked_panel(work.path(), "none").is_err());
+    put(work.path(), "named", &shots_spec("other"));
+    let why = unit
+        .service
+        .checked_panel(work.path(), "named")
+        .unwrap_err();
+    assert!(why.contains("named after its id"), "{why}");
+    put(
+        work.path(),
+        "extra",
+        &format!("{}bogus: 1\n", shots_spec("extra")),
+    );
+    let why = unit
+        .service
+        .checked_panel(work.path(), "extra")
+        .unwrap_err();
+    assert!(why.contains("bogus"), "{why}");
+    let local = panel::panel_path(work.path(), PanelStorage::Local, "here");
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    std::fs::write(local, shots_spec("here")).unwrap();
+    assert_eq!(
+        unit.service.checked_panel(work.path(), "here").unwrap(),
+        "Shots"
+    );
+}
+
+#[test]
+fn a_designer_that_failed_after_adding_panels_succeeded_with_them() {
+    let gathered = Gathered {
+        added: vec![("shots".to_string(), "Shots".to_string())],
         ..Gathered::default()
     };
     let mut result = TaskResult::default();
-    assert_eq!(added.outcome(failed(), &mut result), TaskStatus::Succeeded);
+    let failed = TaskStatus::Failed {
+        message: "out of turns".to_string(),
+    };
     assert_eq!(
-        result.notes,
-        [format!(
-            "{RUN_ENDED_EARLY}the run finished without the final output it requires"
-        )]
+        gathered.outcome(failed.clone(), &mut result),
+        TaskStatus::Succeeded
     );
-    // With nothing added, or stopped, it ended as it did.
-    let mut quiet = TaskResult::default();
-    assert_eq!(Gathered::default().outcome(failed(), &mut quiet), failed());
+    assert_eq!(result.notes, [format!("{RUN_ENDED_EARLY}out of turns")]);
+    let none = Gathered::default();
+    assert_eq!(none.outcome(failed.clone(), &mut result), failed);
     assert_eq!(
-        added.outcome(TaskStatus::Cancelled, &mut quiet),
+        gathered.outcome(TaskStatus::Cancelled, &mut result),
         TaskStatus::Cancelled
     );
-    assert!(quiet.notes.is_empty());
+}
+
+#[test]
+fn a_summary_says_what_was_kept_out_and_names_in_a_sentence() {
+    let gathered = Gathered {
+        kept_out: vec!["src/app.js".to_string()],
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    gathered.report(&mut result);
+    assert!(
+        result
+            .summary
+            .contains(&format!("Kept out: src/app.js. {KEPT_OUT}")),
+        "{}",
+        result.summary
+    );
+    assert_eq!(join(&[]), "");
+    assert_eq!(join(&["A"]), "A");
+    assert_eq!(join(&["A", "B", "C"]), "A, B and C");
 }
