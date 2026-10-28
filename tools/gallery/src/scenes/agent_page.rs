@@ -85,7 +85,10 @@ pub(super) fn video_maker() -> ProjectSpecialist {
             why: "its generate stage makes it".to_string(),
             purpose: Some("video".to_string()),
         }],
-        consumes: vec![kind("social_post", None), kind("brand_asset", Some("content"))],
+        consumes: vec![
+            kind("social_post", None),
+            kind("brand_asset", Some("content")),
+        ],
         produces: vec![kind("social_post", Some("video"))],
         regions: Vec::new(),
         route: None,

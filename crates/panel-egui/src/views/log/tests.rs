@@ -11,6 +11,17 @@ fn size() -> egui::Vec2 {
 }
 
 #[test]
+fn times_read_short_and_odd_ones_as_they_are() {
+    assert_eq!(when("2026-10-28T05:21:22.099845+00:00"), "Oct 28 05:21");
+    assert_eq!(when("2026-01-02T23:59:00Z"), "Jan 2 23:59");
+    assert_eq!(when("2026-13-02T23:59:00Z"), "2026-13-02T23:59:00Z");
+    assert_eq!(when("2026-1x-02T23:59:00Z"), "2026-1x-02T23:59:00Z");
+    assert_eq!(when("2026-10-xxT23:59:00Z"), "2026-10-xxT23:59:00Z");
+    assert_eq!(when("2026-10-28 05:21"), "2026-10-28 05:21");
+    assert_eq!(when("soon"), "soon");
+}
+
+#[test]
 fn every_actor_has_a_name() {
     assert_eq!(actor_name(&Actor::User), "You");
     assert_eq!(

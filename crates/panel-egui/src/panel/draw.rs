@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Instance, PanelView};
 use crate::controls;
 use crate::enforce::{apply_write, enforce};
-use crate::fields::humanize;
+use crate::fields::{humanize, plural};
 use crate::host::{FrameOutput, PanelHost, RefreshRequest, Submission};
 use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
@@ -152,19 +152,48 @@ impl PanelView {
             self.layout(ui, host, &split.b, &format!("{path}/b"), theme, out);
             return;
         }
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (width, layout, step) in [(first, &split.a, "a"), (second, &split.b, "b")] {
-                ui.allocate_ui_with_layout(
-                    vec2(width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        self.layout(ui, host, layout, &format!("{path}/{step}"), theme, out);
-                    },
-                );
-            }
-        });
+        // Each pane gets the room's height, as a single slot would: a
+        // pane given none squeezes its scrolling views (a text editor, a
+        // long table) to their least.
+        let room = ui.available_height();
+        // Each pane is placed at its own left edge and clipped to its own
+        // width: a pane whose content can't shrink to fit (a strip of
+        // frames, a row of buttons) is cut at its edge, never pushing the
+        // other pane past the room.
+        let top = ui.cursor().min;
+        let mut bottom = top.y;
+        let panes = [
+            (top.x, first, &split.a, "a"),
+            (top.x + first + gap, second, &split.b, "b"),
+        ];
+        for (left, width, layout, step) in panes {
+            let rect = egui::Rect::from_min_size(egui::pos2(left, top.y), vec2(width, room));
+            let mut pane = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(step)
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let clip = ui.clip_rect();
+            pane.set_clip_rect(egui::Rect::from_x_y_ranges(
+                left.max(clip.left())..=(left + width).min(clip.right()),
+                clip.y_range(),
+            ));
+            pane.set_width(width);
+            self.layout(
+                &mut pane,
+                host,
+                layout,
+                &format!("{path}/{step}"),
+                theme,
+                out,
+            );
+            bottom = bottom.max(pane.min_rect().bottom());
+        }
+        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+            top,
+            egui::pos2(top.x + total, bottom),
+        ));
     }
 
     /// A row of tabs over the selected one's content.
@@ -428,7 +457,7 @@ impl PanelView {
     fn empty_hint(&self, instance: &Instance) -> String {
         match instance.binding.as_ref().map(|binding| &binding.source) {
             Some(Source::Items { kind, .. }) => {
-                format!("No {} yet", humanize(kind).to_lowercase())
+                format!("No {} yet", plural(&humanize(kind).to_lowercase()))
             }
             _ => "Nothing to show yet".to_owned(),
         }

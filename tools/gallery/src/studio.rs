@@ -1,0 +1,432 @@
+//! Northstar's model, as the panels' scenes see it: brand assets with
+//! pictures, a slime sprite and its frames, tiles and a level, sounds, a
+//! video, a 3D model, notes and a diagram, a long issue list, daily
+//! metrics, a cast of characters, docs pages, an agent and a command.
+
+use serde_json::json;
+
+use crate::art;
+use crate::model::Model;
+
+/// The project's kinds, as `.polywright/kinds/` holds them.
+pub const KINDS: &[&str] = &[
+    r#"
+id: brand_asset
+name: Brand asset
+identity: [title]
+fields:
+  type: object
+  required: [title, type]
+  properties:
+    title: { type: string }
+    type: { enum: [logo, photo, icon, pattern] }
+    rights_notes: { type: string }
+    tags: { type: array, items: { enum: [web, print, social] } }
+    approved: { type: boolean }
+    priority: { type: integer, minimum: 0, maximum: 10 }
+parts:
+  - { name: content, accepts: ["image/*"] }
+"#,
+    r#"
+id: sprite
+name: Sprite
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    fps: { type: number }
+refs:
+  - { name: frames, kind: frame, many: true }
+"#,
+    r#"
+id: frame
+name: Frame
+fields:
+  type: object
+  properties:
+    order: { type: integer }
+    duration_ms: { type: integer }
+parts:
+  - { name: content, accepts: ["image/*"] }
+"#,
+    r#"
+id: tile
+name: Tile
+fields: { type: object, properties: { name: { type: string } } }
+parts:
+  - { name: content, accepts: ["image/*"] }
+"#,
+    r#"
+id: level
+name: Level
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    grid: { type: array }
+refs:
+  - { name: tiles, kind: tile, many: true }
+"#,
+    r#"
+id: sound
+name: Sound
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    mood: { enum: [calm, tense, bright] }
+parts:
+  - { name: content, accepts: ["audio/*"] }
+"#,
+    r#"
+id: cue
+name: Cue
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    lane: { type: string }
+    start_ms: { type: integer }
+    duration_ms: { type: integer }
+"#,
+    r#"
+id: video
+name: Video
+fields: { type: object, properties: { title: { type: string } } }
+parts:
+  - { name: content, accepts: ["video/*"] }
+"#,
+    r#"
+id: mesh
+name: 3D model
+fields: { type: object, properties: { title: { type: string } } }
+parts:
+  - { name: content, accepts: ["model/*"] }
+"#,
+    r#"
+id: note
+name: Note
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    body: { type: string }
+"#,
+    r#"
+id: issue
+name: Issue
+fields:
+  type: object
+  required: [title]
+  properties:
+    title: { type: string }
+    status: { enum: [todo, doing, done] }
+    owner: { type: string }
+    points: { type: integer, minimum: 0 }
+"#,
+    r#"
+id: metric
+name: Metric
+fields:
+  type: object
+  properties:
+    day: { type: string }
+    visits: { type: integer }
+    signups: { type: integer }
+"#,
+    r#"
+id: character
+name: Character
+identity: [name]
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    role: { type: string }
+refs:
+  - { name: friends, kind: character, many: true }
+  - { name: rival, kind: character }
+"#,
+    r#"
+id: page
+name: Docs page
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    path: { type: string }
+"#,
+    r#"
+id: playtest
+name: Playtest
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    tester: { type: string }
+    verdict: { enum: [fun, confusing, broken] }
+"#,
+    r#"
+id: report
+name: Report
+policy: derived
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    body: { type: string }
+"#,
+];
+
+/// Northstar's model, every item in it.
+pub fn model() -> Model {
+    let m = Model::new(KINDS);
+    brand(&m);
+    sprite(&m);
+    level(&m);
+    sound(&m);
+    misc(&m);
+    issues(&m, 42);
+    metrics(&m);
+    cast(&m);
+    pages(&m);
+    m
+}
+
+/// Three brand assets: the photo and the logo have pictures, the icon not
+/// yet.
+pub fn brand(m: &Model) {
+    m.create(
+        "brand_asset",
+        "honolulu-shoreline",
+        json!({"title": "Honolulu shoreline reference", "type": "photo",
+               "rights_notes": "Licensed from Kai Photo Co. for web and print through 2027.",
+               "tags": ["web", "print"], "approved": true, "priority": 7}),
+    );
+    m.asset(
+        "brand_asset/honolulu-shoreline",
+        "content",
+        "brand/honolulu.png",
+        &art::png(&art::shoreline(480, 300)),
+    );
+    m.create(
+        "brand_asset",
+        "primary-logo",
+        json!({"title": "Primary logo", "type": "logo",
+               "rights_notes": "Ours.", "tags": ["web", "print", "social"], "approved": true, "priority": 10}),
+    );
+    m.asset(
+        "brand_asset/primary-logo",
+        "content",
+        "brand/logo.png",
+        &art::png(&art::logo(256)),
+    );
+    m.create(
+        "brand_asset",
+        "app-icon",
+        json!({"title": "App icon", "type": "icon", "rights_notes": "Ours.", "tags": ["web"],
+               "approved": false, "priority": 5}),
+    );
+    m.create(
+        "agent",
+        "brand-asset-maker",
+        json!({"name": "Brand Asset Maker", "status": "ready", "now": "Waiting for a request"}),
+    );
+}
+
+/// The slime: four frames of a bounce.
+pub fn sprite(m: &Model) {
+    m.create("sprite", "slime", json!({"name": "Slime", "fps": 8}));
+    for at in 0..4u32 {
+        let id = format!("slime-{at}");
+        m.create(
+            "frame",
+            &id,
+            json!({"order": at, "duration_ms": if at == 2 { 180 } else { 120 }}),
+        );
+        let key = format!("frame/{id}");
+        m.asset(
+            &key,
+            "content",
+            &format!("sprites/slime/{at}.png"),
+            &art::png(&art::slime(at)),
+        );
+        m.link("sprite/slime", "frames", &key);
+    }
+}
+
+/// Level 1: a beach, 12 by 8 cells of grass, sand, water and stone.
+pub fn level(m: &Model) {
+    let names = ["grass", "sand", "water", "stone"];
+    for name in names {
+        m.create("tile", name, json!({"name": name}));
+        m.asset(
+            &format!("tile/{name}"),
+            "content",
+            &format!("tiles/{name}.png"),
+            &art::png(&art::tile(name)),
+        );
+    }
+    let grid: Vec<Vec<serde_json::Value>> = (0..8)
+        .map(|row| {
+            (0..12)
+                .map(|col| {
+                    let shore = 7 - row / 2;
+                    let cell = if (row == 1 || row == 2) && (col == 3 || col == 4) {
+                        3
+                    } else if col > shore + 2 {
+                        2
+                    } else if col > shore {
+                        1
+                    } else {
+                        0
+                    };
+                    json!(cell)
+                })
+                .collect()
+        })
+        .collect();
+    m.create(
+        "level",
+        "beach",
+        json!({"title": "Level 1: the beach", "grid": grid}),
+    );
+    for name in names {
+        m.link("level/beach", "tiles", &format!("tile/{name}"));
+    }
+}
+
+/// A theme tune, and cues on lanes.
+pub fn sound(m: &Model) {
+    m.create(
+        "sound",
+        "theme",
+        json!({"title": "Main theme", "mood": "bright"}),
+    );
+    m.asset("sound/theme", "content", "audio/theme.wav", &art::wav());
+    let cues = [
+        ("intro", "Music", 0, 1_600),
+        ("verse", "Music", 1_600, 2_400),
+        ("door", "Effects", 900, 300),
+        ("splash", "Effects", 2_600, 700),
+        ("line-1", "Voice", 400, 1_200),
+        ("line-2", "Voice", 2_200, 1_500),
+    ];
+    for (id, lane, start, length) in cues {
+        m.create(
+            "cue",
+            id,
+            json!({"title": id.replace('-', " "), "lane": lane, "start_ms": start, "duration_ms": length}),
+        );
+    }
+}
+
+/// A trailer, a boat model, notes and a diagram.
+pub fn misc(m: &Model) {
+    m.create("video", "trailer", json!({"title": "Launch trailer"}));
+    m.asset(
+        "video/trailer",
+        "content",
+        "video/trailer.mp4",
+        b"\0\0\0\x18ftypmp42",
+    );
+    m.create("mesh", "boat", json!({"title": "Outrigger canoe"}));
+    m.asset("mesh/boat", "content", "models/boat.glb", b"glTF\x02\0\0\0");
+    m.create(
+        "note",
+        "launch-plan",
+        json!({"title": "Launch plan", "body": "# Launch plan\n\nNorthstar ships to the **App Store** on *November 14*.\n\n## Before then\n\n- Final brand assets approved\n- Trailer cut to 30 seconds\n- Press kit on the site\n\n> Keep the first-run flow under a minute.\n\nOwners: Sam (build), Ana (brand), Kai (press)."}),
+    );
+    m.create(
+        "note",
+        "sync-flow",
+        json!({"title": "How sync works", "body": "flowchart LR\n  app[Desktop app] --> store[(Local store)]\n  store --> sync{Sync service}\n  sync --> cloud[Cloud backup]\n  sync --> phone[Phone app]\n  cloud -.-> sync"}),
+    );
+    m.create(
+        "note",
+        "broken-flow",
+        json!({"title": "Draft diagram", "body": "flowchart LR\n  a[Start] --> b[Middle\n  b --> c"}),
+    );
+    m.create(
+        "report",
+        "weekly",
+        json!({"title": "Weekly digest", "body": "Made from the issues each Monday; edit the issues instead."}),
+    );
+    m.create(
+        "command",
+        "tests",
+        json!({"title": "Tests", "argv": ["cargo", "test", "--workspace"], "category": "check",
+               "last_status": "passed"}),
+    );
+}
+
+/// `count` issues, for a long table.
+pub fn issues(m: &Model, count: usize) {
+    let titles = [
+        "Offline editing for every plan",
+        "Sign in with a passkey",
+        "Share a plan with a link",
+        "Keyboard-first quick add",
+        "Sync conflicts explained in plain words",
+        "Dark mode for the widgets",
+        "Export a plan as PDF",
+    ];
+    let owners = ["Sam", "Ana", "Kai", "Lena"];
+    let statuses = ["todo", "doing", "done"];
+    for at in 0..count {
+        m.create(
+            "issue",
+            &format!("n{:03}", at + 1),
+            json!({
+                "title": format!("{} ({})", titles[at % titles.len()], at / titles.len() + 1),
+                "status": statuses[at % 3],
+                "owner": owners[at % owners.len()],
+                "points": (at * 7) % 8 + 1,
+            }),
+        );
+    }
+}
+
+/// Two weeks of visits and signups.
+pub fn metrics(m: &Model) {
+    for day in 0..14u32 {
+        let visits = 1_200 + day * 90 + (day % 3) * 140;
+        let signups = 80 + day * 9 + (day % 4) * 12;
+        m.create(
+            "metric",
+            &format!("d{day:02}"),
+            json!({"day": format!("Oct {}", day + 1), "visits": visits, "signups": signups}),
+        );
+    }
+}
+
+/// The cast: who is friends with whom.
+pub fn cast(m: &Model) {
+    for (id, name, role) in [
+        ("mira", "Mira", "Navigator"),
+        ("tomas", "Tomas", "Shipwright"),
+        ("lani", "Lani", "Diver"),
+        ("oro", "Oro", "Storm spirit"),
+    ] {
+        m.create("character", id, json!({"name": name, "role": role}));
+    }
+    m.link("character/mira", "friends", "character/tomas");
+    m.link("character/mira", "friends", "character/lani");
+    m.link("character/tomas", "friends", "character/lani");
+    m.link("character/lani", "rival", "character/oro");
+}
+
+/// Docs pages under folders.
+pub fn pages(m: &Model) {
+    for (id, path) in [
+        ("intro", "Getting started/Welcome"),
+        ("install", "Getting started/Install"),
+        ("plans", "Guides/Plans"),
+        ("sync", "Guides/Sync"),
+        ("sharing", "Guides/Sharing"),
+        ("api", "Reference/API"),
+    ] {
+        let title = path.rsplit('/').next().unwrap_or(path);
+        m.create("page", id, json!({"title": title, "path": path}));
+    }
+}

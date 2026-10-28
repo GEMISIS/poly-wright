@@ -240,6 +240,14 @@ impl ControllerPack for PixelEdit {
                     let fill = Color32::from_rgba_unmultiplied(r, g, b, a);
                     let (rect, press) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
                     ui.painter().rect_filled(rect, 4.0, fill);
+                    // A hairline edge, so a swatch the color of the card (white
+                    // on light, black on dark) still shows.
+                    ui.painter().rect_stroke(
+                        rect,
+                        4.0,
+                        egui::Stroke::new(1.0, cx.theme.border),
+                        egui::StrokeKind::Inside,
+                    );
                     if color == swatch {
                         ui.painter().rect_stroke(
                             rect,

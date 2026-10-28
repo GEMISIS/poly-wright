@@ -74,8 +74,10 @@ fn row(ui: &mut Ui, entry: &InboxEntry, ui_state: &mut UiState, out: &mut Out<'_
         ui.label(Text::Caption.color(target, p.text_secondary));
         ui.add_space(space::S8);
         let typed = ui_state.inbox_targets.entry(entry.id.clone()).or_default();
+        let name = |label: &str| format!("{label} {}", entry.id);
+        // Accept and Reject together; the other place, with its field, on
+        // a line of its own (the field takes what is left of it).
         ui.horizontal_wrapped(|ui| {
-            let name = |label: &str| format!("{label} {}", entry.id);
             if Button::primary(ACCEPT)
                 .size(Size::Small)
                 .name(name(ACCEPT))
@@ -84,7 +86,17 @@ fn row(ui: &mut Ui, entry: &InboxEntry, ui_state: &mut UiState, out: &mut Out<'_
             {
                 out.outbox.push(Command::InboxAccept(entry.id.clone()));
             }
-            text_field(ui, typed, &name("Target"), "kind/id");
+            if Button::ghost(REJECT)
+                .size(Size::Small)
+                .name(name(REJECT))
+                .show(ui)
+                .clicked()
+            {
+                out.outbox.push(Command::InboxReject(entry.id.clone()));
+            }
+        });
+        ui.add_space(space::S8);
+        ui.horizontal(|ui| {
             let ready = !typed.trim().is_empty();
             if Button::secondary(RETARGET)
                 .size(Size::Small)
@@ -98,14 +110,7 @@ fn row(ui: &mut Ui, entry: &InboxEntry, ui_state: &mut UiState, out: &mut Out<'_
                     target: typed.trim().to_owned(),
                 });
             }
-            if Button::ghost(REJECT)
-                .size(Size::Small)
-                .name(name(REJECT))
-                .show(ui)
-                .clicked()
-            {
-                out.outbox.push(Command::InboxReject(entry.id.clone()));
-            }
+            text_field(ui, typed, &name("Target"), "Another item, as kind/id");
         });
     });
 }

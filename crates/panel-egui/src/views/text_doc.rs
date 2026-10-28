@@ -181,6 +181,10 @@ pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         for (index, block) in mdparse::parse(source).iter().enumerate() {
+            // A heading after other blocks opens a section: room above it.
+            if index > 0 && matches!(block, Block::Heading(..)) {
+                ui.add_space(theme.gap);
+            }
             ui.push_id(index, |ui| self::block(ui, theme, block));
         }
     });

@@ -25,6 +25,28 @@ fn an_agent_button_asks_with_everything_it_was_given() {
 }
 
 #[test]
+fn panels_take_the_shell_s_palette_in_either_appearance() {
+    use crate::theme::palette::palette_of;
+    use eframe::egui::Theme as Appearance;
+    let dark = panel_theme(&eframe::egui::Visuals::dark());
+    assert_eq!(dark.accent, palette_of(Appearance::Dark).accent);
+    assert_eq!(dark.series[0], crate::theme::series::DARK_SERIES[0]);
+    let light = panel_theme(&eframe::egui::Visuals::light());
+    assert_eq!(light.raised, palette_of(Appearance::Light).raised);
+    assert_eq!(light.series[0], crate::theme::series::LIGHT_SERIES[0]);
+}
+
+#[test]
+fn small_pictures_stay_crisp_and_large_ones_smooth() {
+    use eframe::egui::TextureFilter;
+    let sprite = host::picture_options(32, 32);
+    assert_eq!(sprite.magnification, TextureFilter::Nearest);
+    assert_eq!(sprite.minification, TextureFilter::Linear);
+    let photo = host::picture_options(480, 300);
+    assert_eq!(photo.magnification, TextureFilter::Linear);
+}
+
+#[test]
 fn a_problem_details_its_suggestions_place_and_code() {
     let error = PanelError::new(ErrorCode::UnknownPack, "no ctl.x")
         .suggest(["ctl.select"])

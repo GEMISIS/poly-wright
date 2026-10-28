@@ -52,69 +52,49 @@ pub fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// A panel with headings, cards side by side, a list of checkboxes, text
-/// fields and buttons: what a generated panel can hold.
-const ARCHITECTURE: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["parts", "risks-title", "risks", "release"]},
-  {"id": "parts", "component": "Row", "children": ["client", "store", "sync"]},
-  {"id": "client", "component": "Card", "child": "client-col"},
-  {"id": "client-col", "component": "Column", "children": ["client-t", "client-c", "client-b"]},
-  {"id": "client-t", "component": "Text", "text": "Desktop client", "variant": "h2"},
-  {"id": "client-c", "component": "Text", "text": "Tauri · TypeScript", "variant": "caption"},
-  {"id": "client-b", "component": "Text", "text": "Plans, boards and the quick-add bar.", "variant": "body"},
-  {"id": "store", "component": "Card", "child": "store-col"},
-  {"id": "store-col", "component": "Column", "children": ["store-t", "store-c", "store-b"]},
-  {"id": "store-t", "component": "Text", "text": "Local store", "variant": "h2"},
-  {"id": "store-c", "component": "Text", "text": "SQLite · CRDT log", "variant": "caption"},
-  {"id": "store-b", "component": "Text", "text": "Every edit lands here first, online or not.", "variant": "body"},
-  {"id": "sync", "component": "Card", "child": "sync-col"},
-  {"id": "sync-col", "component": "Column", "children": ["sync-t", "sync-c", "sync-b"]},
-  {"id": "sync-t", "component": "Text", "text": "Sync relay", "variant": "h2"},
-  {"id": "sync-c", "component": "Text", "text": "Rust · WebSocket", "variant": "caption"},
-  {"id": "sync-b", "component": "Text", "text": "Forwards changes between teammates.", "variant": "body"},
-  {"id": "risks-title", "component": "Text", "text": "Open risks", "variant": "h2"},
-  {"id": "risks", "component": "List", "children": {"path": "/risks", "componentId": "risk"}},
-  {"id": "risk", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}},
-  {"id": "release", "component": "Card", "child": "release-col"},
-  {"id": "release-col", "component": "Column", "children": ["release-t", "release-c", "fields", "buttons"]},
-  {"id": "release-t", "component": "Text", "text": "Next release", "variant": "h2"},
-  {"id": "release-c", "component": "Text", "text": "Who ships it, and when.", "variant": "caption"},
-  {"id": "fields", "component": "Row", "children": ["version", "owner"]},
-  {"id": "version", "component": "TextField", "label": "Version", "value": {"path": "/version"}},
-  {"id": "owner", "component": "TextField", "label": "Owner", "value": {"path": "/owner"}},
-  {"id": "buttons", "component": "Row", "children": ["plan", "review"]},
-  {"id": "plan", "component": "Button", "label": "Plan the release", "primary": true,
-   "action": {"event": {"name": "plan", "context": {}}}},
-  {"id": "review", "component": "Button", "label": "Ask for a review",
-   "action": {"event": {"name": "review", "context": {}}}}
- ],
- "data": {"risks": [
-   {"title": "Merge conflicts in long offline sessions", "done": false},
-   {"title": "Clock skew between laptops", "done": true},
-   {"title": "Relay outage during a release", "done": false}
- ], "version": "0.4.0", "owner": "Sam"}}"#;
+/// A richer panel: how sync works as a diagram over the launch plan.
+const ARCHITECTURE: &str = r#"
+panel_id: architecture
+title: "Architecture"
+layout: { split: { direction: vertical, a: flow, b: plan } }
+components:
+  - slot: flow
+    component: view.diagram
+    bind: { field: [note/sync-flow, /body] }
+    controllers: [ctl.navigate]
+  - slot: plan
+    component: view.text_doc
+    bind: { item: note/launch-plan }
+    props: { field: body }
+"#;
 
 /// A panel that has nothing to show yet.
-const EMPTY_PANEL: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["items"]},
-  {"id": "items", "component": "List", "children": {"path": "/items", "componentId": "item"}},
-  {"id": "item", "component": "Text", "text": {"path": "title"}}
- ], "data": {"items": []}}"#;
+const EMPTY_PANEL: &str = r#"
+panel_id: playtests
+title: "Playtests"
+layout: { single: list }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [playtest] }
+    controllers: [{ pack: ctl.create, kind: playtest }]
+"#;
 
 /// The roadmap with one more goal, as agent work changes it.
-const ROADMAP_UPDATED: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "intro", "goals"]},
-  {"id": "title", "component": "Text", "text": "Q4 goals", "variant": "h2"},
-  {"id": "intro", "component": "Text", "text": "What Northstar ships this quarter, in priority order.", "variant": "caption"},
-  {"id": "goals", "component": "List", "children": {"path": "/goals", "componentId": "goal"}},
-  {"id": "goal", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}}
- ],
- "data": {"goals": [
-   {"title": "Offline editing for every plan", "done": true},
-   {"title": "Share a plan with a link", "done": false},
-   {"title": "Keyboard-first quick add", "done": false},
-   {"title": "Comments on goals", "done": false}
- ]}}"#;
+const ROADMAP_UPDATED: &str = r#"
+panel_id: roadmap
+title: "Roadmap"
+layout: { split: { direction: vertical, a: goals, b: growth } }
+components:
+  - slot: goals
+    component: view.table
+    bind: { items: [issue] }
+    props: { columns: [title, status, owner, points] }
+  - slot: growth
+    component: view.chart
+    bind: { items: [metric] }
+    props: { kind: line, x: day, y: [visits] }
+"#;
 
 /// Northstar's panels, with the architecture panel drawn richly.
 fn rich_workspace() -> WorkspaceManifest {
@@ -375,8 +355,8 @@ fn nav_states(stage: &mut Stage) {
         },
     );
     stage.click("Close the Project Agent");
-    workspace.views[0].doc = ROADMAP_UPDATED.parse().expect("json");
-    workspace.views[1].doc = ROADMAP_UPDATED.parse().expect("json");
+    workspace.views[0].doc = panel_spec::from_yaml(ROADMAP_UPDATED).expect("a panel spec");
+    workspace.views[1].doc = panel_spec::from_yaml(ROADMAP_UPDATED).expect("a panel spec");
     stage.emit(Event::Workspace(workspace));
     stage.settle();
     stage.click("Release checklist");
@@ -439,7 +419,7 @@ fn panel_failed(stage: &mut Stage) {
 fn panel_updated(stage: &mut Stage) {
     panel(stage);
     let mut workspace = rich_workspace();
-    workspace.views[0].doc = ROADMAP_UPDATED.parse().expect("json");
+    workspace.views[0].doc = panel_spec::from_yaml(ROADMAP_UPDATED).expect("a panel spec");
     freeze(stage);
     stage.emit(Event::Workspace(workspace));
     stage.settle();

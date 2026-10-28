@@ -17,10 +17,13 @@
 //! each [`polywright_core::WorkerEndpoint`] and emits the events a real
 //! service would. Files are named `<scene>-<w>x<h>-<theme>.png`.
 
+mod art;
 mod fixtures;
 mod logo;
+mod model;
 mod scenes;
 mod stage;
+mod studio;
 
 use std::path::PathBuf;
 
@@ -120,6 +123,13 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
                     stage.render()?
                 }
                 Kind::Ui(ui) => stage::render_ui(*ui, size, theme, args.scale)?,
+                Kind::Script(run) => {
+                    let storage = MemoryStorage::default();
+                    let mut stage =
+                        Stage::new(scenes::Launch::Project, storage, size, theme, args.scale);
+                    run(&mut stage);
+                    stage.render()?
+                }
             };
             let path = args
                 .out

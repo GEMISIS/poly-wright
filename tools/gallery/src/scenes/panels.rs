@@ -1,116 +1,407 @@
-//! Panels as files: a panel a running task would change, with its pill, a
-//! panel whose file has an error, moving a panel to this Mac with its
-//! files, and Settings > Workspace.
+//! Whole panels: the Brand Assets master-detail (the first asset, a row
+//! picked, then a region dragged out), a sprite editor, a level editor, a
+//! check runner with its approval, the outputs Inbox, History's timeline,
+//! a panel whose spec has problems with its Spec drawer open, and
+//! Settings > Workspace.
 
-use std::collections::BTreeMap;
-
-use polywright_core::panel::{PanelError, PanelStorage, to_json};
-use polywright_core::workspace::{ViewSpec, panel_file};
-use polywright_core::{Event, TaskId};
-
+use chrono::{Duration, Utc};
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::slice::{Actor, Mutation, Origin};
+use polywright_core::Event;
+use polywright_core::inbox::{Envelope, InboxEntry};
+use polywright_core::timeline::{TimelineEntry, TimelineKind};
+use polywright_core::worker::{PanelEvent, RunAsk};
 use polywright_ui::SettingsSection;
+use serde_json::{Map, json};
 
 use super::common::{self, Startup};
+use super::kit;
 use super::{Launch, Scene};
 use crate::fixtures;
 use crate::stage::Stage;
+use crate::studio;
+
+/// The plan's Brand Assets panel.
+pub const BRAND: &str = r#"
+panel_id: brand-assets
+title: "Brand Assets"
+layout: { template: browser, list: assets, detail: [preview, details] }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+  region: { of: preview, shape: rect }
+header:
+  - component: view.agent_status
+    bind: { item: "agent/brand-asset-maker" }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title, type, rights_notes, "part_status:content"] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers:
+      - ctl.navigate
+      - ctl.pixel_edit
+      - { pack: ctl.select_region, into: region }
+      - { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
+          prompt: "What to change in the selected area", label: "Generate content" }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [ctl.field_edit]
+"#;
+
+/// A sprite editor: the frame picked in the strip on the canvas, its
+/// fields beside, the bounce playing under.
+const SPRITE: &str = r#"
+panel_id: sprite-editor
+title: "Slime sprite"
+layout: { template: editor, main: canvas, side: [fields], bottom: [frames, play] }
+selections:
+  frame: { kind: frame, cardinality: one, default: first }
+components:
+  - slot: canvas
+    component: view.image_canvas
+    bind: { item: $frame, asset: content }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+  - slot: frames
+    component: view.sprite_sheet
+    bind: { linked: [sprite/slime, frames] }
+    controllers: [{ pack: ctl.select, into: frame }, ctl.sprite_frames]
+  - slot: play
+    component: view.animation
+    bind: { linked: [sprite/slime, frames] }
+    props: { fps: 8 }
+    controllers: [ctl.transport]
+  - slot: fields
+    component: view.field_grid
+    bind: { item: $frame }
+    controllers: [ctl.field_edit]
+"#;
+
+/// A level editor: the map with its tile palette, the tiles and the
+/// level's fields beside it.
+const LEVEL: &str = r#"
+panel_id: level-editor
+title: "Level 1"
+layout: { template: editor, main: map, side: [tiles, fields] }
+selections:
+  cells: { of: map, shape: cell_range }
+components:
+  - slot: map
+    component: view.tile_grid
+    bind: { item: level/beach }
+    props: { cells_from: grid, tiles_via_link: tiles }
+    controllers: [ctl.tile_paint, ctl.navigate, { pack: ctl.select_region, into: cells }]
+  - slot: tiles
+    component: view.gallery
+    bind: { linked: [level/beach, tiles] }
+    props: { asset: content, caption: name }
+  - slot: fields
+    component: view.field_grid
+    bind: { item: level/beach }
+    props: { fields: [title] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The check runner: the command with its Run button over the log of
+/// what changed.
+const CHECKS: &str = r#"
+panel_id: checks
+title: "Checks"
+layout: { split: { direction: vertical, a: command, b: changes } }
+components:
+  - slot: command
+    component: view.command
+    bind: { item: command/tests }
+    controllers: [ctl.run]
+  - slot: changes
+    component: view.log
+    bind: { log: { limit: 12 } }
+"#;
+
+/// A panel an agent wrote wrong: an undeclared selection and a component
+/// the catalog doesn't have.
+const BROKEN: &str = r#"
+panel_id: press-kit
+title: "Press kit"
+layout: { split: { direction: horizontal, a: list, b: preview } }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: picked }]
+  - slot: preview
+    component: view.picture
+    bind: { item: $picked }
+"#;
 
 /// The panels' scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene::app("panel-pending", Launch::Project, panel_pending),
-        Scene::app("panel-error", Launch::Project, panel_error),
-        Scene::app("panel-move", Launch::Project, panel_move),
+        Scene::script("panel-brand-assets-first", |stage| brand(stage, false)),
+        Scene::script("panel-brand-assets", |stage| brand(stage, true)),
+        Scene::script("panel-brand-assets-region", brand_region),
+        Scene::script("panel-sprite-editor", |stage| {
+            let model = studio::model();
+            kit::open(stage, model, &[SPRITE]);
+        }),
+        Scene::script("panel-level-editor", |stage| {
+            let model = studio::model();
+            kit::open(stage, model, &[LEVEL]);
+        }),
+        Scene::script("panel-check-runner", check_runner),
+        Scene::script("panel-inbox", inbox),
+        Scene::script("panel-history-timeline", history),
+        Scene::script("panel-spec-error", spec_error),
         Scene::app("settings-workspace", Launch::Project, settings_workspace),
     ]
 }
 
-/// The roadmap as the "Add auth" task leaves it: one goal more.
-const ROADMAP_WITH_AUTH: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "intro", "goals", "owner", "go"]},
-  {"id": "title", "component": "Text", "text": "Q4 goals", "variant": "h2"},
-  {"id": "intro", "component": "Text", "text": "What Northstar ships this quarter, in priority order.", "variant": "caption"},
-  {"id": "goals", "component": "List", "children": {"path": "/goals", "componentId": "goal"}},
-  {"id": "goal", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}},
-  {"id": "owner", "component": "TextField", "label": "Owner", "value": {"path": "/owner"}},
-  {"id": "go", "component": "Button", "label": "Plan the next goal", "primary": true,
-   "action": {"event": {"name": "plan", "context": {"owner": {"path": "/owner"}}}}}
- ],
- "data": {"goals": [
-   {"title": "Offline editing for every plan", "done": true},
-   {"title": "Sign in with a passkey", "done": true},
-   {"title": "Share a plan with a link", "done": false},
-   {"title": "Keyboard-first quick add", "done": false}
- ], "owner": "Sam"}}"#;
+/// The Brand Assets panel; with `pick`, the shoreline's row pressed.
+fn brand(stage: &mut Stage, pick: bool) {
+    let model = studio::model();
+    kit::open(stage, model, &[BRAND]);
+    if pick {
+        let row = stage
+            .harness
+            .query_all_by_label("Honolulu shoreline reference")
+            .find(|node| node.accesskit_node().role() == Role::Button);
+        match row {
+            Some(node) => node.click(),
+            None => eprintln!("    (no shoreline row)"),
+        }
+        stage.serve();
+    }
+}
 
-/// Northstar with the "Add auth" task changing the roadmap in its
-/// workspace, the roadmap open and the drawer closed.
-fn waiting(stage: &mut Stage) {
+/// The shoreline picked, Select in hand, a region dragged out over the
+/// sun and a prompt typed.
+fn brand_region(stage: &mut Stage) {
+    brand(stage, true);
+    stage.click("Select");
+    let canvas = stage
+        .harness
+        .query_all_by_role(Role::Image)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Honolulu"))
+        })
+        .map(|node| node.rect());
+    if let Some(rect) = canvas {
+        let from = rect.center() + egui::vec2(rect.width() * 0.05, -rect.height() * 0.3);
+        let to = rect.center() + egui::vec2(rect.width() * 0.32, rect.height() * 0.05);
+        stage.drag(from, to);
+    }
+    stage.type_into(
+        Role::TextInput,
+        "What to change in the selected area",
+        "Make the sun a little lower and warmer",
+    );
+    stage.serve();
+}
+
+/// The check runner, a run of the tests waiting for approval and another
+/// going.
+fn check_runner(stage: &mut Stage) {
+    let model = studio::model();
+    kit::open(stage, model, &[CHECKS]);
+    stage.emit(Event::Panel(PanelEvent::Approval {
+        panel: "checks".to_owned(),
+        ask: RunAsk {
+            run: 7,
+            command: "command/tests".to_owned(),
+            title: "Tests".to_owned(),
+            argv: vec!["cargo".into(), "test".into(), "--workspace".into()],
+            category: "check".to_owned(),
+            can_remember: true,
+        },
+    }));
+    stage.emit(Event::Panel(PanelEvent::Running {
+        panel: "checks".to_owned(),
+        run: 6,
+        title: "Lint".to_owned(),
+        going: true,
+    }));
+    stage.serve();
+}
+
+/// An agent's proposal, for the Inbox.
+fn proposal(
+    id: &str,
+    mutation: Mutation,
+    target: Option<&str>,
+    diff: &str,
+    ago: i64,
+) -> InboxEntry {
+    InboxEntry {
+        id: id.to_owned(),
+        run: "run-12".to_owned(),
+        proposal: Envelope::new(
+            mutation,
+            Actor::Agent {
+                id: "brand-asset-maker".to_owned(),
+                run: Some("run-12".to_owned()),
+            },
+            Origin::Run {
+                id: "run-12".to_owned(),
+            },
+        ),
+        target: target.map(str::to_owned),
+        diff: diff.to_owned(),
+        created: Utc::now() - Duration::minutes(ago),
+    }
+}
+
+/// Three proposals waiting in the Inbox.
+fn inbox(stage: &mut Stage) {
+    let model = studio::model();
+    kit::open(stage, model, &[BRAND]);
+    let mut fields = Map::new();
+    fields.insert("title".to_owned(), json!("Sunset banner"));
+    fields.insert("type".to_owned(), json!("photo"));
+    stage.emit(Event::Inbox(vec![
+        proposal(
+            "a",
+            Mutation::CreateItem {
+                kind: "brand_asset".to_owned(),
+                id: Some("sunset-banner".to_owned()),
+                fields,
+            },
+            None,
+            "A new brand asset, “Sunset banner”, made from the shoreline reference.",
+            4,
+        ),
+        proposal(
+            "b",
+            Mutation::SetField {
+                item: "brand_asset/app-icon".to_owned(),
+                path: "/rights_notes".to_owned(),
+                value: json!("Ours. Made by the Brand Asset Maker."),
+            },
+            Some("brand_asset/app-icon"),
+            "- Ours.\n+ Ours. Made by the Brand Asset Maker.",
+            9,
+        ),
+        proposal(
+            "c",
+            Mutation::SetAsset {
+                item: "brand_asset/app-icon".to_owned(),
+                slot: "content".to_owned(),
+                path: "brand/app-icon.png".to_owned(),
+            },
+            Some("brand_asset/app-icon"),
+            "The app icon’s picture: brand/app-icon.png (512 x 512).",
+            11,
+        ),
+    ]));
+    stage.click_tab("Inbox");
+    stage.serve();
+}
+
+/// A timeline entry `ago` minutes back.
+fn entry(
+    seq: u64,
+    ago: i64,
+    actor: &str,
+    origin: &str,
+    summary: &str,
+    keys: &[&str],
+) -> TimelineEntry {
+    TimelineEntry {
+        seq,
+        at: Utc::now() - Duration::minutes(ago),
+        actor: actor.to_owned(),
+        origin: origin.to_owned(),
+        kind: TimelineKind::Mutation,
+        summary: summary.to_owned(),
+        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        undone: false,
+    }
+}
+
+/// History with the model's changes on its timeline, beside a landed task.
+fn history(stage: &mut Stage) {
     let task = fixtures::task(
         "t1",
-        "Add auth",
+        "Add the press kit page",
         "coder",
-        polywright_core::TaskStatus::Running {
-            stage: Some("Writing the sign-in flow".to_string()),
-        },
-        12,
+        polywright_core::TaskStatus::Succeeded,
+        40,
     );
+    let views = vec![kit::view(BRAND)];
     common::answer(
         stage,
         Startup {
-            workspace: fixtures::workspace(),
+            workspace: polywright_core::workspace::WorkspaceManifest { views },
             tasks: vec![task],
             ..Startup::default()
         },
     );
     stage.click("Close the Project Agent");
-    stage.click("Roadmap");
-    let theirs = fixtures::view(
-        "roadmap",
-        "Roadmap",
-        "Quarterly goals and what ships next.",
-        ROADMAP_WITH_AUTH,
-        true,
+    stage.click_tab("History");
+    stage.emit(Event::History(Vec::new()));
+    let mut undone = entry(
+        3,
+        52,
+        "user",
+        "panel brand-assets",
+        "Set /approved of brand_asset/app-icon",
+        &["brand_asset/app-icon"],
     );
-    stage.emit(Event::PanelPending {
-        view: "roadmap".to_string(),
-        task: TaskId("t1".to_string()),
-        title: "Add auth".to_string(),
-        files: BTreeMap::from([(panel_file("roadmap"), to_json(&theirs.panel_file()))]),
-    });
-    stage.settle();
-}
-
-fn panel_pending(stage: &mut Stage) {
-    waiting(stage);
-}
-
-/// The roadmap, showing its doc and data files, asking whether they move
-/// with it to this Mac.
-fn panel_move(stage: &mut Stage) {
-    common::answer(
-        stage,
-        Startup {
-            workspace: fixtures::workspace(),
-            ..Startup::default()
+    undone.undone = true;
+    stage.emit(Event::Timeline(vec![
+        entry(
+            9,
+            2,
+            "user",
+            "panel brand-assets",
+            "Set /rights_notes of brand_asset/honolulu-shoreline",
+            &["brand_asset/honolulu-shoreline"],
+        ),
+        entry(
+            8,
+            6,
+            "brand-asset-maker",
+            "run run-12",
+            "Created brand_asset/sunset-banner",
+            &["brand_asset/sunset-banner"],
+        ),
+        entry(
+            7,
+            14,
+            "external",
+            "the file watcher",
+            "brand/honolulu.png of brand_asset/honolulu-shoreline changed outside PolyWright",
+            &["brand_asset/honolulu-shoreline"],
+        ),
+        TimelineEntry {
+            kind: TimelineKind::Landed {
+                task: "t1".to_owned(),
+            },
+            ..entry(5, 40, "coder", "task t1", "Landed the changes of t1", &[])
         },
-    );
-    stage.click("Close the Project Agent");
-    stage.click("Roadmap");
-    stage.emit(Event::PanelFiles {
-        view: "roadmap".to_string(),
-        files: BTreeMap::from([
-            ("docs/roadmap.md".to_string(), "# Roadmap".to_string()),
-            (".polywright/data/goals.json".to_string(), "[]".to_string()),
-            ("README.md".to_string(), "# Northstar".to_string()),
-        ]),
-        too_large: BTreeMap::new(),
-    });
+        undone,
+    ]));
     stage.settle();
-    stage.click("Roadmap actions");
-    stage.settle();
-    stage.click("Keep on this Mac only");
-    stage.settle();
+    stage.click("Set /rights_notes of brand_asset/honolulu-shoreline");
+}
+
+/// A panel whose spec has problems, its Spec drawer open.
+fn spec_error(stage: &mut Stage) {
+    let model = studio::model();
+    kit::open(stage, model, &[BROKEN]);
+    stage.click("Spec");
+    // The drawer opens under the panel: bring its end into view.
+    if let Some(fix) = stage.harness.query_all_by_label("Ask to fix (Spec)").next() {
+        fix.scroll_to_me();
+    }
+    stage.serve();
 }
 
 /// Settings > Workspace, where new panels' files go.
@@ -128,19 +419,4 @@ fn settings_workspace(stage: &mut Stage) {
         .state_mut()
         .open_settings(Some(SettingsSection::Workspace));
     stage.settle();
-}
-
-fn panel_error(stage: &mut Stage) {
-    let mut workspace = fixtures::workspace();
-    let error = PanelError::Format("expected `,` or `}` at line 14 column 5".to_string());
-    workspace.views[1] = ViewSpec::broken("architecture", PanelStorage::Committed, &error, true);
-    common::answer(
-        stage,
-        Startup {
-            workspace,
-            ..Startup::default()
-        },
-    );
-    stage.click("Close the Project Agent");
-    stage.click("architecture");
 }

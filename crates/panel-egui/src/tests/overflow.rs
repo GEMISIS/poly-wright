@@ -67,3 +67,35 @@ fn a_narrow_panel_puts_the_details_under_the_list() {
         .rect();
     assert!(title.top() > row.bottom() - 1.0, "{title:?} under {row:?}");
 }
+
+/// A sprite's strip and its animation side by side, each with a transport.
+const SIDE_BY_SIDE: &str = r#"
+panel_id: hero
+title: "Hero"
+layout: { split: { direction: horizontal, a: strip, b: play } }
+components:
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+    controllers: [ctl.transport, ctl.sprite_frames]
+  - slot: play
+    component: view.animation
+    bind: { linked: ["sprite/hero", frames] }
+    controllers: [ctl.transport]
+"#;
+
+#[test]
+fn transports_side_by_side_stay_inside_the_room() {
+    for width in [480.0_f32, 700.0, 1000.0] {
+        let harness = panel_harness(
+            view_of(SIDE_BY_SIDE, None),
+            media_panels::sprite_host(),
+            egui::vec2(width, 900.0),
+        );
+        assert!(
+            right_edge(&harness) <= f64::from(width) + 1.0,
+            "at {width} wide, something reaches {}",
+            right_edge(&harness)
+        );
+    }
+}

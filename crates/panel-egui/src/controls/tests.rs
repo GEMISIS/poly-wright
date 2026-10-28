@@ -4,6 +4,22 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::*;
 use crate::tests::ui_harness;
 
+#[test]
+fn text_on_a_fill_reads() {
+    assert_eq!(
+        on(egui::Color32::from_rgb(0xf0, 0x4a, 0x5a)),
+        egui::Color32::WHITE
+    );
+    assert_eq!(
+        on(egui::Color32::from_rgb(0x20, 0x40, 0x90)),
+        egui::Color32::WHITE
+    );
+    assert_ne!(
+        on(egui::Color32::from_rgb(0xc0, 0xde, 0xff)),
+        egui::Color32::WHITE
+    );
+}
+
 #[derive(Default)]
 struct State {
     clicked: u32,
