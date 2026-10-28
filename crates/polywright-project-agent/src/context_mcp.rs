@@ -24,7 +24,11 @@
 //!   placed when the run is over.
 //! - **Panels:** `check_panel_spec` checks a spec against the catalog and
 //!   the model; `write_panel_spec` writes it into the run's copy of the
-//!   project, only for the panels the run was given (the scope lock).
+//!   project, only for the panels the run was given and as many new ones
+//!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
+//!   a written panel and judge its screenshot, and waits for the verdict
+//!   ([`crate::look_desk`]). A panel designer's run ([`Access::Design`])
+//!   gets these and the reading tools, and proposes nothing.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -43,7 +47,21 @@ use polywright_context::{Envelope, Refusal, Store};
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
-use crate::panel_check::PROTOCOL;
+use crate::look_desk::{self, LOOK_POLL, LOOK_WAIT, LookRequest, Looked, panel_hash};
+
+/// The MCP version answered when a client offers none.
+pub const PROTOCOL: &str = "2024-11-05";
+
+/// PolyWright's program, by name.
+pub const PROGRAM: &str = "polywright";
+
+/// The program Leviath starts the server from: this one, or the AppImage
+/// it came in; [`PROGRAM`] on the `PATH` when neither can be told.
+pub fn own_program() -> PathBuf {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let program = image.or_else(|| std::env::current_exe().ok());
+    program.unwrap_or(PathBuf::from(PROGRAM))
+}
 
 /// PolyWright's subcommand that serves the store.
 pub const COMMAND: &str = "context-mcp";
@@ -74,6 +92,9 @@ pub const PROPOSE_TOOLS: [&str; 8] = [
 
 /// The tools that check and write panel specs.
 pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
+
+/// The tool that has a written panel drawn and judged.
+pub const LOOK_TOOL: &str = "look_panel";
 
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
@@ -114,6 +135,9 @@ pub enum Access {
     Propose,
     /// Read it and replace its selection.
     Slice,
+    /// Read it, and check, write and look at the panels the run was given:
+    /// the panel designer's.
+    Design,
 }
 
 /// Every tool the server serves a run with `access`.
@@ -123,6 +147,7 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
         Access::Read => {}
         Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
         Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS)),
+        Access::Design => names.extend(PANEL_TOOLS.iter().chain([&LOOK_TOOL])),
     }
     names
 }
@@ -208,6 +233,7 @@ fn all_specs() -> Vec<Value> {
         }), &[])}),
         json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
         json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel"])}),
     ]
 }
 
@@ -248,6 +274,7 @@ fn answer(site: &ContextSite, line: &str) -> Option<Value> {
         "tools/list" => {
             let access = match Run::open(site) {
                 Ok(run) if run.desk.slice.is_some() => Access::Slice,
+                Ok(run) if designs(&run.desk) => Access::Design,
                 _ => Access::Propose,
             };
             Ok(json!({"tools": tool_specs(access)}))
@@ -349,6 +376,7 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             check_panel(&run, args).map(|(_, errors)| answered(json!({"errors": errors})))
         }
         "write_panel_spec" => write_panel(&run, args),
+        LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
         _ => mutation(&run, name, args).and_then(|(mutation, on_duplicate, placement, note)| {
@@ -625,35 +653,116 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
     Ok((file, errors))
 }
 
-/// write_panel_spec: a clean spec for one of the run's panels, written in
-/// its copy of the project.
-fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let (file, errors) = check_panel(run, args)?;
-    if !run.desk.panels.contains(&file.id) {
-        return Err(PanelError::new(
-            ErrorCode::OutOfScope,
-            format!("this run may not write the panel {}", file.id),
-        )
-        .expected(format!("one of {:?}", run.desk.panels))
-        .actual(file.id));
+/// Whether `desk` is a panel designer's: it may write panels.
+fn designs(desk: &RunDesk) -> bool {
+    !desk.panels.is_empty() || desk.new_panels > 0
+}
+
+/// Where the run's panels are kept.
+fn storage(desk: &RunDesk) -> PanelStorage {
+    match desk.local_panels {
+        true => PanelStorage::Local,
+        false => PanelStorage::Committed,
     }
-    if !errors.is_empty() {
-        return Ok(answered(json!({"written": false, "errors": errors})));
-    }
-    let root = run.desk.workspace.as_deref().ok_or_else(|| {
+}
+
+/// The run's copy of the project, which its panels are written in.
+fn copy(run: &Run) -> Result<&Path, PanelError> {
+    run.desk.workspace.as_deref().ok_or_else(|| {
         PanelError::new(
             ErrorCode::MutationNotPermitted,
             "this run has no copy of the project to write panels in",
         )
-    })?;
-    let path = polywright_core::panel::write_panel(root, PanelStorage::Committed, &file)
-        .map_err(failed)?;
+    })
+}
+
+/// The ids of the panels in `root`'s panel folders.
+fn panel_ids(root: &Path) -> std::collections::BTreeSet<String> {
+    polywright_core::panel::read_panels(root)
+        .into_iter()
+        .filter_map(|(_, panel)| panel.ok().map(|panel| panel.id))
+        .collect()
+}
+
+/// Why the run may not write the panel `id` into `copy`, or `None` when it
+/// may: one its desk names, or a new one (no panel of the project's) while
+/// it has written fewer new ones than its desk allows.
+fn may_write(run: &Run, copy: &Path, id: &str) -> Option<PanelError> {
+    if run.desk.panels.iter().any(|panel| panel == id) {
+        return None;
+    }
+    let existing = panel_ids(&run.store.root().unwrap_or_default());
+    let new: std::collections::BTreeSet<String> = panel_ids(copy)
+        .into_iter()
+        .filter(|panel| !existing.contains(panel) && !run.desk.panels.contains(panel))
+        .collect();
+    let room = new.contains(id) || new.len() < run.desk.new_panels;
+    if !existing.contains(id) && room {
+        return None;
+    }
+    let why = match existing.contains(id) {
+        true => format!("this run may not change the panel {id}"),
+        false => format!(
+            "this run may write at most {} new panels, and has written {}",
+            run.desk.new_panels,
+            new.len()
+        ),
+    };
+    Some(
+        PanelError::new(ErrorCode::OutOfScope, why)
+            .expected(format!("one of {:?}, or a new panel", run.desk.panels))
+            .actual(id.to_owned()),
+    )
+}
+
+/// write_panel_spec: a clean spec for one of the run's panels, written in
+/// its copy of the project.
+fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
+    let (file, errors) = check_panel(run, args)?;
+    let root = copy(run)?;
+    if let Some(refused) = may_write(run, root, &file.id) {
+        return Err(refused);
+    }
+    if !errors.is_empty() {
+        return Ok(answered(json!({"written": false, "errors": errors})));
+    }
+    let path =
+        polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
     let shown = path
         .strip_prefix(root)
         .unwrap_or(&path)
         .display()
         .to_string();
     Ok(answered(json!({"written": true, "path": shown})))
+}
+
+/// look_panel: have the panel the run wrote drawn and judged, and wait up
+/// to `wait` for the verdict ([`look_desk::ask`]). A panel judged once
+/// already is not looked at again.
+fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
+    let id = string(args, "panel")?;
+    let root = copy(run)?;
+    let path = polywright_core::panel::panel_path(root, storage(&run.desk), &id);
+    let text = std::fs::read_to_string(&path).map_err(|_| {
+        PanelError::new(
+            ErrorCode::BindingUnresolvable,
+            format!("there is no panel {id} written yet: write it with write_panel_spec first"),
+        )
+    })?;
+    let file = polywright_core::panel::from_text(&text)
+        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
+    let request = LookRequest {
+        hash: panel_hash(&text),
+        title: file.title,
+        description: file.description,
+        brief: args["brief"].as_str().unwrap_or_default().to_owned(),
+    };
+    Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
+        Looked::Skipped => {
+            answered(json!({"looked": false, "why": "it was looked at once already"}))
+        }
+        Looked::Verdict(verdict) => answered(verdict),
+    })
 }
 
 #[cfg(test)]

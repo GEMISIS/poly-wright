@@ -3,10 +3,9 @@
 //!
 //! The backend sends each run's tree whole while it changes
 //! ([`TaskEvent::Agents`](polywright_backend::TaskEvent::Agents)). A task
-//! can be more than one run: a panel designer's Planner, then its Builder.
-//! So each run's tree is grafted into the task's, which keeps the runs that
-//! ended, and the panel designer's two runs are named for what they do. The
-//! whole tree goes to the UI as [`Event::TaskAgents`]. What an agent handed
+//! can be more than one run (one started again when its models were gone),
+//! so each run's tree is grafted into the task's, which keeps the runs that
+//! ended. The whole tree goes to the UI as [`Event::TaskAgents`]. What an agent handed
 //! in and its log are read only for a row the user opens, and Stop on a row
 //! cancels that one run: the task goes on.
 
@@ -18,28 +17,17 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 
 use crate::service::Service;
 
-/// What a panel designer's planner run is called in its task's tree.
-pub(crate) const PLANNER: &str = "Planner";
-
-/// What a panel designer's builder run is called in its task's tree.
-pub(crate) const BUILDER: &str = "Builder";
-
 /// What the user is told when an agent could not be stopped, before why.
 pub(crate) const NOT_STOPPED: &str = "Couldn't stop that agent: ";
 
 impl Service {
     /// The backend sent the tree of one of `task`'s runs: graft it into the
-    /// task's tree, name a panel designer's runs, and show it.
+    /// task's tree, and show it.
     pub(crate) fn agents_moved(&self, task: &TaskId, tree: AgentTree) {
         let merged = {
             let mut state = self.state();
-            let plan = state.plans.get(task);
-            let named = plan.map(|plan| (plan.planner_run.clone(), plan.builder_run.clone()));
             let merged = state.agents.entry(task.clone()).or_default();
             merged.graft(tree);
-            let (planner, builder) = named.unwrap_or_default();
-            planner.iter().for_each(|run| merged.relabel(run, PLANNER));
-            builder.iter().for_each(|run| merged.relabel(run, BUILDER));
             merged.clone()
         };
         self.emit(Event::TaskAgents {

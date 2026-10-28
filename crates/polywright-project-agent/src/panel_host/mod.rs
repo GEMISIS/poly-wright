@@ -62,10 +62,12 @@ use crate::service::Service;
 pub(crate) use dispatch::{Dispatched, Going, SELECTION};
 use frames::Frames;
 pub(crate) use jobs::Jobs;
+pub(crate) use load::snapshot;
 use previews::Previews;
 use runs::Runs;
 use session::Sessions;
 use slices::Tracked;
+pub(crate) use slices::resolve;
 use watch::{Hub, Seen};
 
 /// How long the change listener waits before it looks whether to stop.

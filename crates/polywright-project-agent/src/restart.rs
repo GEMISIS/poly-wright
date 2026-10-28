@@ -26,7 +26,6 @@ use chrono::Utc;
 use polywright_core::ActivityKind;
 use polywright_core::TaskId;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
-use polywright_core::pipeline::PanelPlan;
 use polywright_core::progress::Doing;
 use polywright_core::task::{TaskDisposition, TaskRecord};
 
@@ -90,27 +89,11 @@ impl Service {
             return;
         }
         let creation = self.resume_creation();
-        let mut plans: BTreeMap<TaskId, PanelPlan> = self
-            .store
-            .load_panel_plans()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|plan| (plan.task.clone(), plan))
-            .collect();
         for record in self.store.load_tasks().unwrap_or_default() {
             if record.status.is_terminal() || self.state().tasks.contains_key(&record.id) {
                 continue;
             }
-            match plans.remove(&record.id) {
-                Some(plan) => self.pick_up_panels(record, plan),
-                None => self.pick_up(record),
-            }
-        }
-        // What is left belongs to tasks that ended: nothing to pick up.
-        for task in plans.keys() {
-            if let Err(error) = self.store.remove_panel_plan(task) {
-                tracing::debug!(%error, "a finished task's panel plan could not be removed");
-            }
+            self.pick_up(record);
         }
         if let Some(creation) = creation {
             self.continue_creation(&creation);
@@ -168,6 +151,8 @@ impl Service {
         };
         let task = record.id.clone();
         self.relive(record, true);
+        // A panel designer's writers go on asking for looks.
+        self.resume_designer(&task);
         self.spawn_watcher(task, begin);
     }
 

@@ -204,7 +204,6 @@ impl Service {
         if let Some(panel) = &asked.panel {
             let workspace = self.store.load_workspace().unwrap_or_default();
             let mut text = panel_block(panel, &workspace);
-            text.push_str(&shown_files(panel, &workspace));
             text.push_str(&version_line(self.panel_hash(panel)));
             entries.push(text);
         }
@@ -475,21 +474,6 @@ pub(crate) fn nodes(document: &Value) -> String {
     match groups.is_empty() {
         true => "none".to_string(),
         false => groups.join("; "),
-    }
-}
-
-/// The line the `origin` region's panel entry ends with when the panel `id` shows project
-/// files: which ones, so a change to what the panel shows goes to them.
-pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
-    let files: Vec<String> = workspace
-        .views
-        .iter()
-        .filter(|view| view.id == id)
-        .flat_map(|view| crate::panels::bound_files(&view.doc))
-        .collect();
-    match files.is_empty() {
-        true => String::new(),
-        false => format!("\nIt shows these project files: {}", files.join(", ")),
     }
 }
 

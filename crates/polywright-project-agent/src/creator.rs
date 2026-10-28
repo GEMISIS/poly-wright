@@ -222,7 +222,7 @@ impl Service {
             self.keep_project_map(map);
         }
         // Set up slice first, the panels wait for the jobs; otherwise their
-        // planner may start while the scaffolder builds.
+        // designer starts once the scaffold lands.
         if self.slice_first() {
             self.announce_slice_steps(proposal.mode);
         } else {
@@ -401,8 +401,7 @@ impl Service {
             true => Designer::Working(Progress::default()),
             // Set up slice first, the designer waits for the jobs.
             false if slice_first => Designer::Held,
-            // Its request was taken by a planner that started early and has
-            // ended since.
+            // Its request is gone: it ended before the conversation opened.
             false => state.starting_panels.take().map_or_else(
                 || Designer::Ended(NO_PANELS_MADE.to_string()),
                 Designer::Waiting,

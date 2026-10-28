@@ -260,9 +260,9 @@ impl Service {
             scope,
             fed: fed.versions(),
             placement,
-            panels: Vec::new(),
             workspace: Some(copy.to_path_buf()),
             slice,
+            ..RunDesk::default()
         };
         if let Err(error) = self.open_desk(&desk, graph, access) {
             return tracing::warn!(%error, task = %task.0, "a run's context desk could not be written");
@@ -298,7 +298,7 @@ impl Service {
             project: root.clone(),
             run: desk.run.clone(),
         };
-        let program = crate::panel_check::own_program();
+        let program = crate::context_mcp::own_program();
         with_context_tools(graph, &program, &site, access);
         Ok(())
     }

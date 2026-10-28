@@ -30,9 +30,9 @@ use polywright_core::capability::lookup::ModelSnapshot;
 
 use crate::calls::agent_decision;
 use crate::capabilities::Snapshot;
+use crate::context_mcp::own_program;
 use crate::design_check::DesignAsk;
 use crate::model_tools::{self, ModelDesk, Registered, Registration};
-use crate::panel_check::own_program;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tasks::Launch;

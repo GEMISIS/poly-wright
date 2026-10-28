@@ -1,84 +1,76 @@
-//! The visual check: every built panel is drawn headless and looked at
-//! before it is accepted.
+//! The visual check: every panel a designer's writer writes is drawn
+//! headless and looked at before the writer submits it.
 //!
-//! Once a panel passes its smoke test ([`crate::panel_smoke`]), it is drawn
-//! by the window's own renderer, off screen, in a window of [`SHOT_SIZE`],
-//! whole: as tall as the page scrolls, up to [`MAX_SHOT_HEIGHT`], so the
-//! look sees what is below the window's fold too (a live run's sprite
-//! editor sat below an 800-point picture, and its look never saw the
-//! sprite). It is drawn in the two states the smoke test left it in: with
-//! the project's items and the first picked, and with none
-//! ([`PanelCamera`]). The picture with items is
-//! kept as the panel's preview ([`PREVIEWS_DIR`]). Both go to Muse, with
-//! the panel's brief and a usability rubric ([`RUBRIC`]): layout and
-//! hierarchy, the primary action visible without scrolling, nothing
-//! stretched, clipped or overlapping, guidance when empty, clear labels,
-//! and the native editor the brief asks for.
+//! When a writer asks for a look (`look_panel`, through the look desk:
+//! [`crate::look_desk`]), its spec is drawn by the window's own renderer,
+//! off screen, in a window of [`SHOT_SIZE`], whole: as tall as the page
+//! scrolls, up to [`MAX_SHOT_HEIGHT`], so the look sees what is below the
+//! window's fold too. It is drawn twice ([`PanelCamera`]): with its bindings
+//! resolved against the project's items as they are, and with every binding
+//! empty. The picture with items is kept as the panel's preview
+//! ([`PREVIEWS_DIR`]). Both go to Muse, with the panel's brief and a
+//! usability rubric ([`RUBRIC`]): layout and hierarchy, the primary action
+//! visible without scrolling, nothing stretched, clipped or overlapping,
+//! guidance when empty, clear labels, and the native editor the brief asks
+//! for.
 //!
 //! Muse sorts what it finds by category, and the categories by severity
 //! ([`BLOCKING`]): content missing or wrong, an empty or broken area,
 //! something unreadable or overlapping, a control missing, or a table where
-//! an editor belongs sends the panel back; a duplicate heading, emphasis,
-//! spacing, alignment or naming is polish. A panel with only polish is
-//! accepted, and its polish is kept with it, in its task's summary, for a
-//! later pass or the user: a working panel was once thrown away, twice
-//! refused for a repeated heading and a button that didn't look primary.
+//! an editor belongs sends the panel back to its writer, once; a duplicate
+//! heading, emphasis, spacing, alignment or naming is polish, kept with the
+//! panel in its task's summary for a later pass.
 //!
-//! The look is part of the builder's own check, never something that may
-//! or may not arrive in time: the check asks for it through the look desk
-//! ([`crate::look_desk`]) and waits for its verdict, within a time budget,
-//! before it calls the panel clean, and every submission is judged by that
-//! check before Leviath records it. A panel whose look needs work is
-//! therefore fixed by its own builder, in the same turn, before it is
-//! accepted; each panel is critiqued once, so a repair costs one more
-//! check. A panel accepted after that is drawn again for its preview only
-//! ([`Service::preview_panel`]). The look runs off the builder's polling
-//! thread, so a slow model never holds up the other panels. A bug in it,
-//! the camera's or another, is contained: the check is still answered,
-//! with the look unjudged.
+//! The look runs off the designer's polling thread, so a slow model never
+//! holds up the other writers. A bug in it, the camera's or another, is
+//! contained: the look is still answered, unjudged.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use leviath_core::mime::{Blob, MimeRegistry, Part};
-use pipeui_core::compile::Compiled;
-use pipeui_core::engine::Update;
+use panel_spec::slice::{ModelSlice, ViewState};
+use panel_spec::{Binding, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
 use polywright_core::contain;
-use polywright_core::panel::{PanelFile, PanelStorage};
+use polywright_core::panel::{PanelStorage, panel_path};
+use polywright_core::worker::ModelSnapshot;
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::look_desk::{self, Judged, LookRequest, LookVerdict};
-use crate::panel_check::BRIEFS_DIR;
-use crate::panel_smoke::Smoke;
-use crate::panels::{PanelAt, checked};
-use crate::pipeline::LandingAssets;
 use crate::service::{BusyGuard, Service};
+
+/// Resolves a panel's binding, with the selections it reads, to the slice
+/// it shows.
+pub type Slices<'a> = dyn Fn(&Binding, &ViewState) -> ModelSlice + Send + Sync + 'a;
+
+/// The picture in a slot of an item, as an image file's bytes; `None` when
+/// it has none.
+pub type Pictures<'a> = dyn Fn(&str, &str) -> Option<Arc<[u8]>> + Send + Sync + 'a;
+
+/// What a panel is drawn from: its spec, the model's kinds and items as
+/// views read them, its bindings' slices and its items' pictures.
+pub struct Scene<'a> {
+    /// The panel.
+    pub spec: &'a PanelSpec,
+    /// Each kind's schema and edit policy, and each kind's items.
+    pub model: &'a ModelSnapshot,
+    /// Its bindings, resolved.
+    pub slices: &'a Slices<'a>,
+    /// Its items' pictures.
+    pub pictures: &'a Pictures<'a>,
+}
 
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
-    /// The panel `compiled`, after `updates` (what its engine presented),
-    /// laid out in a window of `size` (width and height in points) and
-    /// drawn whole, `size`'s width and as tall as its page scrolls (never
-    /// less than `size`'s height, nor more than [`MAX_SHOT_HEIGHT`]), as
-    /// PNG bytes, or why it could not be; the pictures it shows (an
-    /// image's or a raster's file) read through `files`, by project path.
-    fn shoot(
-        &self,
-        compiled: &Compiled,
-        updates: &[Update],
-        size: [u32; 2],
-        files: &ProjectFiles,
-    ) -> Result<Vec<u8>, String>;
+    /// The panel `scene` shows, laid out in a window of `size` (width and
+    /// height in points) and drawn whole, `size`'s width and as tall as
+    /// its page scrolls (never less than `size`'s height, nor more than
+    /// [`MAX_SHOT_HEIGHT`]), as PNG bytes, or why it could not be.
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String>;
 }
-
-/// Reads a project file by its project path, for the pictures a panel
-/// shows; `None` when there is none.
-pub type ProjectFiles = dyn Fn(&str) -> Option<Arc<[u8]>> + Send + Sync;
 
 /// The most tokens Muse may spend on a critique, its reasoning included:
 /// it reasons over two screenshots at length before it answers, and a
@@ -95,8 +87,9 @@ pub const MAX_SHOT_HEIGHT: u32 = 3_200;
 /// items, `<id>-empty.png` without.
 pub(crate) const PREVIEWS_DIR: &str = ".polywright/local/panel-previews";
 
-/// What a verdict says when the panel didn't compile, so can't be drawn.
-pub(crate) const UNCOMPILED: &str = "it didn't compile, so it couldn't be drawn";
+/// What a verdict says when the panel's spec can't be read, so can't be
+/// drawn.
+pub(crate) const UNREADABLE: &str = "its spec couldn't be read, so it couldn't be drawn";
 
 /// What a verdict says when there is no camera to draw with.
 pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
@@ -105,8 +98,8 @@ pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
 1200x800-point window, drawn whole: 1200 points wide and as tall as the panel scrolls, so its \
 top 800 points are what the window shows without scrolling, and the rest is what scrolling \
-shows. First with the project's items and the first one picked, then with no items. The panel \
-already passed PolyWright's checks of its format, its files and its use: judge what it looks \
+shows. First with the project's items, then with no items. The panel already passed \
+PolyWright's check of its spec against the catalog and the project's items: judge what it looks \
 like, against its brief, as a demanding product designer, and sort every finding by what it \
 is about. Each finding takes one category:
 Blocking (the panel is sent back for these alone):
@@ -130,11 +123,11 @@ Polish (kept with the panel for a later pass; it is accepted with them):
 - naming: labels or words that could be clearer or closer to the project's own.
 A finding that fits no blocking category is polish. Answer with one JSON object and nothing \
 else: {\"findings\": [{\"category\": one of the categories above, \"problem\": the finding in a \
-sentence, with what to change}], \"summary\": one sentence}. Each problem names the element it \
-is about by its id, in backticks, from the list of elements you are given (or says \"the whole \
-panel\"), and says which prop to change and to what: \"`status` is as tall as the panel: put \
-it in the toolbar row, not as a split pane\". List only what a user would notice; no findings \
-when there is nothing.";
+sentence, with what to change}], \"summary\": one sentence}. Each problem names the component \
+it is about by its slot, in backticks, from the list of components you are given (or says \"the \
+whole panel\"), and says which prop or binding to change and to what: \"`status` is as tall as \
+the panel: put it in the header, not in a split slot\". List only what a user would notice; no \
+findings when there is nothing.";
 
 /// The categories of a finding that keeps a panel from being used or
 /// trusted ([`RUBRIC`]): only these send it back.
@@ -149,28 +142,22 @@ pub(crate) const BLOCKING: [&str; 8] = [
     "editor",
 ];
 
-/// The most elements the look is told of.
+/// The most components the look is told of.
 const OUTLINE_CAP: usize = 80;
 
-/// The elements under `ui` that have an id, as `id (kind)`, in order and
-/// comma-separated, for a critique to name the element it is about.
-pub(crate) fn outline(ui: &serde_json::Value) -> String {
-    fn walk(element: &serde_json::Value, found: &mut Vec<String>) {
-        let id = element.get("id").and_then(serde_json::Value::as_str);
-        let kind = element.get("kind").and_then(serde_json::Value::as_str);
-        if let (Some(id), Some(kind)) = (id, kind) {
-            found.push(format!("{id} ({kind})"));
-        }
-        let children = element
-            .get("children")
-            .and_then(serde_json::Value::as_array);
-        children
-            .into_iter()
-            .flatten()
-            .for_each(|child| walk(child, found));
-    }
-    let mut found = Vec::new();
-    walk(ui, &mut found);
+/// The components of `spec`, as `slot (component)`, header first, in order
+/// and comma-separated, for a critique to name the one it is about.
+pub(crate) fn outline(spec: &PanelSpec) -> String {
+    let mut found: Vec<String> = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .map(|instance| {
+            let slot = instance.slot.as_deref().unwrap_or("header");
+            let component = instance.component.as_deref().unwrap_or("controls");
+            format!("{slot} ({component})")
+        })
+        .collect();
     found.truncate(OUTLINE_CAP);
     found.join(", ")
 }
@@ -287,6 +274,9 @@ pub(crate) fn critique_of(text: &str) -> Option<Critique> {
 /// What one look needs, gathered on the polling thread so the look itself
 /// runs on its own.
 pub(crate) struct Look {
+    /// The service, which resolves the panel's bindings and reads its
+    /// pictures.
+    service: Arc<Service>,
     /// Draws the panel.
     camera: Arc<dyn PanelCamera>,
     /// Asks Muse.
@@ -297,95 +287,51 @@ pub(crate) struct Look {
     inputs: Vec<String>,
     /// The project.
     root: PathBuf,
-    /// The builder's workspace.
+    /// The designer's copy of the project.
     work: PathBuf,
+    /// The panel's id.
+    id: String,
     /// The panel.
-    panel: PanelFile,
-    /// What its smoke test left it showing.
-    smoke: Smoke,
-    /// The hash of the panel file to judge, when its check asked for a
-    /// verdict; `None` draws it for its preview only.
-    judge: Option<String>,
+    spec: PanelSpec,
+    /// What its writer asked, with the hash of the file to judge.
+    request: LookRequest,
     /// How long asking Muse may take.
     budget: Duration,
 }
 
 impl Service {
-    /// Answer the looks the builder's checks asked for in the workspace at
-    /// `work`, where panels are kept in `storage`: each on a thread of its
-    /// own, once, as `looking` (each request's id and hash) records. The
-    /// verdict goes back through the desk.
-    pub(crate) fn answer_looks(
-        &self,
+    /// Judge the panel `id` a writer asked about with `request`, kept in
+    /// `storage` in the copy at `work`: draw it and ask Muse, on a thread of
+    /// its own. Said at once when there is no camera, or its spec can't be
+    /// read.
+    pub(crate) fn judge_panel(
+        self: &Arc<Self>,
         work: &Path,
         storage: PanelStorage,
-        looking: &mut BTreeSet<String>,
+        id: &str,
+        request: &LookRequest,
     ) {
-        for (id, request) in look_desk::requests(work) {
-            if looking.insert(format!("{id} {}", request.hash)) {
-                self.judge_panel(work, storage, &id, &request);
-            }
-        }
-    }
-
-    /// Judge the panel `id` a check asked about with `request`: draw it as
-    /// its smoke test leaves it and ask Muse, on a thread of its own. Said
-    /// at once when there is no camera, or it can't be used.
-    fn judge_panel(&self, work: &Path, storage: PanelStorage, id: &str, request: &LookRequest) {
         let hash = &request.hash;
         let Some(camera) = self.camera.clone() else {
             return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, NO_CAMERA));
         };
-        let content = json!({"id": id, "title": request.title, "description": request.description});
-        let root = &self.project.root;
-        let landing = |id: &str| LandingAssets::new(work, root, storage, id, None);
-        let at = PanelAt::own(work, storage);
-        let used =
-            checked(&self.validate_panel, &content.to_string(), at, landing).and_then(|panel| {
-                let smoke = self.smoke_fit(&panel, &landing(&panel.id), work)?;
-                Ok((panel, smoke))
-            });
-        match used {
-            Ok((panel, smoke)) => self.look(camera, work, panel, smoke, Some(hash.clone())),
-            Err((_, why)) => {
-                let why = format!("it couldn't be used: {why}");
-                look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, &why));
-            }
-        }
-    }
-
-    /// Draw `panel`, accepted from the workspace at `work`, for its
-    /// preview, on a thread of its own, as its smoke test left it. Nothing
-    /// is done without a camera.
-    pub(crate) fn preview_panel(&self, work: &Path, panel: &PanelFile, smoke: Smoke) {
-        if let Some(camera) = self.camera.clone() {
-            self.look(camera, work, panel.clone(), smoke, None);
-        }
-    }
-
-    /// Look at `panel` with `camera` on a thread of its own: draw it, keep
-    /// its preview, and when `judge` names its file's hash, leave Muse's
-    /// verdict on it.
-    fn look(
-        &self,
-        camera: Arc<dyn PanelCamera>,
-        work: &Path,
-        panel: PanelFile,
-        smoke: Smoke,
-        judge: Option<String>,
-    ) {
+        let text = std::fs::read_to_string(panel_path(work, storage, id)).unwrap_or_default();
+        let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
+            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
+        };
         let model = self.user_settings().model;
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
+            service: Arc::clone(self),
             camera,
             reasoner: Arc::clone(&self.reasoner),
             inputs: self.model_inputs(&model),
             model,
             root: self.project.root.clone(),
             work: work.to_path_buf(),
-            panel,
-            smoke,
-            judge,
+            id: id.to_owned(),
+            spec,
+            request: request.clone(),
             budget,
         };
         self.busy.fetch_add(1, Ordering::SeqCst);
@@ -393,50 +339,75 @@ impl Service {
         let runtime = self.runtime.clone();
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
-            let (work, id, judge) = (look.work.clone(), look.panel.id.clone(), look.judge.clone());
+            let (work, id, hash) = (
+                look.work.clone(),
+                look.id.clone(),
+                look.request.hash.clone(),
+            );
             // A bug in the look, the camera's or another, still answers the
-            // check, so it never waits on it.
+            // writer, so it never waits on it.
             if let Err(panic) = contain::catch(|| look.run(&runtime)) {
                 tracing::error!(panel = %id, %panic, "a bug in a panel's look was contained");
-                if let Some(hash) = judge {
-                    let why = format!("PolyWright hit a bug looking at it: {panic}");
-                    look_desk::write_verdict(&work, &id, &LookVerdict::unjudged(&hash, &why));
-                }
+                let why = format!("PolyWright hit a bug looking at it: {panic}");
+                look_desk::write_verdict(&work, &id, &LookVerdict::unjudged(&hash, &why));
             }
         });
     }
 }
 
 impl Look {
-    /// Draw, keep, and when judging, ask and leave the verdict: one that
-    /// can't be had is left as unjudged, so the check never waits on it.
+    /// Draw, keep, ask and leave the verdict: one that can't be had is left
+    /// as unjudged, so the writer never waits on it.
     fn run(self, runtime: &tokio::runtime::Handle) {
-        let drawn = self.draw();
-        let Some(hash) = &self.judge else {
-            return;
-        };
-        let judged =
-            drawn.and_then(|(populated, empty)| self.judge(runtime, hash, &populated, &empty));
+        let hash = &self.request.hash;
+        let judged = self
+            .draw()
+            .and_then(|(populated, empty)| self.judge(runtime, hash, &populated, &empty));
         let verdict = judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why));
-        look_desk::write_verdict(&self.work, &self.panel.id, &verdict);
+        look_desk::write_verdict(&self.work, &self.id, &verdict);
     }
 
-    /// Draw the panel with items and empty, and keep both as its preview:
-    /// the two shots, or why it couldn't be drawn.
+    /// Draw the panel with the project's items and with none, and keep both
+    /// as its preview: the two shots, or why it couldn't be drawn.
     fn draw(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
-        let id = self.panel.id.clone();
-        let Some(compiled) = self.smoke.compiled.as_ref() else {
-            return Err(UNCOMPILED.to_string());
+        let service = &self.service;
+        let model = crate::panel_host::snapshot(service.model());
+        let named = self.spec.bindings.clone();
+        let slices = move |binding: &Binding, state: &ViewState| {
+            let at = (service.model(), service.transforms());
+            crate::panel_host::resolve(at, binding, state, &named)
         };
-        let read = crate::panel_smoke::reader(Some(self.work.clone()), self.root.clone());
-        let shoot = |updates: &[Update]| {
-            self.camera
-                .shoot(compiled, updates, SHOT_SIZE, read.as_ref())
+        let empty = |_: &Binding, _: &ViewState| ModelSlice::Empty {
+            hint: "Nothing here yet.".to_owned(),
         };
-        let shots = shoot(&self.smoke.populated)
-            .and_then(|populated| Ok((populated, shoot(&self.smoke.empty)?)));
+        let pictures = |item: &str, slot: &str| {
+            let picture = service.model().composite(item, slot).ok()?;
+            Some(Arc::from(polywright_context::working::encode(
+                &picture,
+                &[],
+            )))
+        };
+        let none = |_: &str, _: &str| None;
+        let blank = ModelSnapshot::default();
+        let full = Scene {
+            spec: &self.spec,
+            model: &model,
+            slices: &slices,
+            pictures: &pictures,
+        };
+        let bare = Scene {
+            spec: &self.spec,
+            model: &blank,
+            slices: &empty,
+            pictures: &none,
+        };
+        let shots = self
+            .camera
+            .shoot(&full, SHOT_SIZE)
+            .and_then(|populated| Ok((populated, self.camera.shoot(&bare, SHOT_SIZE)?)));
+        let id = &self.id;
         let (populated, empty) = shots.map_err(|error| {
-            tracing::warn!(panel = %id, %error, "a built panel could not be drawn");
+            tracing::warn!(panel = %id, %error, "a written panel could not be drawn");
             format!("it couldn't be drawn: {error}")
         })?;
         let previews = self.root.join(PREVIEWS_DIR);
@@ -458,7 +429,7 @@ impl Look {
         populated: &[u8],
         empty: &[u8],
     ) -> Result<LookVerdict, String> {
-        let id = &self.panel.id;
+        let id = &self.id;
         let asked = runtime.block_on(tokio::time::timeout(
             self.budget,
             self.ask(populated, empty),
@@ -466,20 +437,20 @@ impl Look {
         let critique = match asked {
             Ok(Some(critique)) => critique,
             Ok(None) => {
-                tracing::info!(panel = %id, "a built panel's look could not be judged");
+                tracing::info!(panel = %id, "a written panel's look could not be judged");
                 return Err("Muse didn't judge it".to_string());
             }
             Err(_) => {
-                tracing::info!(panel = %id, "a built panel's look wasn't judged in time");
+                tracing::info!(panel = %id, "a written panel's look wasn't judged in time");
                 return Err("Muse didn't judge it in time".to_string());
             }
         };
         let (blocking, polish) = critique.sorted();
         let (blocking, polish) = (blocking.len(), polish.len());
         match blocking {
-            0 => tracing::info!(panel = %id, polish, "a built panel looks right"),
+            0 => tracing::info!(panel = %id, polish, "a written panel looks right"),
             _ => {
-                tracing::info!(panel = %id, blocking, polish, "a built panel's look needs a repair")
+                tracing::info!(panel = %id, blocking, polish, "a written panel's look needs a repair")
             }
         }
         Ok(critique.verdict(hash))
@@ -507,16 +478,14 @@ impl Look {
                 Part::stored(blob.describe(&registry))
             })
             .collect();
-        let brief =
-            std::fs::read_to_string(self.work.join(format!("{BRIEFS_DIR}/{}.md", self.panel.id)));
         let text = format!(
-            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts elements, by id: {}\n\nThe \
+            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts components, by slot: {}\n\nThe \
              screenshots: with items, then empty.",
-            self.panel.title,
-            self.panel.id,
-            self.panel.description,
-            brief.unwrap_or_default().trim(),
-            outline(&self.panel.doc["ui"])
+            self.request.title,
+            self.id,
+            self.request.description,
+            self.request.brief.trim(),
+            outline(&self.spec)
         );
         let request = TurnRequest {
             instructions: RUBRIC.to_string(),

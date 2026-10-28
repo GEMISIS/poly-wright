@@ -522,6 +522,9 @@ impl Service {
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let mut graph = definition.graph;
+        // A panel designer writes its panels through the context tools,
+        // held to its scope by its desk.
+        self.designer_desk(&task, &workdir, &mut graph);
         // An agent that draws an animated part runs the frames' graph,
         // built from its design; its poses may be the plan's to work out.
         let job = handed
@@ -638,14 +641,12 @@ impl Service {
         self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
-                self.plan_run(task, &run_id);
                 self.update_task(task, &mut |live| {
                     live.record.run_id = Some(run_id.clone());
                     None
                 });
             }
             TaskEvent::Status { status, .. } => {
-                self.scaffold_moved_on(task, &status);
                 let detail = status_detail(&status);
                 self.update_task(task, &mut |live| {
                     live.record.status = status.clone();
@@ -678,11 +679,7 @@ impl Service {
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
                 self.log_stage_times(task);
-                // A panel designer's planner hands its task to the builder.
-                if !self.planner_finished(task, &status, result.as_ref()) {
-                    self.builder_finished(task, &status);
-                    self.task_finished(task, status, result);
-                }
+                self.task_finished(task, status, result);
                 return true;
             }
         }
@@ -994,9 +991,6 @@ impl Service {
         if running.is_none() {
             let task = task.clone();
             return self.spawn(Box::new(move |service| service.discard(&task, subject)));
-        }
-        if self.cancel_planned(task) {
-            return;
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {

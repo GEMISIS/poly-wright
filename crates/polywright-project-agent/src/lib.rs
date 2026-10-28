@@ -48,7 +48,6 @@ mod brief;
 mod browse;
 mod budget;
 mod bugs;
-mod builder_briefs;
 mod calls;
 mod capabilities;
 mod context;
@@ -60,6 +59,7 @@ mod declared;
 mod declined;
 mod deeper;
 mod design_check;
+mod designer;
 mod designing;
 mod edit_panel;
 mod editor;
@@ -74,7 +74,6 @@ mod generate;
 mod item_tools;
 mod items;
 mod json_error;
-mod kept;
 mod laid_out;
 mod land;
 mod live_gpu;
@@ -89,29 +88,14 @@ mod model_registry;
 mod model_routing;
 pub mod model_tools;
 mod outputs;
-mod panel_assets;
-mod panel_bindings;
-mod panel_blocks;
-pub mod panel_check;
-mod panel_doc;
-mod panel_edit;
 mod panel_host;
-mod panel_item_editor;
 mod panel_look;
-mod panel_mend;
 mod panel_moves;
-mod panel_parts;
-mod panel_recipe;
-mod panel_sections;
-mod panel_smoke;
-pub mod panel_tools;
 mod panels;
 mod pictures;
-mod pipeline;
 mod place;
 pub mod policy;
 mod record;
-mod recover;
 mod redraw;
 mod refusals;
 mod regions;
@@ -142,15 +126,13 @@ mod tasks;
 mod timeline;
 mod tools;
 mod turn;
-mod verdict;
 mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
-pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, ProjectFiles, SHOT_SIZE};
-pub use panel_smoke::{PanelStates, panel_states, project_panel_states};
+pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, Pictures, SHOT_SIZE, Scene, Slices};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.
@@ -173,18 +155,10 @@ pub struct ServiceParts {
     pub reasoner: Arc<dyn Reasoner>,
     /// The built-in agents.
     pub catalog: AgentCatalog,
-    /// Checks a pipeui panel document with its assets, returning everything
-    /// wrong with it. The composition root passes `pipeui_core::check` over
-    /// PolyWright's catalog with the wasm transform runner, so a check also
-    /// runs the panel's inline transform tests in the sandbox.
-    pub validate_panel: PanelValidator,
     /// Where the Project Creator looks for evidence of how the user works:
     /// their home, their projects folder and their `PATH`.
     pub surroundings: Surroundings,
-    /// Runs pipeui panels' JS and wasm transforms. The composition root
-    /// passes pipeui-wasm's runner; tests pass pipeui-core's fakes.
-    pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// Draws built panels off screen for their visual check and preview;
+    /// Draws written panels off screen for their visual check and preview;
     /// `None` skips both.
     pub panel_camera: Option<Arc<dyn PanelCamera>>,
     /// How often the panels' watch looks at the panels' files itself, instead
@@ -194,15 +168,6 @@ pub struct ServiceParts {
     /// suite) can arrive tens of seconds late.
     pub watch_poll: Option<std::time::Duration>,
 }
-
-/// Checks a pipeui panel document, reading its assets (transform sources,
-/// web pages, schema files) through the reader: a report with no errors
-/// when it can run, otherwise diagnostics the Project Agent can act on.
-pub type PanelValidator = Arc<
-    dyn Fn(&serde_json::Value, &dyn pipeui_core::host::AssetReader) -> pipeui_core::Report
-        + Send
-        + Sync,
->;
 
 /// What the Project Agent's async runtime calls its threads, the workers and
 /// the blocking pool's alike. Tokio runs each task and blocking job behind a
