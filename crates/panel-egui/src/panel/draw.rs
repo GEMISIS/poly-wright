@@ -12,7 +12,7 @@ use egui::{Id, Ui, vec2};
 use panel_spec::Source;
 use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Instance, PanelView};
 use crate::controls;
@@ -23,7 +23,7 @@ use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{Props, ViewCx, ViewNeeds, ViewResponse, panel_origin};
+use crate::view::{PICKED, Props, SHARED_PICKS, ViewCx, ViewNeeds, ViewResponse, panel_origin};
 use crate::views::card;
 
 /// The narrowest a pane of a split is allowed to be before it stacks.
@@ -640,7 +640,24 @@ impl PanelView {
                     linked,
                     fill,
                 };
+                // The panel's picked tiles, handed in for the frame.
+                let shared = self.state.components.get(SHARED_PICKS).cloned();
+                let lent = match (&shared, state.is_null()) {
+                    (Some(_), true) => Some(Map::new()),
+                    _ => state.as_object().cloned(),
+                };
+                if let (Some(mut view), Some(picks)) = (lent, &shared) {
+                    view.insert(PICKED.to_owned(), picks.clone());
+                    state = Value::Object(view);
+                }
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
+                let picks = state.as_object_mut().and_then(|view| view.remove(PICKED));
+                if let Some(picks) = picks.filter(|picks| Some(picks) != shared.as_ref()) {
+                    self.state.components.insert(SHARED_PICKS.to_owned(), picks);
+                }
+                if state == Value::Object(Map::new()) {
+                    state = Value::Null;
+                }
                 if !state.is_null() {
                     self.state.components.insert(instance.id.clone(), state);
                 }

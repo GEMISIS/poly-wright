@@ -11,6 +11,7 @@ use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem};
 
 use crate::media::{Tile, TileSet};
+use crate::view::{pick, picked};
 use serde_json::Value;
 
 use crate::fit;
@@ -102,7 +103,7 @@ impl ViewComponent for Gallery {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for row in shown {
                     ui.horizontal_top(|ui| {
-                        for (at, (item, tile, number)) in cards
+                        for (at, &(item, ref tile, number)) in cards
                             .iter()
                             .enumerate()
                             .take((row + 1) * across)
@@ -112,9 +113,13 @@ impl ViewComponent for Gallery {
                                 .and_then(|field| item.fields.get(field))
                                 .and_then(Value::as_str)
                                 .map_or_else(|| item_title(item), str::to_owned);
-                            let text = match number {
-                                Some(n) => format!("{text} {n}"),
-                                None => text,
+                            // A tile by the name its set gives it, else its
+                            // number.
+                            let named = tile.as_ref().and_then(|tile| tile.name.clone());
+                            let text = match (named, number) {
+                                (Some(name), _) => name,
+                                (None, Some(n)) => format!("{text} {n}"),
+                                (None, None) => text,
                             };
                             let response = ui
                                 .vertical(|ui| {
@@ -143,9 +148,12 @@ impl ViewComponent for Gallery {
                                 cx.id.with(("tile", at)),
                                 Sense::click_and_drag(),
                             );
-                            // Inside the tile: a ring past it would be cut
+                            // Of a set, only its picked tile is ringed, and
+                            // inside the tile: a ring past it would be cut
                             // off at the gallery's edge.
-                            if cx.selected.contains(&item.key) {
+                            let shown = number.is_none_or(|n| picked(state, &item.key) + 1 == n);
+                            let ringed = cx.selected.contains(&item.key) && shown;
+                            if ringed {
                                 ui.painter().rect_stroke(
                                     tile,
                                     theme.radius / 2,
@@ -162,10 +170,13 @@ impl ViewComponent for Gallery {
                                 false => text.clone(),
                             };
                             response.widget_info(move || {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone())
+                                egui::WidgetInfo::selected(egui::Role::Button, true, ringed, &name)
                             });
                             if response.clicked() {
                                 out.clicked = Some(item.key.clone());
+                                if let Some(n) = number {
+                                    pick(state, &item.key, n - 1);
+                                }
                             }
                             if response.hovered() {
                                 out.hovered = Some(item.key.clone());

@@ -431,8 +431,22 @@ impl ViewComponent for ImageCanvas {
             (!cells.is_empty()).then_some((tile, cells))
         });
         if let Some(viewport) = &viewport {
-            if let Some((tile, _)) = &cut {
+            if let Some((tile, cells)) = &cut {
                 draw_cells(ui, cx, viewport, *tile);
+                // The picked tile of the sheet (a gallery's pick), ringed.
+                let at = crate::view::picked(state, &item.key).min(cells.len() - 1);
+                let [left, top, right, bottom] = cells[at].map(f64::from);
+                let [w, h] = viewport.size.map(f64::from);
+                let ring = Rect::from_min_max(
+                    viewport.to_screen([left * w, top * h]),
+                    viewport.to_screen([right * w, bottom * h]),
+                );
+                ui.painter().with_clip_rect(viewport.well).rect_stroke(
+                    ring,
+                    0.0,
+                    Stroke::new(2.0, cx.theme.accent),
+                    egui::StrokeKind::Outside,
+                );
             }
             if let Some(region) = cx.region {
                 draw_region(ui, cx, viewport, region);
@@ -478,7 +492,7 @@ fn files(
     }
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
-        for (address, part) in &pictures {
+        for (at, (address, part)) in pictures.iter().enumerate() {
             let (rect, press) =
                 ui.allocate_exact_size(vec2(FILE_THUMB, FILE_THUMB), Sense::click());
             ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
@@ -498,14 +512,12 @@ fn files(
                 egui::WidgetInfo::selected(egui::Role::Button, true, on, &name)
             });
             if press.clicked() {
-                picked = Some(address.clone());
+                picked = Some(at);
             }
         }
     });
-    if let Some(address) = picked {
-        let mut view = state.as_object().cloned().unwrap_or_default();
-        view.insert("file".to_owned(), Value::String(address));
-        *state = Value::Object(view);
+    if let Some(at) = picked {
+        crate::view::pick(state, &item.key, at);
     }
     let at = pictures
         .iter()

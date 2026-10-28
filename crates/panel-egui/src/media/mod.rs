@@ -105,9 +105,9 @@ pub fn slot_file<'a>(
     Some((item, Cow::Owned(missing)))
 }
 
-/// The file a canvas shows of `slice`, as its own view state `view` picks
-/// it: for a slot that holds several pictures, the one whose address its
-/// `file` names, else the first; else what [`slot_file`] finds. The part
+/// The file a canvas shows of `slice`, as its view state `view` picks it
+/// ([`crate::view::picked`]): for a slot that holds several pictures, the
+/// picked one, else the first; else what [`slot_file`] finds. The part
 /// comes with its address ([`SliceItem::address`]) as its slot, so every
 /// picture, layer and change downstream names that one file.
 pub fn chosen_file<'a>(
@@ -123,11 +123,8 @@ pub fn chosen_file<'a>(
     if pictures.len() < 2 {
         return Some((item, part));
     }
-    let wanted = view.get("file").and_then(serde_json::Value::as_str);
-    let (address, picked) = pictures
-        .iter()
-        .find(|(address, _)| Some(address.as_str()) == wanted)
-        .unwrap_or(&pictures[0]);
+    let at = crate::view::picked(view, &item.key);
+    let (address, picked) = pictures.get(at).unwrap_or(&pictures[0]);
     let mut picked = (*picked).clone();
     picked.slot = address.clone();
     Some((item, Cow::Owned(picked)))

@@ -496,7 +496,7 @@ fn a_sets_files_wait_for_their_pictures_and_a_canvas_with_no_state_picks_one() {
     harness.get_by_label("pond-tiles-tiles-2.png").click();
     harness.run_ok();
     let state = harness.state().view.view_state();
-    assert_eq!(state.components["canvas"]["file"], json!("tiles#2"));
+    assert_eq!(state.components["$picked"]["tileset/pond-tiles"], json!(1));
 }
 
 #[test]
@@ -544,4 +544,61 @@ components:
     host.items.insert(level.key.clone(), level);
     let harness = harness_of(yaml, host);
     assert!(harness.query_by_label_contains("Lily Pad Loop").is_some());
+}
+
+/// The gallery cards marked selected, by label.
+fn ringed(harness: &Harness<'static, Bench>) -> Vec<String> {
+    harness
+        .query_all_by_role(Role::Button)
+        .filter(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label.starts_with("Pond Tiles "))
+        .collect()
+}
+
+#[test]
+fn only_the_picked_tile_of_the_selected_set_is_ringed_and_both_views_agree() {
+    let mut harness = harness_of(TILESET, tileset_host(separate_set()));
+    // The set is selected; its first tile is the one shown.
+    assert_eq!(ringed(&harness), ["Pond Tiles 1"]);
+    // Picked on the canvas: the gallery rings that tile alone.
+    harness.get_by_label("pond-tiles-tiles-3.png").click();
+    harness.run_ok();
+    assert_eq!(ringed(&harness), ["Pond Tiles 3"]);
+    // Picked in the gallery: the canvas shows it.
+    harness.get_by_label("Pond Tiles 5").click();
+    harness.run_ok();
+    assert_eq!(ringed(&harness), ["Pond Tiles 5"]);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Pond Tiles (pond-tiles-tiles-5.png)")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_tile_the_set_names_is_called_by_its_name() {
+    let mut set = separate_set();
+    set.fields.insert(
+        "tile_names".into(),
+        json!([
+            "grass-top",
+            "dirt",
+            "",
+            "lily-pad",
+            "water-hazard",
+            "flower-deco"
+        ]),
+    );
+    let harness = harness_of(TILESET, tileset_host(set));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "grass-top")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Pond Tiles 3")
+            .is_some()
+    );
 }

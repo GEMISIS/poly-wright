@@ -228,6 +228,40 @@ pub struct ViewCx<'a> {
     pub fill: bool,
 }
 
+/// Where a view's own state holds the panel's picked tiles: item key ->
+/// the place (from 0) of the tile of its set that is picked, the one a
+/// canvas shows and a gallery rings. The panel keeps one map for all its
+/// views (under [`SHARED_PICKS`] in its view state) and hands each view
+/// it here while it draws, so picking a tile in one shows it in the
+/// others.
+pub const PICKED: &str = "picked";
+
+/// Where the panel's view state keeps the picked tiles between frames.
+pub const SHARED_PICKS: &str = "$picked";
+
+/// The place of the picked tile of `item`'s set, in a view's `state`
+/// ([`PICKED`]); the first until one is picked.
+pub fn picked(state: &Value, item: &str) -> usize {
+    state
+        .get(PICKED)
+        .and_then(|picks| picks.get(item))
+        .and_then(Value::as_u64)
+        .unwrap_or_default() as usize
+}
+
+/// Pick the tile at `place` of `item`'s set, in a view's `state`.
+pub fn pick(state: &mut Value, item: &str, place: usize) {
+    let mut view = state.as_object().cloned().unwrap_or_default();
+    let mut picks = view
+        .get(PICKED)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    picks.insert(item.to_owned(), Value::from(place));
+    view.insert(PICKED.to_owned(), Value::Object(picks));
+    *state = Value::Object(view);
+}
+
 /// A component instance's `props:` map, with typed readers.
 #[derive(Debug, Clone, Copy)]
 pub struct Props<'a> {

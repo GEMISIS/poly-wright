@@ -31,7 +31,7 @@ use crate::fields::humanize;
 use crate::media::{chosen_file, is_made};
 use crate::pack::{ControllerPack, PackCx, PackOutput, refusal};
 use crate::packs::{pack_state, reason};
-use crate::view::{ViewNeeds, ViewResponse};
+use crate::view::{PICKED, SHARED_PICKS, ViewNeeds, ViewResponse};
 
 /// The tools, by name and label.
 pub const TOOLS: [(&str, &str); 5] = [
@@ -93,13 +93,11 @@ pub fn target<'a>(
     Ok((item, part))
 }
 
-/// The instance's canvas state as it is, for which file it shows.
-fn view_of(state: &ViewState, cx: &PackCx<'_>) -> Value {
-    state
-        .components
-        .get(cx.instance)
-        .cloned()
-        .unwrap_or_default()
+/// What the canvas is shown of the panel's state: its picked tiles, for
+/// which file it shows.
+fn view_of(state: &ViewState, _cx: &PackCx<'_>) -> Value {
+    let picks = state.components.get(SHARED_PICKS).cloned();
+    json!({ PICKED: picks.unwrap_or_default() })
 }
 
 /// The instance's canvas state (tool, color, size), as an object.
