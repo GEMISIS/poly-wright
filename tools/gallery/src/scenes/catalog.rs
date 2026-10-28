@@ -35,7 +35,7 @@ use crate::studio;
 fn scene(name: &'static str, yaml: String) -> Scene {
     Scene::script(name, move |stage| {
         let model = studio::model();
-        kit::open(stage, &model, &[&yaml]);
+        kit::open(stage, model, &[&yaml]);
     })
 }
 

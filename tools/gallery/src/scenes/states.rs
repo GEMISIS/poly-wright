@@ -26,22 +26,22 @@ pub fn scenes() -> Vec<Scene> {
                 "{ items: [playtest] }",
                 "    props: { columns: [title, tester, verdict] }\n    controllers: [{ pack: ctl.create, kind: playtest }]\n",
             );
-            kit::open(stage, &model, &[&yaml]);
+            kit::open(stage, model, &[&yaml]);
         }),
         Scene::script("state-empty-selection", |stage| {
             let model = studio::model();
             let yaml = "panel_id: cast-detail\ntitle: \"Cast\"\nlayout: { template: browser, list: list, detail: [card, fields] }\nselections:\n  who: { kind: character, cardinality: one, default: none }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [character] }\n    props: { columns: [name, role] }\n    controllers: [{ pack: ctl.select, into: who }]\n  - slot: card\n    component: view.item_card\n    bind: { item: $who }\n  - slot: fields\n    component: view.field_grid\n    bind: { item: $who }\n    controllers: [ctl.field_edit]\n";
-            kit::open(stage, &model, &[yaml]);
+            kit::open(stage, model, &[yaml]);
         }),
         Scene::script("state-errors", |stage| {
             let model = studio::model();
             let yaml = "panel_id: drafts\ntitle: \"Drafts\"\nlayout: { split: { direction: horizontal, a: diagram, b: missing } }\ncomponents:\n  - slot: diagram\n    component: view.diagram\n    bind: { field: [note/broken-flow, /body] }\n  - slot: missing\n    component: view.field_grid\n    bind: { item: brand_asset/old-wordmark }\n    controllers: [ctl.field_edit]\n";
-            kit::open(stage, &model, &[yaml]);
+            kit::open(stage, model, &[yaml]);
         }),
         Scene::script("state-disabled", |stage| {
             let model = studio::model();
             let yaml = "panel_id: digest\ntitle: \"Weekly digest\"\nlayout: { split: { direction: horizontal, a: text, b: fields } }\ncomponents:\n  - slot: text\n    component: view.text_doc\n    bind: { item: report/weekly }\n    props: { field: body }\n    controllers: [ctl.text_edit]\n  - slot: fields\n    component: view.field_grid\n    bind: { item: report/weekly }\n    controllers: [ctl.field_edit, { pack: ctl.invoke, agent: brand-asset-maker, prompt: \"What to change\", label: \"Ask for a rewrite\" }]\n";
-            kit::open(stage, &model, &[yaml]);
+            kit::open(stage, model, &[yaml]);
         }),
         Scene::script("state-refused", |stage| {
             let model = studio::model();
@@ -52,7 +52,7 @@ pub fn scenes() -> Vec<Scene> {
                 "{ item: brand_asset/primary-logo }",
                 "    controllers: [ctl.field_edit]\n",
             );
-            kit::open(stage, &model, &[&yaml]);
+            kit::open(stage, model, &[&yaml]);
             let refusal = PanelError::new(
                 ErrorCode::MutationNotPermitted,
                 "brand_asset/primary-logo is locked: its title can only change through a new logo version",
@@ -106,7 +106,7 @@ pub fn scenes() -> Vec<Scene> {
                 "{ item: brand_asset/honolulu-shoreline, asset: content }",
                 "    controllers: [ctl.pixel_edit, ctl.navigate]\n",
             );
-            kit::open(stage, &model, &[&yaml]);
+            kit::open(stage, model, &[&yaml]);
         }),
         Scene::script("state-pending-refresh", |stage| {
             let model = studio::model();
@@ -117,7 +117,7 @@ pub fn scenes() -> Vec<Scene> {
                 "{ item: brand_asset/primary-logo, asset: content, transform: [tf.ocr] }",
                 "",
             );
-            kit::open(stage, &model, &[&yaml]);
+            kit::open(stage, model, &[&yaml]);
         }),
     ]
 }

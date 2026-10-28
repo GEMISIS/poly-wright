@@ -47,6 +47,8 @@ pub struct Stage {
     pub launcher: LauncherEndpoint,
     /// Whether the scene rests the pointer on a control, to show its hover.
     hovering: bool,
+    /// The panels' model, answering what they ask, once a scene gave one.
+    model: Option<crate::model::Model>,
 }
 
 /// The project every scene opens.
@@ -126,6 +128,7 @@ impl Stage {
             endpoints,
             launcher: launcher_endpoint,
             hovering: false,
+            model: None,
         }
     }
 
@@ -143,12 +146,31 @@ impl Stage {
         }
     }
 
-    /// Answer the panel commands the app sends from `model`, the way the
-    /// worker's panel host would, until it asks for nothing more. Every
-    /// other command is dropped.
-    pub fn serve(&mut self, model: &crate::model::Model) {
+    /// The panels' model from now on: every [`Stage::settle`] answers the
+    /// panel commands the app sent from it.
+    pub fn use_model(&mut self, model: crate::model::Model) {
+        self.model = Some(model);
+    }
+
+    /// The panels' model, once a scene gave one.
+    pub fn model(&self) -> Option<&crate::model::Model> {
+        self.model.as_ref()
+    }
+
+    /// Settle, answering what the panels ask until they ask for nothing
+    /// more.
+    pub fn serve(&mut self) {
+        self.settle();
+    }
+
+    /// Answer the panel commands the app sent from the model, the way the
+    /// worker's panel host would, drawing between rounds, until it asks for
+    /// nothing more. Every other command is dropped.
+    fn answer_panels(&mut self) {
+        let Some(model) = self.model.take() else {
+            return;
+        };
         for _ in 0..16 {
-            self.settle();
             let mut commands = Vec::new();
             if let Some(endpoint) = self.endpoints.lock().expect("endpoints").last() {
                 while let Some(command) = endpoint.try_recv() {
@@ -170,8 +192,9 @@ impl Stage {
             for event in answers {
                 self.emit(event);
             }
+            self.harness.run_steps(4);
         }
-        self.settle();
+        self.model = Some(model);
     }
 
     /// Drag with the primary button from `from` to `to`, in steps.
@@ -205,6 +228,7 @@ impl Stage {
     /// Let the app draw a few frames.
     pub fn settle(&mut self) {
         self.harness.run_steps(8);
+        self.answer_panels();
     }
 
     /// Click the control named `label`, if there is one: the first node so

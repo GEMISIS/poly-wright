@@ -143,20 +143,16 @@ components:
 /// The panels' scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene::script("panel-brand-assets-first", |stage| {
-            brand(stage, false);
-        }),
-        Scene::script("panel-brand-assets", |stage| {
-            brand(stage, true);
-        }),
+        Scene::script("panel-brand-assets-first", |stage| brand(stage, false)),
+        Scene::script("panel-brand-assets", |stage| brand(stage, true)),
         Scene::script("panel-brand-assets-region", brand_region),
         Scene::script("panel-sprite-editor", |stage| {
             let model = studio::model();
-            kit::open(stage, &model, &[SPRITE]);
+            kit::open(stage, model, &[SPRITE]);
         }),
         Scene::script("panel-level-editor", |stage| {
             let model = studio::model();
-            kit::open(stage, &model, &[LEVEL]);
+            kit::open(stage, model, &[LEVEL]);
         }),
         Scene::script("panel-check-runner", check_runner),
         Scene::script("panel-inbox", inbox),
@@ -167,9 +163,9 @@ pub fn scenes() -> Vec<Scene> {
 }
 
 /// The Brand Assets panel; with `pick`, the shoreline's row pressed.
-fn brand(stage: &mut Stage, pick: bool) -> crate::model::Model {
+fn brand(stage: &mut Stage, pick: bool) {
     let model = studio::model();
-    kit::open(stage, &model, &[BRAND]);
+    kit::open(stage, model, &[BRAND]);
     if pick {
         let row = stage
             .harness
@@ -179,15 +175,14 @@ fn brand(stage: &mut Stage, pick: bool) -> crate::model::Model {
             Some(node) => node.click(),
             None => eprintln!("    (no shoreline row)"),
         }
-        stage.serve(&model);
+        stage.serve();
     }
-    model
 }
 
 /// The shoreline picked, Select in hand, a region dragged out over the
 /// sun and a prompt typed.
 fn brand_region(stage: &mut Stage) {
-    let model = brand(stage, true);
+    brand(stage, true);
     stage.click("Select");
     let canvas = stage
         .harness
@@ -208,14 +203,14 @@ fn brand_region(stage: &mut Stage) {
         "What to change in the selected area",
         "Make the sun a little lower and warmer",
     );
-    stage.serve(&model);
+    stage.serve();
 }
 
 /// The check runner, a run of the tests waiting for approval and another
 /// going.
 fn check_runner(stage: &mut Stage) {
     let model = studio::model();
-    kit::open(stage, &model, &[CHECKS]);
+    kit::open(stage, model, &[CHECKS]);
     stage.emit(Event::Panel(PanelEvent::Approval {
         panel: "checks".to_owned(),
         ask: RunAsk {
@@ -233,7 +228,7 @@ fn check_runner(stage: &mut Stage) {
         title: "Lint".to_owned(),
         going: true,
     }));
-    stage.serve(&model);
+    stage.serve();
 }
 
 /// An agent's proposal, for the Inbox.
@@ -266,7 +261,7 @@ fn proposal(
 /// Three proposals waiting in the Inbox.
 fn inbox(stage: &mut Stage) {
     let model = studio::model();
-    kit::open(stage, &model, &[BRAND]);
+    kit::open(stage, model, &[BRAND]);
     let mut fields = Map::new();
     fields.insert("title".to_owned(), json!("Sunset banner"));
     fields.insert("type".to_owned(), json!("photo"));
@@ -306,7 +301,7 @@ fn inbox(stage: &mut Stage) {
         ),
     ]));
     stage.click_tab("Inbox");
-    stage.serve(&model);
+    stage.serve();
 }
 
 /// A timeline entry `ago` minutes back.
@@ -332,7 +327,6 @@ fn entry(
 
 /// History with the model's changes on its timeline, beside a landed task.
 fn history(stage: &mut Stage) {
-    let model = studio::model();
     let task = fixtures::task(
         "t1",
         "Add the press kit page",
@@ -349,7 +343,6 @@ fn history(stage: &mut Stage) {
             ..Startup::default()
         },
     );
-    kit::list(stage, &model, &[BRAND]);
     stage.click("Close the Project Agent");
     stage.click_tab("History");
     stage.emit(Event::History(Vec::new()));
@@ -402,9 +395,9 @@ fn history(stage: &mut Stage) {
 /// A panel whose spec has problems, its Spec drawer open.
 fn spec_error(stage: &mut Stage) {
     let model = studio::model();
-    kit::open(stage, &model, &[BROKEN]);
+    kit::open(stage, model, &[BROKEN]);
     stage.click("Spec");
-    stage.serve(&model);
+    stage.serve();
 }
 
 /// Settings > Workspace, where new panels' files go.

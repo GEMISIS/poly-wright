@@ -200,6 +200,17 @@ impl Model {
         }
     }
 
+    /// The workspace's panel `view` as the worker lists it, under its own
+    /// id and title.
+    pub fn hosted_view(&self, view: &polywright_core::workspace::ViewSpec) -> HostedPanel {
+        let text = serde_json::to_string(&view.doc).unwrap_or_default();
+        HostedPanel {
+            id: view.id.clone(),
+            title: view.title.clone(),
+            ..self.hosted(&text)
+        }
+    }
+
     /// What the worker answers `command` with.
     pub fn answer(&self, command: &PanelCommand) -> Vec<PanelEvent> {
         match command {

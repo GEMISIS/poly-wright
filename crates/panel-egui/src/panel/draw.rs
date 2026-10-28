@@ -156,19 +156,44 @@ impl PanelView {
         // pane given none squeezes its scrolling views (a text editor, a
         // long table) to their least.
         let room = ui.available_height();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (width, layout, step) in [(first, &split.a, "a"), (second, &split.b, "b")] {
-                ui.allocate_ui_with_layout(
-                    vec2(width, room),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        self.layout(ui, host, layout, &format!("{path}/{step}"), theme, out);
-                    },
-                );
-            }
-        });
+        // Each pane is placed at its own left edge and clipped to its own
+        // width: a pane whose content can't shrink to fit (a strip of
+        // frames, a row of buttons) is cut at its edge, never pushing the
+        // other pane past the room.
+        let top = ui.cursor().min;
+        let mut bottom = top.y;
+        let panes = [
+            (top.x, first, &split.a, "a"),
+            (top.x + first + gap, second, &split.b, "b"),
+        ];
+        for (left, width, layout, step) in panes {
+            let rect = egui::Rect::from_min_size(egui::pos2(left, top.y), vec2(width, room));
+            let mut pane = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(step)
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let clip = ui.clip_rect();
+            pane.set_clip_rect(egui::Rect::from_x_y_ranges(
+                left.max(clip.left())..=(left + width).min(clip.right()),
+                clip.y_range(),
+            ));
+            pane.set_width(width);
+            self.layout(
+                &mut pane,
+                host,
+                layout,
+                &format!("{path}/{step}"),
+                theme,
+                out,
+            );
+            bottom = bottom.max(pane.min_rect().bottom());
+        }
+        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+            top,
+            egui::pos2(top.x + total, bottom),
+        ));
     }
 
     /// A row of tabs over the selected one's content.

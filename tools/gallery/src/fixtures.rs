@@ -406,22 +406,25 @@ pub fn missing_report() -> SetupReport {
     }
 }
 
-/// The roadmap panel: a heading, goals as checkboxes, a field and a button.
-pub const ROADMAP: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "intro", "goals", "owner", "go"]},
-  {"id": "title", "component": "Text", "text": "Q4 goals", "variant": "h2"},
-  {"id": "intro", "component": "Text", "text": "What Northstar ships this quarter, in priority order.", "variant": "caption"},
-  {"id": "goals", "component": "List", "children": {"path": "/goals", "componentId": "goal"}},
-  {"id": "goal", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}},
-  {"id": "owner", "component": "TextField", "label": "Owner", "value": {"path": "/owner"}},
-  {"id": "go", "component": "Button", "label": "Plan the next goal", "primary": true,
-   "action": {"event": {"name": "plan", "context": {"owner": {"path": "/owner"}}}}}
- ],
- "data": {"goals": [
-   {"title": "Offline editing for every plan", "done": true},
-   {"title": "Share a plan with a link", "done": false},
-   {"title": "Keyboard-first quick add", "done": false}
- ], "owner": "Sam"}}"#;
+/// The roadmap panel: the goals as a table, the picked one's fields
+/// beside it.
+pub const ROADMAP: &str = r#"
+panel_id: roadmap
+title: "Roadmap"
+layout: { template: browser, list: goals, detail: [details] }
+selections:
+  goal: { kind: issue, cardinality: one, default: first }
+components:
+  - slot: goals
+    component: view.table
+    bind: { items: [issue] }
+    props: { columns: [title, status, owner] }
+    controllers: [{ pack: ctl.select, into: goal }]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $goal }
+    controllers: [ctl.field_edit]
+"#;
 
 /// A generated panel.
 pub fn view(id: &str, title: &str, description: &str, document: &str, accepted: bool) -> ViewSpec {
@@ -429,7 +432,7 @@ pub fn view(id: &str, title: &str, description: &str, document: &str, accepted: 
         id: id.to_string(),
         title: title.to_string(),
         description: description.to_string(),
-        doc: document.parse().expect("a JSON document"),
+        doc: panel_spec::from_yaml(document).expect("a panel spec"),
         accepted,
         storage: Default::default(),
         error: None,

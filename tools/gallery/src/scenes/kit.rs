@@ -29,11 +29,12 @@ pub fn view(yaml: &str) -> ViewSpec {
     }
 }
 
-/// Northstar with the panels `yamls` listed and checked against `model`,
-/// the drawer closed, the first panel open and its slices answered.
-pub fn open(stage: &mut Stage, model: &Model, yamls: &[&str]) {
+/// Northstar over `model` with the panels `yamls` listed and checked, the
+/// drawer closed, the first panel open and its slices answered.
+pub fn open(stage: &mut Stage, model: Model, yamls: &[&str]) {
     let views: Vec<ViewSpec> = yamls.iter().map(|yaml| view(yaml)).collect();
     let first = views.first().map(|one| one.title.clone());
+    stage.use_model(model);
     common::answer(
         stage,
         Startup {
@@ -41,24 +42,27 @@ pub fn open(stage: &mut Stage, model: &Model, yamls: &[&str]) {
             ..Startup::default()
         },
     );
-    list(stage, model, yamls);
     stage.click("Close the Project Agent");
     if let Some(title) = first {
         stage.click_tab(&title);
     }
-    stage.serve(model);
+    stage.serve();
 }
 
-/// Send the model's snapshot and the panels `yamls`, checked.
-pub fn list(stage: &mut Stage, model: &Model, yamls: &[&str]) {
-    stage.emit(Event::Panel(PanelEvent::Model(Arc::new(model.snapshot()))));
-    let hosted = yamls.iter().map(|yaml| model.hosted(yaml)).collect();
+/// Send the stage's model's snapshot and the workspace's panels `views`,
+/// each checked against it as the worker checks them.
+pub fn list(stage: &mut Stage, views: &[ViewSpec]) {
+    let Some(model) = stage.model() else {
+        return;
+    };
+    let snapshot = Arc::new(model.snapshot());
+    let hosted = views.iter().map(|view| model.hosted_view(view)).collect();
+    stage.emit(Event::Panel(PanelEvent::Model(snapshot)));
     stage.emit(Event::Panel(PanelEvent::Listed(hosted)));
-    stage.settle();
 }
 
 /// A one-component panel `id` titled `title`: `component` bound by
-/// `bind`, with `props` and `controllers` (each YAML flow text, or empty).
+/// `bind`, then `rest` (its props and controllers, as YAML lines).
 pub fn single(id: &str, title: &str, component: &str, bind: &str, rest: &str) -> String {
     format!(
         "panel_id: {id}\ntitle: \"{title}\"\nlayout: {{ single: main }}\ncomponents:\n  - slot: main\n    component: {component}\n    bind: {bind}\n{rest}"
