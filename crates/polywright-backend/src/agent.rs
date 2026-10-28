@@ -58,10 +58,6 @@ pub struct AgentCatalog {
     /// project both changed in ways that did not merge. Not dispatchable
     /// itself; PolyWright starts it when a landing conflicts.
     pub conflict_resolver: SpecialistDefinition,
-    /// The panel builder: builds the panels the panel designer planned, one
-    /// builder per panel, in parallel. Not dispatchable itself; a panel
-    /// designer task runs it once its plan is in.
-    pub panel_builder: SpecialistDefinition,
     /// The project explorer: reads a project that already has files, before
     /// it is set up, and hands back its map. Not dispatchable itself;
     /// PolyWright starts it before the Project Creator's interview. A
@@ -120,7 +116,6 @@ mod tests {
             provider_scout: specialist("provider-scout", true),
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
-            panel_builder: specialist("panel_builder", false),
             project_explorer: specialist("project-explorer", true),
             slice_planner: specialist("slice-planner", true),
             job_deriver: specialist("job-deriver", true),
@@ -155,7 +150,6 @@ mod tests {
         assert_eq!(catalog.specialist("bug-filer"), None);
         assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
         assert_eq!(catalog.specialist("conflict_resolver"), None);
-        assert_eq!(catalog.specialist("panel_builder"), None);
         assert_eq!(catalog.specialist("slice-planner"), None);
         assert_eq!(catalog.job_deriver.id, "job-deriver");
     }
