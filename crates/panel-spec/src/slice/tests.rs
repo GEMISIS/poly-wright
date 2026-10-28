@@ -427,4 +427,11 @@ fn a_sprites_picture_is_the_sheet_its_index_names_not_its_key_pose() {
     );
     assert!(item.sheet("sprite").is_none());
     assert!(item.index("other").is_none());
+    // A slot whose JSON names no sheet and no states has neither.
+    let mut level = SliceItem::new("level", "one");
+    let mut map = SlicePart::made("map", "levels/one.json", "application/json");
+    map.value = Some(json!({"tiles": ["G."]}));
+    level.parts.push(map);
+    assert!(level.sheet("map").is_none());
+    assert!(level.index("map").is_none());
 }

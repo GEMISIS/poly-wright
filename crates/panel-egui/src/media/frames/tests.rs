@@ -335,6 +335,14 @@ fn a_cell_is_where_the_index_says_in_the_sheet() {
     ]}));
     assert_eq!(sized.len(), 1);
     assert_eq!(sized[0].cells, vec![[0, 0, 4, 4]]);
+    // A cell no wider or taller than nothing, or with no height to take.
+    let flat = states_of(&json!({"frame_size": "4x4", "states": [
+        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 0}, {"x": 0, "y": 0, "h": 0}]},
+    ]}));
+    assert!(flat.is_empty());
+    let no_size =
+        states_of(&json!({"states": [{"name": "a", "frames": [{"x": 0, "y": 0, "w": 4}]}]}));
+    assert!(no_size.is_empty());
     for bad in [
         json!({}),
         json!({"frame_size": "0x4", "states": [{"name": "z", "frames": 1}]}),
@@ -347,4 +355,26 @@ fn a_cell_is_where_the_index_says_in_the_sheet() {
     assert_eq!(pick_state(&cx_free, Some("count")), Some(1));
     assert_eq!(pick_state(&cx_free, Some("gone")), Some(0));
     assert_eq!(pick_state(&[], None), None);
+}
+
+#[test]
+fn a_sheet_of_one_state_plays_it_with_no_picker() {
+    let ModelSlice::Asset { mut item, slot } = indexed() else {
+        unreachable!()
+    };
+    item.parts[0].value = Some(json!({
+        "frame_size": "32x32",
+        "sheet": "frog.png",
+        "states": [{"name": "flutter", "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0}]}],
+    }));
+    let mut bench = frog_bench(json!({}));
+    bench.slice = ModelSlice::Asset { item, slot };
+    let harness = animation(bench);
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 2 ")
+            .next()
+            .is_some()
+    );
+    assert!(harness.query_by_label("flutter").is_none());
 }

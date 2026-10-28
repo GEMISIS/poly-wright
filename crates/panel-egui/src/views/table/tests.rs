@@ -396,6 +396,11 @@ fn a_narrow_table_shrinks_its_columns_and_leaves_out_the_last_only_when_unreadab
     harness.get_by_label("Primary logo").hover();
     harness.run_ok();
     assert!(harness.query_by_label_contains("Rights notes: ").is_some());
+    // Sorted by a column left out: sorted still, no header marked.
+    let mut sorted = bench();
+    sorted.state = json!({"sort": [2, true]});
+    let shown = view_harness(Table, sorted, egui::vec2(200.0, 300.0));
+    assert!(shown.query_by_label("Content status").is_some());
     // A click on a kept header sorts by that column, as all columns count.
     harness.get_by_label("Content status").click();
     harness.run_ok();

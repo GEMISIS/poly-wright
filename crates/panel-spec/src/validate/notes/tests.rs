@@ -144,3 +144,39 @@ fn what_a_view_reads_of_a_selection() {
     let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: P}]";
     assert_eq!(notes(&panel(grid, header)).len(), 1);
 }
+
+#[test]
+fn a_view_whose_button_works_on_a_selection_shows_it() {
+    // The tiles tab's view asks about $tile through its own button.
+    let yaml = panel(
+        TABS,
+        "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: P}]",
+    )
+    .replace(
+        "controllers: [{pack: ctl.select, into: tile}]",
+        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q}]",
+    );
+    let found: Vec<(ErrorCode, String)> = notes(&yaml)
+        .into_iter()
+        .filter(|(code, _)| *code == ErrorCode::PackNotApplicable)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].1.contains("\"Tiles\" tab"), "{found:?}");
+    // A button naming no agent is an error, and nothing to note.
+    let spec = parse_panel(&panel(
+        SPLIT,
+        "  - controllers: [{pack: ctl.invoke, label: X}]",
+    ))
+    .unwrap();
+    let all = validate_all(
+        &spec,
+        &Catalog::builtin(),
+        &agents(),
+        &ValidateOptions::default(),
+    );
+    assert!(
+        all.iter()
+            .all(|problem| problem.severity == Severity::Error),
+        "{all:#?}"
+    );
+}

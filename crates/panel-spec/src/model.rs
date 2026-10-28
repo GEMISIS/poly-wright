@@ -333,6 +333,8 @@ mod tests {
     fn provided_methods_and_the_memory_model() {
         assert_eq!(Bare.panels(), vec![]);
         assert_eq!(Bare.agents(), None);
+        assert_eq!(Bare.item_part_mime("sprite/hero", "sheet"), None);
+        assert_eq!(Bare.agent_kinds("painter"), None);
         assert!(!Bare.item_exists("sprite/hero"));
         assert_eq!(Bare.near_kinds("sprit"), vec!["sprite"]);
         assert_eq!(Bare.near_items("sprite/hro"), vec!["sprite/hero"]);
