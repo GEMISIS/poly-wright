@@ -565,7 +565,10 @@ fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
         )
     })?;
     let id = fields.remove("id");
-    if let Some(unknown) = fields.keys().find(|key| !FIND_FIELDS.contains(&key.as_str())) {
+    if let Some(unknown) = fields
+        .keys()
+        .find(|key| !FIND_FIELDS.contains(&key.as_str()))
+    {
         return Err(PanelError::new(
             ErrorCode::SchemaViolation,
             format!(
@@ -586,7 +589,11 @@ fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
     let mut query = parse::<FindQuery>(&args).map_err(|error| {
         PanelError::new(
             ErrorCode::SchemaViolation,
-            format!("{} (find_items takes {})", error.message, FIND_FIELDS.join(", ")),
+            format!(
+                "{} (find_items takes {})",
+                error.message,
+                FIND_FIELDS.join(", ")
+            ),
         )
     })?;
     let catalog = run.store.catalog().map_err(failed)?;
@@ -1040,10 +1047,17 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
         title: file.title,
         description: file.description,
         brief: args["brief"].as_str().unwrap_or_default().to_owned(),
+        round: 0,
+        repairing: Vec::new(),
     };
     Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
         Looked::Skipped => {
-            answered(json!({"looked": false, "why": "it was looked at once already"}))
+            let mut answer = json!({"looked": false, "why": LOOKED_ENOUGH});
+            if let Some(left) = look_desk::unrepaired(root, &id) {
+                answer["flagged"] = json!(left);
+                answer["next"] = json!(FLAGGED);
+            }
+            answered(answer)
         }
         Looked::Verdict(verdict) => {
             let required = verdict.problems.clone();
@@ -1058,29 +1072,59 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
 }
 
 /// What a look that found problems says to do next.
-pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in     `required`, then write the panel again with items__write_panel_spec. It is not looked at     again. A panel submitted as it was judged is added flagged as unrepaired.";
+pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in \
+    `required`, write the panel again with items__write_panel_spec, then call \
+    items__look_panel once more. That look checks each of them again, once: the panel counts \
+    as repaired only when it finds them gone. A panel submitted with them is added flagged as \
+    unrepaired.";
 
 /// What a write says when the panel it wrote is still the one a look found
 /// problems in.
-pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in:     make each change in `required` and write it again before you submit.";
+pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in: \
+    make each change in `required` and write it again before you submit.";
 
 /// What a write says once a panel a look found problems in is written
-/// again.
-pub(crate) const REPAIRED: &str = "Written again after its look: check that each of the     look's problems in `repaired` is fixed, then submit.";
+/// again, and may be looked at once more.
+pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__look_panel once \
+    more. It checks each problem in `repaired` again, and the panel counts as repaired only \
+    when none is left.";
+
+/// What a write says once a panel's looks are spent and its last one found
+/// problems.
+pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
+    panel, which is added flagged as unrepaired. Submit it.";
+
+/// What a look at a panel whose looks are spent says.
+pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is";
 
 /// `answer`, a clean write of the panel `id` in `root` as `text`, with what
-/// its look asked: the problems still required when this is the file the
-/// look judged, else the ones this write was to repair.
+/// its looks asked: the problems still required when this is the file a
+/// look judged; the ones to check with one more look when its look found
+/// some and may look again; else what stays flagged.
 fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
-    if let Some(required) = look_desk::unrepaired(root, id, text) {
-        answer["required"] = json!(required);
+    let Some(left) = look_desk::unrepaired(root, id) else {
+        return;
+    };
+    if look_desk::judged_as(root, id, text) {
+        answer["required"] = json!(left);
         answer["next"] = json!(STILL_BLOCKED);
         return;
     }
-    let verdict = look_desk::read_verdict(root, id);
-    if let Some(verdict) = verdict.filter(|verdict| verdict.judged == look_desk::Judged::Repair) {
-        answer["repaired"] = json!(verdict.problems);
-        answer["next"] = json!(REPAIRED);
+    let verdict = look_desk::read_verdict(root, id).unwrap_or_else(|| {
+        // Read just now as unrepaired: it is there.
+        look_desk::LookVerdict::unjudged("", "")
+    });
+    let again =
+        verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
+    match again {
+        true => {
+            answer["repaired"] = json!(left);
+            answer["next"] = json!(LOOK_AGAIN);
+        }
+        false => {
+            answer["flagged"] = json!(left);
+            answer["next"] = json!(FLAGGED);
+        }
     }
 }
 

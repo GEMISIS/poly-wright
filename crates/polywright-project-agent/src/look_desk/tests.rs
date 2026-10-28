@@ -13,6 +13,16 @@ fn request(hash: &str) -> LookRequest {
         title: "Board".to_string(),
         description: "Every card.".to_string(),
         brief: "A board of every card.".to_string(),
+        round: 0,
+        repairing: Vec::new(),
+    }
+}
+
+/// `request(hash)` as the desk asks it: its first look.
+fn first(hash: &str) -> LookRequest {
+    LookRequest {
+        round: 1,
+        ..request(hash)
     }
 }
 
@@ -23,6 +33,8 @@ fn verdict(hash: &str, judged: Judged) -> LookVerdict {
         problems: vec!["The badge fills the panel's height.".to_string()],
         polish: Vec::new(),
         summary: "The toolbar is stretched.".to_string(),
+        round: 1,
+        repairing: Vec::new(),
     }
 }
 
@@ -45,14 +57,71 @@ fn no_wait_asks_for_no_look() {
 }
 
 #[test]
-fn a_judged_file_gets_its_verdict_again_and_a_changed_one_no_second_look() {
+fn a_judged_file_gets_its_verdict_again_and_a_changed_one_no_second_look_unless_repaired() {
     let work = tempfile::tempdir().unwrap();
-    write_verdict(work.path(), "board", &verdict("a", Judged::Repair));
+    write_verdict(work.path(), "board", &verdict("a", Judged::Good));
     let again = ask(work.path(), "board", &request("a"), WAIT, POLL);
-    assert_eq!(again, Looked::Verdict(verdict("a", Judged::Repair)));
+    assert_eq!(again, Looked::Verdict(verdict("a", Judged::Good)));
+    // Nothing blocked it: a changed file is not looked at again.
     let changed = ask(work.path(), "board", &request("b"), WAIT, POLL);
     assert_eq!(changed, Looked::Skipped);
     assert_eq!(requests(work.path()), Vec::new());
+}
+
+#[test]
+fn a_repaired_panel_is_looked_at_once_more_told_what_to_check() {
+    // Live run 5's level-maps: its look found three problems, its writer
+    // wrote it again, and it was never looked at again, so "repaired"
+    // meant only "written again".
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path().to_path_buf();
+    write_verdict(work.path(), "board", &verdict("a", Judged::Repair));
+    let service = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        wait_until("the second look is asked for", &mut || {
+            asked = requests(&dir);
+            !asked.is_empty()
+        });
+        let (id, request) = asked.remove(0);
+        let still = LookVerdict {
+            round: request.round,
+            repairing: request.repairing.clone(),
+            ..verdict(&request.hash, Judged::Repair)
+        };
+        write_verdict(&dir, &id, &still);
+        request
+    });
+    let looked = ask(work.path(), "board", &request("b"), WAIT, POLL);
+    let asked = service.join().unwrap();
+    assert_eq!(asked.round, 2);
+    assert_eq!(asked.repairing, ["The badge fills the panel's height."]);
+    let Looked::Verdict(second) = looked else {
+        panic!("it was looked at again");
+    };
+    assert_eq!((second.judged, second.round), (Judged::Repair, 2));
+    // Still blocked after its one more look: it stays unrepaired, and a
+    // third file is not looked at.
+    assert_eq!(
+        unrepaired(work.path(), "board"),
+        Some(vec!["The badge fills the panel's height.".to_string()])
+    );
+    assert_eq!(
+        ask(work.path(), "board", &request("c"), WAIT, POLL),
+        Looked::Skipped
+    );
+    // A verdict from before rounds were kept reads as a first look.
+    let older = r#"{"hash": "h", "judged": "repair", "problems": ["x"], "summary": ""}"#;
+    std::fs::write(work.path().join(LOOK_DIR).join("old.verdict.json"), older).unwrap();
+    let late = ask(work.path(), "old", &request("i"), POLL, POLL);
+    let Looked::Verdict(late) = late else {
+        panic!("it was asked for");
+    };
+    assert_eq!(
+        (late.round, late.repairing.clone()),
+        (2, vec!["x".to_string()])
+    );
+    // That look came too late to judge: what the first found stays.
+    assert_eq!(unrepaired(work.path(), "old"), Some(vec!["x".to_string()]));
 }
 
 #[test]
@@ -70,7 +139,7 @@ fn a_check_waits_for_the_verdict_the_service_leaves() {
         request
     });
     let looked = ask(work.path(), "board", &request("a"), WAIT, POLL);
-    assert_eq!(service.join().unwrap(), request("a"));
+    assert_eq!(service.join().unwrap(), first("a"));
     assert_eq!(looked, Looked::Verdict(verdict("a", Judged::Good)));
     // The request went with its answer.
     assert_eq!(requests(work.path()), Vec::new());
@@ -87,7 +156,7 @@ fn a_check_waits_for_the_verdict_the_service_leaves() {
 fn a_verdict_that_doesnt_come_in_time_is_written_as_unjudged() {
     let work = tempfile::tempdir().unwrap();
     let looked = ask(work.path(), "board", &request("a"), POLL, POLL);
-    let late = LookVerdict::unjudged("a", "its look wasn't judged in time");
+    let late = LookVerdict::unjudged("a", "its look wasn't judged in time").answering(&first("a"));
     assert_eq!(looked, Looked::Verdict(late.clone()));
     assert_eq!(read_verdict(work.path(), "board"), Some(late));
     assert_eq!(requests(work.path()), Vec::new());
@@ -201,18 +270,20 @@ fn an_id_that_is_no_panels_reads_and_writes_nothing_outside_the_desk() {
 }
 
 #[test]
-fn a_repair_is_unrepaired_until_the_panel_is_written_again() {
+fn a_repair_is_unrepaired_until_a_look_finds_it_gone() {
     let work = tempfile::tempdir().unwrap();
-    assert_eq!(unrepaired(work.path(), "board", "a"), None, "no look yet");
+    assert_eq!(unrepaired(work.path(), "board"), None, "no look yet");
     let hash = panel_hash("a");
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Repair));
-    let blocking = unrepaired(work.path(), "board", "a").unwrap();
+    let blocking = unrepaired(work.path(), "board").unwrap();
     assert_eq!(blocking, ["The badge fills the panel's height."]);
-    assert_eq!(unrepaired(work.path(), "board", "b"), None, "written again");
+    assert!(judged_as(work.path(), "board", "a"));
+    // Written again but not looked at: not known to be repaired.
+    assert!(!judged_as(work.path(), "board", "b"));
+    assert_eq!(unrepaired(work.path(), "board"), Some(blocking));
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Good));
-    assert_eq!(
-        unrepaired(work.path(), "board", "a"),
-        None,
-        "nothing blocks it"
-    );
+    assert_eq!(unrepaired(work.path(), "board"), None, "nothing blocks it");
+    // An unjudged first look leaves nothing to repair.
+    write_verdict(work.path(), "board", &LookVerdict::unjudged(&hash, "late"));
+    assert_eq!(unrepaired(work.path(), "board"), None);
 }

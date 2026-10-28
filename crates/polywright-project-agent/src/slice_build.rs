@@ -701,7 +701,8 @@ impl Service {
             .is_some_and(|(kind, _)| self.data_slot(kind, slot));
         match data {
             true => {
-                args.constraints.push(crate::data_parts::WHOLE_DATA.to_string());
+                args.constraints
+                    .push(crate::data_parts::WHOLE_DATA.to_string());
                 let every = crate::data_parts::EVERY_CELL;
                 args.acceptance
                     .push(format!("The item's {slot} part is written whole: {every}"));

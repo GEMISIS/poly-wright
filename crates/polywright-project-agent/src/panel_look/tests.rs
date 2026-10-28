@@ -115,6 +115,8 @@ fn asked(file: bool) -> (TempDir, LookRequest) {
         title: "Board".to_owned(),
         description: "Every shot.".to_owned(),
         brief: "Show every shot, with New.".to_owned(),
+        round: 1,
+        repairing: Vec::new(),
     };
     let dir = work.path().join(LOOK_DIR);
     std::fs::create_dir_all(&dir).unwrap();
@@ -124,6 +126,18 @@ fn asked(file: bool) -> (TempDir, LookRequest) {
     )
     .unwrap();
     (work, request)
+}
+
+/// A request to look at the file `hash`, as a first look.
+fn at(hash: &str) -> LookRequest {
+    LookRequest {
+        hash: hash.to_owned(),
+        title: "Board".to_owned(),
+        description: String::new(),
+        brief: String::new(),
+        round: 1,
+        repairing: Vec::new(),
+    }
 }
 
 /// Judge the board in `work`, as `request` asks, and the verdict left.
@@ -217,6 +231,7 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     assert_eq!(
         judged(&unit, work.path(), &again("b")),
         LookVerdict::unjudged("b", "Muse's answer wasn't a critique: \"I can't tell.\"")
+            .answering(&again("b"))
     );
     let down = judged(&unit, work.path(), &again("c"));
     assert_eq!(down.judged, Judged::Unjudged);
@@ -236,7 +251,7 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     unit.service.look_budget_ms.store(20, Ordering::SeqCst);
     assert_eq!(
         judged(&unit, work.path(), &again("d")),
-        LookVerdict::unjudged("d", TOO_SLOW)
+        LookVerdict::unjudged("d", TOO_SLOW).answering(&again("d"))
     );
     assert_eq!(
         LookVerdict::unjudged("d", TOO_SLOW).summary,
@@ -305,7 +320,7 @@ fn a_panel_that_can_t_be_drawn_or_kept_says_so() {
     let (work, request) = asked(true);
     assert_eq!(
         judged(&unit, work.path(), &request),
-        LookVerdict::unjudged(&request.hash, "it couldn't be drawn: no GPU")
+        LookVerdict::unjudged(&request.hash, "it couldn't be drawn: no GPU").answering(&request)
     );
     assert_eq!(camera.seen.lock().unwrap().len(), 2);
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
@@ -363,17 +378,19 @@ fn critiques_are_read_from_the_reply_s_json() {
         ..Critique::default()
     };
     assert_eq!(
-        shouted.verdict("h"),
+        shouted.verdict(&at("h"), &board()),
         LookVerdict {
             hash: "h".to_owned(),
             judged: Judged::Repair,
             problems: vec!["Wider.".to_owned()],
             polish: Vec::new(),
             summary: "Cramped.".to_owned(),
+            round: 1,
+            repairing: Vec::new(),
         }
     );
     let fine = critique_of(r#"{"verdict": "good", "problems": ["Tighter."]}"#).unwrap();
-    assert_eq!(fine.verdict("h").judged, Judged::Good);
+    assert_eq!(fine.verdict(&at("h"), &board()).judged, Judged::Good);
     // Within the budget the check waits.
     assert!(Duration::from_millis(look_desk::LOOK_BUDGET_MS) < look_desk::LOOK_WAIT);
 }
@@ -396,7 +413,9 @@ const BLOCKED: &str = r#"{"findings": [
 #[test]
 fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
     // Polish alone: the panel is good, and what would polish it is kept.
-    let polish = critique_of(POLISH_ONLY).unwrap().verdict("h");
+    let polish = critique_of(POLISH_ONLY)
+        .unwrap()
+        .verdict(&at("h"), &board());
     assert_eq!(polish.judged, Judged::Good);
     assert!(polish.problems.is_empty());
     assert_eq!(polish.polish.len(), 2);
@@ -405,7 +424,7 @@ fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
     assert_eq!(polish.polish_notes(), polish.polish.as_slice());
     // A blank area or missing content: sent back for those alone, with the
     // polish (and a finding that names no category) beside them.
-    let blocked = critique_of(BLOCKED).unwrap().verdict("h");
+    let blocked = critique_of(BLOCKED).unwrap().verdict(&at("h"), &board());
     assert_eq!(blocked.judged, Judged::Repair);
     assert_eq!(
         blocked.problems,
@@ -423,7 +442,7 @@ fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
     );
     // A finding with no words is no finding.
     let blank = critique_of(r#"{"findings": [{"category": "empty"}, ""]}"#).unwrap();
-    assert_eq!(blank.verdict("h").judged, Judged::Good);
+    assert_eq!(blank.verdict(&at("h"), &board()).judged, Judged::Good);
     // Each category the rubric names sorts as it says.
     for category in BLOCKING {
         assert!(RUBRIC.contains(&format!("- {category}: ")), "{category}");
@@ -449,4 +468,163 @@ fn the_look_is_told_which_components_the_panel_has() {
     assert_eq!(outline(&many).split(", ").count(), OUTLINE_CAP);
     // And is asked to name them.
     assert!(RUBRIC.contains("names the component it is about by its slot"));
+}
+
+/// Live run 5's Level Maps panel, as its writer wrote it.
+const LEVEL_MAPS: &str = r#"panel_id: level-maps
+title: Level Maps
+description: Pick a level, paint its tile map, place enemies and flies, edit its fields, or ask Level Designer to relayout.
+layout:
+  template: editor
+  bottom:
+    - fields
+  main:
+    - map
+  side:
+    - levels
+selections:
+  level:
+    kind: level
+    default: first
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/level-designer
+  - controllers:
+      - pack: ctl.invoke
+        agent: level-designer
+        item: $level
+        label: Relayout route
+        slot: tilemap
+components:
+  - slot: levels
+    component: view.table
+    bind:
+      items:
+        - level
+    controllers:
+      - pack: ctl.select
+        into: level
+  - slot: map
+    component: view.tile_grid
+    bind:
+      item: $level
+    props:
+      part: tilemap
+      tile_asset: art
+      tiles_via_link: tiles
+    controllers:
+      - ctl.tile_paint
+      - ctl.arrange
+      - ctl.navigate
+  - slot: fields
+    component: view.field_grid
+    bind:
+      item: $level
+    controllers:
+      - ctl.field_edit
+"#;
+
+/// What Muse said of it, word for word, in live run 5.
+const LEVEL_MAPS_LOOK: &str = r#"{"findings": [
+    {"category": "empty", "problem": "`map` shows \"Nothing to show yet\" instead of the level map: bind `view.tile_grid` to the `$level` asset tilemap for pond-hop so the reachable hop route is painted"},
+    {"category": "wrong", "problem": "`header` shows Level Designer unknown: bind `view.agent_status` to the live agent/level-designer status instead of the static unknown placeholder"},
+    {"category": "controls", "problem": "`map` shows only Erase/Select paint tools: add `ctl.arrange` and `ctl.navigate` to `view.tile_grid` so the map can be arranged and navigated"},
+    {"category": "missing", "problem": "`fields` has no description field: add it to its fields"}
+], "summary": "The tile map never renders and the designer status is stuck."}"#;
+
+#[test]
+fn a_finding_the_catalog_can_t_do_never_sends_a_panel_back() {
+    // Live run 5: each of the three was what the validator refuses or
+    // the runtime decides, so the writer could do none of them, and the
+    // panel was added flagged as unrepaired.
+    let spec = panel_spec::yaml::parse_panel(LEVEL_MAPS).unwrap();
+    let verdict = critique_of(LEVEL_MAPS_LOOK)
+        .unwrap()
+        .verdict(&at("h"), &spec);
+    assert_eq!(
+        verdict.problems,
+        ["missing: `fields` has no description field: add it to its fields"],
+        "only what can be done blocks it"
+    );
+    assert_eq!(verdict.polish.len(), 3, "{:?}", verdict.polish);
+    assert!(
+        verdict.polish[0].starts_with(
+            "not doable as asked (`view.tile_grid` takes one_of(grid | record{}), never a file"
+        ),
+        "{}",
+        verdict.polish[0]
+    );
+    assert!(verdict.polish[1].contains("`view.agent_status` shows the agent's state"));
+    assert!(
+        verdict.polish[2].contains("`view.tile_grid` carries ctl.arrange and ctl.navigate already"),
+        "{}",
+        verdict.polish[2]
+    );
+    // What can be done stays blocking: a picture bound to a file it takes,
+    // or a pack it doesn't carry.
+    for doable in [
+        "`map` shows nothing: add `ctl.select_region` to it",
+        "`levels` shows no rows: bind it to every level",
+        "`fields` is cut off: give it more room",
+        "`ghost` shows nothing: bind it to the asset",
+    ] {
+        assert_eq!(
+            undoable(doable, &spec, &Catalog::builtin()),
+            None,
+            "{doable}"
+        );
+    }
+    let mut canvas = spec.clone();
+    canvas.components[1].component = Some("view.image_canvas".to_owned());
+    let picture = "`map` shows nothing: bind it to the asset art/map.png";
+    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
+    // A component the catalog doesn't know, or none, is no reason.
+    canvas.components[1].component = Some("view.nothing".to_owned());
+    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
+    canvas.components[1].component = None;
+    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
+}
+
+#[test]
+fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
+    let spec = panel_spec::yaml::parse_panel(LEVEL_MAPS).unwrap();
+    let said = shapes(&spec, &Catalog::builtin());
+    assert!(
+        said.contains("- map (view.tile_grid): takes one_of(grid | record{}); props: "),
+        "{said}"
+    );
+    assert!(
+        said.contains("packs on it: ctl.tile_paint, ctl.arrange, ctl.navigate"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "- header (view.agent_status): takes record{}; props: none; packs on it: none"
+        ),
+        "{said}"
+    );
+    assert!(RUBRIC.contains("never ask for it to be made live"));
+    assert!(RUBRIC.contains("never to add a pack it carries already"));
+}
+
+#[test]
+fn a_second_look_is_told_what_the_first_found_and_answers_its_round() {
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (work, mut request) = asked(true);
+    request.round = 2;
+    request.repairing = vec!["empty: `main` shows nothing.".to_owned()];
+    let verdict = judged(&unit, work.path(), &request);
+    assert_eq!((verdict.judged, verdict.round), (Judged::Repair, 2));
+    assert_eq!(verdict.repairing, request.repairing);
+    let asked = unit.rig.reasoner.requests();
+    let text = match &asked[0].history[0] {
+        TurnItem::User { text, .. } => text.clone(),
+        _ => String::new(),
+    };
+    assert!(
+        text.contains("written again to fix what its last look found blocking:\n- empty: `main` shows nothing."),
+        "{text}"
+    );
+    assert!(text.contains("What each takes, by the catalog"), "{text}");
 }

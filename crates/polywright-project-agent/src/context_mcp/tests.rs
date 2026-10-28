@@ -933,7 +933,36 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
         json!(["empty: show the shots."]),
         "{fixed}"
     );
-    assert_eq!(fixed["next"], REPAIRED);
+    assert_eq!(fixed["next"], LOOK_AGAIN);
+    // Looked at once more and still blocked: what is left stays flagged.
+    let fixed_text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
+    let mut second = repair.clone();
+    second.hash = panel_hash(&fixed_text);
+    second.round = 2;
+    look_desk::write_verdict(work, "shots", &second);
+    let third = spec("shots").replace("title: Shots", "title: Every shot");
+    let (third, _) = f.call("write_panel_spec", json!({"spec": third}));
+    assert_eq!(
+        third["flagged"],
+        json!(["empty: show the shots."]),
+        "{third}"
+    );
+    assert_eq!(third["next"], FLAGGED);
+    let (spent, _) = f.call(LOOK_TOOL, args.clone());
+    assert_eq!(spent["looked"], false, "{spent}");
+    assert_eq!(spent["why"], LOOKED_ENOUGH);
+    assert_eq!(spent["flagged"], json!(["empty: show the shots."]));
+    // A second look that found nothing: repaired, nothing more said.
+    second.judged = look_desk::Judged::Good;
+    second.problems.clear();
+    look_desk::write_verdict(work, "shots", &second);
+    let (good, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert!(
+        good.get("flagged").is_none() && good.get("next").is_none(),
+        "{good}"
+    );
+    let (spent, _) = f.call(LOOK_TOOL, args.clone());
+    assert!(spent.get("flagged").is_none(), "{spent}");
     // A file that isn't a panel says so.
     std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
     let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
@@ -1226,7 +1255,10 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
     );
     let stray = refused(json!({"kind": "character", "ids": ["mira"]}));
     assert_eq!(stray["code"], "SchemaViolation");
-    assert!(stray["message"].as_str().unwrap().contains("not ids"), "{stray}");
+    assert!(
+        stray["message"].as_str().unwrap().contains("not ids"),
+        "{stray}"
+    );
     for bad in [
         json!({"kind": 3}),
         json!({"kind": ""}),
@@ -1243,7 +1275,12 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
         );
     }
     let typed = refused(json!({"limit": "x"}));
-    assert!(typed["message"].as_str().unwrap().contains("find_items takes"));
+    assert!(
+        typed["message"]
+            .as_str()
+            .unwrap()
+            .contains("find_items takes")
+    );
     assert_eq!(refused(json!([1]))["code"], "SchemaViolation");
     // read_item takes the same forms.
     for args in [

@@ -117,6 +117,8 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         problems: Vec::new(),
         polish: vec!["naming: say Shots, not Items.".to_string()],
         summary: "Fine.".to_string(),
+        round: 1,
+        repairing: Vec::new(),
     };
     write_verdict(&work, "shots", &polish);
     let changed = |id: &str| format!(".polywright/panels/{id}.yaml");
@@ -227,7 +229,12 @@ fn the_status_line_says_which_panels_still_need_their_look_s_changes() {
                 .collect(),
             unrepaired: unrepaired
                 .iter()
-                .map(|id| (id.to_string(), vec!["empty: `map` shows nothing".to_string()]))
+                .map(|id| {
+                    (
+                        id.to_string(),
+                        vec!["empty: `map` shows nothing".to_string()],
+                    )
+                })
                 .collect(),
             refused: (0..failed)
                 .map(|at| (format!("gone-{at}"), "it broke".to_string()))
@@ -261,7 +268,10 @@ fn the_status_line_says_which_panels_still_need_their_look_s_changes() {
         "{said}"
     );
     let said = report(&["a", "b"], &["a"], 0);
-    assert!(said.contains("1 of the 2 panels added is ready to use"), "{said}");
+    assert!(
+        said.contains("1 of the 2 panels added is ready to use"),
+        "{said}"
+    );
     assert!(report(&["a", "b"], &[], 0).ends_with("All 2 panels added are ready to use."));
     assert!(report(&[], &[], 2).ends_with("No panels were added.\n\nNot added (ask the panel designer again for each):\n- gone-0: refused: it broke\n- gone-1: refused: it broke"));
 }
@@ -382,10 +392,16 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
         problems: vec!["unreadable: the title is cut off.".to_string()],
         polish: Vec::new(),
         summary: "Cut off.".to_string(),
+        round: 1,
+        repairing: Vec::new(),
     };
-    // The shots were submitted as judged; the cards were written again.
+    // The shots were submitted as judged; the cards were written again
+    // and their second look found the problem gone.
     write_verdict(&work, "shots", &repair(crate::look_desk::panel_hash(&text)));
-    write_verdict(&work, "cards", &repair("an earlier file".to_string()));
+    let mut fixed = repair("the cards as written again".to_string());
+    fixed.repairing = std::mem::take(&mut fixed.problems);
+    (fixed.judged, fixed.round) = (Judged::Good, 2);
+    write_verdict(&work, "cards", &fixed);
     let changed = |id: &str| Landed::Added(format!(".polywright/panels/{id}.yaml"));
     lander.set_changes(&record.id, vec![changed("shots"), changed("cards")]);
     let mut result = TaskResult::default();

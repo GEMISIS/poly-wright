@@ -1,9 +1,9 @@
 //! Data parts: a tile map with its size alone is a stub, wherever it shows.
 
 use polywright_backend::tools::{ItemText, ProposedAgent};
+use polywright_context::testing::Seed;
 use polywright_core::creation::CreationRecord;
 use polywright_core::kind::KindDef;
-use polywright_context::testing::Seed;
 use polywright_core::store::StateStore;
 use serde_json::json;
 
@@ -129,7 +129,10 @@ fn a_stub_in_the_plan_goes_to_the_agent_that_makes_it_and_a_real_one_stays() {
     {
         let starting = &mut unit.service.state().starting_agents;
         starting.insert("composer".to_owned(), proposed("composer", "music"));
-        starting.insert("level-designer".to_owned(), proposed("level-designer", "tilemap"));
+        starting.insert(
+            "level-designer".to_owned(),
+            proposed("level-designer", "tilemap"),
+        );
     }
     let real = r#"{"rows":["..#"]}"#;
     let mut other = planned(real);
@@ -140,7 +143,11 @@ fn a_stub_in_the_plan_goes_to_the_agent_that_makes_it_and_a_real_one_stays() {
     assert_eq!(routed.media.len(), 1, "{:?}", routed.media);
     let piece = &routed.media[0];
     assert_eq!(
-        (piece.item.as_str(), piece.slot.as_str(), piece.agent.as_str()),
+        (
+            piece.item.as_str(),
+            piece.slot.as_str(),
+            piece.agent.as_str()
+        ),
         ("level/pond-hop", "tilemap", "level-designer")
     );
     assert!(piece.what.contains("every cell filled"), "{}", piece.what);
@@ -167,7 +174,9 @@ fn a_stub_no_agent_makes_is_left_for_the_slice_s_code() {
         "- level/pond-hop's tilemap: levels/pond-hop-tilemap.json"
     );
     // A plan kept from before the check saves no stub.
-    let kept = unit.service.without_stubs(&[planned(STUB), planned("[[1]]")]);
+    let kept = unit
+        .service
+        .without_stubs(&[planned(STUB), planned("[[1]]")]);
     assert_eq!(kept[0].text, None);
     assert!(kept[1].text.is_some());
     // Without the kinds, a plan stays as it was.
@@ -250,5 +259,8 @@ fn the_gap_review_and_the_setup_s_summary_say_a_stub_part() {
     // Without the kinds, nothing is said.
     unit.rig.store.fail.set("load_kinds");
     let made = unit.service.setup_made();
-    assert!(!made.iter().any(|line| line.starts_with("Data")), "{made:?}");
+    assert!(
+        !made.iter().any(|line| line.starts_with("Data")),
+        "{made:?}"
+    );
 }

@@ -133,7 +133,9 @@ pub(crate) fn check_part(
     (kind, slot): (&str, &str),
     content: &[u8],
 ) -> Option<Result<String, String>> {
-    let part = catalog.slot(kind, slot).filter(|part| is_json(&part.accepts))?;
+    let part = catalog
+        .slot(kind, slot)
+        .filter(|part| is_json(&part.accepts))?;
     Some(check(content, is_grid(part)))
 }
 
@@ -169,7 +171,9 @@ pub(crate) fn stubs(
         .filter_map(|part| {
             let content = std::fs::read(root.join(part.path.as_str())).ok()?;
             let checked = check_part(catalog, (record.kind.as_str(), &part.slot), &content)?;
-            checked.err().map(|problem| format!("{key}'s {} {problem}", part.slot))
+            checked
+                .err()
+                .map(|problem| format!("{key}'s {} {problem}", part.slot))
         })
         .collect()
 }

@@ -61,8 +61,8 @@ pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWr
 
 /// What the summary says before what a panel's look found blocking it that
 /// its writer submitted without repairing.
-pub(crate) const UNREPAIRED: &str = "Added unrepaired (its writer submitted it without the \
-    changes its look asked for; ask the panel designer to make them):";
+pub(crate) const UNREPAIRED: &str = "Added unrepaired (its look found these blocking, and no \
+    look after a repair found them gone; ask the panel designer to make them):";
 
 /// What a designer task's run came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -176,12 +176,11 @@ impl Service {
         Some(gathered)
     }
 
-    /// What the look at the panel `id` written in the workspace at `work`
-    /// found blocking it that its writer left as it was
+    /// What the looks at the panel `id` written in the workspace at `work`
+    /// found blocking it that is not known to be repaired
     /// ([`crate::look_desk::unrepaired`]).
     fn unrepaired(&self, work: &Path, id: &str) -> Option<Vec<String>> {
-        let text = std::fs::read_to_string(self.panel_file(work, id)).unwrap_or_default();
-        crate::look_desk::unrepaired(work, id, &text)
+        crate::look_desk::unrepaired(work, id)
     }
 
     /// The file of the panel `id` written in the workspace at `work`:
