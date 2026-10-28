@@ -411,8 +411,9 @@ impl Service {
 
     /// The part `text` makes for `record`, and its bytes: where the kind
     /// keeps the slot's file, as the first text type the slot names, else
-    /// markdown. Refused when the kind keeps no files or the file is there
-    /// already and isn't the item's own.
+    /// markdown. Refused when the kind keeps no files, the file is there
+    /// already and isn't the item's own, or it is a stub data part
+    /// ([`crate::data_parts::check`]).
     fn text_part(
         &self,
         catalog: &KindCatalog,
@@ -452,6 +453,19 @@ impl Service {
             ));
         }
         let bytes = text.content.clone().into_bytes();
+        // A data part is real or not saved: a tile map with its size alone
+        // is a stub no panel draws and no game loads.
+        if let Some(Err(problem)) =
+            crate::data_parts::check_part(catalog, (kind, &slot.name), &bytes)
+        {
+            return Err(format!(
+                "{}'s {} {problem}: write it whole ({}), or leave the part out for the agent \
+                 that makes it.",
+                record.key(),
+                slot.name,
+                crate::data_parts::EVERY_CELL
+            ));
+        }
         let blob = Blob::new(mime, bytes.clone());
         Ok((PartRef::describe(&slot.name, path, &blob, registry), bytes))
     }

@@ -271,8 +271,8 @@ pub(crate) fn code_brief(
     if !laid_out.is_empty() {
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
         acceptance.push(
-            "Each item's part listed that the code makes or needs is written at its listed \
-             path"
+            "Each item's part listed that the code makes or needs is written whole at its \
+             listed path: a grid such as a tile map with every cell filled, never only its size"
                 .to_string(),
         );
     }
@@ -609,7 +609,7 @@ impl Service {
     /// Save `plan`'s items, in order; says how it went.
     fn save_slice_items(&self, plan: &SlicePlanned) -> String {
         let mut failed = Vec::new();
-        for item in &plan.items {
+        for item in &self.without_stubs(&plan.items) {
             if let Err(why) = self.save_item(item) {
                 failed.push(why);
             }
@@ -694,7 +694,20 @@ impl Service {
             &format!("Slice: {}", media.item),
             media.what.clone(),
         );
-        args.constraints.push(CHEAP.to_string());
+        let slot = media.slot.trim();
+        let data = media
+            .item
+            .split_once('/')
+            .is_some_and(|(kind, _)| self.data_slot(kind, slot));
+        match data {
+            true => {
+                args.constraints.push(crate::data_parts::WHOLE_DATA.to_string());
+                let every = crate::data_parts::EVERY_CELL;
+                args.acceptance
+                    .push(format!("The item's {slot} part is written whole: {every}"));
+            }
+            false => args.constraints.push(CHEAP.to_string()),
+        }
         // An animated part is planned at the same cheap budget the hint
         // asks for, so the frames planned are the frames drawn.
         args.animation = Some(AnimationAsk {

@@ -31,7 +31,9 @@
 //! - every part of an item of the project's own kinds holds a file: a
 //!   level whose tile map was never attached is a gap, said as
 //!   `level/forest has no tilemap file` ([`empty_parts`]), however well a
-//!   panel would show it.
+//!   panel would show it; and every JSON data part holds what it is for:
+//!   a tile map with only its size is a gap, said as `level/pond-hop's
+//!   tilemap has no cells` ([`crate::data_parts`]).
 //!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
@@ -168,6 +170,10 @@ pub(crate) struct Subjects {
     /// The parts of the project's own items that hold no file: each item's
     /// key and the part's name.
     pub(crate) empty: Vec<(String, String)>,
+    /// The data parts of the project's own items that hold a stub, a line
+    /// each: `level/pond-hop's tilemap has no cells`
+    /// ([`crate::data_parts::stubs`]).
+    pub(crate) stubs: Vec<String>,
 }
 
 /// The pack of a Run button.
@@ -473,6 +479,7 @@ pub(crate) fn gaps(
     }
     lines.extend(unshown);
     lines.extend(empty_parts(subjects));
+    lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -658,6 +665,9 @@ impl Service {
             let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
             subjects.parts.insert(id.clone(), parts.collect());
             subjects.empty.extend(self.empty_parts_of(kind));
+            if let Some(catalog) = &catalog {
+                subjects.stubs.extend(self.stub_parts_of(catalog, kind));
+            }
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();
             let fields = schema.filter_map(|schema| schema["properties"].as_object());
@@ -714,6 +724,21 @@ impl Service {
             }
         }
         empty
+    }
+
+    /// The stub data parts of the items of `kind`, a line each
+    /// ([`crate::data_parts::stubs`]).
+    fn stub_parts_of(
+        &self,
+        catalog: &polywright_core::kind::KindCatalog,
+        kind: &polywright_core::kind::KindDef,
+    ) -> Vec<String> {
+        let items = self.model().backend().load_items(&kind.id);
+        let items = items.unwrap_or_default().into_iter();
+        let live = items.filter(|item| item.tombstone.is_none());
+        let root = &self.project.root;
+        live.flat_map(|item| crate::data_parts::stubs(catalog, root, &item))
+            .collect()
     }
 
     /// What the project's panels leave uncovered, with `covers` the jobs

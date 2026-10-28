@@ -207,12 +207,63 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         &format!("- later: {RAN_OUT}"),
         &format!("{OUTSIDE}\n- locked: it is an existing panel"),
         REVERTED,
-        "The shots fill in as they are made.",
+        "The panel added is ready to use. 3 planned panels were not added.",
     ] {
         assert!(summary.contains(line), "{line:?} in {summary}");
     }
     // What PolyWright added wins over the designer saying it failed.
     assert!(!summary.contains("it did not finish"), "{summary}");
+    // How it went is PolyWright's to say, never the designer's notes.
+    assert!(!summary.contains("The shots fill in"), "{summary}");
+}
+
+#[test]
+fn the_status_line_says_which_panels_still_need_their_look_s_changes() {
+    let report = |added: &[&str], unrepaired: &[&str], failed: usize| {
+        let gathered = Gathered {
+            added: added
+                .iter()
+                .map(|id| (id.to_string(), id.to_uppercase()))
+                .collect(),
+            unrepaired: unrepaired
+                .iter()
+                .map(|id| (id.to_string(), vec!["empty: `map` shows nothing".to_string()]))
+                .collect(),
+            refused: (0..failed)
+                .map(|at| (format!("gone-{at}"), "it broke".to_string()))
+                .collect(),
+            ..Gathered::default()
+        };
+        let mut result = TaskResult {
+            summary: serde_json::json!({"panels": [], "failed": [], "notes": "All six panels are ready to use."})
+                .to_string(),
+            ..TaskResult::default()
+        };
+        gathered.report(&mut result);
+        result.summary
+    };
+    let six = ["a", "b", "c", "d", "e", "level-maps"];
+    let said = report(&six, &["level-maps"], 0);
+    assert!(
+        said.ends_with(
+            "5 of the 6 panels added are ready to use; level-maps still needs the changes its \
+             look asked for."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("All six"), "{said}");
+    let said = report(&["a", "b"], &["a", "b"], 1);
+    assert!(
+        said.ends_with(
+            "0 of the 2 panels added are ready to use; a and b still need the changes their \
+             look asked for. 1 planned panel was not added."
+        ),
+        "{said}"
+    );
+    let said = report(&["a", "b"], &["a"], 0);
+    assert!(said.contains("1 of the 2 panels added is ready to use"), "{said}");
+    assert!(report(&["a", "b"], &[], 0).ends_with("All 2 panels added are ready to use."));
+    assert!(report(&[], &[], 2).ends_with("No panels were added.\n\nNot added (ask the panel designer again for each):\n- gone-0: refused: it broke\n- gone-1: refused: it broke"));
 }
 
 #[test]

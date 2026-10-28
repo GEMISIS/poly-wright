@@ -333,9 +333,40 @@ impl Gathered {
         if let Some(error) = &self.unfenced {
             result.notes.push(format!("{UNFENCED}{error}"));
         }
-        let notes = designed.map(|designed| designed.notes);
-        parts.extend(notes.filter(|notes| !notes.trim().is_empty()));
+        // How it went is worked out from what landed, never taken from the
+        // designer's own words: a run that left a panel unrepaired said all
+        // were ready to use.
+        parts.extend(self.status(missing.len()));
         result.summary = parts.join("\n\n");
+    }
+
+    /// The line that says how the panels added stand, from what landed:
+    /// how many are ready to use, which still need their look's changes,
+    /// and how many planned panels were not added (`missing`). `None` when
+    /// none was added: the summary says so already.
+    fn status(&self, missing: usize) -> Option<String> {
+        let added = self.added.len();
+        let flagged: Vec<&str> = self.unrepaired.keys().map(String::as_str).collect();
+        let ready = added.saturating_sub(flagged.len());
+        let mut line = match (added, flagged.as_slice()) {
+            (0, _) => return None,
+            (1, []) => "The panel added is ready to use.".to_string(),
+            (added, []) => format!("All {added} panels added are ready to use."),
+            (added, flagged) => format!(
+                "{ready} of the {added} panels added {} ready to use; {} still {} the changes \
+                 {} look asked for.",
+                if ready == 1 { "is" } else { "are" },
+                join(flagged),
+                if flagged.len() == 1 { "needs" } else { "need" },
+                if flagged.len() == 1 { "its" } else { "their" },
+            ),
+        };
+        match missing {
+            0 => {}
+            1 => line.push_str(" 1 planned panel was not added."),
+            missing => line.push_str(&format!(" {missing} planned panels were not added.")),
+        }
+        Some(line)
     }
 }
 

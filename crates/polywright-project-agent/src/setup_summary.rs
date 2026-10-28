@@ -1,7 +1,8 @@
 //! What setting a project up made, said once it is over
 //! ([`Event::CreationFinished`](polywright_core::worker::Event::CreationFinished)):
 //! its agents (and those that couldn't be set up), its panels, the slice's
-//! media that landed on its items or is held, and the model requests still
+//! media that landed on its items or is held, its data parts and whether
+//! each holds what it is for ([`crate::data_parts`]), and the model requests still
 //! open. `polywright chat` prints it under how each step ended, so the end
 //! of setting up says what there is, not only that it is over.
 
@@ -50,6 +51,17 @@ impl Service {
             }
             if !held.is_empty() {
                 lines.push(listed("Media held", &held, "; "));
+            }
+            let plan = record
+                .slice
+                .clone()
+                .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok());
+            let (real, stubs) = plan.map(|plan| self.slice_data(&plan)).unwrap_or_default();
+            if !real.is_empty() {
+                lines.push(listed("Data parts", &real, ", "));
+            }
+            if !stubs.is_empty() {
+                lines.push(listed("Data parts held", &stubs, "; "));
             }
         }
         let open: Vec<String> = self
