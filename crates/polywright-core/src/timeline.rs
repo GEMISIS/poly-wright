@@ -151,6 +151,15 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
         Mutation::DiscardWorkingCopy { item, slot } => {
             format!("Discarded the edits to {item}'s {slot}")
         }
+        Mutation::ExternalEdit { item, path, .. } => {
+            format!("{path} of {item} changed outside PolyWright")
+        }
+        Mutation::RebaseWorkingCopy { item, slot } => {
+            format!("Moved the edits to {item}'s {slot} onto its new file")
+        }
+        Mutation::ForkWorkingCopy { item, slot, .. } => {
+            format!("Kept the edits to {item}'s {slot} as a variant")
+        }
     };
     match effects {
         0 | 1 => said,

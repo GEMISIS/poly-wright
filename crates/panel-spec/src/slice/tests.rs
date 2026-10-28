@@ -88,6 +88,20 @@ fn every_mutation() -> Vec<Mutation> {
             item: item(),
             slot: slot(),
         },
+        Mutation::ExternalEdit {
+            item: item(),
+            path: "a.png".into(),
+            sha256: "ab".into(),
+        },
+        Mutation::RebaseWorkingCopy {
+            item: item(),
+            slot: slot(),
+        },
+        Mutation::ForkWorkingCopy {
+            item: item(),
+            slot: slot(),
+            id: Some("2".into()),
+        },
     ]
 }
 
@@ -118,7 +132,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 8);
+    assert_eq!(authored.len(), 10);
 }
 
 #[test]

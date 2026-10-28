@@ -32,6 +32,17 @@ pub(super) fn undo(
         ));
     };
     match entry {
+        // The record would name a file that is no longer there, and the
+        // watcher would see the edit again.
+        Entry::Mutation(entry) if matches!(entry.mutation, Mutation::ExternalEdit { .. }) => {
+            Err(Refusal::rejected(
+                ErrorCode::MutationNotPermitted,
+                format!(
+                    "entry {seq} records a file changed outside PolyWright; change the file back \
+                     to undo it"
+                ),
+            ))
+        }
         Entry::Mutation(entry) => {
             let (mutation, plan) = restore(backend, &entry, force)?;
             commit(backend, log, plan, &mutation, actor, &Origin::Undo { seq })
