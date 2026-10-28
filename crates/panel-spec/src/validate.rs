@@ -171,6 +171,17 @@ impl Check<'_> {
         let layout_slots = tree.slots();
         let mut seen = BTreeSet::new();
         for slot in &layout_slots {
+            if slot.is_empty() || slot.chars().any(char::is_control) {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::SchemaViolation,
+                        format!("slot {slot:?} is not a name"),
+                    )
+                    .expected("a slot name of printable characters")
+                    .actual((*slot).to_owned()),
+                    self.here(),
+                );
+            }
             if !seen.insert(*slot) {
                 self.push(
                     PanelError::new(

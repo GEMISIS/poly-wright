@@ -213,6 +213,21 @@ fn a_webview_that_declared_ready_tells_the_panel() {
 }
 
 #[test]
+fn a_flood_of_emits_is_read_a_budget_per_frame() {
+    let mut rig = Rig::new();
+    let page = webview();
+    rig.sync(std::slice::from_ref(&page));
+    let flood = crate::inbox::TAKE_MESSAGES + 5;
+    for _ in 0..flood {
+        rig.post(&page, json!({"t": "ready"}));
+    }
+    assert_eq!(rig.host.drain().len(), crate::inbox::TAKE_MESSAGES);
+    assert_eq!(rig.host.next_wake(), Some(0.0), "the rest next frame");
+    assert_eq!(rig.host.drain().len(), 5);
+    assert_eq!(rig.host.next_wake(), None);
+}
+
+#[test]
 fn emits_are_checked_and_refusals_reach_the_console() {
     let mut rig = Rig::new();
     let page = video();

@@ -672,6 +672,23 @@ fn packs_name_declared_selections() {
 }
 
 #[test]
+fn a_slot_is_a_printable_name() {
+    // A view keeps its own state under keys no slot can spell.
+    for slot in ["a\\0layout", "a\\tb"] {
+        let spec = format!(
+            "panel_id: p\ntitle: P\nlayout: \"{slot}\"\ncomponents:\n  - slot: \"{slot}\"\n    component: view.json\n"
+        );
+        let found = problems(&spec);
+        assert!(
+            found
+                .iter()
+                .any(|(code, m)| *code == ErrorCode::SchemaViolation && m.contains("is not a name")),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn an_empty_model_suggests_nothing() {
     let spec = parse_panel(SPRITE_EDITOR).unwrap();
     let out = validate(&spec, &Catalog::builtin(), &MemoryModel::new());
