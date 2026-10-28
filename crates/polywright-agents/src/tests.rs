@@ -2479,7 +2479,6 @@ fn askers(id: &str) -> &'static [&'static str] {
         PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         AGENT_CREATOR_ID => &["study"],
-        CONFLICT_RESOLVER_ID => &["resolve", "review"],
         _ => &[],
     }
 }
@@ -2584,18 +2583,13 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
     // The investigator asks only about scope.
     let investigate = stage(INVESTIGATOR_ID, "investigate");
     assert!(investigate.contains("Ask the user only about the question's scope"));
-    // The conflict resolver asks a choice rather than giving up on a file.
+    // The conflict resolver never asks in chat: the task's version replaces
+    // the user's file, so it is only recommended, on the task's card.
     let resolver = &catalog.conflict_resolver.graph;
-    for name in ["resolve", "review"] {
+    for name in ["resolve", "resolve_file", "review"] {
         let words = prompt_words(designer_stage(resolver, name));
-        for phrase in [
-            "don't give up on",
-            "\"Keep the project's version\" (ours)",
-            "\"Use the task's version\" (theirs)",
-            "\"Leave it for me to compare\"",
-        ] {
-            assert!(words.contains(phrase), "{name}: says {phrase:?}");
-        }
+        assert!(!words.contains("ask_user"), "{name}");
+        assert!(words.contains("recommendation"), "{name}");
     }
     // No graph says nobody will answer any more.
     let mut all = every_graph(&catalog);

@@ -244,12 +244,11 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             assert!(!tool.starts_with('@'), "{tool}");
         }
     }
-    // Only the stages that settle a file may write one, and the review only
-    // as the user chooses for a file a worker left unresolved.
+    // Only the stages that settle a file may write one; the review writes
+    // none.
     let review = resolver_stage(graph, "review");
-    assert!(tools_of(review).contains(&"write_file"));
+    assert!(!tools_of(review).contains(&"write_file"));
     assert!(!tools_of(review).contains(&"edit_file"));
-    assert!(prompt(review).contains("Write only the files `task` lists"));
     for name in ["triage", "error_recovery", "report"] {
         for tool in tools_of(resolver_stage(graph, name)) {
             assert!(
@@ -274,13 +273,11 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             assert!(prompt.contains(phrase), "{name} says {phrase:?}");
         }
     }
-    // The resolve stage asks the user rather than leaving a file; a worker
-    // never asks, and leaves it for the review to ask.
-    assert!(prompt(resolver_stage(graph, "resolve")).contains("only when the user left it open"));
-    assert!(
-        prompt(resolver_stage(graph, RESOLVE_FILE_STAGE))
-            .contains("The review stage will ask the user")
-    );
+    // No stage writes the task's version over the project's file: theirs is
+    // a recommendation the user presses on the task's card.
+    for name in ["resolve", RESOLVE_FILE_STAGE] {
+        assert!(prompt(resolver_stage(graph, name)).contains("only a recommendation"));
+    }
     let review = prompt(resolver_stage(graph, "review"));
     assert!(review.contains("still holds a conflict marker"));
     assert!(review.contains("is unresolved"));

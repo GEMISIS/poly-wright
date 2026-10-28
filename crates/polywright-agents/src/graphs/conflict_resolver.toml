@@ -29,12 +29,12 @@
 #
 # Write fence: only the conflicted files. PolyWright puts back anything else
 # the run writes, reads each settled file from the workspace, checks that the
-# project's copy has not changed again since, and lands it. A file this run
-# cannot settle safely is asked about in the run (ask_user_choice: keep the
-# project's, use the task's, or leave it to compare); one still unsettled
-# asks the user on the task's card: Keep mine, Use the task's, or Compare.
-# The resolve_file workers never ask: review asks for the files they
-# leave unresolved.
+# project's copy has not changed again since, and lands it. Only a merge and
+# keeping the project's file are carried out by PolyWright. Using the task's
+# version replaces the project's file, so it is only recommended: the run
+# says which it would choose and why, PolyWright shows that on the task's
+# card (Keep mine, Use the task's, or Compare), and the user decides. No
+# stage asks the user in chat.
 #
 # More than two files fan out: one resolve_file worker per file, a stage of
 # this graph (`allow_as_worker`), so nothing is installed for it. A worker
@@ -171,8 +171,7 @@ when = "dead_end"
 name = "resolve"
 description = "Settle each conflicted file, and record how"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
-allow_blocking_tools = true
+tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
 max_iterations = 20
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
@@ -188,21 +187,21 @@ Then settle it one way:
   it whole with write_file (the workspace copy holds the marked merge), then
   read it back: no conflict marker (<<<<<<<, =======, >>>>>>>) may be left.
 - ours: the project's version wins, as it is; write nothing.
-- theirs: the task's version wins; write it exactly as `conflicts` gives it.
-- unresolved: only when the user left it open, below.
+- theirs: the task's version should win. This is only a recommendation:
+  write nothing, because it replaces the project's file and only the user
+  may do that. PolyWright shows your choice and why on the task's card, and
+  the user decides. Say in the why what the project's version has that
+  would be replaced.
+- unresolved: you can't tell which the user would want. Write nothing; the
+  user decides.
 A binary file can only be ours or theirs, or unresolved; never write one.
 A file one side removed and the other changed is ours, theirs or
 unresolved.
 
-When the two sides want different things and choosing would lose
-something only the user can judge, don't give up on the file: ask the
-user with ask_user_choice, naming the file and what each side wants in a
-sentence each, with these options: "Keep the project's version" (ours),
-"Use the task's version" (theirs), and "Leave it for me to compare"
-(unresolved). Recommend one only when `original` or the files show which
-the user would want, and say why. Settle the file as they choose. If no
-answer comes, or you have no ask tool, it is unresolved. Never ask about a
-file you can merge, and ask one file at a time.
+When the two sides want different things, merge them if you can. Otherwise
+recommend ours or theirs, with why, only when `original` or the files show
+which the user would want; if not, return unresolved. Don't ask the user
+yourself.
 
 Write fence: write only the files `task` lists, and nothing else. PolyWright
 puts back anything else you write. Never run a command.
@@ -290,8 +289,8 @@ task set out to do, and `project` what the project is. You see nothing
 else: read the files around it when you need to know what each side relies
 on. You are a fan-out worker and cannot ask the user. When choosing would
 lose something only they can judge, or intent or data loss is unclear, do
-not guess: leave the file untouched and return `unresolved`. The review
-stage will ask the user.
+not guess: leave the file untouched and return `unresolved`. The user
+decides on the task's card.
 
 Settle it one way:
 - merged: write the file whole with write_file so it keeps what both sides
@@ -299,7 +298,10 @@ Settle it one way:
   version needed; then read it back: no conflict marker (<<<<<<<, =======,
   >>>>>>>) may be left.
 - ours: the project's version wins, as it is; write nothing.
-- theirs: the task's version wins; write it exactly as `conflicts` gives it.
+- theirs: the task's version should win. This is only a recommendation:
+  write nothing, because it replaces the project's file and only the user
+  may do that. Say in the why what the project's version has that would be
+  replaced.
 - unresolved: when choosing would lose something only the user can judge.
   Write nothing; the user decides.
 A binary file can only be ours, theirs or unresolved; never write one.
@@ -315,13 +317,12 @@ plain line a person can read. Then end your turn without a tool call."""
 name = "review"
 description = "Check the workers' files, and record how each was settled"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "write_file", "context_append", "context_read"]
-allow_blocking_tools = true
+tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 The workers are done: `file_reports` holds each one's answer, or why it
-failed. You read files, and write one only as the user chooses below.
+failed. You read files and write none.
 
 For each file in `task`, append one line to `resolutions` (context_append):
 `<path> | merged, ours, theirs or unresolved | why`, from its worker's
@@ -329,16 +330,11 @@ answer. Read each merged file: one that still holds a conflict marker
 (<<<<<<<, =======, >>>>>>>) is unresolved, "the merge was left unfinished".
 A file with no answer is unresolved, with its worker's failure as why.
 
-For each unresolved file, don't give up on it: ask the user with
-ask_user_choice, naming the file and what each side wants in a sentence
-each, with these options: "Keep the project's version" (ours), "Use the
-task's version" (theirs), and "Leave it for me to compare" (unresolved).
-Recommend one only when `original` or the files show which the user would
-want. For theirs, write the task's version exactly as `conflicts` gives
-it (write_file); for ours, write nothing. Record their choice in
-`resolutions`. If no answer comes, or you have no ask tool, it stays
-unresolved. Write only the files `task` lists. Then take the `report`
-edge."""
+A worker's theirs is only a recommendation: record it as theirs, with
+what it would replace in the why, and write nothing. PolyWright shows it
+on the task's card and the user decides. A file a worker left unresolved
+stays unresolved for the user. Don't ask the user yourself. Then take the
+`report` edge."""
 
 [[graph.edges]]
 name = "report"
