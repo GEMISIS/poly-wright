@@ -158,3 +158,16 @@ fn a_popover_flips_to_stay_inside_the_bounds_it_is_given() {
     let popover = harness.get_by_label("Use this model?").rect();
     assert!(bounds.contains_rect(popover), "{popover:?} in {bounds:?}");
 }
+
+#[test]
+fn a_popover_with_no_side_that_fits_is_squeezed_in_on_the_preferred_one() {
+    let bounds = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+    let anchor = egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(20.0, 20.0));
+    let corner = menu::place(
+        egui::RectAlign::BOTTOM_START,
+        bounds,
+        anchor,
+        egui::vec2(300.0, 300.0),
+    );
+    assert_eq!(corner, egui::pos2(0.0, 0.0));
+}

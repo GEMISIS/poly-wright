@@ -293,36 +293,19 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     let scroll = !matches!(stage, Stage::Talking);
     let pinned = matches!(stage, Stage::Reviewing(..));
     frame::content(ui, scroll, pinned, &mut |ui, part| {
-        if part == Part::Footer {
-            if let Stage::Reviewing(open) = &stage {
-                let (id, question, proposal) = &**open;
-                let review = Review {
-                    conversation: &ctx.model.conversation,
-                    id,
-                    change: &mut flow.change,
-                    outbox: ctx.outbox,
-                    skip: flow.kind == FlowKind::ExistingFolder,
-                    skipping: ctx.model.setup.initializing_state,
-                };
-                if proposal::actions(ui, question, proposal, review) == Some(Choice::Skip) {
-                    skip_interview(ctx);
-                }
-            }
-            return;
-        }
-        let next = match &stage {
-            Stage::Generating => generation::show(ui, flow.kind, ctx),
-            Stage::Blocked => {
+        let next = match (&stage, part) {
+            (Stage::Generating, _) => generation::show(ui, flow.kind, ctx),
+            (Stage::Blocked, _) => {
                 intro(ui, flow, ctx, Intro::Full);
                 connect(ui, ctx);
                 None
             }
-            Stage::Starting => {
+            (Stage::Starting, _) => {
                 intro(ui, flow, ctx, Intro::Full);
                 starting(ui, flow, ctx);
                 None
             }
-            Stage::Talking => {
+            (Stage::Talking, _) => {
                 intro(ui, flow, ctx, Intro::Compact);
                 let mut out = Out { outbox: ctx.outbox };
                 conversation::show(
@@ -335,7 +318,22 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
                 );
                 None
             }
-            Stage::Reviewing(open) => {
+            (Stage::Reviewing(open), Part::Footer) => {
+                let (id, question, proposal) = &**open;
+                let review = Review {
+                    conversation: &ctx.model.conversation,
+                    id,
+                    change: &mut flow.change,
+                    outbox: ctx.outbox,
+                    skip: flow.kind == FlowKind::ExistingFolder,
+                    skipping: ctx.model.setup.initializing_state,
+                };
+                if proposal::actions(ui, question, proposal, review) == Some(Choice::Skip) {
+                    skip_interview(ctx);
+                }
+                None
+            }
+            (Stage::Reviewing(open), Part::Body) => {
                 intro(ui, flow, ctx, Intro::Review);
                 let (_, question, proposal) = &**open;
                 review(ui, question, proposal, ctx);

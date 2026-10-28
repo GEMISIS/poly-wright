@@ -59,9 +59,6 @@ pub(crate) fn menu(ui: &mut Ui, record: &TaskRecord, ui_state: &mut UiState) {
     });
 }
 
-/// How wide the room must be for the field and its buttons to share a line.
-const STACK_BELOW: f32 = 420.0;
-
 /// The field to tell `record` something, with Send, which Enter presses
 /// too, and on a card (`closable`) a way to close it. Sends
 /// [`Command::MessageTask`] with the words, trimmed, and returns whether it
@@ -98,28 +95,13 @@ pub(crate) fn field(
         let typed = text_field(ui, &mut draft, TELL_FIELD, TELL_HINT);
         typed.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
     };
-    let entered;
-    if ui.available_width() < STACK_BELOW {
-        // Too narrow for the field and its buttons side by side, which
-        // would squeeze the words: the field gets the whole line and the
-        // buttons the one under it.
-        entered = typed(ui);
-        ui.add_space(space::S8);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            send = buttons(ui);
-        });
-    } else {
-        let mut said = false;
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                send = buttons(ui);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    said = typed(ui);
-                });
-            });
-        });
-        entered = said;
-    }
+    // The field gets the whole line and the buttons the one under it, so
+    // the words never squeeze into what a card leaves beside the buttons.
+    let entered = typed(ui);
+    ui.add_space(space::S8);
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        send = buttons(ui);
+    });
     send |= entered && ready;
     if send {
         out.outbox.push(Command::MessageTask {

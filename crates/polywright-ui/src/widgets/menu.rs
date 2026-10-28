@@ -147,9 +147,7 @@ fn inside_bounds(popup: Popup<'_>, preferred: RectAlign, width: f32) -> Popup<'_
     let Some(bounds) = ctx.data(|data| data.get_temp::<Rect>(bounds_id())) else {
         return popup;
     };
-    let Some(anchor) = popup.get_anchor_rect() else {
-        return popup;
-    };
+    let anchor = popup.get_anchor_rect().unwrap_or(Rect::NOTHING);
     let size = popup.get_expected_size().unwrap_or(vec2(width, 0.0));
     let corner = place(preferred, bounds, anchor, size);
     popup
@@ -166,11 +164,15 @@ const SLIDE: f32 = 48.0;
 /// stays inside `bounds` without covering `anchor`: on the `preferred` side,
 /// slid up to [`SLIDE`] points; otherwise on the first side where that works
 /// (any, at last); otherwise squeezed into the bounds on the preferred side.
-fn place(preferred: RectAlign, bounds: Rect, anchor: Rect, size: Vec2) -> Pos2 {
+pub(crate) fn place(preferred: RectAlign, bounds: Rect, anchor: Rect, size: Vec2) -> Pos2 {
     let slid = |align: RectAlign| {
         let rect = align.align_rect(&anchor, size, 0.0);
-        let dx = (bounds.left() - rect.left()).max(0.0) + (bounds.right() - rect.right()).min(0.0);
-        let dy = (bounds.top() - rect.top()).max(0.0) + (bounds.bottom() - rect.bottom()).min(0.0);
+        // Pulled in from the far edges first, then from the near ones, so
+        // a popup too big for the bounds keeps its top left corner in.
+        let dx = (bounds.right() - rect.right()).min(0.0);
+        let dx = dx + (bounds.left() - (rect.left() + dx)).max(0.0);
+        let dy = (bounds.bottom() - rect.bottom()).min(0.0);
+        let dy = dy + (bounds.top() - (rect.top() + dy)).max(0.0);
         (rect.translate(vec2(dx, dy)), vec2(dx, dy))
     };
     let candidates = std::iter::once(preferred)
