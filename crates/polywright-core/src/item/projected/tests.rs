@@ -404,6 +404,7 @@ impl crate::store::ItemStore for Failing {
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("items")?;
         self.inner.load_all_items()
     }
     fn write_item(
@@ -616,6 +617,13 @@ fn listing_core_lists_the_projected_items_after_the_stores_own() {
     let failing: Arc<dyn StateStore> = Arc::new(Failing {
         inner: MemoryStateStore::default(),
         fails: "tasks",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
+    assert!(core.load_all_items().is_err());
+    // So does the store's own.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "items",
     });
     let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
     assert!(core.load_all_items().is_err());
