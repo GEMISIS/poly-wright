@@ -21,6 +21,15 @@
 //! heading, emphasis, spacing, alignment or naming is polish, kept with the
 //! panel in its task's summary for a later pass.
 //!
+//! Muse is told what each component on screen takes, by the catalog
+//! ([`shapes`]), and which states are the runtime's: a blocking finding
+//! that asks for what the catalog can't do (a tile map bound to a file, an
+//! agent's status made "live", a pack the component carries already) is
+//! never a reason to send the panel back. It is kept as polish, flagged
+//! with why ([`undoable`]). A panel written again after its look is looked
+//! at once more ([`crate::look_desk::MOST_LOOKS`]), told what it was to
+//! fix, and counts as repaired only when that look finds it gone.
+//!
 //! The look runs off the designer's polling thread, so a slow model never
 //! holds up the other writers. A bug in it, the camera's or another, is
 //! contained: the look is still answered, unjudged.
@@ -31,6 +40,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use leviath_core::mime::{Blob, MimeRegistry, Part};
+use panel_spec::catalog::Catalog;
+use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
@@ -125,7 +136,11 @@ a control's hint such as \"Nothing here to ask about yet\" or \"Nothing to save 
 items shows are runtime and empty states. Judge the content, layout and controls on the \
 screenshot with items, which shows the project's real data; on the one without, judge only that \
 it says what to do first. Never ask for such a state's words to be changed, and never report one \
-as missing, wrong or empty.";
+as missing, wrong or empty. An agent's status (`view.agent_status`) is the agent's state as \
+PolyWright knows it at run time, unknown until it has run: never ask for it to be made live. \
+The tool buttons a pack draws are the renderer's. Ask only for what the catalog allows: each \
+component takes only the shapes listed for it, with the packs listed; never ask to bind one to \
+anything else (a file, when it takes no file), and never to add a pack it carries already.";
 
 /// The categories of a finding that keeps a panel from being used or
 /// trusted ([`RUBRIC`]): only these send it back.
@@ -158,6 +173,148 @@ pub(crate) fn outline(spec: &PanelSpec) -> String {
         .collect();
     found.truncate(OUTLINE_CAP);
     found.join(", ")
+}
+
+/// What each component of `spec` takes, by the `catalog`: a line each,
+/// `slot (component): takes <shape>; props <names>; packs <ids>`, for a
+/// critique to ask only for what can be done.
+pub(crate) fn shapes(spec: &PanelSpec, catalog: &Catalog) -> String {
+    let mut lines: Vec<String> = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .filter_map(|instance| {
+            let id = instance.component.as_deref()?;
+            let slot = instance.slot.as_deref().unwrap_or("header");
+            let known = catalog.component(id)?;
+            let props = known.props["properties"]
+                .as_object()
+                .map(|props| props.keys().cloned().collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
+            let packs: Vec<&str> = instance
+                .controllers
+                .iter()
+                .map(|pack| pack.id.as_str())
+                .collect();
+            Some(format!(
+                "- {slot} ({id}): takes {}; props: {}; packs on it: {}",
+                known.accepts,
+                if props.is_empty() { "none" } else { &props },
+                if packs.is_empty() {
+                    "none".to_owned()
+                } else {
+                    packs.join(", ")
+                }
+            ))
+        })
+        .collect();
+    lines.truncate(OUTLINE_CAP);
+    lines.join("\n")
+}
+
+/// The components that show a runtime state no spec changes.
+const RUNTIME: [&str; 1] = ["view.agent_status"];
+
+/// The words of a finding about a runtime state.
+const RUNTIME_WORDS: [&str; 5] = ["status", "live", "unknown", "placeholder", "static"];
+
+/// The files a finding may name, by what they are kept as.
+const SAMPLE_FILES: [&str; 5] = [
+    "application/json",
+    "image/png",
+    "text/plain",
+    "audio/mpeg",
+    "video/mp4",
+];
+
+/// The words in backticks in `text`.
+fn backticked(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+/// Why `problem`, a blocking finding on `spec`, asks for what the catalog
+/// can't do, when it does: the component it names shows a runtime state it
+/// asks to change; it asks to bind a component to a file when the
+/// component takes none; or it asks for packs the component carries
+/// already. `None` when it can be done, as far as PolyWright can tell.
+pub(crate) fn undoable(problem: &str, spec: &PanelSpec, catalog: &Catalog) -> Option<String> {
+    let named = backticked(problem);
+    let lower = problem.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '_')
+        .collect();
+    let instances = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .filter(|instance| {
+            let slot = instance.slot.as_deref().unwrap_or("header");
+            let id = instance.component.as_deref().unwrap_or_default();
+            named.contains(&slot) || named.contains(&id)
+        });
+    for instance in instances {
+        let Some(id) = instance.component.as_deref() else {
+            continue;
+        };
+        if RUNTIME.contains(&id) && RUNTIME_WORDS.iter().any(|word| words.contains(word)) {
+            return Some(format!(
+                "`{id}` shows the agent's state as PolyWright knows it at run time; no change \
+                 to the spec makes it live"
+            ));
+        }
+        let Some(known) = catalog.component(id) else {
+            continue;
+        };
+        let file = words.iter().any(|word| {
+            *word == "asset" || *word == "file" || word.ends_with(".json") || word.ends_with(".png")
+        });
+        let files = SAMPLE_FILES.iter().any(|mime| {
+            let one = Shape::asset(mime);
+            matches(&known.accepts, &one).is_ok()
+                || matches(&known.accepts, &Shape::collection(one)).is_ok()
+        });
+        let binds = words.contains(&"bind");
+        if file && binds && !files {
+            return Some(format!(
+                "`{id}` takes {}, never a file; a JSON part is read through its props",
+                known.accepts
+            ));
+        }
+        let packs: Vec<&str> = named
+            .iter()
+            .copied()
+            .filter(|word| word.starts_with("ctl."))
+            .collect();
+        let carried = |pack: &&str| instance.controllers.iter().any(|on| on.id == *pack);
+        if words.contains(&"add") && !packs.is_empty() && packs.iter().all(carried) {
+            return Some(format!(
+                "`{id}` carries {} already; what they show is the renderer's",
+                packs.join(" and ")
+            ));
+        }
+    }
+    None
+}
+
+/// What a finding the catalog can't do says, kept as polish.
+pub(crate) const NOT_DOABLE: &str = "not doable as asked";
+
+/// `blocking` and `polish` with each blocking finding that asks for what
+/// the catalog can't do on `spec` moved to polish, flagged with why
+/// ([`undoable`]).
+pub(crate) fn grounded(
+    (blocking, mut polish): (Vec<String>, Vec<String>),
+    spec: &PanelSpec,
+    catalog: &Catalog,
+) -> (Vec<String>, Vec<String>) {
+    let mut kept = Vec::new();
+    for finding in blocking {
+        match undoable(&finding, spec, catalog) {
+            Some(why) => polish.push(format!("{NOT_DOABLE} ({why}): {finding}")),
+            None => kept.push(finding),
+        }
+    }
+    (kept, polish)
 }
 
 /// Muse's answer.
@@ -244,12 +401,13 @@ impl Critique {
         (blocking, polish)
     }
 
-    /// It as the verdict on the panel file `hash`: a repair for what is
-    /// blocking, the polish kept beside it either way.
-    fn verdict(self, hash: &str) -> LookVerdict {
-        let (problems, polish) = self.sorted();
+    /// It as the verdict on the panel `spec`, the file `request` asked
+    /// about: a repair for what is blocking that the catalog can do
+    /// ([`grounded`]), the polish kept beside it either way.
+    fn verdict(self, request: &LookRequest, spec: &PanelSpec) -> LookVerdict {
+        let (problems, polish) = grounded(self.sorted(), spec, &Catalog::builtin());
         LookVerdict {
-            hash: hash.to_string(),
+            hash: request.hash.clone(),
             judged: match problems.is_empty() {
                 true => Judged::Good,
                 false => Judged::Repair,
@@ -257,6 +415,8 @@ impl Critique {
             problems,
             polish,
             summary: self.summary,
+            round: request.round,
+            repairing: request.repairing.clone(),
         }
     }
 }
@@ -383,8 +543,9 @@ impl Look {
         let hash = &self.request.hash;
         let judged = self
             .draw()
-            .and_then(|(populated, empty)| self.judge(runtime, hash, &populated, &empty));
-        let verdict = judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why));
+            .and_then(|(populated, empty)| self.judge(runtime, &populated, &empty));
+        let verdict =
+            judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why).answering(&self.request));
         look_desk::write_verdict(&self.work, &self.id, &verdict);
     }
 
@@ -434,12 +595,12 @@ impl Look {
         Ok((populated, empty))
     }
 
-    /// Muse's verdict on the panel file `hash`, drawn as `populated` and
-    /// `empty`, within the look's budget; or why there is none.
+    /// Muse's verdict on the panel file its request names, drawn as
+    /// `populated` and `empty`, within the look's budget; or why there is
+    /// none.
     fn judge(
         &self,
         runtime: &tokio::runtime::Handle,
-        hash: &str,
         populated: &[u8],
         empty: &[u8],
     ) -> Result<LookVerdict, String> {
@@ -467,7 +628,7 @@ impl Look {
                 tracing::info!(panel = %id, blocking, polish, "a written panel's look needs a repair")
             }
         }
-        Ok(critique.verdict(hash))
+        Ok(critique.verdict(&self.request, &self.spec))
     }
 
     /// Muse's critique of the shots `populated` and `empty`, against the
@@ -492,15 +653,30 @@ impl Look {
                 Part::stored(blob.describe(&registry))
             })
             .collect();
-        let text = format!(
-            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts components, by slot: {}\n\nThe \
-             screenshots: with items, then empty.",
+        let mut text = format!(
+            "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts components, by slot: {}\n\nWhat \
+             each takes, by the catalog (ask for nothing else):\n{}\n\nThe screenshots: with \
+             items, then empty.",
             self.request.title,
             self.id,
             self.request.description,
             self.request.brief.trim(),
-            outline(&self.spec)
+            outline(&self.spec),
+            shapes(&self.spec, &Catalog::builtin())
         );
+        if !self.request.repairing.is_empty() {
+            let listed: Vec<String> = self
+                .request
+                .repairing
+                .iter()
+                .map(|problem| format!("- {problem}"))
+                .collect();
+            text.push_str(&format!(
+                "\n\nIt was written again to fix what its last look found blocking:\n{}\nReport \
+                 each that is still there, in its category; leave out each that is fixed.",
+                listed.join("\n")
+            ));
+        }
         let request = TurnRequest {
             instructions: RUBRIC.to_string(),
             context: Vec::new(),

@@ -404,3 +404,130 @@ fn a_key_pose_whose_file_is_gone_is_drawn_anew() {
     );
     assert!(!copy.path().join(".pw-animation/key.png").exists());
 }
+
+#[test]
+fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_model() {
+    // The design plans on Wonder: the open concept step keeps it.
+    let mut design = artist_graph();
+    design["stages"][0]["model"] = json!({"models": [{"model": "muse-wonder-1.0"}]});
+    design["inputs"] = json!([{"name": "items"}, {"name": "task"}]);
+    design["layout"]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "items", "kind": "pinned"}));
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0"
+    );
+    // Every defined step runs on Spark, at low effort.
+    for name in [
+        "keep_key",
+        "states",
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "report",
+    ] {
+        let model = &stage(&graph, name)["model"];
+        assert_eq!(
+            model["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+        assert_eq!(model["effort"], "low", "{name}");
+    }
+    // A frame's text steps see no picture and none of the task's big context:
+    // the load stage its state's lines, the keep stage nothing but its turn.
+    let hides = |name: &str, region: &str| {
+        stage(&graph, name)["hide"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(region))
+    };
+    for name in [
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "keep_key",
+    ] {
+        for region in [
+            "reference",
+            "frames",
+            "key_pose",
+            "character",
+            "items",
+            "animation",
+            "poses",
+        ] {
+            assert!(hides(name, region), "{name} shows {region}");
+        }
+        assert!(!hides(name, "conversation"), "{name}");
+        // Each frame's turn starts afresh, never re-reading the last.
+        assert_eq!(
+            stage(&graph, name)["reset"],
+            json!(["conversation"]),
+            "{name}"
+        );
+    }
+    assert!(!hides("load_walk_left", "task"));
+    assert!(hides("keep_walk_left", "task") && hides("keep_walk_left", "brief"));
+    // The hand-out reads the plan, the report the workers' results.
+    assert!(!hides("states", "animation") && !hides("states", "poses"));
+    assert!(hides("states", "reference") && hides("states", "items"));
+    assert!(!hides("report", "worker_results") && hides("report", "frames"));
+}
+
+/// The regions stage `name` of `graph` shows its model.
+fn shown(graph: &Value, name: &str) -> Vec<String> {
+    let hidden = stage(graph, name)["hide"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .filter(|name| !hidden.contains(&json!(name)))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone() {
+    // Live run 5: the Pixel Artist's brief stage plans on Wonder, so every
+    // load and keep stage of the frame loop ran on Wonder too, seeing the
+    // key pose, the frame before and the frames region: about 37K prompt
+    // tokens a load visit, $0.28 a frame for a $0.01 picture.
+    let design: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/pixel_artist_graph.json")).unwrap();
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0",
+        "the one open step keeps the design's model"
+    );
+    for name in [
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "keep_key",
+        "states",
+        "report",
+    ] {
+        assert_eq!(
+            stage(&graph, name)["model"]["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+    }
+    assert_eq!(shown(&graph, "load_walk_left"), ["task", "conversation"]);
+    for name in ["keep_walk_left", "done_walk_left", "keep_key"] {
+        assert_eq!(shown(&graph, name), ["conversation"], "{name}");
+    }
+    // The picture stage still sees the brief, the references and its
+    // reference frames, and nothing of the task's context.
+    let draw = shown(&graph, "draw_walk_left");
+    assert_eq!(draw, ["artwork", "brief", "reference"]);
+}

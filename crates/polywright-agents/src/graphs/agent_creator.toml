@@ -630,7 +630,10 @@ same. Build it as Leviath runs media:
   it on a graph it builds from your design: a key pose, then each state's
   frames, a state at a time, each drawn from the key pose and the frame
   before on your picture stage's model; it lays out the sheet or frames and
-  the index itself. So the picture stage still makes one picture.
+  the index itself. So the picture stage still makes one picture. Your
+  planning stage's model plans the key pose and every frame's pose once a
+  part; each frame then runs as a short step on Spark that copies its
+  pose into a small brief, so never design a loop of your own over frames.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
 

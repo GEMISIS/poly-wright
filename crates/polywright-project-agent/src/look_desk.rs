@@ -19,10 +19,14 @@
 //!    writer fixes once, and what would only polish it, which is kept with
 //!    the panel once it lands ([`LookVerdict::polish_notes`]).
 //!
-//! Each panel is judged once per run: a look at a panel already judged
-//! (under any hash) asks nothing more, so a fix costs one more write and
-//! never another critique. A verdict that doesn't come in time is written
-//! by the tool itself as [`Judged::Unjudged`], so the wait happens once.
+//! Each panel is looked at most [`MOST_LOOKS`] times a run: once, and,
+//! when that look found something blocking, once more after the writer
+//! rewrote it, told what it was to fix ([`LookRequest::repairing`]). A
+//! panel counts as repaired only when that second look finds nothing
+//! blocking ([`unrepaired`]): written again is not repaired. Any other look
+//! at a panel already judged asks nothing more. A verdict that doesn't come
+//! in time is written by the tool itself as [`Judged::Unjudged`], so the
+//! wait happens once.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -46,6 +50,10 @@ pub const LOOK_POLL: Duration = Duration::from_millis(500);
 /// interval.
 pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;
 
+/// The most looks one panel gets in a run: its look, and one more after
+/// its writer repaired what that look found blocking.
+pub(crate) const MOST_LOOKS: u32 = 2;
+
 /// A writer's request for a look at a panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct LookRequest {
@@ -59,6 +67,13 @@ pub(crate) struct LookRequest {
     /// What the panel is for, from the writer's brief.
     #[serde(default)]
     pub(crate) brief: String,
+    /// Which look this is: 1, or 2 for the one after a repair.
+    #[serde(default)]
+    pub(crate) round: u32,
+    /// What the look before found blocking, which this panel was written
+    /// again to fix: empty on a first look.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) repairing: Vec<String>,
 }
 
 /// What came of a look.
@@ -91,6 +106,13 @@ pub(crate) struct LookVerdict {
     /// In a sentence.
     #[serde(default)]
     pub(crate) summary: String,
+    /// Which look it is ([`LookRequest::round`]).
+    #[serde(default)]
+    pub(crate) round: u32,
+    /// What the look before found blocking, which this one checked again
+    /// ([`LookRequest::repairing`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) repairing: Vec<String>,
 }
 
 /// How a verdict that couldn't be judged starts, before why.
@@ -106,7 +128,17 @@ impl LookVerdict {
             problems: Vec::new(),
             polish: Vec::new(),
             summary: format!("{UNJUDGED}{why}"),
+            round: 0,
+            repairing: Vec::new(),
         }
+    }
+
+    /// It as the answer to `request`: its round, and what that look was
+    /// to check again.
+    pub(crate) fn answering(mut self, request: &LookRequest) -> Self {
+        self.round = request.round;
+        self.repairing.clone_from(&request.repairing);
+        self
     }
 
     /// What would polish the panel it judged, when nothing blocks it: what
@@ -119,14 +151,26 @@ impl LookVerdict {
     }
 }
 
-/// What blocks the panel `id` in the workspace at `work` that its writer
-/// has not repaired: the problems of a [repair](Judged::Repair) verdict on
-/// the very file the panel is now, `text`. `None` when its look found
-/// nothing blocking, or the panel was written again since.
-pub(crate) fn unrepaired(work: &Path, id: &str, text: &str) -> Option<Vec<String>> {
-    let verdict = read_verdict(work, id)?;
-    (verdict.judged == Judged::Repair && verdict.hash == panel_hash(text))
-        .then_some(verdict.problems)
+/// What blocks the panel `id` in the workspace at `work` that is not
+/// known to be repaired: the problems of its last look when that found
+/// any, whatever was written since (a rewrite no look checked is not known
+/// to fix them); what its first look found when the look after its repair
+/// couldn't judge it. `None` when its last look found nothing blocking, or
+/// it had none.
+pub(crate) fn unrepaired(work: &Path, id: &str) -> Option<Vec<String>> {
+    read_verdict(work, id).and_then(|verdict| verdict.left())
+}
+
+impl LookVerdict {
+    /// What it leaves blocking, not known to be repaired
+    /// ([`unrepaired`]).
+    pub(crate) fn left(&self) -> Option<Vec<String>> {
+        match self.judged {
+            Judged::Repair => Some(self.problems.clone()),
+            Judged::Unjudged if !self.repairing.is_empty() => Some(self.repairing.clone()),
+            Judged::Good | Judged::Unjudged => None,
+        }
+    }
 }
 
 /// What a waiting check learned about its panel's look.
@@ -199,7 +243,8 @@ pub(crate) fn requests(work: &Path) -> Vec<(String, LookRequest)> {
 /// Have the service look at panel `id`, whose file in the workspace at
 /// `work` hashes to `request.hash`, and wait up to `wait` for the verdict,
 /// reading every `poll`. A `wait` of zero asks for no look. A panel judged
-/// once already in this build, under another hash, is not looked at again.
+/// already in this build, under another hash, is looked at once more when
+/// that look found it blocked (told what to check again), and never after.
 pub(crate) fn ask(
     work: &Path,
     id: &str,
@@ -210,11 +255,17 @@ pub(crate) fn ask(
     if wait.is_zero() {
         return Looked::Skipped;
     }
+    let mut request = request.clone();
     match read_verdict(work, id) {
         Some(known) if known.hash == request.hash => return Looked::Verdict(known),
+        Some(known) if known.judged == Judged::Repair && known.round.max(1) < MOST_LOOKS => {
+            request.round = known.round.max(1) + 1;
+            request.repairing = known.problems;
+        }
         Some(_) => return Looked::Skipped,
-        None => {}
+        None => request.round = 1,
     }
+    let request = &request;
     let Some(file) = desk_file(work, id, "request") else {
         return Looked::Skipped;
     };
@@ -230,7 +281,8 @@ pub(crate) fn ask(
             return Looked::Verdict(known);
         }
         if started.elapsed() >= wait {
-            let late = LookVerdict::unjudged(&request.hash, "its look wasn't judged in time");
+            let late = LookVerdict::unjudged(&request.hash, "its look wasn't judged in time")
+                .answering(request);
             write_verdict(work, id, &late);
             return Looked::Verdict(late);
         }

@@ -374,6 +374,8 @@ impl Service {
         let Some(plan) = planned else {
             return self.no_slice(&crate::context::status_label(&task.status));
         };
+        // A data part planned as a stub goes to the agent that makes it.
+        let plan = self.real_data(plan);
         let cost = self.slice_cost(&plan);
         let value = serde_json::to_value(&plan).ok();
         self.change_record(&mut |record| {
