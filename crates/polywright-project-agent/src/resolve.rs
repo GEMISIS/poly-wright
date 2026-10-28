@@ -8,8 +8,11 @@
 //! and summary (why it made its change) and the project's facts. More than
 //! two files fan out, one worker per file. Its answer says, per file,
 //! whether it merged it (the file in its workspace is the result), kept the
-//! project's version or the task's, or could not decide, with a line of
-//! why. Its write fence is the conflicted files: PolyWright puts anything
+//! project's version, would use the task's, or could not decide, with a
+//! line of why. Only a merge and the project's own version are carried out
+//! by PolyWright: the task's version replaces the project's file, so it is
+//! only recommended, on the task's card, until the user presses it (through
+//! [`Service::choose_command`], which lands it logged and undoable). Its write fence is the conflicted files: PolyWright puts anything
 //! else it wrote back, and reads only those files; when that cannot be done,
 //! none of its merges is used.
 //!
@@ -80,6 +83,16 @@ pub(crate) const NOT_LANDED: &str = "PolyWright couldn't write the settled file.
 /// a working copy for it.
 pub(crate) const NOT_FOR_FILES: &str =
     "The conflict resolver chose a way to settle a working copy, not a file.";
+
+/// What the card's button for the task's version says, for a landing.
+pub(crate) const USE_THEIRS_LABEL: &str = "Use the task's";
+
+/// What the card's button for the version from before the task says, for
+/// an undo.
+pub(crate) const UNDO_ANYWAY_LABEL: &str = "Undo it anyway";
+
+/// What using the task's version loses, stated on the card.
+pub(crate) const THEIRS_LOSES: &str = "It replaces the project's version of this file.";
 
 /// A landed file's conflict, as the `conflicts` input tags it.
 pub(crate) const FILE_LANDING: &str = "file_landing";
@@ -270,13 +283,19 @@ impl Service {
             .transpose();
         let workspace = fenced.as_ref().copied().map_err(String::as_str);
         let target = self.workspace_of(record);
+        let undoing = record
+            .landing
+            .as_ref()
+            .is_some_and(|landing| landing.undoing);
         let mut settled = Vec::new();
         let mut again = Vec::new();
         for conflict in &open {
             let said = answer.files.iter().find(|file| file.path == conflict.path);
             let contents = match said {
                 None => Err(NOT_ANSWERED.to_string()),
-                Some(file) => self.resolution(conflict, file.outcome, &file.why, workspace),
+                Some(file) => {
+                    self.resolution(conflict, file.outcome, &file.why, undoing, workspace)
+                }
             };
             let contents = match contents {
                 Ok(contents) => contents,
@@ -331,8 +350,9 @@ impl Service {
     }
 
     /// The contents `outcome` settles `conflict` with: the resolver's merge
-    /// from its `workspace`, the project's version, or the task's; `Err`
-    /// with why it waits for the user instead. A merge is used only from a
+    /// from its `workspace` or the project's version; `Err` with why it
+    /// waits for the user instead, as the task's version always does: it
+    /// replaces the user's file, so it is only recommended. A merge is used only from a
     /// workspace whose fence held, and only from a regular file there, never
     /// through a link.
     fn resolution(
@@ -340,6 +360,7 @@ impl Service {
         conflict: &OpenConflict,
         outcome: Resolution,
         why: &str,
+        undoing: bool,
         workspace: Result<Option<&Workspace>, &str>,
     ) -> Result<Option<Vec<u8>>, String> {
         match outcome {
@@ -351,10 +372,9 @@ impl Service {
                 why => why.to_string(),
             }),
             Resolution::Ours => Ok(self.project_file(&conflict.path)),
-            Resolution::Theirs => Ok(merge::version_bytes(
-                conflict.theirs.as_deref(),
-                conflict.binary,
-            )),
+            // The task's version replaces the user's file: only the user
+            // presses that, on the card, so the resolver recommends it.
+            Resolution::Theirs => Err(recommended(why, undoing)),
             Resolution::Merged => workspace
                 .map_err(|error| with_details(UNFENCED, error))?
                 .map(|workspace| workspace.dir.join(&conflict.path))
@@ -457,6 +477,20 @@ impl Service {
         }
         record.disposition = TaskDisposition::NeedsYou;
         self.save_and_show(record);
+    }
+}
+
+/// Why a file waits for the user when the resolver would use the task's
+/// version (or, for an undo, the one from before it): its suggestion by
+/// the card's label for it, its reason, and what it loses.
+pub(crate) fn recommended(why: &str, undoing: bool) -> String {
+    let label = match undoing {
+        true => UNDO_ANYWAY_LABEL,
+        false => USE_THEIRS_LABEL,
+    };
+    match why.trim().trim_end_matches('.') {
+        "" => format!("The conflict resolver suggests \"{label}\". {THEIRS_LOSES}"),
+        why => format!("The conflict resolver suggests \"{label}\": {why}. {THEIRS_LOSES}"),
     }
 }
 
