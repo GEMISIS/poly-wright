@@ -143,6 +143,28 @@ fn numbers_are_a_field_or_a_slider() {
 }
 
 #[test]
+fn a_whole_number_slider_shows_no_decimals() {
+    let harness = ui_harness(State::default(), size(), |ui, _| {
+        let mut order = 2.0;
+        let spec = NumberSpec {
+            label: "Order",
+            min: Some(1.0),
+            max: Some(3.0),
+            step: None,
+            slider: true,
+            integer: true,
+            unit: None,
+        };
+        number(ui, &spec, &mut order);
+    });
+    let values: Vec<String> = harness
+        .get_all_by_role(Role::SpinButton)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    assert_eq!(values, ["2"]);
+}
+
+#[test]
 fn text_fields_are_single_or_multiline_and_labelled_or_not() {
     let mut harness = ui_harness(State::default(), size(), |ui, s| {
         let one = text_field(ui, Id::unique("one"), "Title", "", false, &mut s.text);

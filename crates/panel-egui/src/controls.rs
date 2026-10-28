@@ -119,6 +119,10 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     Some(step) => slider.step_by(step),
                     None => slider,
                 };
+                let slider = match spec.integer {
+                    true => slider.fixed_decimals(0),
+                    false => slider,
+                };
                 slider_on_card(ui, None, slider)
             }
             _ => {
