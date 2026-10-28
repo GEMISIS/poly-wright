@@ -614,6 +614,7 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
         items: Vec::new(),
         region: None,
         halo: None,
+        ..InvokeAsk::default()
     };
     let waiting = unit
         .service

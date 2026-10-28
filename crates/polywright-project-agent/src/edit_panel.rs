@@ -60,7 +60,11 @@ impl Service {
         doc["panel_id"] = json!(id);
         let text = panel_spec::yaml::to_yaml(&doc);
         let errors = match panel_spec::yaml::parse_panel(&text) {
-            Ok(spec) => panel_spec::validate::validate(&spec, &Catalog::builtin(), self.model()),
+            Ok(spec) => {
+                let model =
+                    crate::known_agents::KnownAgents::new(self.model(), self.button_agents());
+                panel_spec::validate::validate(&spec, &Catalog::builtin(), &model)
+            }
             Err(error) => vec![error],
         };
         // A spec that checks is a panel file: its id is the panel's own.

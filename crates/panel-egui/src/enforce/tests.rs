@@ -386,6 +386,21 @@ fn a_bridge_may_change_only_what_its_component_is_bound_to() {
 }
 
 #[test]
+fn a_stop_needs_a_pack_that_runs_or_asks() {
+    let stopping = || PackOutput {
+        stop: Some(panel_spec::ActionKey::command("command/test")),
+        ..PackOutput::default()
+    };
+    let (kept, errors) = enforced("ctl.select", &PackRef::new("ctl.select"), stopping());
+    assert_eq!(kept.stop, None);
+    assert!(errors[0].message.contains("may not stop"), "{errors:?}");
+    for pack in ["ctl.run", "ctl.invoke"] {
+        let (kept, errors) = enforced(pack, &PackRef::new(pack), stopping());
+        assert!(kept.stop.is_some() && errors.is_empty(), "{pack}");
+    }
+}
+
+#[test]
 fn agent_and_run_requests_need_a_pack_that_may_make_them() {
     let invoke = || crate::pack::InvokeRequest {
         agent: "a".into(),
@@ -393,6 +408,7 @@ fn agent_and_run_requests_need_a_pack_that_may_make_them() {
         items: Vec::new(),
         region: None,
         halo: None,
+        ..Default::default()
     };
     let run = |command: &str| crate::pack::RunRequest {
         command: command.into(),

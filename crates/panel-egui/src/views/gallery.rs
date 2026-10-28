@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{drag_item, item_title, thumbnail};
+use crate::views::{RUNNING_BADGE, busy_items, drag_item, item_title, running_badge, thumbnail};
 
 /// The least a tile is wide.
 pub const MIN_TILE: f32 = 120.0;
@@ -66,6 +66,7 @@ impl ViewComponent for Gallery {
         let caption_height = theme.caption_size + 10.0;
         let row_height = side + caption_height + gap;
         let rows = items.len().div_ceil(across);
+        let busy = busy_items(cx);
         let mut out = ViewResponse::default();
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("tiles"))
@@ -118,7 +119,14 @@ impl ViewComponent for Gallery {
                                     egui::StrokeKind::Outside,
                                 );
                             }
-                            let name = text.clone();
+                            let running = busy.contains(&item.key);
+                            if running {
+                                running_badge(ui, theme, tile.right_top() + vec2(-6.0, 6.0));
+                            }
+                            let name = match running {
+                                true => format!("{text} ({RUNNING_BADGE})"),
+                                false => text.clone(),
+                            };
                             response.widget_info(move || {
                                 egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone())
                             });

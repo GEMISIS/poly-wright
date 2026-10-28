@@ -361,6 +361,14 @@ pub(crate) fn view_height(room: f32, drawer: f32) -> f32 {
 fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
     let id = panel.id.as_str();
     let model = Arc::clone(&ctx.model.panels.model);
+    let (actions, expires) = ctx
+        .model
+        .panels
+        .shown_actions(id, std::time::Instant::now());
+    if let Some(left) = expires {
+        // An ended button is ready again then.
+        ui.ctx().request_repaint_after(left);
+    }
     if let Some(page) = ctx.panels.pages.get_mut(id) {
         let dark = ui.visuals().dark_mode;
         if page.dark != Some(dark) {
@@ -376,6 +384,7 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             web_live: crate::web::state(ui.ctx(), |web| web.live),
             live: &ctx.panels.live,
             model: &model,
+            actions: &actions,
         };
         let mut out = page.view.show(ui, &host);
         ctx.panels.live.presented();
@@ -442,6 +451,7 @@ fn handle(ctx: &mut Ctx<'_>, panel: &str, out: FrameOutput, state: Option<panel_
             },
         }));
     }
+    ctx.outbox.extend(stop_commands(panel, out.stops));
     if !out.errors.is_empty() {
         let event = polywright_core::worker::PanelEvent::Refused {
             panel: panel.to_owned(),
@@ -481,12 +491,28 @@ fn refresh_command(
     })
 }
 
+/// The Stops pressed beside the panel `panel`'s running buttons, as
+/// commands for the worker.
+pub(crate) fn stop_commands(panel: &str, stops: Vec<panel_spec::ActionKey>) -> Vec<Command> {
+    stops
+        .into_iter()
+        .map(|action| {
+            Command::Panel(PanelCommand::Stop {
+                panel: panel.to_owned(),
+                action,
+            })
+        })
+        .collect()
+}
+
 /// An agent button's request, as the worker takes it.
 pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
     InvokeAsk {
         agent: request.agent,
         prompt: request.prompt,
         items: request.items,
+        slot: request.slot,
+        only: request.only,
         region: request.region,
         halo: request.halo,
     }

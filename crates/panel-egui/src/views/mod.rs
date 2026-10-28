@@ -78,6 +78,48 @@ pub fn item_title(item: &SliceItem) -> String {
         )
 }
 
+/// What the badge on an item a button's work is going on says.
+pub const RUNNING_BADGE: &str = "Running";
+
+/// The keys of the items some button's work is going on, by what the
+/// host reports.
+pub fn busy_items(cx: &ViewCx<'_>) -> Vec<String> {
+    let actions = cx.host.actions();
+    let mut keys: Vec<String> = actions
+        .iter()
+        .filter(|action| action.state.is_live())
+        .flat_map(|action| match &action.key.target {
+            panel_spec::ActionTarget::Command(command) => vec![command.clone()],
+            panel_spec::ActionTarget::Agent(_) => action.key.items.clone(),
+        })
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Paint the [`RUNNING_BADGE`] pill with its top right corner at
+/// `corner`; the rectangle it took.
+pub fn running_badge(ui: &Ui, theme: &Theme, corner: egui::Pos2) -> egui::Rect {
+    let font = theme.font(theme.caption_size);
+    let color = theme.pending;
+    let galley = ui
+        .painter()
+        .layout_no_wrap(RUNNING_BADGE.to_owned(), font, color);
+    let size = galley.size() + vec2(16.0, 4.0);
+    let rect = egui::Rect::from_min_size(corner - vec2(size.x, 0.0), size);
+    let painter = ui.painter();
+    painter.rect_filled(rect, size.y / 2.0, theme.raised);
+    painter.rect_filled(rect, size.y / 2.0, color.gamma_multiply(0.18));
+    painter.circle_filled(egui::pos2(rect.left() + 7.0, rect.center().y), 2.5, color);
+    painter.galley(
+        egui::pos2(rect.left() + 12.0, rect.top() + 2.0),
+        galley,
+        color,
+    );
+    rect
+}
+
 /// What a part's status says in a table cell.
 pub fn part_status_text(status: PartStatus) -> &'static str {
     match status {

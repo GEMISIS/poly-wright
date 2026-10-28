@@ -742,3 +742,108 @@ fn a_binding_sets_only_the_props_its_component_declares() {
     let named = "panel_id: p\ntitle: P\nlayout: main\nbindings:\n  map: { item: \"game.sprite/hero\", layer: 2 }\ncomponents:\n  - slot: main\n    component: view.tile_grid\n    bind: map\n";
     assert_eq!(only(named).actual.as_deref(), Some("layer"));
 }
+
+/// Every problem with `yaml` against the fixture model knowing `agents`.
+fn errors_with_agents(yaml: &str, agents: &[&str]) -> Vec<(ErrorCode, String)> {
+    let spec = parse_panel(yaml).unwrap();
+    let model = agents
+        .iter()
+        .fold(model(), |model, agent| model.with_agent(agent));
+    validate(&spec, &Catalog::builtin(), &model)
+        .into_iter()
+        .map(|e| (e.code, e.message))
+        .collect()
+}
+
+/// A panel with an agent button in its header with `params`, a sprite
+/// selection `hero` and a region selection `area` on its canvas.
+fn agent_button(params: &str) -> String {
+    format!(
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n  hero: {{ kind: game.sprite }}\n  \
+         area: {{ of: main, shape: rect }}\nheader:\n  - controllers: [{{ pack: ctl.invoke, \
+         {params} }}]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    \
+         bind: {{ item: game.sprite/hero, asset: frames }}\n    controllers: \
+         [{{ pack: ctl.select_region, into: area }}]\n"
+    )
+}
+
+#[test]
+fn an_agent_buttons_agent_item_and_slot_are_checked() {
+    let clean = agent_button("agent: artist, item: game.sprite/hero, slot: frames, prompt: Redo");
+    assert_eq!(errors_with_agents(&clean, &["artist"]), vec![]);
+    // A model that doesn't know its agents checks none.
+    assert_eq!(errors_with_agents(&clean, &[]), vec![]);
+    let selected = agent_button("agent: artist, item: $hero, slot: frames");
+    assert_eq!(errors_with_agents(&selected, &["artist"]), vec![]);
+
+    let unknown = errors_with_agents(&agent_button("agent: artst"), &["artist"]);
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert_eq!(unknown[0].0, ErrorCode::BindingUnresolvable);
+    assert!(unknown[0].1.contains("no agent \"artst\""), "{unknown:?}");
+    let spec = parse_panel(&agent_button("agent: artst")).unwrap();
+    let out = validate(&spec, &Catalog::builtin(), &model().with_agent("artist"));
+    assert_eq!(out[0].suggestions, vec!["artist"]);
+
+    let missing = errors_with_agents(
+        &agent_button("agent: artist, item: game.sprite/hro"),
+        &["artist"],
+    );
+    assert_eq!(missing[0].0, ErrorCode::BindingUnresolvable);
+    assert!(missing[0].1.contains("no item"), "{missing:?}");
+    let undeclared =
+        errors_with_agents(&agent_button("agent: artist, item: $villain"), &["artist"]);
+    assert_eq!(undeclared[0].0, ErrorCode::UnknownSelection);
+    let region = errors_with_agents(&agent_button("agent: artist, item: $area"), &["artist"]);
+    assert_eq!(region[0].0, ErrorCode::UnknownSelection);
+    assert!(region[0].1.contains("holds a region"), "{region:?}");
+
+    let slot = errors_with_agents(
+        &agent_button("agent: artist, item: game.sprite/hero, slot: frame"),
+        &["artist"],
+    );
+    assert_eq!(slot.len(), 1, "{slot:?}");
+    assert!(slot[0].1.contains("no part \"frame\""), "{slot:?}");
+    let spec = parse_panel(&agent_button(
+        "agent: artist, item: level/level-1, slot: art",
+    ))
+    .unwrap();
+    let out = validate(&spec, &Catalog::builtin(), &model());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].expected.as_deref(), Some("a level has no parts"));
+    // An item that isn't there names no kind: its slot goes unchecked.
+    let unknowable = errors_with_agents(&agent_button("agent: artist, item: nope/x, slot: s"), &[]);
+    assert_eq!(unknowable.len(), 1, "{unknowable:?}");
+    // A header button with no item has nothing a slot could be a part of.
+    let nothing = errors_with_agents(&agent_button("agent: artist, slot: frames"), &["artist"]);
+    assert!(nothing[0].1.contains("no item to fill"), "{nothing:?}");
+    // On a component, the slot is a part of the bound item.
+    let bound = single(
+        "    component: view.image_canvas\n    bind: { item: game.sprite/hero, asset: frames }\n    \
+         controllers: [{ pack: ctl.invoke, agent: artist, slot: frames }]\n",
+    );
+    assert_eq!(errors_with_agents(&bound, &["artist"]), vec![]);
+    let wrong = bound.replace("slot: frames", "slot: sheet");
+    assert!(
+        errors_with_agents(&wrong, &["artist"])[0]
+            .1
+            .contains("no part \"sheet\"")
+    );
+}
+
+#[test]
+fn a_run_buttons_command_is_a_command_item() {
+    let header = |command: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: main\nheader:\n  - controllers: [{{ pack: ctl.run, \
+             command: {command} }}]\ncomponents:\n  - slot: main\n    component: view.log\n    \
+             bind: {{ log: {{ item: command/test }} }}\n"
+        )
+    };
+    assert_eq!(problems(&header("command/test")), vec![]);
+    let missing = only(&header("command/tset"));
+    assert_eq!(missing.code, ErrorCode::BindingUnresolvable);
+    assert_eq!(missing.suggestions, vec!["command/test"]);
+    let other = only(&header("doc/readme"));
+    assert_eq!(other.code, ErrorCode::ShapeMismatch);
+    assert!(other.message.contains("is a doc"), "{}", other.message);
+}

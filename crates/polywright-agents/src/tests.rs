@@ -3079,7 +3079,7 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
         "A slot holds one component.",
         "`side: [tiles, card]`",
         "{pack: ctl.select, into: asset}",
-        "slice: $asset}",
+        "item: $asset}",
         "A `$name` with no `selections` entry is an error.",
         "never an item key",
         "`suggestions`: the exact edit that fixes it",
@@ -3117,6 +3117,37 @@ fn the_panel_guides_example_passes_the_check() {
         )
         .with_item("brand_asset/shoreline")
         .with_item("agent/brand-asset-maker");
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let errors = panel_spec::validate::validate(&spec, &catalog, &model);
+    assert_eq!(errors, Vec::new());
+}
+
+#[test]
+fn the_panel_guides_buttons_pass_the_check() {
+    use panel_spec::model::{KindInfo, MemoryModel};
+    use panel_spec::shape::Shape;
+    let guide = guide::panel_guide();
+    for said in [
+        "{pack: ctl.run, command: command/test, label: Run tests}",
+        "{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: \"Redraw the sheet\", label: Regenerate}",
+        "add no status line",
+        "never ctl.create",
+        "a job that runs a command gets its Run button",
+    ] {
+        assert!(guide.contains(said), "{said}");
+    }
+    let (_, example) = guide::BUTTONS.split_once("```yaml\n").unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    let spec = panel_spec::yaml::parse_panel(example).unwrap();
+    let model = MemoryModel::new()
+        .with_kind(
+            "sprite",
+            KindInfo::new(Shape::record([("name", Shape::Text)])).part("sheet", "image/png"),
+        )
+        .with_kind("command", KindInfo::new(Shape::any_record()))
+        .with_item("sprite/frog")
+        .with_item("command/test")
+        .with_agent("sprite-artist");
     let catalog = panel_spec::catalog::Catalog::builtin();
     let errors = panel_spec::validate::validate(&spec, &catalog, &model);
     assert_eq!(errors, Vec::new());

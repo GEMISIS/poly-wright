@@ -33,7 +33,7 @@ use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::files;
 use polywright_core::inbox;
 use polywright_core::item::{ItemKey, ItemRecord, ItemRef, PartRef};
-use polywright_core::kind::KindCatalog;
+use polywright_core::kind::{COMMAND, KindCatalog};
 use polywright_core::{ConversationId, QuestionId};
 
 use crate::service::Service;
@@ -198,7 +198,10 @@ impl Service {
     fn save_item_in(&self, args: &SaveItemArgs, temp: &std::path::Path) -> Result<String, String> {
         let (catalog, registry) = self.kinds()?;
         let key = ItemKey::parse(&format!("{}/{}", args.kind, args.item))?;
-        if KindCatalog::is_core(key.kind.as_str()) || catalog.get(key.kind.as_str()).is_none() {
+        // Of the core kinds only commands are the Project Agent's to make: a
+        // button that runs something is a command item first.
+        let core = KindCatalog::is_core(key.kind.as_str()) && key.kind.as_str() != COMMAND;
+        if core || catalog.get(key.kind.as_str()).is_none() {
             return Err(format!(
                 "There is no project kind {:?}; the kinds context lists them.",
                 args.kind

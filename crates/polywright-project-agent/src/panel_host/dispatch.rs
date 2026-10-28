@@ -8,11 +8,19 @@
 //! the component (a rectangle on a picture, a range of cells or text) goes
 //! in the `selection` input with the halo around it the pack asks for, so
 //! the agent works on that part. A second press while a task on the same
-//! agent and items is going starts nothing ([`Going`]).
+//! agent, items and slot is going, or starting, starts nothing
+//! ([`Going`]): two presses at once start one task.
+//!
+//! A button with a fixed context (an `item` param, [`InvokeAsk::only`])
+//! works on that one item, filling its `slot` when it names one: the
+//! [`crate::feed::SCOPE`] input says so in words, and the run is fed that
+//! item alone and may change only it. What a button started is kept with
+//! its key, so its state shows on the button ([`super::actions`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use panel_spec::ActionKey;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::worker::InvokeAsk;
@@ -39,43 +47,55 @@ pub(crate) const SELECTION: &str = "selection";
 pub(crate) enum Dispatched {
     /// It started a task: its id and title.
     Started(TaskId, String),
-    /// A task on the same agent and items was going already: its id and
-    /// title.
-    Going(TaskId, String),
+    /// A task on the same agent, items and slot was going (or starting)
+    /// already: its title.
+    Going(String),
 }
 
-/// What a press is started on: its agent and items.
-type Key = (String, Vec<String>);
+/// A press's claim on its key: starting, or the task it started.
+type Claim = Option<(TaskId, String)>;
 
-/// The tasks agent buttons started, by agent and items, for the busy guard.
+/// The tasks agent buttons started (or are starting), by their work's key
+/// (agent, items and slot), for the busy guard: a key claimed is never
+/// started twice at once, and different keys go independently.
 #[derive(Debug, Default)]
-pub(crate) struct Going(Mutex<BTreeMap<Key, (TaskId, String)>>);
+pub(crate) struct Going(Mutex<BTreeMap<ActionKey, Claim>>);
 
 impl Going {
-    /// The task started on what `ask` asks for that `live` says is still
-    /// going: its id and title.
-    pub(crate) fn of(
+    /// Claim `key` for a press, unless it is starting or its task is going
+    /// (by `live`): then the title of what is going.
+    pub(crate) fn claim(
         &self,
-        ask: &InvokeAsk,
+        key: &ActionKey,
         live: impl Fn(&TaskId) -> bool,
-    ) -> Option<(TaskId, String)> {
+    ) -> Result<(), String> {
         let mut going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        going.retain(|_, (task, _)| live(task));
-        going.get(&key(ask)).cloned()
+        going.retain(|_, claim| claim.as_ref().is_none_or(|(task, _)| live(task)));
+        match going.get(key) {
+            Some(Some((_, title))) => Err(title.clone()),
+            Some(None) => Err(key.agent_id().unwrap_or_default().to_owned()),
+            None => {
+                going.insert(key.clone(), None);
+                Ok(())
+            }
+        }
     }
 
-    /// Note that `task`, titled `title`, was started on what `ask` asks.
-    pub(crate) fn started(&self, ask: &InvokeAsk, task: TaskId, title: String) {
+    /// Note that `task`, titled `title`, was started for `key`.
+    pub(crate) fn started(&self, key: &ActionKey, task: TaskId, title: String) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(key(ask), (task, title));
+            .insert(key.clone(), Some((task, title)));
     }
-}
 
-/// What `ask` is started on.
-fn key(ask: &InvokeAsk) -> Key {
-    (ask.agent.clone(), ask.items.clone())
+    /// Let `key` go: its press started nothing.
+    pub(crate) fn release(&self, key: &ActionKey) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+    }
 }
 
 /// The task an agent button asks of its agent. The panel it came from goes
@@ -85,9 +105,10 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
     if !ask.prompt.trim().is_empty() {
         parts.push(ask.prompt.trim().to_owned());
     }
-    parts.push(match ask.items.as_slice() {
-        [] => "The panel names no items: make new ones.".to_owned(),
-        keys => format!(
+    parts.push(match (scope_input(ask), ask.items.as_slice()) {
+        (Some(scope), _) => scope,
+        (None, []) => "The panel names no items: make new ones.".to_owned(),
+        (None, keys) => format!(
             "Work on these items, which the items input describes: {}.",
             keys.join(", ")
         ),
@@ -99,6 +120,36 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
         );
     }
     parts.join("\n\n")
+}
+
+/// The [`crate::feed::SCOPE`] input for an `ask` with a fixed context: the
+/// one item (and part) it may change, in words.
+pub(crate) fn scope_input(ask: &InvokeAsk) -> Option<String> {
+    let (true, [item]) = (ask.only, ask.items.as_slice()) else {
+        return None;
+    };
+    Some(match &ask.slot {
+        Some(slot) => format!(
+            "Work on {item}, which the items input describes: make its {slot} part again. \
+             Change only {item}'s {slot}; nothing else."
+        ),
+        None => format!(
+            "Work on {item}, which the items input describes. Change only {item}; nothing else."
+        ),
+    })
+}
+
+/// The task's title for `ask`: its agent on the one fixed item, or on how
+/// many.
+pub(crate) fn task_title(ask: &InvokeAsk) -> String {
+    match (ask.only, ask.items.as_slice()) {
+        (true, [item]) => format!("{} on {item}", ask.agent),
+        (_, items) => {
+            let count = items.len();
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{} on {count} item{plural}", ask.agent)
+        }
+    }
 }
 
 /// The `selection` input for `ask`: its region and halo, when it has a
@@ -123,13 +174,16 @@ impl Service {
             let record = state.tasks.get(task).map(|live| &live.record);
             record.is_some_and(|record| !record.status.is_terminal())
         };
-        if let Some((task, title)) = self.panels.going.of(ask, live) {
-            return Ok(Dispatched::Going(task, title));
+        let key = ask.key();
+        let going = &self.panels.going;
+        if let Err(title) = going.claim(&key, live) {
+            return Ok(Dispatched::Going(title));
         }
-        let (task, started) = self.dispatch_items(panel, title, ask)?;
-        self.panels
-            .going
-            .started(ask, task.clone(), started.clone());
+        let (task, started) = self
+            .dispatch_items(panel, title, ask)
+            .inspect_err(|_| going.release(&key))?;
+        going.started(&key, task.clone(), started.clone());
+        self.call_started(panel, key, &task, &started);
         Ok(Dispatched::Started(task, started))
     }
 
@@ -147,9 +201,8 @@ impl Service {
         let conversation = self.state().current.clone();
         let conversation = conversation.ok_or_else(|| NO_CONVERSATION.to_owned())?;
         let definition = self.item_agent(&ask.agent, &conversation)?;
-        let count = ask.items.len();
-        let plural = if count == 1 { "" } else { "s" };
-        let task_title = format!("{} on {count} item{plural}", ask.agent);
+        let task_title = task_title(ask);
+        let scope = scope_input(ask);
         let args = DispatchArgs {
             specialist: ask.agent.clone(),
             title: task_title.clone(),
@@ -158,12 +211,15 @@ impl Service {
             acceptance: Vec::new(),
             live_view: false,
             items: ask.items.clone(),
-            target: None,
+            target: scope
+                .as_ref()
+                .and(ask.slot.as_ref())
+                .and(ask.items.first().cloned()),
             new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
             animation: None,
-            slot: None,
+            slot: scope.as_ref().and(ask.slot.clone()),
             count: None,
         };
         if let Some(problem) = self.items_problem(&args) {
@@ -175,6 +231,7 @@ impl Service {
             (PANEL.to_owned(), title.to_owned()),
         ];
         inputs.extend(selection_input(ask).map(|selection| (SELECTION.to_owned(), selection)));
+        inputs.extend(scope.map(|scope| (crate::feed::SCOPE.to_owned(), scope)));
         self.launch_task(Launch {
             args,
             definition,
@@ -235,6 +292,7 @@ mod tests {
             items: items.iter().map(|key| (*key).to_owned()).collect(),
             region,
             halo: Some(0.1),
+            ..InvokeAsk::default()
         }
     }
 
@@ -268,17 +326,55 @@ mod tests {
     }
 
     #[test]
-    fn a_press_while_its_task_goes_finds_it() {
-        let going = Going::default();
-        let asked = ask(&["brand/a"], None);
-        assert_eq!(going.of(&asked, |_| true), None);
-        going.started(&asked, TaskId("t1".to_owned()), "painter".to_owned());
-        assert_eq!(
-            going.of(&asked, |_| true),
-            Some((TaskId("t1".to_owned()), "painter".to_owned()))
+    fn a_fixed_context_says_its_one_item_and_part() {
+        let mut fixed = ask(&["sprite/frog"], None);
+        fixed.only = true;
+        assert_eq!(task_title(&fixed), "painter on sprite/frog");
+        let words = scope_input(&fixed).unwrap();
+        assert!(
+            words.ends_with("Change only sprite/frog; nothing else."),
+            "{words}"
         );
-        assert_eq!(going.of(&ask(&["brand/b"], None), |_| true), None);
-        assert_eq!(going.of(&asked, |_| false), None, "an ended task is gone");
-        assert_eq!(going.of(&asked, |_| true), None);
+        fixed.slot = Some("sheet".to_owned());
+        let words = scope_input(&fixed).unwrap();
+        assert!(words.contains("Change only sprite/frog's sheet"), "{words}");
+        assert!(task_text(&fixed).contains(&words));
+        // Not fixed, or on two items: no scope, and counted.
+        let loose = ask(&["sprite/frog"], None);
+        assert_eq!(scope_input(&loose), None);
+        assert_eq!(task_title(&loose), "painter on 1 item");
+        let mut two = ask(&["sprite/frog", "sprite/beetle"], None);
+        two.only = true;
+        assert_eq!(scope_input(&two), None);
+        assert_eq!(task_title(&two), "painter on 2 items");
+    }
+
+    #[test]
+    fn a_key_is_claimed_once_until_its_task_ends() {
+        let going = Going::default();
+        let frog = ActionKey::agent("painter", vec!["sprite/frog".into()], Some("sheet".into()));
+        let beetle = ActionKey::agent(
+            "painter",
+            vec!["sprite/beetle".into()],
+            Some("sheet".into()),
+        );
+        assert_eq!(going.claim(&frog, |_| true), Ok(()));
+        // A second press while the first is starting starts nothing.
+        assert_eq!(going.claim(&frog, |_| true), Err("painter".to_owned()));
+        // Another context goes on its own.
+        assert_eq!(going.claim(&beetle, |_| true), Ok(()));
+        going.release(&beetle);
+        going.started(
+            &frog,
+            TaskId("t1".to_owned()),
+            "painter on sprite/frog".to_owned(),
+        );
+        assert_eq!(
+            going.claim(&frog, |_| true),
+            Err("painter on sprite/frog".to_owned())
+        );
+        // Once its task ended, the key is free again.
+        assert_eq!(going.claim(&frog, |_| false), Ok(()));
+        assert_eq!(going.claim(&beetle, |_| true), Ok(()));
     }
 }

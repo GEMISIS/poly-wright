@@ -10,9 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use panel_spec::PanelError;
 use panel_spec::slice::ModelSlice;
+use panel_spec::{Action, PanelError};
 use polywright_core::inbox::InboxEntry;
 use polywright_core::timeline::TimelineEntry;
 use polywright_core::worker::{
@@ -85,6 +86,9 @@ pub(crate) struct Panels {
     pub(crate) answering: BTreeSet<(String, u64)>,
     /// Runs going, by panel, with their titles.
     pub(crate) running: BTreeMap<String, BTreeMap<u64, String>>,
+    /// Where each panel's buttons' work stands, as the worker last said,
+    /// each with when this window first saw it in that state.
+    pub(crate) actions: BTreeMap<String, Vec<(Action, Instant)>>,
     /// What the store refused of each panel lately, newest last.
     pub(crate) refusals: BTreeMap<String, Vec<PanelError>>,
     /// History's timeline, newest first, once read.
@@ -116,6 +120,10 @@ pub(crate) struct Panels {
     files_changed: Vec<String>,
 }
 
+/// How long a button shows how its work ended (done, failed, stopped)
+/// before it is ready again.
+pub(crate) const BRIEF: Duration = Duration::from_secs(4);
+
 /// The most refusals a panel keeps showing.
 pub(crate) const MAX_REFUSALS: usize = 5;
 
@@ -138,6 +146,7 @@ impl Panels {
                 self.approvals.retain(|id, _| ids.contains(id.as_str()));
                 self.refusals.retain(|id, _| ids.contains(id.as_str()));
                 self.running.retain(|id, _| ids.contains(id.as_str()));
+                self.actions.retain(|id, _| ids.contains(id.as_str()));
                 self.answering.retain(|(id, _)| ids.contains(id.as_str()));
                 self.listed = panels;
                 self.changed = true;
@@ -177,6 +186,21 @@ impl Panels {
                         self.approvals.remove(&panel);
                     }
                 }
+            }
+            PanelEvent::Actions { panel, actions } => {
+                let before = self.actions.remove(&panel).unwrap_or_default();
+                let now = Instant::now();
+                let seen = actions
+                    .into_iter()
+                    .map(|action| {
+                        let known = before.iter().find(|(known, _)| {
+                            known.key == action.key && known.state == action.state
+                        });
+                        let at = known.map_or(now, |(_, at)| *at);
+                        (action, at)
+                    })
+                    .collect();
+                self.actions.insert(panel, seen);
             }
             PanelEvent::Running {
                 panel,
@@ -259,6 +283,29 @@ impl Panels {
             },
             PanelEvent::FilesChanged(files) => self.files_changed.extend(files),
         }
+    }
+
+    /// What the panel `panel`'s buttons show at `now`: every action still
+    /// going, and those that ended within [`BRIEF`] of when this window
+    /// first saw them end; with how long until the next of those goes, so
+    /// the window repaints then.
+    pub(crate) fn shown_actions(
+        &self,
+        panel: &str,
+        now: Instant,
+    ) -> (Vec<Action>, Option<Duration>) {
+        let mut next: Option<Duration> = None;
+        let mut shown = Vec::new();
+        for (action, seen) in self.actions.get(panel).into_iter().flatten() {
+            let left = BRIEF.saturating_sub(now.saturating_duration_since(*seen));
+            if action.state.is_live() {
+                shown.push(action.clone());
+            } else if !left.is_zero() {
+                shown.push(action.clone());
+                next = Some(next.map_or(left, |next| next.min(left)));
+            }
+        }
+        (shown, next)
     }
 
     /// Show the pending state of `command`: an answered approval shows as

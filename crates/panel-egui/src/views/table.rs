@@ -15,7 +15,10 @@ use crate::fields::{from_schema, from_values, humanize, json_text};
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{drag_item, item_title, part_status_text, share_leading};
+use crate::views::{
+    RUNNING_BADGE, busy_items, drag_item, item_title, part_status_text, running_badge,
+    share_leading,
+};
 
 /// A row's height.
 pub const ROW: f32 = 30.0;
@@ -196,6 +199,7 @@ impl ViewComponent for Table {
                 header_hit = header(ui, cx, columns, &widths, sort);
                 let arrange = cx.needs.reorder && sort.is_none();
                 let (most, least) = rows_height(cx.fill, ui.available_height(), order.len());
+                let busy = busy_items(cx);
                 egui::ScrollArea::vertical()
                     .id_salt(cx.id.with("rows"))
                     .max_height(most)
@@ -204,7 +208,8 @@ impl ViewComponent for Table {
                     .show_rows(ui, ROW, order.len(), |ui, shown| {
                         for at in shown {
                             let item = &items[order[at]];
-                            let response = row(ui, cx, item, columns, &widths, at);
+                            let running = busy.contains(&item.key);
+                            let response = row(ui, cx, item, (columns, &widths), (at, running));
                             if response.clicked() {
                                 out.clicked = Some(item.key.clone());
                             }
@@ -355,9 +360,8 @@ fn row(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     item: &SliceItem,
-    columns: &[Column],
-    widths: &[f32],
-    at: usize,
+    (columns, widths): (&[Column], &[f32]),
+    (at, running): (usize, bool),
 ) -> egui::Response {
     let theme = cx.theme;
     let (rect, response) =
@@ -381,10 +385,18 @@ fn row(
             .galley(pos2(left + PAD, top), galley, theme.text);
         left += width;
     }
-    let label = columns
+    let mut label = columns
         .first()
         .map(|column| cell(item, &column.spec))
         .unwrap_or_default();
+    if running {
+        let corner = pos2(
+            rect.right() - PAD,
+            rect.center().y - theme.caption_size / 2.0 - 2.0,
+        );
+        running_badge(ui, theme, corner);
+        label = format!("{label} ({RUNNING_BADGE})");
+    }
     response.widget_info(move || {
         egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
     });

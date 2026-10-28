@@ -683,7 +683,9 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
         .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
     let errors = match panel_spec::yaml::parse_panel(&text) {
         Ok(spec) => {
-            let errors = panel_spec::validate::validate(&spec, &Catalog::builtin(), &run.store);
+            let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
+            let model = crate::known_agents::KnownAgents::new(&run.store, agents);
+            let errors = panel_spec::validate::validate(&spec, &Catalog::builtin(), &model);
             coach(Some(&spec), errors)
         }
         Err(error) => coach(None, vec![error]),

@@ -33,7 +33,7 @@ use eframe::egui::{ColorImage, Context, TextureFilter, TextureHandle, TextureId,
 use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, SliceItem, SlicePart, ViewState};
-use panel_spec::{Binding, EditPolicy};
+use panel_spec::{Action, Binding, EditPolicy};
 use polywright_core::worker::{
     DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
 };
@@ -302,6 +302,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) live: &'a LiveFrames,
     /// The model, as views need it.
     pub(crate) model: &'a ModelSnapshot,
+    /// Where its buttons' work stands, as shown this frame.
+    pub(crate) actions: &'a [Action],
 }
 
 impl UiHost<'_> {
@@ -330,6 +332,10 @@ impl UiHost<'_> {
 }
 
 impl ViewHost for UiHost<'_> {
+    fn actions(&self) -> Vec<Action> {
+        self.actions.to_vec()
+    }
+
     fn kind_schema(&self, kind: &str) -> Option<Value> {
         self.model.kinds.get(kind)?.schema.clone()
     }

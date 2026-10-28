@@ -268,6 +268,19 @@ impl Service {
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
         let scope = self.designer_scope(&texts);
+        // Setting up, the project's commands are made items first, so its
+        // panels' Run buttons can name them.
+        if self
+            .creation_record()
+            .is_some_and(|record| !record.finished)
+        {
+            self.seed_commands();
+        }
+        let commands = crate::seed_commands::commands_text(&self.command_items());
+        let workflow = match commands {
+            Some(commands) => format!("{}\n\n{commands}", self.workflow_input()),
+            None => self.workflow_input(),
+        };
         launch.context.extend([
             ("scope".to_string(), scope.words()),
             (
@@ -275,7 +288,7 @@ impl Service {
                 storage_word(self.panel_storage()).to_string(),
             ),
             ("kinds".to_string(), self.kinds_input()),
-            ("workflow".to_string(), self.workflow_input()),
+            ("workflow".to_string(), workflow),
         ]);
         // Once the project's jobs are worked out, its panels are planned
         // from them.

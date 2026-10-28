@@ -204,7 +204,13 @@ Then decide:
   needs none.
 - Every kind of the project's own is editable in some panel (a component
   bound to it with an editing pack), and every agent that makes items can be
-  started where its items are edited (ctl.invoke, view.agent_status).
+  started where its items are edited (ctl.invoke, view.agent_status): a
+  button with that item fixed, such as Regenerate on a sprite's sheet.
+- Every job that runs a command gets a Run button (ctl.run) for the command
+  item `workflow` lists that runs it. Buttons show their own live state
+  (running, waiting for approval, failed), so add no status for them.
+- Tasks, agents, panels, decisions and conversations are read-only: a task
+  is made by an agent button, never by ctl.create.
 - When `request` names gaps a review found, plan only new panels that close
   them.
 - A few excellent panels over many thin ones, within `scope`: change only
@@ -213,8 +219,8 @@ Then decide:
 - Start each from the preset in `guide` closest to it.
 - When the project keeps no kinds and no items, never plan an item table, an
   item editor or sample rows. Software gets task-board (bound to the built-in
-  `coder`) and check-runner, only for commands `project` shows it really
-  has; a project that is not code (writing, notes, a channel) gets neither.
+  `coder`) and check-runner, only for the command items `workflow`
+  lists; a project that is not code (writing, notes, a channel) gets neither.
 
 First settle what each panel shows, where its data comes from, and what its
 controls do. When `task` or `request` leaves one of these unclear in a way

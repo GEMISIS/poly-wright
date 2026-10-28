@@ -907,7 +907,7 @@ pub(crate) fn save_item() -> ToolSpec {
     let text = |description: &str| json!({"type": "string", "description": description});
     spec(
         SAVE_ITEM,
-        "Make or change an item of one of the project's kinds yourself: set its fields, its \
+        "Make or change an item of one of the project's kinds yourself, or a command item a Run button runs: set its fields, its \
          links to other items, and a text part you write, such as an episode's script, whose \
          file goes where the kind keeps its items' files. An existing item is changed and a new \
          id makes one; nothing is saved when the item wouldn't fit its kind. Pictures, clips \
@@ -916,7 +916,7 @@ pub(crate) fn save_item() -> ToolSpec {
         json!({
             "type": "object",
             "properties": {
-                "kind": text("The project kind, such as \"episode\"."),
+                "kind": text("The project kind, such as \"episode\", or \"command\" for something a panel's Run button runs (fields: title, argv, category, cwd, timeout_s)."),
                 "item": text("The item's id, such as \"biscuit-and-the-box\": an existing item of the kind is changed, and a new id makes one."),
                 "fields": {
                     "type": "object",

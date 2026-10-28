@@ -82,6 +82,26 @@ pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize
     asked.clamp(1, fit)
 }
 
+/// The header's entries in rows: each component on its own, and each run
+/// of controller-only entries (buttons) together.
+pub(crate) fn header_rows(header: &[Arc<Instance>]) -> Vec<&[Arc<Instance>]> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for (at, instance) in header.iter().enumerate() {
+        if instance.component.is_some() {
+            if start < at {
+                rows.push(&header[start..at]);
+            }
+            rows.push(&header[at..=at]);
+            start = at + 1;
+        }
+    }
+    if start < header.len() {
+        rows.push(&header[start..]);
+    }
+    rows
+}
+
 impl PanelView {
     /// Draw everything.
     pub(super) fn draw(&mut self, ui: &mut Ui, host: &dyn PanelHost, out: &mut FrameOutput) {
@@ -99,10 +119,16 @@ impl PanelView {
                     .filter(|instance| instance.header)
                     .cloned()
                     .collect();
-                // One line each: a wrapped row of them would squeeze a
-                // control into what the last one left over.
-                for instance in &header {
-                    self.instance(ui, host, instance, theme, false, out);
+                // A run of buttons (entries with no component: ctl.create,
+                // ctl.invoke, ctl.run) shares one row that wraps when
+                // narrow; a component (an agent's status) has its own line.
+                for run in header_rows(&header) {
+                    match run {
+                        [one] if one.component.is_some() => {
+                            self.instance(ui, host, one, theme, false, out);
+                        }
+                        buttons => self.button_row(ui, host, buttons, theme, out),
+                    }
                 }
                 let body: Vec<Arc<Instance>> = self
                     .instances
@@ -132,6 +158,42 @@ impl PanelView {
                     }
                 }
             });
+    }
+
+    /// A row of header buttons that wraps when narrow. Each button is a
+    /// block of its own (a button, its state, its Stop), which egui can't
+    /// measure before drawing, so a block goes to the next line when the
+    /// width it took last frame doesn't fit in what is left of this one.
+    fn button_row(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        buttons: &[Arc<Instance>],
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(theme.group_gap, theme.gap);
+            let left = ui.max_rect().left();
+            for instance in buttons {
+                let id = Id::unique(("header button", &self.spec.panel_id, &instance.id));
+                let last: Option<f32> = ui.data(|data| data.get_temp(id));
+                let x = ui.cursor().min.x;
+                let room = ui.max_rect().right() - x;
+                if x > left + 0.5 && last.is_some_and(|width| width > room) {
+                    ui.end_row();
+                }
+                let width = ui
+                    .scope(|ui| self.instance(ui, host, instance, theme, false, out))
+                    .response
+                    .rect
+                    .width();
+                if last.is_none_or(|known| (known - width).abs() > 0.5) {
+                    ui.data_mut(|data| data.insert_temp(id, width));
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
     }
 
     /// One layout node; `path` names it for its view state (tabs).
@@ -539,7 +601,10 @@ impl PanelView {
                 ));
             }
             if !wanted.is_empty() {
-                ui.add_space(theme.gap);
+                // A button in the header's row sits in it as it is.
+                if !(instance.header && instance.component.is_none()) {
+                    ui.add_space(theme.gap);
+                }
                 ui.vertical(|ui| {
                     for at in wanted {
                         let attached = &instance.packs[at];
@@ -625,6 +690,7 @@ impl PanelView {
                 });
             }
             out.invokes.extend(output.invoke);
+            out.stops.extend(output.stop);
             out.runs.extend(output.run.map(|run| RunRequest {
                 component: instance.id.clone(),
                 ..run

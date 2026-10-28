@@ -2,6 +2,7 @@
 //! item. They show state, never act: a Run button is `ctl.run`'s.
 
 use egui::{Sense, Ui, vec2};
+use panel_spec::action::{self, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::Value;
 
@@ -13,6 +14,10 @@ use crate::views::item_title;
 
 /// What a command that has never run says.
 pub const NEVER_RUN: &str = "Never run";
+/// What a command running now says.
+pub const RUNNING: &str = "Running…";
+/// What a command waiting for its approval says.
+pub const WAITING: &str = "Waiting for approval";
 
 /// `view.agent_status`: an agent's state, as a badge and a line.
 pub struct AgentStatus;
@@ -29,12 +34,28 @@ fn text<'a>(item: &'a SliceItem, names: &[&str]) -> Option<&'a str> {
 }
 
 /// A colored dot and `word`, as a badge.
-fn badge(ui: &mut Ui, theme: &Theme, word: &str) {
+fn badge(ui: &mut Ui, theme: &Theme, word: &str) -> egui::Response {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
         ui.painter()
             .circle_filled(rect.center(), 5.0, theme.status(word));
-        ui.label(egui::RichText::new(word).color(theme.status(word)));
+        ui.label(egui::RichText::new(word).color(theme.status(word)))
+    })
+    .inner
+}
+
+/// A command's live state as its status line: a spinner while it starts
+/// or runs, a caption while it waits for its approval.
+fn live_line(ui: &mut Ui, theme: &Theme, state: &ActionState) {
+    ui.horizontal(|ui| {
+        let text = match state {
+            ActionState::Waiting => WAITING,
+            _ => {
+                crate::controls::spinner(ui, theme.body_size + 2.0, theme.pending);
+                RUNNING
+            }
+        };
+        ui.label(egui::RichText::new(text).color(theme.status(state.word())));
     });
 }
 
@@ -67,11 +88,23 @@ impl ViewComponent for AgentStatus {
             return ViewResponse::default();
         };
         let theme = cx.theme;
-        let status = text(item, &["status", "state"]).unwrap_or("unknown");
+        // What its buttons started on this panel says what it is doing now.
+        let agent = item.key.strip_prefix("agent/").unwrap_or(&item.key);
+        let actions = cx.host.actions();
+        let working = actions
+            .iter()
+            .find(|action| action.state.is_live() && action.key.agent_id() == Some(agent));
+        let status = match working {
+            Some(_) => "working",
+            None => text(item, &["status", "state"]).unwrap_or("unknown"),
+        };
+        let now = working
+            .map(|action| format!("Working on {}", action.key.items.join(", ")))
+            .or_else(|| text(item, &["now", "activity"]).map(str::to_owned));
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(format!("{}:", item_title(item))).color(theme.text));
             badge(ui, theme, status);
-            if let Some(now) = text(item, &["now", "activity"]) {
+            if let Some(now) = now {
                 ui.label(
                     egui::RichText::new(now)
                         .size(theme.caption_size)
@@ -140,9 +173,22 @@ impl ViewComponent for Command {
             let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
             ui.painter().galley(rect.min, galley, theme.text_secondary);
         }
-        match last_status(item) {
-            Some(status) => badge(ui, theme, status),
-            None => {
+        let actions = cx.host.actions();
+        let reported = action::find(&actions, &ActionKey::command(&item.key));
+        match (reported.map(|action| &action.state), last_status(item)) {
+            (Some(state), _) if state.is_live() => live_line(ui, theme, state),
+            // Ended a moment ago: how, with why it failed on hover.
+            (Some(state), _) => {
+                let why = match state {
+                    ActionState::Failed { reason } => reason.as_str(),
+                    _ => state.word(),
+                };
+                badge(ui, theme, state.word()).on_hover_text(why);
+            }
+            (None, Some(status)) => {
+                badge(ui, theme, status);
+            }
+            (None, None) => {
                 ui.label(egui::RichText::new(NEVER_RUN).color(theme.text_tertiary));
             }
         }

@@ -9,7 +9,7 @@
 //! itself.
 
 use panel_spec::slice::{ModelSlice, Mutation, ViewState};
-use panel_spec::{Binding, Origin, PanelError};
+use panel_spec::{ActionKey, Binding, Origin, PanelError};
 
 use crate::pack::{InvokeRequest, RunRequest};
 use crate::view::{SurfacePlacement, ViewHost};
@@ -65,6 +65,9 @@ pub struct FrameOutput {
     pub invokes: Vec<InvokeRequest>,
     /// Commands to run (behind the host's approvals), from a button press.
     pub runs: Vec<RunRequest>,
+    /// Buttons' work to stop (a Stop pressed beside a running button), by
+    /// key.
+    pub stops: Vec<ActionKey>,
     /// Bindings with a heavy transform to start, from a Refresh press.
     pub refreshes: Vec<RefreshRequest>,
     /// Things the panel dropped or refused: a pack output outside its

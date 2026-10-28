@@ -226,3 +226,51 @@ fn a_runs_end_closes_only_its_own_preview_and_answers_keep_their_fingerprint() {
         matches!(&media[..], [(_, MediaArrival::Track(asked, _))] if asked.sha256.as_deref() == Some("t"))
     );
 }
+
+fn action(item: &str, state: panel_spec::ActionState) -> Action {
+    Action {
+        key: panel_spec::ActionKey::agent("artist", vec![item.to_owned()], None),
+        state,
+        title: "artist".to_owned(),
+        since_ms: 1,
+    }
+}
+
+#[test]
+fn a_buttons_end_shows_briefly_from_when_it_was_first_seen() {
+    use panel_spec::ActionState::{Done, Running};
+    let mut panels = Panels::default();
+    let told = |actions| PanelEvent::Actions {
+        panel: "a".to_owned(),
+        actions,
+    };
+    panels.apply(told(vec![action("sprite/frog", Running)]));
+    let first = panels.actions["a"][0].1;
+    // Told again unchanged, it keeps when it was first seen.
+    panels.apply(told(vec![action("sprite/frog", Running)]));
+    assert_eq!(panels.actions["a"][0].1, first);
+    panels.apply(told(vec![
+        action("sprite/frog", Done),
+        action("sprite/beetle", Running),
+    ]));
+    let ended = panels.actions["a"][0].1;
+    let (shown, next) = panels.shown_actions("a", ended);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(next, Some(BRIEF));
+    // Later, only what still goes shows, and nothing is waited for.
+    let (shown, next) = panels.shown_actions("a", ended + BRIEF);
+    assert_eq!(shown, vec![action("sprite/beetle", Running)]);
+    assert_eq!(next, None);
+    assert_eq!(panels.shown_actions("zz", ended), (Vec::new(), None));
+    // Two ended: the soonest to go is waited for.
+    panels.apply(told(vec![
+        action("sprite/frog", Done),
+        action("sprite/beetle", Done),
+    ]));
+    let later = panels.actions["a"][1].1;
+    let (_, next) = panels.shown_actions("a", later + Duration::from_secs(1));
+    assert!(next.unwrap() <= BRIEF - Duration::from_secs(1));
+    // A panel no longer listed loses its states.
+    panels.apply(PanelEvent::Listed(vec![hosted("b")]));
+    assert!(panels.actions.is_empty());
+}

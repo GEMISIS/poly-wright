@@ -2982,6 +2982,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "image",
+ "panel-egui",
  "panel-spec",
  "polywright-audio",
  "polywright-context",

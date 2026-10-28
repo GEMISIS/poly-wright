@@ -130,6 +130,12 @@ pub trait ModelInfo {
         Vec::new()
     }
 
+    /// The agents a panel's buttons may start, by id, or `None` when the
+    /// model doesn't know them (the buttons' agents go unchecked then).
+    fn agents(&self) -> Option<Vec<String>> {
+        None
+    }
+
     /// Whether the item `key` exists.
     fn item_exists(&self, key: &str) -> bool {
         self.item_kind(key).is_some()
@@ -156,6 +162,8 @@ pub struct MemoryModel {
     pub items: BTreeMap<String, String>,
     /// Existing panels: id → title.
     pub panels: BTreeMap<String, String>,
+    /// The agents, once any is added.
+    pub agents: Option<Vec<String>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -183,6 +191,12 @@ impl MemoryModel {
         self.panels.insert(id.to_owned(), title.to_owned());
         self
     }
+
+    /// With the agent `id`: the model then knows its agents.
+    pub fn with_agent(mut self, id: &str) -> Self {
+        self.agents.get_or_insert_with(Vec::new).push(id.to_owned());
+        self
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -208,6 +222,10 @@ impl ModelInfo for MemoryModel {
             .iter()
             .map(|(id, title)| (id.clone(), title.clone()))
             .collect()
+    }
+
+    fn agents(&self) -> Option<Vec<String>> {
+        self.agents.clone()
     }
 }
 
@@ -254,6 +272,7 @@ mod tests {
     #[test]
     fn provided_methods_and_the_memory_model() {
         assert_eq!(Bare.panels(), vec![]);
+        assert_eq!(Bare.agents(), None);
         assert!(!Bare.item_exists("sprite/hero"));
         assert_eq!(Bare.near_kinds("sprit"), vec!["sprite"]);
         assert_eq!(Bare.near_items("sprite/hro"), vec!["sprite/hero"]);
@@ -281,5 +300,8 @@ mod tests {
         assert!(model.item_exists("sprite/hero"));
         assert_eq!(model.item_keys(), vec!["loose", "sprite/hero"]);
         assert_eq!(model.panels(), vec![("p".to_owned(), "P".to_owned())]);
+        assert_eq!(model.agents(), None);
+        let model = model.with_agent("artist").with_agent("coder");
+        assert_eq!(model.agents().unwrap(), ["artist", "coder"]);
     }
 }

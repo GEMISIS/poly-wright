@@ -237,6 +237,27 @@ fn save_item_is_a_tool_the_project_agent_calls() {
 }
 
 #[test]
+fn a_command_item_is_the_project_agents_to_make_but_no_other_core_kind() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(
+                json!({"title": "Run tests", "argv": ["cargo", "test"], "category": "check"}),
+            ),
+            ..saving("command", "test")
+        })
+        .unwrap();
+    assert!(said.contains("command/test"), "{said}");
+    let made = load(&unit, "command/test");
+    assert_eq!(made.fields["argv"], json!(["cargo", "test"]));
+    for core in ["task", "agent", "panel", "decision", "conversation"] {
+        let refused = unit.service.save_item(&saving(core, "x")).unwrap_err();
+        assert!(refused.starts_with("There is no project kind"), "{refused}");
+    }
+}
+
+#[test]
 fn what_cannot_be_saved_says_why_and_writes_nothing() {
     let unit = story();
     let refused = |args: SaveItemArgs| unit.service.save_item(&args).unwrap_err();

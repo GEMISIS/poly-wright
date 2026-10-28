@@ -15,7 +15,8 @@
 //!   only change what its component is bound to: each item it writes is
 //!   one the slice shows, and it creates only items of the bound kind;
 //! - an agent request needs a pack that may invoke, and a run request a
-//!   pack that may run, naming a `command` item.
+//!   pack that may run, naming a `command` item; a stop needs a pack that
+//!   may do either.
 //!
 //! The store re-checks every mutation against the edit policy; this is the
 //! panel's half.
@@ -155,6 +156,18 @@ pub fn enforce(
                 format!(
                     "{} may not run {:?}: only a pack that runs commands may, and only a command item",
                     spec.id, run.command
+                ),
+            )
+            .at(at(panel, instance, &spec.id)),
+        );
+    }
+    if let Some(stop) = output.stop.take_if(|_| !spec.may_run && !spec.may_invoke) {
+        errors.push(
+            PanelError::new(
+                ErrorCode::MutationNotPermitted,
+                format!(
+                    "{} may not stop {:?}: only a pack that runs commands or asks agents may",
+                    spec.id, stop.target
                 ),
             )
             .at(at(panel, instance, &spec.id)),

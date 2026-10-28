@@ -16,6 +16,7 @@
 //! [`open`], [`hash`] and [`mod@pointer`] modules are shared by the crates
 //! built on this one.
 
+pub mod action;
 pub mod binding;
 pub mod catalog;
 pub mod error;
@@ -38,6 +39,7 @@ pub mod yaml;
 #[cfg(test)]
 mod fixture_tests;
 
+pub use action::{Action, ActionKey, ActionState, ActionTarget};
 pub use binding::{Binding, ItemRef, Source, TransformStep};
 pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
 pub use error::{ErrorCode, PanelError, Where};

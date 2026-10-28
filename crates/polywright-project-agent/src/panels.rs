@@ -177,7 +177,11 @@ impl Service {
         // Read just now: gone since, it reads as an empty spec, refused below.
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let spec = panel_spec::yaml::parse_panel(&text).map_err(|error| error.message)?;
-        let errors = panel_spec::validate::validate(&spec, &Catalog::builtin(), self.model());
+        let errors = panel_spec::validate::validate(
+            &spec,
+            &Catalog::builtin(),
+            &crate::known_agents::KnownAgents::new(self.model(), self.button_agents()),
+        );
         match errors.as_slice() {
             [] => Ok(file.title),
             errors => {
