@@ -320,7 +320,7 @@ impl Service {
         }
         // What it staged goes with it: nothing it did lands.
         let staged = polywright_context::stage::StagedRun::new(&self.project.root, &record.id.0);
-        if let Some(Err(error)) = staged.map(|staged| staged.clear()) {
+        if let Err(error) = staged.clear() {
             tracing::warn!(%error, "a task's staged outputs could not be removed");
         }
     }

@@ -294,9 +294,7 @@ impl Service {
     /// goes wrong stops the rest: it is a note.
     pub(crate) fn place_run(&self, run: &str, conversation: Option<&ConversationId>) -> Settled {
         let mut settled = Settled::default();
-        let Some(staged) = StagedRun::new(&self.project.root, run) else {
-            return settled;
-        };
+        let staged = StagedRun::new(&self.project.root, run);
         let entries = match staged.entries() {
             Ok(entries) => entries,
             Err(error) => {
@@ -329,8 +327,10 @@ impl Service {
                 } => self.place_record(*record, fed.map(|fed| *fed), (actor, origin), &mut settled),
             }
         }
-        for question in &settled.asked {
-            self.ask_duplicate(conversation, question);
+        if let Some(conversation) = conversation {
+            for question in &settled.asked {
+                self.ask_duplicate(conversation, question);
+            }
         }
         if let Err(error) = staged.clear() {
             tracing::warn!(%error, %run, "a placed run's staged folder could not be removed");
@@ -577,10 +577,7 @@ impl Service {
     }
 
     /// Ask `question` in `conversation`.
-    fn ask_duplicate(&self, conversation: Option<&ConversationId>, question: &Question) {
-        let Some(id) = conversation else {
-            return;
-        };
+    fn ask_duplicate(&self, id: &ConversationId, question: &Question) {
         let mut state = self.state();
         let conversation = crate::turn::conversation(&mut state, id);
         self.post(

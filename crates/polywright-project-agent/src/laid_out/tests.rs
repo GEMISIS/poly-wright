@@ -161,3 +161,36 @@ fn nothing_is_attached_for_a_task_that_failed_wrote_nothing_or_can_t_be_read() {
     assert_eq!(keep(&unit, TaskStatus::Succeeded).len(), 1);
     assert!(level(&dir).parts.is_empty());
 }
+
+#[test]
+fn the_projects_record_is_the_base_and_what_cant_be_staged_is_said() {
+    let (unit, dir) = rig(None);
+    // The project's model has the level too: the map is laid over it.
+    let mut level = made(&dir)
+        .load_item(&key("level/frozen-spring"))
+        .unwrap()
+        .unwrap();
+    level
+        .fields
+        .insert("name".to_string(), serde_json::json!("Frozen"));
+    unit.rig.store.inner.save_item(&level).unwrap();
+    write(&unit, &dir, &[("art/levels/frozen-spring-map.json", MAP)]);
+    assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
+    assert_eq!(self::level(&dir).fields["name"], "Frozen");
+    // Staged changes that can't be read.
+    let staged = polywright_context::stage::staged_dir(&unit.service.project.root).join("task_1");
+    std::fs::remove_dir_all(&staged).unwrap();
+    std::fs::create_dir_all(staged.join("proposals.jsonl")).unwrap();
+    let notes = keep(&unit, TaskStatus::Succeeded);
+    assert!(
+        notes[0].starts_with("PolyWright couldn't read the items"),
+        "{notes:?}"
+    );
+    // Or written.
+    block_staged(&unit, "task_1");
+    let notes = keep(&unit, TaskStatus::Succeeded);
+    assert!(
+        notes[0].starts_with("PolyWright couldn't record level/frozen-spring"),
+        "{notes:?}"
+    );
+}

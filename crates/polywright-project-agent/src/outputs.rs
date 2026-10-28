@@ -183,14 +183,7 @@ impl Service {
             workspace,
             store: FsStateStore::new(&workspace.dir),
             project: self.store.as_ref(),
-            staged: match StagedRun::new(&self.project.root, &record.id.0) {
-                Some(staged) => staged,
-                None => {
-                    let problem = format!("{} can't name a staged run", record.id.0);
-                    result.notes.push(problem);
-                    return Kept::default();
-                }
-            },
+            staged: StagedRun::new(&self.project.root, &record.id.0),
             added,
             catalog,
             registry,

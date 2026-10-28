@@ -1647,7 +1647,7 @@ pub(crate) fn made(dir: &Path) -> polywright_context::backend::MemoryItems {
     use polywright_context::testing::Seed;
     let root = dir.parent().unwrap().parent().unwrap().join("demo");
     let task = dir.file_name().unwrap().to_string_lossy().into_owned();
-    let staged = polywright_context::stage::StagedRun::new(&root, &task).unwrap();
+    let staged = polywright_context::stage::StagedRun::new(&root, &task);
     let workspace = polywright_core::store::FsStateStore::new(dir);
     let items = crate::place::overlaid(&workspace, &workspace, &staged).unwrap();
     let made = polywright_context::backend::MemoryItems::default();

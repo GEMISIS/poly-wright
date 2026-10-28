@@ -45,7 +45,6 @@ fn proposal(mutation: Mutation) -> Envelope {
 
 fn stage(unit: &Unit, staged: Staged) {
     StagedRun::new(&unit.service.project.root, RUN)
-        .unwrap()
         .stage(&staged)
         .unwrap();
 }
@@ -286,7 +285,7 @@ fn an_answered_card_makes_what_the_user_chose() {
 fn records_land_whole_or_merge_with_what_changed_meanwhile() {
     let unit = unit();
     let root = unit.service.project.root.clone();
-    let staged = StagedRun::new(&root, RUN).unwrap();
+    let staged = StagedRun::new(&root, RUN);
     let by = || {
         (
             agent(),
@@ -389,7 +388,7 @@ fn records_land_whole_or_merge_with_what_changed_meanwhile() {
 #[test]
 fn a_merged_record_that_cant_be_saved_is_a_note() {
     let unit = unit();
-    let staged = StagedRun::new(&unit.service.project.root, RUN).unwrap();
+    let staged = StagedRun::new(&unit.service.project.root, RUN);
     let fed = load(&unit, "shot/opening").unwrap();
     let mut ours = fed.clone();
     ours.fields.insert("title".to_owned(), json!(5));
@@ -407,7 +406,9 @@ fn a_merged_record_that_cant_be_saved_is_a_note() {
 
 #[test]
 fn the_three_way_merge_keeps_each_sides_own_changes() {
-    let base = load(&unit(), "shot/opening").unwrap();
+    let mut base = load(&unit(), "shot/opening").unwrap();
+    base.parts
+        .push(part("frame", "art/shots/a.png", "image/png", b"a"));
     // Ours removes a field theirs left alone; both change nothing else.
     let mut ours = base.clone();
     ours.fields.remove("title");
@@ -423,7 +424,7 @@ fn the_three_way_merge_keeps_each_sides_own_changes() {
 fn staged_changes_that_cant_be_read_or_cleared_are_said() {
     use std::os::unix::fs::PermissionsExt;
     let unit = unit();
-    let staged = StagedRun::new(&unit.service.project.root, RUN).unwrap();
+    let staged = StagedRun::new(&unit.service.project.root, RUN);
     std::fs::create_dir_all(staged.dir().join("proposals.jsonl")).unwrap();
     let settled = unit.service.place_run(RUN, None);
     assert!(settled.notes[0].starts_with("PolyWright couldn't read what the run staged"));
@@ -518,6 +519,34 @@ fn a_landed_task_places_what_it_staged_and_its_undo_puts_it_back() {
     // Undone again, nothing is left to undo.
     unit.service.unplace_task(&mut record);
     assert_eq!(record.result.as_ref().unwrap().notes.len(), 1);
+    // Held, but on a field nobody else changed: code settles it.
+    let store = unit.service.model();
+    let now = load(&unit, "character/mira").unwrap().version;
+    store
+        .apply(Envelope::new(
+            Mutation::SetField {
+                item: "character/mira".to_owned(),
+                path: "/role".to_owned(),
+                value: json!("lead"),
+            },
+            Actor::User,
+            Origin::System,
+        ))
+        .unwrap();
+    let age = Mutation::SetField {
+        item: "character/mira".to_owned(),
+        path: "/age".to_owned(),
+        value: json!(9),
+    };
+    propose(&unit, proposal(age).base(now), Placement::Direct);
+    let before = record.result.as_ref().unwrap().notes.len();
+    unit.service.place_task(&mut record);
+    assert_eq!(
+        record.result.as_ref().unwrap().notes.len(),
+        before,
+        "settled by code"
+    );
+    assert_eq!(load(&unit, "character/mira").unwrap().fields["age"], 9);
     // A placement changed again since stays, and says so.
     propose(
         &unit,
@@ -566,4 +595,26 @@ fn task_record(id: &str) -> TaskRecord {
         resolves: None,
         ambiguous: false,
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_tasks_staged_outputs_go_with_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let unit = unit();
+    let record = task_record(RUN);
+    propose(
+        &unit,
+        proposal(title("shot/opening", "x")),
+        Placement::Direct,
+    );
+    let staged = StagedRun::new(&unit.service.project.root, RUN);
+    let parent = staged.dir().parent().unwrap().to_path_buf();
+    // One that can't be removed is only logged.
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    unit.service.close_workspace(&record);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(staged.dir().exists());
+    unit.service.close_workspace(&record);
+    assert!(!staged.dir().exists());
 }

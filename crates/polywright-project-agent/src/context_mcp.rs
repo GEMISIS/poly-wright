@@ -304,8 +304,7 @@ impl Run {
     /// The run `site` names, or why it can't be worked on.
     pub(crate) fn open(site: &ContextSite) -> Result<Self, PanelError> {
         let problem = |message: String| PanelError::new(ErrorCode::MutationNotPermitted, message);
-        let staged = StagedRun::new(&site.project, &site.run)
-            .ok_or_else(|| problem(format!("{:?} names no run", site.run)))?;
+        let staged = StagedRun::new(&site.project, &site.run);
         let desk = staged
             .desk()
             .map_err(|error| problem(format!("this run's desk can't be read: {error}")))?

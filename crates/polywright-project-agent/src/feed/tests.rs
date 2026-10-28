@@ -124,7 +124,6 @@ fn task() -> TaskId {
 
 fn desk_of(unit: &Unit) -> Option<polywright_context::stage::RunDesk> {
     StagedRun::new(&unit.service.project.root, &task().0)
-        .unwrap()
         .desk()
         .unwrap()
 }
@@ -189,17 +188,7 @@ fn an_agent_that_works_on_no_items_gets_nothing_and_a_bad_run_is_only_logged() {
     );
     assert_eq!(desk_of(&unit), None);
     assert!(graph.get("mcp_servers").is_none());
-    let bad = TaskId("../x".to_owned());
     let mut context = Vec::new();
-    unit.service.give_context(
-        &bad,
-        (&artist(), &args),
-        std::path::Path::new("/c"),
-        &mut context,
-        &mut graph,
-    );
-    assert!(graph.get("mcp_servers").is_none());
-    assert!(context.is_empty());
     // A desk that can't be written.
     let staged = polywright_context::stage::staged_dir(&unit.service.project.root);
     std::fs::create_dir_all(staged.parent().unwrap()).unwrap();

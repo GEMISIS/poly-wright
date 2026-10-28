@@ -193,12 +193,27 @@ pub struct StagedRun {
 }
 
 impl StagedRun {
-    /// The staged folder of `run` in the project at `root`; `None` when
-    /// `run` can't name a folder.
-    pub fn new(root: &Path, run: &str) -> Option<Self> {
-        is_record_id(run).then(|| Self {
-            dir: staged_dir(root).join(run),
-        })
+    /// The staged folder of `run` in the project at `root`, named after
+    /// it: a run id is safe as a file name, and any other character (a
+    /// separator, a dot) becomes `_`, so the folder is always in
+    /// [`STAGED_DIR`].
+    pub fn new(root: &Path, run: &str) -> Self {
+        let name: String = run
+            .chars()
+            .map(
+                |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    true => c,
+                    false => '_',
+                },
+            )
+            .collect();
+        let name = match is_record_id(&name) {
+            true => name,
+            false => "_".to_owned(),
+        };
+        Self {
+            dir: staged_dir(root).join(name),
+        }
     }
 
     /// Its folder.
@@ -380,8 +395,11 @@ mod tests {
     #[test]
     fn a_runs_desk_and_changes_are_kept_until_cleared() {
         let temp = tempfile::tempdir().unwrap();
-        assert_eq!(StagedRun::new(temp.path(), "../x"), None);
-        let run = StagedRun::new(temp.path(), "r1").unwrap();
+        // A name that isn't a run id stays inside the staged folder.
+        let odd = StagedRun::new(temp.path(), "../x");
+        assert_eq!(odd.dir(), temp.path().join(".polywright/local/staged/___x"));
+        assert!(StagedRun::new(temp.path(), "").dir().ends_with("staged/_"));
+        let run = StagedRun::new(temp.path(), "r1");
         assert_eq!(run.dir(), temp.path().join(".polywright/local/staged/r1"));
         assert_eq!(run.desk().unwrap(), None);
         assert_eq!(run.entries().unwrap(), []);
@@ -424,13 +442,9 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0], proposal());
         assert_eq!(entries[0].key(), "shot/a");
-        match &entries[1] {
-            Staged::Record { record, fed, .. } => {
-                assert_eq!(record.fields["title"], "two");
-                assert_eq!(fed.as_ref().unwrap().fields["title"], "fed");
-            }
-            other => panic!("{other:?}"),
-        }
+        let second = serde_json::to_value(&entries[1]).unwrap();
+        assert_eq!(second["record"]["fields"]["title"], "two");
+        assert_eq!(second["fed"]["fields"]["title"], "fed");
         let keys: Vec<String> = run
             .records()
             .unwrap()
@@ -448,7 +462,7 @@ mod tests {
     #[test]
     fn a_desk_or_changes_that_cant_be_read_say_so() {
         let temp = tempfile::tempdir().unwrap();
-        let run = StagedRun::new(temp.path(), "r1").unwrap();
+        let run = StagedRun::new(temp.path(), "r1");
         std::fs::create_dir_all(run.dir().join(PROPOSALS_FILE)).unwrap();
         std::fs::write(run.dir().join(DESK_FILE), "{").unwrap();
         assert!(run.desk().is_err());
@@ -462,13 +476,13 @@ mod tests {
         );
         assert!(run.replace(&[]).is_err());
         // A file where the folder should be can't be removed as one.
-        let other = StagedRun::new(temp.path(), "r2").unwrap();
+        let other = StagedRun::new(temp.path(), "r2");
         std::fs::write(other.dir(), "x").unwrap();
         assert!(other.clear().is_err());
         // Nor can a marker that is a file be kept out of git.
         let blocked = tempfile::tempdir().unwrap();
         std::fs::write(blocked.path().join(crate::MARKER_DIR), "x").unwrap();
-        let run = StagedRun::new(blocked.path(), "r1").unwrap();
+        let run = StagedRun::new(blocked.path(), "r1");
         assert!(run.write_desk(&RunDesk::default()).is_err());
     }
 }

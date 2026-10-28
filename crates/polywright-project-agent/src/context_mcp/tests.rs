@@ -83,7 +83,6 @@ impl Fixture {
         };
         edit(&mut desk);
         StagedRun::new(self.root(), &desk.run)
-            .unwrap()
             .write_desk(&desk)
             .unwrap();
         desk
@@ -92,7 +91,6 @@ impl Fixture {
     /// What the run staged.
     pub(crate) fn staged(&self) -> Vec<Staged> {
         StagedRun::new(self.root(), &self.site.run)
-            .unwrap()
             .entries()
             .unwrap()
     }
@@ -174,9 +172,11 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
          {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n\
          {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}\n\
          {\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"what\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"describe_catalog\",\"arguments\":{}}}\n\
          not json\n",
     );
-    assert_eq!(answers.len(), 6, "a notification is not answered");
+    assert_eq!(answers.len(), 7, "a notification is not answered");
+    assert_eq!(answers[5]["result"]["isError"], false);
     assert_eq!(answers[0]["result"]["protocolVersion"], PROTOCOL);
     assert_eq!(answers[0]["result"]["serverInfo"]["name"], SERVER);
     assert_eq!(answers[1]["result"], json!({}));
@@ -189,7 +189,7 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
     assert_eq!(names, tool_names(Access::Propose));
     assert_eq!(answers[3]["error"]["code"], -32602);
     assert_eq!(answers[4]["error"]["code"], -32601);
-    assert_eq!(answers[5]["error"]["code"], -32700);
+    assert_eq!(answers[6]["error"]["code"], -32700);
     // A slice run is given its reads and its one write.
     f.desk(|desk| {
         desk.slice = Some(SliceScope {
@@ -272,11 +272,7 @@ fn reads_describe_find_and_pin_what_the_run_saw() {
     );
     let (item, _) = f.call("read_item", json!({"item": "character/mira"}));
     assert_eq!(item["item"]["version"], 1);
-    let desk = StagedRun::new(f.root(), "task_1")
-        .unwrap()
-        .desk()
-        .unwrap()
-        .unwrap();
+    let desk = StagedRun::new(f.root(), "task_1").desk().unwrap().unwrap();
     assert_eq!(desk.fed.get("character/mira"), Some(&1), "pinned");
     assert_eq!(
         f.refused("read_item", json!({"item": "nope"})),
@@ -330,7 +326,7 @@ fn a_run_with_no_desk_or_a_store_that_cant_be_read_is_refused() {
     let answer = call(&bad, "find_items", &json!({}));
     assert_eq!(answer["isError"], true);
     // A desk that doesn't parse.
-    let staged = StagedRun::new(f.root(), "task_1").unwrap();
+    let staged = StagedRun::new(f.root(), "task_1");
     std::fs::create_dir_all(staged.dir()).unwrap();
     std::fs::write(staged.dir().join("run.json"), "{").unwrap();
     assert_eq!(f.refused("find_items", json!({})), "MutationNotPermitted");
@@ -354,6 +350,17 @@ fn a_run_with_no_desk_or_a_store_that_cant_be_read_is_refused() {
 fn proposals_are_judged_at_once_and_staged_with_their_base() {
     let f = fixture();
     f.desk(|_| {});
+    // A record PolyWright staged is no proposal to judge.
+    let fed = Run::open(&f.site).unwrap();
+    let opening = fed
+        .store
+        .backend()
+        .load_item(&ItemKey::parse("shot/opening").unwrap())
+        .unwrap()
+        .unwrap();
+    fed.staged
+        .stage_record(opening, None, Actor::System, Origin::System)
+        .unwrap();
     let (made, error) = f.call(
         "propose_create",
         json!({"kind": "shot", "id": "close-up", "fields": {"title": "Close"}, "note": "a close-up"}),
@@ -373,8 +380,8 @@ fn proposals_are_judged_at_once_and_staged_with_their_base() {
     );
     assert!(!error, "{fed}");
     let staged = f.staged();
-    assert_eq!(staged.len(), 3);
-    let Staged::Proposal { envelope, note, .. } = &staged[0] else {
+    assert_eq!(staged.len(), 4);
+    let Staged::Proposal { envelope, note, .. } = &staged[1] else {
         panic!("{staged:?}")
     };
     assert_eq!(note, "a close-up");
@@ -392,7 +399,7 @@ fn proposals_are_judged_at_once_and_staged_with_their_base() {
             id: "task_1".to_owned()
         }
     );
-    let Staged::Proposal { envelope, .. } = &staged[2] else {
+    let Staged::Proposal { envelope, .. } = &staged[3] else {
         panic!()
     };
     assert_eq!(envelope.base_version, Some(1), "the fed version");
@@ -423,7 +430,7 @@ fn proposals_are_judged_at_once_and_staged_with_their_base() {
         "SchemaViolation"
     );
     assert_eq!(f.refused("propose_create", json!({})), "SchemaViolation");
-    assert_eq!(f.staged().len(), 3, "nothing refused is staged");
+    assert_eq!(f.staged().len(), 4, "nothing refused is staged");
 }
 
 #[test]
@@ -571,10 +578,7 @@ fn staging_that_cant_be_written_or_read_is_refused() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     f.desk(|_| {});
-    let dir = StagedRun::new(f.root(), "task_1")
-        .unwrap()
-        .dir()
-        .to_path_buf();
+    let dir = StagedRun::new(f.root(), "task_1").dir().to_path_buf();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let blocked = f.refused(
         "propose_set_field",

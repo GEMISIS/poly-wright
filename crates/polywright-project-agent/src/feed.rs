@@ -292,8 +292,7 @@ impl Service {
         access: Access,
     ) -> Result<(), String> {
         let root = &self.project.root;
-        let staged = StagedRun::new(root, &desk.run)
-            .ok_or_else(|| format!("{:?} can't name a run", desk.run))?;
+        let staged = StagedRun::new(root, &desk.run);
         staged.write_desk(desk).map_err(|error| error.to_string())?;
         let site = ContextSite {
             project: root.clone(),

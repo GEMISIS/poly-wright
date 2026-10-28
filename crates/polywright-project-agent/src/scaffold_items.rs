@@ -65,9 +65,7 @@ impl Service {
             Err(problem) => return result.notes.push(problem),
         };
         let store = FsStateStore::new(&workspace.dir);
-        let Some(staged) = StagedRun::new(&self.project.root, &record.id.0) else {
-            return;
-        };
+        let staged = StagedRun::new(&self.project.root, &record.id.0);
         let mut made = Made::default();
         match crate::place::overlaid(self.store.as_ref(), &store, &staged) {
             Ok(items) => {

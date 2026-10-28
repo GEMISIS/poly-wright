@@ -372,6 +372,18 @@ mod tests {
         let path = ProjectPath::new("art/a.png").unwrap();
         // With no copy of its own, a file is the project's.
         assert_eq!(rehearsal.read_file(&path).unwrap(), Some(image_png()));
+        let mine = leviath_core::mime::sha256_hex(b"mine");
+        rehearsal.put_blob(&mine, b"mine").unwrap();
+        assert_eq!(
+            rehearsal.load_blob(&mine).unwrap().as_deref(),
+            Some(&b"mine"[..])
+        );
+        rehearsal.save_mime_rows(&toml::Table::new()).unwrap();
+        let memo = env(Mutation::RegisterType {
+            kind: "memo".to_owned(),
+            definition: json!({"id": "memo", "name": "Memo"}),
+        });
+        assert!(rehearse(p.store.backend(), None, &[memo])[0].is_ok());
         let id = KindId::new("shot").unwrap();
         assert!(rehearsal.load_items(&id).unwrap().is_empty());
         rehearsal.delete_kind(&id, WriteToken::new()).unwrap();
