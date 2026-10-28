@@ -143,8 +143,9 @@ pub fn from_text(text: &str) -> Result<PanelFile, PanelError> {
             .and_then(|v| v.as_str())
             .map(str::to_string)
     };
-    let id = field("panel_id")
-        .ok_or_else(|| PanelError::Format("missing field `panel_id`".to_string()))?;
+    // A pipeui document a builder still writes names itself by `id`.
+    let named = field("panel_id").or_else(|| field("id").filter(|_| is_pipeui(&document)));
+    let id = named.ok_or_else(|| PanelError::Format("missing field `panel_id`".to_string()))?;
     if !valid_panel_id(&id) {
         return Err(PanelError::Id(id));
     }
@@ -338,6 +339,9 @@ mod tests {
             ..panel("null")
         };
         assert_eq!(from_text(&to_text(&null)).unwrap().id, "null");
+        let legacy = from_text(r#"{"pipeui": 1, "id": "old"}"#).unwrap();
+        assert_eq!(legacy.id, "old", "a builder's pipeui document names itself");
+        assert!(from_text(r#"{"id": "old"}"#).is_err());
         let titled = from_text("panel_id: a\n").unwrap();
         assert_eq!(
             (titled.title, titled.description),

@@ -14,6 +14,7 @@ fn mutation(seq: u64, mutation: Mutation, origin: Origin, effects: usize) -> Ent
         origin,
         effects: vec![mutation.clone(); effects],
         mutation,
+        commit: None,
         inverse: Vec::new(),
         keys: vec!["note/a".to_owned()],
         kinds: Vec::new(),
