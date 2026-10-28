@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use crate::binding::{Binding, Source};
 use crate::catalog::{Catalog, ComponentSpec, PackSpec};
 use crate::error::{ErrorCode, PanelError, Where};
 use crate::model::ModelInfo;
@@ -465,6 +466,9 @@ impl Check<'_> {
                 None
             }
         };
+        if let (Some(component), Some(binding)) = (component, &instance.bind) {
+            self.extras(component, binding, &at.clone().binding("bind"));
+        }
         if let (Some(component), Some(resolved)) = (component, &resolved) {
             self.fits(component, resolved, &at.clone().binding("bind"));
         }
@@ -484,6 +488,54 @@ impl Check<'_> {
                 ),
                 at.clone(),
             );
+        }
+    }
+
+    /// The binding's extras (`cells_from: grid`, `part: layout`), which
+    /// reach `component` as props: each must be a prop it declares, and fit
+    /// that prop's schema. A named binding's extras are its own.
+    fn extras(&mut self, component: &ComponentSpec, binding: &Binding, at: &Where) {
+        let named = match &binding.source {
+            Source::Named(name) => self.spec.bindings.get(name),
+            _ => None,
+        };
+        let declared = component.props.get("properties").and_then(Value::as_object);
+        let names: Vec<&str> = declared
+            .map(|map| map.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        for (key, value) in binding
+            .props
+            .iter()
+            .chain(named.iter().flat_map(|b| &b.props))
+        {
+            let Some(schema) = declared.and_then(|map| map.get(key)) else {
+                let takes = match names.is_empty() {
+                    true => "takes no props".to_owned(),
+                    false => format!("takes {}", names.join(", ")),
+                };
+                self.push(
+                    PanelError::new(
+                        ErrorCode::SchemaViolation,
+                        format!(
+                            "{} has no prop {key:?} for a binding to set; it {takes}",
+                            component.id
+                        ),
+                    )
+                    .actual(key.clone())
+                    .suggest(suggest::near(key, &names)),
+                    at.clone(),
+                );
+                continue;
+            };
+            for problem in schema::validate(schema, value) {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::SchemaViolation,
+                        format!("{key}{}: {}", problem.pointer, problem.message),
+                    ),
+                    at.clone(),
+                );
+            }
         }
     }
 

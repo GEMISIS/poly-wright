@@ -19,7 +19,7 @@ fn anchors_aliases_and_merge_keys() {
         Source::Item(ItemRef::Key("game.sprite/hero".into()))
     );
     assert_eq!(bind.asset.as_deref(), Some("frames"));
-    assert_eq!(bind.props["frame"], json!("selected"));
+    assert!(bind.props.is_empty());
     assert_eq!(
         spec.components[2].bind,
         Some(spec.bindings["sprite"].clone())

@@ -644,6 +644,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
         attached: &attached,
         decls: &no_decls,
         binding: None,
+        props: crate::tests::no_props(),
         playback: Default::default(),
     };
     assert_eq!(cx.state_key(), "list/ctl.select");

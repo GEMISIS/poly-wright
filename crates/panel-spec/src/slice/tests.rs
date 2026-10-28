@@ -25,6 +25,12 @@ fn every_mutation() -> Vec<Mutation> {
             slot: slot(),
             path: "a.png".into(),
         },
+        Mutation::SetPartValue {
+            item: item(),
+            slot: slot(),
+            path: "/tiles/0".into(),
+            value: json!("GG.G"),
+        },
         Mutation::AddLink {
             from: item(),
             link: "l".into(),
@@ -112,13 +118,13 @@ fn mutations_know_their_kind_and_subject() {
     assert_eq!(kinds, MutationKind::ALL.to_vec());
     let subjects: Vec<&str> = all.iter().map(Mutation::subject).collect();
     assert_eq!(subjects[0], "k");
-    assert_eq!(subjects[7], "k");
-    assert_eq!(subjects[9], "k/2");
+    assert_eq!(subjects[8], "k");
+    assert_eq!(subjects[10], "k/2");
     assert!(
         subjects
             .iter()
             .enumerate()
-            .all(|(i, s)| matches!(i, 0 | 7 | 9) || *s == "k/1")
+            .all(|(i, s)| matches!(i, 0 | 8 | 10) || *s == "k/1")
     );
     for (mutation, kind) in all.iter().zip(MutationKind::ALL) {
         let value = serde_json::to_value(mutation).unwrap();
@@ -132,7 +138,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 10);
+    assert_eq!(authored.len(), 11);
 }
 
 #[test]

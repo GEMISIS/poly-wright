@@ -15,7 +15,8 @@
 //! The extras: `asset: <slot>` narrows an item (or each item) to one of its
 //! parts; `transform: [tf.ocr, { tf: tf.thumbnail, size: 64 }]` pipes the
 //! result through catalogued transforms; any other key is a prop handed to
-//! the component as written (`frame: selected`, `cells_from: grid`).
+//! the component as written (`cells_from: grid`, `part: layout`), one the
+//! component must declare: validation refuses any other.
 //!
 //! An item reference is a literal `kind/id` key or `$name`, a declared
 //! selection.

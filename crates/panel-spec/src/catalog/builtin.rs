@@ -162,12 +162,14 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.tile_grid",
-            "A tile map: cells drawn from linked tiles",
+            "A tile map: cells drawn from linked tiles, from a grid field or a JSON part",
             one_of(vec![Shape::Grid, record()]),
             object(
                 json!({
                     "cell_size": {"type": "integer", "minimum": 1},
                     "cells_from": {"type": "string"},
+                    "part": {"type": "string"},
+                    "legend": {"type": "object"},
                     "tiles_via_link": {"type": "string"},
                     "tile_asset": {"type": "string"}
                 }),

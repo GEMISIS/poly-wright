@@ -131,6 +131,7 @@ fn a_pack_that_does_nothing_draws_nothing_and_emits_nothing() {
                 attached: &attached,
                 decls: &decls,
                 binding: None,
+                props: crate::tests::no_props(),
                 playback: Default::default(),
             };
             let slice = ModelSlice::Pending;

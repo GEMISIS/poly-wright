@@ -6,6 +6,7 @@ use panel_spec::{Binding, EditPolicy, ItemRef, Source};
 use super::*;
 use crate::tests::{FakeHost, item, pack_cx, panel_harness, view_of};
 use crate::theme::Theme;
+use panel_spec::slice::Mutation;
 
 fn level(policy: EditPolicy) -> ModelSlice {
     let mut one = item("level", "one", json!({"cells": [[0, 1], [null, 0]]}));
