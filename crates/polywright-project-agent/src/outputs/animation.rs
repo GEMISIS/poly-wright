@@ -9,7 +9,12 @@
 //! as the part's picture rules say ([`super::cutout`]), and put in its
 //! place: a state drawn whole takes the frame count drawn, keeping its old
 //! frame wherever a new one is missing; a frame drawn alone replaces that
-//! one; a state none of whose frames came back keeps all it had. Each
+//! one; a state none of whose frames came back keeps all it had. A frame
+//! neither drawn nor had is no frame: the index lists the frames there are,
+//! never a blank in its place, and the state, short of frames, is redrawn
+//! for the ones it lacks, once ([`Landed::short`]). A frame that is the
+//! same file as an earlier one of its state is no new frame either (a keep
+//! step that saved the last picture again). Each
 //! missing frame is a note. A planned state with no frame at all (a worker
 //! drew another state's frames in its place, or left the state out, and
 //! the run said it succeeded) is left out of the index, said so plainly,
@@ -21,6 +26,7 @@
 //! didn't succeed has it removed too ([`clear`]).
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
 use image::RgbaImage;
@@ -76,10 +82,20 @@ struct Drawn {
 }
 
 /// The pictures staged in the copy at `dir` that `job` planned, fitted to
-/// `rules`; what else is there, or failed, is said on `notes`.
+/// `rules`; what else is there, or failed, is said on `notes`. A frame
+/// whose file is the same picture as an earlier frame of its state is no
+/// new frame (a keep step that saved the last picture again when no new
+/// one was drawn), so it is left out and said.
 fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<String>) -> Drawn {
     let mut found = Drawn::default();
-    for (name, read) in staged(dir) {
+    let mut staged = staged(dir);
+    // Frames in their order, so the first of two alike is the one kept.
+    staged.sort_by_key(|(name, _)| {
+        let frame = AnimationJob::unstage(&format!("{STAGING}/{name}")).flatten();
+        (frame, name.clone())
+    });
+    let mut seen: BTreeMap<(String, Vec<u8>), String> = BTreeMap::new();
+    for (name, read) in staged {
         let path = format!("{STAGING}/{name}");
         let planned = match AnimationJob::unstage(&path) {
             // The key pose it kept, and the frame before one redrawn
@@ -98,6 +114,18 @@ fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<Stri
                 "{path} was left out: this task drew no such frame."
             ));
             continue;
+        }
+        if let (Some(Some((state, _))), Ok(bytes)) = (AnimationJob::unstage(&path), &read) {
+            match seen.entry((state, bytes.clone())) {
+                Entry::Occupied(first) => {
+                    notes.push(format!(
+                        "{path} is the same picture as {}, so it wasn't kept as a new frame.",
+                        first.get()
+                    ));
+                    continue;
+                }
+                Entry::Vacant(first) => drop(first.insert(path.clone())),
+            }
         }
         let fitted = read
             .map_err(|error| error.to_string())
@@ -130,25 +158,31 @@ pub(crate) struct Landed {
     /// The planned states that got no frame at all, which the index leaves
     /// out (or keeps as they were).
     pub(crate) undrawn: Vec<String>,
+    /// The planned states that got some frames but fewer than planned, each
+    /// with how many it has (`2 of 4 frames`): the index lists the frames
+    /// it has, never a blank in place of one it lacks.
+    pub(crate) short: Vec<(String, String)>,
 }
 
+/// What [`place`] put: how many frames, the planned states that got none,
+/// and those that got fewer than planned, with how many they have.
+type Placed = (usize, Vec<String>, Vec<(String, String)>);
+
 /// Put what was `drawn` in `animation` as `job` planned it; a note on
-/// `notes` for each frame that wasn't. How many frames were drawn, and the
-/// planned states none of whose frames was.
+/// `notes` for each frame that wasn't.
 fn place(
     animation: &mut Animation,
     (job, spec): (&AnimationJob, &AnimationSpec),
     mut drawn: Drawn,
     notes: &mut Vec<String>,
-) -> (usize, Vec<String>) {
+) -> Placed {
     if drawn.key.is_some() {
         animation.key = drawn.key.take();
     } else if job.key == KeyPose::Draw {
         notes.push("The key pose wasn't drawn, so the part keeps the one it had.".to_owned());
     }
-    let (width, height) = spec.frame_dimensions().unwrap_or((1, 1));
     let mut placed = 0;
-    let mut undrawn = Vec::new();
+    let (mut undrawn, mut short) = (Vec::new(), Vec::new());
     for plan in &job.states {
         let new: Vec<u32> = plan
             .frames
@@ -167,30 +201,42 @@ fn place(
         let strip = animation.strip(&plan.name, spec);
         let had = strip.frames.len();
         // A state drawn whole has the frames it was drawn with; one drawn
-        // a frame at a time keeps the rest.
+        // a frame at a time keeps the rest. A frame that is neither drawn
+        // nor had is no frame: the state is that much shorter, never
+        // padded with a blank picture.
         let length = match plan.whole() {
             true => plan.count as usize,
             false => had.max(plan.count as usize),
         };
-        strip.frames.truncate(length);
-        strip.frames.resize(length, RgbaImage::new(width, height));
+        let mut frames: Vec<Option<RgbaImage>> = strip.frames.drain(..).map(Some).collect();
+        frames.resize(length, None);
+        let mut lacks = Vec::new();
         for n in &plan.frames {
+            let at = *n as usize - 1;
             match drawn.frames.remove(&(plan.name.clone(), *n)) {
                 Some(picture) => {
-                    strip.frames[*n as usize - 1] = picture;
+                    frames[at] = Some(picture);
                     placed += 1;
                 }
-                None => {
-                    let left = match (*n as usize) <= had {
-                        true => "it keeps the frame it had",
-                        false => "it is blank",
-                    };
-                    notes.push(format!("{} frame {n} wasn't drawn, so {left}.", plan.name));
-                }
+                None if frames[at].is_some() => notes.push(format!(
+                    "{} frame {n} wasn't drawn, so it keeps the frame it had.",
+                    plan.name
+                )),
+                None => lacks.push(n.to_string()),
             }
         }
+        strip.frames = frames.into_iter().flatten().collect();
+        if !lacks.is_empty() {
+            let (has, of) = (strip.frames.len(), plan.count);
+            notes.push(format!(
+                "{} frame {} wasn't drawn, so the state has {has} of its {of} frames.",
+                plan.name,
+                lacks.join(", ")
+            ));
+            short.push((plan.name.clone(), format!("{has} of {of} frames")));
+        }
     }
-    (placed, undrawn)
+    (placed, undrawn, short)
 }
 
 impl crate::service::Service {
@@ -241,7 +287,7 @@ impl crate::service::Service {
             }
         };
         let mut animation = files::read(dir, &item, &slot.name, spec);
-        let (placed, undrawn) = place(&mut animation, (job, spec), drawn, notes);
+        let (placed, undrawn, short) = place(&mut animation, (job, spec), drawn, notes);
         let kind = key.kind.as_str();
         let layout = landing.catalog.get(kind).and_then(|def| def.layout.clone());
         let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
@@ -257,14 +303,38 @@ impl crate::service::Service {
             false => "",
         };
         let left_out = left_out(job, &undrawn);
+        let fewer = fewer(job, &short);
         record(landing, key.clone(), item, notes).then(|| Landed {
             line: format!(
                 "Kept as {key}: {placed} of the {planned} frames planned, with the \
-                 index.{new_key}{left_out}"
+                 index.{new_key}{left_out}{fewer}"
             ),
             key,
             undrawn,
+            short,
         })
+    }
+}
+
+/// What a kept animation's line says of the states of `job` that came back
+/// `short` of frames: how many each has, and that the rest are drawn on
+/// their own, once; or, for a redraw, that they stay missing.
+fn fewer(job: &AnimationJob, short: &[(String, String)]) -> String {
+    let has: Vec<String> = short
+        .iter()
+        .map(|(state, has)| format!("{state} has {has}"))
+        .collect();
+    match (has.is_empty(), job.redraw.is_some()) {
+        (true, _) => String::new(),
+        (false, false) => format!(
+            " Only what came back is indexed: {}; the frames missing are being drawn on \
+             their own, once.",
+            has.join(", ")
+        ),
+        (false, true) => format!(
+            " Only what came back is indexed: {}; the frames missing stay missing.",
+            has.join(", ")
+        ),
     }
 }
 

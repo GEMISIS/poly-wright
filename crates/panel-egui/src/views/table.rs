@@ -195,6 +195,8 @@ impl ViewComponent for Table {
             return ViewResponse::default();
         };
         let theme = cx.theme;
+        let kept = super::with_extensions(items, props);
+        let items = kept.as_slice();
         if items.is_empty() {
             states::empty(ui, theme, cx.empty_hint);
             return ViewResponse::default();

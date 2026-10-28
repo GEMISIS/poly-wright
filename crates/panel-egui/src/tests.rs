@@ -111,6 +111,8 @@ pub(crate) struct FakeHost {
     pub actions: Vec<panel_spec::Action>,
     /// Where each agent stands by its newest task.
     pub agents: BTreeMap<String, panel_spec::ActionState>,
+    /// The title of each agent's newest task.
+    pub agent_tasks: BTreeMap<String, String>,
     /// Why each agent that can't run can't.
     pub unavailable: BTreeMap<String, String>,
     /// The pictures views drew, as `item@slot`, in order.
@@ -299,6 +301,10 @@ impl ViewHost for FakeHost {
 
     fn agent_state(&self, agent: &str) -> Option<panel_spec::ActionState> {
         self.agents.get(agent).cloned()
+    }
+
+    fn agent_last_task(&self, agent: &str) -> Option<String> {
+        self.agent_tasks.get(agent).cloned()
     }
 
     fn agent_unavailable(&self, agent: &str) -> Option<String> {

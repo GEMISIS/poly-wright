@@ -26,6 +26,31 @@ fn an_item_is_called_by_its_title_like_field_else_its_id() {
 }
 
 #[test]
+fn a_list_of_files_keeps_only_the_extensions_its_prop_names() {
+    // Live run 6's Godot Build listed the art and the music among the code.
+    let files = vec![
+        item(
+            "file",
+            "scripts/player.gd",
+            json!({"path": "scripts/player.gd"}),
+        ),
+        item("file", "art/frog.png", json!({"path": "art/frog.png"})),
+        item("file", "scenes/main.tscn", json!({"name": "MAIN.TSCN"})),
+        item("file", "README", json!({})),
+    ];
+    let keys =
+        |kept: Vec<SliceItem>| -> Vec<String> { kept.into_iter().map(|item| item.key).collect() };
+    let none = serde_json::Map::new();
+    assert_eq!(with_extensions(&files, &Props::new(&none)).len(), 4);
+    let code = json!({"extensions": ["gd", ".TSCN"]});
+    let code = code.as_object().unwrap();
+    assert_eq!(
+        keys(with_extensions(&files, &Props::new(code))),
+        ["file/scripts/player.gd", "file/scenes/main.tscn"]
+    );
+}
+
+#[test]
 fn part_statuses_read_in_words() {
     assert_eq!(part_status_text(PartStatus::Made), "made");
     assert_eq!(part_status_text(PartStatus::Missing), "not made yet");

@@ -6,7 +6,10 @@
 //! (an editor shows a state the kind declares and the index lacks as an
 //! empty one). Each state left out is then drawn again by the same agent,
 //! on the same item and part, through the per-state dispatch
-//! ([`AnimationAsk::state`]), at the same budget, once:
+//! ([`AnimationAsk::state`]), at the same budget, once. So is a state that
+//! came back short of frames (two of its four): the index lists the frames
+//! it has, and its redraw draws only those it lacks, keeping the rest
+//! ([`AnimationAsk::missing`]):
 //!
 //! ```mermaid
 //! flowchart LR
@@ -17,7 +20,8 @@
 //! ```
 //!
 //! A redraw is marked on its job ([`Redraw`]) and is never redrawn: a state
-//! it hands back no frame of stays missing, and its task says so. States
+//! it hands back no frame of stays missing, one it leaves short stays
+//! short, and its task says so. States
 //! left out together are redrawn one after another, never side by side, as
 //! each rewrites the part's sheet and index.
 //!
@@ -55,6 +59,24 @@ pub(crate) struct Undrawn {
     pub(crate) item: Option<ItemKey>,
     /// The states, in the order planned.
     pub(crate) states: Vec<String>,
+    /// The planned states that got fewer frames than planned, each with
+    /// how many it has (`2 of 4 frames`), in the order planned: each is
+    /// redrawn for the frames it lacks, keeping those it has.
+    pub(crate) short: Vec<(String, String)>,
+}
+
+impl Undrawn {
+    /// Every state owed frames: those with none, then those short of some.
+    fn owed(&self) -> Vec<String> {
+        let short = self.short.iter().map(|(state, _)| state.clone());
+        self.states.iter().cloned().chain(short).collect()
+    }
+}
+
+/// Why a state is held when its one redraw left it short of frames still:
+/// how many it has (`has`).
+pub(crate) fn still_short(has: &str) -> String {
+    format!("it has {has}; the rest didn't come back, even on its one redraw")
 }
 
 /// Why a redraw (`job`) of `target`'s part failed: it handed back no frame
@@ -141,17 +163,19 @@ impl Service {
         };
         let part = self.media_part(&record.id);
         let (queue, of) = match &job.redraw {
-            None if record.status == TaskStatus::Succeeded => {
-                (undrawn.states.clone(), record.id.clone())
-            }
+            None if record.status == TaskStatus::Succeeded => (undrawn.owed(), record.id.clone()),
             None => return,
             Some(redraw) if record.status == TaskStatus::Cancelled => {
-                let mut stopped = undrawn.states.clone();
+                let mut stopped = undrawn.owed();
                 stopped.extend(redraw.then.iter().cloned());
                 return self.hold_states(part.as_deref(), &stopped, STOPPED);
             }
             Some(redraw) => {
                 self.hold_states(part.as_deref(), &undrawn.states, NOT_AGAIN);
+                for (state, has) in &undrawn.short {
+                    let held = std::slice::from_ref(state);
+                    self.hold_states(part.as_deref(), held, &still_short(has));
+                }
                 (redraw.then.clone(), redraw.of.clone())
             }
         };
@@ -209,11 +233,14 @@ impl Service {
         args.items = plan.from.iter().map(ToString::to_string).collect();
         args.target = Some(item.to_string());
         args.slot = Some(job.slot.clone());
+        // Only the frames the state lacks: none at all draws it whole, a
+        // state short of frames keeps those it has and gets the rest.
         args.animation = Some(AnimationAsk {
             state: Some(state.to_string()),
-            frame: None,
+            missing: true,
             budget: job.budget,
             redraw: Some(redraw),
+            ..AnimationAsk::default()
         });
         if let Some(part) = part {
             return self.launch_part(part, args, definition, Vec::new());

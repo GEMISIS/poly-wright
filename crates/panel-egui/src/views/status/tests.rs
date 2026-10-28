@@ -68,6 +68,23 @@ fn an_agent_shows_where_its_newest_task_leaves_it() {
     badge.hover();
     harness.run_ok();
     assert!(harness.query_by_label_contains("no model").is_some());
+    // Which task failed is said: live run 6's Characters panel showed the
+    // artist failed for a tileset's task.
+    let mut bench = ViewBench::new(agent(json!({"name": "Maker"})));
+    let failed = ActionState::Failed {
+        reason: "no model".into(),
+    };
+    bench.host.agents.insert("maker".into(), failed);
+    bench
+        .host
+        .agent_tasks
+        .insert("maker".into(), "Slice: tileset/pond".into());
+    let harness = view_harness(AgentStatus, bench, size());
+    assert!(
+        harness
+            .query_by_label("Slice: tileset/pond failed")
+            .is_some()
+    );
     // With no task, what the item says: an agent still being set up.
     let harness = view_harness(
         AgentStatus,

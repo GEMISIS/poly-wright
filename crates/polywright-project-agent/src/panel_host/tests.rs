@@ -541,17 +541,53 @@ fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
     assert_eq!(going.title, "coder on brand_asset/shore");
     let started = unit.rig.backend.started();
     assert_eq!(started.len(), 1, "a double click starts one");
-    let scope = started[0]
+    // With no slot, the item is what it works from, not a fence.
+    let scoped = started[0]
+        .context
+        .iter()
+        .any(|(name, _)| name == crate::feed::SCOPE);
+    assert!(!scoped);
+    assert!(
+        started[0]
+            .instructions
+            .contains("Work from brand_asset/shore"),
+        "{}",
+        started[0].instructions
+    );
+    assert!(started[0].instructions.contains("Redo it"));
+    // With a slot, an agent that makes the kind remakes that part only:
+    // the scope says so.
+    let maker = polywright_core::specialist::ProjectSpecialist {
+        produces: vec![polywright_core::kind::KindRef {
+            kind: polywright_core::kind::KindId::new("brand_asset").unwrap(),
+            slot: None,
+        }],
+        ..crate::tests::routing::mine("brand-maker", Vec::new(), false)
+    };
+    unit.rig.store.inner.save_specialist(&maker).unwrap();
+    let part = InvokeAsk {
+        agent: "brand-maker".to_owned(),
+        slot: Some("content".to_owned()),
+        ..fixed.clone()
+    };
+    service.panel(PanelCommand::Invoke {
+        panel: "brand-assets".to_owned(),
+        ask: part,
+    });
+    let backend = &unit.rig.backend;
+    wait_until("the part's task to start", &mut || {
+        backend.started().len() == 2
+    });
+    let scope = backend.started()[1]
         .context
         .iter()
         .find(|(name, _)| name == crate::feed::SCOPE)
+        .map(|(_, scope)| scope.clone())
         .expect("the scope goes with it");
     assert!(
-        scope.1.contains("Change only brand_asset/shore"),
-        "{}",
-        scope.1
+        scope.contains("Change only brand_asset/shore's content"),
+        "{scope}"
     );
-    assert!(started[0].instructions.contains("Redo it"));
     // Another context goes on its own.
     let logo = InvokeAsk {
         items: vec!["brand_asset/logo".to_owned()],

@@ -412,6 +412,12 @@ fn a_store_tells_a_validator_what_an_agent_handles_and_what_a_file_is() {
     assert_eq!(p.store.item_part_mime("character/mira", "nope"), None);
     assert_eq!(p.store.item_part_mime("character/zed", "sheet"), None);
     assert_eq!(p.store.item_part_mime("zed", "sheet"), None);
+    // The item part a project file is.
+    assert_eq!(
+        p.store.file_part("art/mira.png"),
+        Some(("character/mira".to_owned(), "sheet".to_owned()))
+    );
+    assert_eq!(p.store.file_part("art/zed.png"), None);
     // An agent's kinds, as its record lists them: by kind and part, or
     // by kind alone.
     let agent = record(

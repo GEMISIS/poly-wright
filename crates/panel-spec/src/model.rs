@@ -174,6 +174,13 @@ pub trait ModelInfo {
         None
     }
 
+    /// The item part that holds the project file `path` (relative to the
+    /// project), as the item's key and the part's slot, when an item's part
+    /// does: a sprite sheet a character item owns, say.
+    fn file_part(&self, _path: &str) -> Option<(String, String)> {
+        None
+    }
+
     /// Kind ids near `id`, nearest first.
     fn near_kinds(&self, id: &str) -> Vec<String> {
         suggest::near_owned(id, &self.kind_ids())
@@ -201,6 +208,8 @@ pub struct MemoryModel {
     pub item_parts: BTreeMap<(String, String), String>,
     /// What each agent reads and makes, by its id.
     pub agent_kinds: BTreeMap<String, AgentKinds>,
+    /// The item part each project file is, by its path.
+    pub file_parts: BTreeMap<String, (String, String)>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -247,6 +256,13 @@ impl MemoryModel {
             .insert((key.to_owned(), slot.to_owned()), mime.to_owned());
         self
     }
+
+    /// With the project file `path` held in `slot` of the item `key`.
+    pub fn with_file_part(mut self, path: &str, key: &str, slot: &str) -> Self {
+        self.file_parts
+            .insert(path.to_owned(), (key.to_owned(), slot.to_owned()));
+        self
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -286,6 +302,10 @@ impl ModelInfo for MemoryModel {
 
     fn agent_kinds(&self, id: &str) -> Option<AgentKinds> {
         self.agent_kinds.get(id).cloned()
+    }
+
+    fn file_part(&self, path: &str) -> Option<(String, String)> {
+        self.file_parts.get(path).cloned()
     }
 }
 
@@ -335,6 +355,7 @@ mod tests {
         assert_eq!(Bare.agents(), None);
         assert_eq!(Bare.item_part_mime("sprite/hero", "sheet"), None);
         assert_eq!(Bare.agent_kinds("painter"), None);
+        assert_eq!(Bare.file_part("art/hero.png"), None);
         assert!(!Bare.item_exists("sprite/hero"));
         assert_eq!(Bare.near_kinds("sprit"), vec!["sprite"]);
         assert_eq!(Bare.near_items("sprite/hro"), vec!["sprite/hero"]);
@@ -351,7 +372,12 @@ mod tests {
             )
             .with_item("sprite/hero")
             .with_item("loose")
-            .with_panel("p", "P");
+            .with_panel("p", "P")
+            .with_file_part("art/hero.png", "sprite/hero", "sheet");
+        assert_eq!(
+            model.file_part("art/hero.png"),
+            Some(("sprite/hero".to_owned(), "sheet".to_owned()))
+        );
         let sprite = model.kind("sprite").unwrap();
         assert_eq!(sprite.parts["sheet"], "image/*");
         assert_eq!(sprite.links["frames"].target.as_deref(), Some("frame"));

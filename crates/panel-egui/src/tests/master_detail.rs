@@ -352,6 +352,9 @@ fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
             agent: "brand-asset-maker".into(),
             prompt: "Make it bluer".into(),
             items: vec![LOGO.into()],
+            // The detail view is bound to the picked asset: its button is
+            // about that one.
+            only: true,
             region: None,
             halo: None,
             ..Default::default()

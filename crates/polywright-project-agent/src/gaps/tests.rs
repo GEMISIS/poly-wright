@@ -612,6 +612,80 @@ fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
     );
 }
 
+#[test]
+fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() {
+    // Live run 6: the frog's idle came back with 2 of its 4 frames, and
+    // setting up said nothing of it.
+    use polywright_context::testing::Seed;
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    for kind in crate::tests::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    let animated = |id: &str, states: serde_json::Value| {
+        let index = serde_json::json!({"frame_size": "4x4", "fps": 8, "states": states});
+        let path = format!("art/heroes/{id}/sprite.json");
+        let bytes = index.to_string().into_bytes();
+        std::fs::create_dir_all(rig.project.root.join(format!("art/heroes/{id}"))).unwrap();
+        std::fs::write(rig.project.root.join(&path), &bytes).unwrap();
+        let mut hero = crate::tests::kinds::item(&format!("hero/{id}"));
+        let sprite = crate::tests::kinds::part("sprite", &path, "application/json", &bytes);
+        hero.parts = vec![sprite];
+        rig.store.inner.save_item(&hero).unwrap();
+    };
+    // The knight's idle is short; a state the kind doesn't declare isn't
+    // counted, and its walk is left out of its index: its own states.
+    animated(
+        "knight",
+        serde_json::json!([
+            {"name": "idle", "frames": [{"file": "i1.png"}]},
+            {"name": "jump", "frames": [{"file": "j1.png"}]}
+        ]),
+    );
+    // The squire's walk has all its frames.
+    let walk = serde_json::json!([{"name": "walk", "frames": [
+        {"file": "w1.png"}, {"file": "w2.png"}, {"file": "w3.png"}
+    ]}]);
+    animated("squire", walk);
+    let unit = rig.unit();
+    let short = unit.service.subjects(None).short;
+    assert_eq!(
+        short,
+        [(
+            "hero/knight".to_string(),
+            "sprite".to_string(),
+            "has 1 of 2 idle frames".to_string()
+        )]
+    );
+    // With a button that makes the part, it is not made yet; else said.
+    let spec = panel_spec::yaml::parse_panel(LEVEL_AUDIO).unwrap();
+    let specs = vec![(spec, LEVEL_AUDIO.to_string())];
+    let subjects = Subjects {
+        short: vec![
+            (
+                "level/two".to_string(),
+                "tilemap".to_string(),
+                "has 1 of 2 idle frames".to_string(),
+            ),
+            (
+                "hero/knight".to_string(),
+                "sprite".to_string(),
+                "has 1 of 2 idle frames".to_string(),
+            ),
+        ],
+        ..Subjects::default()
+    };
+    assert_eq!(
+        gaps(&subjects, &specs, &BTreeMap::new()),
+        [
+            "level/two's tilemap has 1 of 2 idle frames; the rest is not made yet: Make it in \
+             Level Audio.",
+            "hero/knight's sprite has 1 of 2 idle frames.",
+        ]
+    );
+}
+
 /// Live run 5's Level Audio, cut to its buttons: Remake on the picked
 /// sound effect's audio, Recompose on the picked level's music, and one on
 /// one level by key, for any part.
@@ -703,4 +777,36 @@ fn the_notice_says_what_is_uncovered_apart_from_what_is_not_made_yet() {
         said(&[unmade]),
         format!("Not made yet, each with the button in its panel that makes it:\n- {unmade}")
     );
+    let absent = "scripts/a.gd:2 names res://a.png, which isn't in the project, and nothing \
+                  like it is: have its agent make it, or ask the coder to stop loading it.";
+    assert_eq!(
+        said(&[absent]),
+        format!(
+            "The project's code names files that aren't there, so it can't load them, each \
+             with its fix:\n- {absent}"
+        )
+    );
+}
+
+#[test]
+fn a_file_the_project_s_code_names_that_isn_t_there_is_a_gap() {
+    // Live run 6's frog: its script loaded a sheet by a name its artist
+    // never landed it at.
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(
+        root.join("scripts/player.gd"),
+        "const S := \"res://art/frog.png\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("art/frog-sprite.png"), "png").unwrap();
+    let unit = rig.unit();
+    let subjects = unit.service.subjects(None);
+    let line = "scripts/player.gd:1 names res://art/frog.png, which isn't in the project: \
+                art/frog-sprite.png is the file like it that is; ask the coder to load that one.";
+    assert_eq!(subjects.missing, [line]);
+    let lines = gaps(&subjects, &[], &BTreeMap::new());
+    assert!(lines.contains(&line.to_string()), "{lines:?}");
 }

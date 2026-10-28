@@ -155,10 +155,33 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
     names
 }
 
+/// The key a stage of a graph PolyWright builds itself sets (`true`) to
+/// keep exactly the tools it lists: [`with_context_tools`] gives it none of
+/// the store's. For a step its prompt defines in full, such as an
+/// animation's frame loop, where the store's tools are
+/// only something to wander off into: live run 6's keep step spent its
+/// turns reading the catalog and items "looking for the loop-back edge".
+/// Leviath knows no such key, so it is taken off before the graph is sent
+/// ([`unmark`]).
+pub const OWN_TOOLS: &str = "polywright_own_tools";
+
+/// `graph` without the [`OWN_TOOLS`] marks: what Leviath is sent.
+pub fn unmark(graph: &mut Value) {
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for stage in stages
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        stage.remove(OWN_TOOLS);
+    }
+}
+
 /// `graph` with the store's tools for a run with `access`: the server,
 /// started as `program` for `site`, beside any it declares; each tool
 /// allowed without asking (the desk is the fence) and given to every
-/// stage that already calls tools, but an output stage. A stage given no
+/// stage that already calls tools, but an output stage and one marked to
+/// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
 /// tools (a media model's, which takes none) stays as it is. A stage that
 /// names some of the store's tools gets only those of them.
 pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite, access: Access) {
@@ -176,12 +199,14 @@ pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite,
         graph["tool_permissions"][name] = json!("allow");
     }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    for stage in stages.filter(|stage| stage["mode"] != "output") {
+    let open = |stage: &&mut Value| stage["mode"] != "output" && stage[OWN_TOOLS] != true;
+    for stage in stages.filter(open) {
         let tools = stage.get_mut("tools").and_then(Value::as_array_mut);
         if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
             give(tools, &names);
         }
     }
+    unmark(graph);
 }
 
 /// A stage's `tools` with the store's tools `names` (those the run was

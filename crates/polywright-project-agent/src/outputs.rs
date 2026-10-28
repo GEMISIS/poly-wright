@@ -206,10 +206,12 @@ impl Service {
                 Some(drawn) => Undrawn {
                     item: Some(drawn.key.clone()),
                     states: drawn.undrawn.clone(),
+                    short: drawn.short.clone(),
                 },
                 None => Undrawn {
                     item: plan.target.clone(),
                     states: job.states.iter().map(|plan| plan.name.clone()).collect(),
+                    short: Vec::new(),
                 },
             });
             kept.extend(drawn.map(|drawn| drawn.line));

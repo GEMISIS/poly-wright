@@ -224,9 +224,10 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         answer: Answer::Option(0),
     });
 
-    // The items are saved at once; all of the code starts as one task, with
-    // its wiring and the smoke commands; the media's agent isn't there,
-    // which is said, and the rest go on.
+    // The items are saved at once; the media's agent isn't there, which is
+    // said, and the rest go on: all of the code starts as one task, once
+    // the media is over, with its wiring, the smoke commands, what the
+    // media didn't make and the items' values.
     let code = h.task_started();
     let coder = started(&h, &code);
     assert_eq!(coder.specialist, "coder");
@@ -234,7 +235,14 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
     for part in [
         "Goal 1: The level and its spawn point.\nThe files it makes: src/level.js.",
         "Then wire them together: Load the slime's sprite in the level.",
-        "- enemy/slime (sprite): A green slime.",
+        &format!(
+            "{}\n- enemy/slime's sprite: couldn't start: there is no agent \"ghost-artist\"",
+            crate::slice_landed::MISSING
+        ),
+        &format!(
+            "{}\n- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3",
+            crate::slice_landed::VALUES
+        ),
     ] {
         assert!(coder.instructions.contains(part), "{}", coder.instructions);
     }
@@ -244,6 +252,7 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         [
             "Goal 1 is done: The level and its spawn point. (in src/level.js)",
             "The goals are wired together: Load the slime's sprite in the level.",
+            crate::slice_build::READS_VALUES,
             "This runs and passes: node src/level.js",
         ]
     );
@@ -779,6 +788,42 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     assert_eq!(
         unit.service.piece_count(&media("shot/opening", 6), &slot),
         None
+    );
+}
+
+#[test]
+fn the_states_a_media_piece_asks_for_are_those_its_words_name() {
+    let rig = Rig::new(Vec::new());
+    for kind in super::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let media = |item: &str, slot: &str| polywright_backend::tools::SliceMedia {
+        item: item.to_owned(),
+        slot: slot.to_owned(),
+        agent: "hero-animator".to_owned(),
+        what: "The knight's walk, 3 frames.".to_owned(),
+        units: 3,
+    };
+    let walk = vec!["walk".to_owned()];
+    assert_eq!(unit.service.asked_states(&media("hero/knight", "")), walk);
+    assert_eq!(
+        unit.service.asked_states(&media("hero/knight", "sprite")),
+        walk
+    );
+    // A slot that isn't animated, a key that isn't one, a kind there
+    // isn't, and kinds that can't be read ask for every state.
+    for (item, slot) in [("hero/knight", "nope"), ("knight", ""), ("ghost/x", "")] {
+        assert!(
+            unit.service.asked_states(&media(item, slot)).is_empty(),
+            "{item}"
+        );
+    }
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .asked_states(&media("hero/knight", ""))
+            .is_empty()
     );
 }
 

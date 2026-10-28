@@ -3,8 +3,9 @@
 //! to), then each state's frames, each drawn from the key pose and the
 //! frame before it, then the index ([`super::files`]).
 //!
-//! A dispatch asks for all of an animation, one state, or one frame of one
-//! ([`AnimationAsk`]), at a budget: [`Budget::Cheap`] draws a few frames a
+//! A dispatch asks for all of an animation, some of its states, one state,
+//! or one frame of one, or only the frames its states lack, keeping the
+//! frames they have ([`AnimationAsk`]), at a budget: [`Budget::Cheap`] draws a few frames a
 //! state (a first, working version), [`Budget::Full`] as many as the part
 //! declares. Each frame's pose comes from the state's name when it is a
 //! common one (a walk's contact, passing and up poses); a state named
@@ -17,8 +18,9 @@
 //! which PolyWright puts there as `previous.png`, beside the key pose it
 //! keeps.
 //!
-//! A planned state a run hands back no frame of is redrawn on its own,
-//! once, by PolyWright ([`Redraw`]): a redraw is never redrawn again.
+//! A planned state a run hands back no frame of, or fewer frames than
+//! planned, is redrawn on its own, once, by PolyWright ([`Redraw`]), for
+//! the frames it lacks: a redraw is never redrawn again.
 
 use std::fmt::Write as _;
 
@@ -75,6 +77,16 @@ pub struct AnimationAsk {
     /// Only this state; every state when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Only these states, when there is no `state`: what this item asks
+    /// for, such as a hero's idle and hop of a kind that also declares a
+    /// walk; every state when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
+    /// Draw only the frames each state lacks, keeping the frames it has:
+    /// a state short of its frames gets the rest, one with none is drawn
+    /// whole, and one with them all is left as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     /// Only this frame of the state, counting from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u32>,
@@ -281,18 +293,23 @@ impl AnimationJob {
                 .and_then(|index| index.states.iter().find(|state| state.name == name))
                 .map(|state| state.frames.len() as u32)
         };
-        let names: Vec<String> = match &ask.state {
-            None => spec.states.iter().map(|state| state.name.clone()).collect(),
-            Some(name) if spec.state(name).is_some() || had(name).is_some() => {
-                vec![name.clone()]
-            }
-            Some(name) => {
-                let known: Vec<&str> = spec.states.iter().map(|s| s.name.as_str()).collect();
-                return Err(format!(
-                    "the animation has no state {name:?}: its states are {}",
-                    known.join(", ")
-                ));
-            }
+        let asked: Vec<String> = match &ask.state {
+            Some(name) => vec![name.clone()],
+            None => ask.states.clone(),
+        };
+        let unknown = asked
+            .iter()
+            .find(|name| spec.state(name).is_none() && had(name).is_none());
+        if let Some(name) = unknown {
+            let known: Vec<&str> = spec.states.iter().map(|s| s.name.as_str()).collect();
+            return Err(format!(
+                "the animation has no state {name:?}: its states are {}",
+                known.join(", ")
+            ));
+        }
+        let names: Vec<String> = match asked.is_empty() {
+            true => spec.states.iter().map(|state| state.name.clone()).collect(),
+            false => asked,
         };
         if ask.frame.is_some() && ask.state.is_none() {
             return Err("say which state's frame to draw again, with its frame".to_owned());
@@ -304,8 +321,16 @@ impl AnimationJob {
                 || had(&name).unwrap_or(1).max(1),
                 |declared| ask.budget.frames(declared),
             );
+            // Only what the state lacks: the frames past those it has.
+            let first = match ask.missing {
+                true => had(&name).unwrap_or(0) + 1,
+                false => 1,
+            };
+            if first > count && ask.frame.is_none() {
+                continue;
+            }
             let frames = match ask.frame {
-                None => (1..=count).collect(),
+                None => (first..=count).collect(),
                 Some(frame) => {
                     // A frame of the state as it is, which may have more or
                     // fewer frames than it declares.
@@ -333,8 +358,13 @@ impl AnimationJob {
                 poses,
             });
         }
+        if states.is_empty() {
+            return Err("every state asked for already has all its frames".to_owned());
+        }
+        // A part drawn in part keeps the key pose its other frames keep to.
+        let narrowed = ask.state.is_some() || !ask.states.is_empty() || ask.missing;
         let kept = existing.is_some_and(|index| index.key.is_some());
-        let key = match (ask.state.is_some(), kept) {
+        let key = match (narrowed, kept) {
             (true, true) => KeyPose::Keep,
             _ => KeyPose::Draw,
         };
@@ -348,7 +378,7 @@ impl AnimationJob {
             ambiguous,
             budget: ask.budget,
             rules: String::new(),
-            key_missing: ask.state.is_some() && !kept,
+            key_missing: narrowed && !kept,
             redraw: ask.redraw.clone(),
         })
     }
@@ -405,8 +435,11 @@ impl AnimationJob {
                 .iter()
                 .find(|s| s.name == plan.name)?
                 .frames;
-            let length = frames.len();
-            (length > 1).then(|| &frames[(plan.frames[0] as usize + length - 2) % length])
+            // The frame before the first drawn: the state's last before
+            // its first, and never the frame drawn itself.
+            let (length, first) = (frames.len(), plan.frames[0] as usize);
+            let before = (first + length).saturating_sub(2).checked_rem(length)?;
+            (before + 1 != first).then(|| &frames[before])
         });
         if let Some(frame) = before {
             seeds.push((format!("{STAGING}/{PREVIOUS}"), encode(frame)));

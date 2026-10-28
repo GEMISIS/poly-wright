@@ -528,6 +528,7 @@ impl Check<'_> {
         for pack in &instance.controllers {
             self.pack(pack, instance, component, resolved.as_ref(), &at);
         }
+        self.bare_frames(instance, &at);
     }
 
     /// The component's props against its schema.
@@ -718,6 +719,7 @@ impl Check<'_> {
             && attached.param_str("slice").is_none()
             && resolved.is_none();
         self.agent_fit(attached, kind.as_deref(), subjectless, at);
+        self.fenced_prompt(attached, at);
         let Some(slot) = attached.param_str("slot") else {
             return;
         };

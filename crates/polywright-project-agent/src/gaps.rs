@@ -33,7 +33,19 @@
 //!   `level/forest has no tilemap file` ([`empty_parts`]), however well a
 //!   panel would show it; and every JSON data part holds what it is for:
 //!   a tile map with only its size is a gap, said as `level/pond-hop's
-//!   tilemap has no cells` ([`crate::data_parts`]).
+//!   tilemap has no cells` ([`crate::data_parts`]); and every state an
+//!   animated part's index lists has the frames even a first, cheap
+//!   version of it draws: a frog's idle with 2 of its 4 is a gap, said
+//!   with the button that makes the rest ([`short_frames`]).
+//!
+//! - every file the project's code names is there: a sprite sheet or a
+//!   track named by a path its agent never landed at is a gap, said with
+//!   where it is named and the file like it that is
+//!   ([`crate::references`]).
+//!
+//! - every value a panel tunes is one the project's code reads: a slider
+//!   on a speed the code keeps a constant of its own for changes nothing
+//!   ([`crate::tuning`]).
 //!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
@@ -175,6 +187,17 @@ pub(crate) struct Subjects {
     /// each: `level/pond-hop's tilemap has no cells`
     /// ([`crate::data_parts::stubs`]).
     pub(crate) stubs: Vec<String>,
+    /// The animated parts of the project's own items with a state short of
+    /// frames: each item's key, the part's name, and how many frames of
+    /// which state it has (`has 2 of 4 idle frames`)
+    /// ([`Service::short_frames_of`]).
+    pub(crate) short: Vec<(String, String, String)>,
+    /// The files the project's code names that aren't there, a line each
+    /// with its fix ([`crate::references`]).
+    pub(crate) missing: Vec<String>,
+    /// The fields a panel can tune that no code of the project reads, by
+    /// kind ([`crate::tuning`]).
+    pub(crate) unread: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The pack of a Run button.
@@ -289,6 +312,22 @@ fn empty_parts(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String
         .collect()
 }
 
+/// A line for each animated part in `subjects` with a state short of
+/// frames: what it has, and the button in `specs` that makes the rest,
+/// when one does (`character/frog's sprite has 2 of 4 idle frames; the rest
+/// is not made yet: Regenerate in Characters.`).
+fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
+    let short = subjects.short.iter();
+    short
+        .map(|(item, part, has)| match maker_button(specs, item, part) {
+            Some((label, panel)) => {
+                format!("{item}'s {part} {has}; the rest{NOT_MADE}{label} in {panel}.")
+            }
+            None => format!("{item}'s {part} {has}."),
+        })
+        .collect()
+}
+
 /// The button in `specs` that makes `item`'s `part`, and its panel's
 /// title: a `ctl.invoke` whose `item` is the item's key, or a selection of
 /// its kind, and whose `slot`, when it names one, is the part.
@@ -379,7 +418,7 @@ fn cells_unread(
 /// The kind of the items `instance` in `spec` is bound to: its binding's
 /// kind, the kind of a key it names, the kind of the selection it reads,
 /// or, for a link, the kind the link points at (by `links`).
-fn bound_kind(
+pub(crate) fn bound_kind(
     spec: &PanelSpec,
     instance: &ComponentInstance,
     links: &BTreeMap<(String, String), String>,
@@ -518,7 +557,10 @@ pub(crate) fn gaps(
     }
     lines.extend(unshown);
     lines.extend(empty_parts(subjects, specs));
+    lines.extend(short_frames(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
+    lines.extend(subjects.missing.iter().cloned());
+    lines.extend(crate::tuning::untuned(subjects, specs));
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -708,6 +750,7 @@ impl Service {
             let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
             subjects.parts.insert(id.clone(), parts.collect());
             subjects.empty.extend(self.empty_parts_of(kind));
+            subjects.short.extend(self.short_frames_of(kind));
             subjects.stubs.extend(self.stub_parts_of(catalog, kind));
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();
@@ -727,8 +770,15 @@ impl Service {
                 (job.id.clone(), text.clone(), item)
             })
         });
+        let missing = crate::references::missing(&self.project.root);
+        let unread = crate::tuning::unread(&self.project.root, &self.tunable_fields());
         Subjects {
+            unread,
             kinds,
+            missing: missing
+                .iter()
+                .map(crate::references::Missing::words)
+                .collect(),
             agents: makers.iter().map(|agent| agent.id.clone()).collect(),
             makes: makers
                 .iter()
@@ -765,6 +815,44 @@ impl Service {
             }
         }
         empty
+    }
+
+    /// Each of the items of `kind` with an animated part whose index lists
+    /// a state with fewer frames than even a first, cheap version draws of
+    /// it ([`Budget::Cheap`]): by key and part, with what it has. A state
+    /// the index leaves out is not counted: an item may have only some of
+    /// its kind's states (a beetle that only walks).
+    ///
+    /// [`Budget::Cheap`]: polywright_core::kind::animation::job::Budget::Cheap
+    pub(crate) fn short_frames_of(
+        &self,
+        kind: &polywright_core::kind::KindDef,
+    ) -> Vec<(String, String, String)> {
+        use polywright_core::kind::animation::{files, job::Budget};
+        let items = self.model().backend().load_items(&kind.id);
+        let items = items.unwrap_or_default().into_iter();
+        let live = items.filter(|item| item.tombstone.is_none());
+        let mut short = Vec::new();
+        for item in live {
+            for part in &kind.parts {
+                let Some(spec) = &part.animation else {
+                    continue;
+                };
+                let index = files::load_index(&self.project.root, &item, &part.name);
+                let states = index.into_iter().flat_map(|(_, index)| index.states);
+                for state in states {
+                    let Some(declared) = spec.state(&state.name) else {
+                        continue;
+                    };
+                    let (has, wants) = (state.frames.len(), Budget::Cheap.frames(declared.frames));
+                    if has < wants as usize {
+                        let what = format!("has {has} of {wants} {} frames", state.name);
+                        short.push((item.key().to_string(), part.name.clone(), what));
+                    }
+                }
+            }
+        }
+        short
     }
 
     /// The stub data parts of the items of `kind`, a line each
@@ -878,8 +966,11 @@ impl Service {
 
     /// Say in `home` what the panels still leave uncovered.
     fn gap_notice(&self, home: &ConversationId, found: &[String]) {
+        let (absent, found): (Vec<&String>, Vec<&String>) = found
+            .iter()
+            .partition(|line| line.contains(crate::references::NOT_THERE));
         let (unmade, uncovered): (Vec<&String>, Vec<&String>) =
-            found.iter().partition(|line| line.contains(NOT_MADE));
+            found.into_iter().partition(|line| line.contains(NOT_MADE));
         let listed = |lines: &[&String]| {
             let lines: Vec<&str> = lines.iter().map(|line| line.as_str()).collect();
             lines.join("\n- ")
@@ -896,6 +987,13 @@ impl Service {
             parts.push(format!(
                 "Not made yet, each with the button in its panel that makes it:\n- {}",
                 listed(&unmade)
+            ));
+        }
+        if !absent.is_empty() {
+            parts.push(format!(
+                "The project's code names files that aren't there, so it can't load them, each \
+                 with its fix:\n- {}",
+                listed(&absent)
             ));
         }
         let text = parts.join("\n\n");

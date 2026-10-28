@@ -222,6 +222,62 @@ fn the_jobs_input_lists_the_real_items_with_their_parts() {
     );
 }
 
+#[test]
+fn the_jobs_input_says_which_of_an_item_s_values_the_code_reads() {
+    // Live run 6's playtest tuned a speed and a hop the code kept constants
+    // of its own for: the designer is told which values the code reads.
+    let rig = Rig::new(Vec::new());
+    let character: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[fields]
+type = "object"
+[fields.properties.title]
+type = "string"
+[fields.properties.move_speed]
+type = "number"
+[fields.properties.hop_strength]
+type = "number"
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&character).unwrap();
+    let frog = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog".to_string()),
+    );
+    rig.store.inner.save_item(&frog).unwrap();
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let root = rig.project.root.clone();
+    let unit = unit(rig, None);
+    // The project's code reads neither yet.
+    let input = unit.service.jobs_input().unwrap();
+    let neither = "- character/frog (values no code reads, so tune none: hop_strength, move_speed)";
+    assert!(input.ends_with(neither), "{input}");
+    std::fs::write(
+        root.join("player.gd"),
+        "var speed = fields[\"move_speed\"]\n",
+    )
+    .unwrap();
+    let input = unit.service.jobs_input().unwrap();
+    assert!(
+        input.contains(
+            "- character/frog (values the code reads: move_speed; values no code reads, so \
+             tune none: hop_strength)"
+        ),
+        "{input}"
+    );
+    let unread = unit.service.subjects(None).unread;
+    assert_eq!(
+        unread["character"].iter().collect::<Vec<_>>(),
+        ["hop_strength"]
+    );
+    // Kinds that can't be read tune nothing.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.tunable_fields().is_empty());
+}
+
 /// A plan with `items`, `code` and `media`, approved.
 fn approved(plan: serde_json::Value) -> CreationRecord {
     let done = [
@@ -662,18 +718,27 @@ fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
     let plan: SlicePlanned = serde_json::from_value(json!({
         "summary": "s",
         "code": [{"what": "c"}],
-        "media": [{"item": "a/b", "agent": "x", "what": "w"}]
+        "media": [
+            {"item": "a/b", "agent": "x", "what": "w"},
+            {"item": "a/c", "agent": "y", "what": "w"}
+        ]
     }))
     .unwrap();
     let all = pieces(&plan, false);
-    let record = CreationRecord::default();
+    let mut record = CreationRecord::default();
     let held = |piece: &Piece| piece.work == Work::Media(0);
-    let started = match step(&all, &record, &held) {
+    let started = |record: &CreationRecord| match step(&all, record, &held) {
         Step::Start(start) => start.iter().map(|piece| piece.work).collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    assert_eq!(started, vec![Work::Code]);
+    assert_eq!(started(&record), vec![Work::Media(1)]);
     assert_eq!(step(&all, &record, &|_: &Piece| true), Step::Wait);
+    // The code loads what the media landed: it waits for all of it.
+    for at in 0..2 {
+        let part = format!("{SLICE_PART}media_{at}");
+        record.slice_done.insert(part, "done".to_string());
+    }
+    assert_eq!(started(&record), vec![Work::Code]);
 }
 
 #[test]
@@ -785,6 +850,52 @@ states = [{ name = "flap", frames = 8 }]
         .map(|(_, text)| text.clone())
         .unwrap_or_default();
     assert!(brief.contains("State flap: frames 1-4 of 4."), "{brief}");
+}
+
+#[test]
+fn slice_media_draws_the_states_its_item_asks_for_not_every_state_of_its_kind() {
+    // Live run 6: one character kind declares idle, hop and walk for the
+    // frog and the beetle alike; the beetle asked for its walk and got an
+    // idle and a hop, the frog asked for idle and hop and got a walk.
+    let rig = Rig::new(Vec::new());
+    let bat: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "bat"
+name = "Bat"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+[parts.animation]
+frame_size = "4x4"
+states = [{ name = "flap", frames = 2 }, { name = "perch", frames = 2 }, { name = "dive", frames = 2 }]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&bat).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&super::animation::animator("bat"))
+        .unwrap();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![super::kinds::muse(), super::kinds::brush()]));
+    let record = approved(json!({
+        "summary": "s",
+        "media": [{"item": "bat/cave", "slot": "sprite", "agent": "bat-animator",
+                   "what": "A bat sheet with 2 dive and 2 flap frames."}]
+    }));
+    let unit = unit(rig, Some(record.clone()));
+    built(&unit, &record);
+    let started = unit.rig.backend.wait_started(1)[0].clone();
+    let brief = started
+        .context
+        .iter()
+        .find(|(name, _)| name == "animation")
+        .map(|(_, text)| text.clone())
+        .unwrap_or_default();
+    assert!(brief.contains("State flap: frames 1-2 of 2."), "{brief}");
+    assert!(brief.contains("State dive: frames 1-2 of 2."), "{brief}");
+    assert!(!brief.contains("perch"), "{brief}");
 }
 
 #[test]
@@ -1114,4 +1225,83 @@ accepts = ["application/json"]
     let lines = unit.service.laid_out_parts(&plan);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("- map/town's grid: "), "{lines:?}");
+}
+
+#[test]
+fn the_code_task_is_told_the_files_that_landed_with_a_sheet_s_index() {
+    // A frog whose sheet landed with its index under a name of its agent's
+    // own, a track that never came, and the frog's tuned speed: the coder
+    // is told each exactly, after the media is over.
+    let rig = Rig::new(Vec::new());
+    let frog: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+[parts.animation]
+frame_size = "32x32"
+states = [{ name = "idle", frames = 4 }]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&frog).unwrap();
+    let index = "{\n  \"states\": [{\"name\": \"idle\", \"frames\": [{\"x\": 0, \"y\": 0}]}]\n}";
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/frog-sprite.json"), index).unwrap();
+    let mut hero = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog".to_string()),
+    );
+    hero.fields.insert("title".to_string(), json!("Frog"));
+    hero.fields.insert("move_speed".to_string(), json!(90));
+    hero.parts.push(super::kinds::part(
+        "sprite",
+        "art/frog-sprite.json",
+        "application/json",
+        index.as_bytes(),
+    ));
+    let mut png = Vec::new();
+    image::RgbaImage::new(64, 32)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    hero.parts.push(super::kinds::part(
+        "sprite",
+        "art/frog-sprite.png",
+        "image/png",
+        &png,
+    ));
+    rig.store.inner.save_item(&hero).unwrap();
+    let mut record = approved(json!({
+        "summary": "s",
+        "items": [{"kind": "character", "item": "frog"}, {"kind": "track", "item": "loop"}],
+        "media": [
+            {"item": "character/frog", "slot": "sprite", "agent": "artist", "what": "A frog."},
+            {"item": "character/frog", "slot": "sprite", "agent": "artist", "what": "Again."},
+            {"item": "track/loop", "agent": "composer", "what": "A loop."}
+        ],
+        "code": [{"what": "Load the frog."}]
+    }));
+    record.slice_done.insert(
+        format!("{SLICE_PART}media_2"),
+        "failed: no model".to_string(),
+    );
+    let unit = unit(rig, Some(record.clone()));
+    let plan: SlicePlanned = serde_json::from_value(record.slice.clone().unwrap()).unwrap();
+    let landed = unit.service.slice_landed(&plan, &record);
+    assert_eq!(
+        landed.parts,
+        [
+            "- character/frog's sprite: art/frog-sprite.json (application/json), its index: \
+             {\"states\":[{\"frames\":[{\"x\":0,\"y\":0}],\"name\":\"idle\"}]}; \
+             art/frog-sprite.png (image/png, 64x32)"
+        ]
+    );
+    assert_eq!(landed.missing, ["- track/loop: failed: no model"]);
+    assert_eq!(
+        landed.values,
+        ["- character/frog, in .polywright/items/character/frog.yaml: move_speed = 90"]
+    );
 }

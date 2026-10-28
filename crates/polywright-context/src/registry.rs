@@ -623,6 +623,15 @@ impl ModelInfo for Store {
         Some(part.blob.mime_type.to_string())
     }
 
+    fn file_part(&self, path: &str) -> Option<(String, String)> {
+        // A store that can't be read holds no item's part.
+        let items = self.backend().load_all_items().unwrap_or_default();
+        items.iter().find_map(|item| {
+            let part = item.parts.iter().find(|part| part.path.as_str() == path)?;
+            Some((item.key().to_string(), part.slot.clone()))
+        })
+    }
+
     fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
         let key = crate::item::ItemKey::parse(&format!("{}/{id}", crate::kind::AGENT)).ok()?;
         let agent = self.backend().load_item(&key).ok().flatten()?;

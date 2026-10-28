@@ -276,6 +276,40 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
 }
 
 #[test]
+fn a_stage_marked_to_keep_its_own_tools_gets_none_of_the_store_s() {
+    // Live run 6: an animation's keep step, given the store's tools beside
+    // its two, read the catalog and items for ten turns instead of saving
+    // its frame.
+    let mut graph = json!({
+        "stages": [
+            {"name": "plan", "tools": ["read_file"]},
+            {"name": "keep", "tools": ["context_list", "context_export"], OWN_TOOLS: true},
+            {"name": "out", "mode": "output", "tools": ["submit_output"], OWN_TOOLS: true}
+        ]
+    });
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Propose);
+    assert!(graph["stages"][0]["tools"].as_array().unwrap().len() > 1);
+    assert_eq!(
+        graph["stages"][1]["tools"],
+        json!(["context_list", "context_export"])
+    );
+    // The mark is PolyWright's alone: Leviath is never sent it.
+    for stage in graph["stages"].as_array().unwrap() {
+        assert!(stage.get(OWN_TOOLS).is_none(), "{stage}");
+    }
+    let mut marked = json!({"stages": [{"name": "a", OWN_TOOLS: true}, "not a stage"]});
+    unmark(&mut marked);
+    assert_eq!(marked, json!({"stages": [{"name": "a"}, "not a stage"]}));
+    let mut none = json!({});
+    unmark(&mut none);
+    assert_eq!(none, json!({}));
+}
+
+#[test]
 fn the_panel_designers_planner_only_reads_and_its_writers_write() {
     let catalog = polywright_agents::catalog();
     let designer = catalog.specialist(crate::panels::PANEL_DESIGNER).unwrap();

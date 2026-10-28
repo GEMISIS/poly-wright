@@ -298,11 +298,17 @@ pub const SUMMARY_CHARS: usize = 200;
 
 /// A task's summary as the chat shows it: a line a person reads, and, when
 /// the summary is an agent's JSON answer, that answer as pretty JSON for a
-/// Details disclosure. Anything else is shown as it is.
+/// Details disclosure. What follows the answer's first whole JSON value (a
+/// stray `}`, a closing fence, a note) is passed over, as the agent
+/// creator's own check passes it over. Anything else is shown as it is.
 pub fn shown_summary(summary: &str) -> (String, Option<String>) {
     let trimmed = summary.trim();
-    let json = (trimmed.starts_with('{') || trimmed.starts_with('['))
-        .then(|| serde_json::from_str::<serde_json::Value>(trimmed).ok())
+    let first = || {
+        let mut values = serde_json::Deserializer::from_str(trimmed).into_iter();
+        values.next().and_then(Result::ok)
+    };
+    let json: Option<serde_json::Value> = (trimmed.starts_with('{') || trimmed.starts_with('['))
+        .then(first)
         .flatten();
     let Some(value) = json else {
         return (summary.to_string(), None);
@@ -681,6 +687,14 @@ mod tests {
         assert!(line.ends_with("word..."), "{line}");
         let named = r#"{"name": "Only a name"}"#;
         assert_eq!(shown_summary(named).0, "Finished. See Details.");
+        // Live run 6: the agent creator's design came with a stray `}`
+        // after it, and the chat printed its 11 KB of JSON as the line.
+        let stray = r#"{"name": "Sprite Artist", "graph": {"stages": []}}}"#;
+        let (line, details) = shown_summary(stray);
+        assert_eq!(line, "Designed the Sprite Artist agent.");
+        assert!(details.unwrap().contains("\"stages\": []"));
+        let fenced = "{\"summary\": \"Done.\"}\n```\nThat is all.";
+        assert_eq!(shown_summary(fenced).0, "Done.");
     }
 
     #[test]

@@ -641,6 +641,8 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
     };
     assert_eq!(host.agent_state("painter"), Some(ActionState::Waiting));
     assert_eq!(host.agent_state("nobody"), None);
+    assert_eq!(host.agent_last_task("painter").as_deref(), Some("Paint"));
+    assert_eq!(host.agent_last_task("nobody"), None);
     // Where an agent can't run, the worker said why.
     assert_eq!(
         host.agent_unavailable("singer").as_deref(),
