@@ -355,6 +355,20 @@ fn a_bridge_may_change_only_what_its_component_is_bound_to() {
     assert!(!bound.covers(&Mutation::DeleteItem {
         item: "pic/b".into()
     }));
+    let item = ModelSlice::Item {
+        item: panel_spec::slice::SliceItem::new("doc", "a"),
+    };
+    let bound = Bound {
+        slice: &item,
+        binding: None,
+    };
+    assert!(bound.covers(&create("doc")));
+    // Nothing shown yet: nothing to change.
+    let bound = Bound {
+        slice: &ModelSlice::Pending,
+        binding: None,
+    };
+    assert!(!bound.covers(&create("doc")));
     // A built-in pack keeps its own reach.
     let (kept, errors) = enforced(
         "ctl.field_edit",
