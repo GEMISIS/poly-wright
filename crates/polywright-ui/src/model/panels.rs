@@ -85,6 +85,8 @@ pub(crate) struct Panels {
     pub(crate) answering: BTreeSet<(String, u64)>,
     /// Runs going, by panel, with their titles.
     pub(crate) running: BTreeMap<String, BTreeMap<u64, String>>,
+    /// Where each panel's buttons' work stands, as the worker last said.
+    pub(crate) actions: BTreeMap<String, Vec<panel_spec::Action>>,
     /// What the store refused of each panel lately, newest last.
     pub(crate) refusals: BTreeMap<String, Vec<PanelError>>,
     /// History's timeline, newest first, once read.
@@ -177,6 +179,9 @@ impl Panels {
                         self.approvals.remove(&panel);
                     }
                 }
+            }
+            PanelEvent::Actions { panel, actions } => {
+                self.actions.insert(panel, actions);
             }
             PanelEvent::Running {
                 panel,

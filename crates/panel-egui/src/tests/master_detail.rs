@@ -344,6 +344,7 @@ fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
             items: vec![LOGO.into()],
             region: None,
             halo: None,
+            ..Default::default()
         }]
     );
     assert!(out.submissions.is_empty());

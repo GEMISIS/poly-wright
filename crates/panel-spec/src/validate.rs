@@ -41,6 +41,9 @@ use crate::suggest;
 
 use resolve::Resolved;
 
+/// The kind of the items a run button runs.
+pub const COMMAND_KIND: &str = "command";
+
 /// What a validation may additionally be held to.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ValidateOptions<'a> {
@@ -630,6 +633,155 @@ impl Check<'_> {
         }
         self.emits(pack, attached, resolved, &at);
         self.pack_selections(pack, attached, instance, resolved, &at);
+        if pack.may_invoke {
+            self.invoke(attached, resolved, &at);
+        }
+        if pack.may_run {
+            self.run_command(attached, &at);
+        }
+    }
+
+    /// An agent button's params: its agent is one the model knows, its
+    /// `item` an item there is or a declared item selection, and its
+    /// `slot` a part of that item's kind (or of the bound item's).
+    fn invoke(&mut self, attached: &PackRef, resolved: Option<&Resolved>, at: &Where) {
+        if let (Some(agent), Some(agents)) = (attached.param_str("agent"), self.model.agents())
+            && !agents.iter().any(|known| known == agent)
+        {
+            let names: Vec<&str> = agents.iter().map(String::as_str).collect();
+            self.push(
+                PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!("agent: there is no agent {agent:?}"),
+                )
+                .expected(format!("one of {}", names.join(", ")))
+                .actual(agent.to_owned())
+                .suggest(suggest::near(agent, &names)),
+                at.clone(),
+            );
+        }
+        let kind = match attached.param_str("item") {
+            Some(item) => self.invoke_item(item, at),
+            None => resolved.and_then(|r| r.kind.clone()),
+        };
+        let Some(slot) = attached.param_str("slot") else {
+            return;
+        };
+        let Some((kind, info)) = kind.and_then(|kind| self.model.kind(&kind).map(|i| (kind, i)))
+        else {
+            if attached.param_str("item").is_none() && resolved.is_none() {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::BindingUnresolvable,
+                        "slot: names a part, but the button has no item to fill it",
+                    )
+                    .expected("item: a key (kind/id) or a $selection"),
+                    at.clone(),
+                );
+            }
+            return;
+        };
+        if !info.parts.contains_key(slot) {
+            let parts: Vec<&str> = info.parts.keys().map(String::as_str).collect();
+            let expected = match parts.is_empty() {
+                true => format!("a {kind} has no parts"),
+                false => format!("one of {}", parts.join(", ")),
+            };
+            self.push(
+                PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!("slot: a {kind} has no part {slot:?}"),
+                )
+                .expected(expected)
+                .actual(slot.to_owned())
+                .suggest(suggest::near(slot, &parts)),
+                at.clone(),
+            );
+        }
+    }
+
+    /// An agent button's `item`: a key of an item there is, or a declared
+    /// item selection. The kind it is of, when known.
+    fn invoke_item(&mut self, item: &str, at: &Where) -> Option<String> {
+        if let Some(name) = item.strip_prefix('$') {
+            let Some(decl) = self.spec.selections.get(name) else {
+                let names: Vec<&str> = self.spec.selections.keys().map(String::as_str).collect();
+                self.push(
+                    PanelError::new(
+                        ErrorCode::UnknownSelection,
+                        format!("item: names no declared selection {name:?}"),
+                    )
+                    .expected(format!("one of selections: {}", names.join(", ")))
+                    .actual(name.to_owned())
+                    .suggest(suggest::near(name, &names)),
+                    at.clone(),
+                );
+                return None;
+            };
+            if decl.is_region() {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::UnknownSelection,
+                        format!("item: {name} holds a region, not an item"),
+                    )
+                    .expected(format!("slice: ${name} for a region, item: for an item")),
+                    at.clone(),
+                );
+                return None;
+            }
+            return decl.kind.clone();
+        }
+        let kind = self.model.item_kind(item);
+        if kind.is_none() {
+            self.push(
+                PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!("item: there is no item {item:?}"),
+                )
+                .expected("a key (kind/id) of an item there is, or a $selection")
+                .actual(item.to_owned())
+                .suggest(self.model.near_items(item)),
+                at.clone(),
+            );
+        }
+        kind
+    }
+
+    /// A run button's `command`: a `command` item there is.
+    fn run_command(&mut self, attached: &PackRef, at: &Where) {
+        let Some(command) = attached.param_str("command") else {
+            return;
+        };
+        match self.model.item_kind(command) {
+            Some(kind) if kind == COMMAND_KIND => {}
+            Some(kind) => self.push(
+                PanelError::new(
+                    ErrorCode::ShapeMismatch,
+                    format!("command: {command} is a {kind}, not a command"),
+                )
+                .expected("a command item (command/<id>)")
+                .actual(kind),
+                at.clone(),
+            ),
+            None => {
+                let commands: Vec<String> = self
+                    .model
+                    .item_keys()
+                    .into_iter()
+                    .filter(|key| key.starts_with("command/"))
+                    .collect();
+                self.push(
+                    PanelError::new(
+                        ErrorCode::BindingUnresolvable,
+                        format!("command: there is no command item {command:?}"),
+                    )
+                    .expected("a command item (command/<id>): make one first")
+                    .actual(command.to_owned())
+                    .suggest(suggest::near_owned(command, &commands)),
+                    at.clone(),
+                );
+            }
+        }
     }
 
     /// Whether `pack` applies where it is attached.

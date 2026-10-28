@@ -283,6 +283,7 @@ fn refusals_creations_and_gestures_with_nowhere_to_go_come_back_to_the_panel() {
         items: vec!["brand_asset/shore".to_owned()],
         region: None,
         halo: None,
+        ..InvokeAsk::default()
     };
     service.panel(PanelCommand::Invoke {
         panel: panel(),
@@ -441,6 +442,8 @@ fn ask_of(agent: &str, items: &[&str]) -> InvokeAsk {
         agent: agent.to_owned(),
         prompt: "Bluer".to_owned(),
         items: items.iter().map(|key| (*key).to_owned()).collect(),
+        slot: None,
+        only: false,
         region: Some(panel_spec::slice::Region::Rect {
             x: 1.0,
             y: 1.0,

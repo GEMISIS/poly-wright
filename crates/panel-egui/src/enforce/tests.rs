@@ -393,6 +393,7 @@ fn agent_and_run_requests_need_a_pack_that_may_make_them() {
         items: Vec::new(),
         region: None,
         halo: None,
+        ..Default::default()
     };
     let run = |command: &str| crate::pack::RunRequest {
         command: command.into(),

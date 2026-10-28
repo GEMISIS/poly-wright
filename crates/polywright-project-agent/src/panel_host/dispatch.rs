@@ -235,6 +235,7 @@ mod tests {
             items: items.iter().map(|key| (*key).to_owned()).collect(),
             region,
             halo: Some(0.1),
+            ..InvokeAsk::default()
         }
     }
 

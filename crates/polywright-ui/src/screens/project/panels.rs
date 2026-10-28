@@ -487,6 +487,8 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
         agent: request.agent,
         prompt: request.prompt,
         items: request.items,
+        slot: request.slot,
+        only: request.only,
         region: request.region,
         halo: request.halo,
     }

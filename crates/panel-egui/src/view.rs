@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Id, Rect, TextureId, Ui};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, Playback, Region};
-use panel_spec::{EditPolicy, Origin};
+use panel_spec::{Action, EditPolicy, Origin};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -143,6 +143,14 @@ pub trait ViewHost {
     /// preview's latest frame. `None` draws a placeholder.
     fn frame(&self, _request: &FrameRequest<'_>) -> Option<TextureId> {
         None
+    }
+
+    /// Where the panel's buttons' work stands: each command run and agent
+    /// call that is starting, waiting, going, or ended a moment ago (an
+    /// ended one is shown briefly, then dropped). A button finds its own
+    /// by its key; status views and badges read them too.
+    fn actions(&self) -> Vec<Action> {
+        Vec::new()
     }
 }
 

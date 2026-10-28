@@ -104,6 +104,7 @@ impl ControllerPack for Invoke {
                     items: items.clone(),
                     region: region.clone(),
                     halo: cx.attached.params.get("halo").and_then(Value::as_f64),
+                    ..InvokeRequest::default()
                 });
                 prompt.clear();
             }

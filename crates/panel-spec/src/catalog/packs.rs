@@ -164,15 +164,20 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         standalone(invoking(pack(
             "ctl.invoke",
-            "Ask an agent to work on the bound item (and a selection as its slice)",
+            "Ask an agent: on a fixed item (a key, or a $selection) and slot, which is all \
+             it is fed and all it may change, or on the bound item (a selection as its \
+             slice); a preset prompt starts in one click, else the prompt is asked first",
             &[],
             &[],
             None,
             object(
                 json!({
                     "agent": {"type": "string"},
+                    "item": {"type": "string"},
+                    "slot": {"type": "string"},
                     "slice": {"type": "string", "format": SELECTION_FORMAT},
                     "prompt": {"type": "string"},
+                    "hint": {"type": "string"},
                     "label": label,
                     "halo": {"type": "number", "minimum": 0}
                 }),

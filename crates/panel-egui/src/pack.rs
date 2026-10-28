@@ -15,7 +15,7 @@ use egui::{Id, Ui};
 use panel_spec::slice::{
     ModelSlice, Mutation, MutationKind, Playback, Region, SelectionValue, ViewState,
 };
-use panel_spec::{Binding, EditPolicy, PackRef, SelectionDecl};
+use panel_spec::{ActionKey, Binding, EditPolicy, PackRef, SelectionDecl};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -24,19 +24,33 @@ use crate::view::{ViewHost, ViewNeeds, ViewResponse};
 /// A request to ask an agent to work on what the panel shows. Never a
 /// mutation: the host dispatches it (from this user gesture) and the
 /// agent's outputs come back through the store.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct InvokeRequest {
     /// The agent to ask.
     pub agent: String,
-    /// What the user typed (or the pack's default prompt).
+    /// What the user typed (or the pack's preset prompt).
     pub prompt: String,
-    /// The keys of the items the component is bound to.
+    /// The keys of the items it works on: the pack's fixed `item` (a key,
+    /// or what a `$selection` holds), else the items the component is
+    /// bound to.
     pub items: Vec<String>,
+    /// The one part of its item it fills, from the pack's `slot` param.
+    pub slot: Option<String>,
+    /// Whether the pack fixes the context (it names an `item`): the run is
+    /// fed exactly `items` and may change only them.
+    pub only: bool,
     /// The region the agent should work on, when one is selected.
     pub region: Option<Region>,
     /// How much read-only surround to give around the region, as a
     /// fraction, from the pack's `halo` param.
     pub halo: Option<f64>,
+}
+
+impl InvokeRequest {
+    /// The button's work it is, as the host's live states key it.
+    pub fn key(&self) -> ActionKey {
+        ActionKey::agent(&self.agent, self.items.clone(), self.slot.clone())
+    }
 }
 
 /// A request to run a command item. Never run by the panel: the host
@@ -82,6 +96,9 @@ pub struct PackOutput {
     pub run: Option<RunRequest>,
     /// A creation to follow up once the host confirms it.
     pub pending_create: Option<PendingCreate>,
+    /// Stop the button's work that is going (the Stop beside a running
+    /// button), by its key.
+    pub stop: Option<ActionKey>,
 }
 
 impl PackOutput {

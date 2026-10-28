@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use panel_spec::slice::{ModelSlice, Mutation, Region, ViewState};
 use panel_spec::spec::PanelSpec;
-use panel_spec::{Binding, EditPolicy, PanelError};
+use panel_spec::{Action, ActionKey, Binding, EditPolicy, PanelError};
 use serde_json::Value;
 
 use super::{DecodedImage, PreviewSurfaces, TrackInfo};
@@ -97,6 +97,15 @@ pub enum PanelCommand {
         panel: String,
         /// The run.
         run: u64,
+    },
+    /// The user pressed Stop beside a button whose work is going (a
+    /// command's run, waiting or running, or an agent's call): stop it.
+    /// Its state goes to [`ActionState::Stopped`](panel_spec::ActionState).
+    Stop {
+        /// The panel.
+        panel: String,
+        /// The button's work.
+        action: ActionKey,
     },
     /// The user asked the Project Agent to fix the panel's problems.
     AskFix {
@@ -241,18 +250,31 @@ pub struct SliceRequest {
 }
 
 /// What an agent button asks.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct InvokeAsk {
     /// The agent, by id.
     pub agent: String,
-    /// What the user typed (or the pack's default prompt).
+    /// What the user typed (or the pack's preset prompt).
     pub prompt: String,
-    /// The keys of the items the component is bound to.
+    /// The keys of the items it works on: the button's fixed `item`, or
+    /// what the component is bound to.
     pub items: Vec<String>,
+    /// The one part of its item it fills, when the button names a slot.
+    pub slot: Option<String>,
+    /// Whether the button fixes its context (an `item` param): the run is
+    /// fed exactly `items` (and `slot`) and may change only them.
+    pub only: bool,
     /// The region selected, when the agent should work on part of it.
     pub region: Option<Region>,
     /// How much read-only surround to give around the region.
     pub halo: Option<f64>,
+}
+
+impl InvokeAsk {
+    /// The button's work it is, as the panel's live states key it.
+    pub fn key(&self) -> ActionKey {
+        ActionKey::agent(&self.agent, self.items.clone(), self.slot.clone())
+    }
 }
 
 /// The user's answer to a run's approval strip.
@@ -327,6 +349,19 @@ pub enum PanelEvent {
         panel: String,
         /// The run.
         run: u64,
+    },
+    /// Where every button's work on a panel stands: each command run and
+    /// agent call its buttons started that is waiting, going, or ended
+    /// lately, keyed by command or agent and context. The whole set, which
+    /// replaces the one before: sent whenever one changes, and when the
+    /// panel opens (rebuilt from the runs going and the tasks its buttons
+    /// started, those still running and those that ended while it was
+    /// closed).
+    Actions {
+        /// The panel.
+        panel: String,
+        /// Each button's work.
+        actions: Vec<Action>,
     },
     /// A run started or ended.
     Running {
@@ -585,5 +620,24 @@ mod tests {
             "no such component",
         ));
         assert!(panel.failed());
+    }
+
+    #[test]
+    fn an_ask_is_keyed_by_its_agent_items_and_slot() {
+        let ask = InvokeAsk {
+            agent: "artist".to_owned(),
+            items: vec!["sprite/frog".to_owned()],
+            slot: Some("sheet".to_owned()),
+            only: true,
+            ..InvokeAsk::default()
+        };
+        assert_eq!(
+            ask.key(),
+            ActionKey::agent(
+                "artist",
+                vec!["sprite/frog".to_owned()],
+                Some("sheet".into())
+            )
+        );
     }
 }

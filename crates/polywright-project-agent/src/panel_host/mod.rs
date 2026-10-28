@@ -527,6 +527,11 @@ impl Service {
                 service.approve_run(&panel, run, verdict);
             })),
             PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
+            // WIP: stopping a button's work by its key lands with the
+            // live button states.
+            PanelCommand::Stop { panel, action } => {
+                tracing::debug!(%panel, ?action, "stop asked");
+            }
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
             PanelCommand::SaveViewState { panel, state } => {
                 self.panels.sessions.save(&panel, &state);
