@@ -428,3 +428,107 @@ fn a_redraw_is_asked_what_the_first_task_was() {
         "{lost}"
     );
 }
+
+/// Why the slice's redraw of walk, queued after attack, couldn't start
+/// when the fighter's animator runs on `models`.
+fn next_redraw_held(models: Vec<polywright_core::capability::ModelInfo>) -> String {
+    let rig = Rig::new(Vec::new());
+    let fighter: KindDef = toml::from_str(FIGHTER).unwrap();
+    rig.store.inner.save_kind(&fighter).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&animator("fighter"))
+        .unwrap();
+    rig.backend.inner.on_models(Ok(models));
+    let unit = rig.unit();
+    let mut record = CreationRecord {
+        slice_first: true,
+        ..CreationRecord::default()
+    };
+    record.slice = Some(json!({"summary": "s", "media": [
+        {"item": "fighter/knight", "slot": "sprite", "agent": "fighter-animator", "what": "x"}
+    ]}));
+    record.tasks.insert(piece(), TaskId("task_r".to_string()));
+    unit.service.begin_record(record);
+    unit.service.snapshot().unwrap();
+    let redraw = Redraw {
+        of: TaskId("task_0".to_string()),
+        then: vec!["walk".to_string()],
+    };
+    let failed = TaskStatus::Failed {
+        message: "none again".to_string(),
+    };
+    let job = job(Some("attack"), Some(redraw));
+    let mut task = ended("task_r", "fighter-animator", job, failed);
+    unit.service
+        .redraw_left_out(&mut task, undrawn(&["attack"]));
+    let record = unit.service.creation_record().unwrap();
+    record.slice_done[&held_key(&piece(), "walk")].clone()
+}
+
+#[test]
+fn a_slice_s_next_redraw_waits_for_a_model_or_for_a_home_to_run_in() {
+    // With no model that draws, the animator waits for one.
+    let why = next_redraw_held(vec![muse()]);
+    assert!(
+        why.ends_with("it waits for a model that can draw it"),
+        "{why}"
+    );
+    // With one, it is the slice's piece, started where setting up talks.
+    let why = next_redraw_held(vec![muse(), brush()]);
+    assert!(why.starts_with("its redraw couldn't start: "), "{why}");
+    assert!(!why.contains("waits for a model"), "{why}");
+}
+
+#[test]
+fn a_redraw_with_nothing_to_draw_on_or_nowhere_to_talk_says_why_it_cant_start() {
+    // A state left out of no item says so, by the kind.
+    let missing = stays_missing(&job(Some("attack"), None), None);
+    assert!(
+        missing.contains("missing from fighter's sprite"),
+        "{missing}"
+    );
+    // Neither the run nor its plan named an item.
+    let unit = setting_up("task_0");
+    let mut first = ended("task_0", "gone", job(None, None), TaskStatus::Succeeded);
+    if let Some(plan) = first
+        .landing
+        .as_mut()
+        .and_then(|landing| landing.items.as_mut())
+    {
+        plan.target = None;
+    }
+    let left_out = Some(Undrawn {
+        item: None,
+        states: vec!["attack".to_string()],
+    });
+    unit.service.redraw_left_out(&mut first, left_out);
+    let notes = first.result.unwrap().notes;
+    assert!(notes[0].contains("it has no item to draw on"), "{notes:?}");
+    // Outside setting up, a ready animator's redraw needs the task's
+    // conversation, which this one has none of.
+    let rig = Rig::new(Vec::new());
+    let fighter: KindDef = toml::from_str(FIGHTER).unwrap();
+    rig.store.inner.save_kind(&fighter).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&animator("fighter"))
+        .unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let unit = rig.unit();
+    unit.service.snapshot().unwrap();
+    let mut first = ended(
+        "task_0",
+        "fighter-animator",
+        job(None, None),
+        TaskStatus::Succeeded,
+    );
+    first.conversation = None;
+    unit.service
+        .redraw_left_out(&mut first, undrawn(&["attack"]));
+    let notes = first.result.unwrap().notes;
+    assert!(
+        notes[0].contains("its task belongs to no conversation"),
+        "{notes:?}"
+    );
+}

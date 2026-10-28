@@ -12,7 +12,9 @@
 //!   it, link as a variant, or create it anyway) asks them; for an agent's
 //!   internal kind, PolyWright decides (an exact duplicate is reused, a
 //!   near one made anyway, the candidates in its provenance), unless the
-//!   agent said what to do;
+//!   agent said what to do. The cards waiting on the user are kept in
+//!   `.polywright/local/duplicates.json` ([`Duplicates`]), so an answer
+//!   after a restart still makes what it chose;
 //! - a change to an item that changed during the run is **held**
 //!   ([`HeldPlacement`]), for the conflict resolver.
 //!
@@ -24,7 +26,8 @@
 //! differently is held.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::Utc;
 use panel_spec::slice::{Mutation, Origin};
@@ -35,32 +38,77 @@ use polywright_context::store::{OnDuplicate, Relation};
 use polywright_context::{Envelope, HeldPlacement, Refusal, Store};
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::files::write_atomic;
 use polywright_core::inbox::{self, InboxEntry};
 use polywright_core::task::TaskRecord;
-use polywright_core::{ConversationId, QuestionId};
+use polywright_core::{ConversationId, MARKER_DIR, QuestionId};
 
 use crate::service::Service;
 
+/// Where the duplicate cards waiting on the user are kept, relative to
+/// `.polywright/`.
+pub(crate) const DUPLICATES_FILE: &str = "local/duplicates.json";
+
 /// The decision cards asked about possible duplicates, by question, each
-/// with the create it decides.
-#[derive(Debug, Default)]
-pub(crate) struct Duplicates(Mutex<BTreeMap<QuestionId, Envelope>>);
+/// with the create it decides: kept in memory, and in [`DUPLICATES_FILE`]
+/// so they outlive a restart.
+#[derive(Debug)]
+pub(crate) struct Duplicates {
+    /// The file.
+    path: PathBuf,
+    /// The cards waiting, read from the file when the project opened.
+    waiting: Mutex<BTreeMap<QuestionId, Envelope>>,
+}
 
 impl Duplicates {
+    /// The cards waiting in the project at `root`; none when the file is
+    /// missing or can't be read.
+    pub(crate) fn new(root: &Path) -> Self {
+        let path = root.join(MARKER_DIR).join(DUPLICATES_FILE);
+        let waiting = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            waiting: Mutex::new(waiting),
+        }
+    }
+
+    /// The cards, locked.
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<QuestionId, Envelope>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep `waiting` in the file. One that can't be written is said in
+    /// the log: the cards still wait in memory until the app closes.
+    fn save(&self, waiting: &BTreeMap<QuestionId, Envelope>) {
+        let saved = serde_json::to_vec_pretty(waiting)
+            .map_err(std::io::Error::other)
+            .and_then(|text| write_atomic(&self.path, &text));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "the duplicate cards couldn't be kept for a restart");
+        }
+    }
+
+    /// Wait on the user's answer to `question`, which decides `envelope`.
+    fn ask(&self, question: QuestionId, envelope: Envelope) {
+        let mut waiting = self.lock();
+        waiting.insert(question, envelope);
+        self.save(&waiting);
+    }
+
     /// The create `question` decides, taken out: it is answered once.
     fn take(&self, question: &QuestionId) -> Option<Envelope> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(question)
+        let mut waiting = self.lock();
+        let envelope = waiting.remove(question)?;
+        self.save(&waiting);
+        Some(envelope)
     }
 
     /// Whether `question` is a duplicate's decision card.
     pub(crate) fn asks(&self, question: &QuestionId) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(question)
+        self.lock().contains_key(question)
     }
 }
 
@@ -371,11 +419,7 @@ impl Service {
                         let keys: Vec<String> =
                             candidates.into_iter().map(|c| c.existing).collect();
                         let question = duplicate_question(&envelope, &keys);
-                        self.duplicates()
-                            .0
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(question.id.clone(), envelope);
+                        self.duplicates().ask(question.id.clone(), envelope);
                         settled.asked.push(question);
                     }
                 }

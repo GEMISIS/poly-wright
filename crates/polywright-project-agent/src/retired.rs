@@ -248,10 +248,10 @@ impl Service {
         let gone = self.mark_gone(&routes, &purpose);
         let record = live.record.clone();
         match (self.next_model(&record, &stage, &routes), &live.retry) {
-            (Ok((next, _)), Retry::Was(_)) => failed(format!(
+            // A task that is never tried again returned above.
+            (Ok((next, _)), Retry::Was(_) | Retry::Never) => failed(format!(
                 "{gone}. This was the task's second try; run it again to use {next}."
             )),
-            (Ok(_), Retry::Never) => status,
             (Ok((next, definition)), Retry::Once(again)) => {
                 let note = format!("{gone}{RETRIED_WITH}{next}.");
                 let again = (**again).clone();
@@ -303,7 +303,7 @@ impl Service {
         let shown = self.snapshot().map(|(_, providers, _)| providers);
         let name_of = |id: &str| {
             let known = shown.iter().flatten().find(|known| known.id == id);
-            known.map_or_else(|| id.to_string(), |known| known.name.clone())
+            known.map_or(id, |known| known.name.as_str()).to_string()
         };
         let mut gone = Vec::new();
         for Gone { route, retired } in routes {

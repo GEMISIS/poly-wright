@@ -17,8 +17,6 @@ anyhow = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 chrono = { workspace = true }
-# `cargo xtask js-engine`: the committed JS engine component's hashes.
-sha2 = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -20,7 +20,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::ItemId;

@@ -20,7 +20,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use pipeui_core::host::CommandCategory;
+use polywright_core::command::CommandCategory;
 
 /// The category of the shell `command`, run in the workspace `workdir`.
 pub fn classify(command: &str, workdir: &Path) -> CommandCategory {

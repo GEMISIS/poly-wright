@@ -693,30 +693,6 @@ pub enum Event {
         /// The diff.
         diff: Option<String>,
     },
-    /// A panel designer task's panels as they are built: how many it
-    /// planned, and which have landed in the project so far. Sent when its
-    /// builders start, and again each time a panel lands or cannot be used,
-    /// so the UI can count down ("2 of 4 left") and show each panel as it
-    /// arrives.
-    PanelsBuilding {
-        /// The task.
-        task: TaskId,
-        /// How many panels it planned; 0 when that is not known (a task
-        /// picked up after a restart).
-        planned: usize,
-        /// How many of them are built so far.
-        built: usize,
-        /// The panels built that are in the project so far, as their id and
-        /// title, in the order they landed. Without a landing engine, built
-        /// panels arrive with their task instead.
-        landed: Vec<(String, String)>,
-        /// How many of the planned panels could not be built or used.
-        failed: usize,
-        /// Whether the user asked for them in this session (the Project
-        /// Agent dispatched the task), rather than PolyWright making a new
-        /// project's starting panels.
-        asked: bool,
-    },
     /// Something the user should see, outside any conversation.
     Notice {
         /// How prominent it is.
@@ -1460,20 +1436,8 @@ mod tests {
     }
 
     #[test]
-    fn panel_building_and_moves_reach_the_ui() {
+    fn panel_moves_reach_the_worker() {
         let (link, endpoint) = channel(noop());
-        let events = [Event::PanelsBuilding {
-            task: TaskId("task_2".to_string()),
-            planned: 4,
-            built: 1,
-            landed: vec![("roadmap".to_string(), "Roadmap".to_string())],
-            failed: 1,
-            asked: true,
-        }];
-        for event in &events {
-            endpoint.emit(event.clone());
-        }
-        assert_eq!(link.drain(), events);
         let command = Command::MovePanel {
             view: "arch".to_string(),
             storage: PanelStorage::Local,

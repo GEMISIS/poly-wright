@@ -51,8 +51,10 @@ impl Service {
         let state = self
             .panel_state(id)
             .ok_or_else(|| format!("There is no panel \"{id}\" (or its file is broken)."))?;
-        let file = panel::from_text(&state.panel).map_err(|error| error.to_string())?;
-        let mut doc = file.doc;
+        // A panel's state is only ever one whose file reads.
+        let mut doc = panel::from_text(&state.panel)
+            .map(|file| file.doc)
+            .unwrap_or_default();
         merge_patch(&mut doc, args.patch.as_ref().unwrap_or(&Value::Null));
         // The patch changes the panel, never which panel it is.
         doc["panel_id"] = json!(id);
@@ -61,14 +63,15 @@ impl Service {
             Ok(spec) => panel_spec::validate::validate(&spec, &Catalog::builtin(), self.model()),
             Err(error) => vec![error],
         };
-        if !errors.is_empty() {
+        // A spec that checks is a panel file: its id is the panel's own.
+        let edited = panel::from_text(&text).ok().filter(|_| errors.is_empty());
+        let Some(edited) = edited else {
             return Err(format!(
                 "The panel \"{id}\" wasn't changed: the patched spec doesn't check. Fix the \
                  patch and call edit_panel again.\n{}",
                 json!({"errors": errors})
             ));
-        }
-        let edited = panel::from_text(&text).map_err(|error| error.to_string())?;
+        };
         let ids = [id.clone()];
         let _changing = self.panel_change();
         self.before_panel_change(&ids);

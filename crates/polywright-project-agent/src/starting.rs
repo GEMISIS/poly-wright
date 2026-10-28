@@ -779,7 +779,7 @@ fn field_schema(name: &str, field: &ProposedField) -> Result<Value, String> {
     }
     if let Some(text) = given(&field.default) {
         let value = default_value(name, field, &text)?;
-        if let Some(problem) = pipeui_core::schema::validate(&schema, &value).first() {
+        if let Some(problem) = panel_spec::schema::validate(&schema, &value).first() {
             return Err(format!(
                 "its field {name:?} has a default that breaks its own schema: {}",
                 problem.message

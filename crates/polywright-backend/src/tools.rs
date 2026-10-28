@@ -22,7 +22,6 @@ pub const ASK_USER: &str = "ask_user";
 pub const RECORD_ASSUMPTION: &str = "record_assumption";
 /// Hand a bounded task to a specialist.
 pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
-/// Propose a pipeui panel for the workspace.
 /// Read a panel whole: its version, its file and its assets.
 pub const READ_PANEL: &str = "read_panel";
 /// List a panel's kept versions.

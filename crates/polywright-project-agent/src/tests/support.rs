@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_backend::fake::{
     FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
 };
@@ -258,7 +258,7 @@ impl StateStore for TestStore {
 /// The commit every fake round 4 task branch starts from.
 pub(crate) const BASE: &str = "abc123";
 
-/// How often a rig's pipeui watch looks at the panels' files: rigs poll
+/// How often a rig's panel watch looks at the panels' files: rigs poll
 /// rather than wait on the OS, whose notifications can lag tens of seconds
 /// behind a busy machine's writes.
 pub(crate) const WATCH_POLL: Duration = Duration::from_millis(20);

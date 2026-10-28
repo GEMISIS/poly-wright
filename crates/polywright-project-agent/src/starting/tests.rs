@@ -422,3 +422,26 @@ fn a_proposed_live_view_is_in_the_question_s_lines() {
         "{lines}"
     );
 }
+
+#[test]
+fn media_two_of_an_agent_s_kinds_take_is_one_need_saying_both() {
+    let rig = Rig::new(Vec::new());
+    let sprite = kind(json!({"id": "sprite", "name": "Sprite",
+        "parts": [{"name": "sheet", "accepts": "image/png"}]}));
+    let tile = kind(json!({"id": "tile", "name": "Tile",
+        "parts": [{"name": "art", "accepts": "image/png"}, {"name": "notes", "accepts": "text/markdown"}]}));
+    for def in kind_defs(&[sprite, tile]).0 {
+        rig.store.inner.save_kind(&def).unwrap();
+    }
+    let unit = rig.unit();
+    let (catalog, registry) = unit.service.kinds().unwrap();
+    let agent: ProposedAgent = serde_json::from_value(json!({
+        "id": "artist", "name": "Artist", "purpose": "Draws.", "why": "pictures",
+        "produces": [{"kind": "sprite"}, {"kind": "tile"}]
+    }))
+    .unwrap();
+    let needs = made_needs(&agent, &catalog, &registry);
+    assert_eq!(needs.len(), 1, "{needs:?}");
+    assert_eq!(needs[0].mime, "image/png");
+    assert_eq!(needs[0].why, "it makes a sprite's sheet and a tile's art");
+}

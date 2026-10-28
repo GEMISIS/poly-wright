@@ -268,3 +268,115 @@ fn a_desk_is_answered_while_its_run_may_still_start() {
     });
     assert_eq!(written(&unit.rig).len(), 1);
 }
+
+/// An agent creator task, running.
+fn creating(unit: &Unit) -> polywright_core::TaskId {
+    use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+    let task = polywright_core::TaskId("t-creator".to_string());
+    let record = TaskRecord {
+        id: task.clone(),
+        conversation: None,
+        specialist: unit.service.catalog.agent_creator.id.clone(),
+        title: "Design an agent".to_string(),
+        instructions: "Design it".to_string(),
+        constraints: Vec::new(),
+        workdir: std::path::PathBuf::from("/w/creator"),
+        branch: None,
+        base: None,
+        created_at: chrono::Utc::now(),
+        status: TaskStatus::Running { stage: None },
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    };
+    unit.service.state().tasks.insert(
+        task.clone(),
+        crate::tasks::LiveTask {
+            record,
+            activity: polywright_core::ActivityId(1),
+            caller: None,
+            scout: None,
+            filing: false,
+            interactions: std::collections::BTreeMap::new(),
+            doing: Default::default(),
+            stopping: false,
+            accepts: None,
+            retry: crate::retired::Retry::Never,
+        },
+    );
+    task
+}
+
+#[test]
+fn a_desk_goes_once_the_agent_creator_it_served_is_done() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .model_desk_poll_ms
+        .store(5, std::sync::atomic::Ordering::SeqCst);
+    let task = creating(&unit);
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let requests = desk.dir.join(model_tools::REQUESTS_DIR);
+    std::fs::create_dir_all(&requests).unwrap();
+    let request = serde_json::to_string(&registration("chemical/x-pdb", false)).unwrap();
+    std::fs::write(requests.join("1.request.json"), request).unwrap();
+    unit.service.watch_model_desk(desk.clone(), talk(), None);
+    // Answered while the creator runs.
+    polywright_testkit::wait_until("the registration's answer", &mut || {
+        requests.join("1.answer.json").exists()
+    });
+    unit.service.state().tasks.remove(&task);
+    polywright_testkit::wait_until("the desk to go", &mut || !desk.dir.exists());
+}
+
+#[test]
+fn a_desk_that_cant_be_written_leaves_the_launch_as_it_is() {
+    let unit = Rig::new(Vec::new()).unit();
+    // Where the desks go is a file, so no desk can be made.
+    let desks = unit.rig.project.root.join(model_tools::DESKS_DIR);
+    std::fs::create_dir_all(desks.parent().unwrap()).unwrap();
+    std::fs::write(&desks, "not a folder").unwrap();
+    let mut launch = crate::tasks::Launch {
+        args: crate::tests::kinds::handing("agent-creator", &[], None),
+        definition: polywright_agents::catalog().agent_creator,
+        conversation: talk(),
+        caller: None,
+        scout: None,
+        context: Vec::new(),
+        allow: Vec::new(),
+        filing: false,
+        resolving: None,
+    };
+    let before = launch.definition.graph.clone();
+    unit.service.model_tools_for(&mut launch, None);
+    assert_eq!(launch.definition.graph, before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_snapshot_that_cant_be_updated_still_registers_the_type() {
+    use std::os::unix::fs::PermissionsExt;
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    desk.write_snapshot(&ModelSnapshot::default()).unwrap();
+    // The snapshot reads, but nothing new can be written beside it.
+    std::fs::set_permissions(&desk.dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let open = unit.service.open_conversation();
+    let answer =
+        unit.service
+            .register_mime_type(&desk, &open, &registration("chemical/x-pdb", false));
+    std::fs::set_permissions(&desk.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!answer.error, "{}", answer.text);
+    assert_eq!(written(&unit.rig).len(), 1);
+    assert!(desk.snapshot().unwrap().mime_rows.is_empty(), "not updated");
+}

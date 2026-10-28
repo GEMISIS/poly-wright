@@ -1,5 +1,5 @@
 //! An agent's graph as a flow: its stages, the ways between them in plain
-//! words, and the diagram pipeui draws.
+//! words, and the flowchart the page draws.
 
 use serde_json::json;
 
@@ -105,27 +105,41 @@ fn every_condition_has_plain_words() {
 #[test]
 fn the_diagram_is_a_fixed_left_to_right_flow() {
     let diagram = diagram(&video());
-    assert_eq!(diagram["direction"], "LR");
-    let nodes = diagram["nodes"].as_array().unwrap();
-    assert_eq!(nodes[0]["id"], "brief");
-    assert_eq!(nodes[0]["label"], "Brief");
-    assert_eq!(nodes[0]["text"], "muse-spark-1.3 · medium\nReads files");
+    assert_eq!(diagram.direction, Direction::LeftRight);
+    let nodes = &diagram.nodes;
+    assert_eq!(nodes[0].id, "brief");
+    assert_eq!(nodes[0].title(), "Brief");
     assert_eq!(
-        nodes[1]["text"],
-        "sora-2 (+1 fallback) · low\nHands back its result"
+        nodes[0].subtitle(),
+        Some("muse-spark-1.3 · medium\nReads files")
     );
-    assert!(nodes.iter().all(|node| node["locked"] == true));
-    let edges = diagram["edges"].as_array().unwrap();
-    assert_eq!(edges[0]["label"], "once the brief is written");
-    assert_eq!(edges[0]["style"]["line"], "solid");
-    assert_eq!(edges[1]["style"]["line"], "dashed");
+    assert_eq!(
+        nodes[1].subtitle(),
+        Some("sora-2 (+1 fallback) · low\nHands back its result")
+    );
+    assert!(nodes.iter().all(|node| node.shape == Shape::Rounded));
+    let edges = &diagram.edges;
+    assert_eq!(edges[0].label.as_deref(), Some("once the brief is written"));
+    assert_eq!(edges[0].stroke, Stroke::Solid);
+    assert_eq!(edges[1].stroke, Stroke::Dotted);
+}
+
+#[test]
+fn a_way_to_a_stage_the_graph_lacks_is_left_out() {
+    let graph = json!({
+        "stages": [{"name": "check"}],
+        "edges": [{"from": "check", "to": "nowhere"}, {"from": "nowhere", "to": "check"}]
+    });
+    let diagram = diagram(&graph);
+    assert_eq!(diagram.nodes.len(), 1);
+    assert!(diagram.edges.is_empty(), "{:?}", diagram.edges);
 }
 
 #[test]
 fn a_stage_without_models_or_effort_says_its_default() {
     let graph = json!({"stages": [{"name": "check"}]});
     assert_eq!(
-        diagram(&graph)["nodes"][0]["text"],
-        "Your default model\nUses no tools"
+        diagram(&graph).nodes[0].subtitle(),
+        Some("Your default model\nUses no tools")
     );
 }

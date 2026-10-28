@@ -424,3 +424,21 @@ fn the_reasoner_failing_ends_the_turn_with_a_notice() {
     h.turn_finished();
     h.stop();
 }
+
+#[test]
+fn a_task_record_that_cant_be_saved_when_the_project_state_is_made_is_said() {
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    let record = super::records::task(1, polywright_core::task::TaskStatus::Succeeded, &[]);
+    unit.service
+        .unsaved_tasks
+        .lock()
+        .unwrap()
+        .insert(record.id.clone(), record);
+    unit.rig.store.fail.set("save_task");
+    let manifest = polywright_core::manifest::ProjectManifest::named("demo");
+    unit.service.init_state(&manifest).unwrap();
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.starts_with("Could not save to .polywright/"))
+    });
+    assert!(warned, "the failed save is said");
+}

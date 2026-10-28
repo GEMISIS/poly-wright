@@ -1,6 +1,6 @@
-//! A row of a tree, as pipeui's tree element draws one: a hairline guide
-//! per level it is indented, a disclosure chevron that turns as it opens,
-//! and the row's own content beside it, over a tint under the pointer.
+//! A row of a tree: a hairline guide per level it is indented, a
+//! disclosure chevron that turns as it opens, and the row's own content
+//! beside it, over a tint under the pointer.
 //!
 //! ```text
 //! v Builder           Running

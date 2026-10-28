@@ -23,7 +23,6 @@ dunce = { workspace = true }
 # .ignore and the global excludes.
 ignore = { workspace = true }
 tracing = { workspace = true }
-pipeui-core = { workspace = true }
 # Kinds, items and the model store moved here from this crate; re-exported
 # at their old paths.
 polywright-context = { workspace = true }

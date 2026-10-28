@@ -150,7 +150,7 @@ pub struct PolyWrightApp {
     /// The toast on screen, if one is.
     toast: Option<Toast>,
     /// The web host's counts at the last frame, when there is a host.
-    web_stats: Option<pipeui_web::WebStats>,
+    web_stats: Option<panel_web::WebStats>,
     /// How often the native menu bar was rebuilt, for the debug window.
     menu_rebuilds: crate::frame_stats::Rate,
 }

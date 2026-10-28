@@ -48,6 +48,12 @@ impl Jobs {
     /// while `doing` it ("syncing the panels"): it ends just this job, and
     /// the user is told.
     pub(crate) fn run(&self, doing: &str, job: impl FnOnce() + Send + 'static) {
+        self.run_boxed(doing, Box::new(job));
+    }
+
+    /// [`Jobs::run`], for any job: one copy of the containment, however
+    /// many kinds of job there are.
+    fn run_boxed(&self, doing: &str, job: Box<dyn FnOnce() + Send>) {
         let (doing, events) = (doing.to_owned(), self.events.clone());
         self.runtime.spawn_blocking(move || {
             if let Err(panic) = contain::catch(job) {

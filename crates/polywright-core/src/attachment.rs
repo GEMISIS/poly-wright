@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use leviath_core::mime::BlobRef;
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
 
 /// The largest file one attachment may be, in bytes.

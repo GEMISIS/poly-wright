@@ -126,6 +126,12 @@ impl Shared {
     }
 }
 
+/// The debouncer's handler: what the OS's notifications said, delivered
+/// through `shared`.
+fn handler(shared: Arc<Shared>) -> impl FnMut(DebounceEventResult) + Send + 'static {
+    move |result| notified(&shared, result)
+}
+
 /// What the OS's notifications said.
 fn notified(shared: &Shared, result: DebounceEventResult) {
     match result {
@@ -179,8 +185,7 @@ impl Hub {
 
     /// Start the OS notifications.
     fn notify(&self) -> Result<(), String> {
-        let shared = Arc::clone(&self.shared);
-        let handler = move |result: DebounceEventResult| notified(&shared, result);
+        let handler = handler(Arc::clone(&self.shared));
         let root = &self.shared.root;
         let started = new_debouncer(DEBOUNCE, None, handler).and_then(|mut debouncer| {
             debouncer.watch(root, RecursiveMode::Recursive)?;

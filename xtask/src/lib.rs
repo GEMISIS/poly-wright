@@ -13,7 +13,6 @@
 //! | `icons` | Regenerate the app icon from the logo mark ([`icons`]) |
 //! | `package [--target T] [--out DIR] [--no-build]` | Build this platform's installer ([`package`]) |
 //! | `install [--dest DIR]` | Build and install where the installer would ([`install`]) |
-//! | `js-engine [--check]` | Rebuild, or check, the JS engine component pipeui-wasm embeds ([`js_engine`]) |
 //! | `linux-test [--no-coverage]` | Test and gate the app view crates on Linux, in Docker in a Lima VM ([`linux_test`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
@@ -29,7 +28,6 @@ pub mod gallery;
 pub mod hooks;
 pub mod icons;
 pub mod install;
-pub mod js_engine;
 pub mod linux_test;
 pub mod package;
 pub mod runner;
@@ -46,7 +44,6 @@ use gallery::GalleryMode;
 use hooks::HooksMode;
 use icons::IconsMode;
 use install::InstallMode;
-use js_engine::JsEngineMode;
 use linux_test::LinuxTestMode;
 use package::PackageMode;
 use structure::StructureMode;
@@ -82,10 +79,6 @@ Commands:
                             APPIMAGETOOL and APPIMAGE_RUNTIME set)
   install [--dest DIR]      Build a release and install it where the installer would,
                             replacing any copy there; --dest installs under DIR instead
-  js-engine [--check]       Rebuild crates/pipeui-wasm/assets/pipeui-js-engine.wasm from
-                            tools/pipeui-js-engine (needs the wasm32-wasip2 target,
-                            wasm-opt and wasm-tools); --check verifies the committed one
-                            matches its .sha256 and its sources
   linux-test [--no-coverage]
                             Test pipeui-surface and pipeui-sys on Linux in Docker in a
                             Lima VM with /dev/udmabuf (tools/linux-test: Mesa lavapipe,
@@ -96,19 +89,17 @@ Commands:
 /// Route the arguments (after the binary name) to the real handlers.
 pub fn dispatch(args: &[String]) -> Result<()> {
     route_linux(args, linux_test::run, |args| {
-        route_tools(args, js_engine::run, |args| {
-            route(args, gallery::run, |args| {
-                route_release(args, icons::run, package::run, install::run, |args| {
-                    dispatch_with(
-                        args,
-                        coverage::run,
-                        structure::run,
-                        version::run,
-                        debug::run,
-                        hooks::run,
-                        demo::run,
-                    )
-                })
+        route(args, gallery::run, |args| {
+            route_release(args, icons::run, package::run, install::run, |args| {
+                dispatch_with(
+                    args,
+                    coverage::run,
+                    structure::run,
+                    version::run,
+                    debug::run,
+                    hooks::run,
+                    demo::run,
+                )
             })
         })
     })
@@ -124,21 +115,6 @@ pub fn route_linux(
     match args.split_first() {
         Some((command, more)) if command == "linux-test" => {
             run_linux_test(LinuxTestMode::parse(more)?)
-        }
-        _ => rest(args),
-    }
-}
-
-/// Send `js-engine`, which rebuilds a tool's committed output, to its
-/// handler with its parsed mode, and every other command to `rest`.
-pub fn route_tools(
-    args: &[String],
-    run_js_engine: impl FnOnce(JsEngineMode) -> Result<()>,
-    rest: impl FnOnce(&[String]) -> Result<()>,
-) -> Result<()> {
-    match args.split_first() {
-        Some((command, more)) if command == "js-engine" => {
-            run_js_engine(JsEngineMode::parse(more)?)
         }
         _ => rest(args),
     }
@@ -268,38 +244,10 @@ mod tests {
             "icons",
             "package",
             "install",
-            "js-engine",
             "linux-test",
         ] {
             assert!(HELP.contains(command), "{command}");
         }
-    }
-
-    #[test]
-    fn js_engine_gets_its_parsed_mode() {
-        let mut got = None;
-        route_tools(
-            &args(&["js-engine", "--check"]),
-            |mode| {
-                got = Some(mode);
-                Ok(())
-            },
-            |_| unreachable!("js-engine is routed first"),
-        )
-        .unwrap();
-        assert_eq!(got, Some(JsEngineMode::Check));
-        let mut rest = None;
-        route_tools(
-            &args(&["structure"]),
-            |_| unreachable!(),
-            |more| {
-                rest = Some(more.to_vec());
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(rest, Some(args(&["structure"])));
-        assert!(route_tools(&args(&["js-engine", "--bogus"]), |_| Ok(()), |_| Ok(())).is_err());
     }
 
     #[test]

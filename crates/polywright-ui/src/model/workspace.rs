@@ -80,12 +80,6 @@ impl Workspace {
         self.pending.clear();
     }
 
-    /// A task landed the panels `views`: they are new until the user looks
-    /// at them.
-    pub(crate) fn arrived(&mut self, views: &[String]) {
-        self.fresh.extend(views.iter().cloned());
-    }
-
     /// A command about the panel `id` was refused: an accept, remove or
     /// move waits no more, and the reason shows instead.
     pub(crate) fn refused(&mut self, id: String, message: String) {

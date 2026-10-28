@@ -1,7 +1,7 @@
 //! Turning a recent project into the card the start page shows.
 //!
 //! A card reads the project's own files (`.polywright/project.toml` and
-//! `.polywright/workspace.toml`) through the same store the project's window
+//! `.polywright/workspace.yaml`) through the same store the project's window
 //! uses, so what the card says is what the window will show. Reading never
 //! writes: a folder that is not set up stays untouched.
 

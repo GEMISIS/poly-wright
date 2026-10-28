@@ -1,14 +1,15 @@
 //! A graph outside a panel: drawn from its source, remade when the source
-//! changes, and what its nodes open.
+//! changes, what its nodes open, and why a broken one can't be drawn.
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
-use pipeui_core::host::AssetReader;
 
 use super::*;
 
-/// A flowchart whose API node links to a project file.
-const LINKED: &str = "flowchart LR\n  api[API] --> db[(DB)]\n  click api \"src/api.ts\"";
+/// A flowchart whose API node links to a project file, and whose web node
+/// links outside the project.
+const LINKED: &str = "flowchart LR\n  api[API] --> db[(DB)] --> web[Web]\n  \
+                      click api \"./src/api.ts\"\n  click web \"https://example.com\"";
 
 /// What a test graph draws, and what it opened.
 struct Bench {
@@ -16,26 +17,34 @@ struct Bench {
     opened: Vec<OpenRequest>,
 }
 
-#[test]
-fn a_node_s_link_opens_its_file() {
+/// A harness drawing `source`.
+fn bench(source: &str) -> egui_kittest::Harness<'static, Bench> {
     let bench = Bench {
-        source: LINKED.to_owned(),
+        source: source.to_owned(),
         opened: Vec::new(),
     };
-    let mut harness = crate::tests::themed(
+    crate::tests::themed(
         |ui, bench: &mut Bench| {
             let key = Id::unique("polywright-graph-test");
             let opened = show(ui, key, &bench.source.clone());
             bench.opened.extend(opened);
         },
         bench,
-    );
+    )
+}
+
+#[test]
+fn a_node_s_link_opens_its_file_and_only_a_project_file() {
+    let mut harness = bench(LINKED);
     harness.run();
-    harness
-        .get_by_role_and_label(Role::Button, "Node API")
-        .click();
-    harness.run();
-    harness.get_by_label("Open").click();
+    for unlinked in ["DB", "Web"] {
+        harness
+            .get_by_role_and_label(Role::Button, unlinked)
+            .click();
+        harness.run();
+    }
+    assert!(harness.state().opened.is_empty());
+    harness.get_by_role_and_label(Role::Button, "API").click();
     harness.run();
     let opened = &harness.state().opened;
     assert_eq!(opened.len(), 1, "{opened:?}");
@@ -46,135 +55,39 @@ fn a_node_s_link_opens_its_file() {
     );
     harness.state_mut().source = "flowchart TD\n  only[Only]".to_owned();
     harness.run();
-    assert!(harness.query_by_label("Node Only").is_some(), "remade");
+    assert!(harness.query_by_label("Only").is_some(), "remade");
+}
+
+#[test]
+fn a_broken_source_says_why_it_cant_be_drawn() {
+    let mut harness = bench("flowchart LR\n  a -->");
+    harness.run();
+    let said = harness.query_by_label_contains("This diagram can't be drawn");
+    assert!(said.is_some());
+    assert!(harness.state().opened.is_empty());
 }
 
 #[test]
 fn the_gallery_s_preview_draws_a_graph() {
     let mut harness = crate::tests::themed(|ui, _: &mut ()| preview(ui, LINKED), ());
     harness.run();
-    assert!(harness.query_by_label("Node DB").is_some());
-    assert_eq!(NoAssets.read("preview", "a.js").ok().flatten(), None);
+    assert!(harness.query_by_label("DB").is_some());
 }
 
 #[test]
-fn the_gallery_s_preview_draws_a_tree() {
-    let tree = json!({"kind": "tree", "root": "app", "source": {"files": [
-        {"path": "src/main.rs"}, {"path": "README.md"}
-    ]}});
-    let mut harness = crate::tests::themed(move |ui, _: &mut ()| element_preview(ui, &tree), ());
-    harness.run();
-    for label in ["app", "src", "README.md"] {
-        assert!(harness.query_by_label(label).is_some(), "{label}");
-    }
-}
-
-#[test]
-fn a_graph_already_being_drawn_waits_a_frame() {
-    let key = Id::unique("polywright-graph-busy");
+fn a_chart_reports_the_node_clicked() {
+    let chart = pipeui_graph::parse("flowchart LR\n  a[Alpha] --> b[Beta]").unwrap();
     let mut harness = crate::tests::themed(
-        move |ui, opened: &mut Option<usize>| {
-            let kept: Kept = ui.data_mut(|data| data.get_temp_mut_or_default::<Kept>(key).clone());
-            let _held = kept.try_lock().expect("free");
-            *opened = Some(show(ui, key, LINKED).len());
+        move |ui, clicked: &mut Option<String>| {
+            let key = Id::unique("polywright-chart-test");
+            if let Some(id) = show_chart(ui, key, &chart) {
+                *clicked = Some(id);
+            }
         },
         None,
     );
-    harness.run_steps(1);
-    assert_eq!(*harness.state(), Some(0));
-    assert!(harness.query_by_label("Node API").is_none(), "not drawn");
-}
-
-#[test]
-fn a_preview_shows_surfaces_and_unknown_elements_as_placeholders() {
-    let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview",
-    "ui": {"kind": "column", "children": [
-        {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120}
-    ]}});
-    let mut harness = crate::tests::themed(move |ui, _: &mut ()| panel_preview(ui, &doc, &[]), ());
     harness.run();
-    let note = crate::screens::project::preview_host::placeholder_note("video");
-    assert!(harness.query_by_label_contains(&note).is_some());
-}
-
-/// A panel built to run off the side of a narrow page, with the table's
-/// rows to feed it.
-fn hostile() -> (Value, Value) {
-    let buttons: Vec<Value> = (1..=20)
-        .map(|at| json!({"kind": "button", "label": format!("Action {at}")}))
-        .collect();
-    let labels: Vec<String> = (1..=12).map(|at| format!("Tab number {at}")).collect();
-    let pages: Vec<Value> = labels
-        .iter()
-        .map(|label| json!({"kind": "text", "text": label}))
-        .collect();
-    let long = "A label long enough to wrap across several lines on a narrow panel";
-    let schema = json!({"type": "object", "properties": {
-        "watch": {"type": "boolean", "title": format!("{long}: watch")},
-        "workers": {"type": "integer", "title": format!("{long}: workers")},
-        "region": {"enum": ["us", "eu"], "title": format!("{long}: region")}
-    }});
-    let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview",
-        "schemas": {"cfg": schema}, "ui": {
-    "kind": "column", "children": [
-        {"kind": "row", "children": buttons},
-        {"kind": "tabs", "labels": labels, "children": pages},
-        {"kind": "table", "id": "wide"},
-        {"kind": "form", "id": "f", "schema": "cfg"},
-        {"kind": "code", "text": "let wide = 1; ".repeat(36)}
-    ]}});
-    let row: serde_json::Map<String, Value> = (1..=15)
-        .map(|at| {
-            (
-                format!("column_{at:02}"),
-                json!(format!("a long value for {at}")),
-            )
-        })
-        .collect();
-    (doc, json!([row]))
-}
-
-#[test]
-fn a_hostile_panel_fits_a_narrow_page() {
-    let (doc, rows) = hostile();
-    let mut harness = crate::tests::themed(
-        move |ui, _: &mut ()| {
-            let rect = eframe::egui::Rect::from_min_size(
-                ui.min_rect().min,
-                eframe::egui::vec2(360.0, 2000.0),
-            );
-            ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(rect), |ui| {
-                panel_preview(ui, &doc, &[("wide", "value", rows.clone())]);
-            });
-        },
-        (),
-    );
+    harness.get_by_role_and_label(Role::Button, "Beta").click();
     harness.run();
-    let edge = harness.get_by_label("Action 1").rect().left() + 360.5;
-    // Only the table and the code, which scroll inside themselves, reach
-    // past the edge; the tabs scroll inside their strip.
-    let past = egui_kittest::kittest::By::new().predicate(move |node| {
-        node.bounding_box()
-            .is_some_and(|rect| rect.x1 as f32 > edge)
-    });
-    for node in harness.query_all(past) {
-        let node = egui_kittest::kittest::NodeT::accesskit_node(&node);
-        let name = node.label().or_else(|| node.value()).unwrap_or_default();
-        let inside = name.is_empty()
-            || name.contains("wide = 1;")
-            || name.starts_with("column_")
-            || name.starts_with("a long value")
-            || name == "Tabs"
-            || name.starts_with("Tab number");
-        assert!(inside, "`{name}` reaches past the edge");
-    }
-    for label in ["Action 20", long_toggle()] {
-        let rect = harness.get_by_label(label).rect();
-        assert!(rect.right() <= edge, "{label}: {rect:?}");
-    }
-}
-
-/// The form's switch, named by its long label.
-fn long_toggle() -> &'static str {
-    "A label long enough to wrap across several lines on a narrow panel: watch"
+    assert_eq!(harness.state().as_deref(), Some("b"));
 }

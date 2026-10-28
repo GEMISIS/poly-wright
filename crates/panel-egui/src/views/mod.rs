@@ -8,7 +8,7 @@
 mod chart;
 mod chart_plot;
 mod diagram;
-pub(crate) mod flow;
+pub mod flow;
 mod form;
 mod gallery;
 mod graph;

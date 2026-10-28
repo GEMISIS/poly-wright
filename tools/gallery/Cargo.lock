@@ -2668,6 +2668,7 @@ name = "panel-egui"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "image",
  "panel-spec",
  "pipeui-graph",
  "serde_json",
@@ -2681,6 +2682,17 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+]
+
+[[package]]
+name = "panel-web"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "panel-spec",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -2829,31 +2841,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pipeui-core"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "panel-spec",
- "pipeui-graph",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pipeui-egui"
-version = "0.1.0"
-dependencies = [
- "base64",
- "egui",
- "image",
- "pipeui-core",
- "pipeui-graph",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "pipeui-graph"
 version = "0.1.0"
 dependencies = [
@@ -2874,16 +2861,6 @@ dependencies = [
  "rustix 1.1.5",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "pipeui-web"
-version = "0.1.0"
-dependencies = [
- "dunce",
- "pipeui-core",
- "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -2985,7 +2962,6 @@ dependencies = [
  "image",
  "leviath-core",
  "panel-spec",
- "pipeui-core",
  "pipeui-surface",
  "polywright-context",
  "serde",
@@ -3023,10 +2999,9 @@ dependencies = [
  "eframe",
  "panel-egui",
  "panel-spec",
- "pipeui-core",
- "pipeui-egui",
+ "panel-web",
+ "pipeui-graph",
  "pipeui-surface",
- "pipeui-web",
  "polywright-audio",
  "polywright-core",
  "serde",

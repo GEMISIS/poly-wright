@@ -15,7 +15,7 @@
 //! the item already holds, is left alone; no item is made.
 
 use chrono::Utc;
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{PartRef, detect_mime};

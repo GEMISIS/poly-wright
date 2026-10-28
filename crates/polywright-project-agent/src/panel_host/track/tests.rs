@@ -334,6 +334,18 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     );
     std::fs::remove_file(root.join("media/film.mov")).unwrap();
     assert!(load(root, store, "clip/film", "content").is_err());
+    // A file there that can't be opened says which.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let noise = root.join("audio/noise.wav");
+        let locked = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(&noise, locked).unwrap();
+        let error = load(root, store, "clip/noise", "content").unwrap_err();
+        let open = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(&noise, open).unwrap();
+        assert!(error.starts_with("audio/noise.wav: "), "{error}");
+    }
 }
 
 #[test]

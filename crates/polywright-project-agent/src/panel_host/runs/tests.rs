@@ -228,3 +228,20 @@ fn a_run_stopped_before_its_process_starts_stops_as_it_starts() {
     assert_eq!(ended_run(&unit)["status"], "cancelled");
     assert!(lock(&unit.service.panels.runs.stopped).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_run_going_when_the_host_stops_is_stopped_with_it() {
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("slow", &["sleep", "30"], "check")],
+    );
+    press(&unit, "slow");
+    let runs = &unit.service.panels.runs;
+    wait_until("the run's process to start", &mut || {
+        !lock(&runs.going).is_empty()
+    });
+    unit.service.stop_panels();
+    assert!(lock(&runs.going).is_empty(), "nothing is left going");
+    assert_eq!(ended_run(&unit)["status"], "cancelled");
+}

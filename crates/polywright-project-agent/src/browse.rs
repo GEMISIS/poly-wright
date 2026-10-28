@@ -111,15 +111,30 @@ type Notifications = RecommendedWatcher;
 /// What starts the OS's notifications for the browser.
 pub(crate) type Starter = fn(Arc<Shared>) -> notify::Result<Notifications>;
 
+/// Where a watcher reports what the OS said: an event's paths, or an
+/// error.
+pub(crate) type Report = Box<dyn FnMut(notify::Result<notify::Event>) + Send>;
+
 /// Start the OS's notifications, each batch of paths settled for
 /// [`SETTLE`] on a thread of its own, which ends with the watcher.
 pub(crate) fn os_notifications(shared: Arc<Shared>) -> notify::Result<Notifications> {
+    settled(shared, notify::recommended_watcher)
+}
+
+/// Start the watcher `make` makes from a [`Report`] whose batches of
+/// paths are settled for [`SETTLE`] and then listed again, on a thread of
+/// its own that ends when the report goes (with the watcher). Tests make
+/// a watcher that is only the report, and report to it themselves.
+pub(crate) fn settled<W>(
+    shared: Arc<Shared>,
+    make: impl FnOnce(Report) -> notify::Result<W>,
+) -> notify::Result<W> {
     let (paths, settled) = mpsc::channel();
     // An error the OS reports names no paths: nothing to list again.
-    let report = move |result: notify::Result<notify::Event>| {
+    let report: Report = Box::new(move |result: notify::Result<notify::Event>| {
         let _ = paths.send(result.map(|event| event.paths).unwrap_or_default());
-    };
-    notify::recommended_watcher(report).inspect(|_| {
+    });
+    make(report).inspect(|_| {
         std::thread::Builder::new()
             .name("browser-settle".to_owned())
             .spawn(move || settle(&shared, &settled))

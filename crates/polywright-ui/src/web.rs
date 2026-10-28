@@ -1,11 +1,11 @@
 //! Web views in the shell (contract §16.8): the seam the binary's web host
 //! plugs into ([`WebPanels`]), and what the shell tells it each frame.
 //!
-//! A pipeui web surface draws a native frame where its webview goes and
-//! records it as shown ([`show_pipe`]). After the frame is drawn, the app
+//! A panel's web surface draws a native frame where its webview goes and
+//! records it as shown ([`show_page`]). After the frame is drawn, the app
 //! turns what was shown into a [`Frame`] ([`frame`]) for the host: each
 //! view's rectangle in physical pixels and where it goes, decided by
-//! [`pipeui_web::occlusion::place`]. Only interactive layers (popups,
+//! [`panel_web::occlusion::place`]. Only interactive layers (popups,
 //! menus, windows, dialogs, sheets) move a view away, and then it is
 //! parked off-window at its size, never hidden, so its page keeps running
 //! and comes back without a flash. A view partly clipped or scrolled away
@@ -23,8 +23,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
-use pipeui_core::payload::{ContentHash, Signal};
-use pipeui_web::{
+use panel_spec::hash::ContentHash;
+use panel_web::Signal;
+use panel_web::{
     Emitted, Frame, Layer, LayerKind, PageProblems, PixelRect, Placement, Theme, WebStats,
 };
 
@@ -44,7 +45,7 @@ pub trait WebPanels {
     /// The view whose page has the keyboard, by instance key, if one does.
     fn focused(&self) -> Option<String>;
 
-    /// Deliver `signal` to the pipeui view `key`'s input `port`.
+    /// Deliver `signal` to the web view `key`'s input `port`.
     ///
     /// # Errors
     ///
@@ -52,11 +53,11 @@ pub trait WebPanels {
     /// payload that can't be handed over.
     fn deliver(&mut self, key: &str, port: &str, signal: &Signal) -> Result<(), String>;
 
-    /// What the pipeui pages emitted since the last call, each checked
+    /// What the web pages emitted since the last call, each checked
     /// against its view's declared ports.
     fn drain(&mut self) -> Vec<Emitted>;
 
-    /// Each pipeui view whose page's problems changed since the last call,
+    /// Each web view whose page's problems changed since the last call,
     /// with all of them since it last loaded (none when it reloaded).
     fn take_page_problems(&mut self) -> Vec<PageProblems>;
 
@@ -71,13 +72,13 @@ pub trait WebPanels {
     fn next_wake(&self) -> Option<f64>;
 }
 
-/// What a view shows: a pipeui web surface's page, in its panel.
+/// What a view shows: a panel's web surface's page, in its panel.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Page {
     /// Its panel.
     pub(crate) panel: String,
     /// The page.
-    pub(crate) page: pipeui_web::WebPage,
+    pub(crate) page: panel_web::WebPage,
 }
 
 impl Page {
@@ -209,9 +210,9 @@ pub(crate) fn no_project(ctx: &Context) {
     });
 }
 
-/// Record the pipeui `page` of `panel` as drawn at `rect`, inside what
+/// Record the web `page` of `panel` as drawn at `rect`, inside what
 /// `ui`'s scroll area shows.
-pub(crate) fn show_pipe(ui: &egui::Ui, panel: &str, page: pipeui_web::WebPage, rect: Rect) {
+pub(crate) fn show_page(ui: &egui::Ui, panel: &str, page: panel_web::WebPage, rect: Rect) {
     let page = Page {
         panel: panel.to_owned(),
         page,
@@ -290,7 +291,7 @@ pub(crate) fn pixels(rect: Rect, pixels_per_point: f32) -> PixelRect {
     }
 }
 
-/// What the layer `layer` is, for [`pipeui_web::occlusion::place`]: the
+/// What the layer `layer` is, for [`panel_web::occlusion::place`]: the
 /// toast is a toast, any other tooltip-order area a tooltip, a
 /// foreground-order area (menu, popover, combo box, modal) a popup, and a
 /// middle-order area (window, dialog, sheet) a window.
@@ -388,7 +389,7 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
             }
             let rect = pixels(shown.rect, pixels_per_point);
             let clip = pixels(shown.clip, pixels_per_point);
-            let placement = pipeui_web::place(rect, clip, &layers);
+            let placement = panel_web::place(rect, clip, &layers);
             if placement != Placement::Park {
                 placed.push(shown.rect);
             }
@@ -428,7 +429,7 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
     }
     let surfaces = surfaces
         .into_iter()
-        .map(|(page, placement)| pipeui_web::Surface {
+        .map(|(page, placement)| panel_web::Surface {
             page: page.page,
             placement,
         })

@@ -4,7 +4,7 @@
 //! shows and hides it.
 
 use eframe::egui::{self, Ui};
-use pipeui_web::WebStats;
+use panel_web::WebStats;
 use polywright_audio::Cue;
 
 use crate::frame_stats::{FrameStats, HITCH_SECS, StatsSummary};

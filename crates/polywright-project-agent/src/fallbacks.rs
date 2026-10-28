@@ -126,9 +126,9 @@ pub(crate) fn media_fallbacks(
         if more.is_empty() {
             continue;
         }
-        if let Some(list) = stage["model"]["models"].as_array_mut() {
-            list.extend(more.iter().map(|name| json!({ "model": name })));
-        }
+        // The stage names models, so it has the list they are named in.
+        let lists = stage["model"]["models"].as_array_mut().into_iter();
+        lists.for_each(|list| list.extend(more.iter().map(|name| json!({ "model": name }))));
         added.push((need.stage.clone(), more));
     }
     added

@@ -340,3 +340,124 @@ fn problems_read_as_what_to_do_on_the_page() {
     );
     assert_eq!(plain("stages.a: bad"), "stages.a: bad");
 }
+
+#[test]
+fn without_the_project_s_kinds_a_page_offers_no_models() {
+    let (rig, _) = with_tidy();
+    rig.backend.inner.on_models(Ok(vec![muse()]));
+    rig.store.fail.set("load_kinds");
+    let mut h = rig.start();
+    h.send(load("tidy"));
+    assert_eq!(page(&mut h).stages, vec![]);
+    h.stop();
+}
+
+#[test]
+fn a_change_that_lets_the_agent_change_things_is_a_high_impact_decision() {
+    let (rig, tidy) = with_tidy();
+    let mut h = rig.start();
+    let mut writer = tidy;
+    writer.graph = super::routing::graph(&["write_file"]);
+    h.send(save(writer, "Let it write"));
+    let shown = saved(&mut h);
+    assert!(!shown.specialist.read_only);
+    let decision = h
+        .all()
+        .into_iter()
+        .find_map(|e| match e {
+            Event::DecisionRecorded(record) => Some(record),
+            _ => None,
+        })
+        .expect("a decision");
+    assert_eq!(decision.impact, polywright_core::decision::Impact::High);
+    h.stop();
+}
+
+#[test]
+fn a_change_the_task_runner_cant_check_is_refused_with_why() {
+    let (rig, tidy) = with_tidy();
+    rig.backend
+        .inner
+        .on_validate_graph(Err(BackendError::Unavailable("down".to_string())));
+    let mut h = rig.start();
+    let mut renamed = tidy.clone();
+    renamed.name = "Tidy up".to_string();
+    h.send(save(renamed, "Renamed it"));
+    let problems = refused(&mut h);
+    assert!(
+        problems[0].starts_with("Could not check the design with the task runner"),
+        "{problems:?}"
+    );
+    assert_eq!(h.rig.store.inner.load_specialists().unwrap(), vec![tidy]);
+    h.stop();
+}
+
+#[test]
+fn a_version_that_cant_be_kept_never_stops_the_change() {
+    let (rig, tidy) = with_tidy();
+    let root = rig.project.root.clone();
+    // Where versions are kept is a file, so none can be.
+    let versions = root
+        .join(polywright_core::MARKER_DIR)
+        .join(agent_versions::VERSIONS_DIR);
+    std::fs::create_dir_all(versions.parent().unwrap()).unwrap();
+    std::fs::write(&versions, "not a folder").unwrap();
+    let mut h = rig.start();
+    let mut renamed = tidy;
+    renamed.name = "Tidy up".to_string();
+    h.send(save(renamed, "Renamed it"));
+    assert_eq!(saved(&mut h).specialist.name, "Tidy up");
+    assert_eq!(agent_versions::list(&root, "tidy"), vec![]);
+    h.stop();
+}
+
+#[test]
+fn a_change_without_an_output_stage_gets_one_from_the_repairs() {
+    let (rig, tidy) = with_tidy();
+    let mut h = rig.start();
+    let mut bare = tidy;
+    bare.graph = serde_json::json!({
+        "title": "Mesh checker",
+        "entry": "inspect",
+        "stages": [
+            {"name": "inspect", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["read_file"]}
+        ],
+        "edges": []
+    });
+    h.send(save(bare, "Cut the report stage"));
+    let shown = saved(&mut h);
+    let stages = shown.specialist.graph["stages"].as_array().unwrap().len();
+    assert!(stages > 1, "{}", shown.specialist.graph);
+    h.stop();
+}
+
+#[test]
+fn a_stage_whose_models_cant_make_its_media_is_told_which_can() {
+    let (rig, tidy) = with_tidy();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![muse(), super::kinds::brush()]));
+    let mut h = rig.start();
+    let mut painter = tidy;
+    painter.graph = serde_json::json!({
+        "title": "Painter",
+        "entry": "render",
+        "layout": {"regions": [{"name": "picture", "accepts": ["image/*"]}]},
+        "stages": [
+            {"name": "render", "model": {"models": [{"model": "muse-spark-1.3"}]},
+             "output_routing": {"image/*": "picture"},
+             "mode": "output", "allow_complete": true, "require_output": true,
+             "tools": ["submit_output"]}
+        ],
+        "edges": []
+    });
+    h.send(save(painter, "Paint"));
+    let problems = refused(&mut h);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("brush-1 can: choose it")),
+        "{problems:?}"
+    );
+    h.stop();
+}

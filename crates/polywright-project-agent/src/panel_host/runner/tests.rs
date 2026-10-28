@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use pipeui_core::host::CommandCategory;
+use polywright_core::command::CommandCategory;
 use polywright_testkit::TempProject;
 
 use super::*;

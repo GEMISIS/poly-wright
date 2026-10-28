@@ -167,7 +167,8 @@ fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
             ));
             continue;
         }
-        let Some(field) = unknown_field(&error) else {
+        let unknown = unknown_field(&error).and_then(|field| Some((table.remove(&field)?, field)));
+        let Some((value, field)) = unknown else {
             break;
         };
         let size = SIZE_FIELDS
@@ -176,9 +177,6 @@ fn fix_kind_fields(table: &mut Map<String, Value>) -> Vec<String> {
             .map(|(_, size)| *size);
         let renamed = size
             .filter(|size| SIZE_ALIASES.contains(&field.as_str()) && !table.contains_key(*size));
-        let Some(value) = table.remove(&field) else {
-            break;
-        };
         notes.push(match renamed {
             Some(target) => {
                 table.insert(target.to_string(), value);

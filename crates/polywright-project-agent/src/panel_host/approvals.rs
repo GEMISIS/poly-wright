@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use pipeui_core::payload::ContentHash;
+use panel_spec::hash::ContentHash;
 use polywright_core::MARKER_DIR;
 use polywright_core::files::write_atomic;
 

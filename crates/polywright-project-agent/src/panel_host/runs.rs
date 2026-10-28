@@ -288,7 +288,10 @@ impl Service {
             Ok(stop) => {
                 let runs = &self.panels.runs;
                 let mut going = lock(&runs.going);
-                if lock(&runs.stopped).remove(&run) {
+                // Stopped before it started: by the user, or with the host,
+                // whose stop may have looked at the runs going before this
+                // one was among them.
+                if lock(&runs.stopped).remove(&run) || self.panels.stopped() {
                     stop.cancel();
                 }
                 going.insert(run, (panel.to_owned(), stop));

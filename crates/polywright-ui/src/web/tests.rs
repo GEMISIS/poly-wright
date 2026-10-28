@@ -54,7 +54,7 @@ fn a_new_project_forgets_the_last_ones_views() {
     let ctx = Context::default();
     let page = Page {
         panel: "p".to_owned(),
-        page: pipe_page("p:m"),
+        page: web_page_keyed("p:m"),
     };
     project(&ctx, Path::new("/a"));
     state(&ctx, |web| {
@@ -74,18 +74,18 @@ fn a_new_project_forgets_the_last_ones_views() {
     assert!(state(&ctx, |web| web.known.is_empty() && web.root.is_none()));
 }
 
-/// A pipeui page keyed `key`.
-fn pipe_page(key: &str) -> pipeui_web::WebPage {
-    pipeui_web::WebPage {
+/// A web page keyed `key`.
+fn web_page_keyed(key: &str) -> panel_web::WebPage {
+    panel_web::WebPage {
         key: key.to_owned(),
         root: PathBuf::from("/a"),
-        source: pipeui_web::Source::Builtin {
+        source: panel_web::Source::Builtin {
             name: "video".to_owned(),
             query: String::new(),
         },
         files: Vec::new(),
         network: Vec::new(),
-        ports: pipeui_web::Ports::default(),
+        ports: panel_web::Ports::default(),
         seeds: Vec::new(),
     }
 }
@@ -144,9 +144,9 @@ fn draw(ctx: &Context, covered: bool, with_q: bool) -> Frame {
         begin(ui.ctx(), true);
         let a = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(200.0, 100.0));
         let b = Rect::from_min_size(pos2(300.0, 10.0), egui::vec2(200.0, 100.0));
-        show_pipe(ui, "p", pipe_page("p:m"), a);
+        show_page(ui, "p", web_page_keyed("p:m"), a);
         if with_q {
-            show_pipe(ui, "q", pipe_page("q:v"), b);
+            show_page(ui, "q", web_page_keyed("q:v"), b);
         }
         if covered {
             egui::Area::new(Id::unique("menu"))
@@ -220,7 +220,7 @@ fn a_press_on_a_view_is_not_a_press_outside_it() {
         let mut output = ctx.run_ui(press(at), |ui| {
             begin(ui.ctx(), true);
             let rect = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(100.0, 100.0));
-            show_pipe(ui, "p", pipe_page("p:v"), rect);
+            show_page(ui, "p", web_page_keyed("p:v"), rect);
             out = frame(ui.ctx(), 1.0);
         });
         output.textures_delta.clear();

@@ -251,7 +251,7 @@ fn list_of(text: &str) -> Option<Vec<String>> {
     (options.len() >= 2).then_some(options)
 }
 
-/// The keyword that carries a fields schema's field order, as pipeui's
+/// The keyword that carries a fields schema's field order, as panels'
 /// forms read it.
 pub const ORDER_KEY: &str = "x-order";
 

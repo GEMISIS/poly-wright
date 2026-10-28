@@ -124,7 +124,7 @@ fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
 }
 
 /// Why a sound couldn't be read.
-fn unreadable(error: &SymphoniaError) -> String {
+fn unreadable(error: SymphoniaError) -> String {
     format!("it isn't a sound PolyWright reads ({error})")
 }
 
@@ -143,7 +143,7 @@ pub(crate) fn decode(file: File, extension: &str) -> Result<TrackInfo, String> {
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|error| unreadable(&error))?;
+        .map_err(unreadable)?;
     let (id, params) = {
         let track = format
             .default_track(TrackType::Audio)
@@ -158,7 +158,7 @@ pub(crate) fn decode(file: File, extension: &str) -> Result<TrackInfo, String> {
     };
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|error| unreadable(&error))?;
+        .map_err(unreadable)?;
     let rate = params.sample_rate.filter(|rate| *rate > 0);
     let rate = rate.ok_or("it doesn't say how fast it plays")?;
     let mut spans: Vec<f32> = Vec::new();

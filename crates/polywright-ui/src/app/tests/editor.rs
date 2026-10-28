@@ -710,8 +710,7 @@ fn a_markdown_file_previews_with_its_graphs() {
     rig.click("Preview");
     assert!(rig.has_label("How it works."));
     assert!(!rig.has_label("sync.md contents"));
-    rig.click("Node API");
-    rig.click("Open");
+    rig.click("API");
     rig.harness.run();
     // The link opens its file in the editor, which asks the worker for it.
     assert_eq!(

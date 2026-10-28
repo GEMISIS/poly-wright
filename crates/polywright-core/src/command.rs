@@ -19,14 +19,68 @@
 
 use std::collections::BTreeMap;
 
-use pipeui_core::host::CommandCategory;
-use pipeui_core::payload::ContentHash;
+use panel_spec::hash::ContentHash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// The most output a run item keeps of each stream, in bytes: the end of
 /// it, which is where a failure says why.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// What a command does, which decides whether it may run without asking:
+/// `check`, `make`, `edit` and `run` are two-way doors, `external`,
+/// `spending` and `destructive` one-way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandCategory {
+    /// Verifies or tests anything: a test suite, a linter, a spelling,
+    /// link or schema check.
+    Check,
+    /// Builds, renders, exports or converts, locally.
+    Make,
+    /// Changes the project's files: generates, formats, rewrites.
+    Edit,
+    /// Runs something locally: an app, a game, a simulation, a server.
+    Run,
+    /// Reaches outside the machine (deploys, publishes, calls services).
+    External,
+    /// Costs money.
+    Spending,
+    /// Deletes or overwrites what can't be restored.
+    Destructive,
+}
+
+impl CommandCategory {
+    /// Every category, in a stable order.
+    pub const ALL: [CommandCategory; 7] = [
+        Self::Check,
+        Self::Make,
+        Self::Edit,
+        Self::Run,
+        Self::External,
+        Self::Spending,
+        Self::Destructive,
+    ];
+
+    /// Whether running it is a one-way door: it always asks, under every
+    /// autonomy level, and can never be "always allowed".
+    pub fn is_one_way(self) -> bool {
+        matches!(self, Self::External | Self::Spending | Self::Destructive)
+    }
+
+    /// The lowercase name a command item uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Check => "check",
+            Self::Make => "make",
+            Self::Edit => "edit",
+            Self::Run => "run",
+            Self::External => "external",
+            Self::Spending => "spending",
+            Self::Destructive => "destructive",
+        }
+    }
+}
 
 /// A `command` item's declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +203,16 @@ mod tests {
 
     fn fields(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn categories_name_themselves_and_say_which_are_one_way() {
+        for category in CommandCategory::ALL {
+            let named = serde_json::to_value(category).unwrap();
+            assert_eq!(named, json!(category.as_str()));
+            let one_way = ["external", "spending", "destructive"].contains(&category.as_str());
+            assert_eq!(category.is_one_way(), one_way, "{category:?}");
+        }
     }
 
     #[test]

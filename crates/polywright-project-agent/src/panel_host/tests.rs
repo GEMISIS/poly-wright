@@ -634,36 +634,55 @@ fn runs_stop_with_the_host_and_failures_to_remember_or_record_are_said() {
         .root
         .join(".polywright/local/approvals.json");
     std::fs::create_dir_all(&approvals).unwrap();
-    let run = ask("command/ok");
+    // Each run's events are told apart by its number: the one allowed
+    // always still runs once, and its news may come after the refusal.
+    let running = |unit: &Unit, what: &str, run: u64, going: bool| {
+        wait_for(unit, what, |event| match event {
+            Event::Panel(PanelEvent::Running {
+                run: at,
+                going: now,
+                ..
+            }) if *at == run && *now == going => Some(()),
+            _ => None,
+        })
+    };
+    let ok = ask("command/ok");
     service.panel(PanelCommand::Approve {
         panel: "checks".to_owned(),
-        run,
+        run: ok,
         verdict: polywright_core::worker::RunVerdict::Always,
     });
-    let why = wait_for(&unit, "the refusal", |event| match event {
-        Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors[0].message.clone()),
-        _ => None,
+    let mut why = None;
+    let mut done = false;
+    wait_until("the refusal and the run done", &mut || {
+        for event in unit.link.drain() {
+            match event {
+                Event::Panel(PanelEvent::Refused { errors, .. }) => {
+                    why = Some(errors[0].message.clone());
+                }
+                Event::Panel(PanelEvent::Running { run, going, .. }) => {
+                    done |= run == ok && !going;
+                }
+                _ => {}
+            }
+        }
+        why.is_some() && done
     });
+    let why = why.unwrap_or_default();
     assert!(
         why.starts_with("PolyWright couldn't remember that"),
         "{why}"
     );
     // A run going stops with the host.
-    let run = ask("command/slow");
+    let slow = ask("command/slow");
     service.panel(PanelCommand::Approve {
         panel: "checks".to_owned(),
-        run,
+        run: slow,
         verdict: polywright_core::worker::RunVerdict::Once,
     });
-    wait_for(&unit, "the run going", |event| match event {
-        Event::Panel(PanelEvent::Running { going: true, .. }) => Some(()),
-        _ => None,
-    });
+    running(&unit, "the run going", slow, true);
     service.stop_panels();
-    wait_for(&unit, "the run stopped", |event| match event {
-        Event::Panel(PanelEvent::Running { going: false, .. }) => Some(()),
-        _ => None,
-    });
+    running(&unit, "the run stopped", slow, false);
     // A command that can't be read, and a run that can't be recorded.
     service.panel(PanelCommand::Cancel {
         panel: "checks".to_owned(),

@@ -462,3 +462,25 @@ fn the_project_agent_calls_its_model_tools() {
     assert!(result_of(request, "e").1);
     h.stop();
 }
+
+#[test]
+fn a_text_that_cant_be_copied_to_check_says_why() {
+    use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+    let temp = tempfile::tempdir().unwrap();
+    // Where the copy would go is a file.
+    let blocked = temp.path().join("blocked");
+    std::fs::write(&blocked, "a file").unwrap();
+    let path = panel_spec::path::ProjectPath::new("story/script.md").unwrap();
+    let blob = Blob::new(MimeType::parse("text/markdown").unwrap(), b"Once".to_vec());
+    let part = PartRef::describe("script", path, &blob, &MimeRegistry::builtin());
+    let written = (part, b"Once".to_vec());
+    let said = rehearsal_copy(Some(&written), &blocked)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        said.starts_with("PolyWright couldn't check story/script.md: "),
+        "{said}"
+    );
+    // With nothing written there is nothing to copy.
+    assert!(rehearsal_copy(None, &blocked).is_ok());
+}

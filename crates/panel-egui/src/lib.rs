@@ -27,8 +27,9 @@
 //!   ([`panel_spec::ViewState::playback`]), advanced by [`playback`].
 //!
 //! Views never hold a store; packs never write one. Nothing here blocks:
-//! pictures come from the host as textures, and a panel never overflows
-//! sideways.
+//! pictures come from the host as textures (uploaded through [`texture`],
+//! which scales one larger than the GPU takes), and a panel never
+//! overflows sideways.
 
 pub mod controls;
 pub mod enforce;
@@ -44,6 +45,7 @@ pub mod playback;
 pub mod registry;
 pub mod selection;
 pub mod states;
+pub mod texture;
 pub mod theme;
 pub mod view;
 pub mod views;

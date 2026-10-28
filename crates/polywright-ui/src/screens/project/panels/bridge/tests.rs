@@ -78,22 +78,31 @@ fn the_slice_is_kept_for_the_page_and_proposals_become_mutations() {
     );
 }
 
-#[test]
-fn a_bridge_lock_poisoned_by_a_panic_still_yields_its_value() {
-    let mutex = Arc::new(Mutex::new(7));
+/// A lock of `value` poisoned by a panic, then read again, and taken
+/// twice: the bug said loudly. For each kind of lock the bridge holds.
+fn poisoned_then_taken_twice<T: Clone + PartialEq + std::fmt::Debug + Send + 'static>(value: T) {
+    let mutex = Arc::new(Mutex::new(value.clone()));
     let held = Arc::clone(&mutex);
     let _ = std::thread::spawn(move || {
         let _guard = held.try_lock().unwrap();
         panic!("poison it");
     })
     .join();
-    assert_eq!(*guard(&mutex), 7);
+    assert_eq!(*guard(&mutex), value);
+    let twice = std::thread::spawn(move || {
+        let _first = guard(&mutex);
+        let _second = guard(&mutex);
+    })
+    .join()
+    .expect_err("a second lock panics");
+    let said = twice.downcast_ref::<&str>().copied().unwrap_or_default();
+    assert!(said.contains("only used from the window"), "{said}");
 }
 
 #[test]
-#[should_panic(expected = "only used from the window")]
-fn taking_a_bridge_lock_twice_is_a_bug_said_loudly() {
-    let mutex = Mutex::new(());
-    let _first = guard(&mutex);
-    let _second = guard(&mutex);
+fn a_bridge_lock_poisoned_by_a_panic_still_yields_its_value_and_twice_is_a_bug() {
+    poisoned_then_taken_twice(BTreeMap::from([("a".to_owned(), json!(1))]));
+    poisoned_then_taken_twice(BTreeMap::from([("a".to_owned(), vec![json!(1)])]));
+    let error = PanelError::new(panel_spec::ErrorCode::MutationNotPermitted, "no");
+    poisoned_then_taken_twice(vec![error]);
 }

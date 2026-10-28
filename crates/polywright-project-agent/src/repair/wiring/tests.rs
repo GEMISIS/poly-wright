@@ -440,3 +440,22 @@ fn fields_written_null_are_left_out() {
     // What is not a graph is left alone.
     assert_eq!(wiring(&mut Value::Null), Vec::<String>::new());
 }
+
+#[test]
+fn the_small_repairs_leave_what_isnt_there_alone() {
+    // No stages: no output stage to add.
+    assert!(output_stage(&mut json!({})).is_empty());
+    // A stage made the output keeps its tools and gains submit_output once.
+    let mut stage = json!({"name": "make", "tools": ["write_file"]});
+    make_output(&mut stage);
+    assert_eq!(stage["tools"], json!(["write_file", "submit_output"]));
+    make_output(&mut stage);
+    assert_eq!(stage["tools"], json!(["write_file", "submit_output"]));
+    let mut bare = json!({"name": "bare"});
+    make_output(&mut bare);
+    assert_eq!(bare["tools"], json!(["submit_output"]));
+    // Dropping a stage from a graph with no stages or edges changes nothing.
+    let mut empty = json!({});
+    drop_stage(&mut empty, "gone");
+    assert_eq!(empty, json!({}));
+}

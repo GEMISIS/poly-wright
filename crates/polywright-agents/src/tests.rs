@@ -1502,8 +1502,8 @@ fn every_graph_is_a_well_formed_inline_graph() {
 
         // The same five inputs, `task` required and bound to its region; the
         // specialists that change code take the files panels show, and the
-        // panel designer where its panels are kept, its scope and the
-        // recipes.
+        // panel designer where its panels are kept, its scope, the kinds
+        // and the workflow.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()

@@ -23,7 +23,6 @@
 //! | `kit.rs` | opening a panel scene over the seeded model | panels |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
-//! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 
@@ -43,7 +42,6 @@ mod landing;
 mod onboarding;
 mod panels;
 mod permissions;
-mod pipeline;
 mod project;
 mod report;
 mod settings;
@@ -160,7 +158,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(components::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
-    scenes.extend(pipeline::scenes());
     scenes.extend(task_agents::scenes());
     scenes.extend(files::scenes());
     scenes.extend(catalog::scenes());

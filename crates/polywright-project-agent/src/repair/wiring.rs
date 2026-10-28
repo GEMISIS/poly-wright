@@ -467,7 +467,7 @@ pub(crate) fn reachable(graph: &mut Value) -> Vec<String> {
 
 /// Take `stage` and every edge to or from it out of the graph.
 fn drop_stage(graph: &mut Value, stage: &str) {
-    if let Some(stages) = graph["stages"].as_array_mut() {
+    if let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) {
         stages.retain(|kept| kept["name"] != stage);
     }
     if let Some(edges) = graph.get_mut("edges").and_then(Value::as_array_mut) {

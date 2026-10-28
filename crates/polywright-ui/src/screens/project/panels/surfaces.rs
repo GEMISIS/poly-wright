@@ -21,10 +21,9 @@ use std::path::Path;
 use eframe::egui::{Align2, Ui};
 use panel_egui::view::{SurfaceKind, SurfacePlacement};
 use panel_spec::slice::Playback;
-use pipeui_core::Catalog as Elements;
-use pipeui_core::payload::{Payload, Signal};
-use pipeui_web::page::{PROPOSE_PORT, SLICE_PORT, file_ref};
-use pipeui_web::{Ports, Source, WebPage};
+use panel_web::page::{PROPOSE_PORT, SLICE_PORT, file_ref};
+use panel_web::{Payload, Signal};
+use panel_web::{Ports, Source, WebPage};
 use serde_json::{Value, json};
 
 use super::NOT_AVAILABLE;
@@ -75,7 +74,7 @@ pub(crate) fn fill(ui: &mut Ui, fill: &Fill<'_>, surfaces: &[SurfacePlacement]) 
         };
         if let Some(page) = page {
             deliver(ui, fill, surface, &page);
-            crate::web::show_pipe(ui, fill.panel, page, surface.rect);
+            crate::web::show_page(ui, fill.panel, page, surface.rect);
         }
     }
 }
@@ -112,11 +111,7 @@ pub(crate) fn web_page(fill: &Fill<'_>, surface: &SurfacePlacement) -> WebPage {
 fn media_page(fill: &Fill<'_>, surface: &SurfacePlacement, name: &str) -> Option<WebPage> {
     let slot = surface.slot.as_deref()?;
     let path = fill.cache.part_path(&surface.source, slot)?;
-    // The built-in pages' ports are the baseline elements' of their name.
-    let ports = Elements::baseline()
-        .get(name)
-        .map(Ports::of_spec)
-        .unwrap_or_default();
+    let ports = Ports::builtin(name);
     Some(WebPage {
         key: surface_key(fill.panel, surface),
         root: fill.root.to_path_buf(),

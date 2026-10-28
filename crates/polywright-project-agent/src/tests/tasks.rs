@@ -487,3 +487,24 @@ fn a_live_view_task_is_given_the_live_view_protocol() {
     assert_eq!(given, Some(protocol(Some(&program))));
     h.stop();
 }
+
+#[test]
+fn a_task_whose_workspace_is_gone_when_it_ends_changed_nothing() {
+    use polywright_core::landing::Lander;
+    let rig = dispatching(Vec::new());
+    let (mut h, task) = started(rig);
+    let workspace = h.rig.lander.find(&task).expect("the task's workspace");
+    h.rig.lander.close(&workspace).unwrap();
+    finish(&h, &task, TaskStatus::Succeeded);
+    let record = match h.next(
+        "the finished record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status.is_terminal()),
+    ) {
+        Event::TaskUpdated(record) => *record,
+        other => unreachable!("{other:?}"),
+    };
+    let result = record.result.unwrap_or_default();
+    assert!(result.changed_files.is_empty(), "{result:?}");
+    assert!(result.notes.is_empty(), "{:?}", result.notes);
+    h.stop();
+}

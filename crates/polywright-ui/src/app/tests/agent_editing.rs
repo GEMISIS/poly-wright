@@ -50,10 +50,9 @@ fn stage(agent: &ProjectSpecialist, name: &str) -> Value {
 
 /// Show the stage `title` by clicking it in the flow.
 fn pick(rig: &mut Rig, title: &str) {
-    let node = format!("Node {title}");
-    rig.harness.get_by_label(&node).scroll_to_me();
+    rig.harness.get_by_label(title).scroll_to_me();
     rig.harness.run();
-    rig.harness.get_by_label(&node).click();
+    rig.harness.get_by_label(title).click();
     rig.harness.run();
 }
 

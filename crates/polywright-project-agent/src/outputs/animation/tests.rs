@@ -448,3 +448,23 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
     keep_as(&unit, &plain, failed);
     assert!(dir.join(STAGING).exists());
 }
+
+#[test]
+fn what_is_left_out_is_said_for_one_state_many_and_a_redraw() {
+    let mut planned = job("hero", &whole());
+    assert_eq!(left_out(&planned, &[]), "");
+    let many = left_out(&planned, &["walk".to_string(), "jump".to_string()]);
+    assert!(
+        many.contains("leaves them out; each is being redrawn on their own"),
+        "{many}"
+    );
+    planned.redraw = Some(polywright_context::kind::animation::job::Redraw {
+        of: task(),
+        then: Vec::new(),
+    });
+    let again = left_out(&planned, &["walk".to_string()]);
+    assert_eq!(
+        again,
+        " No frame of walk came back on its one redraw either, so it stays missing."
+    );
+}

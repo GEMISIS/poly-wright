@@ -176,7 +176,7 @@ impl VideoFrames {
                 let size = [image.width as usize, image.height as usize];
                 let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 let name = format!("panel-frame:{item}#{slot}@{at_ms}");
-                let texture = egui.load_texture(name, pixels, TextureOptions::LINEAR);
+                let texture = panel_egui::texture::load(egui, name, pixels, TextureOptions::LINEAR);
                 clip.shots.insert(at_ms, Shot::Ready(texture));
                 clip.trim(at_ms);
             }
