@@ -404,10 +404,11 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             .and_then(|query| run.store.find_items(&query).map(answered).map_err(failed)),
         "read_item" => read_item(&mut run, args),
         "read_asset" => read_asset(&run, args),
-        "check_panel_spec" => check_panel(&run, args).map(|(file, errors)| {
-            let clean = errors.is_empty();
-            let answer = json!({"errors": errors});
-            answered(Rounds::new(run.staged.dir()).answer(&file.id, answer, clean))
+        "check_panel_spec" => check_panel(&run, args).map(|checked| {
+            let clean = checked.errors.is_empty();
+            let mut answer = json!({"errors": checked.errors});
+            with_notes(&mut answer, checked.notes);
+            answered(Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean))
         }),
         "write_panel_spec" => write_panel(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
@@ -703,9 +704,27 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
     Ok(warning)
 }
 
-/// What a panel spec in `args` checks to: the panel it is, and its
-/// problems.
-fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), PanelError> {
+/// What a panel spec checks to.
+struct Checked {
+    /// The panel it is.
+    file: PanelFile,
+    /// What is wrong with it: it is not written while there are any.
+    errors: Vec<PanelError>,
+    /// How it would work better: never a reason not to write it.
+    notes: Vec<PanelError>,
+}
+
+/// `answer` with `notes`, when there are any, as suggestions the writer
+/// may take: they never hold a spec back.
+fn with_notes(answer: &mut Value, notes: Vec<PanelError>) {
+    if !notes.is_empty() {
+        answer["notes"] = json!(notes);
+    }
+}
+
+/// What a panel spec in `args` checks to: the panel it is, its problems
+/// and its notes.
+fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
     let text = string(args, "spec")?;
     // A spec that isn't even a panel file is refused with the fix too.
     let file = polywright_core::panel::from_text(&text).map_err(|error| {
@@ -716,12 +735,18 @@ fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), 
         Ok(spec) => {
             let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
             let model = crate::known_agents::KnownAgents::new(&run.store, agents);
-            let errors = panel_spec::validate::validate(&spec, &Catalog::builtin(), &model);
-            coach(Some(&spec), errors)
+            let options = panel_spec::ValidateOptions::default();
+            let found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
+            coach(Some(&spec), found)
         }
         Err(error) => coach(None, vec![error]),
     };
-    Ok((file, errors))
+    let (errors, notes) = errors.into_iter().partition(PanelError::is_error);
+    Ok(Checked {
+        file,
+        errors,
+        notes,
+    })
 }
 
 /// What the run at `desk` may do, which both what the server lists and
@@ -806,13 +831,18 @@ fn may_write(run: &Run, copy: &Path, id: &str) -> Option<PanelError> {
 /// write_panel_spec: a clean spec for one of the run's panels, written in
 /// its copy of the project.
 fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let (file, errors) = check_panel(run, args)?;
+    let Checked {
+        file,
+        errors,
+        notes,
+    } = check_panel(run, args)?;
     let root = copy(run)?;
     if let Some(refused) = may_write(run, root, &file.id) {
         return Err(refused);
     }
     if !errors.is_empty() {
-        let answer = json!({"written": false, "errors": errors});
+        let mut answer = json!({"written": false, "errors": errors});
+        with_notes(&mut answer, notes);
         return Ok(answered(
             Rounds::new(run.staged.dir()).answer(&file.id, answer, false),
         ));
@@ -825,6 +855,7 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         .display()
         .to_string();
     let mut answer = json!({"written": true, "path": shown});
+    with_notes(&mut answer, notes);
     // Written just now: gone since, it reads as nothing a look judged.
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     with_look(&mut answer, root, &file.id, &text);

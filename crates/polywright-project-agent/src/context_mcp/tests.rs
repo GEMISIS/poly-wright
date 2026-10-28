@@ -757,6 +757,20 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
         "ParseError"
     );
+    // A note suggests, and never holds a spec back.
+    let unpicked = "panel_id: shots\ntitle: S\nlayout: main\nselections:\n  shot: { kind: shot, default: first }\nheader:\n  - controllers: [{ pack: ctl.create, kind: shot, select: shot }]\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: { item: $shot }\n";
+    let (noted, error) = f.call("check_panel_spec", json!({"spec": unpicked}));
+    assert!(!error);
+    assert_eq!(noted["errors"], json!([]), "{noted}");
+    assert_eq!(noted["notes"][0]["severity"], "note", "{noted}");
+    assert!(noted.get("rounds_left").is_none(), "{noted}");
+    let (written, _) = f.call("write_panel_spec", json!({"spec": unpicked}));
+    assert_eq!(written["written"], true, "{written}");
+    assert_eq!(written["notes"][0]["severity"], "note", "{written}");
+    let both = unpicked.replace("view.field_grid", "view.nothing");
+    let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
+    assert_eq!(unwritten["written"], false, "{unwritten}");
+    assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
     // A string with `: ` left unquoted is told to quote it.
     let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
     let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
