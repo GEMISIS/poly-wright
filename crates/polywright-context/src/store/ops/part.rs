@@ -31,7 +31,7 @@ pub(super) fn set_part_value(
     value: &Value,
 ) -> Result<Plan, Refusal> {
     let before = ctx.changeable(item, MutationKind::SetPartValue)?;
-    let (at, part) = part_of(&before, slot)?;
+    let (at, part) = part_of(&before, slot, "application/json")?;
     let bytes = file_bytes(ctx.backend, &part)?;
     let after = patched(&bytes, path, value).map_err(|why| {
         Refusal::rejected(

@@ -354,3 +354,36 @@ fn working_copies() {
     assert!(part.is_stale());
     assert_eq!(json!(WorkingInfo::default()), json!({}));
 }
+
+#[test]
+fn a_slot_of_many_files_shows_its_picture_not_its_index() {
+    let mut item = SliceItem::new("character", "frog");
+    item.parts.push(SlicePart::made(
+        "sprite",
+        "art/frog.json",
+        "application/json",
+    ));
+    let mut unknown = SlicePart::made("sprite", "art/frog.bin", "x/y");
+    unknown.mime = None;
+    item.parts.push(unknown);
+    item.parts
+        .push(SlicePart::made("sprite", "art/frog.png", "image/png"));
+    item.parts
+        .push(SlicePart::made("song", "audio/frog.ogg", "audio/ogg"));
+    let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
+    assert_eq!(path(item.part("sprite")), Some("art/frog.json".into()));
+    assert_eq!(
+        path(item.part_of_type("sprite", "image/")),
+        Some("art/frog.png".into())
+    );
+    assert_eq!(
+        path(item.part_of_type("sprite", "video/")),
+        Some("art/frog.json".into())
+    );
+    assert_eq!(path(item.media_part("sprite")), Some("art/frog.png".into()));
+    assert_eq!(path(item.media_part("song")), Some("audio/frog.ogg".into()));
+    item.parts
+        .retain(|part| part.slot == "song" || part.mime.is_none());
+    assert_eq!(path(item.media_part("sprite")), Some("art/frog.bin".into()));
+    assert!(item.media_part("none").is_none());
+}

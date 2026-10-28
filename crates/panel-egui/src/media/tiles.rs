@@ -273,7 +273,9 @@ pub fn grid_of<'a>(slice: &'a ModelSlice, props: &Props<'_>) -> Option<Grid<'a>>
             let tiles = item.refs.get(link).map_or(&[][..], Vec::as_slice);
             match props.str("part") {
                 Some(slot) => {
-                    let doc = item.part(slot).and_then(|part| part.value.as_ref());
+                    let doc = item
+                        .part_of_type(slot, "application/json")
+                        .and_then(|part| part.value.as_ref());
                     let (path, value) =
                         doc.map_or((String::new(), None), |doc| in_part(doc, props));
                     let target = Target::Part {

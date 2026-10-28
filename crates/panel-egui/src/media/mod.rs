@@ -59,7 +59,7 @@ pub const NO_PICTURE: &str = "No picture yet";
 /// the item has no typed ones). The part may not be made yet.
 pub fn file_of<'a>(slice: &'a ModelSlice, mime: &str) -> Option<(&'a SliceItem, &'a SlicePart)> {
     match slice {
-        ModelSlice::Asset { item, slot } => Some((item, item.part(slot)?)),
+        ModelSlice::Asset { item, slot } => Some((item, item.part_of_type(slot, mime)?)),
         ModelSlice::Item { item } => item
             .parts
             .iter()

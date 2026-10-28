@@ -25,6 +25,7 @@ fn run(bridge: &WebBridge, instance: &str, slice: &ModelSlice) -> PackOutput {
         attached: &attached,
         decls: &decls,
         binding: None,
+        props: &serde_json::Map::new(),
         playback: Default::default(),
     };
     let mut state = ViewState::default();

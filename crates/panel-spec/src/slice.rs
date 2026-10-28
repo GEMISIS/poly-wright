@@ -175,11 +175,48 @@ impl SliceItem {
         }
     }
 
-    /// The part in `slot`.
+    /// The part in `slot` (the first, for a slot that holds many).
     pub fn part(&self, slot: &str) -> Option<&SlicePart> {
         self.parts.iter().find(|part| part.slot == slot)
     }
+
+    /// The first part in `slot` whose media type starts with `mime`
+    /// (`image/`), else its first: a sprite's picture, not the frame index
+    /// kept beside it in the same slot.
+    pub fn part_of_type(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
+        self.parts
+            .iter()
+            .find(|part| {
+                part.slot == slot
+                    && part
+                        .mime
+                        .as_deref()
+                        .is_some_and(|have| have.starts_with(mime))
+            })
+            .or_else(|| self.part(slot))
+    }
+
+    /// The part in `slot` that media views show: its first picture, sound,
+    /// video or model, else its first.
+    pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
+        MEDIA
+            .iter()
+            .find_map(|mime| {
+                self.parts.iter().find(|part| {
+                    part.slot == slot
+                        && part
+                            .mime
+                            .as_deref()
+                            .is_some_and(|have| have.starts_with(mime))
+                })
+            })
+            .or_else(|| self.part(slot))
+    }
 }
+
+/// The media types' prefixes [`SliceItem::media_part`] looks for, first
+/// found first.
+pub const MEDIA: [&str; 4] = ["image/", "audio/", "video/", "model/"];
 
 /// One mutation log entry, as a log binding shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

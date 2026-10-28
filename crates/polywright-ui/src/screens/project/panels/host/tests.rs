@@ -453,6 +453,28 @@ fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
     cache.arrived(7, vec![(collection, all("latest"))]);
     assert_eq!(sha(&cache).as_deref(), Some("latest"));
     assert_eq!(cache.part("art/zz", "content"), None);
+    // A slot of many files: its picture's fingerprint, not its index's.
+    let mut sprite = pictured("s", "png");
+    sprite.parts.insert(
+        0,
+        SlicePart {
+            sha256: Some("json".to_owned()),
+            ..SlicePart::made("content", "s.json", "application/json")
+        },
+    );
+    cache.arrived(
+        8,
+        vec![(
+            slice_key(&items("sprites"), &state),
+            ModelSlice::Collection {
+                items: vec![sprite],
+            },
+        )],
+    );
+    assert_eq!(
+        cache.part("art/s", "content").unwrap().sha256.as_deref(),
+        Some("png")
+    );
     // A picture asked at the newest fingerprint is kept, frame after
     // frame, so it is asked once, not each frame.
     let mut pictures = Pictures::default();
