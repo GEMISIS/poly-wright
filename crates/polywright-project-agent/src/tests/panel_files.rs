@@ -1,21 +1,16 @@
-//! Panels as files, end to end: the watcher a project's window starts,
-//! moving a panel, the panel block for a
-//! broken panel or one that shows files, and the files a specialist is told
-//! to keep current.
+//! Panels as files, end to end: the panel host a project's window starts,
+//! moving a panel, and the panel block for a broken panel or one that
+//! shows files.
 
-use std::collections::BTreeMap;
-
-use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_core::panel::PanelStorage;
 use polywright_core::settings::SettingsStore;
-use polywright_core::setup::BackendStatus;
 use polywright_core::store::StateStore;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
+use polywright_core::worker::PanelEvent;
 use polywright_core::{Command, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
-use crate::panel_watch::MAINTAINED;
 
 fn bound(files: &[&str]) -> Value {
     let sources: serde_json::Map<String, Value> = files
@@ -47,24 +42,18 @@ fn with_panels(rig: Rig, views: Vec<ViewSpec>) -> Rig {
 }
 
 #[test]
-fn opening_the_workspace_starts_watching_the_files_panels_show() {
+fn opening_the_workspace_lists_its_panels_checked() {
     let rig = with_panels(Rig::new(Vec::new()), vec![panel("arch", &["docs/a.md"])]);
-    let root = rig.project.root.clone();
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/a.md"), "# A").unwrap();
     let mut h = rig.start();
     h.send(Command::LoadWorkspace);
-    let files = h.next("the panel's files", &|e| {
-        matches!(e, Event::PanelFiles { .. })
+    let listed = h.next("the panels", &|e| {
+        matches!(e, Event::Panel(PanelEvent::Listed(_)))
     });
-    assert_eq!(
-        files,
-        Event::PanelFiles {
-            view: "arch".to_string(),
-            files: BTreeMap::from([("docs/a.md".to_string(), "# A".to_string())]),
-            too_large: BTreeMap::new(),
-        }
-    );
+    let Event::Panel(PanelEvent::Listed(panels)) = listed else {
+        unreachable!()
+    };
+    assert_eq!(panels[0].id, "arch");
+    assert!(panels[0].failed(), "a pipeui document is no spec");
     h.stop();
 }
 
@@ -75,7 +64,6 @@ fn a_panel_moves_on_command_and_the_default_place_is_a_setting() {
     h.send(Command::MovePanel {
         view: "arch".to_string(),
         storage: PanelStorage::Local,
-        files: Vec::new(),
     });
     let moved = h.next("the workspace", &|e| matches!(e, Event::Workspace(_)));
     assert!(matches!(moved, Event::Workspace(w) if w.views[0].storage == PanelStorage::Local));
@@ -118,51 +106,8 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
     assert_eq!(
         block(&requests[1], "origin"),
         "The user is asking from the panel \"broken\", whose file, \
-         .polywright/local/panels/broken.json, has an error: not a panel file: EOF\nTo fix it, \
+         .polywright/local/panels/broken.yaml, has an error: not a panel file: EOF\nTo fix it, \
          dispatch the `panel_designer` and name the panel \"broken\" in the task."
-    );
-    h.stop();
-}
-
-#[test]
-fn a_specialist_that_takes_it_is_told_which_files_panels_show() {
-    let mut rig = Rig::with(
-        vec![
-            calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-            reply("Started."),
-        ],
-        Vec::new(),
-        BackendStatus::Ready {
-            version: "lev 1.0".to_string(),
-        },
-    );
-    let coder = rig
-        .catalog
-        .specialists
-        .iter_mut()
-        .find(|specialist| specialist.id == "coder")
-        .unwrap();
-    coder.graph = json!({"inputs": [{"name": "task"}, {"name": MAINTAINED}]});
-    let rig = with_panels(rig, vec![panel("arch", &["docs/architecture.md"])]);
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Do it");
-    h.task_started();
-    let request = &h.rig.backend.wait_started(1)[0];
-    let context: Vec<(&str, &str)> = request
-        .context
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect();
-    // The files panels show come last but for how much the user wants to
-    // be consulted, which every specialist hears.
-    assert_eq!(context.last().map(|(name, _)| *name), Some("autonomy"));
-    assert_eq!(
-        context.iter().rev().nth(1),
-        Some(&(
-            MAINTAINED,
-            "docs/architecture.md — the Architecture panel: How the parts fit"
-        ))
     );
     h.stop();
 }

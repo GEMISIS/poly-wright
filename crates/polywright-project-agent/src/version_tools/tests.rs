@@ -26,7 +26,7 @@ fn todos(text: &str) -> ViewSpec {
 fn state_of(view: &ViewSpec) -> PanelState {
     PanelState {
         storage: view.storage,
-        panel: polywright_core::panel::to_json(&view.panel_file()),
+        panel: polywright_core::panel::to_text(&view.panel_file()),
         assets: BTreeMap::new(),
     }
 }

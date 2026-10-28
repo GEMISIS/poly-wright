@@ -207,15 +207,16 @@ impl Service {
         fields.insert("title".to_owned(), json!(title));
         fields.insert("status".to_owned(), json!(RunStatus::Running.as_str()));
         fields.insert("started".to_owned(), json!(Utc::now().to_rfc3339()));
+        let name = command.rsplit('/').next().unwrap_or("run");
         let create = Mutation::CreateItem {
             kind: RUN.to_owned(),
-            id: None,
+            id: Some(format!("{name}-{}-{run}", Utc::now().timestamp_millis())),
             fields,
         };
-        let item = match self
-            .model()
-            .apply(Envelope::new(create, Actor::User, origin.clone()))
-        {
+        // Every run is a run of its own, however alike.
+        let envelope = Envelope::new(create, Actor::User, origin.clone())
+            .on_duplicate(polywright_context::store::OnDuplicate::CreateAnyway);
+        let item = match self.model().apply(envelope) {
             Ok(applied) => applied.created.unwrap_or_default(),
             Err(refusal) => return self.refused(panel, vec![refusal.panel_error()]),
         };

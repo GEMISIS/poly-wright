@@ -7,7 +7,7 @@ use polywright_backend::tools::{CHECK_CAPABILITY, PROPOSE_PROJECT, ProposedAgent
 use polywright_backend::{BackendError, TaskRequest, TurnItem};
 use polywright_core::capability::{CapabilityStatus, ModelInfo, ProviderInfo};
 use polywright_core::conversation::{Answer, CreatorMode};
-use polywright_core::pipe_items::Dispatch;
+use polywright_core::worker::InvokeAsk;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -20,7 +20,6 @@ use super::kinds::{artist_graph, brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
 use crate::panels::PANEL_DESIGNER;
-use crate::pipeui::PanelDispatch;
 use crate::starting::{AGENTS_HEADING, FIX_PROPOSAL, NOTHING_CAN};
 
 /// A model on `acme`, not set up, that speaks.
@@ -609,26 +608,22 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
         .state()
         .starting_agents
         .insert(agent.id.clone(), agent);
-    let dispatch = |agent: &str| PanelDispatch {
+    let ask = |agent: &str| InvokeAsk {
         agent: agent.to_owned(),
-        title: None,
-        prompt: None,
-        request: Dispatch {
-            items: Vec::new(),
-            prompt: None,
-            target: None,
-            animation: None,
-        },
+        prompt: String::new(),
+        items: Vec::new(),
+        region: None,
+        halo: None,
     };
     let waiting = unit
         .service
-        .dispatch_items("board", dispatch("sprite-artist"));
+        .invoke_once("board", "Board", &ask("sprite-artist"));
     assert_eq!(
         waiting.unwrap_err(),
         "The Sprite artist agent is still being set up: it is being designed, or waits for you \
          to accept it. Try again once it's added."
     );
-    let unknown = unit.service.dispatch_items("board", dispatch("nobody"));
+    let unknown = unit.service.invoke_once("board", "Board", &ask("nobody"));
     assert!(
         unknown
             .unwrap_err()

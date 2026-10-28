@@ -63,14 +63,10 @@ fn check(
     if let Some(error) = &view.error {
         return (None, vec![PanelError::new(ErrorCode::ParseError, error).at(at())]);
     }
+    // The file's own text, so a parse error says where it is; a workspace
+    // kept elsewhere (in memory) has only the document, which reads as JSON.
     let path = panel_path(root, view.storage, &view.id);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => {
-            let message = format!("couldn't read {}: {error}", path.display());
-            return (None, vec![PanelError::new(ErrorCode::ParseError, message).at(at())]);
-        }
-    };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| view.doc.to_string());
     let spec = match parse_panel(&text) {
         Ok(spec) => spec,
         Err(error) => {
