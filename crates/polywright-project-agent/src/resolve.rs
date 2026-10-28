@@ -37,7 +37,6 @@ use crate::tasks::{Launch, changed_file, plural};
 
 pub(crate) mod model;
 
-
 /// The conflict resolver's id.
 pub(crate) const CONFLICT_RESOLVER: &str = "conflict_resolver";
 

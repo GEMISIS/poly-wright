@@ -229,6 +229,29 @@ fn every_origin_and_mutation_says_itself() {
             },
             "Discarded the edits to note/a's content",
         ),
+        (
+            Mutation::ExternalEdit {
+                item: item(),
+                path: "a.png".to_owned(),
+                sha256: "ab".to_owned(),
+            },
+            "a.png of note/a changed outside PolyWright",
+        ),
+        (
+            Mutation::RebaseWorkingCopy {
+                item: item(),
+                slot: slot(),
+            },
+            "Moved the edits to note/a's content onto its new file",
+        ),
+        (
+            Mutation::ForkWorkingCopy {
+                item: item(),
+                slot: slot(),
+                id: None,
+            },
+            "Kept the edits to note/a's content as a variant",
+        ),
     ];
     for (mutation, said) in cases {
         assert_eq!(summary(&mutation, 1), said);

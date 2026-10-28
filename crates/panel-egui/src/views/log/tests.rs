@@ -159,6 +159,29 @@ fn every_mutation_reads_in_words() {
             },
             "discarded the edits to s of k/a",
         ),
+        (
+            Mutation::ExternalEdit {
+                item: "k/a".into(),
+                path: "a.png".into(),
+                sha256: "ab".into(),
+            },
+            "a.png of k/a changed outside PolyWright",
+        ),
+        (
+            Mutation::RebaseWorkingCopy {
+                item: "k/a".into(),
+                slot: "s".into(),
+            },
+            "moved the edits to s of k/a onto its new file",
+        ),
+        (
+            Mutation::ForkWorkingCopy {
+                item: "k/a".into(),
+                slot: "s".into(),
+                id: None,
+            },
+            "kept the edits to s of k/a as a variant",
+        ),
     ];
     for (mutation, words) in cases {
         assert_eq!(describe(&mutation), words);

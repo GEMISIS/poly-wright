@@ -88,7 +88,9 @@ impl ModelConflict {
     /// with `n` naming the proposal.
     pub(crate) fn id(&self) -> String {
         match self {
-            ModelConflict::StaleWorkingCopy(stale) => format!("stale:{}#{}", stale.item, stale.slot),
+            ModelConflict::StaleWorkingCopy(stale) => {
+                format!("stale:{}#{}", stale.item, stale.slot)
+            }
             ModelConflict::HeldPlacement(held) => {
                 let proposal = serde_json::to_vec(&held.proposal.mutation).unwrap_or_default();
                 let short = &sha256_hex(&proposal)[..8];
@@ -133,7 +135,11 @@ impl ModelConflict {
                     "Keep my edits as a variant",
                     loss(Resolution::Fork),
                 ),
-                option(Resolution::Discard, "Drop my edits", loss(Resolution::Discard)),
+                option(
+                    Resolution::Discard,
+                    "Drop my edits",
+                    loss(Resolution::Discard),
+                ),
             ],
             ModelConflict::HeldPlacement(_) => vec![
                 option(
@@ -251,15 +257,18 @@ impl Service {
     /// moved, dropped or forked from a panel) is no longer listed.
     pub(crate) fn pending_conflicts(&self) -> Vec<Pending> {
         let path = self.pending_path();
-        let text = polywright_context::files::read_if_exists(&path).ok().flatten();
+        let text = polywright_context::files::read_if_exists(&path)
+            .ok()
+            .flatten();
         let all: Vec<Pending> = text
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         all.into_iter()
             .filter(|pending| match &pending.conflict {
-                ModelConflict::StaleWorkingCopy(stale) => {
-                    self.model().stale_conflict(&stale.item, &stale.slot).is_some()
-                }
+                ModelConflict::StaleWorkingCopy(stale) => self
+                    .model()
+                    .stale_conflict(&stale.item, &stale.slot)
+                    .is_some(),
                 ModelConflict::HeldPlacement(_) => true,
             })
             .collect()
@@ -268,7 +277,8 @@ impl Service {
     /// Keep `pending` as the open model conflicts.
     fn save_pending(&self, pending: &[Pending]) {
         let text = serde_json::to_string_pretty(pending).unwrap_or_default();
-        let written = polywright_context::files::write_atomic(&self.pending_path(), text.as_bytes());
+        let written =
+            polywright_context::files::write_atomic(&self.pending_path(), text.as_bytes());
         crate::panel_host::logged("keeping the open conflicts", written);
     }
 
@@ -390,7 +400,10 @@ impl Service {
             }
             if let Err(problem) = self.launch(self.model_launch(&batch, &chosen)) {
                 tracing::info!(%problem, "the conflict resolver could not start");
-                for open in pending.iter_mut().filter(|o| o.batch.as_ref() == Some(&batch)) {
+                for open in pending
+                    .iter_mut()
+                    .filter(|o| o.batch.as_ref() == Some(&batch))
+                {
                     open.batch = None;
                 }
             }
@@ -456,7 +469,11 @@ impl Service {
         mut resolver: TaskRecord,
         result: &TaskResult,
     ) {
-        let batch = resolver.resolves.clone().map(|task| task.0).unwrap_or_default();
+        let batch = resolver
+            .resolves
+            .clone()
+            .map(|task| task.0)
+            .unwrap_or_default();
         let answer = match resolver.status {
             TaskStatus::Succeeded => parse_answer(&result.summary),
             _ => None,
@@ -472,7 +489,10 @@ impl Service {
         let mut pending = self.pending_conflicts();
         let mut again = Vec::new();
         let mut settled = Vec::new();
-        for open in pending.iter_mut().filter(|o| o.batch.as_deref() == Some(&batch)) {
+        for open in pending
+            .iter_mut()
+            .filter(|o| o.batch.as_deref() == Some(&batch))
+        {
             open.batch = None;
             let said = answer.files.iter().find(|file| file.path == open.id);
             match self.carry_out(open, said, &actor, &origin) {

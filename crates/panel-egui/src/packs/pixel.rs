@@ -52,6 +52,16 @@ pub const DISCARD: &str = "Discard edits";
 pub const NOTHING_TO_SAVE: &str = "Nothing to save yet";
 /// Why Save is off on an out-of-date working copy.
 pub const STALE: &str = "The file changed outside: settle that before saving";
+/// What moving a stale copy onto the new file says.
+pub const REBASE: &str = "Move my edits onto the new version";
+/// What it loses.
+pub const REBASE_LOSES: &str =
+    "The edits stay where they were drawn, so they may no longer line up with the new picture.";
+/// What keeping a stale copy as a variant says.
+pub const FORK: &str = "Keep my edits as a variant";
+/// What it loses.
+pub const FORK_LOSES: &str =
+    "The edits go on a new variant item, made from the old version; this one keeps the new file.";
 /// Why everything is off without a picture.
 pub const NO_PICTURE: &str = "There is no picture to paint on yet";
 
@@ -332,6 +342,32 @@ impl ControllerPack for PixelEdit {
                 reason(ui, cx, why);
             }
         });
+        if part.is_stale() && working.is_some() {
+            // The decision card: each way to settle it, with what it loses.
+            ui.horizontal_wrapped(|ui| {
+                let rebase = controls::button(ui, REBASE, ButtonStyle::Secondary, true);
+                if rebase.on_hover_text(REBASE_LOSES).clicked() {
+                    edit(
+                        Mutation::RebaseWorkingCopy {
+                            item: item.key.clone(),
+                            slot: part.slot.clone(),
+                        },
+                        &mut out,
+                    );
+                }
+                let fork = controls::button(ui, FORK, ButtonStyle::Secondary, true);
+                if fork.on_hover_text(FORK_LOSES).clicked() {
+                    edit(
+                        Mutation::ForkWorkingCopy {
+                            item: item.key.clone(),
+                            slot: part.slot.clone(),
+                            id: None,
+                        },
+                        &mut out,
+                    );
+                }
+            });
+        }
         out
     }
 
