@@ -545,7 +545,9 @@ pub fn core_kinds() -> Vec<KindDef> {
             Some(json!({"type": "object", "properties": {
                 "title": string(),
                 "instructions": string(),
-                "status": {"type": "object"},
+                "status": {"enum": ["queued", "starting", "running", "needs_attention",
+                                    "succeeded", "failed", "cancelled"]},
+                "status_detail": string(),
                 "disposition": string(),
             }})),
             vec![],

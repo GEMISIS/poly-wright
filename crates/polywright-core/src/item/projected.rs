@@ -25,7 +25,7 @@ use crate::kind::{self, KindDef, KindId};
 use crate::panel::{self, PanelStorage};
 use crate::specialist::ProjectSpecialist;
 use crate::store::{AGENTS_DIR, StateStore, StoreError, TranscriptRecord};
-use crate::task::TaskRecord;
+use crate::task::{TaskRecord, TaskStatus};
 use crate::workspace::ViewSpec;
 use crate::{ConversationId, ItemId, MARKER_DIR};
 
@@ -136,19 +136,43 @@ pub fn agent_item(specialist: &ProjectSpecialist, registry: &MimeRegistry) -> It
     record
 }
 
+/// Where `status` stands, as a word (`running`), and what it says beside
+/// that (the stage, what it waits for, what went wrong), when it says
+/// anything.
+fn status_words(status: &TaskStatus) -> (Value, Option<&str>) {
+    let detail = match status {
+        TaskStatus::Running { stage } => stage.as_deref(),
+        TaskStatus::NeedsAttention { reason } => Some(reason.as_str()),
+        TaskStatus::Failed { message } => Some(message.as_str()),
+        TaskStatus::Queued
+        | TaskStatus::Starting
+        | TaskStatus::Succeeded
+        | TaskStatus::Cancelled => None,
+    };
+    let word = json!(status).get("state").cloned().unwrap_or(Value::Null);
+    (word, detail)
+}
+
 /// The task `task` as a `task` item, linked to its agent and, when it has
-/// them, its conversation and the task whose conflicts it settles.
+/// them, its conversation and the task whose conflicts it settles. Its
+/// status is a word a table shows as is, with its detail beside it.
 pub fn task_item(task: &TaskRecord) -> ItemRecord {
+    let (status, detail) = status_words(&task.status);
     let mut record = item(
         kind::TASK,
         &task.id.0,
         json!({
             "title": task.title,
             "instructions": task.instructions,
-            "status": task.status,
+            "status": status,
             "disposition": task.disposition,
         }),
     );
+    if let Some(detail) = detail {
+        record
+            .fields
+            .insert("status_detail".to_owned(), json!(detail));
+    }
     record.created = Some(task.created_at);
     record
         .refs

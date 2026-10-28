@@ -212,7 +212,46 @@ fn a_task_reads_as_a_task_item_linked_to_its_agent() {
     let plain = task_item(&task("task_1"));
     fits(&plain);
     assert_eq!(plain.created, Some(at(10)));
-    assert_eq!(plain.fields["status"], json!({"state": "running"}));
+    assert_eq!(plain.fields["status"], json!("running"));
+    assert!(plain.fields.get("status_detail").is_none());
+    for (status, word, detail) in [
+        (TaskStatus::Queued, "queued", None),
+        (TaskStatus::Starting, "starting", None),
+        (
+            TaskStatus::Running {
+                stage: Some("build".into()),
+            },
+            "running",
+            Some("build"),
+        ),
+        (
+            TaskStatus::NeedsAttention {
+                reason: "an approval".into(),
+            },
+            "needs_attention",
+            Some("an approval"),
+        ),
+        (TaskStatus::Succeeded, "succeeded", None),
+        (
+            TaskStatus::Failed {
+                message: "no disk".into(),
+            },
+            "failed",
+            Some("no disk"),
+        ),
+        (TaskStatus::Cancelled, "cancelled", None),
+    ] {
+        let item = task_item(&TaskRecord {
+            status,
+            ..task("task_9")
+        });
+        fits(&item);
+        assert_eq!(item.fields["status"], json!(word));
+        assert_eq!(
+            item.fields.get("status_detail"),
+            detail.map(|d| json!(d)).as_ref()
+        );
+    }
     assert_eq!(plain.fields["disposition"], "pending");
     assert_eq!(link_ids(&plain), [("agent", "agent", "coder")]);
 

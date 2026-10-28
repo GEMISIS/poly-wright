@@ -28,7 +28,8 @@ pub const PAD: f32 = 8.0;
 /// The narrowest a column gets.
 pub const MIN_COLUMN: f32 = 56.0;
 /// The narrowest the first column (what each row is) gets before the
-/// last columns are left out.
+/// last columns are left out: until then every column shrinks, its header
+/// and cells cut short with an ellipsis.
 pub const MIN_LEAD: f32 = 100.0;
 /// The most columns a table makes by itself.
 pub const AUTO_COLUMNS: usize = 5;
@@ -190,7 +191,7 @@ impl ViewComponent for Table {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let widths = widths(ui, cx, items, &columns);
-                // The columns there is room for, headers whole.
+                // The columns there is room for, each still readable.
                 let columns = &columns[..widths.len()];
                 header_hit = header(ui, cx, columns, &widths, sort);
                 let arrange = cx.needs.reorder && sort.is_none();
@@ -266,7 +267,7 @@ pub fn keep_floors(widths: &[f32], floors: &[f32]) -> Vec<f32> {
 }
 
 /// Each column's width: as wide as its widest text, shared out to fit,
-/// every header shown whole when there is room for that.
+/// every header shown whole when there is room for that, else cut short.
 fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
     let font = cx.theme.font(cx.theme.body_size);
     let caption = cx.theme.font(cx.theme.caption_size);
@@ -288,29 +289,19 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
         })
         .collect();
     let room = ui.available_width();
-    let shown = columns_with_whole_headers(&floors, room);
+    let shown = columns_that_fit(columns.len(), room);
     let shared = share_leading(&natural[..shown], room, MIN_COLUMN);
     keep_floors(&shared, &floors[..shown])
 }
 
-/// How many columns, from the first, fit in `room` with every header
-/// whole (`floors`) and the first column at least [`MIN_LEAD`] wide: the
-/// rest are left out, as a narrow list leaves them to the details beside
-/// it. Always at least one.
-pub fn columns_with_whole_headers(floors: &[f32], room: f32) -> usize {
-    let Some((first, rest)) = floors.split_first() else {
-        return 0;
-    };
-    let mut used = first.max(MIN_LEAD);
-    let mut shown = 1;
-    for floor in rest {
-        used += floor;
-        if used > room {
-            break;
-        }
-        shown += 1;
-    }
-    shown
+/// How many of `count` columns, from the first, fit in `room` still
+/// readable: the first at least [`MIN_LEAD`] wide, each other at least
+/// [`MIN_COLUMN`]. Columns shrink, their headers and cells cut short,
+/// before any is left out; only then do the last go, as a narrow list
+/// leaves them to the details beside it. Always at least one of some.
+pub fn columns_that_fit(count: usize, room: f32) -> usize {
+    let others = ((room - MIN_LEAD) / MIN_COLUMN).floor().max(0.0) as usize;
+    count.min(1 + others)
 }
 
 /// The header row; the column clicked, to sort by.
