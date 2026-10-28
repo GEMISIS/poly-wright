@@ -404,3 +404,76 @@ fn a_key_pose_whose_file_is_gone_is_drawn_anew() {
     );
     assert!(!copy.path().join(".pw-animation/key.png").exists());
 }
+
+#[test]
+fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_model() {
+    // The design plans on Wonder: the open concept step keeps it.
+    let mut design = artist_graph();
+    design["stages"][0]["model"] = json!({"models": [{"model": "muse-wonder-1.0"}]});
+    design["inputs"] = json!([{"name": "items"}, {"name": "task"}]);
+    design["layout"]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "items", "kind": "pinned"}));
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0"
+    );
+    // Every defined step runs on Spark, at low effort.
+    for name in [
+        "keep_key",
+        "states",
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "report",
+    ] {
+        let model = &stage(&graph, name)["model"];
+        assert_eq!(
+            model["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+        assert_eq!(model["effort"], "low", "{name}");
+    }
+    // A frame's text steps see no picture and none of the task's big context:
+    // the load stage its state's lines, the keep stage nothing but its turn.
+    let hides = |name: &str, region: &str| {
+        stage(&graph, name)["hide"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(region))
+    };
+    for name in [
+        "load_walk_left",
+        "keep_walk_left",
+        "done_walk_left",
+        "keep_key",
+    ] {
+        for region in [
+            "reference",
+            "frames",
+            "key_pose",
+            "character",
+            "items",
+            "animation",
+            "poses",
+        ] {
+            assert!(hides(name, region), "{name} shows {region}");
+        }
+        assert!(!hides(name, "conversation"), "{name}");
+        // Each frame's turn starts afresh, never re-reading the last.
+        assert_eq!(
+            stage(&graph, name)["reset"],
+            json!(["conversation"]),
+            "{name}"
+        );
+    }
+    assert!(!hides("load_walk_left", "task"));
+    assert!(hides("keep_walk_left", "task") && hides("keep_walk_left", "brief"));
+    // The hand-out reads the plan, the report the workers' results.
+    assert!(!hides("states", "animation") && !hides("states", "poses"));
+    assert!(hides("states", "reference") && hides("states", "items"));
+    assert!(!hides("report", "worker_results") && hides("report", "frames"));
+}
