@@ -80,14 +80,10 @@ fn parse_error(error: serde_norway::Error) -> PanelError {
 /// source's: any position the error names is dropped from its message.
 fn type_error(error: serde_norway::Error) -> PanelError {
     let message = error.to_string();
-    let message = match error.location() {
-        Some(at) => {
-            let suffix = format!(" at line {} column {}", at.line(), at.column());
-            message.strip_suffix(&suffix).unwrap_or(&message).to_owned()
-        }
-        None => message,
-    };
-    PanelError::new(ErrorCode::ParseError, message)
+    let kept = message
+        .rsplit_once(" at line ")
+        .map_or(message.as_str(), |(head, _)| head);
+    PanelError::new(ErrorCode::ParseError, kept)
 }
 
 /// A JSON syntax or type error.
