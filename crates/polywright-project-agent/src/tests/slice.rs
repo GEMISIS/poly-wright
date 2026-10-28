@@ -295,9 +295,16 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         &designed(&[("enemies", &["tune-enemy"])]),
     );
 
-    // Everything has a place: setting up is over.
+    // Every job has its panel; the slime's sprite, which its missing agent
+    // never made, is the one gap left, and setting up is over.
     let review = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(review.detail.as_deref(), Some(NO_GAPS));
+    assert_eq!(review.detail.as_deref(), Some("1 gap left"));
+    assert_ne!(review.detail.as_deref(), Some(NO_GAPS));
+    let said = h.message("the gap", &|content| {
+        matches!(content, MessageContent::Notice { text, .. }
+            if text.contains("enemy/slime has no sprite file."))
+    });
+    drop(said);
     assert_eq!(finished(&mut h), home);
     let covers = h.rig.store.inner.load_jobs().unwrap().unwrap().covers;
     assert_eq!(covers["enemies"], ["tune-enemy"]);

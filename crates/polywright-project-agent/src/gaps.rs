@@ -25,8 +25,13 @@
 //!   component bound to its items names the part (its binding's `asset`, or
 //!   a prop such as a gallery's `asset`) and takes what the part holds, by
 //!   the catalog's shapes ([`unshown`]); and a tile map bound to an item
-//!   reads its cells from a field the kind has. A level editor whose map
-//!   can't draw the level's layout is a gap, not a panel that passed.
+//!   reads its cells from a field the kind has, or from a JSON part its
+//!   `part` names (which shows that part). A level editor whose map can't
+//!   draw the level's layout is a gap, not a panel that passed;
+//! - every part of an item of the project's own kinds holds a file: a
+//!   level whose tile map was never attached is a gap, said as
+//!   `level/forest has no tilemap file` ([`empty_parts`]), however well a
+//!   panel would show it.
 //!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
@@ -160,6 +165,9 @@ pub(crate) struct Subjects {
     /// The commands the jobs run: each job, the command as it gives it,
     /// and the command item that runs it, when one does.
     pub(crate) commands: Vec<(String, String, Option<String>)>,
+    /// The parts of the project's own items that hold no file: each item's
+    /// key and the part's name.
+    pub(crate) empty: Vec<(String, String)>,
 }
 
 /// The pack of a Run button.
@@ -204,7 +212,8 @@ fn unshown(catalog: &Catalog, subjects: &Subjects, specs: &[(PanelSpec, String)]
             let parts = subjects.parts.get(&kind).into_iter().flatten();
             for (part, mimes) in parts {
                 let named = names_part(spec, instance, part);
-                if named && accepts.is_some_and(|accepts| shows(accepts, mimes)) {
+                let drawn = accepts.is_some_and(|accepts| shows(accepts, mimes));
+                if (named && drawn) || reads_json_part(instance, binding, part, mimes) {
                     shown.insert((kind.clone(), part.clone()));
                 }
             }
@@ -223,6 +232,44 @@ fn unshown(catalog: &Catalog, subjects: &Subjects, specs: &[(PanelSpec, String)]
         }
     }
     lines
+}
+
+/// The `part` prop of `instance` or of its `binding`: the file a tile map
+/// reads its cells from.
+fn part_prop<'a>(instance: &'a ComponentInstance, binding: &'a Binding) -> Option<&'a str> {
+    let prop = instance
+        .props
+        .get("part")
+        .or_else(|| binding.props.get("part"));
+    prop.and_then(Value::as_str)
+}
+
+/// Whether `instance`, bound by `binding`, is a tile map that reads its
+/// cells from the JSON part `part` (taking `mimes`): it shows that part,
+/// though no file shape is what it accepts.
+fn reads_json_part(
+    instance: &ComponentInstance,
+    binding: &Binding,
+    part: &str,
+    mimes: &[String],
+) -> bool {
+    let json = mimes
+        .iter()
+        .any(|mime| mime == "application/json" || mime.ends_with("+json"));
+    instance.component.as_deref() == Some(TILE_MAP.0)
+        && json
+        && part_prop(instance, binding) == Some(part)
+}
+
+/// The parts of the project's own items that hold no file, a line each:
+/// `level/forest has no tilemap file`. The panels can show a part, but
+/// nothing is there to show.
+fn empty_parts(subjects: &Subjects) -> Vec<String> {
+    subjects
+        .empty
+        .iter()
+        .map(|(item, part)| format!("{item} has no {part} file."))
+        .collect()
 }
 
 /// Whether `instance` in `spec` names the part `part`: its binding's (or
@@ -273,7 +320,7 @@ fn cells_unread(
         .get("cells_from")
         .or_else(|| binding.props.get("cells_from"));
     let field = props.and_then(Value::as_str).unwrap_or(default);
-    let on_a_file = binding.asset.is_some();
+    let on_a_file = binding.asset.is_some() || part_prop(instance, binding).is_some();
     (!on_a_file && !fields.contains(field)).then(|| {
         let slot = instance.slot.as_deref().unwrap_or("header");
         format!(
@@ -425,6 +472,7 @@ pub(crate) fn gaps(
         }
     }
     lines.extend(unshown);
+    lines.extend(empty_parts(subjects));
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -609,6 +657,7 @@ impl Service {
             let parts = kind.parts.iter();
             let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
             subjects.parts.insert(id.clone(), parts.collect());
+            subjects.empty.extend(self.empty_parts_of(kind));
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();
             let fields = schema.filter_map(|schema| schema["properties"].as_object());
@@ -647,6 +696,24 @@ impl Service {
                 .collect(),
             ..subjects
         }
+    }
+
+    /// Each of the items of `kind` with a part of `kind` that holds no
+    /// file, by key and part, in the order the store lists them; none when
+    /// they can't be read.
+    fn empty_parts_of(&self, kind: &polywright_core::kind::KindDef) -> Vec<(String, String)> {
+        let items = self.model().backend().load_items(&kind.id);
+        let items = items.unwrap_or_default().into_iter();
+        let live = items.filter(|item| item.tombstone.is_none());
+        let mut empty = Vec::new();
+        for item in live {
+            for part in &kind.parts {
+                if !item.parts.iter().any(|held| held.slot == part.name) {
+                    empty.push((item.key().to_string(), part.name.clone()));
+                }
+            }
+        }
+        empty
     }
 
     /// What the project's panels leave uncovered, with `covers` the jobs
