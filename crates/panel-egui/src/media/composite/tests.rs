@@ -128,3 +128,32 @@ fn visible_layers_over_the_hosts_pixels_make_one_cached_composite() {
         "made once: {seen:?}"
     );
 }
+
+#[test]
+fn a_composite_is_made_again_only_from_other_pixels_or_layers() {
+    let base = Arc::new(Raster::new(2, 2));
+    let pixels = Arc::new(Raster::new(1, 1));
+    let made = |base: &Arc<Raster>, visible: bool, decoded: Vec<(&str, &Arc<Raster>)>| Made {
+        at: ("k/a".into(), "content".into()),
+        base: Arc::clone(base),
+        layers: vec![layer("l", LayerKind::Image, visible, json!({}))],
+        decoded: decoded
+            .into_iter()
+            .map(|(id, raster)| (id.to_owned(), Arc::clone(raster)))
+            .collect(),
+    };
+    let kept = made(&base, true, vec![("l", &pixels)]);
+    assert!(kept.same(&made(&base, true, vec![("l", &pixels)])));
+    // Equal pixels elsewhere in memory are other pixels: kept ones are
+    // held, so their memory is never another's.
+    let twin = Arc::new(Raster::new(2, 2));
+    assert!(!kept.same(&made(&twin, true, vec![("l", &pixels)])));
+    assert!(!kept.same(&made(&base, false, vec![("l", &pixels)])));
+    let other = Arc::new(Raster::new(1, 1));
+    assert!(!kept.same(&made(&base, true, vec![("l", &other)])));
+    assert!(!kept.same(&made(&base, true, vec![("m", &pixels)])));
+    assert!(!kept.same(&made(&base, true, Vec::new())));
+    let mut moved = made(&base, true, vec![("l", &pixels)]);
+    moved.at.1 = "other".into();
+    assert!(!kept.same(&moved));
+}
