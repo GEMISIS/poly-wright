@@ -489,11 +489,11 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
             path: field("path")?,
             value: args["value"].clone(),
         },
-        "propose_set_asset" => Mutation::SetAsset {
-            item: field("item")?,
-            slot: field("slot")?,
-            path: field("path")?,
-        },
+        "propose_set_asset" => {
+            let (item, slot, path) = (field("item")?, field("slot")?, field("path")?);
+            wrote(run, &path)?;
+            Mutation::SetAsset { item, slot, path }
+        }
         "propose_link" | "propose_unlink" => {
             let (from, link, to) = (field("from")?, field("link")?, field("to")?);
             match name == "propose_link" {
@@ -525,6 +525,33 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
         placement,
         note,
     ))
+}
+
+/// Whether the run wrote the file at the project path `path`: it is in
+/// its copy of the project, and not as the project has it. A slot is
+/// pointed only at a file the run made, never at another of the
+/// project's.
+fn wrote(run: &Run, path: &str) -> Result<(), PanelError> {
+    let at = panel_spec::path::ProjectPath::new(path)
+        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
+    let copy = run
+        .desk
+        .workspace
+        .as_deref()
+        .map(|copy| copy.join(at.as_str()))
+        .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+        .and_then(|file| std::fs::read(file).ok());
+    let project = run
+        .store
+        .root()
+        .and_then(|root| std::fs::read(root.join(at.as_str())).ok());
+    match copy {
+        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(()),
+        _ => Err(PanelError::new(
+            ErrorCode::OutOfScope,
+            format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
+        )),
+    }
 }
 
 /// The duplicate choice `value` names; ask when it names none.

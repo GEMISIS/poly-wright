@@ -13,12 +13,19 @@
 //! staged over the item as the workspace had it, and placed through the
 //! store once they landed ([`crate::place`]). A file anywhere else, or one
 //! the item already holds, is left alone; no item is made.
+//!
+//! Only the run's own items take a file: ones in its workspace (as it was
+//! given them, or as it made them), and, for a run with a desk, only the
+//! ones its scope lets it change. Each is guarded by the version the run
+//! was given, so a change the user made meanwhile is merged, not lost.
+
+use std::collections::BTreeSet;
 
 use chrono::Utc;
 use panel_spec::path::ProjectPath;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
-use polywright_core::item::{PartRef, detect_mime};
+use polywright_core::item::{ItemKey, ItemRecord, PartRef, detect_mime};
 use polywright_core::landing::FileChange;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
@@ -67,7 +74,26 @@ impl Service {
                 return result.notes.push(problem);
             }
         };
-        for mut item in items {
+        let own: BTreeSet<ItemKey> = store
+            .load_all_items()
+            .unwrap_or_default()
+            .into_iter()
+            .chain(staged.records().unwrap_or_default())
+            .map(|item| item.key())
+            .collect();
+        let scope = staged.desk().ok().flatten().map(|desk| desk.scope);
+        let mine = |item: &ItemRecord| {
+            let key = item.key();
+            let kind = item.kind.to_string();
+            let allowed = scope.as_ref().is_none_or(|scope| {
+                scope.mutate_items.contains(&key.to_string())
+                    || scope.mutate_kinds.contains(&kind)
+                    || (scope.create_kinds.contains(&kind)
+                        && self.store.load_item(&key).ok().flatten().is_none())
+            });
+            own.contains(&key) && allowed
+        };
+        for mut item in items.into_iter().filter(|item| mine(item)) {
             let Some(kind) = catalog.get(item.kind.as_str()) else {
                 continue;
             };
@@ -112,11 +138,9 @@ impl Service {
             }
             item.updated = Some(Utc::now());
             let key = item.key();
-            // Placed through the store once the task's files landed.
-            let fed = match self.store.load_item(&key).ok().flatten() {
-                Some(project) => Some(project),
-                None => store.load_item(&key).ok().flatten(),
-            };
+            // Placed through the store once the task's files landed, over
+            // the item as the run was given it.
+            let fed = store.load_item(&key).ok().flatten();
             let actor = Actor::Agent {
                 id: record.specialist.clone(),
                 run: Some(record.id.0.clone()),

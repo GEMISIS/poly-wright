@@ -971,6 +971,48 @@ fn a_run_is_answered_only_the_tools_its_access_gives() {
 }
 
 #[test]
+fn a_slot_is_pointed_only_at_a_file_the_run_wrote() {
+    let f = fixture();
+    f.desk(|_| {});
+    let set = |path: &str| json!({"item": "shot/opening", "slot": "frame", "path": path});
+    // The project's own file, which the run's copy holds unchanged.
+    std::fs::create_dir_all(f.workspace.path().join("art")).unwrap();
+    std::fs::write(f.workspace.path().join("art/mira.png"), png(2, 2)).unwrap();
+    assert_eq!(
+        f.refused("propose_set_asset", set("art/mira.png")),
+        "OutOfScope"
+    );
+    // One the project has and the copy doesn't, or a path out of it.
+    std::fs::write(f.root().join(".env"), "SECRET=1").unwrap();
+    assert_eq!(f.refused("propose_set_asset", set(".env")), "OutOfScope");
+    assert_eq!(
+        f.refused("propose_set_asset", set("../outside.png")),
+        "SchemaViolation"
+    );
+    // A link in the copy is not a file it wrote.
+    #[cfg(unix)]
+    {
+        let link = f.workspace.path().join("art/link.png");
+        std::os::unix::fs::symlink(f.root().join("art/mira.png"), link).unwrap();
+        assert_eq!(
+            f.refused("propose_set_asset", set("art/link.png")),
+            "OutOfScope"
+        );
+    }
+    // The same file changed by the run is its own.
+    std::fs::write(f.workspace.path().join("art/mira.png"), png(3, 3)).unwrap();
+    let (answer, error) = f.call("propose_set_asset", set("art/mira.png"));
+    assert!(!error, "{answer}");
+    // With no copy, nothing was written.
+    f.desk(|desk| desk.workspace = None);
+    assert_eq!(
+        f.refused("propose_set_asset", set("art/mira.png")),
+        "OutOfScope"
+    );
+    assert!(f.staged().len() == 1);
+}
+
+#[test]
 fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
     let f = fixture();
     f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
