@@ -258,10 +258,10 @@ fn a_second_press_while_a_command_waits_or_goes_starts_nothing() {
     // A double press while it waits: told, not asked again.
     press(&unit, "slow");
     let told = wait_for(&unit, "the notice", |event| match event {
-        Event::Notice { text, .. } => Some(text.clone()),
+        Event::Notice { text, .. } if text.contains("already running") => Some(text.clone()),
         _ => None,
     });
-    assert!(told.contains("already running"), "{told}");
+    assert_eq!(told, "“Run slow” is already running.");
     assert_eq!(lock(&unit.service.panels.runs.waiting).len(), 1);
     // Another panel's press of the same command is its own.
     unit.service.panel(PanelCommand::Run {
@@ -309,6 +309,10 @@ fn a_run_that_ends_before_it_is_noted_going_leaves_nothing_going() {
     wait_for(&unit, "the run ended", |event| match event {
         Event::Panel(PanelEvent::Running { going: false, .. }) => Some(()),
         _ => None,
+    });
+    // The press's work is done too.
+    wait_until("the press handled", &mut || {
+        unit.service.busy.load(Ordering::SeqCst) == 0
     });
     assert!(
         lock(&unit.service.panels.runs.going).is_empty(),
