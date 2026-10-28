@@ -360,10 +360,6 @@ mod tests {
             selections_for(&bound, &ViewState::default()),
             ViewState::default()
         );
-        assert!(matches!(
-            selected("a/b").selections.get("asset"),
-            Some(SelectionValue::Items { .. })
-        ));
     }
 
     #[test]

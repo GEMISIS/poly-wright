@@ -5,11 +5,16 @@
 //!
 //! Each batch of changes is sorted into what the host cares about
 //! ([`Seen`]): panels whose spec file changed (an edit by hand, a landed
-//! task, a `git pull`), the workspace's order file, and items' and kinds'
+//! task, a `git pull`), the workspace's order file, items' and kinds'
 //! records changed behind the store's back, which the store re-reads and
-//! announces on its change bus. Changes inside `.git`, `node_modules` and
-//! the rest of `.polywright/` (where view state and the log are written) go
-//! nowhere.
+//! announces on its change bus, and every other project file that changed
+//! (for external edits to parts; polling sees only PolyWright's own
+//! folders). Changes inside `.git`, `node_modules` and the rest of
+//! `.polywright/` (where view state and the log are written) go nowhere.
+//!
+//! The hub is the project's one watch: anything that needs to hear that a
+//! path changed takes it from [`Seen`] through the [`OnSeen`] callback it
+//! is started with ([`Hub::start`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,6 +44,9 @@ pub(crate) struct Seen {
     pub(crate) workspace: bool,
     /// Items' and kinds' records that changed, relative to the root.
     pub(crate) records: Vec<PathBuf>,
+    /// Every other project file that changed, relative to the root,
+    /// `/`-separated.
+    pub(crate) files: Vec<String>,
 }
 
 impl Seen {
@@ -55,7 +63,12 @@ pub(crate) type OnSeen = Arc<dyn Fn(Seen) + Send + Sync>;
 /// host, added to `seen`.
 pub(crate) fn classify(path: &str, seen: &mut Seen) {
     let parts: Vec<&str> = path.split('/').collect();
+    let noise = |part: &&str| part.eq_ignore_ascii_case(".git") || *part == "node_modules";
+    if parts.iter().any(noise) {
+        return;
+    }
     if parts.first() != Some(&MARKER_DIR) {
+        seen.files.push(path.to_owned());
         return;
     }
     match parts.as_slice() {

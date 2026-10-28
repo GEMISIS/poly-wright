@@ -430,7 +430,20 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         spec: Some(Arc::new(spec)),
         ..hosted(Vec::new())
     };
-    let rig = rig_in(true, panel.clone(), SITE);
+    let mut rig = rig_in(true, panel.clone(), SITE);
+    // The video shows its file through a surface this build has no player
+    // for.
+    let mut clip = asset("clip", "Clip");
+    clip.parts[0] = SlicePart {
+        sha256: Some("sha-clip".to_owned()),
+        status: PartStatus::Made,
+        ..SlicePart::made("content", "clip.mp4", "video/mp4")
+    };
+    let asked = panel_commands(&rig);
+    answer(&mut rig, &asked, &|_| ModelSlice::Asset {
+        item: clip.clone(),
+        slot: "content".to_owned(),
+    });
     let frames = rig.web.frames();
     let shown = frames
         .iter()

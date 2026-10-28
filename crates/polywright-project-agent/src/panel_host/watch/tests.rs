@@ -49,7 +49,6 @@ fn paths_are_sorted_into_panels_the_workspace_and_records() {
         ".polywright/items/note/a.yaml",
         ".polywright/kinds/note.yaml",
         ".polywright/local/session/brand.json",
-        "src/main.rs",
     ]);
     assert!(seen.workspace);
     let panels = BTreeSet::from(["brand".to_owned(), "mine".to_owned()]);
@@ -61,7 +60,11 @@ fn paths_are_sorted_into_panels_the_workspace_and_records() {
             PathBuf::from(".polywright/kinds/note.yaml")
         ]
     );
-    assert!(seen_of(&["README.md", ".polywright"]).is_empty());
+    assert!(seen_of(&[".polywright", ".git/HEAD", "web/node_modules/x.js"]).is_empty());
+    assert_eq!(
+        seen_of(&["README.md", "art/a.png"]).files,
+        ["README.md", "art/a.png"]
+    );
 }
 
 #[test]
@@ -76,7 +79,7 @@ fn notifications_under_the_root_are_delivered_until_the_hub_stops() {
     notified(&shared, Ok(vec![event(&[&panel, &outside, &root])]));
     notified(&shared, Err(vec![notify::Error::generic("lost")]));
     // Noise delivers nothing.
-    notified(&shared, Ok(vec![event(&[&root.join("src/a.rs")])]));
+    notified(&shared, Ok(vec![event(&[&root.join(".git/HEAD")])]));
     assert_eq!(seens.lock().unwrap().len(), 1);
     assert!(seens.lock().unwrap()[0].panels.contains("brand"));
     shared.live.store(false, Ordering::SeqCst);

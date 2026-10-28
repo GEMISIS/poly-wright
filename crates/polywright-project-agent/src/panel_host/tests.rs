@@ -355,6 +355,7 @@ fn files_seen_on_disk_reach_the_store_and_the_workspace() {
         panels: ["brand-assets".to_owned()].into(),
         workspace: true,
         records: vec![".polywright/items/brand_asset/shore.yaml".into()],
+        files: Vec::new(),
     };
     // The workspace is as last shown, so nothing new is sent for it.
     service.panel_files_seen(seen.clone());
@@ -469,6 +470,12 @@ fn an_agent_button_starts_its_agent_once_on_the_selection() {
         _ => None,
     });
     assert_eq!(unit.rig.backend.started().len(), 1);
+    // Two items are said as two.
+    let both = ask_of("coder", &["brand_asset/shore", "brand_asset/logo"]);
+    assert!(matches!(
+        service.invoke_once("brand-assets", "Brand", &both),
+        Ok(Dispatched::Started(_, title)) if title.ends_with("2 items")
+    ));
     // An item that isn't there is refused before anything starts.
     let missing = ask_of("coder", &["brand_asset/none"]);
     assert!(
@@ -502,6 +509,14 @@ fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
     ));
     let held = service.invoke_once("brand-assets", "Brand", &ask_of("mesh-checker", &[]));
     assert!(held.unwrap_err().starts_with("No model you set up handles"));
+    // An agent whose kinds can't be read can't be readied.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        service
+            .invoke_once("brand-assets", "Brand", &ask_of("helper", &[]))
+            .is_err()
+    );
+    unit.rig.store.fail.clear("load_kinds");
     // With no project state, nothing starts.
     let bare = Rig::new(Vec::new()).without_state().unit();
     let refused = bare
@@ -729,6 +744,13 @@ fn the_hub_hears_a_panel_file_and_a_sync_with_nothing_new_sends_nothing() {
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(&record, "fields: {}\n").unwrap();
     std::thread::sleep(Duration::from_millis(200));
+    // Records alone, and a change read from disk, ask nothing of the
+    // panels or History.
+    service.panel_files_seen(Seen {
+        records: vec![".polywright/items/brand_asset/shore.yaml".into()],
+        ..Seen::default()
+    });
+    service.model_changed(&polywright_context::bus::Changed::default());
     // As shown already: nothing more is sent for the same workspace.
     service.panel_files_seen(Seen {
         workspace: true,

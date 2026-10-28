@@ -110,10 +110,10 @@ mod tests {
             part_status(dir.path(), &part(4, "a.txt")),
             PartStatus::Present
         );
-        assert!(matches!(
-            part_status(dir.path(), &part(9, "a.txt")),
-            PartStatus::Changed { .. }
-        ));
+        let changed = PartStatus::Changed {
+            sha256: String::new(),
+        };
+        assert_eq!(part_status(dir.path(), &part(9, "a.txt")), changed);
         assert_eq!(
             part_status(dir.path(), &part(4, "b.txt")),
             PartStatus::Missing

@@ -325,12 +325,11 @@ impl Service {
             };
             Envelope::new(change, Actor::User, origin.clone())
         });
-        let refused: Vec<PanelError> = self
+        let refused: Vec<polywright_context::Refusal> = self
             .model()
             .apply_all(changes.collect())
             .into_iter()
             .filter_map(Result::err)
-            .map(|refusal| refusal.panel_error())
             .collect();
         tracing::debug!(?refused, %item, "a run's record");
     }
