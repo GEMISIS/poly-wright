@@ -23,6 +23,7 @@ fn subjects() -> Subjects {
         links: BTreeMap::new(),
         parts: BTreeMap::new(),
         fields: BTreeMap::new(),
+        ..Subjects::default()
     }
 }
 
@@ -266,12 +267,12 @@ fn a_part_bound_to_nothing_known_edits_no_kind() {
         ("enemy".to_string(), "friends".to_string()),
         "ally".to_string(),
     )]);
-    let (edited, started) = reach(&Catalog::builtin(), &spec, &links);
-    assert_eq!(edited, BTreeSet::from(["ally".to_string()]));
-    assert!(started.is_empty());
+    let reached = reach(&Catalog::builtin(), &spec, &links);
+    assert_eq!(reached.edited, BTreeSet::from(["ally".to_string()]));
+    assert!(reached.started.is_empty() && reached.runs.is_empty());
     // A link no kind declares edits no kind.
-    let (edited, _) = reach(&Catalog::builtin(), &spec, &BTreeMap::new());
-    assert!(edited.is_empty());
+    let reached = reach(&Catalog::builtin(), &spec, &BTreeMap::new());
+    assert!(reached.edited.is_empty());
 }
 
 #[test]
@@ -408,5 +409,101 @@ fn a_part_no_bound_component_can_show_is_a_gap() {
     assert!(
         !found.iter().any(|line| line.contains("tile map")),
         "{found:?}"
+    );
+}
+
+/// Sprites edited in one panel, with an agent button or not, and a Run
+/// button in another.
+const SPRITES: &str = "panel_id: sprites
+title: Sprites
+layout: main
+components:
+  - slot: main
+    component: view.field_grid
+    bind: { item: sprite/frog }
+    controllers: [ctl.field_edit]
+";
+
+/// A dashboard that starts the artist and runs the tests, editing nothing.
+const DASHBOARD: &str = "panel_id: dash
+title: Dash
+layout: main
+header:
+  - controllers: [{ pack: ctl.invoke, agent: artist }, { pack: ctl.run, command: command/test }]
+components:
+  - slot: main
+    component: view.command
+    bind: { item: command/build }
+    controllers: [ctl.run]
+";
+
+#[test]
+fn an_agent_that_makes_items_needs_a_button_where_they_are_edited() {
+    let subjects = Subjects {
+        agents: vec!["artist".into(), "idle".into()],
+        makes: BTreeMap::from([
+            ("artist".into(), vec!["sprite".into()]),
+            ("idle".into(), Vec::new()),
+        ]),
+        ..Subjects::default()
+    };
+    // Started only from a panel that doesn't edit sprites: a gap.
+    let found = gaps(&subjects, &specs(&[SPRITES, DASHBOARD]), &BTreeMap::new());
+    assert_eq!(
+        found,
+        [
+            "The agent artist makes sprite items, but no panel where they are edited has a \
+             button that starts it.",
+            "The agent idle can be started from no panel.",
+        ]
+    );
+    // A button where sprites are edited closes it.
+    let with_button = SPRITES.replace(
+        "controllers: [ctl.field_edit]",
+        "controllers: [ctl.field_edit, { pack: ctl.invoke, agent: artist }]",
+    );
+    let found = gaps(&subjects, &specs(&[&with_button]), &BTreeMap::new());
+    assert_eq!(found, ["The agent idle can be started from no panel."]);
+    // With no panel editing sprites, the dashboard's button starts it.
+    let found = gaps(&subjects, &specs(&[DASHBOARD]), &BTreeMap::new());
+    assert_eq!(found, ["The agent idle can be started from no panel."]);
+}
+
+#[test]
+fn a_job_that_runs_a_command_needs_its_run_button() {
+    let subjects = Subjects {
+        commands: vec![
+            (
+                "test".into(),
+                "cargo test".into(),
+                Some("command/test".into()),
+            ),
+            (
+                "test".into(),
+                "cargo test".into(),
+                Some("command/test".into()),
+            ),
+            (
+                "build".into(),
+                "cargo build".into(),
+                Some("command/build".into()),
+            ),
+            (
+                "ship".into(),
+                "make ship".into(),
+                Some("command/ship".into()),
+            ),
+            ("pipe".into(), "a | b".into(), None),
+            ("pipe".into(), "a | b".into(), None),
+        ],
+        ..Subjects::default()
+    };
+    assert_eq!(
+        gaps(&subjects, &specs(&[DASHBOARD]), &BTreeMap::new()),
+        [
+            "The job ship runs `make ship` (command/ship), but no panel has a Run button for it.",
+            "The job pipe runs `a | b`, but no command item runs it, so no Run button can: \
+             make a command item for it.",
+        ]
     );
 }

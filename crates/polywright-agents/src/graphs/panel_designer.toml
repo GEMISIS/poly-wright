@@ -219,8 +219,8 @@ Then decide:
 - Start each from the preset in `guide` closest to it.
 - When the project keeps no kinds and no items, never plan an item table, an
   item editor or sample rows. Software gets task-board (bound to the built-in
-  `coder`) and check-runner, only for commands `project` shows it really
-  has; a project that is not code (writing, notes, a channel) gets neither.
+  `coder`) and check-runner, only for the command items `workflow`
+  lists; a project that is not code (writing, notes, a channel) gets neither.
 
 First settle what each panel shows, where its data comes from, and what its
 controls do. When `task` or `request` leaves one of these unclear in a way
