@@ -248,9 +248,9 @@ fn job(state: Option<&str>, redraw: Option<Redraw>) -> AnimationJob {
     let spec = fighter.parts[0].animation.clone().unwrap();
     let ask = AnimationAsk {
         state: state.map(str::to_owned),
-        frame: None,
         budget: Budget::Cheap,
         redraw,
+        ..AnimationAsk::default()
     };
     AnimationJob::plan((&fighter.id, "sprite"), &spec, &ask, None).unwrap()
 }
@@ -259,6 +259,7 @@ fn undrawn(states: &[&str]) -> Option<Undrawn> {
     Some(Undrawn {
         item: Some(key("fighter/knight")),
         states: states.iter().map(|state| (*state).to_owned()).collect(),
+        short: Vec::new(),
     })
 }
 
@@ -503,6 +504,7 @@ fn a_redraw_with_nothing_to_draw_on_or_nowhere_to_talk_says_why_it_cant_start() 
     let left_out = Some(Undrawn {
         item: None,
         states: vec!["attack".to_string()],
+        short: Vec::new(),
     });
     unit.service.redraw_left_out(&mut first, left_out);
     let notes = first.result.unwrap().notes;

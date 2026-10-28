@@ -162,6 +162,7 @@ fn one_frame_is_redrawn_between_its_neighbours() {
         frame: Some(2),
         budget: Budget::Cheap,
         redraw: None,
+        ..AnimationAsk::default()
     };
     // The state has 5 frames now, more than it declares.
     let job = plan(&ask, Some(&index(5, true))).unwrap();
@@ -183,6 +184,7 @@ fn an_ask_that_names_nothing_there_is_refused() {
         frame,
         budget: Budget::Full,
         redraw: None,
+        ..AnimationAsk::default()
     };
     assert_eq!(
         plan(&named("fly", None), None).unwrap_err(),
@@ -246,6 +248,7 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
         frame,
         budget: Budget::Full,
         redraw: None,
+        ..AnimationAsk::default()
     };
     let seeded = |frame| {
         let job = plan(&ask(frame), Some(&index(3, true))).unwrap();
@@ -288,4 +291,73 @@ fn a_redraw_without_a_key_pose_draws_one_and_says_so() {
     kept.lost_key();
     assert_eq!((kept.key, kept.key_missing), (KeyPose::Draw, true));
     assert!(!plan(&AnimationAsk::default(), None).unwrap().key_missing);
+}
+
+#[test]
+fn an_item_s_own_states_are_planned_and_the_kind_s_others_are_not() {
+    // Live run 6: the frog asked for idle and hop and got a walk too, as
+    // the kind declares one list of states for every character.
+    let ask = AnimationAsk {
+        states: vec!["walk".to_owned(), "idle".to_owned()],
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, None).unwrap();
+    let names: Vec<&str> = job.states.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["walk", "idle"]);
+    assert_eq!((job.key, job.key_missing), (KeyPose::Draw, true));
+    // On a part that has a key pose, the other states' frames keep to it.
+    assert_eq!(
+        plan(&ask, Some(&index(2, true))).unwrap().key,
+        KeyPose::Keep
+    );
+    // A state named alone wins over the list.
+    let one = AnimationAsk {
+        state: Some("wave".to_owned()),
+        ..ask.clone()
+    };
+    assert_eq!(plan(&one, None).unwrap().states[0].name, "wave");
+    let unknown = AnimationAsk {
+        states: vec!["idle".to_owned(), "fly".to_owned()],
+        ..AnimationAsk::default()
+    };
+    assert!(
+        plan(&unknown, None)
+            .unwrap_err()
+            .contains("no state \"fly\"")
+    );
+}
+
+#[test]
+fn only_the_frames_a_state_lacks_are_drawn_keeping_the_rest() {
+    // Live run 6: the frog's idle came back with 2 of its 4 frames.
+    let ask = AnimationAsk {
+        state: Some("walk".to_owned()),
+        missing: true,
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, Some(&index(1, true))).unwrap();
+    assert_eq!(job.key, KeyPose::Keep);
+    assert_eq!(job.states[0].frames, [2, 3]);
+    assert_eq!(job.states[0].count, 3);
+    assert!(!job.states[0].whole());
+    // A state with no frames is drawn whole; one with them all is left.
+    assert_eq!(plan(&ask, None).unwrap().states[0].frames, [1, 2, 3]);
+    assert_eq!(
+        plan(&ask, Some(&index(3, true))).unwrap_err(),
+        "every state asked for already has all its frames"
+    );
+    let every = AnimationAsk {
+        missing: true,
+        ..AnimationAsk::default()
+    };
+    let job = plan(&every, Some(&index(3, true))).unwrap();
+    let names: Vec<&str> = job.states.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["idle", "wave"]);
+    assert_eq!(job.key, KeyPose::Keep);
+    // What a dispatch says it wants reads from JSON.
+    let said: AnimationAsk =
+        serde_json::from_str(r#"{"states": ["idle"], "missing": true}"#).unwrap();
+    assert_eq!((said.states, said.missing), (vec!["idle".to_owned()], true));
+    let plain = serde_json::to_string(&AnimationAsk::default()).unwrap();
+    assert!(!plain.contains("states") && !plain.contains("missing"));
 }

@@ -25,6 +25,7 @@ fn walk() -> AnimationAsk {
         frame: None,
         budget: Budget::Cheap,
         redraw: None,
+        ..AnimationAsk::default()
     }
 }
 

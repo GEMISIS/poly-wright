@@ -59,6 +59,27 @@ fn its_parts_are_read_from_the_declaration() {
 }
 
 #[test]
+fn the_states_a_request_names_are_read_from_its_words() {
+    let mut spec = spec();
+    spec.states.push(AnimationState {
+        name: "walk-left".to_owned(),
+        frames: 2,
+        looping: true,
+        fps: None,
+    });
+    // Live run 6's requests, word for word.
+    let frog = "Make the frog hero sprite sheet with 4 IDLE and 4 attack frames at 32x32.";
+    assert_eq!(spec.named_in(frog), ["idle", "attack"]);
+    assert_eq!(spec.named_in("a slow walk left, 2 frames"), ["walk-left"]);
+    // Part of a word, or of a name, names nothing.
+    assert!(
+        spec.named_in("idles while attacking, walking left")
+            .is_empty()
+    );
+    assert!(spec.named_in("walk").is_empty());
+}
+
+#[test]
 fn a_bad_frame_size_is_refused() {
     for bad in ["64", "0x8", "axb", ""] {
         let mut spec = spec();

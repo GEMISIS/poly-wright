@@ -1603,6 +1603,7 @@ mod tests {
                 frame: Some(2),
                 budget: polywright_core::kind::animation::job::Budget::Cheap,
                 redraw: None,
+                ..polywright_core::kind::animation::job::AnimationAsk::default()
             }),
             slot: Some("frame".to_string()),
             count: None,

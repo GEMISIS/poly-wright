@@ -788,6 +788,52 @@ states = [{ name = "flap", frames = 8 }]
 }
 
 #[test]
+fn slice_media_draws_the_states_its_item_asks_for_not_every_state_of_its_kind() {
+    // Live run 6: one character kind declares idle, hop and walk for the
+    // frog and the beetle alike; the beetle asked for its walk and got an
+    // idle and a hop, the frog asked for idle and hop and got a walk.
+    let rig = Rig::new(Vec::new());
+    let bat: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "bat"
+name = "Bat"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+[parts.animation]
+frame_size = "4x4"
+states = [{ name = "flap", frames = 2 }, { name = "perch", frames = 2 }, { name = "dive", frames = 2 }]
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&bat).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&super::animation::animator("bat"))
+        .unwrap();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![super::kinds::muse(), super::kinds::brush()]));
+    let record = approved(json!({
+        "summary": "s",
+        "media": [{"item": "bat/cave", "slot": "sprite", "agent": "bat-animator",
+                   "what": "A bat sheet with 2 dive and 2 flap frames."}]
+    }));
+    let unit = unit(rig, Some(record.clone()));
+    built(&unit, &record);
+    let started = unit.rig.backend.wait_started(1)[0].clone();
+    let brief = started
+        .context
+        .iter()
+        .find(|(name, _)| name == "animation")
+        .map(|(_, text)| text.clone())
+        .unwrap_or_default();
+    assert!(brief.contains("State flap: frames 1-2 of 2."), "{brief}");
+    assert!(brief.contains("State dive: frames 1-2 of 2."), "{brief}");
+    assert!(!brief.contains("perch"), "{brief}");
+}
+
+#[test]
 fn a_live_view_waiting_for_the_slice_is_one_more_goal_of_its_code_task() {
     let mut record = approved(json!({"summary": "s", "code": [{"what": "the game loop"}]}));
     record.live_view = Some("the game, playable".to_string());
