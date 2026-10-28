@@ -55,6 +55,15 @@ fn a_grid_part_holds_its_cells_or_says_what_it_lacks() {
         Ok("4 cells".to_owned())
     );
     assert_eq!(grid("[[1,null],[0,2]]"), Ok("4 cells".to_owned()));
+    // A size it doesn't say whole is no size.
+    assert_eq!(
+        grid(r#"{"width":9,"rows":["ab"]}"#),
+        Ok("2 cells".to_owned())
+    );
+    assert_eq!(
+        grid(r#"{"width":"x","height":9,"rows":["ab"]}"#),
+        Ok("2 cells".to_owned())
+    );
     // A layer's flat data, sized by the layer or by the map.
     assert_eq!(
         grid(r#"{"layers":[{"name":"x"},{"data":[1,2,3,4],"width":2,"height":2}]}"#),
@@ -174,11 +183,14 @@ fn a_stub_no_agent_makes_is_left_for_the_slice_s_code() {
         "- level/pond-hop's tilemap: levels/pond-hop-tilemap.json"
     );
     // A plan kept from before the check saves no stub.
+    let mut music = planned(STUB);
+    music.text.as_mut().unwrap().slot = "music".to_owned();
     let kept = unit
         .service
-        .without_stubs(&[planned(STUB), planned("[[1]]")]);
+        .without_stubs(&[planned(STUB), planned("[[1]]"), music]);
     assert_eq!(kept[0].text, None);
     assert!(kept[1].text.is_some());
+    assert!(kept[2].text.is_some(), "no JSON part, nothing to check");
     // Without the kinds, a plan stays as it was.
     unit.rig.store.fail.set("load_kinds");
     let as_it_was = unit.service.real_data(plan(vec![planned(STUB)]));

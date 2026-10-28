@@ -71,6 +71,7 @@ use polywright_core::conversation::{
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::jobs::{Jobs, JobsDerived, Need, Seen};
+use polywright_core::kind::KindCatalog;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::{CreationStep, StepState};
@@ -688,7 +689,11 @@ impl Service {
         let kinds = self.seen().kinds;
         let mut subjects = Subjects::default();
         let catalog = self.kinds().map(|(catalog, _)| catalog).ok();
-        for kind in catalog.iter().flat_map(|catalog| catalog.kinds()) {
+        let kinds_of = |catalog| (catalog, KindCatalog::kinds(catalog));
+        let each = catalog.iter().map(kinds_of);
+        let each =
+            each.flat_map(|(catalog, kinds)| kinds.into_iter().map(move |kind| (catalog, kind)));
+        for (catalog, kind) in each {
             let id = kind.id.to_string();
             for link in &kind.refs {
                 if let Some(to) = &link.kind {
@@ -703,9 +708,7 @@ impl Service {
             let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
             subjects.parts.insert(id.clone(), parts.collect());
             subjects.empty.extend(self.empty_parts_of(kind));
-            if let Some(catalog) = &catalog {
-                subjects.stubs.extend(self.stub_parts_of(catalog, kind));
-            }
+            subjects.stubs.extend(self.stub_parts_of(catalog, kind));
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();
             let fields = schema.filter_map(|schema| schema["properties"].as_object());
@@ -768,7 +771,7 @@ impl Service {
     /// ([`crate::data_parts::stubs`]).
     fn stub_parts_of(
         &self,
-        catalog: &polywright_core::kind::KindCatalog,
+        catalog: &KindCatalog,
         kind: &polywright_core::kind::KindDef,
     ) -> Vec<String> {
         let items = self.model().backend().load_items(&kind.id);

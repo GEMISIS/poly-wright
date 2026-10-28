@@ -1268,6 +1268,12 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
         refused(json!({"item": "ghost/x"}))["message"],
         "there is no kind \"ghost\": describe_registry lists the kinds"
     );
+    for bad in [json!({"kind": "a/b", "id": "c"}), json!({"id": 3})] {
+        assert_eq!(refused(bad.clone())["code"], "SchemaViolation", "{bad}");
+    }
+    let (unparsed, error) = f.call("read_item", json!({"item": "Bad Kind/x"}));
+    assert!(error, "{unparsed}");
+    assert_eq!(unparsed["error"]["code"], "BindingUnresolvable");
     let missing = refused(json!({"kind": "character", "id": "ghost"}));
     assert_eq!(missing["code"], "BindingUnresolvable");
     assert_eq!(missing["message"], "there is no item character/ghost");
