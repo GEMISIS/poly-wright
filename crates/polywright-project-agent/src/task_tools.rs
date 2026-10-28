@@ -139,6 +139,7 @@ impl Service {
             ambiguous: earlier.ambiguous,
             animation: None,
             slot: None,
+            count: None,
         };
         self.dispatch(id, call, dispatch)
     }

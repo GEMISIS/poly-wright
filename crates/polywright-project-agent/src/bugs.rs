@@ -189,6 +189,7 @@ impl Service {
                 ambiguous: false,
                 animation: None,
                 slot: None,
+                count: None,
             },
             definition,
             conversation: owner,

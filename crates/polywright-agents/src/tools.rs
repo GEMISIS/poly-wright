@@ -400,6 +400,11 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "type": "string",
                     "description": "With target: the one part of it the task fills, by its slot name, such as \"icon\". Its output lands there alone, and only that part is drawn or animated. Leave it out to fill whichever of the target's parts its output's type fits."
                 },
+                "count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "description": "With slot, for a part that keeps many files: how many files to make, one per piece (six tiles are six files). Say the pieces in task too. A run that makes fewer is reported short."
+                },
                 "new_panels": {
                     "type": "array",
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },

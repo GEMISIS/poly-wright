@@ -509,6 +509,7 @@ impl Service {
                 ambiguous: false,
                 animation: None,
                 slot: None,
+                count: None,
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: ConversationId::generate(),

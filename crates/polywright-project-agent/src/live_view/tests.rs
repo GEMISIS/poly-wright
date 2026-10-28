@@ -17,6 +17,7 @@ fn args(live_view: bool) -> DispatchArgs {
         ambiguous: false,
         animation: None,
         slot: None,
+        count: None,
     }
 }
 

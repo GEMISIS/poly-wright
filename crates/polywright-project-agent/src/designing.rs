@@ -170,6 +170,7 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         };
         let started = match self.run_problem() {
             Some(_) => false,

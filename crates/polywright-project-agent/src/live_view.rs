@@ -129,6 +129,7 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         };
         let started = match self.dispatch_problem(CODER) {
             Some(problem) => Err(problem),

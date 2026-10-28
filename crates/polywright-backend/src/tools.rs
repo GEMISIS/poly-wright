@@ -212,6 +212,11 @@ pub struct DispatchArgs {
     /// parts its type fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+    /// With a `slot` that keeps many files: how many files to make, one per
+    /// piece (six tiles are six files). A run that lands fewer is reported
+    /// short, never taken as done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1333,6 +1338,7 @@ mod tests {
                 ambiguous: false,
                 animation: None,
                 slot: None,
+                count: None,
             }
         );
     }
@@ -1599,6 +1605,7 @@ mod tests {
                 redraw: None,
             }),
             slot: Some("frame".to_string()),
+            count: None,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

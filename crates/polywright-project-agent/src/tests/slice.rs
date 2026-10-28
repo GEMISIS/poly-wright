@@ -17,11 +17,13 @@ use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
 use super::designer::{finish, running_in, with_designer};
+use super::kinds::with_story;
 use super::support::*;
 use crate::gaps::{GAP_TASK, GAPS_BACK, NO_GAPS, NO_NEW_PANELS};
 use crate::panels::PANEL_DESIGNER;
 use crate::slice::{APPROVE_PROMPT, FROM_JOBS, JOBS_TASK_TEXT, SLICE_TASK, WAITING_APPROVAL};
 use crate::slice_build::CODE_TASK;
+use polywright_context::testing::Seed;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_testkit::wait_until;
 
@@ -587,11 +589,128 @@ fn the_slice_s_media_is_made_cheaply_by_the_project_s_own_agent() {
             .instructions
             .ends_with("It fills the item's sprite part.")
     );
+    // A sprite is one file: no count to make.
+    assert!(request.acceptance.is_empty(), "{:?}", request.acceptance);
     finish(&h, &media, TaskStatus::Succeeded, "Drew it.");
     let deriver = h.task_started();
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
     let _ = home;
     h.stop();
+}
+
+#[test]
+fn a_slice_s_pieces_for_a_slot_of_many_pictures_are_counted_in_the_brief_and_the_plan() {
+    let (mut h, _, planner) = planning("autonomous");
+    let mut artist = super::routing::mine("artist", Vec::new(), false);
+    artist.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("enemy").unwrap(),
+        slot: Some("sprite".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&artist).unwrap();
+    // The enemy keeps its sprite as many pictures, one a piece.
+    let mut kinds = h.rig.store.inner.load_kinds().unwrap();
+    let enemy = kinds.iter_mut().find(|kind| kind.id.as_str() == "enemy");
+    enemy.unwrap().parts[0].many = true;
+    for kind in &kinds {
+        h.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let mut plan: Value = serde_json::from_str(&slice()).unwrap();
+    plan["media"][0]["agent"] = json!("artist");
+    plan["media"][0]["units"] = json!(6);
+    plan["code"] = json!([]);
+    plan["wire"] = json!("");
+    plan["checks"] = json!([]);
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    let request = started(&h, &media);
+    assert!(
+        request.instructions.ends_with(
+            "It fills the item's sprite part, which keeps one file per piece: make 6 files, \
+             each one piece on its own, never one picture of them all."
+        ),
+        "{}",
+        request.instructions
+    );
+    assert_eq!(
+        request.acceptance,
+        ["6 separate files in the item's sprite part"]
+    );
+    let tasks = h.rig.store.inner.load_tasks().unwrap();
+    let record = tasks.into_iter().find(|task| task.id == media).unwrap();
+    let plan = record.landing.unwrap().items.unwrap();
+    assert_eq!(
+        (plan.slot.as_deref(), plan.count),
+        (Some("sprite"), Some(6))
+    );
+    h.stop();
+}
+
+#[test]
+fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
+    use polywright_core::kind::animation::AnimationSpec;
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let unit = rig.unit();
+    let media = |item: &str, units| polywright_backend::tools::SliceMedia {
+        item: item.to_owned(),
+        slot: String::new(),
+        agent: "artist".to_owned(),
+        what: "Tiles".to_owned(),
+        units,
+    };
+    let mut catalog = unit.rig.store.inner.load_kinds().unwrap();
+    let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
+    let boards = shot.unwrap();
+    let many = boards.parts.iter().position(|part| part.many).unwrap();
+    let slot = boards.parts[many].name.clone();
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 6), &slot),
+        Some(6)
+    );
+    // One unit, a slot of one file, a slot or a kind the item hasn't, and a
+    // key that isn't one, count nothing.
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 1), &slot),
+        None
+    );
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 6), "nope"),
+        None
+    );
+    assert_eq!(unit.service.piece_count(&media("ghost/x", 6), &slot), None);
+    assert_eq!(unit.service.piece_count(&media("opening", 6), &slot), None);
+    // An animation's frames are no pieces.
+    boards.parts[many].animation = Some(AnimationSpec {
+        frame_size: "16x16".to_owned(),
+        fps: 8,
+        storage: Default::default(),
+        states: Vec::new(),
+    });
+    for kind in &catalog {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 6), &slot),
+        None
+    );
+    // Nor are a sound's seconds.
+    let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
+    let boards = shot.unwrap();
+    boards.parts[many].animation = None;
+    boards.parts[many].accepts = vec!["audio/*".to_owned()];
+    for kind in &catalog {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 6), &slot),
+        None
+    );
+    // A project whose kinds can't be read counts nothing.
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(
+        unit.service.piece_count(&media("shot/opening", 6), &slot),
+        None
+    );
 }
 
 /// A project already set up, whose jobs were worked out when it had no

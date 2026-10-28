@@ -280,6 +280,7 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
         };
         let definition = polywright_agents::media_reader::media_reader(&model, schema);
         let launched = self.launch_task(Launch {
