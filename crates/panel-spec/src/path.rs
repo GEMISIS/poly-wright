@@ -145,29 +145,63 @@ pub fn glob_matches(glob: &str, path: &str) -> bool {
     parts_match(&globs, &parts)
 }
 
-/// Whether the glob parts `globs` match the path parts `parts`.
+/// Whether the glob parts `globs` match the path parts `parts`: a `**`
+/// part takes any number of path parts, every other part exactly one.
+///
+/// Greedy with one backtrack point (the last `**` seen), so it is
+/// O(globs × parts) however many `**` an agent writes, never exponential.
 fn parts_match(globs: &[&str], parts: &[&str]) -> bool {
-    match globs.split_first() {
-        None => parts.is_empty(),
-        Some((&"**", rest)) => (0..=parts.len()).any(|skip| parts_match(rest, &parts[skip..])),
-        Some((glob, rest)) => parts.split_first().is_some_and(|(part, others)| {
-            part_matches(glob.as_bytes(), part.as_bytes()) && parts_match(rest, others)
-        }),
-    }
+    wildcard_match(
+        globs,
+        parts,
+        |glob| *glob == "**",
+        |glob, part| part_matches(glob.as_bytes(), part.as_bytes()),
+    )
 }
 
-/// Whether one glob part matches one path part.
+/// Whether one glob part matches one path part: `*` is any run of bytes,
+/// `?` one byte. Linear backtracking, as [`parts_match`].
 fn part_matches(glob: &[u8], part: &[u8]) -> bool {
-    match glob.split_first() {
-        None => part.is_empty(),
-        Some((b'*', rest)) => (0..=part.len()).any(|skip| part_matches(rest, &part[skip..])),
-        Some((b'?', rest)) => part
-            .split_first()
-            .is_some_and(|(_, others)| part_matches(rest, others)),
-        Some((byte, rest)) => part
-            .split_first()
-            .is_some_and(|(first, others)| first == byte && part_matches(rest, others)),
+    wildcard_match(
+        glob,
+        part,
+        |byte| *byte == b'*',
+        |byte, other| *byte == b'?' || byte == other,
+    )
+}
+
+/// The classic linear wildcard match: `star` tells the tokens that take
+/// any run of elements, `one` whether a token takes one element.
+fn wildcard_match<G, P>(
+    globs: &[G],
+    items: &[P],
+    star: impl Fn(&G) -> bool,
+    one: impl Fn(&G, &P) -> bool,
+) -> bool {
+    let (mut g, mut i) = (0, 0);
+    // The token after the last star, and the item it was tried from.
+    let mut back: Option<(usize, usize)> = None;
+    while i < items.len() {
+        match globs.get(g) {
+            Some(token) if star(token) => {
+                g += 1;
+                back = Some((g, i));
+            }
+            Some(token) if one(token, &items[i]) => {
+                g += 1;
+                i += 1;
+            }
+            _ => match back {
+                Some((after, from)) => {
+                    g = after;
+                    i = from + 1;
+                    back = Some((after, from + 1));
+                }
+                None => return false,
+            },
+        }
     }
+    globs[g..].iter().all(star)
 }
 
 /// Whether `path` is a project path that one of the declared `files`
@@ -269,6 +303,10 @@ mod tests {
             ("**", "a/b/c"),
             ("models/r?bot.*", "models/robot.gltf"),
             ("data/*", "data/x"),
+            ("**/**/x", "x"),
+            ("a/**/**/b", "a/b"),
+            ("a*b*c", "abxbc"),
+            ("*", ""),
         ] {
             assert!(glob_matches(glob, path), "{glob} {path}");
         }
@@ -279,6 +317,8 @@ mod tests {
             ("models/robot.glb", "models/robot.glb/x"),
             ("models/**", "docs/a.md"),
             ("a/b", "a"),
+            ("a/**/b", "a/c"),
+            ("*x", "abc"),
         ] {
             assert!(!glob_matches(glob, path), "{glob} {path}");
         }
@@ -300,5 +340,15 @@ mod tests {
             "never .git, whatever matches"
         );
         assert!(!declares(&files, "models/../.git/x.glb"));
+    }
+
+    #[test]
+    fn hostile_globs_match_in_linear_time() {
+        let deep = vec!["a"; 200].join("/");
+        let stars = format!("{}/zzz", vec!["**"; 40].join("/"));
+        assert!(!glob_matches(&stars, &deep));
+        let name = "a".repeat(5000);
+        assert!(!glob_matches("*a*a*a*a*a*a*a*a*a*a*a*a*b", &name));
+        assert!(glob_matches("*a*a*a*a*a*a*a*a*a*a*a*a*", &name));
     }
 }

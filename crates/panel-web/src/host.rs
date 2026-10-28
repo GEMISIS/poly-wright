@@ -123,9 +123,13 @@ impl<V: PanelView> Host<V> {
         self.views.stats()
     }
 
-    /// In how many seconds the host needs another sync, if it does.
+    /// In how many seconds the host needs another sync, if it does: now,
+    /// while messages wait past the last drain's budget.
     pub fn next_wake(&self) -> Option<f64> {
-        self.views.next_wake()
+        match self.inbox.pending() {
+            true => Some(0.0),
+            false => self.views.next_wake(),
+        }
     }
 
     /// Whether the view `key`'s page is listening.

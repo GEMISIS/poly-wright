@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::builtin::{object, one_of, record, strings};
-use super::{AppliesTo, PackSpec, empty_object_schema};
+use super::{AppliesTo, PackSpec, SELECTION_FORMAT, empty_object_schema};
 use crate::shape::Shape;
 use crate::slice::MutationKind::{self, *};
 
@@ -171,7 +171,7 @@ pub fn packs() -> Vec<PackSpec> {
             object(
                 json!({
                     "agent": {"type": "string"},
-                    "slice": {"type": "string"},
+                    "slice": {"type": "string", "format": SELECTION_FORMAT},
                     "prompt": {"type": "string"},
                     "label": label,
                     "halo": {"type": "number", "minimum": 0}
