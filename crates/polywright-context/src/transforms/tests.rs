@@ -757,6 +757,106 @@ fn a_heavy_job_that_fails_says_so_until_refreshed() {
     assert!(error.message.contains("no runner"), "{error:?}");
 }
 
+/// The derived target and request of the OCR step over mira's sheet.
+fn ocr_target(t: &Transforms, p: &Project) -> (super::derive::Target, HeavyRequest) {
+    let mira = record(p, "character/mira");
+    let transform = t.registry.get("tf.ocr").unwrap();
+    let anchor = format!("{}#sheet", mira.key());
+    let target = super::derive::Target::new(
+        &p.store,
+        transform,
+        &anchor,
+        std::slice::from_ref(&mira),
+        &Map::new(),
+    )
+    .unwrap();
+    let request = HeavyRequest {
+        transform: "tf.ocr".into(),
+        inputs: vec![mira],
+        config: Map::new(),
+        slot: Some("sheet".into()),
+    };
+    (target, request)
+}
+
+/// The OCR step's derived item, when there is one.
+fn ocr_record(t: &Transforms, p: &Project) -> Option<ItemRecord> {
+    let (target, _) = ocr_target(t, p);
+    target.existing().unwrap().pop()
+}
+
+#[test]
+fn two_refreshes_that_both_saw_the_step_idle_start_one_job() {
+    let p = project();
+    sheet(&p, "mira", 4, 4);
+    let runner = Arc::new(FakeRunner::new());
+    let t = Transforms::default().with_runner(runner.clone());
+    // Both refreshes read the step as absent before either started it.
+    let (target, request) = ocr_target(&t, &p);
+    assert_eq!(t.start(&target, request.clone()).unwrap(), Some(JobId(1)));
+    assert_eq!(t.start(&target, request).unwrap(), None);
+    assert_eq!(runner.requests().len(), 1);
+}
+
+#[test]
+fn a_heavy_job_whose_answer_never_comes_does_not_wedge_its_step() {
+    let p = project();
+    sheet(&p, "mira", 4, 4);
+    let runner = Arc::new(FakeRunner::new());
+    let t = Transforms::default().with_runner(runner.clone());
+    let binding = ocr_binding();
+    let view = ViewState::default();
+    t.refresh(&p.store, &binding, &view, &none()).unwrap();
+    assert_eq!(resolve_state(&t, &p, &binding), Freshness::Running);
+    // The runner lost the job: its completion is dropped unanswered.
+    runner.forget(JobId(1));
+    assert!(matches!(
+        resolve_state(&t, &p, &binding),
+        Freshness::Failed(message) if message.contains("without")
+    ));
+    assert_eq!(
+        t.refresh(&p.store, &binding, &view, &none()).unwrap(),
+        [JobId(2)]
+    );
+    runner.finish(JobId(2), Ok(text("back")));
+    assert_eq!(ocr_record(&t, &p).unwrap().fields["text"], "back");
+}
+
+#[test]
+fn a_heavy_job_that_runs_past_its_time_can_be_started_again() {
+    let p = project();
+    sheet(&p, "mira", 4, 4);
+    let runner = Arc::new(FakeRunner::new());
+    let t = Transforms::default()
+        .with_runner(runner.clone())
+        .with_timeout(std::time::Duration::ZERO);
+    let binding = ocr_binding();
+    let view = ViewState::default();
+    assert_eq!(
+        t.refresh(&p.store, &binding, &view, &none()).unwrap(),
+        [JobId(1)]
+    );
+    // Out of time at once: no longer running, so a refresh starts it again.
+    assert_eq!(resolve_state(&t, &p, &binding), Freshness::Absent);
+    assert_eq!(
+        t.refresh(&p.store, &binding, &view, &none()).unwrap(),
+        [JobId(2)]
+    );
+    assert_eq!(
+        t.refresh(&p.store, &binding, &view, &none()).unwrap(),
+        [JobId(3)]
+    );
+    // The jobs another took the place of: a late answer is passed over,
+    // and one lost fails nothing.
+    runner.finish(JobId(1), Ok(text("late")));
+    assert!(ocr_record(&t, &p).is_none());
+    runner.forget(JobId(2));
+    assert!(t.lock().failed.is_empty());
+    // The newest one's answer lands.
+    runner.finish(JobId(3), Ok(text("on time")));
+    assert_eq!(ocr_record(&t, &p).unwrap().fields["text"], "on time");
+}
+
 #[test]
 fn heavy_transforms_take_their_catalogued_shapes() {
     let p = project();

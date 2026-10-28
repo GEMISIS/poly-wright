@@ -34,17 +34,25 @@ impl FakeRunner {
     /// End job `job` (as [`HeavyRunner::start`] numbered it, from 1) with
     /// `outcome`. Does nothing when it already ended.
     pub fn finish(&self, job: JobId, outcome: Result<Output, String>) {
-        let done = {
-            let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-            usize::try_from(job.0)
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|n| jobs.get_mut(n))
-                .and_then(|(_, done)| done.take())
-        };
-        if let Some(done) = done {
+        if let Some(done) = self.take(job) {
             done(outcome);
         }
+    }
+
+    /// Lose job `job`, as a runner that crashed would: its completion is
+    /// dropped unanswered.
+    pub fn forget(&self, job: JobId) {
+        drop(self.take(job));
+    }
+
+    /// Job `job`'s completion, when it has not ended.
+    fn take(&self, job: JobId) -> Option<Completion> {
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        usize::try_from(job.0)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| jobs.get_mut(n))
+            .and_then(|(_, done)| done.take())
     }
 }
 

@@ -11,12 +11,13 @@ use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
 
 use super::derive::{Freshness, Target, kinds};
-use super::{Context, HeavyRequest, JobId, TransformError, Transforms};
+use super::{Context, HeavyRequest, JobId, Run, State, TransformError, Transforms};
 use crate::item::ItemRecord;
 use crate::kind::KindCatalog;
 use crate::query::slice_item;
 use crate::store::Store;
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 /// What a walk down the steps may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +292,7 @@ impl Transforms {
         existing: &[ItemRecord],
     ) -> Freshness {
         let state = self.lock();
-        if state.running.contains(group) {
+        if state.running.get(group).is_some_and(|run| self.live(run)) {
             Freshness::Running
         } else if let Some(message) = state.failed.get(group) {
             Freshness::Failed(message.clone())
@@ -319,43 +320,143 @@ impl Transforms {
             (Freshness::Running, _) => Ok(Heavy::Waiting(existing)),
             (Freshness::Failed(message), Mode::Resolve) => Err(unresolvable(message.clone())),
             (Freshness::Stale, Mode::Resolve) => Ok(Heavy::Ready(existing, false)),
-            (_, Mode::Refresh) => {
-                let job = self.start(target, request)?;
-                Ok(Heavy::Started(job, existing))
-            }
+            (_, Mode::Refresh) => match self.start(target, request)? {
+                Some(job) => Ok(Heavy::Started(job, existing)),
+                // Another refresh started it since this one looked.
+                None => Ok(Heavy::Waiting(existing)),
+            },
             _ => Ok(Heavy::Waiting(Vec::new())),
         }
     }
 
-    /// Start `request` for `target`'s derived item.
-    fn start(&self, target: &Target, request: HeavyRequest) -> Result<JobId, TransformError> {
+    /// Whether `run` is still in its time.
+    fn live(&self, run: &Run) -> bool {
+        run.started.elapsed() < self.timeout
+    }
+
+    /// Start `request` for `target`'s derived item; `None` when a job is
+    /// computing it already. The check and the claim are one step, so two
+    /// refreshes that both found it idle start one job.
+    pub(super) fn start(
+        &self,
+        target: &Target,
+        request: HeavyRequest,
+    ) -> Result<Option<JobId>, TransformError> {
         let runner = self
             .runner
             .as_ref()
             .ok_or_else(|| TransformError::NoRunner(request.transform.clone()))?;
-        {
+        let generation = {
             let mut state = self.lock();
-            state.failed.remove(&target.group);
-            state.running.insert(target.group.clone());
-        }
-        let shared = std::sync::Arc::clone(&self.state);
-        let landing = target.clone();
-        let sources = request.inputs.clone();
-        let done = Box::new(move |outcome: Result<super::Output, String>| {
-            let landed = outcome
-                .map_err(TransformError::Failed)
-                .and_then(|output| landing.write(&output, &sources));
-            let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
-            state.running.remove(&landing.group);
-            if let Err(error) = landed {
-                state
-                    .failed
-                    .insert(landing.group.clone(), error.to_string());
+            if state
+                .running
+                .get(&target.group)
+                .is_some_and(|run| self.live(run))
+            {
+                return Ok(None);
             }
+            let generation = state.next;
+            state.next += 1;
+            state.failed.remove(&target.group);
+            let run = Run {
+                generation,
+                started: Instant::now(),
+            };
+            state.running.insert(target.group.clone(), run);
+            generation
+        };
+        let mut landing = Landing {
+            state: Arc::clone(&self.state),
+            target: target.clone(),
+            sources: request.inputs.clone(),
+            generation,
+            answered: false,
+        };
+        let done = Box::new(move |outcome: Result<super::Output, String>| {
+            landing.answer(outcome);
         });
-        runner.start(request, done).map_err(|message| {
-            self.lock().running.remove(&target.group);
-            TransformError::Failed(message)
-        })
+        match runner.start(request, done) {
+            Ok(job) => Ok(Some(job)),
+            Err(message) => {
+                // Left as it was: not running, and not failed by the
+                // completion the runner dropped.
+                let mut state = self.lock();
+                if state
+                    .running
+                    .get(&target.group)
+                    .is_none_or(|run| run.generation == generation)
+                {
+                    state.running.remove(&target.group);
+                    state.failed.remove(&target.group);
+                }
+                Err(TransformError::Failed(message))
+            }
+        }
+    }
+}
+
+/// A started job's completion: it writes the job's output (or records its
+/// failure), unless another job took its place, and fails the job when it
+/// is dropped unanswered.
+struct Landing {
+    /// The engine's running and failed jobs.
+    state: Arc<Mutex<State>>,
+    /// Where the output goes.
+    target: Target,
+    /// The inputs it was computed from.
+    sources: Vec<ItemRecord>,
+    /// Which start it was.
+    generation: u64,
+    /// Whether it was answered.
+    answered: bool,
+}
+
+impl Landing {
+    /// The engine's state, whatever panicked while holding it.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether this job still computes its group.
+    fn current(&self, state: &State) -> bool {
+        state
+            .running
+            .get(&self.target.group)
+            .is_some_and(|run| run.generation == self.generation)
+    }
+
+    /// The job ended with `outcome`.
+    fn answer(&mut self, outcome: Result<super::Output, String>) {
+        self.answered = true;
+        if !self.current(&self.lock()) {
+            return;
+        }
+        let landed = outcome
+            .map_err(TransformError::Failed)
+            .and_then(|output| self.target.write(&output, &self.sources));
+        self.end(landed.err().map(|error| error.to_string()));
+    }
+
+    /// Stop running the group, failed with `message` when given, if this
+    /// job still computes it.
+    fn end(&self, message: Option<String>) {
+        let mut state = self.lock();
+        if !self.current(&state) {
+            return;
+        }
+        state.running.remove(&self.target.group);
+        if let Some(message) = message {
+            state.failed.insert(self.target.group.clone(), message);
+        }
+    }
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.end(Some(
+                "the job ended without an answer; refresh to run it again".to_owned(),
+            ));
+        }
     }
 }

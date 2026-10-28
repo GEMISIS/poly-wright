@@ -76,7 +76,9 @@ pub(super) fn create(
     record.created = Some(ctx.now);
     record.updated = Some(ctx.now);
     *record.provenance_mut() = made_by(ctx.actor);
-    if let Some(taken) = ctx.backend.load_item(&record.key())? {
+    if ctx.backend.load_item(&record.key())?.is_some() {
+        // A key merged away is its survivor's now.
+        let taken = ctx.live(&record.key().to_string())?;
         return match choice {
             OnDuplicate::Reuse => Ok(reused(&taken)),
             _ => Err(Refusal::PossibleDuplicate {
@@ -227,12 +229,15 @@ pub(super) fn set_asset(
     let file = ProjectPath::new(path)
         .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))?;
     let bytes = match ctx.backend.project_root() {
-        Some(root) => std::fs::read(root.join(file.as_str())).map_err(|error| {
-            Refusal::rejected(
-                ErrorCode::AssetUnavailable,
-                format!("{path} can't be read: {error}"),
-            )
-        })?,
+        Some(root) => crate::working::inside(&root, &file)
+            .map_err(|error| error.to_string())
+            .and_then(|full| std::fs::read(full).map_err(|error| error.to_string()))
+            .map_err(|error| {
+                Refusal::rejected(
+                    ErrorCode::AssetUnavailable,
+                    format!("{path} can't be read: {error}"),
+                )
+            })?,
         None => Vec::new(),
     };
     let part = PartRef::detect(slot, file, bytes, &ctx.registry()?);
@@ -287,7 +292,7 @@ fn has_link(ctx: &Ctx<'_>, kind: &str, link: &str) -> Result<bool, Refusal> {
 pub(super) fn add_link(ctx: &Ctx<'_>, from: &str, link: &str, to: &str) -> Result<Plan, Refusal> {
     let before = ctx.changeable(from, MutationKind::AddLink)?;
     has_link(ctx, before.kind.as_str(), link)?;
-    let target = ctx.existing(to)?.key();
+    let target = ctx.live(to)?.key();
     let linked = |r: &ItemRef| r.name == link && r.key() == target;
     if before.refs.iter().any(linked) {
         return Ok(Plan::default());
@@ -355,7 +360,7 @@ pub(super) fn annotate(
 /// Record that `item` duplicates `of`.
 pub(super) fn mark_duplicate(ctx: &Ctx<'_>, item: &str, of: &str) -> Result<Plan, Refusal> {
     let before = ctx.changeable(item, MutationKind::MarkDuplicate)?;
-    let original = ctx.existing(of)?.key();
+    let original = ctx.live(of)?.key();
     if original == before.key() {
         return Err(Refusal::rejected(
             ErrorCode::SchemaViolation,

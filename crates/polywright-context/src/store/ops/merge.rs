@@ -40,7 +40,11 @@ pub(super) fn merge(ctx: &Ctx<'_>, survivor: &str, duplicate: &str) -> Result<Pl
     union_parts(ctx, &mut merged, &dup);
     union_refs(ctx, &mut merged, &dup, &dup_key);
     merged.annotations.extend(dup.annotations.iter().cloned());
-    merged.provenance_mut().from.push(dup_key.clone());
+    let provenance = merged.provenance_mut();
+    provenance.from.push(dup_key.clone());
+    if provenance.duplicate_of.as_ref() == Some(&dup_key) {
+        provenance.duplicate_of = None;
+    }
     ctx.fits(&merged)?;
     let mut tomb = ctx.touched(&dup);
     tomb.tombstone = Some(kept_key.clone());
@@ -49,11 +53,29 @@ pub(super) fn merge(ctx: &Ctx<'_>, survivor: &str, duplicate: &str) -> Result<Pl
     writes.extend(copies);
     for other in ctx.backend.load_all_items()? {
         let key = other.key();
-        if key == kept_key || key == dup_key || !other.refs.iter().any(|r| r.key() == dup_key) {
+        if key == kept_key || key == dup_key {
+            continue;
+        }
+        // Links, tombstones and duplicate marks that name the duplicate
+        // name the survivor now, so none leads to a dead item.
+        let linked = other.refs.iter().any(|r| r.key() == dup_key);
+        let buried = other.tombstone.as_ref() == Some(&dup_key);
+        let marked = other
+            .provenance
+            .as_ref()
+            .and_then(|p| p.duplicate_of.as_ref())
+            == Some(&dup_key);
+        if !(linked || buried || marked) {
             continue;
         }
         let mut moved = ctx.touched(&other);
         moved.refs = repointed(&other.refs, &dup_key, &kept_key);
+        if buried {
+            moved.tombstone = Some(kept_key.clone());
+        }
+        if marked {
+            moved.provenance_mut().duplicate_of = Some(kept_key.clone());
+        }
         writes.push(Write::Item(Box::new(moved)));
     }
     let mut plan = Plan::new(writes);
@@ -108,6 +130,8 @@ fn union_parts(ctx: &Ctx<'_>, merged: &mut ItemRecord, dup: &ItemRecord) {
 fn union_refs(ctx: &Ctx<'_>, merged: &mut ItemRecord, dup: &ItemRecord, dup_key: &ItemKey) {
     let kept_key = merged.key();
     let kind = merged.kind.to_string();
+    // The survivor's own links to the duplicate would link it to itself.
+    merged.refs.retain(|own| own.key() != *dup_key);
     for link in &dup.refs {
         let to = link.key();
         if to == kept_key || to == *dup_key || merged.refs.contains(link) {
@@ -122,7 +146,6 @@ fn union_refs(ctx: &Ctx<'_>, merged: &mut ItemRecord, dup: &ItemRecord, dup_key:
         }
         merged.refs.push(link.clone());
     }
-    merged.refs = repointed(&merged.refs, dup_key, &kept_key);
 }
 
 /// `refs` with every link to `from` pointed at `to`, each link once.

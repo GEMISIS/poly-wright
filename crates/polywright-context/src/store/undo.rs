@@ -1,6 +1,9 @@
 //! Undoing a log entry: what it changed is put back as it was, as a new
 //! entry, so the undo is itself undoable and History reads in order.
 
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
+
 use leviath_core::mime::sha256_hex;
 use panel_spec::error::ErrorCode;
 use panel_spec::path::ProjectPath;
@@ -17,6 +20,9 @@ use crate::log::{Entry, LandingUndo, LandingUndoneEntry, Log, MutationEntry, Pri
 use crate::working::WorkingCopy;
 
 /// Undo the entry `seq` of `log` as `actor` (see [`super::Store::undo`]).
+/// A change is undone under the write lock; a landing is undone by
+/// `landing` outside it, so the Lander may write to the store, and once
+/// only: `undoing` holds the landings being undone now.
 pub(super) fn undo(
     backend: &dyn ItemStore,
     log: &Log,
@@ -24,6 +30,7 @@ pub(super) fn undo(
     actor: &Actor,
     force: bool,
     landing: Option<&dyn LandingUndo>,
+    undoing: &Mutex<BTreeSet<u64>>,
 ) -> Result<(Applied, Changed), Refusal> {
     let Some(entry) = log.get(seq)? else {
         return Err(Refusal::rejected(
@@ -44,6 +51,7 @@ pub(super) fn undo(
             ))
         }
         Entry::Mutation(entry) => {
+            let _writing = super::write_lock();
             let (mutation, plan) = restore(backend, &entry, force)?;
             commit(backend, log, plan, &mutation, actor, &Origin::Undo { seq })
         }
@@ -53,9 +61,17 @@ pub(super) fn undo(
                     message: "nothing here can undo a landing yet".to_owned(),
                 });
             };
+            let _claim = Claim::take(undoing, seq)?;
+            if was_undone(log, seq)? {
+                return Err(Refusal::rejected(
+                    ErrorCode::MutationNotPermitted,
+                    format!("the landing of entry {seq} was undone already"),
+                ));
+            }
             landing
                 .undo_landing(&landed.task, &landed.lander_record)
                 .map_err(|message| Refusal::Failed { message })?;
+            let _writing = super::write_lock();
             let undone = log.append(|next, at| {
                 Entry::LandingUndone(LandingUndoneEntry {
                     seq: next,
@@ -78,6 +94,43 @@ pub(super) fn undo(
             ErrorCode::MutationNotPermitted,
             format!("entry {seq} undid a landing; land the task again instead"),
         )),
+    }
+}
+
+/// Whether `log` records the landing `seq` as undone.
+fn was_undone(log: &Log, seq: u64) -> Result<bool, Refusal> {
+    let entries = log.entries()?;
+    Ok(entries
+        .iter()
+        .any(|entry| matches!(entry, Entry::LandingUndone(undone) if undone.of == seq)))
+}
+
+/// A landing being undone, released when dropped.
+struct Claim<'a> {
+    /// The landings being undone.
+    undoing: &'a Mutex<BTreeSet<u64>>,
+    /// This one.
+    seq: u64,
+}
+
+impl<'a> Claim<'a> {
+    /// Claim the landing `seq`, refused while another undo of it runs.
+    fn take(undoing: &'a Mutex<BTreeSet<u64>>, seq: u64) -> Result<Self, Refusal> {
+        let mut held = undoing.lock().unwrap_or_else(PoisonError::into_inner);
+        match held.insert(seq) {
+            true => Ok(Self { undoing, seq }),
+            false => Err(Refusal::rejected(
+                ErrorCode::MutationNotPermitted,
+                format!("the landing of entry {seq} is being undone already"),
+            )),
+        }
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut held = self.undoing.lock().unwrap_or_else(PoisonError::into_inner);
+        held.remove(&self.seq);
     }
 }
 
