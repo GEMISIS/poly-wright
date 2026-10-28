@@ -132,10 +132,18 @@ impl Media {
         tracks.get(&at).and_then(|(_, loaded)| loaded.ready())
     }
 
-    /// The worker read the file in `slot` of `item`, or couldn't.
-    pub(crate) fn track_arrived(&self, item: &str, slot: &str, track: Result<TrackInfo, String>) {
+    /// The worker read the file in `slot` of `item` asked at `sha`, or
+    /// couldn't. An answer to an ask at another fingerprint than the one
+    /// kept is an older one, and is dropped.
+    pub(crate) fn track_arrived(
+        &self,
+        (item, slot, sha): (&str, &str, Option<&str>),
+        track: Result<TrackInfo, String>,
+    ) {
         let at = (item.to_owned(), slot.to_owned());
-        if let Some((_, loaded)) = self.tracks.borrow_mut().get_mut(&at) {
+        if let Some((asked, loaded)) = self.tracks.borrow_mut().get_mut(&at)
+            && asked.as_deref() == sha
+        {
             *loaded = track.map_or(Loaded::Failed, Loaded::Ready);
         }
     }

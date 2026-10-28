@@ -46,12 +46,28 @@ fn what_the_host_says_is_kept_until_the_screen_takes_it() {
     });
     assert_eq!(panels.take_slices().len(), 1);
     assert!(panels.take_slices().is_empty());
-    // Slices the host no longer keeps live are not kept here either.
+    // Slices the host no longer keeps live are passed on in order, after
+    // what arrived before.
+    panels.apply(PanelEvent::Slices {
+        panel: "a".to_owned(),
+        slices: Vec::new(),
+        generation: 3,
+    });
     panels.apply(PanelEvent::Untracked {
         panel: "a".to_owned(),
         keys: vec!["k".to_owned()],
     });
-    assert!(panels.take_slices().is_empty());
+    let news = panels.take_slices();
+    assert!(
+        matches!(
+            &news[..],
+            [
+                (_, SliceNews::Arrived { generation: 3, .. }),
+                (_, SliceNews::Untracked(keys)),
+            ] if keys == &["k".to_owned()]
+        ),
+        "{news:?}"
+    );
     panels.apply(PanelEvent::Created {
         panel: "a".to_owned(),
         kind: "k".to_owned(),
@@ -166,4 +182,47 @@ fn refusals_approvals_and_runs_follow_the_list() {
     panels.apply(PanelEvent::Listed(vec![hosted("a")]));
     assert!(panels.running.is_empty() && panels.approvals.is_empty());
     assert!(panels.answering.is_empty() && panels.refusals.is_empty());
+}
+
+#[test]
+fn a_runs_end_closes_only_its_own_preview_and_answers_keep_their_fingerprint() {
+    let mut panels = Panels::default();
+    let preview = |run, surface: Option<&str>| PanelEvent::Preview {
+        panel: "a".to_owned(),
+        run,
+        source: "command/game".to_owned(),
+        surface: surface.map(str::to_owned),
+    };
+    let at = ("a".to_owned(), "command/game".to_owned());
+    panels.apply(preview(1, Some("s1")));
+    // A second run opens its own; the first run's end leaves it alone.
+    panels.apply(preview(2, Some("s2")));
+    panels.apply(preview(1, None));
+    assert_eq!(panels.previews[&at].surface, "s2");
+    panels.apply(preview(2, None));
+    assert!(panels.previews.is_empty());
+    panels.apply(preview(3, None));
+    assert!(panels.previews.is_empty());
+    // Media answers keep the fingerprint they were asked at.
+    panels.apply(PanelEvent::Frame {
+        panel: "a".to_owned(),
+        item: "k/1".to_owned(),
+        slot: "s".to_owned(),
+        at_ms: 100,
+        sha256: Some("f".to_owned()),
+        picture: Err("x".to_owned()),
+    });
+    panels.apply(PanelEvent::Track {
+        panel: "a".to_owned(),
+        item: "k/1".to_owned(),
+        slot: "s".to_owned(),
+        sha256: Some("t".to_owned()),
+        track: Err("x".to_owned()),
+    });
+    let frames = panels.take_frames();
+    assert_eq!(frames[0].1.sha256.as_deref(), Some("f"));
+    let media = panels.take_media();
+    assert!(
+        matches!(&media[..], [(_, MediaArrival::Track(asked, _))] if asked.sha256.as_deref() == Some("t"))
+    );
 }

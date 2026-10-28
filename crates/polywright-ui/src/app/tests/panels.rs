@@ -238,14 +238,14 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
     // A picture whose fingerprint changed is asked for again.
     let mut changed = asset("shore", "Honolulu shoreline");
     changed.parts[0].sha256 = Some("sha-new".to_owned());
-    let key = match &first[0] {
+    let key: String = match &first[0] {
         PanelCommand::Resolve { requests, .. } => requests[0].key.clone(),
         other => panic!("{other:?}"),
     };
     rig.emit(Event::Panel(PanelEvent::Slices {
         panel: "brand".to_owned(),
         slices: vec![(
-            key,
+            key.clone(),
             ModelSlice::Collection {
                 items: vec![changed],
             },
@@ -271,6 +271,24 @@ fn a_panel_asks_for_its_slices_draws_them_and_follows_its_selection() {
         generation: 0,
     }));
     settle(&mut rig);
+    panel_commands(&rig);
+    // A slice the worker stops keeping live is dropped and asked again;
+    // a key not here changes nothing.
+    for keys in [vec!["nothing".to_owned()], vec![key.clone()]] {
+        rig.emit(Event::Panel(PanelEvent::Untracked {
+            panel: "brand".to_owned(),
+            keys,
+        }));
+    }
+    settle(&mut rig);
+    let asked = panel_commands(&rig);
+    assert!(
+        asked.iter().any(|command| matches!(
+            command,
+            PanelCommand::Resolve { requests, .. } if requests.iter().any(|request| request.key == key)
+        )),
+        "{asked:?}"
+    );
 }
 
 #[test]
@@ -892,7 +910,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
         item: "brand_asset/shore".to_owned(),
         slot: "content".to_owned(),
         picture: Ok(picture),
-        sha256: None,
+        sha256: Some("sha-shore".to_owned()),
     }));
     settle(&mut rig);
     sent.extend(panel_commands(&rig));
@@ -931,7 +949,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             item: item.to_owned(),
             slot: "content".to_owned(),
             track,
-            sha256: None,
+            sha256: Some(item.replace("brand_asset/", "sha-")),
         }));
     }
     let image = DecodedImage {

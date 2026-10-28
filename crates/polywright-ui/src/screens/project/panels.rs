@@ -38,7 +38,7 @@ use polywright_core::worker::{
 };
 
 use super::Ctx;
-use crate::model::panels::{MediaArrival, Panels};
+use crate::model::panels::{MediaArrival, Panels, SliceNews};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Banner, Button, Size, banner, disclosure};
 use bridge::{BridgeState, WebBridge};
@@ -122,11 +122,22 @@ impl PanelViews {
         if panels.take_changed() {
             self.listed(&panels.listed);
         }
-        for (panel, slices) in panels.take_slices() {
-            if let Some(page) = self.pages.get_mut(&panel) {
-                page.cache.arrived(slices);
-                page.pictures.follow(&page.cache);
-                page.view.refresh();
+        for (panel, news) in panels.take_slices() {
+            let Some(page) = self.pages.get_mut(&panel) else {
+                continue;
+            };
+            match news {
+                SliceNews::Arrived { generation, slices } => {
+                    page.cache.arrived(generation, slices);
+                    page.pictures.follow(&page.cache);
+                    page.view.refresh();
+                }
+                // Drawn again, a dropped slice is asked for again.
+                SliceNews::Untracked(keys) => {
+                    if page.cache.untracked(&keys) {
+                        page.view.refresh();
+                    }
+                }
             }
         }
         for (panel, kind, key) in panels.take_created() {
@@ -134,14 +145,18 @@ impl PanelViews {
                 page.view.item_created(&kind, &key);
             }
         }
-        for (panel, item, slot, picture) in panels.take_pictures() {
+        for (panel, asked, picture) in panels.take_pictures() {
             if let Some(page) = self.pages.get_mut(&panel) {
-                page.pictures.arrived(egui, &item, &slot, picture);
+                let at = (asked.item.as_str(), asked.slot.as_str());
+                let at = (at.0, at.1, asked.sha256.as_deref());
+                page.pictures.arrived(egui, at, picture);
             }
         }
-        for (panel, item, slot, at_ms, picture) in panels.take_frames() {
+        for (panel, asked, at_ms, picture) in panels.take_frames() {
             if let Some(page) = self.pages.get(&panel) {
-                page.frames.arrived(egui, (&item, &slot), at_ms, picture);
+                let at = (asked.item.as_str(), asked.slot.as_str());
+                let at = (at.0, at.1, asked.sha256.as_deref());
+                page.frames.arrived(egui, at, at_ms, picture);
             }
         }
         for (panel, arrival) in panels.take_media() {
@@ -152,8 +167,10 @@ impl PanelViews {
                 MediaArrival::Layer(item, slot, layer, picture) => {
                     page.media.layer_arrived((&item, &slot, &layer), picture);
                 }
-                MediaArrival::Track(item, slot, track) => {
-                    page.media.track_arrived(&item, &slot, track);
+                MediaArrival::Track(asked, track) => {
+                    let at = (asked.item.as_str(), asked.slot.as_str());
+                    let at = (at.0, at.1, asked.sha256.as_deref());
+                    page.media.track_arrived(at, track);
                 }
             }
         }
@@ -167,7 +184,12 @@ impl PanelViews {
             crate::web::files_changed(egui, files);
         }
         let registry = panels.surfaces.as_ref().map(|shared| Arc::clone(&shared.0));
-        self.live.sync(egui, registry, &panels.previews);
+        let shown = panels
+            .previews
+            .iter()
+            .map(|(at, open)| (at.clone(), open.surface.clone()))
+            .collect();
+        self.live.sync(egui, registry, &shown);
     }
 
     /// The worker listed `panels`: make a view for each new one with a

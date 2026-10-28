@@ -20,21 +20,56 @@ use polywright_core::worker::{
     TrackInfo,
 };
 
-/// A picture for a panel: the panel, the item, the slot, the pixels or why
-/// there are none.
-pub(crate) type PictureArrival = (String, String, String, Result<DecodedImage, String>);
+/// What a media answer was asked about: the item, the slot, and the
+/// part's fingerprint as the ask said it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AskedAt {
+    /// The item's key.
+    pub(crate) item: String,
+    /// The asset slot.
+    pub(crate) slot: String,
+    /// The part's `sha256` it was asked at.
+    pub(crate) sha256: Option<String>,
+}
 
-/// A video's still frame for a panel: the panel, the item, the slot, the
-/// time asked, the pixels or why there are none.
-pub(crate) type FrameArrival = (String, String, String, u64, Result<DecodedImage, String>);
+/// A picture for a panel: the panel, what was asked, the pixels or why
+/// there are none.
+pub(crate) type PictureArrival = (String, AskedAt, Result<DecodedImage, String>);
+
+/// A video's still frame for a panel: the panel, what was asked, the time
+/// asked, the pixels or why there are none.
+pub(crate) type FrameArrival = (String, AskedAt, u64, Result<DecodedImage, String>);
 
 /// A layer or a track for a panel, decoded or read on the worker.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MediaArrival {
     /// An image layer of a working copy: item, slot, layer, the pixels.
     Layer(String, String, String, Result<DecodedImage, String>),
-    /// A sound's or video's timeline: item, slot, what its file says.
-    Track(String, String, Result<TrackInfo, String>),
+    /// A sound's or video's timeline: what was asked, what its file says.
+    Track(AskedAt, Result<TrackInfo, String>),
+}
+
+/// News of a panel's slices, in the order the host sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SliceNews {
+    /// Slices arrived, read at `generation`.
+    Arrived {
+        /// The host's count of model changes when they were read.
+        generation: u64,
+        /// Each slice by its key.
+        slices: Vec<(String, ModelSlice)>,
+    },
+    /// The host no longer keeps these slices live.
+    Untracked(Vec<String>),
+}
+
+/// An open live preview: the run it belongs to, and its surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenPreview {
+    /// The run it is the preview of.
+    pub(crate) run: u64,
+    /// Its surface id.
+    pub(crate) surface: String,
 }
 
 /// What the shell knows about panels.
@@ -58,8 +93,8 @@ pub(crate) struct Panels {
     pub(crate) inbox: Option<Vec<InboxEntry>>,
     /// Whether the list changed since the screen last took it.
     changed: bool,
-    /// Slices not yet given to the views, by panel.
-    slices: Vec<(String, Vec<(String, ModelSlice)>)>,
+    /// Slice news not yet given to the views, by panel, oldest first.
+    slices: Vec<(String, SliceNews)>,
     /// Creations not yet given to the views: panel, kind, key.
     created: Vec<(String, String, String)>,
     /// Pictures decoded, not yet uploaded.
@@ -72,8 +107,8 @@ pub(crate) struct Panels {
     media: Vec<(String, MediaArrival)>,
     /// The project's live previews, once the worker shared them.
     pub(crate) surfaces: Option<PreviewSurfaces>,
-    /// Each open preview's surface, by panel and what it shows.
-    pub(crate) previews: BTreeMap<(String, String), String>,
+    /// Each open preview, by panel and what it shows.
+    pub(crate) previews: BTreeMap<(String, String), OpenPreview>,
     /// Project files changed since the web views last heard.
     files_changed: Vec<String>,
 }
@@ -104,9 +139,16 @@ impl Panels {
                 self.listed = panels;
                 self.changed = true;
             }
-            PanelEvent::Slices { panel, slices, .. } => self.slices.push((panel, slices)),
-            // Handled by the UI's own fix (dropping the cached copies).
-            PanelEvent::Untracked { .. } => {}
+            PanelEvent::Slices {
+                panel,
+                slices,
+                generation,
+            } => self
+                .slices
+                .push((panel, SliceNews::Arrived { generation, slices })),
+            PanelEvent::Untracked { panel, keys } => {
+                self.slices.push((panel, SliceNews::Untracked(keys)));
+            }
             PanelEvent::Model(snapshot) => {
                 self.model = snapshot;
                 self.model_changed = true;
@@ -155,17 +197,23 @@ impl Panels {
                 panel,
                 item,
                 slot,
+                sha256,
                 picture,
-                ..
-            } => self.pictures.push((panel, item, slot, picture)),
+            } => {
+                let asked = AskedAt { item, slot, sha256 };
+                self.pictures.push((panel, asked, picture));
+            }
             PanelEvent::Frame {
                 panel,
                 item,
                 slot,
                 at_ms,
+                sha256,
                 picture,
-                ..
-            } => self.frames.push((panel, item, slot, at_ms, picture)),
+            } => {
+                let asked = AskedAt { item, slot, sha256 };
+                self.frames.push((panel, asked, at_ms, picture));
+            }
             PanelEvent::Layer {
                 panel,
                 item,
@@ -180,23 +228,29 @@ impl Panels {
                 panel,
                 item,
                 slot,
+                sha256,
                 track,
-                ..
-            } => self
-                .media
-                .push((panel, MediaArrival::Track(item, slot, track))),
+            } => {
+                let asked = AskedAt { item, slot, sha256 };
+                self.media.push((panel, MediaArrival::Track(asked, track)));
+            }
             PanelEvent::Surfaces(surfaces) => self.surfaces = Some(surfaces),
             PanelEvent::Preview {
                 panel,
+                run,
                 source,
                 surface,
-                ..
             } => match surface {
                 Some(surface) => {
-                    self.previews.insert((panel, source), surface);
+                    let open = OpenPreview { run, surface };
+                    self.previews.insert((panel, source), open);
                 }
+                // A run's end closes its own preview, never a later run's.
                 None => {
-                    self.previews.remove(&(panel, source));
+                    let at = (panel, source);
+                    if self.previews.get(&at).is_some_and(|open| open.run == run) {
+                        self.previews.remove(&at);
+                    }
                 }
             },
             PanelEvent::FilesChanged(files) => self.files_changed.extend(files),
@@ -226,8 +280,8 @@ impl Panels {
         std::mem::take(&mut self.model_changed)
     }
 
-    /// The slices since the last call.
-    pub(crate) fn take_slices(&mut self) -> Vec<(String, Vec<(String, ModelSlice)>)> {
+    /// The slice news since the last call, oldest first.
+    pub(crate) fn take_slices(&mut self) -> Vec<(String, SliceNews)> {
         std::mem::take(&mut self.slices)
     }
 
