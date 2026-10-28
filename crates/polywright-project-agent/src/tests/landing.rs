@@ -27,8 +27,8 @@ use crate::land::{
 };
 use crate::migrate::{migrated_notice, not_migrated};
 use crate::resolve::{
-    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_LANDED, NOT_STARTED,
-    NOT_WRITTEN, STILL_MARKED, UNFENCED,
+    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_FOR_FILES, NOT_LANDED,
+    NOT_STARTED, NOT_WRITTEN, STILL_MARKED, UNFENCED,
 };
 use crate::restart::{INTERRUPTED, KEEP_FAILED_DAYS};
 use crate::tasks::{LiveTask, NO_DIFF, NOT_RUNNING, STOP_FAILED};
@@ -550,6 +550,7 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         ("e.md", Resolution::Ours, "the user's edit wins"),
         ("f.md", Resolution::Unresolved, "both rewrote the intro"),
         ("g.md", Resolution::Unresolved, " "),
+        ("h.md", Resolution::Rebase, "not a file's"),
     ]);
     finish_resolver(&unit, resolver.clone(), TaskStatus::Succeeded, &result);
 
@@ -576,7 +577,7 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
             ("c.js".to_string(), NOT_WRITTEN.to_string()),
             ("f.md".to_string(), "both rewrote the intro".to_string()),
             ("g.md".to_string(), NOT_ANSWERED.to_string()),
-            ("h.md".to_string(), NOT_ANSWERED.to_string()),
+            ("h.md".to_string(), NOT_FOR_FILES.to_string()),
         ])
     );
     assert_eq!(

@@ -766,3 +766,99 @@ fn the_hub_hears_a_panel_file_and_a_sync_with_nothing_new_sends_nothing() {
     );
     service.stop_panels();
 }
+
+/// The ids of the open model conflicts.
+fn open_conflicts(unit: &Unit) -> Vec<String> {
+    let pending = unit.service.pending_conflicts();
+    pending.into_iter().map(|pending| pending.id).collect()
+}
+
+/// The last model snapshot sent.
+fn last_model(unit: &Unit) -> Option<Arc<polywright_core::worker::ModelSnapshot>> {
+    unit.link
+        .drain()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::Panel(PanelEvent::Model(model)) => Some(model),
+            _ => None,
+        })
+}
+
+#[test]
+fn files_changed_outside_are_checked_badged_and_settled_from_the_card() {
+    use crate::resolve::model::tests::{disk_unit, png};
+    let unit = disk_unit(Rig::new(Vec::new()));
+    let service = &unit.service;
+    *lock(&service.panels.poll) = Some(Duration::from_secs(3600));
+    let file = unit.rig.project.root.join("art/hero.png");
+    std::fs::write(&file, png([255; 4], Some([0, 0]))).unwrap();
+    // The watcher saw the file: the copy over it is badged, not settled.
+    service.panel_files_seen(Seen {
+        files: vec!["art/hero.png".to_owned()],
+        ..Seen::default()
+    });
+    let id = "stale:sprite/hero#picture".to_owned();
+    assert_eq!(open_conflicts(&unit), [id.clone()]);
+    let model = last_model(&unit).expect("the badge is sent");
+    assert_eq!(model.conflicts[0].id, id);
+    assert!(unit.rig.backend.started().is_empty(), "nobody asked");
+    // Settled from its card.
+    service.panel(PanelCommand::Settle {
+        conflict: id,
+        choice: "discard".to_owned(),
+    });
+    wait_until("the card settled", &mut || open_conflicts(&unit).is_empty());
+    // A poll and a panel coming into view look at the files too.
+    std::fs::write(&file, png([0, 0, 0, 255], None)).unwrap();
+    service.panel_files_seen(Seen {
+        polled: true,
+        ..Seen::default()
+    });
+    service.panel(PanelCommand::Resolve {
+        panel: "brand-assets".to_owned(),
+        requests: Vec::new(),
+    });
+    // A record edited by hand into something unreadable is badged.
+    let record = ".polywright/items/sprite/hero.yaml";
+    let good = std::fs::read_to_string(unit.rig.project.root.join(record)).unwrap();
+    std::fs::write(unit.rig.project.root.join(record), "id: [broken").unwrap();
+    unit.link.drain();
+    service.panel_files_seen(Seen {
+        records: vec![record.into()],
+        ..Seen::default()
+    });
+    let model = last_model(&unit).expect("the badge is sent");
+    assert_eq!(model.problems[0].item.as_deref(), Some("sprite/hero"));
+    std::fs::write(unit.rig.project.root.join(record), good).unwrap();
+    service.panel_files_seen(Seen {
+        records: vec![record.into()],
+        ..Seen::default()
+    });
+    assert!(service.model().record_problems().is_empty());
+    service.stop_panels();
+}
+
+#[test]
+fn a_save_over_a_file_changed_outside_asks_the_resolver() {
+    use crate::resolve::model::tests::{disk_unit, png};
+    let unit = disk_unit(Rig::new(Vec::new()));
+    let file = unit.rig.project.root.join("art/hero.png");
+    std::fs::write(&file, png([255; 4], Some([0, 0]))).unwrap();
+    unit.service.submit(
+        "sprites",
+        "canvas",
+        "ctl.pixel_edit",
+        vec![Mutation::CommitAsset {
+            item: "sprite/hero".to_owned(),
+            slot: "picture".to_owned(),
+        }],
+    );
+    let refused = wait_for(&unit, "the refusal", |event| match event {
+        Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors.clone()),
+        _ => None,
+    });
+    assert_eq!(refused[0].code, ErrorCode::StaleWorkingCopy);
+    let request = unit.rig.backend.wait_started(1)[0].clone();
+    assert_eq!(request.specialist, crate::resolve::CONFLICT_RESOLVER);
+}

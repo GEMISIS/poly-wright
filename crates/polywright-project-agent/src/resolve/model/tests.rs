@@ -20,7 +20,7 @@ const PATH: &str = "art/hero.png";
 const WHITE: [u8; 4] = [255; 4];
 
 /// A 4 by 4 picture of `color`, with the pixel `dot` blue when given.
-fn png(color: [u8; 4], dot: Option<[u32; 2]>) -> Vec<u8> {
+pub(crate) fn png(color: [u8; 4], dot: Option<[u32; 2]>) -> Vec<u8> {
     let mut picture = image::RgbaImage::from_pixel(4, 4, image::Rgba(color));
     if let Some([x, y]) = dot {
         picture.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
@@ -39,7 +39,7 @@ fn user(mutation: Mutation) -> Envelope {
 
 /// A unit whose model is on disk, with a sprite `hero` whose picture is a
 /// white 4 by 4 at `art/hero.png`, and a red dot drawn over it.
-fn disk_unit(rig: Rig) -> Unit {
+pub(crate) fn disk_unit(rig: Rig) -> Unit {
     let unit = rig.unit();
     let root = unit.rig.project.root.clone();
     std::fs::create_dir_all(root.join(".polywright")).unwrap();
