@@ -44,7 +44,10 @@ fn dot() -> StrokeOp {
 
 #[test]
 fn there_is_nothing_to_paint_without_a_made_picture_or_with_a_refusing_policy() {
-    assert_eq!(target(&ModelSlice::Pending).unwrap_err(), NO_PICTURE);
+    assert_eq!(
+        target(&ModelSlice::Pending, &Value::Null).unwrap_err(),
+        NO_PICTURE
+    );
     let ModelSlice::Asset { mut item, slot } = picture(None) else {
         unreachable!()
     };
@@ -53,23 +56,23 @@ fn there_is_nothing_to_paint_without_a_made_picture_or_with_a_refusing_policy() 
         item: item.clone(),
         slot: slot.clone(),
     };
-    assert_eq!(target(&unmade).unwrap_err(), NO_PICTURE);
+    assert_eq!(target(&unmade, &Value::Null).unwrap_err(), NO_PICTURE);
     item.parts[0].status = PartStatus::Made;
     item.policy = EditPolicy::Locked;
     let locked = ModelSlice::Asset { item, slot };
-    assert_eq!(target(&locked).unwrap_err(), "Art is locked");
-    assert!(target(&picture(None)).is_ok());
+    assert_eq!(target(&locked, &Value::Null).unwrap_err(), "Art is locked");
+    assert!(target(&picture(None), &Value::Null).is_ok());
 }
 
 #[test]
 fn the_first_stroke_adds_a_layer_and_later_ones_update_it() {
     let slice = picture(None);
-    let (item, part) = target(&slice).unwrap();
-    let (first, id, ops) = layer_mutation(item, part, None, dot());
+    let (item, part) = target(&slice, &Value::Null).unwrap();
+    let (first, id, ops) = layer_mutation(item, &part, None, dot());
     assert!(matches!(first, Mutation::AddEditLayer { .. }));
     assert_eq!(id, "user-1");
     // Before the slice catches up, the pending layer is updated.
-    let (second, _, ops) = layer_mutation(item, part, Some((id.clone(), ops)), dot());
+    let (second, _, ops) = layer_mutation(item, &part, Some((id.clone(), ops)), dot());
     let Mutation::UpdateLayer { payload, layer, .. } = second else {
         panic!("an update");
     };
@@ -90,8 +93,8 @@ fn the_first_stroke_adds_a_layer_and_later_ones_update_it() {
         ..WorkingInfo::default()
     };
     let slice = picture(Some(working));
-    let (item, part) = target(&slice).unwrap();
-    let (update, id, ops) = layer_mutation(item, part, None, dot());
+    let (item, part) = target(&slice, &Value::Null).unwrap();
+    let (update, id, ops) = layer_mutation(item, &part, None, dot());
     assert!(matches!(update, Mutation::UpdateLayer { .. }));
     assert_eq!(id, "user-2");
     assert_eq!(ops.ops.len(), 2);
@@ -101,8 +104,8 @@ fn the_first_stroke_adds_a_layer_and_later_ones_update_it() {
         ..WorkingInfo::default()
     };
     let slice = picture(Some(taken));
-    let (item, part) = target(&slice).unwrap();
-    let (_, id, _) = layer_mutation(item, part, None, dot());
+    let (item, part) = target(&slice, &Value::Null).unwrap();
+    let (_, id, _) = layer_mutation(item, &part, None, dot());
     assert_eq!(id, "user-2");
 }
 

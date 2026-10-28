@@ -105,6 +105,34 @@ pub fn slot_file<'a>(
     Some((item, Cow::Owned(missing)))
 }
 
+/// The file a canvas shows of `slice`, as its own view state `view` picks
+/// it: for a slot that holds several pictures, the one whose address its
+/// `file` names, else the first; else what [`slot_file`] finds. The part
+/// comes with its address ([`SliceItem::address`]) as its slot, so every
+/// picture, layer and change downstream names that one file.
+pub fn chosen_file<'a>(
+    slice: &'a ModelSlice,
+    mime: &str,
+    view: &serde_json::Value,
+) -> Option<(&'a SliceItem, Cow<'a, SlicePart>)> {
+    let (item, part) = slot_file(slice, mime)?;
+    let ModelSlice::Asset { slot, .. } = slice else {
+        return Some((item, part));
+    };
+    let pictures = item.pictures(slot);
+    if pictures.len() < 2 {
+        return Some((item, part));
+    }
+    let wanted = view.get("file").and_then(serde_json::Value::as_str);
+    let (address, picked) = pictures
+        .iter()
+        .find(|(address, _)| Some(address.as_str()) == wanted)
+        .unwrap_or(&pictures[0]);
+    let mut picked = (*picked).clone();
+    picked.slot = address.clone();
+    Some((item, Cow::Owned(picked)))
+}
+
 /// Whether a part's file is there to show.
 pub fn is_made(part: &SlicePart) -> bool {
     !matches!(part.status, PartStatus::Missing)

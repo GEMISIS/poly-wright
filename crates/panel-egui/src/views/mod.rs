@@ -19,7 +19,7 @@ mod text_doc;
 mod tree;
 
 use egui::{Margin, Response, Sense, Stroke, Ui, vec2};
-use panel_spec::slice::{PartStatus, SliceItem};
+use panel_spec::slice::{PartStatus, SliceItem, SlicePart};
 use serde_json::Value;
 
 use crate::theme::Theme;
@@ -135,9 +135,10 @@ pub fn part_status_text(status: PartStatus) -> &'static str {
 pub const POSTER_MS: u64 = 1_000;
 
 /// A picture of an item, `side` points square: the texture the host gave
-/// for `slot` (or, with no slot named, the item's first image part, else
-/// its first video part), a video's as its frame at [`POSTER_MS`]; else a
-/// quiet placeholder with the item's initial. Never blocks.
+/// for `slot` (an address `slot#n` names one file of a slot that holds
+/// many; with no slot named, the item's first image part, else its first
+/// video part), a video's as its frame at [`POSTER_MS`]; else a quiet
+/// placeholder with the item's initial. Never blocks.
 pub fn thumbnail(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -145,14 +146,25 @@ pub fn thumbnail(
     slot: &str,
     side: f32,
 ) -> Response {
+    let placed = panel_spec::slice::split_slot(slot).1.is_some();
     let named = |prefix: &str| {
-        item.parts.iter().find(|part| {
-            (slot.is_empty() || part.slot == slot)
-                && part
-                    .mime
-                    .as_deref()
-                    .is_none_or(|mime| mime.starts_with(prefix))
-        })
+        let fits = |part: &&SlicePart| {
+            part.mime
+                .as_deref()
+                .is_none_or(|mime| mime.starts_with(prefix))
+        };
+        match placed {
+            true => item.part(slot).filter(fits),
+            false => item
+                .parts
+                .iter()
+                .filter(|part| slot.is_empty() || part.slot == slot)
+                .find(fits),
+        }
+    };
+    let address = |part: &SlicePart| match placed {
+        true => slot.to_owned(),
+        false => part.slot.clone(),
     };
     let part = named("image/")
         .map(|part| (part, false))
@@ -163,12 +175,12 @@ pub fn thumbnail(
         true => cx.host.frame(&FrameRequest {
             kind: SurfaceKind::Video,
             source: &item.key,
-            slot: Some(&part.slot),
+            slot: Some(&address(part)),
             position_ms: POSTER_MS,
             playing: false,
             max_side,
         }),
-        false => cx.host.image(&item.key, &part.slot, max_side),
+        false => cx.host.image(&item.key, &address(part), max_side),
     });
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     let theme = cx.theme;

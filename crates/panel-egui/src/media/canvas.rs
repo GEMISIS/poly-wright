@@ -15,13 +15,14 @@ use egui::{
     Color32, PointerButton, Pos2, Rect, Response, Sense, Stroke, TextureId, Ui, pos2, vec2,
 };
 use panel_spec::raster::parse_hex;
-use panel_spec::slice::{ModelSlice, Region};
+use panel_spec::slice::{ModelSlice, Region, SlicePart};
 use serde_json::Value;
 
 use crate::controls::{self, ButtonStyle};
+use crate::media::tileset::{atlas_cells, item_tile_size};
 use crate::media::{
-    NO_PICTURE, aspect, badge, composite, contained, file_name, is_made, note, picture_size,
-    slot_file, well,
+    NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made, note,
+    picture_size, well,
 };
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
@@ -383,11 +384,12 @@ impl ViewComponent for ImageCanvas {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some((item, part)) = slot_file(slice, "image/") else {
+        let Some((item, part)) = chosen_file(slice, "image/", state) else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return out;
         };
         let part = part.as_ref();
+        let place = files(ui, cx, slice, part, state);
         let layers = part
             .working
             .as_ref()
@@ -423,15 +425,110 @@ impl ViewComponent for ImageCanvas {
             &label,
             missing,
         );
+        let cut = size.and_then(|size| {
+            let tile = item_tile_size(item)?;
+            let cells = atlas_cells(size, tile);
+            (!cells.is_empty()).then_some((tile, cells))
+        });
         if let Some(viewport) = &viewport {
+            if let Some((_, cells)) = &cut {
+                draw_cells(ui, cx, viewport, cells);
+            }
             if let Some(region) = cx.region {
                 draw_region(ui, cx, viewport, region);
             }
             gesture(ui, cx, &response, viewport, state, &mut out);
         }
         navigate(ui, cx, &response, &mut out);
-        controls_row(ui, cx, size.map(|[w, h]| format!("{w} x {h} px")), &mut out);
+        let readout = size.map(|[w, h]| {
+            let mut readout = format!("{w} x {h} px");
+            if let Some(([tw, th], cells)) = &cut {
+                readout.push_str(&format!(", {} tiles of {tw} x {th}", cells.len()));
+            }
+            if let Some((n, of)) = place {
+                readout.push_str(&format!(", {n} of {of}"));
+            }
+            readout
+        });
+        controls_row(ui, cx, readout, &mut out);
         out
+    }
+}
+
+/// The side of a file's thumbnail in the row of a slot's files.
+pub const FILE_THUMB: f32 = 32.0;
+
+/// For a slot that holds several pictures, a row of them to pick which
+/// one the canvas shows (kept as `file` in its view state), the one shown
+/// ringed; its place in the slot and how many there are. `None` for a
+/// slot of one picture.
+fn files(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    slice: &ModelSlice,
+    shown: &SlicePart,
+    state: &mut ComponentState,
+) -> Option<(usize, usize)> {
+    let ModelSlice::Asset { item, slot } = slice else {
+        return None;
+    };
+    let pictures = item.pictures(slot);
+    if pictures.len() < 2 {
+        return None;
+    }
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (address, part) in &pictures {
+            let (rect, press) =
+                ui.allocate_exact_size(vec2(FILE_THUMB, FILE_THUMB), Sense::click());
+            ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
+            if let Some(texture) = cx.host.image(&item.key, address, FILE_THUMB as u32 * 2) {
+                let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().image(texture, rect, full, Color32::WHITE);
+            }
+            let on = *address == shown.slot;
+            let stroke = match on {
+                true => Stroke::new(2.0, cx.theme.accent),
+                false => Stroke::new(1.0, cx.theme.hairline),
+            };
+            ui.painter()
+                .rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Outside);
+            let name = file_name(part).to_owned();
+            press.widget_info(move || {
+                egui::WidgetInfo::selected(egui::Role::Button, true, on, &name)
+            });
+            if press.clicked() {
+                picked = Some(address.clone());
+            }
+        }
+    });
+    if let Some(address) = picked {
+        if !state.is_object() {
+            *state = serde_json::json!({});
+        }
+        state["file"] = Value::String(address);
+    }
+    let at = pictures
+        .iter()
+        .position(|(address, _)| *address == shown.slot)
+        .unwrap_or(0);
+    Some((at + 1, pictures.len()))
+}
+
+/// Draw the cell lines of an atlas sheet over the picture.
+fn draw_cells(ui: &Ui, cx: &ViewCx<'_>, viewport: &Viewport, cells: &[[f32; 4]]) {
+    let painter = ui.painter().with_clip_rect(viewport.well);
+    let size = [f64::from(viewport.size[0]), f64::from(viewport.size[1])];
+    let stroke = Stroke::new(1.0, cx.theme.accent.gamma_multiply(0.5));
+    for [left, top, right, bottom] in cells {
+        let min = viewport.to_screen([f64::from(*left) * size[0], f64::from(*top) * size[1]]);
+        let max = viewport.to_screen([f64::from(*right) * size[0], f64::from(*bottom) * size[1]]);
+        painter.rect_stroke(
+            Rect::from_min_max(min, max),
+            0.0,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
     }
 }
 

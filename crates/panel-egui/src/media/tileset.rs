@@ -72,7 +72,7 @@ pub fn tile_size(value: Option<&Value>) -> Option<[u32; 2]> {
 
 /// The tile size an item says it has: its `tile_size` field, else its
 /// `tile_width` and `tile_height`.
-fn item_tile_size(item: &SliceItem) -> Option<[u32; 2]> {
+pub(crate) fn item_tile_size(item: &SliceItem) -> Option<[u32; 2]> {
     tile_size(item.fields.get("tile_size")).or_else(|| {
         let w = tile_size(item.fields.get("tile_width"))?;
         let h = tile_size(item.fields.get("tile_height"))?;

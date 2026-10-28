@@ -285,3 +285,87 @@ fn an_atlas_sheet_is_cut_into_its_tiles() {
     assert!(drawn.contains(&"tileset/pond-tiles@tiles".to_owned()));
     assert!(drawn.iter().all(|one| !one.contains('#')), "{drawn:?}");
 }
+
+/// Run 6's Tileset panel: the sets as a gallery, the picked set's tiles
+/// on a canvas to paint.
+const TILESET: &str = r#"
+panel_id: tileset
+title: "Tileset"
+layout: { split: { a: gallery, b: canvas, direction: horizontal, ratio: 0.35 } }
+selections:
+  tileset: { kind: tileset, default: first }
+components:
+  - slot: gallery
+    component: view.gallery
+    bind: { items: [tileset] }
+    props: { asset: tiles, caption: title }
+    controllers: [{ pack: ctl.select, into: tileset }]
+  - slot: canvas
+    component: view.image_canvas
+    bind: { item: $tileset, asset: tiles }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+"#;
+
+fn tileset_host(set: SliceItem) -> FakeHost {
+    let mut host = host_with(set);
+    for n in 1..=6 {
+        host.sizes
+            .insert(format!("tileset/pond-tiles@tiles#{n}"), [16, 16]);
+    }
+    host.sizes
+        .entry("tileset/pond-tiles@tiles".into())
+        .or_insert([16, 16]);
+    host
+}
+
+#[test]
+fn the_gallery_shows_each_tile_of_a_set() {
+    let harness = harness_of(TILESET, tileset_host(separate_set()));
+    for n in 1..=6 {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &format!("Pond Tiles {n}"))
+                .is_some(),
+            "no card for tile {n}"
+        );
+    }
+    let drawn = drawn(&harness);
+    assert!(drawn.contains(&"tileset/pond-tiles@tiles#6".to_owned()));
+}
+
+#[test]
+fn the_canvas_picks_which_tile_of_a_set_to_paint() {
+    let mut harness = harness_of(TILESET, tileset_host(separate_set()));
+    // Each tile is offered; the first is on the canvas.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Pond Tiles (pond-tiles-tiles.png)")
+            .is_some()
+    );
+    harness.get_by_label("pond-tiles-tiles-3.png").click();
+    harness.run_ok();
+    let canvas = harness
+        .get_by_role_and_label(Role::Image, "Pond Tiles (pond-tiles-tiles-3.png)")
+        .rect();
+    changes(&mut harness);
+    let at = canvas.center();
+    tap(&mut harness, at);
+    let changes = changes(&mut harness);
+    assert!(
+        changes.iter().any(|change| matches!(
+            change,
+            Mutation::AddEditLayer { slot, .. } if slot == "tiles#3"
+        )),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn an_atlas_sheet_on_the_canvas_shows_its_tiles() {
+    let harness = harness_of(TILESET, tileset_host(atlas_set()));
+    assert!(
+        harness
+            .query_by_label_contains("6 tiles of 16 x 16")
+            .is_some()
+    );
+}

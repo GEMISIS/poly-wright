@@ -1,13 +1,14 @@
 //! `view.gallery`: items as thumbnails.
 //!
 //! The host supplies each picture ([`crate::ViewHost::image`]); until it
-//! has one a tile shows a placeholder with the item's initial. Tiles
-//! reflow to the width, never past it. The selected tiles are
-//! highlighted, a click is reported, and with `ctl.arrange` a tile drags
-//! to a new place.
+//! has one a tile shows a placeholder with the item's initial. An item
+//! whose `asset` slot holds several pictures (a tile set's tiles) shows
+//! one tile for each, numbered in its caption. Tiles reflow to the width,
+//! never past it. The selected tiles are highlighted, a click is reported
+//! (the item's key), and with `ctl.arrange` a tile drags to a new place.
 
 use egui::{Sense, Stroke, Ui, pos2, vec2};
-use panel_spec::slice::ModelSlice;
+use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::Value;
 
 use crate::fit;
@@ -65,7 +66,23 @@ impl ViewComponent for Gallery {
         let slot = props.str("asset").unwrap_or_default();
         let caption_height = theme.caption_size + 10.0;
         let row_height = side + caption_height + gap;
-        let rows = items.len().div_ceil(across);
+        // Each item, or each of its pictures: the item, the picture's
+        // address, and its number among them.
+        let cards: Vec<(&SliceItem, String, Option<usize>)> = items
+            .iter()
+            .flat_map(|item| {
+                let pictures = item.pictures(slot);
+                match pictures.len() {
+                    0 | 1 => vec![(item, slot.to_owned(), None)],
+                    _ => pictures
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, (address, _))| (item, address, Some(n + 1)))
+                        .collect(),
+                }
+            })
+            .collect();
+        let rows = cards.len().div_ceil(across);
         let busy = busy_items(cx);
         let mut out = ViewResponse::default();
         egui::ScrollArea::vertical()
@@ -77,7 +94,7 @@ impl ViewComponent for Gallery {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for row in shown {
                     ui.horizontal_top(|ui| {
-                        for (at, item) in items
+                        for (at, (item, address, number)) in cards
                             .iter()
                             .enumerate()
                             .take((row + 1) * across)
@@ -87,10 +104,14 @@ impl ViewComponent for Gallery {
                                 .and_then(|field| item.fields.get(field))
                                 .and_then(Value::as_str)
                                 .map_or_else(|| item_title(item), str::to_owned);
+                            let text = match number {
+                                Some(n) => format!("{text} {n}"),
+                                None => text,
+                            };
                             let response = ui
                                 .vertical(|ui| {
                                     ui.set_width(side);
-                                    let response = thumbnail(ui, cx, item, slot, side);
+                                    let response = thumbnail(ui, cx, item, address, side);
                                     let (galley, _) =
                                         fit::line(ui, &text, theme.font(theme.caption_size), side);
                                     let (rect, _) = ui.allocate_exact_size(
@@ -111,12 +132,14 @@ impl ViewComponent for Gallery {
                                 cx.id.with(("tile", at)),
                                 Sense::click_and_drag(),
                             );
+                            // Inside the tile: a ring past it would be cut
+                            // off at the gallery's edge.
                             if cx.selected.contains(&item.key) {
                                 ui.painter().rect_stroke(
-                                    tile.expand(2.0),
+                                    tile,
                                     theme.radius / 2,
                                     Stroke::new(2.0, theme.accent),
-                                    egui::StrokeKind::Outside,
+                                    egui::StrokeKind::Inside,
                                 );
                             }
                             let running = busy.contains(&item.key);

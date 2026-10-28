@@ -15,6 +15,8 @@
 //! off, with its reason, when the item's edit policy refuses it or there
 //! is no picture yet; Save is off while the working copy is out of date.
 
+use std::borrow::Cow;
+
 use egui::{Color32, Sense, Ui, vec2};
 use panel_spec::PackRef;
 use panel_spec::raster::{StrokeOp, StrokesPayload, hex, parse_hex};
@@ -26,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::controls::{self, ButtonStyle, NumberSpec};
 use crate::fields::humanize;
-use crate::media::{file_of, is_made};
+use crate::media::{chosen_file, is_made};
 use crate::pack::{ControllerPack, PackCx, PackOutput, refusal};
 use crate::packs::{pack_state, reason};
 use crate::view::{ViewNeeds, ViewResponse};
@@ -68,12 +70,17 @@ pub const NO_PICTURE: &str = "There is no picture to paint on yet";
 /// `ctl.pixel_edit`.
 pub struct PixelEdit;
 
-/// What the pack edits: the item and its picture part, or why it can't.
-pub fn target(slice: &ModelSlice) -> Result<(&SliceItem, &SlicePart), String> {
-    let Some((item, part)) = file_of(slice, "image/") else {
+/// What the pack edits: the item and the picture its canvas shows (the
+/// file of a slot that holds several its view state `view` picks, with
+/// its address as its slot), or why it can't.
+pub fn target<'a>(
+    slice: &'a ModelSlice,
+    view: &Value,
+) -> Result<(&'a SliceItem, Cow<'a, SlicePart>), String> {
+    let Some((item, part)) = chosen_file(slice, "image/", view) else {
         return Err(NO_PICTURE.to_owned());
     };
-    if !is_made(part) {
+    if !is_made(&part) {
         return Err(NO_PICTURE.to_owned());
     }
     if let Some(why) = refusal(
@@ -84,6 +91,15 @@ pub fn target(slice: &ModelSlice) -> Result<(&SliceItem, &SlicePart), String> {
         return Err(why);
     }
     Ok((item, part))
+}
+
+/// The instance's canvas state as it is, for which file it shows.
+fn view_of(state: &ViewState, cx: &PackCx<'_>) -> Value {
+    state
+        .components
+        .get(cx.instance)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// The instance's canvas state (tool, color, size), as an object.
@@ -223,7 +239,8 @@ impl ControllerPack for PixelEdit {
         slice: &ModelSlice,
     ) -> PackOutput {
         let mut out = PackOutput::default();
-        let target = target(slice);
+        let view = view_of(state, cx);
+        let target = target(slice, &view);
         let enabled = target.is_ok();
         let (tool, color, size) = brush(state, cx);
         ui.add_enabled_ui(enabled, |ui| {
@@ -387,7 +404,8 @@ impl ControllerPack for PixelEdit {
         response: &ViewResponse,
     ) -> PackOutput {
         let mut out = PackOutput::default();
-        let Ok((item, part)) = target(slice) else {
+        let view = view_of(state, cx);
+        let Ok((item, part)) = target(slice, &view) else {
             return out;
         };
         let (tool, color, size) = brush(state, cx);
@@ -432,7 +450,7 @@ impl ControllerPack for PixelEdit {
             return out;
         };
         let last = pending(state, cx, item);
-        let (mutation, id, ops) = layer_mutation(item, part, last, op);
+        let (mutation, id, ops) = layer_mutation(item, &part, last, op);
         let mine = pack_state(state, cx);
         mine["layer"] = json!(id);
         mine["payload"] = ops.to_value();
