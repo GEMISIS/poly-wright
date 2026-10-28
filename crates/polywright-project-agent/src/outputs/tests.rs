@@ -35,6 +35,7 @@ fn rig() -> (Unit, PathBuf) {
         .parts
         .push(part("frame", "art/shots/old.png", "image/png", b"old"));
     store.save_item(&opening).unwrap();
+    rig.store.inner.save_item(&opening).unwrap();
     rig.lander.set_changes(&task(), Vec::new());
     (rig.unit(), workspace.dir)
 }
@@ -111,7 +112,7 @@ fn keep(unit: &Unit, record: &TaskRecord, outputs: Vec<RunOutput>) -> Vec<String
 }
 
 fn saved(dir: &Path, text: &str) -> Option<ItemRecord> {
-    FsStateStore::new(dir).load_item(&key(text)).unwrap()
+    made(dir).load_item(&key(text)).unwrap()
 }
 
 #[test]
@@ -463,16 +464,21 @@ fn what_goes_wrong_is_a_note_on_the_result() {
         "{notes:?}"
     );
     std::fs::remove_file(dir.join("art")).unwrap();
-    // Its item's record can't be read.
-    let opening = dir.join(".polywright/items/shot/opening.yaml");
-    std::fs::write(&opening, b"not: [yaml").unwrap();
+    // Its item's record can't be read (and the run has staged none).
+    let staged = polywright_context::stage::staged_dir(&unit.service.project.root);
+    std::fs::remove_dir_all(staged.join("task_1")).unwrap();
+    unit.rig.store.fail.set("load_item");
     let notes = keep(&unit, &record, frame());
+    unit.rig.store.fail.clear("load_item");
     assert!(
-        notes[0].starts_with("PolyWright couldn't read shot/opening"),
+        notes
+            .first()
+            .is_some_and(|note| note.starts_with("PolyWright couldn't read shot/opening")),
         "{notes:?}"
     );
-    // Its item's record can't be written.
+    // Its item's record can't be staged.
     std::fs::remove_dir_all(dir.join(".polywright")).unwrap();
+    block_staged(&unit, "task_1");
     let notes = keep(&unit, &record, frame());
     assert!(
         notes[0].starts_with("PolyWright couldn't record shot/opening"),
@@ -627,18 +633,17 @@ fn named_in(
     plan.prompt = prompt.to_string();
     let mut record = record(plan);
     record.title = title.to_string();
-    let made = outputs
+    let outputs: Vec<RunOutput> = outputs
         .iter()
         .map(|name| output(name, &format!("out/{name}"), "image/png"))
         .collect();
-    assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
-    let ids: Vec<String> = std::fs::read_dir(dir.join(format!(".polywright/items/{kind}")))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    let mut ids: Vec<String> = ids
+    assert_eq!(keep(&unit, &record, outputs), Vec::<String>::new());
+    let items = made(&dir)
+        .load_items(&crate::tests::kinds::kind(kind))
+        .unwrap();
+    let mut ids: Vec<String> = items
         .into_iter()
-        .map(|file| file.trim_end_matches(".yaml").to_string())
+        .map(|item| item.id.0)
         .filter(|id| id != "opening")
         .collect();
     ids.sort();

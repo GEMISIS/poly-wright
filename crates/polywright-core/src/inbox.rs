@@ -100,6 +100,24 @@ pub fn retarget(root: &Path, id: &str, target: &str) -> io::Result<Option<InboxE
     Ok(Some(changed))
 }
 
+/// Put `why` (the Project Agent's reason for its target) at the head of
+/// the entry `id`'s diff: the entry as it is now, or `None` when there is
+/// none by that id.
+///
+/// # Errors
+///
+/// When the file can't be read or written.
+pub fn annotate(root: &Path, id: &str, why: &str) -> io::Result<Option<InboxEntry>> {
+    let mut entries = read(root)?;
+    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+        return Ok(None);
+    };
+    entry.diff = format!("{why}\n{}", entry.diff);
+    let changed = entry.clone();
+    rewrite(root, &entries)?;
+    Ok(Some(changed))
+}
+
 /// Replace the inbox with `entries`.
 fn rewrite(root: &Path, entries: &[InboxEntry]) -> io::Result<()> {
     let mut text = String::new();
@@ -156,6 +174,9 @@ mod tests {
         assert_eq!(moved.target.as_deref(), Some("note/c"));
         assert_eq!(read(root).unwrap()[1].target.as_deref(), Some("note/c"));
         assert_eq!(retarget(root, "zz", "note/c").unwrap(), None);
+        let noted = annotate(root, "b", "It is the title's.").unwrap().unwrap();
+        assert_eq!(noted.diff, "It is the title's.\ntitle: A");
+        assert_eq!(annotate(root, "zz", "x").unwrap(), None);
         assert_eq!(take(root, "a").unwrap().unwrap().id, "a");
         assert_eq!(take(root, "a").unwrap(), None);
         let left: Vec<String> = read(root).unwrap().into_iter().map(|e| e.id).collect();
@@ -169,6 +190,7 @@ mod tests {
         assert!(read(dir.path()).is_err());
         assert!(take(dir.path(), "a").is_err());
         assert!(retarget(dir.path(), "a", "b").is_err());
+        assert!(annotate(dir.path(), "a", "b").is_err());
         assert!(append(dir.path(), &entry("a")).is_err());
     }
 
@@ -184,8 +206,10 @@ mod tests {
         std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o555)).unwrap();
         let taken = take(root, "a");
         let moved = retarget(root, "a", "b");
+        let noted = annotate(root, "a", "b");
         std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(taken.is_err());
         assert!(moved.is_err());
+        assert!(noted.is_err());
     }
 }

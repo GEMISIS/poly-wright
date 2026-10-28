@@ -29,6 +29,7 @@
 mod approvals;
 mod dispatch;
 mod frames;
+mod heavy;
 mod jobs;
 mod load;
 mod pictures;
@@ -58,7 +59,7 @@ use polywright_core::worker::{
 use polywright_core::workspace::WorkspaceManifest;
 
 use crate::service::Service;
-pub(crate) use dispatch::{Dispatched, Going};
+pub(crate) use dispatch::{Dispatched, Going, SELECTION};
 use frames::Frames;
 pub(crate) use jobs::Jobs;
 use previews::Previews;
@@ -94,6 +95,10 @@ pub(crate) struct PanelHost {
     pub(crate) runs: Runs,
     /// What agent buttons started, for the busy guard.
     pub(crate) going: Going,
+    /// The duplicate decision cards placement asked, waiting on the user.
+    pub(crate) duplicates: crate::place::Duplicates,
+    /// The transforms bindings are resolved with, once made.
+    transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// Live previews, open while their runs go.
     pub(crate) previews: Previews,
     /// Videos' still frames, decoded and kept.
@@ -122,6 +127,8 @@ impl PanelHost {
             shown: Mutex::default(),
             tracked: Mutex::default(),
             going: Going::default(),
+            duplicates: crate::place::Duplicates::default(),
+            transforms: OnceLock::new(),
             previews: Previews::default(),
             frames: Frames::default(),
             hub: Mutex::new(None),
@@ -366,6 +373,11 @@ impl Service {
                     // A panel coming into view looks at its files first.
                     service.files_checked(service.model().check_files());
                     service.resolve_slices(&panel, requests);
+                }));
+            }
+            PanelCommand::Refresh { panel, requests } => {
+                self.spawn(Box::new(move |service| {
+                    service.refresh_heavy(&panel, requests);
                 }));
             }
             PanelCommand::Settle { conflict, choice } => {

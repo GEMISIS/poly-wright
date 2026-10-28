@@ -109,9 +109,11 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
         .find(|(name, _)| name == ITEMS)
         .map(|(_, text)| text.clone())
         .unwrap();
+    // The shot it makes is fed too, to read through its context tools.
     assert_eq!(
         items,
-        "- character/mira; its sheet is art/mira.png (image/png)"
+        "- character/mira; its sheet is art/mira.png (image/png)\n\nAlso in your context, to \
+         read with read_item when the work needs them: shot/opening (version 1)."
     );
     // A real PNG signature: PolyWright keeps media only when its bytes are.
     h.rig
@@ -141,20 +143,27 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
     let frame = root.join("art/shots/opening-frame.png");
-    let record = root.join(".polywright/items/shot/opening.yaml");
     assert_eq!(std::fs::read(&frame).unwrap(), b"\x89PNG\r\n\x1a\n");
-    let text = std::fs::read_to_string(&record).unwrap();
-    assert!(text.contains("agent: storyboard-artist"), "{text}");
-    assert!(
-        text.contains("prompt: \"Draw the opening shot's frame\""),
-        "{text}"
+    let store = std::sync::Arc::clone(&h.rig.store);
+    let opening = move || {
+        polywright_core::store::ItemStore::load_item(&store.inner, &key("shot/opening"))
+            .unwrap()
+            .unwrap()
+    };
+    let made = opening().provenance.unwrap();
+    assert_eq!(made.agent.as_deref(), Some("storyboard-artist"));
+    assert_eq!(
+        made.prompt.as_deref(),
+        Some("Draw the opening shot's frame")
     );
+    assert_eq!(opening().parts.len(), 1);
     h.send(Command::UndoTask(task.clone()));
     h.until(
         "the task is undone",
         &landed_as(TaskDisposition::Undone, &task),
     );
-    assert!(!frame.exists() && !record.exists(), "undone");
+    assert!(!frame.exists(), "undone");
+    assert!(opening().parts.is_empty(), "its placement undone too");
     h.stop();
 }
 
@@ -209,7 +218,15 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
     );
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
-    assert!(root.join(".polywright/items/shot/opening.yaml").exists());
+    // The item is placed in the model once the files landed.
+    let opening =
+        polywright_core::store::ItemStore::load_item(&h.rig.store.inner, &key("shot/opening"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        opening.parts[0].path.as_str(),
+        "art/shots/opening-frame.png"
+    );
     assert!(root.join("art/shots/opening-frame.png").exists());
     assert!(root.join("notes.md").exists());
     assert!(!root.join(".polywright/agents/helper.toml").exists());

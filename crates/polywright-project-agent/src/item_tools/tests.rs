@@ -1,7 +1,7 @@
 //! save_item: the Project Agent's own items, with their fields, links and
 //! text.
 
-use polywright_backend::tools::ItemLinks;
+use polywright_backend::tools::{FindItemsArgs, ItemLinks, MergeItemsArgs, PlaceOutputArgs};
 use polywright_context::testing::Seed;
 use polywright_core::kind::KindDef;
 use polywright_core::store::ItemStore;
@@ -205,19 +205,20 @@ fn what_cannot_be_saved_says_why_and_writes_nothing() {
         ..saving("scene", "pilot")
     };
     assert_eq!(refused(write("nope")), "A scene has no part \"nope\".");
-    // A slot is never refused a file for its type: text saved to a picture
-    // slot is kept as text, and the record says so.
-    assert_eq!(
-        unit.service.save_item(&write("still")).unwrap(),
-        "Made scene/pilot. Its still is scenes/pilot-still.md."
+    // A slot takes only the types it says: text for a picture slot is
+    // refused, and nothing is written.
+    assert!(
+        refused(write("still")).contains("which still does not take"),
+        "refused"
     );
-    let saved = unit
-        .service
-        .store
-        .load_item(&key("scene/pilot"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.parts[0].blob.mime_type.as_str(), "text/markdown");
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!unit.rig.project.root.join("scenes/pilot-still.md").exists());
     assert!(
         !refused(SaveItemArgs {
             text: text("body", "words"),
@@ -275,4 +276,189 @@ fn what_cannot_be_saved_says_why_and_writes_nothing() {
     unit.rig.store.fail.clear("save_item");
     unit.rig.store.fail.set("load_kinds");
     assert!(!refused(saving("scene", "pilot")).is_empty());
+}
+
+#[test]
+fn an_item_that_may_exist_already_is_not_made_twice() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&saving("character", "mira"))
+        .unwrap();
+    assert_eq!(said, "Saved character/mira.");
+    let mut twin = load(&unit, "character/mira");
+    twin.id = polywright_core::ItemId("twin".to_owned());
+    let candidates = vec![polywright_context::registry::Candidate::same_key(&twin)];
+    let said = refused("character/twin", &Refusal::PossibleDuplicate { candidates });
+    assert!(said.starts_with("character/twin may already be in the project as character/twin"));
+    let failed = Refusal::Failed {
+        message: "disk full".to_owned(),
+    };
+    assert_eq!(
+        refused("a/b", &failed),
+        "PolyWright couldn't save a/b: disk full"
+    );
+}
+
+#[test]
+fn items_are_found_merged_and_outputs_placed() {
+    let unit = story();
+    let found = |args: FindItemsArgs| unit.service.find_items_call(&args).unwrap();
+    let all = found(FindItemsArgs {
+        kind: Some("shot".to_owned()),
+        ..FindItemsArgs::default()
+    });
+    assert_eq!(all, "- shot/opening \"The opening\" (version 1)");
+    let unnamed = found(FindItemsArgs {
+        kind: Some("character".to_owned()),
+        ..FindItemsArgs::default()
+    });
+    assert_eq!(unnamed, "- character/mira (version 1)");
+    assert_eq!(
+        found(FindItemsArgs {
+            name_like: Some("zebra".to_owned()),
+            ..FindItemsArgs::default()
+        }),
+        "No item matches."
+    );
+    // Merged: the duplicate is left a tombstone.
+    for (id, title) in [("a", "Another"), ("b", "Other")] {
+        unit.service
+            .save_item(&SaveItemArgs {
+                fields: fields(json!({"title": title})),
+                ..saving("scene", id)
+            })
+            .unwrap();
+    }
+    let merge = MergeItemsArgs {
+        survivor: "scene/a".to_owned(),
+        duplicate: "scene/b".to_owned(),
+    };
+    let said = unit.service.merge_items_call(&merge).unwrap();
+    assert!(said.starts_with("Merged scene/b into scene/a"), "{said}");
+    assert!(said.contains("Both had title"), "{said}");
+    assert!(load(&unit, "scene/b").tombstone.is_some());
+    assert!(
+        unit.service.merge_items_call(&merge).is_err(),
+        "merged once"
+    );
+    // Placed: the entry waits for the user, pointed at its item.
+    let root = unit.rig.project.root.clone();
+    inbox::append(&root, &entry("scene/a", "delete it")).unwrap();
+    let place = |entry: &str, target: &str, why: &str| {
+        unit.service.place_output_call(&PlaceOutputArgs {
+            entry: entry.to_owned(),
+            target: target.to_owned(),
+            why: why.to_owned(),
+        })
+    };
+    let said = place("e1", "scene/a", "It is the pilot's.").unwrap();
+    assert!(said.contains("for scene/a"), "{said}");
+    let waiting = inbox::read(&root).unwrap();
+    assert_eq!(waiting[0].target.as_deref(), Some("scene/a"));
+    assert_eq!(waiting[0].diff, "It is the pilot's.\ndelete it");
+    place("e1", "scene/a", " ").unwrap();
+    assert_eq!(
+        inbox::read(&root).unwrap()[0].diff,
+        "It is the pilot's.\ndelete it"
+    );
+    assert!(
+        place("e9", "scene/a", "")
+            .unwrap_err()
+            .starts_with("There is no inbox entry")
+    );
+    assert!(
+        place("e1", "scene/ghost", "")
+            .unwrap_err()
+            .starts_with("There is no item")
+    );
+    assert!(place("e1", "nope", "").is_err());
+    // An inbox or kinds that can't be read.
+    let path = inbox::inbox_path(&root);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(
+        place("e1", "scene/a", "")
+            .unwrap_err()
+            .starts_with("PolyWright couldn't update")
+    );
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .find_items_call(&FindItemsArgs::default())
+            .is_err()
+    );
+}
+
+/// An inbox entry `e1` deleting `item`, saying `diff`.
+fn entry(item: &str, diff: &str) -> inbox::InboxEntry {
+    inbox::InboxEntry {
+        id: "e1".to_owned(),
+        run: "r".to_owned(),
+        proposal: Envelope::new(
+            Mutation::DeleteItem {
+                item: item.to_owned(),
+            },
+            project_agent(),
+            Origin::System,
+        ),
+        target: None,
+        diff: diff.to_owned(),
+        created: Utc::now(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_why_that_cant_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let unit = story();
+    let root = unit.rig.project.root.clone();
+    inbox::append(&root, &entry("character/mira", "")).unwrap();
+    let local = root.join(".polywright/local");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let said = unit.service.place_output_call(&PlaceOutputArgs {
+        entry: "e1".to_owned(),
+        target: "character/mira".to_owned(),
+        why: "because".to_owned(),
+    });
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        said.unwrap_err()
+            .starts_with("PolyWright couldn't update the inbox")
+    );
+}
+
+#[test]
+fn the_project_agent_calls_its_model_tools() {
+    use polywright_backend::tools::{EDIT_PANEL, FIND_ITEMS, MERGE_ITEMS, PLACE_OUTPUT};
+    let rig = Rig::new(vec![
+        calls(vec![
+            call("f", FIND_ITEMS, json!({"kind": "shot"})),
+            call(
+                "m",
+                MERGE_ITEMS,
+                json!({"survivor": "shot/opening", "duplicate": "shot/ghost"}),
+            ),
+            call(
+                "p",
+                PLACE_OUTPUT,
+                json!({"entry": "e", "target": "shot/opening"}),
+            ),
+            call("e", EDIT_PANEL, json!({"id": "ghost", "patch": {}})),
+        ]),
+        reply("Done."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Tidy up");
+    h.turn_finished();
+    let request = &h.requests(2)[1];
+    let (found, failed) = result_of(request, "f");
+    assert!(!failed && found.contains("shot/opening"), "{found}");
+    assert!(result_of(request, "m").1);
+    assert!(result_of(request, "p").1);
+    assert!(result_of(request, "e").1);
+    h.stop();
 }

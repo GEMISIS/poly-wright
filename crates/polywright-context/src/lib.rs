@@ -29,7 +29,7 @@ pub mod kind;
 pub mod log;
 pub mod query;
 pub mod registry;
-pub mod staging;
+pub mod stage;
 pub mod stale;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]

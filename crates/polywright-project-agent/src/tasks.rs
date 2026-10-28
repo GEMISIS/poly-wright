@@ -533,12 +533,16 @@ impl Service {
         }
         // A project agent's graph is a design, so what this task sends is
         // declared on it; a built-in graph declares its own inputs.
-        if self.project_specialist(&args.specialist).is_some() {
+        if let Some(specialist) = self.project_specialist(&args.specialist) {
             // A saved agent may predate the rules: its conversation is
             // kept a dialogue, and a gated brief is seeded before the
             // context is declared, so the brief's input binds its region.
             crate::regions::keep_dialogue(&mut graph);
             self.seed_briefs(&args, &mut graph, &mut context);
+            // It works on the model through its context tools, fed and
+            // fenced by its desk.
+            let what = (&specialist, &args);
+            self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
         }
         let request = TaskRequest {

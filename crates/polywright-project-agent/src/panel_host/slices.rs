@@ -14,6 +14,7 @@ use panel_spec::{Binding, PanelSpec};
 use polywright_context::Store;
 use polywright_context::bus::Changed;
 use polywright_context::query::Subscriptions;
+use polywright_context::transforms::Transforms;
 use polywright_core::worker::{Event, PanelEvent, SliceRequest};
 
 use super::lock;
@@ -63,16 +64,16 @@ impl Tracked {
 }
 
 /// `binding` resolved in `store` with the selections in `state` and the
-/// spec's named bindings: the slice, or its empty state saying why it
-/// could not resolve.
+/// spec's named bindings, its transform steps run by `transforms`: the
+/// slice, or its empty state saying why it could not resolve.
 pub(crate) fn resolve(
-    store: &Store,
+    (store, transforms): (&Store, &Transforms),
     binding: &Binding,
     state: &ViewState,
     named: &BTreeMap<String, Binding>,
 ) -> ModelSlice {
-    store
-        .resolve(binding, state, named)
+    transforms
+        .resolve(store, binding, state, named)
         .unwrap_or_else(|error| ModelSlice::Empty {
             hint: error.message,
         })
@@ -80,7 +81,7 @@ pub(crate) fn resolve(
 
 impl Service {
     /// The spec's named bindings of the panel `panel`.
-    fn named(&self, panel: &str) -> BTreeMap<String, Binding> {
+    pub(crate) fn named(&self, panel: &str) -> BTreeMap<String, Binding> {
         lock(&self.panels.hosted)
             .get(panel)
             .and_then(|hosted| {
@@ -98,7 +99,8 @@ impl Service {
         let named = self.named(panel);
         let mut slices = Vec::new();
         for request in requests {
-            let slice = resolve(self.model(), &request.binding, &request.state, &named);
+            let at = (self.model(), self.transforms());
+            let slice = resolve(at, &request.binding, &request.state, &named);
             lock(&self.panels.tracked)
                 .entry(panel.to_owned())
                 .or_default()

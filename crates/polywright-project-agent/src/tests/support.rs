@@ -979,7 +979,11 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
+                FIND_ITEMS,
+                MERGE_ITEMS,
+                PLACE_OUTPUT,
                 READ_PANEL,
+                EDIT_PANEL,
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
                 REPORT_BUG,
@@ -1634,4 +1638,32 @@ pub(crate) fn block(request: &TurnRequest, label: &str) -> String {
         .find(|region| region.name == label)
         .map(polywright_backend::region_text)
         .unwrap()
+}
+
+/// What the task whose workspace is `dir` made so far: its workspace's
+/// records, with the records it staged over them, in the rig's project
+/// beside the workspaces.
+pub(crate) fn made(dir: &Path) -> polywright_context::backend::MemoryItems {
+    use polywright_context::testing::Seed;
+    let root = dir.parent().unwrap().parent().unwrap().join("demo");
+    let task = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let staged = polywright_context::stage::StagedRun::new(&root, &task);
+    let workspace = polywright_core::store::FsStateStore::new(dir);
+    let items = crate::place::overlaid(&workspace, &workspace, &staged).unwrap();
+    let made = polywright_context::backend::MemoryItems::default();
+    for item in items {
+        made.save_item(&item).unwrap();
+    }
+    made
+}
+
+/// Make the staged outputs of `task` impossible to write: its folder,
+/// empty, read-only.
+pub(crate) fn block_staged(unit: &Unit, task: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let staged = polywright_context::stage::staged_dir(&unit.service.project.root).join(task);
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged).unwrap();
+    // Read, it holds nothing; written, it refuses.
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555)).unwrap();
 }

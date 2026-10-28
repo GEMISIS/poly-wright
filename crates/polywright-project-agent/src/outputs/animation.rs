@@ -28,7 +28,6 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::animation::files::{self, Animation};
 use polywright_core::kind::animation::job::{AnimationJob, KeyPose, PREVIOUS, STAGING};
 use polywright_core::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, ImageSpec, Layout};
-use polywright_core::store::ItemStore;
 use polywright_core::task::RunOutput;
 
 use super::{Landing, cutout, item_key, record};
@@ -234,7 +233,7 @@ impl crate::service::Service {
             part: false,
         };
         let key: ItemKey = item_key(landing, &job.kind, &output, &[]);
-        let mut item = match landing.store.load_item(&key) {
+        let mut item = match landing.load(&key) {
             Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
             Err(error) => {
                 notes.push(format!("PolyWright couldn't read {key}: {error}"));

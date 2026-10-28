@@ -239,10 +239,11 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
         std::fs::read(root.join("sounds/whispering-gate-theme-audio.mp3")).unwrap(),
         MP3
     );
-    let item =
-        std::fs::read_to_string(root.join(".polywright/items/sound/whispering-gate-theme.yaml"))
-            .unwrap();
-    assert!(item.contains("agent: composer"), "{item}");
+    let sound = polywright_core::item::ItemKey::parse("sound/whispering-gate-theme").unwrap();
+    let item = polywright_core::store::ItemStore::load_item(&h.rig.store.inner, &sound)
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.provenance.unwrap().agent.as_deref(), Some("composer"));
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::RunFile {
         run_id: "Music-Composer-1793005905-57702a5df581".to_string(),
         file: RunFile::Blob(SHA.to_string()),

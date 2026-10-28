@@ -1,6 +1,7 @@
 //! The files the starting setup made in a kind's folder, kept as items.
 
 use polywright_context::testing::Seed;
+use polywright_core::store::ItemStore;
 use std::path::{Path, PathBuf};
 
 use polywright_core::TaskId;
@@ -76,6 +77,7 @@ fn rig() -> (Unit, PathBuf) {
         b"old",
     ));
     store.save_item(&opening).unwrap();
+    rig.store.inner.save_item(&opening).unwrap();
     rig.lander.set_changes(&task(), Vec::new());
     (rig.unit(), workspace.dir)
 }
@@ -118,7 +120,7 @@ fn put(dir: &Path, path: &str, bytes: &[u8]) {
 }
 
 fn saved(dir: &Path, text: &str) -> Option<ItemRecord> {
-    FsStateStore::new(dir).load_item(&key(text)).unwrap()
+    made(dir).load_item(&key(text)).unwrap()
 }
 
 #[test]
@@ -146,7 +148,7 @@ fn files_the_scaffold_made_in_a_kinds_folder_become_its_items() {
     assert!(saved(&dir, "level/level2").is_some(), "from a subfolder");
     // The picture no slot of a level takes, the hidden file and a file
     // outside the folder are not items.
-    let all = FsStateStore::new(&dir).load_all_items().unwrap();
+    let all = made(&dir).load_all_items().unwrap();
     let levels: Vec<String> = all
         .iter()
         .filter(|item| item.kind.as_str() == "level")
@@ -162,7 +164,7 @@ fn a_file_an_item_already_holds_is_not_made_an_item_again() {
     let (unit, dir) = rig();
     put(&dir, "art/shots/opening-frame.png", PNG);
     keep(&unit, SCAFFOLDER, &TaskStatus::Succeeded);
-    let shots: Vec<ItemRecord> = FsStateStore::new(&dir).load_items(&kind("shot")).unwrap();
+    let shots: Vec<ItemRecord> = made(&dir).load_items(&kind("shot")).unwrap();
     assert_eq!(shots.len(), 1, "only the opening");
 }
 
@@ -228,7 +230,7 @@ fn an_item_that_breaks_its_kind_or_cannot_be_written_says_so() {
     // Its record can't be written.
     put(&dir, "levels/level1.json", b"{}");
     std::fs::remove_dir_all(dir.join("tickets")).unwrap();
-    std::fs::write(dir.join(".polywright/items/level"), b"a file").unwrap();
+    block_staged(&unit, "task_1");
     let notes = keep(&unit, SCAFFOLDER, &TaskStatus::Succeeded);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
@@ -273,7 +275,7 @@ fn a_file_that_cannot_be_a_project_path_or_read_is_left_alone() {
     std::os::unix::fs::symlink(dir.join("levels/a\\b.json"), dir.join("levels/link.json")).unwrap();
     put(&dir, "levels/ok.json", b"{}");
     keep(&unit, SCAFFOLDER, &TaskStatus::Succeeded);
-    let levels = FsStateStore::new(&dir).load_items(&kind("level")).unwrap();
+    let levels = made(&dir).load_items(&kind("level")).unwrap();
     let ids: Vec<&str> = levels.iter().map(|item| item.id.0.as_str()).collect();
     assert_eq!(ids, ["ok"]);
 }

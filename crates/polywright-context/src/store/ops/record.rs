@@ -82,7 +82,7 @@ pub(super) fn plan(
 
 /// The changes from `before` (nothing, for a new item) to `after`, in
 /// order: fields set, slots pointed at files, links added and removed.
-pub(crate) fn effects(before: Option<&ItemRecord>, after: &ItemRecord) -> Vec<Mutation> {
+pub fn effects(before: Option<&ItemRecord>, after: &ItemRecord) -> Vec<Mutation> {
     let item = after.key().to_string();
     let empty = ItemRecord::new(after.kind.clone(), after.id.clone());
     let before = before.unwrap_or(&empty);

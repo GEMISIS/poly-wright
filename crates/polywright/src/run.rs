@@ -17,8 +17,8 @@ use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs, PanelCheckArgs,
-    SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
+    self, ChatArgs, Cli, CliCommand, ContextMcpArgs, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs,
+    PanelCheckArgs, SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
@@ -265,6 +265,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
         Some(CliCommand::PanelCheck(args)) => run_panel_check(args, panel_validator(), stdin, out),
         Some(CliCommand::ModelsMcp(args)) => run_models_mcp(args, stdin, out),
+        Some(CliCommand::ContextMcp(args)) => run_context_mcp(args, stdin, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -398,6 +399,21 @@ fn run_models_mcp(
     let desk = model_tools::ModelDesk { dir: args.desk };
     let wait = model_tools::REGISTER_WAIT;
     Ok(model_tools::serve(&desk, wait, stdin, out)?)
+}
+
+/// Serve the model store to an agent's run over MCP until stdin ends.
+fn run_context_mcp(
+    args: ContextMcpArgs,
+    stdin: Box<dyn BufRead + Send>,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let site = polywright_project_agent::context_mcp::ContextSite {
+        project: args.project,
+        run: args.run,
+    };
+    Ok(polywright_project_agent::context_mcp::serve(
+        &site, stdin, out,
+    )?)
 }
 
 /// What checks a panel: its validator, and the transform runner its smoke

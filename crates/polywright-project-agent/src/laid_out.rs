@@ -8,13 +8,16 @@
 //! empty. When a task succeeds, each file it added or changed whose path is
 //! the one [`Layout::path_for`](polywright_core::kind::Layout::path_for)
 //! gives an item already in its workspace, for a slot that takes the file's
-//! type, becomes that slot's part (the slot's only one, when it keeps one),
-//! in the workspace, so it lands with the task's other changes. A file
-//! anywhere else, or one the item already holds, is left alone; no item is
-//! made.
+//! type, becomes that slot's part (the slot's only one, when it keeps one).
+//! The file lands with the task's other changes; the item's record is
+//! staged over the item as the workspace had it, and placed through the
+//! store once they landed ([`crate::place`]). A file anywhere else, or one
+//! the item already holds, is left alone; no item is made.
 
 use chrono::Utc;
 use pipeui_core::path::ProjectPath;
+use polywright_context::stage::StagedRun;
+use polywright_context::{Actor, Origin};
 use polywright_core::item::{PartRef, detect_mime};
 use polywright_core::landing::FileChange;
 use polywright_core::store::{FsStateStore, ItemStore};
@@ -56,7 +59,8 @@ impl Service {
             Err(problem) => return result.notes.push(problem),
         };
         let store = FsStateStore::new(&workspace.dir);
-        let items = match store.load_all_items() {
+        let staged = StagedRun::new(&self.project.root, &record.id.0);
+        let items = match crate::place::overlaid(self.store.as_ref(), &store, &staged) {
             Ok(items) => items,
             Err(error) => {
                 let problem = format!("PolyWright couldn't read the items: {error}");
@@ -108,10 +112,19 @@ impl Service {
             }
             item.updated = Some(Utc::now());
             let key = item.key();
-            // The workspace's record lands with the task, through the Lander.
-            if let Err(error) =
-                polywright_context::staging::stage_record(&store, &workspace.dir, &item)
-            {
+            // Placed through the store once the task's files landed.
+            let fed = match self.store.load_item(&key).ok().flatten() {
+                Some(project) => Some(project),
+                None => store.load_item(&key).ok().flatten(),
+            };
+            let actor = Actor::Agent {
+                id: record.specialist.clone(),
+                run: Some(record.id.0.clone()),
+            };
+            let origin = Origin::Placement {
+                run: record.id.0.clone(),
+            };
+            if let Err(error) = staged.stage_record(item, fed, actor, origin) {
                 let problem = format!("PolyWright couldn't record {key}: {error}");
                 result.notes.push(problem);
             }

@@ -684,7 +684,7 @@ fn a_binding_that_cant_resolve_shows_why_and_writes_that_only_cost_history_are_l
     let named = std::collections::BTreeMap::new();
     let binding = Binding::new(Source::Named("nowhere".to_owned()));
     let slice = slices::resolve(
-        unit.service.model(),
+        (unit.service.model(), unit.service.transforms()),
         &binding,
         &ViewState::default(),
         &named,

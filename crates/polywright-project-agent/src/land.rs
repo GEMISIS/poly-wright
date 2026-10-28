@@ -232,7 +232,7 @@ impl Service {
     /// Everything `record` changed is settled: it reads as landed (or, for
     /// an undo, undone), its workspace closes, and it is committed when the
     /// user asked for that.
-    pub(crate) fn finish_landing(&self, record: &mut TaskRecord, workspace: &Workspace) {
+    pub(crate) fn finish_landing(self: &Arc<Self>, record: &mut TaskRecord, workspace: &Workspace) {
         let landing = record.landing.get_or_insert_with(TaskLanding::default);
         let undoing = landing.undoing;
         landing.conflicts.clear();
@@ -241,6 +241,12 @@ impl Service {
             true => TaskDisposition::Undone,
             false => TaskDisposition::Landed,
         };
+        // Its files are in: what it staged about the items is placed; or,
+        // undone, what was placed is put back with them.
+        match undoing {
+            false => self.place_task(record),
+            true => self.unplace_task(record),
+        }
         if let Err(error) = self.lander.close(workspace) {
             tracing::warn!(%error, "a landed task's workspace could not be removed");
         }
@@ -311,6 +317,11 @@ impl Service {
             && let Err(error) = self.lander.close(&workspace)
         {
             tracing::warn!(%error, "a task's workspace could not be removed");
+        }
+        // What it staged goes with it: nothing it did lands.
+        let staged = polywright_context::stage::StagedRun::new(&self.project.root, &record.id.0);
+        if let Err(error) = staged.clear() {
+            tracing::warn!(%error, "a task's staged outputs could not be removed");
         }
     }
 
@@ -424,7 +435,7 @@ impl Service {
         }));
     }
 
-    fn choose(&self, task: &TaskId, path: &str, choice: ConflictChoice) {
+    fn choose(self: &Arc<Self>, task: &TaskId, path: &str, choice: ConflictChoice) {
         let subject = Subject::Task(task.clone());
         let found = self.task_record(task).and_then(|record| {
             let conflict = record
@@ -453,7 +464,12 @@ impl Service {
 
     /// `path` of `record` is settled: once nothing is left open, the task
     /// has landed (or been undone); otherwise it still needs the user.
-    pub(crate) fn settled(&self, record: &mut TaskRecord, workspace: &Workspace, path: &str) {
+    pub(crate) fn settled(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        workspace: &Workspace,
+        path: &str,
+    ) {
         let entry = record.landing.get_or_insert_with(TaskLanding::default);
         entry.conflicts.retain(|conflict| conflict.path != path);
         if !entry.files.iter().any(|file| file == path) {

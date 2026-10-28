@@ -165,10 +165,7 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
         "Kept as hero/knight: 4 of the 5 frames planned, with the index."
     );
     assert!(!dir.join(STAGING).exists(), "the staging folder is gone");
-    let knight = FsStateStore::new(&dir)
-        .load_item(&key("hero/knight"))
-        .unwrap()
-        .unwrap();
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
     let paths: Vec<&str> = knight.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
@@ -310,10 +307,7 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     FsStateStore::new(&dir).save_item(&blob).unwrap();
     let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("slime/blob")));
     let frames = || {
-        let blob = FsStateStore::new(&dir)
-            .load_item(&key("slime/blob"))
-            .unwrap()
-            .unwrap();
+        let blob = made(&dir).load_item(&key("slime/blob")).unwrap().unwrap();
         files::read(&dir, &blob, "body", &spec("slime"))
     };
     stage(
@@ -373,10 +367,7 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let result = land(&unit, alone.clone());
     assert_eq!(result.notes, Vec::<String>::new());
     assert_eq!(frames().key, kept);
-    let blob = FsStateStore::new(&dir)
-        .load_item(&key("slime/blob"))
-        .unwrap()
-        .unwrap();
+    let blob = made(&dir).load_item(&key("slime/blob")).unwrap().unwrap();
     let paths: Vec<&str> = blob.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,

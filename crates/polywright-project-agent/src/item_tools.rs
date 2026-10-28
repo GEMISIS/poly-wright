@@ -4,22 +4,120 @@
 //! project file where the kind keeps its items' files. Pictures, clips and
 //! other files come from agents and attachments.
 //!
-//! Like keep_attachment, it writes straight into the project. Nothing is
-//! written when the item wouldn't fit its kind ([`ItemRecord::problems`]),
-//! links to an item that isn't there, or its text would replace a file the
+//! What it saves goes through the store as mutations, by the Project
+//! Agent: a new item is a `CreateItem` (under the duplicate protocol: one
+//! that may exist already is refused, with what it may duplicate), its
+//! fields a `SetField`, its links `AddLink` and `RemoveLink`, its text a
+//! `SetAsset` once the file is written. Nothing is written when the item
+//! wouldn't fit its kind ([`ItemRecord::problems`]), links to an item that
+//! isn't there, may duplicate one, or its text would replace a file the
 //! item doesn't own.
+//!
+//! Beside it: find_items searches the items, merge_items merges a
+//! duplicate into its survivor, and place_output says where an output
+//! waiting in the inbox belongs.
 
 use polywright_context::{Actor, Origin};
 use std::collections::BTreeSet;
 
 use chrono::Utc;
 use leviath_core::mime::{Blob, MimeType};
-use polywright_backend::tools::{ItemText, SaveItemArgs};
+use panel_spec::slice::Mutation;
+use polywright_backend::tools::{
+    FindItemsArgs, ItemText, MergeItemsArgs, PlaceOutputArgs, SaveItemArgs,
+};
+use polywright_context::registry::FindQuery;
+use polywright_context::{Envelope, Refusal};
 use polywright_core::files;
+use polywright_core::inbox;
 use polywright_core::item::{ItemKey, ItemRecord, ItemRef, PartRef};
 use polywright_core::kind::KindCatalog;
 
 use crate::service::Service;
+
+/// The mutations saving `record` over `before` (none: a new item) makes,
+/// by the Project Agent: the create or the fields set whole, then its
+/// links and its text part. The first is guarded by the version read.
+fn save_envelopes(before: Option<&ItemRecord>, record: &ItemRecord) -> Vec<Envelope> {
+    let key = record.key().to_string();
+    let effects = polywright_context::store::record_effects(before, record);
+    let mut mutations: Vec<Mutation> = Vec::new();
+    match before {
+        None => mutations.push(Mutation::CreateItem {
+            kind: record.kind.to_string(),
+            id: Some(record.id.0.clone()),
+            fields: record.fields.clone(),
+        }),
+        Some(before) if before.fields != record.fields => mutations.push(Mutation::SetField {
+            item: key,
+            path: String::new(),
+            value: serde_json::Value::Object(record.fields.clone()),
+        }),
+        Some(_) => {}
+    }
+    mutations.extend(
+        effects
+            .into_iter()
+            .filter(|effect| !matches!(effect, Mutation::SetField { .. })),
+    );
+    let mut envelopes: Vec<Envelope> = mutations
+        .into_iter()
+        .map(|mutation| Envelope::new(mutation, project_agent(), Origin::System))
+        .collect();
+    if let (Some(before), Some(first)) = (before, envelopes.first_mut()) {
+        first.base_version = Some(before.version);
+    }
+    envelopes
+}
+
+/// A folder holding `written`'s file at its path, for a rehearsal to read
+/// it before the project has it; removed when dropped.
+fn rehearsal_copy(written: Option<&(PartRef, Vec<u8>)>) -> Result<Rehearsed, String> {
+    let dir = std::env::temp_dir().join(polywright_context::ids::new_id("polywright-save"));
+    let made = Rehearsed(dir);
+    if let Some((part, bytes)) = written {
+        let full = made.0.join(part.path.as_str());
+        let parent = full.parent().unwrap_or(&made.0);
+        std::fs::create_dir_all(parent)
+            .and_then(|()| std::fs::write(&full, bytes))
+            .map_err(|error| format!("PolyWright couldn't check {}: {error}", part.path))?;
+    }
+    Ok(made)
+}
+
+/// A folder a rehearsal reads from, removed when dropped.
+struct Rehearsed(std::path::PathBuf);
+
+impl Rehearsed {
+    /// The folder.
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Rehearsed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What saving `key` refused, as the Project Agent reads it.
+fn refused(key: &str, refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::PossibleDuplicate { candidates } => {
+            let keys: Vec<&str> = candidates.iter().map(|c| c.existing.as_str()).collect();
+            format!(
+                "{key} may already be in the project as {}: change that one instead, or ask the \
+                 user whether these are the same (merge_items merges them).",
+                keys.join(", ")
+            )
+        }
+        other => format!(
+            "PolyWright couldn't save {key}: {}",
+            other.panel_error().message
+        ),
+    }
+}
 
 /// The text types a text part is written as, best first, when its slot
 /// names no text type of its own.
@@ -50,6 +148,7 @@ impl Service {
             .load_item(&key)
             .map_err(|error| format!("PolyWright couldn't read {key}: {error}"))?;
         let made = existing.is_none();
+        let before = existing.clone();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());
             fresh.created = Some(Utc::now());
@@ -98,6 +197,16 @@ impl Service {
                 problems.join("; ")
             ));
         }
+        let envelopes = save_envelopes(before.as_ref(), &record);
+        // All of it is judged first, its text read from a copy of its own,
+        // so a refusal (a possible duplicate, a slot that takes no text)
+        // writes nothing.
+        let store = self.model();
+        let copy = rehearsal_copy(written.as_ref())?;
+        let judged = store.rehearse(Some(copy.path()), &envelopes);
+        if let Some(refusal) = judged.into_iter().find_map(Result::err) {
+            return Err(refused(&key.to_string(), &refusal));
+        }
         if let Some((part, bytes)) = &written {
             let full = self.project.root.join(part.path.as_str());
             let parent = full.parent().unwrap_or(&self.project.root);
@@ -105,19 +214,93 @@ impl Service {
                 .and_then(|()| files::write_atomic(&full, bytes))
                 .map_err(|error| format!("PolyWright couldn't write {}: {error}", part.path))?;
         }
-        polywright_context::store::apply_record(
-            self.store.as_ref(),
-            record,
-            project_agent(),
-            Origin::System,
-            None,
-        )
-        .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
+        for envelope in envelopes {
+            store
+                .apply(envelope)
+                .map_err(|refusal| refused(&key.to_string(), &refusal))?;
+        }
         let verb = if made { "Made" } else { "Saved" };
         let file = written.map_or(String::new(), |(part, _)| {
             format!(" Its {} is {}.", part.slot, part.path)
         });
         Ok(format!("{verb} {key}.{file}"))
+    }
+
+    /// find_items: the items `args` finds, best first, one a line.
+    pub(crate) fn find_items_call(&self, args: &FindItemsArgs) -> Result<String, String> {
+        let query = FindQuery {
+            kind: args.kind.clone(),
+            identity: args.identity.clone(),
+            name_like: args.name_like.clone(),
+            sha256: args.sha256.clone(),
+            limit: args.limit,
+        };
+        let found = self
+            .model()
+            .find_items(&query)
+            .map_err(|error| format!("PolyWright couldn't read the items: {error}"))?;
+        if found.is_empty() {
+            return Ok("No item matches.".to_owned());
+        }
+        let lines: Vec<String> = found
+            .iter()
+            .map(|found| match &found.name {
+                Some(name) => format!("- {} \"{name}\" (version {})", found.key, found.version),
+                None => format!("- {} (version {})", found.key, found.version),
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// merge_items: merge `args.duplicate` into `args.survivor`.
+    pub(crate) fn merge_items_call(&self, args: &MergeItemsArgs) -> Result<String, String> {
+        let mutation = Mutation::MergeItems {
+            survivor: args.survivor.clone(),
+            duplicate: args.duplicate.clone(),
+        };
+        let envelope = Envelope::new(mutation, project_agent(), Origin::System);
+        let applied = self
+            .model()
+            .apply(envelope)
+            .map_err(|refusal| refused(&args.duplicate, &refusal))?;
+        let mut said = format!(
+            "Merged {} into {}; {} is a tombstone now.",
+            args.duplicate, args.survivor, args.duplicate
+        );
+        for conflict in &applied.conflicts {
+            said.push_str(&format!(
+                "\nBoth had {}: {} kept {}, not {}.",
+                conflict.field, args.survivor, conflict.survivor, conflict.duplicate
+            ));
+        }
+        Ok(said)
+    }
+
+    /// place_output: point the inbox entry `args.entry` at `args.target`,
+    /// saying why, for the user to accept.
+    pub(crate) fn place_output_call(&self, args: &PlaceOutputArgs) -> Result<String, String> {
+        let target = ItemKey::parse(&args.target)?;
+        if !matches!(self.store.load_item(&target), Ok(Some(_))) {
+            return Err(format!(
+                "There is no item {target}; name one that exists, by kind/id."
+            ));
+        }
+        let root = &self.project.root;
+        let moved = inbox::retarget(root, &args.entry, &args.target)
+            .map_err(|error| format!("PolyWright couldn't update the inbox: {error}"))?;
+        if moved.is_none() {
+            return Err(format!("There is no inbox entry {:?}.", args.entry));
+        }
+        if !args.why.trim().is_empty() {
+            let why = args.why.trim().to_owned();
+            inbox::annotate(root, &args.entry, &why)
+                .map_err(|error| format!("PolyWright couldn't update the inbox: {error}"))?;
+        }
+        self.emit_inbox();
+        Ok(format!(
+            "The output waits in the inbox for {}, for the user to accept.",
+            args.target
+        ))
     }
 
     /// The part `text` makes for `record`, and its bytes: where the kind

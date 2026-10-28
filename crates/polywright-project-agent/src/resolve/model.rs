@@ -355,10 +355,6 @@ impl Service {
     /// safely lands, and the conflict resolver works on the rest, since
     /// placing the run is part of what the user started. The ids still
     /// open.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "placement hands its held proposals here")
-    )]
     pub(crate) fn resolve_held(self: &Arc<Self>, held: Vec<HeldPlacement>) -> Vec<String> {
         let conflicts = held
             .into_iter()

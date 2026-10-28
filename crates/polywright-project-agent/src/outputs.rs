@@ -13,11 +13,14 @@
 //! one; in a slot that holds many, each takes the first name free of the
 //! item's files, the project's and those given to other tasks' files not
 //! landed yet, so two tasks filling one slot side by side both land. A
-//! file the run added somewhere else in the workspace moves there. The item's
-//! record is written beside it, `.polywright/items/<kind>/<id>.yaml`, saying
-//! which agent made it, in which task, from which items and on what
-//! request. All of it lands with the task's other changes, through the same
-//! workspace, so History can undo it.
+//! file the run added somewhere else in the workspace moves there. The files
+//! land with the task's other changes, through the same workspace, so
+//! History can undo them. The item's record, saying which agent made it, in
+//! which task, from which items and on what request, is staged with the
+//! run's other outputs ([`polywright_context::stage`]) over the item as the
+//! task's copy had it, and placed through the store once the files landed
+//! ([`crate::place`]): held, for the conflict resolver, when the item
+//! changed meanwhile in a way it can't merge.
 //!
 //! A slot may say what its pictures must look like
 //! ([`ImageSpec`](polywright_core::kind::ImageSpec)): a sprite's slot says a
@@ -50,6 +53,8 @@ use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use pipeui_core::path::ProjectPath;
 use polywright_backend::RunFile;
+use polywright_context::stage::StagedRun;
+use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::{
@@ -83,14 +88,43 @@ struct Landing<'a> {
     plan: &'a ItemPlan,
     /// Its workspace.
     workspace: &'a Workspace,
-    /// The records in its workspace.
+    /// The records in its workspace: the items as the task was fed them.
     store: FsStateStore,
+    /// Where its records are staged, for placement once it lands.
+    staged: StagedRun,
+    /// The project's model, which its records are made over.
+    project: &'a dyn ItemStore,
     /// The files it added.
     added: Vec<String>,
     /// The project's kinds.
     catalog: KindCatalog,
     /// The project's mime registry.
     registry: MimeRegistry,
+}
+
+impl Landing<'_> {
+    /// The item `key` as the run has made it so far: staged, else what it
+    /// is made over ([`Landing::base`]).
+    fn load(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
+        let staged = self.staged.records().map_err(|error| error.to_string())?;
+        if let Some(record) = staged.into_iter().rev().find(|record| record.key() == *key) {
+            return Ok(Some(record));
+        }
+        self.base(key)
+    }
+
+    /// The item `key` a record of the run's is made over: as the project's
+    /// model has it now, else as the task's copy had it.
+    fn base(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
+        match self
+            .project
+            .load_item(key)
+            .map_err(|error| error.to_string())?
+        {
+            Some(record) => Ok(Some(record)),
+            None => self.store.load_item(key).map_err(|error| error.to_string()),
+        }
+    }
 }
 
 impl Service {
@@ -148,6 +182,8 @@ impl Service {
             plan,
             workspace,
             store: FsStateStore::new(&workspace.dir),
+            project: self.store.as_ref(),
+            staged: StagedRun::new(&self.project.root, &record.id.0),
             added,
             catalog,
             registry,
@@ -240,7 +276,7 @@ impl Service {
                 continue;
             }
             if !made.contains_key(&key) {
-                match landing.store.load_item(&key) {
+                match landing.load(&key) {
                     Ok(found) => {
                         let item = found
                             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
@@ -725,8 +761,7 @@ fn item_key(
             n => format!("{base}-{n}"),
         }),
     };
-    let free =
-        |key: &ItemKey| !taken.contains(key) && matches!(landing.store.load_item(key), Ok(None));
+    let free = |key: &ItemKey| !taken.contains(key) && matches!(landing.load(key), Ok(None));
     (1..=MAX_TRIES)
         .map(named)
         .find(free)
@@ -910,8 +945,9 @@ fn kept_files(item: &ItemRecord) -> String {
     files.join(", ")
 }
 
-/// Record `item` in `landing`'s workspace, with its provenance, unless it
-/// breaks its kind; what went wrong is a note. Whether it was recorded.
+/// Stage `item` for placement, with its provenance, over the item as
+/// `landing`'s workspace has it, unless it breaks its kind; what went wrong
+/// is a note. Whether it was staged.
 fn record(
     landing: &Landing<'_>,
     key: ItemKey,
@@ -940,8 +976,16 @@ fn record(
         ));
         return false;
     }
-    // The workspace's record lands with the task, through the Lander.
-    match polywright_context::staging::stage_record(&landing.store, &landing.workspace.dir, &item) {
+    // Placed through the store once the task's files landed.
+    let fed = landing.base(&key).ok().flatten();
+    let actor = Actor::Agent {
+        id: plan.agent.clone(),
+        run: Some(landing.record.id.0.clone()),
+    };
+    let origin = Origin::Placement {
+        run: landing.record.id.0.clone(),
+    };
+    match landing.staged.stage_record(item, fed, actor, origin) {
         Ok(()) => true,
         Err(error) => {
             notes.push(format!("PolyWright couldn't record {key}: {error}"));

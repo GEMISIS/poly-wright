@@ -1,0 +1,707 @@
+//! The context MCP server: what a run reads, what it proposes and what is
+//! refused at once, and the panels it may write.
+
+use std::path::Path;
+
+use panel_spec::slice::Region;
+use polywright_context::item::{ItemRecord, PartRef};
+use polywright_context::kind::KindDef;
+use polywright_context::stage::{SliceScope, Staged};
+use polywright_context::testing::Seed;
+use polywright_context::{Actor, Origin, RunScope};
+use serde_json::{Value, json};
+
+use super::*;
+
+/// The fixture's kinds.
+const KINDS: [&str; 3] = [
+    r#"
+id: character
+name: Character
+identity: [name]
+fields: { type: object, properties: { name: { type: string }, age: { type: integer } } }
+parts:
+  - { name: sheet, accepts: ["image/*"] }
+refs:
+  - { name: friends, kind: character, many: true }
+"#,
+    r#"
+id: shot
+name: Shot
+fields: { type: object, properties: { title: { type: string }, grid: { type: array } } }
+parts:
+  - { name: frame, accepts: ["image/*"] }
+refs:
+  - { name: cast, kind: character, many: true }
+"#,
+    r#"
+id: note
+name: Note
+internal: true
+fields: { type: object, properties: { title: { type: string } } }
+"#,
+];
+
+/// A 2x2 PNG.
+pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
+    let picture = image::RgbaImage::from_pixel(width, height, image::Rgba([9, 8, 7, 255]));
+    let mut bytes = Vec::new();
+    picture
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+/// A project on disk: Mira (with a sheet) and the opening shot.
+pub(crate) struct Fixture {
+    pub(crate) temp: tempfile::TempDir,
+    pub(crate) workspace: tempfile::TempDir,
+    pub(crate) site: ContextSite,
+}
+
+impl Fixture {
+    pub(crate) fn root(&self) -> &Path {
+        self.temp.path()
+    }
+
+    /// The run's desk, written.
+    pub(crate) fn desk(&self, edit: impl FnOnce(&mut RunDesk)) -> RunDesk {
+        let mut desk = RunDesk {
+            run: self.site.run.clone(),
+            agent: "artist".to_owned(),
+            scope: RunScope {
+                create_kinds: ["shot".to_owned(), "note".to_owned()].into(),
+                mutate_items: ["shot/opening".to_owned()].into(),
+                mutate_kinds: Default::default(),
+            },
+            fed: [("shot/opening".to_owned(), 1)].into(),
+            workspace: Some(self.workspace.path().to_path_buf()),
+            ..RunDesk::default()
+        };
+        edit(&mut desk);
+        StagedRun::new(self.root(), &desk.run)
+            .write_desk(&desk)
+            .unwrap();
+        desk
+    }
+
+    /// What the run staged.
+    pub(crate) fn staged(&self) -> Vec<Staged> {
+        StagedRun::new(self.root(), &self.site.run)
+            .entries()
+            .unwrap()
+    }
+
+    /// The tool `name`'s answer to `args`, and whether it is an error.
+    pub(crate) fn call(&self, name: &str, args: Value) -> (Value, bool) {
+        let answer = call(&self.site, name, &args);
+        let text = answer["content"][0]["text"].as_str().unwrap_or_default();
+        let value = serde_json::from_str(text).unwrap_or(Value::String(text.to_owned()));
+        (value, answer["isError"] == true)
+    }
+
+    /// The error code the tool `name` refuses `args` with.
+    pub(crate) fn refused(&self, name: &str, args: Value) -> String {
+        let (value, error) = self.call(name, args);
+        assert!(error, "{value}");
+        value["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+pub(crate) fn fixture() -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let items = FsItems::new(temp.path());
+    std::fs::create_dir_all(items.dir()).unwrap();
+    for text in KINDS {
+        let kind: KindDef = panel_spec::yaml::from_yaml(text).unwrap();
+        items.save_kind(&kind).unwrap();
+    }
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    std::fs::create_dir_all(temp.path().join("art")).unwrap();
+    std::fs::write(temp.path().join("art/mira.png"), png(2, 2)).unwrap();
+    let mut mira = ItemRecord::new(
+        polywright_context::kind::KindId::new("character").unwrap(),
+        polywright_context::ids::ItemId("mira".to_owned()),
+    );
+    mira.fields.insert("name".to_owned(), json!("Mira"));
+    let path = panel_spec::path::ProjectPath::new("art/mira.png").unwrap();
+    mira.parts
+        .push(PartRef::detect("sheet", path, png(2, 2), &registry));
+    items.save_item(&mira).unwrap();
+    let mut opening = ItemRecord::new(
+        polywright_context::kind::KindId::new("shot").unwrap(),
+        polywright_context::ids::ItemId("opening".to_owned()),
+    );
+    opening.fields.insert("title".to_owned(), json!("Opening"));
+    items.save_item(&opening).unwrap();
+    let site = ContextSite {
+        project: temp.path().to_path_buf(),
+        run: "task_1".to_owned(),
+    };
+    Fixture {
+        temp,
+        workspace: tempfile::tempdir().unwrap(),
+        site,
+    }
+}
+
+fn rpc(site: &ContextSite, lines: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    serve(site, lines.as_bytes(), &mut out).unwrap();
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
+    let f = fixture();
+    let answers = rpc(
+        &f.site,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\n\
+         {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"what\"}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"describe_catalog\",\"arguments\":{}}}\n\
+         not json\n",
+    );
+    assert_eq!(answers.len(), 7, "a notification is not answered");
+    assert_eq!(answers[5]["result"]["isError"], false);
+    assert_eq!(answers[0]["result"]["protocolVersion"], PROTOCOL);
+    assert_eq!(answers[0]["result"]["serverInfo"]["name"], SERVER);
+    assert_eq!(answers[1]["result"], json!({}));
+    let names: Vec<&str> = answers[2]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, tool_names(Access::Propose));
+    assert_eq!(answers[3]["error"]["code"], -32602);
+    assert_eq!(answers[4]["error"]["code"], -32601);
+    assert_eq!(answers[6]["error"]["code"], -32700);
+    // A slice run is given its reads and its one write.
+    f.desk(|desk| {
+        desk.slice = Some(SliceScope {
+            item: "shot/opening".to_owned(),
+            slot: None,
+            field: Some("/title".to_owned()),
+            region: Region::TextRange { start: 0, end: 1 },
+            halo: None,
+        });
+    });
+    let listed = rpc(
+        &f.site,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+    );
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tool_names(Access::Read), READ_TOOLS);
+    // Its tools are named as a stage lists them.
+    assert_eq!(tool_name("read_item"), "context__read_item");
+    assert_eq!(
+        f.site.args(),
+        [
+            "context-mcp",
+            "--project",
+            &f.root().display().to_string(),
+            "--run",
+            "task_1"
+        ]
+    );
+}
+
+#[test]
+fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
+    let mut graph = json!({
+        "stages": [
+            {"name": "work", "tools": ["read_file"]},
+            {"name": "draw", "tools": []},
+            {"name": "out", "mode": "output", "tools": ["submit_output"]}
+        ]
+    });
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Read);
+    assert_eq!(graph["mcp_servers"][0]["name"], SERVER);
+    assert_eq!(graph["stages"][0]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        graph["stages"][1]["tools"],
+        json!([]),
+        "a media stage stays"
+    );
+    assert_eq!(graph["stages"][2]["tools"], json!(["submit_output"]));
+    assert_eq!(graph["tool_permissions"]["context__read_item"], "allow");
+    // A second server goes beside the first.
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
+    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    assert_eq!(tool_specs(Access::Slice).len(), 7);
+}
+
+#[test]
+fn reads_describe_find_and_pin_what_the_run_saw() {
+    let f = fixture();
+    f.desk(|_| {});
+    let (catalog, _) = f.call("describe_catalog", json!({}));
+    assert!(catalog["components"].is_array() || catalog.is_object());
+    let (registry, error) = f.call("describe_registry", json!({}));
+    assert!(!error);
+    assert!(
+        registry["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["id"] == "shot")
+    );
+    let (found, _) = f.call("find_items", json!({"kind": "character"}));
+    assert_eq!(found[0]["key"], "character/mira");
+    assert_eq!(
+        f.refused("find_items", json!({"limit": "x"})),
+        "SchemaViolation"
+    );
+    let (item, _) = f.call("read_item", json!({"item": "character/mira"}));
+    assert_eq!(item["item"]["version"], 1);
+    let desk = StagedRun::new(f.root(), "task_1").desk().unwrap().unwrap();
+    assert_eq!(desk.fed.get("character/mira"), Some(&1), "pinned");
+    assert_eq!(
+        f.refused("read_item", json!({"item": "nope"})),
+        "BindingUnresolvable"
+    );
+    assert_eq!(
+        f.refused("read_item", json!({"item": "shot/ghost"})),
+        "BindingUnresolvable"
+    );
+    assert_eq!(f.refused("read_item", json!({})), "SchemaViolation");
+    // A picture as the run sees it, or its layers.
+    let answer = call(
+        &f.site,
+        "read_asset",
+        &json!({"item": "character/mira", "slot": "sheet"}),
+    );
+    assert_eq!(answer["content"][1]["type"], "image");
+    assert_eq!(answer["content"][1]["mimeType"], "image/png");
+    let (layers, _) = f.call(
+        "read_asset",
+        json!({"item": "character/mira", "slot": "sheet", "layers": true}),
+    );
+    assert_eq!(layers["layers"], json!([]));
+    assert_eq!(
+        f.refused(
+            "read_asset",
+            json!({"item": "shot/opening", "slot": "frame"})
+        ),
+        "AssetUnavailable"
+    );
+    assert_eq!(
+        f.refused(
+            "read_asset",
+            json!({"item": "shot/ghost", "slot": "frame", "layers": true})
+        ),
+        "BindingUnresolvable"
+    );
+}
+
+#[test]
+fn a_run_with_no_desk_or_a_store_that_cant_be_read_is_refused() {
+    let f = fixture();
+    assert_eq!(
+        f.refused("describe_registry", json!({})),
+        "MutationNotPermitted"
+    );
+    let bad = ContextSite {
+        run: "../x".to_owned(),
+        ..f.site.clone()
+    };
+    let answer = call(&bad, "find_items", &json!({}));
+    assert_eq!(answer["isError"], true);
+    // A desk that doesn't parse.
+    let staged = StagedRun::new(f.root(), "task_1");
+    std::fs::create_dir_all(staged.dir()).unwrap();
+    std::fs::write(staged.dir().join("run.json"), "{").unwrap();
+    assert_eq!(f.refused("find_items", json!({})), "MutationNotPermitted");
+    f.desk(|_| {});
+    // Items that can't be read.
+    let items = f.root().join(".polywright/items");
+    std::fs::remove_dir_all(&items).unwrap();
+    std::fs::write(&items, "in the way").unwrap();
+    assert_eq!(
+        f.refused("describe_registry", json!({})),
+        "MutationNotPermitted"
+    );
+    assert_eq!(f.refused("find_items", json!({})), "MutationNotPermitted");
+    assert_eq!(
+        f.refused("read_item", json!({"item": "shot/opening"})),
+        "MutationNotPermitted"
+    );
+}
+
+#[test]
+fn proposals_are_judged_at_once_and_staged_with_their_base() {
+    let f = fixture();
+    f.desk(|_| {});
+    // A record PolyWright staged is no proposal to judge.
+    let fed = Run::open(&f.site).unwrap();
+    let opening = fed
+        .store
+        .backend()
+        .load_item(&ItemKey::parse("shot/opening").unwrap())
+        .unwrap()
+        .unwrap();
+    fed.staged
+        .stage_record(opening, None, Actor::System, Origin::System)
+        .unwrap();
+    let (made, error) = f.call(
+        "propose_create",
+        json!({"kind": "shot", "id": "close-up", "fields": {"title": "Close"}, "note": "a close-up"}),
+    );
+    assert!(!error, "{made}");
+    assert_eq!(made["placement"], "direct");
+    // What it made, it may change in the same run.
+    let (set, error) = f.call(
+        "propose_set_field",
+        json!({"item": "shot/close-up", "path": "/title", "value": "Closer", "placement": "review"}),
+    );
+    assert!(!error, "{set}");
+    assert_eq!(set["placement"], "review");
+    let (fed, error) = f.call(
+        "propose_link",
+        json!({"from": "shot/opening", "link": "cast", "to": "character/mira", "placement": "direct"}),
+    );
+    assert!(!error, "{fed}");
+    let staged = f.staged();
+    assert_eq!(staged.len(), 4);
+    let Staged::Proposal { envelope, note, .. } = &staged[1] else {
+        panic!("{staged:?}")
+    };
+    assert_eq!(note, "a close-up");
+    assert_eq!(envelope.base_version, None, "a create has no base");
+    assert_eq!(
+        envelope.actor,
+        Actor::Agent {
+            id: "artist".to_owned(),
+            run: Some("task_1".to_owned())
+        }
+    );
+    assert_eq!(
+        envelope.origin,
+        Origin::Run {
+            id: "task_1".to_owned()
+        }
+    );
+    let Staged::Proposal { envelope, .. } = &staged[3] else {
+        panic!()
+    };
+    assert_eq!(envelope.base_version, Some(1), "the fed version");
+    // Refused at once, with what to do.
+    assert_eq!(
+        f.refused(
+            "propose_create",
+            json!({"kind": "character", "fields": {"name": "Ana"}})
+        ),
+        "OutOfScope"
+    );
+    assert_eq!(
+        f.refused(
+            "propose_set_field",
+            json!({"item": "character/mira", "path": "/age", "value": 3})
+        ),
+        "OutOfScope"
+    );
+    assert_eq!(
+        f.refused(
+            "propose_set_field",
+            json!({"item": "shot/opening", "path": "/title", "value": 5})
+        ),
+        "SchemaViolation"
+    );
+    assert_eq!(
+        f.refused("propose_set_field", json!({"item": 5})),
+        "SchemaViolation"
+    );
+    assert_eq!(f.refused("propose_create", json!({})), "SchemaViolation");
+    assert_eq!(f.staged().len(), 4, "nothing refused is staged");
+}
+
+#[test]
+fn every_propose_tool_builds_its_mutation() {
+    let f = fixture();
+    f.desk(|desk| {
+        desk.scope.mutate_kinds.insert("note".to_owned());
+        desk.placement = Placement::Review;
+    });
+    std::fs::create_dir_all(f.workspace.path().join("art")).unwrap();
+    std::fs::write(f.workspace.path().join("art/opening.png"), png(2, 2)).unwrap();
+    let calls = [
+        (
+            "propose_set_asset",
+            json!({"item": "shot/opening", "slot": "frame", "path": "art/opening.png"}),
+        ),
+        (
+            "propose_unlink",
+            json!({"from": "shot/opening", "link": "cast", "to": "character/mira"}),
+        ),
+        (
+            "propose_annotate",
+            json!({"item": "shot/opening", "note": "too dark"}),
+        ),
+        (
+            "propose_annotate",
+            json!({"item": "shot/opening", "note": "here", "region": {"shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}}),
+        ),
+        (
+            "propose_layer",
+            json!({"item": "shot/opening", "slot": "frame", "layer": {"id": "l1", "kind": "strokes", "payload": {"ops": []}}}),
+        ),
+        (
+            "register_type",
+            json!({"kind": "note", "definition": {"id": "note", "name": "Note", "internal": true}}),
+        ),
+        (
+            "propose_create",
+            json!({"kind": "note", "on_duplicate": "reuse"}),
+        ),
+        (
+            "propose_create",
+            json!({"kind": "note", "on_duplicate": "create_anyway"}),
+        ),
+        (
+            "propose_create",
+            json!({"kind": "note", "on_duplicate": "variant_of"}),
+        ),
+    ];
+    for (name, args) in calls {
+        let (answer, error) = f.call(name, args.clone());
+        assert!(!error, "{name} {args}: {answer}");
+        assert_eq!(answer["placement"], "review", "the desk's default");
+    }
+    let staged = f.staged();
+    let ops: Vec<String> = staged
+        .iter()
+        .map(|staged| match staged {
+            Staged::Proposal { envelope, .. } => format!("{:?}", envelope.mutation.kind()),
+            Staged::Record { .. } => "record".to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        ops,
+        [
+            "SetAsset",
+            "RemoveLink",
+            "Annotate",
+            "Annotate",
+            "AddEditLayer",
+            "RegisterType",
+            "CreateItem",
+            "CreateItem",
+            "CreateItem"
+        ]
+    );
+    let choices: Vec<OnDuplicate> = staged[6..]
+        .iter()
+        .map(|staged| match staged {
+            Staged::Proposal { envelope, .. } => envelope.on_duplicate,
+            Staged::Record { .. } => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            OnDuplicate::Reuse,
+            OnDuplicate::CreateAnyway,
+            OnDuplicate::Link {
+                rel: polywright_context::store::Relation::VariantOf
+            }
+        ]
+    );
+    assert_eq!(
+        f.refused(
+            "propose_annotate",
+            json!({"item": "shot/opening", "note": "x", "region": 5})
+        ),
+        "SchemaViolation"
+    );
+    assert_eq!(
+        f.refused(
+            "propose_layer",
+            json!({"item": "shot/opening", "slot": "frame", "layer": 5})
+        ),
+        "SchemaViolation"
+    );
+}
+
+#[test]
+fn a_changed_item_or_a_possible_duplicate_is_staged_with_a_warning() {
+    let f = fixture();
+    // Fed at a version the item has moved past.
+    f.desk(|desk| {
+        desk.fed.insert("shot/opening".to_owned(), 0);
+        desk.scope.create_kinds.insert("character".to_owned());
+    });
+    let (held, error) = f.call(
+        "propose_set_field",
+        json!({"item": "shot/opening", "path": "/title", "value": "Later"}),
+    );
+    assert!(!error);
+    assert!(
+        held["warning"]
+            .as_str()
+            .unwrap()
+            .contains("changed since you read it")
+    );
+    let (dupe, error) = f.call(
+        "propose_create",
+        json!({"kind": "character", "fields": {"name": "Mira"}}),
+    );
+    assert!(!error);
+    assert!(dupe["warning"].as_str().unwrap().contains("character/mira"));
+    assert_eq!(f.staged().len(), 2);
+    // A proposal about an item it wasn't fed is guarded by the version now.
+    let run = Run::open(&f.site).unwrap();
+    assert_eq!(run.base("character/mira"), Some(1));
+    assert_eq!(run.base("character/ghost"), None);
+    assert_eq!(run.base("not a key"), None);
+}
+
+#[test]
+fn staging_that_cant_be_written_or_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    f.desk(|_| {});
+    let dir = StagedRun::new(f.root(), "task_1").dir().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let blocked = f.refused(
+        "propose_set_field",
+        json!({"item": "shot/opening", "path": "/title", "value": "X"}),
+    );
+    let pinned = f.refused("read_item", json!({"item": "shot/opening"}));
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(blocked, "MutationNotPermitted");
+    assert_eq!(pinned, "MutationNotPermitted");
+    std::fs::create_dir_all(dir.join("proposals.jsonl")).unwrap();
+    assert_eq!(
+        f.refused(
+            "propose_set_field",
+            json!({"item": "shot/opening", "path": "/title", "value": "X"})
+        ),
+        "MutationNotPermitted"
+    );
+}
+
+#[test]
+fn a_slice_run_replaces_its_selection_and_nothing_else() {
+    let f = fixture();
+    f.desk(|desk| {
+        desk.scope = RunScope {
+            mutate_items: ["shot/opening".to_owned()].into(),
+            ..RunScope::default()
+        };
+        desk.slice = Some(SliceScope {
+            item: "shot/opening".to_owned(),
+            slot: None,
+            field: Some("/title".to_owned()),
+            region: Region::TextRange { start: 0, end: 4 },
+            halo: Some(0.2),
+        });
+    });
+    assert_eq!(
+        f.refused(
+            "propose_set_field",
+            json!({"item": "shot/opening", "path": "/title", "value": "X"})
+        ),
+        "OutOfScope"
+    );
+    let (note, error) = f.call(
+        "propose_annotate",
+        json!({"item": "shot/opening", "note": "ok"}),
+    );
+    assert!(!error, "{note}");
+    let (replaced, error) = f.call(REPLACE_TOOL, json!({"text": "Clos"}));
+    assert!(!error, "{replaced}");
+    assert_eq!(f.staged().len(), 3, "the note, the field and its mark");
+    assert_eq!(
+        f.refused(REPLACE_TOOL, json!({"rows": []})),
+        "ShapeMismatch"
+    );
+}
+
+/// A clean one-component spec of the panel `id`.
+fn spec(id: &str) -> String {
+    format!(
+        "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n"
+    )
+}
+
+#[test]
+fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
+    let f = fixture();
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let (checked, error) = f.call("check_panel_spec", json!({"spec": spec("shots")}));
+    assert!(!error);
+    assert_eq!(checked["errors"], json!([]), "{checked}");
+    let (bad, _) = f.call(
+        "check_panel_spec",
+        json!({"spec": "panel_id: shots\ntitle: S\n"}),
+    );
+    assert!(!bad["errors"].as_array().unwrap().is_empty());
+    assert_eq!(
+        f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
+        "ParseError"
+    );
+    let unparsed = "panel_id: shots\ntitle: S\nlayout: [what\n";
+    assert_eq!(
+        f.refused("check_panel_spec", json!({"spec": unparsed})),
+        "ParseError"
+    );
+    let odd = "panel_id: shots\ntitle: S\nlayout: 5\ncomponents: nope\n";
+    let (odd, _) = f.call("check_panel_spec", json!({"spec": odd}));
+    assert_eq!(odd["errors"][0]["code"], "ParseError", "{odd}");
+    assert_eq!(
+        f.refused("write_panel_spec", json!({"spec": spec("other")})),
+        "OutOfScope"
+    );
+    let (unwritten, _) = f.call(
+        "write_panel_spec",
+        json!({"spec": "panel_id: shots\ntitle: S\n"}),
+    );
+    assert_eq!(unwritten["written"], false);
+    let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert!(!error, "{written}");
+    assert_eq!(written["path"], ".polywright/panels/shots.yaml");
+    assert!(
+        f.workspace
+            .path()
+            .join(".polywright/panels/shots.yaml")
+            .is_file()
+    );
+    // With nowhere to write it.
+    f.desk(|desk| {
+        desk.panels = vec!["shots".to_owned()];
+        desk.workspace = None;
+    });
+    assert_eq!(
+        f.refused("write_panel_spec", json!({"spec": spec("shots")})),
+        "MutationNotPermitted"
+    );
+    // Or a copy it can't write in.
+    let blocked = tempfile::tempdir().unwrap();
+    std::fs::write(blocked.path().join(".polywright"), "x").unwrap();
+    f.desk(|desk| {
+        desk.panels = vec!["shots".to_owned()];
+        desk.workspace = Some(blocked.path().to_path_buf());
+    });
+    assert_eq!(
+        f.refused("write_panel_spec", json!({"spec": spec("shots")})),
+        "MutationNotPermitted"
+    );
+}
