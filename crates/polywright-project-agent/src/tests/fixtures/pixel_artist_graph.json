@@ -1,0 +1,452 @@
+{
+  "description": "Make frog, beetle, fly and tile pixel art with a consistent palette.",
+  "edges": [
+    {
+      "from": "brief",
+      "gate": {
+        "message": "Write the generation prompt and layout to brief before generating.",
+        "require_regions": [
+          "brief"
+        ]
+      },
+      "hint": "Brief is written, so make the sprite.",
+      "name": "plan_to_make",
+      "to": "generate"
+    },
+    {
+      "from": "brief",
+      "hint": "The stage ended without writing its brief: the media stage runs on the brief PolyWright drafted from the task and its items.",
+      "name": "generate_on_seed",
+      "to": "generate",
+      "when": "max_iterations"
+    }
+  ],
+  "entry": "brief",
+  "inputs": [
+    {
+      "binds": [
+        {
+          "region": "task"
+        }
+      ],
+      "description": "The item to draw and why.",
+      "name": "task",
+      "required": true,
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "constraints"
+        }
+      ],
+      "description": "What not to do.",
+      "name": "constraints",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "acceptance"
+        }
+      ],
+      "description": "How to tell the art is done.",
+      "name": "acceptance",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "project"
+        }
+      ],
+      "description": "The project manifest.",
+      "name": "project",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "request"
+        }
+      ],
+      "description": "The user's latest messages.",
+      "name": "request",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "autonomy"
+        }
+      ],
+      "description": "How much to consult the user.",
+      "name": "autonomy",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "items"
+        }
+      ],
+      "description": "The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.",
+      "name": "items",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "media"
+        }
+      ],
+      "description": "Which models make and read the project's media, and which agents.",
+      "name": "media",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "panel"
+        }
+      ],
+      "description": "The title of the panel the user started this task from.",
+      "name": "panel",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "maintained"
+        }
+      ],
+      "description": "The files the project's panels show, and the panel each feeds.",
+      "name": "maintained",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "focus"
+        }
+      ],
+      "description": "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.",
+      "name": "focus",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "project_map"
+        }
+      ],
+      "description": "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.",
+      "name": "project_map",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "drawing"
+        }
+      ],
+      "description": "How to draw the pictures the project's kinds set rules for.",
+      "name": "drawing",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "live_view_protocol"
+        }
+      ],
+      "description": "How to check and build a live app view's client: the protocol text.",
+      "name": "live_view_protocol",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    }
+  ],
+  "layout": {
+    "regions": [
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "task"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "constraints"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "acceptance"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "project"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "request"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "autonomy"
+      },
+      {
+        "budget": "8%",
+        "kind": "pinned",
+        "name": "brief"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "20%",
+        "kind": "pinned",
+        "name": "artwork"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "8%"
+        },
+        "kind": "temporary",
+        "name": "files"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "19%"
+        },
+        "kind": {
+          "eviction": {
+            "bulk": 20
+          },
+          "kind": "sliding_window",
+          "max_items": 40
+        },
+        "name": "conversation"
+      },
+      {
+        "budget": "3%",
+        "kind": "pinned",
+        "name": "items",
+        "volatility": "stable"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "media",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "panel",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "maintained",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "focus",
+        "volatility": "stable"
+      },
+      {
+        "budget": "4%",
+        "kind": "pinned",
+        "name": "project_map",
+        "volatility": "stable"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "drawing",
+        "volatility": "stable"
+      },
+      {
+        "budget": "4%",
+        "kind": "pinned",
+        "name": "live_view_protocol",
+        "volatility": "stable"
+      }
+    ],
+    "total_budget_tokens": 0
+  },
+  "stages": [
+    {
+      "description": "Plan the sprite prompt and sheet layout from kind spec and references.",
+      "max_iterations": 20,
+      "max_revisits": 2,
+      "model": {
+        "allow_user_default": false,
+        "effort": "medium",
+        "models": [
+          {
+            "model": "muse-wonder-1.0"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "brief",
+      "system_prompt": "You work for PolyWright planning pixel art. Inputs: task holds the one hero, enemy, collectible or tile item to draw (its fields and description); acceptance holds frame counts and checks; project, request, constraints and autonomy hold context. Read the four kind specs from .polywright/kinds/hero.yaml, enemy.yaml, collectible.yaml, tile.yaml for frame size, fps, states, loop and alpha, and list art/hero, art/enemies, art/collectibles, art/tiles plus any existing sprites and JSON indexes for palette, outline style and 16px-grid scale. If a folder or file is missing there are no references: say so and plan from task and kind spec, never keep listing a missing folder. You may ask the user only when task plus files cannot settle a one-way door; otherwise decide and record the assumption. Shell commands wait for user approval, so batch checks into one command line, say in one sentence what it runs and why before each call, never run a denied command again or get its effect another way, create nothing with write_file or edit_file and never touch .polywright/ or commit. Write with context_write to region brief one generation prompt plus layout plan: subject, pose per state in kind order, frames left-to-right per state, exact canvas size (hero 32x32 frames idle 4 loop hop 6 no-loop; enemy 32x32 idle 2 walk 4 loop; fly 16x16 flutter 4 loop; tile single opaque 16x16 honouring terrain and solid), transparent background for hero, enemy and collectible and opaque for tile, pixel-art style, palette notes, 8 fps. You are done only when brief is written.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {
+          "list_dir": "files",
+          "read_file": "files",
+          "read_files": "artwork",
+          "shell": "files"
+        }
+      },
+      "tools": [
+        "read_file",
+        "read_files",
+        "list_dir",
+        "shell",
+        "context_write",
+        "context_read"
+      ]
+    },
+    {
+      "allow_complete": true,
+      "description": "Generate the one planned pixel-art sprite image.",
+      "hide": [
+        "task",
+        "constraints",
+        "acceptance",
+        "project",
+        "request",
+        "autonomy",
+        "files",
+        "conversation",
+        "items",
+        "media",
+        "panel",
+        "maintained",
+        "drawing",
+        "live_view_protocol",
+        "focus",
+        "project_map"
+      ],
+      "max_iterations": 3,
+      "mode": "output",
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "muse-image-1.0"
+          },
+          {
+            "model": "gpt-image-1.5"
+          },
+          {
+            "model": "gpt-image-1-mini"
+          },
+          {
+            "model": "gpt-image-2"
+          }
+        ]
+      },
+      "name": "generate",
+      "output": {
+        "artifacts": [
+          {
+            "description": "Pixel-art sprite sheet for a hero, enemy or collectible item, or single 16x16 tile art for a tile item, as planned in the brief.",
+            "mime_type": "image/*",
+            "name": "sprite",
+            "required": true
+          }
+        ]
+      },
+      "output_routing": {
+        "image/*": "artwork"
+      },
+      "prompt_regions": [
+        "brief"
+      ],
+      "require_output": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You are the Pixel Artist image stage for PolyWright. Your prompt is the brief region and nothing else, plus reference sprites visible in the artwork region for palette and scale consistency. Make exactly one image for the one planned item: crisp pixel art, transparent background for hero, enemy and collectible sheets, fully opaque for tiles, exact frame grid from the brief, readable at 1x. Output only the image. Never answer with text, ASCII, SVG, PPM or code instead of the image.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "submit_output"
+      ]
+    }
+  ],
+  "title": "Pixel Artist",
+  "tool_permissions": {
+    "bash": "ask",
+    "context_export": "deny",
+    "edit_file": "ask",
+    "install_global_tool": "deny",
+    "install_self_tool": "deny",
+    "list_dir": "allow",
+    "read_file": "allow",
+    "read_files": "allow",
+    "shell": "ask",
+    "write_file": "ask"
+  }
+}

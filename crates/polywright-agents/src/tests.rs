@@ -3031,7 +3031,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     let writer = designer_stage(graph, PANEL_WRITER_STAGE);
     assert_eq!(writer["allow_as_worker"], true);
     // A writer starts from a preset, writes and checks through the context
-    // tools, fixes a few rounds at most, and is looked at once.
+    // tools, fixes a few rounds at most, applies its notes, and is looked
+    // at once, and once more after a repair.
     let words = prompt_words(writer);
     for phrase in [
         "Start from the preset the brief names",
@@ -3040,7 +3041,9 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         "`rounds_left` says how many rounds of fixes you have left",
         "items__look_panel",
         "`required` changes come before submitting",
-        "check each is fixed; polish never holds it back",
+        "then call items__look_panel once more",
+        "counts as repaired only when it finds them gone; polish never holds it back",
+        "apply each that fits the brief, with the edit its `suggestions` hold",
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
     }

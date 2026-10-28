@@ -875,3 +875,64 @@ fn a_panel_update_declined_is_not_offered_again() {
     assert_eq!(h.rig.backend.started().len(), 1, "only the coder ran");
     h.stop();
 }
+
+#[test]
+fn a_tile_map_planned_as_a_stub_is_laid_out_by_the_agent_that_makes_it() {
+    // Live run 5: the planner wrote the level's tile map as its size alone,
+    // and it was saved as the level's map, with no cells.
+    let (mut h, _, planner) = planning("autonomous");
+    let level: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "tilemap"
+accepts = ["application/json"]
+description = "Tile map layout for this level, laid out on a tile grid."
+[layout]
+folder = "levels"
+file = "{id}-{slot}.{ext}"
+"#,
+    )
+    .unwrap();
+    h.rig.store.inner.save_kind(&level).unwrap();
+    let mut designer = super::routing::mine("level-designer", Vec::new(), false);
+    designer.produces = vec![polywright_core::kind::KindRef {
+        kind: level.id.clone(),
+        slot: Some("tilemap".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&designer).unwrap();
+    let plan = json!({
+        "summary": "One pond level.",
+        "items": [{"kind": "level", "item": "pond-hop",
+                   "text": {"slot": "tilemap",
+                            "content": "{\"tile_size\":16,\"width\":20,\"height\":11}"}}]
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    let request = started(&h, &media);
+    assert_eq!(request.specialist, "level-designer");
+    assert_eq!(request.constraints, [crate::data_parts::WHOLE_DATA]);
+    assert_eq!(
+        request.acceptance,
+        ["The item's tilemap part is written whole: every cell filled"]
+    );
+    assert!(
+        request
+            .instructions
+            .starts_with("Lay out level/pond-hop's tilemap whole"),
+        "{}",
+        request.instructions
+    );
+    assert!(request.instructions.contains("has no cells"));
+    // The stub was never saved as the level's map.
+    let saved = h
+        .rig
+        .store
+        .inner
+        .load_item(&ItemKey::parse("level/pond-hop").unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(saved.parts.is_empty(), "{:?}", saved.parts);
+    h.stop();
+}

@@ -120,6 +120,8 @@ fn ask(work: &Path, id: &str, hash: &str) {
         title: id.to_string(),
         description: String::new(),
         brief: String::new(),
+        round: 1,
+        repairing: Vec::new(),
     };
     let dir = work.join(LOOK_DIR);
     std::fs::create_dir_all(&dir).unwrap();

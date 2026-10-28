@@ -55,6 +55,7 @@ pub mod context_mcp;
 mod context_regions;
 mod conversation;
 mod creator;
+mod data_parts;
 mod declared;
 mod declined;
 mod deeper;

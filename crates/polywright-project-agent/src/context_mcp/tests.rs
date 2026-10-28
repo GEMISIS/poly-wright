@@ -332,7 +332,7 @@ fn reads_describe_find_and_pin_what_the_run_saw() {
     assert_eq!(desk.fed.get("character/mira"), Some(&1), "pinned");
     assert_eq!(
         f.refused("read_item", json!({"item": "nope"})),
-        "BindingUnresolvable"
+        "SchemaViolation"
     );
     assert_eq!(
         f.refused("read_item", json!({"item": "shot/ghost"})),
@@ -771,6 +771,21 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
     assert_eq!(unwritten["written"], false, "{unwritten}");
     assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
+    // Every answer with notes says to apply them: after its own next step,
+    // or as the only one. Live run 5's writers were told only "make the
+    // suggested edits", and left the notes beside them.
+    assert_eq!(noted["next"], APPLY_NOTES, "{noted}");
+    assert_eq!(written["next"], APPLY_NOTES, "{written}");
+    let next = unwritten["next"].as_str().unwrap();
+    assert!(
+        next.starts_with("Make exactly the suggested edits"),
+        "{next}"
+    );
+    assert!(next.ends_with(ALSO_NOTES), "{next}");
+    assert!(
+        checked.get("next").is_none(),
+        "no notes, nothing to say: {checked}"
+    );
     // A string with `: ` left unquoted is told to quote it.
     let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
     let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
@@ -933,7 +948,36 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
         json!(["empty: show the shots."]),
         "{fixed}"
     );
-    assert_eq!(fixed["next"], REPAIRED);
+    assert_eq!(fixed["next"], LOOK_AGAIN);
+    // Looked at once more and still blocked: what is left stays flagged.
+    let fixed_text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
+    let mut second = repair.clone();
+    second.hash = panel_hash(&fixed_text);
+    second.round = 2;
+    look_desk::write_verdict(work, "shots", &second);
+    let third = spec("shots").replace("title: Shots", "title: Every shot");
+    let (third, _) = f.call("write_panel_spec", json!({"spec": third}));
+    assert_eq!(
+        third["flagged"],
+        json!(["empty: show the shots."]),
+        "{third}"
+    );
+    assert_eq!(third["next"], FLAGGED);
+    let (spent, _) = f.call(LOOK_TOOL, args.clone());
+    assert_eq!(spent["looked"], false, "{spent}");
+    assert_eq!(spent["why"], LOOKED_ENOUGH);
+    assert_eq!(spent["flagged"], json!(["empty: show the shots."]));
+    // A second look that found nothing: repaired, nothing more said.
+    second.judged = look_desk::Judged::Good;
+    second.problems.clear();
+    look_desk::write_verdict(work, "shots", &second);
+    let (good, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert!(
+        good.get("flagged").is_none() && good.get("next").is_none(),
+        "{good}"
+    );
+    let (spent, _) = f.call(LOOK_TOOL, args.clone());
+    assert!(spent.get("flagged").is_none(), "{spent}");
     // A file that isn't a panel says so.
     std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
     let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
@@ -1171,4 +1215,127 @@ fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
     let args = json!({"panel": "../../x"});
     assert_eq!(f.refused(LOOK_TOOL, args), "SchemaViolation");
     assert!(!f.workspace.path().join("x.request.json").exists());
+}
+
+#[test]
+fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_refused() {
+    // Live run 5's writers sent the kind as an object written as a string,
+    // `{"kind": "{\"id\": \"agent\"}"}`, and got `[]` back, silently.
+    let f = fixture();
+    f.desk(|_| {});
+    let keys = |found: &Value| -> Vec<String> {
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found["key"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for kind in [
+        json!("{\"id\": \"character\"}"),
+        json!({"id": "character"}),
+        json!({"kind": "character"}),
+        json!("character"),
+    ] {
+        let (found, error) = f.call("find_items", json!({"kind": kind, "limit": 10}));
+        assert!(!error, "{found}");
+        assert_eq!(keys(&found), ["character/mira"], "{kind}");
+    }
+    // One item, named any way a writer names it.
+    for args in [
+        json!({"kind": "character", "id": "mira"}),
+        json!({"kind": "character/mira"}),
+        json!({"item": "character/mira"}),
+        json!({"item": {"kind": "character", "id": "mira"}}),
+        json!({"kind": "{\"kind\": \"character\", \"id\": \"mira\"}"}),
+        json!({"id": "character/mira"}),
+    ] {
+        let (found, error) = f.call("find_items", args.clone());
+        assert!(!error, "{args}: {found}");
+        assert_eq!(keys(&found), ["character/mira"], "{args}");
+    }
+    // Never an empty list for what can't be found or read.
+    let refused = |args: Value| {
+        let (value, error) = f.call("find_items", args.clone());
+        assert!(error, "{args}: {value}");
+        value["error"].clone()
+    };
+    assert_eq!(
+        refused(json!({"item": "Bad Kind/x"}))["code"],
+        "BindingUnresolvable"
+    );
+    assert_eq!(
+        refused(json!({"item": "ghost/x"}))["message"],
+        "there is no kind \"ghost\": describe_registry lists the kinds"
+    );
+    for bad in [json!({"kind": "a/b", "id": "c"}), json!({"id": 3})] {
+        assert_eq!(refused(bad.clone())["code"], "SchemaViolation", "{bad}");
+    }
+    let (typed, error) = f.call("read_item", json!({"item": 3}));
+    assert!(error, "{typed}");
+    assert_eq!(typed["error"]["code"], "SchemaViolation");
+    let (unparsed, error) = f.call("read_item", json!({"item": "Bad Kind/x"}));
+    assert!(error, "{unparsed}");
+    assert_eq!(unparsed["error"]["code"], "BindingUnresolvable");
+    let missing = refused(json!({"kind": "character", "id": "ghost"}));
+    assert_eq!(missing["code"], "BindingUnresolvable");
+    assert_eq!(missing["message"], "there is no item character/ghost");
+    let unknown = refused(json!({"kind": "{\"id\": \"file-ish\"}"}));
+    assert_eq!(
+        unknown["message"],
+        "there is no kind \"file-ish\": describe_registry lists the kinds"
+    );
+    let stray = refused(json!({"kind": "character", "ids": ["mira"]}));
+    assert_eq!(stray["code"], "SchemaViolation");
+    assert!(
+        stray["message"].as_str().unwrap().contains("not ids"),
+        "{stray}"
+    );
+    for bad in [
+        json!({"kind": 3}),
+        json!({"kind": ""}),
+        json!({"kind": "character/"}),
+        json!({"kind": "{not json"}),
+        json!({"kind": {"name": "x"}}),
+        json!({"item": {"kind": "a/b", "id": "c"}}),
+    ] {
+        let error = refused(bad.clone());
+        assert_eq!(error["code"], "SchemaViolation", "{bad}");
+        assert!(
+            error["message"].as_str().unwrap().contains("\"kind/id\""),
+            "{bad}: {error}"
+        );
+    }
+    let typed = refused(json!({"limit": "x"}));
+    assert!(
+        typed["message"]
+            .as_str()
+            .unwrap()
+            .contains("find_items takes")
+    );
+    assert_eq!(refused(json!([1]))["code"], "SchemaViolation");
+    // read_item takes the same forms.
+    for args in [
+        json!({"item": {"kind": "character", "id": "mira"}}),
+        json!({"kind": "character", "id": "mira"}),
+        json!({"item": "{\"kind\": \"character\", \"id\": \"mira\"}"}),
+    ] {
+        let (read, error) = f.call("read_item", args.clone());
+        assert!(!error, "{args}: {read}");
+        assert_eq!(read["item"]["key"], "character/mira", "{args}");
+    }
+    let (kind_only, error) = f.call("read_item", json!({"item": {"id": "character"}}));
+    assert!(error);
+    assert!(
+        kind_only["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("item names the kind character, not one item"),
+        "{kind_only}"
+    );
+    // Without the project's kinds, a search fails rather than finds nothing.
+    std::fs::remove_dir_all(f.root().join(".polywright/kinds")).unwrap();
+    std::fs::write(f.root().join(".polywright/kinds"), "not a folder").unwrap();
+    let (broken, error) = f.call("find_items", json!({"kind": "character"}));
+    assert!(error, "{broken}");
 }

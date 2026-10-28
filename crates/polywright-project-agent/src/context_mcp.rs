@@ -400,15 +400,15 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     }
     let outcome = match name {
         "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
-        "find_items" => parse::<FindQuery>(args)
-            .and_then(|query| run.store.find_items(&query).map(answered).map_err(failed)),
+        "find_items" => find_items(&run, args),
         "read_item" => read_item(&mut run, args),
         "read_asset" => read_asset(&run, args),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
             let mut answer = json!({"errors": checked.errors});
             with_notes(&mut answer, checked.notes);
-            answered(Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean))
+            let answer = Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean);
+            answered(notes_next(answer))
         }),
         "write_panel_spec" => write_panel(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
@@ -444,7 +444,7 @@ fn string(args: &Value, field: &str) -> Result<String, PanelError> {
 
 /// read_item: the item as a view sees it, with its version pinned.
 fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
-    let key = string(args, "item")?;
+    let key = item_arg(args)?;
     let parsed = ItemKey::parse(&key)
         .map_err(|message| PanelError::new(ErrorCode::BindingUnresolvable, message))?;
     // Both read the project's kinds, so a project that can't be read fails
@@ -469,6 +469,166 @@ fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
     Ok(answered(
         json!({"item": item, "annotations": record.annotations}),
     ))
+}
+
+/// The forms an item is named in, said when one isn't.
+pub(crate) const ITEM_FORMS: &str = "an item as \"kind/id\" (\"level/pond-hop\") or \
+    {\"kind\": \"level\", \"id\": \"pond-hop\"}";
+
+/// The fields find_items takes.
+const FIND_FIELDS: [&str; 6] = ["kind", "identity", "name_like", "sha256", "limit", "item"];
+
+/// What a `kind` or `item` argument names.
+#[derive(Debug, PartialEq, Eq)]
+enum Named {
+    /// A kind, by id.
+    Kind(String),
+    /// One item, as `kind/id`.
+    Item(String),
+}
+
+/// What `value` names: a kind (`"level"`, `{"id": "level"}`), or one item
+/// (`"level/pond-hop"`, `{"kind": "level", "id": "pond-hop"}`), also when
+/// it is that object written as a string, as writers send it. Anything
+/// else is refused with the forms it takes, never read as nothing.
+fn named(value: &Value, field: &str) -> Result<Named, PanelError> {
+    let refused = || {
+        PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("{field} must name a kind (\"level\") or {ITEM_FORMS}"),
+        )
+        .actual(value.to_string())
+    };
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::trim);
+    match value {
+        Value::String(raw) => {
+            let raw = raw.trim();
+            if raw.starts_with('{') {
+                let inner: Value = serde_json::from_str(raw).map_err(|_| refused())?;
+                return named(&inner, field);
+            }
+            match raw.split_once('/') {
+                _ if raw.is_empty() => Err(refused()),
+                Some((kind, id)) if !kind.is_empty() && !id.is_empty() => {
+                    Ok(Named::Item(raw.to_owned()))
+                }
+                Some(_) => Err(refused()),
+                None => Ok(Named::Kind(raw.to_owned())),
+            }
+        }
+        Value::Object(_) => match (text("kind"), text("id")) {
+            (Some(kind), Some(id)) if !kind.contains('/') => {
+                named(&Value::String(format!("{kind}/{id}")), field)
+            }
+            (Some(kind), None) | (None, Some(kind)) if !kind.contains('/') => {
+                named(&Value::String(kind.to_owned()), field)
+            }
+            _ => Err(refused()),
+        },
+        _ => Err(refused()),
+    }
+}
+
+/// The item `args` names: its `item` (in any of [`ITEM_FORMS`]), else its
+/// own `kind` and `id`.
+fn item_arg(args: &Value) -> Result<String, PanelError> {
+    let given = match args.get("item") {
+        Some(item) => item,
+        None if args.get("kind").is_some() && args.get("id").is_some() => args,
+        None => {
+            return Err(PanelError::new(
+                ErrorCode::SchemaViolation,
+                format!("item is required: {ITEM_FORMS}"),
+            ));
+        }
+    };
+    match named(given, "item")? {
+        Named::Item(key) => Ok(key),
+        Named::Kind(kind) => Err(PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("item names the kind {kind}, not one item: {ITEM_FORMS}"),
+        )),
+    }
+}
+
+/// find_items: the items `args` asks for. Its kind may come as an object
+/// or that object written as a string (`"{\"id\": \"level\"}"`, as live
+/// run 5's writers sent it), and one item may be named (`item`, or `kind`
+/// and `id`, or a `kind/id` kind). A field it doesn't take, a kind the
+/// project hasn't and an item that isn't there are refused with the form
+/// it takes, so a malformed search never answers with an empty list.
+fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
+    let mut args = args.clone();
+    let fields = args.as_object_mut().ok_or_else(|| {
+        PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!("find_items takes an object of {}", FIND_FIELDS.join(", ")),
+        )
+    })?;
+    let id = fields.remove("id");
+    if let Some(unknown) = fields
+        .keys()
+        .find(|key| !FIND_FIELDS.contains(&key.as_str()))
+    {
+        return Err(PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!(
+                "find_items takes {}, not {unknown}; name one item as item: {ITEM_FORMS}",
+                FIND_FIELDS.join(", ")
+            ),
+        ));
+    }
+    let item = fields.remove("item");
+    let kind = fields.remove("kind");
+    let asked = match (item, kind, id) {
+        (Some(item), _, _) => Some(named(&item, "item")?),
+        (None, Some(kind), Some(id)) => Some(named(&json!({"kind": kind, "id": id}), "kind")?),
+        (None, Some(kind), None) => Some(named(&kind, "kind")?),
+        (None, None, Some(id)) => Some(named(&id, "id")?),
+        (None, None, None) => None,
+    };
+    let mut query = parse::<FindQuery>(&args).map_err(|error| {
+        PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!(
+                "{} (find_items takes {})",
+                error.message,
+                FIND_FIELDS.join(", ")
+            ),
+        )
+    })?;
+    let catalog = run.store.catalog().map_err(failed)?;
+    let known = |kind: &str| match catalog.get(kind) {
+        Some(_) => Ok(kind.to_owned()),
+        None => Err(PanelError::new(
+            ErrorCode::BindingUnresolvable,
+            format!("there is no kind {kind:?}: describe_registry lists the kinds"),
+        )),
+    };
+    let key = match asked {
+        Some(Named::Kind(kind)) => {
+            query.kind = Some(known(&kind)?);
+            None
+        }
+        Some(Named::Item(key)) => {
+            let parsed = ItemKey::parse(&key)
+                .map_err(|message| PanelError::new(ErrorCode::BindingUnresolvable, message))?;
+            query.kind = Some(known(parsed.kind.as_str())?);
+            Some(key)
+        }
+        None => None,
+    };
+    let mut found = run.store.find_items(&query).map_err(failed)?;
+    if let Some(key) = key {
+        found.retain(|found| found.key == key);
+        if found.is_empty() {
+            return Err(PanelError::new(
+                ErrorCode::BindingUnresolvable,
+                format!("there is no item {key}"),
+            ));
+        }
+    }
+    Ok(answered(found))
 }
 
 /// read_asset: the composite as a PNG picture, or the layer stack.
@@ -722,6 +882,30 @@ fn with_notes(answer: &mut Value, notes: Vec<PanelError>) {
     }
 }
 
+/// What an answer with notes and nothing else to do next says to do.
+pub(crate) const APPLY_NOTES: &str = "It works. Apply each of `notes` that fits the brief, with \
+    the edit its `suggestions` hold, in one more write; one that doesn't fit, leave and say why \
+    in your reply.";
+
+/// What an answer with notes adds to what it says to do next.
+pub(crate) const ALSO_NOTES: &str = " In the same write, apply each of `notes` that fits the \
+    brief, with the edit its `suggestions` hold.";
+
+/// `answer`, saying in `next` to apply its notes, when it has any: its
+/// own next step first, when it has one. A writer told only "make the
+/// suggested edits" left the notes beside them untouched.
+fn notes_next(mut answer: Value) -> Value {
+    if answer.get("notes").is_none() {
+        return answer;
+    }
+    let next = match answer["next"].as_str() {
+        Some(next) => format!("{next}{ALSO_NOTES}"),
+        None => APPLY_NOTES.to_owned(),
+    };
+    answer["next"] = json!(next);
+    answer
+}
+
 /// What a panel spec in `args` checks to: the panel it is, its problems
 /// and its notes.
 fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
@@ -843,9 +1027,8 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     if !errors.is_empty() {
         let mut answer = json!({"written": false, "errors": errors});
         with_notes(&mut answer, notes);
-        return Ok(answered(
-            Rounds::new(run.staged.dir()).answer(&file.id, answer, false),
-        ));
+        let answer = Rounds::new(run.staged.dir()).answer(&file.id, answer, false);
+        return Ok(answered(notes_next(answer)));
     }
     let path =
         polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
@@ -859,7 +1042,7 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     // Written just now: gone since, it reads as nothing a look judged.
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     with_look(&mut answer, root, &file.id, &text);
-    Ok(answered(answer))
+    Ok(answered(notes_next(answer)))
 }
 
 /// look_panel: have the panel the run wrote drawn and judged, and wait up
@@ -888,10 +1071,17 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
         title: file.title,
         description: file.description,
         brief: args["brief"].as_str().unwrap_or_default().to_owned(),
+        round: 0,
+        repairing: Vec::new(),
     };
     Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
         Looked::Skipped => {
-            answered(json!({"looked": false, "why": "it was looked at once already"}))
+            let mut answer = json!({"looked": false, "why": LOOKED_ENOUGH});
+            if let Some(left) = look_desk::unrepaired(root, &id) {
+                answer["flagged"] = json!(left);
+                answer["next"] = json!(FLAGGED);
+            }
+            answered(answer)
         }
         Looked::Verdict(verdict) => {
             let required = verdict.problems.clone();
@@ -906,29 +1096,58 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
 }
 
 /// What a look that found problems says to do next.
-pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in     `required`, then write the panel again with items__write_panel_spec. It is not looked at     again. A panel submitted as it was judged is added flagged as unrepaired.";
+pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in \
+    `required`, write the panel again with items__write_panel_spec, then call \
+    items__look_panel once more. That look checks each of them again, once: the panel counts \
+    as repaired only when it finds them gone. A panel submitted with them is added flagged as \
+    unrepaired.";
 
 /// What a write says when the panel it wrote is still the one a look found
 /// problems in.
-pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in:     make each change in `required` and write it again before you submit.";
+pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in: \
+    make each change in `required` and write it again before you submit.";
 
 /// What a write says once a panel a look found problems in is written
-/// again.
-pub(crate) const REPAIRED: &str = "Written again after its look: check that each of the     look's problems in `repaired` is fixed, then submit.";
+/// again, and may be looked at once more.
+pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__look_panel once \
+    more. It checks each problem in `repaired` again, and the panel counts as repaired only \
+    when none is left.";
+
+/// What a write says once a panel's looks are spent and its last one found
+/// problems.
+pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
+    panel, which is added flagged as unrepaired. Submit it.";
+
+/// What a look at a panel whose looks are spent says.
+pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is";
 
 /// `answer`, a clean write of the panel `id` in `root` as `text`, with what
-/// its look asked: the problems still required when this is the file the
-/// look judged, else the ones this write was to repair.
+/// its looks asked: the problems still required when this is the file a
+/// look judged; the ones to check with one more look when its look found
+/// some and may look again; else what stays flagged.
 fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
-    if let Some(required) = look_desk::unrepaired(root, id, text) {
-        answer["required"] = json!(required);
+    let Some(verdict) = look_desk::read_verdict(root, id) else {
+        return;
+    };
+    let Some(left) = verdict.left() else {
+        return;
+    };
+    if verdict.hash == panel_hash(text) {
+        answer["required"] = json!(left);
         answer["next"] = json!(STILL_BLOCKED);
         return;
     }
-    let verdict = look_desk::read_verdict(root, id);
-    if let Some(verdict) = verdict.filter(|verdict| verdict.judged == look_desk::Judged::Repair) {
-        answer["repaired"] = json!(verdict.problems);
-        answer["next"] = json!(REPAIRED);
+    let again =
+        verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
+    match again {
+        true => {
+            answer["repaired"] = json!(left);
+            answer["next"] = json!(LOOK_AGAIN);
+        }
+        false => {
+            answer["flagged"] = json!(left);
+            answer["next"] = json!(FLAGGED);
+        }
     }
 }
 

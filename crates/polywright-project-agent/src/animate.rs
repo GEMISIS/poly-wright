@@ -23,7 +23,12 @@
 //! the key pose and the latest frame before the next one to `reference`
 //! (`context_attach`, by key, so each round replaces the last) and writes
 //! the next frame's brief; its image stage draws from those alone; its keep
-//! stage exports the frame. Gates allow a retry for each frame, and a stage
+//! stage exports the frame. Only the plan, the one open step, runs on the
+//! design's text model; every other text step is defined in full by its
+//! prompt and runs on Spark ([`step_model`]), sees no picture and none of
+//! the task's context beyond what it needs, and starts its turn afresh, so
+//! a frame costs two small steps and its picture, never a re-read of the
+//! whole task. Gates allow a retry for each frame, and a stage
 //! cut off at its limit moves on rather than failing the worker, so a short
 //! state is reported, never lost. Redrawing one state or one frame keeps
 //! the part's key pose, which PolyWright puts in the staging folder before
@@ -153,6 +158,16 @@ fn hidden(regions: &[Value], keep: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The model a defined step runs on: Spark at low effort. Each of these
+/// steps (save a picture, hand out the states, attach a frame's references
+/// and copy its pose into the brief) is small and fully described by its
+/// prompt, and the frame loop runs them once a frame, so they never run on
+/// the design's planning model; only the plan, the one open step, does.
+fn step_model() -> Value {
+    json!({"models": [{"model": polywright_agents::MUSE_MODEL}],
+           "allow_user_default": false, "effort": "low"})
+}
+
 /// The routing every stage that calls tools has.
 fn routing() -> Value {
     json!({"default_region": "conversation", "keep_results": true, "tool_regions": {}})
@@ -265,7 +280,6 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": "key_pose",
             "description": "Draw the key pose every frame keeps to",
-
             "model": image,
             "max_iterations": 3,
             "prompt_regions": ["brief"],
@@ -276,8 +290,9 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": "keep_key",
             "description": "Save the key pose for the frames",
-
-            "model": text,
+            "model": step_model(),
+            "hide": hidden(&regions, &["conversation"]),
+            "reset": ["conversation"],
             "tools": ["context_list", "context_export"],
             "max_iterations": 6,
             "tool_routing": routing(),
@@ -311,7 +326,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     stages.push(json!({
         "name": "states",
         "description": "Draw each state's frames, one worker a state",
-        "model": text,
+        "model": step_model(),
+        "hide": hidden(&regions, &[ANIMATION, "poses", "conversation"]),
         "mode": {"fan_out": {
             "stage": "states",
             "workers_available": workers,
@@ -348,8 +364,9 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": load,
             "description": format!("Load the key pose and the frame before the next {} frame", state.name),
-
-            "model": text,
+            "model": step_model(),
+            "hide": hidden(&regions, &["task", "conversation"]),
+            "reset": ["conversation"],
             "allow_as_worker": true,
             "tools": ["list_dir", "context_attach", "context_write"],
             "max_iterations": 8,
@@ -372,7 +389,6 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": draw,
             "description": format!("Draw the next {} frame from the key pose and the frame before", state.name),
-
             "model": image,
             "max_iterations": 3,
             "max_revisits": rounds,
@@ -384,8 +400,9 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": keep,
             "description": format!("Save the {} frame just drawn", state.name),
-
-            "model": text,
+            "model": step_model(),
+            "hide": hidden(&regions, &["conversation"]),
+            "reset": ["conversation"],
             "tools": ["list_dir", "context_list", "context_export"],
             "max_iterations": 10,
             "max_revisits": rounds,
@@ -403,8 +420,9 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         stages.push(json!({
             "name": done,
             "description": format!("Say which {} frames were saved", state.name),
-
-            "model": text,
+            "model": step_model(),
+            "hide": hidden(&regions, &["conversation"]),
+            "reset": ["conversation"],
             "mode": "output",
             "tools": ["list_dir", "submit_output"],
             "max_iterations": 4,
@@ -460,7 +478,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     stages.push(json!({
         "name": "report",
         "description": "Report the frames drawn",
-        "model": text,
+        "model": step_model(),
+        "hide": hidden(&regions, &["worker_results", "conversation"]),
         "mode": "output",
         "tools": ["submit_output"],
         "max_iterations": 4,
