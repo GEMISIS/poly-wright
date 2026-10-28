@@ -16,6 +16,9 @@
 //!   its model from the `brief` alone, hides every input PolyWright
 //!   declares, and is entered only through a gated edge, so a planning stage
 //!   that failed never renders from nothing.
+//! - **Routes by kind** ([`route_by_kind`]): media stages for different
+//!   kinds designed one after another branch from their planning stage by
+//!   the task instead, so a task for one kind never makes another's.
 //! - **Purposes** ([`assign_purposes`]): what each media-making stage's
 //!   media is for, from the design's needs, the kinds' slots, the words of
 //!   the stage's own name and description, or (for a lone media stage) the
@@ -34,6 +37,7 @@ use serde_json::{Map, Value, json};
 use crate::regions::DECLARED_INPUTS;
 
 mod needs;
+mod routes;
 mod wiring;
 
 pub(crate) use needs::own_needs;
@@ -759,6 +763,22 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
     changed |= gate_edges(graph, &names, &briefed);
     let gated = crate::brief::gated(graph);
     changed | crate::brief::fall_back(graph, &gated)
+}
+
+/// Branch `graph` by the task where one of its media stages leads straight
+/// on to another making a different one of `produces`'s kinds of
+/// `catalog` ([`routes`]); a line for each branch made.
+pub(crate) fn route_by_kind(
+    graph: &mut Value,
+    (produces, catalog): (&[KindRef], &KindCatalog),
+    registry: &MimeRegistry,
+) -> Vec<String> {
+    let makers: Vec<String> = stage_needs(graph, registry)
+        .into_iter()
+        .filter(|need| !need.writes.is_empty())
+        .map(|need| need.stage)
+        .collect();
+    routes::route_by_kind(graph, &makers, (produces, catalog))
 }
 
 /// The regions that carry the brief of the stage at `at` in `graph`, of

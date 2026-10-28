@@ -171,3 +171,41 @@ fn the_desk_watcher_answers_design_checks_for_the_run_it_was_given() {
     let verdict: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(verdict["ok"], false);
 }
+
+#[test]
+fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
+    // Live run 6: the Sprite Artist's brief led to the character sheets,
+    // which led to the tiles, so a tile set's task drew a character sheet.
+    let rig = Rig::new(Vec::new());
+    for kind in crate::pieces::tests::hop_kinds() {
+        use polywright_context::testing::Seed as _;
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let agent = crate::pieces::tests::sprite_artist();
+    let design = json!({
+        "id": agent.id,
+        "name": agent.name,
+        "description": agent.description,
+        "read_only": false,
+        "produces": agent.produces,
+        "graph": agent.graph,
+    });
+    let (args, id) = asked();
+    let drafted = unit
+        .service
+        .drafted(&args, id.as_deref(), &design.to_string())
+        .unwrap_or_else(|_| panic!("the design is read"));
+    let edges = drafted.specialist.graph["edges"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let leads = |from: &str, to: &str| {
+        edges
+            .iter()
+            .any(|edge| edge["from"] == from && edge["to"] == to && edge.get("when").is_none())
+    };
+    assert!(!leads("make_character_sheets", "make_tiles"));
+    assert!(leads("brief_and_style", "make_tiles"));
+    assert!(leads("make_character_sheets", "deliver"));
+}

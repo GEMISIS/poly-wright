@@ -285,6 +285,9 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
+        for note in repair::route_by_kind(&mut graph, (&produces, &kinds), &registry) {
+            tracing::info!(%note, "routed the agent creator's graph by the task");
+        }
         crate::self_check::ask(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);

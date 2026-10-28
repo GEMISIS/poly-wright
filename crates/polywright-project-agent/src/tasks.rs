@@ -526,16 +526,9 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
-        // An agent that draws an animated part runs the frames' graph,
-        // built from its design; its poses may be the plan's to work out.
-        // One that fills a part of several still pictures runs the pieces'
-        // graph, a file a piece, and none of its design's picture stages.
-        let plan = handed.plan.as_ref();
-        let frames = plan.and_then(|plan| plan.animation.as_ref());
-        let pieces = plan.and_then(|plan| plan.pieces.as_ref());
-        let built = frames
-            .and_then(|job| crate::animate::graph(&graph, job))
-            .or_else(|| pieces.and_then(|job| crate::pieces::graph(&graph, job)));
+        // An agent drawing a job's frames or pieces runs the job's graph.
+        let built = crate::job_graph::for_plan(&graph, handed.plan.as_ref());
+        let replaced = built.is_some();
         if let Some(built) = built {
             graph = built;
         }
@@ -546,6 +539,12 @@ impl Service {
             // kept a dialogue, and a gated brief is seeded before the
             // context is declared, so the brief's input binds its region.
             crate::regions::keep_dialogue(&mut graph);
+            // And its media stages for different kinds may run one after
+            // another: they branch by the task, as a new design's do.
+            if let (false, Ok((catalog, registry))) = (replaced, self.kinds()) {
+                let made = (specialist.produces.as_slice(), &catalog);
+                crate::repair::route_by_kind(&mut graph, made, &registry);
+            }
             self.seed_briefs(&args, &mut graph, &mut context);
             // It works on the model through its context tools, fed and
             // fenced by its desk.

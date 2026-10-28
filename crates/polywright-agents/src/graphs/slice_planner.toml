@@ -124,7 +124,10 @@ anything: PolyWright shows them the plan and its cost.
 1. Which items it needs: one or two of each kind in `kinds` that the
    slice uses, with real field values that fit each kind's fields (a
    number in its range, an option from its list), never placeholders or
-   zeros. Links go to items made before them. A data part of an item
+   zeros. A tile set's item names its tiles in order in a `tile_names`
+   field (short names such as "grass-top"): each tile is drawn and labelled
+   by its name, a level's tile map names its cells by them, and its tiles'
+   media has one unit per name. Links go to items made before them. A data part of an item
    (JSON or text, such as a level's tile map) that an agent in `kinds`
    makes is a piece of media for that agent (a level's layout for the
    level designer), with "every cell filled" in what it makes. Only a short
@@ -184,7 +187,8 @@ Hand back the slice from `outline`, as one JSON object (submit_output):
   approving it.
 - items: each item, in order, as {"kind", "item", "fields", "links",
   "text"}: kind as `kinds` names it, item its id (lowercase letters,
-  digits and dashes), fields its values by field name, links as [{"name",
+  digits and dashes), fields its values by field name (a tile set's
+  `tile_names` too), links as [{"name",
   "items": ["kind/id"]}] to items listed before it, text as {"slot",
   "content"} for a data or text part written whole, such as a level's
   tile map as its JSON with every cell (leave it out otherwise, and

@@ -5,7 +5,23 @@
 //! and the models of, and replaces the rest of with small, well-defined
 //! steps of its own.
 
+use polywright_core::task::ItemPlan;
 use serde_json::{Value, json};
+
+/// The graph a task on `plan` runs instead of the agent's `design`, when
+/// it draws a job: an animated part's frames, whose poses may be the
+/// plan's to work out ([`crate::animate::graph`]), or a part's still
+/// pieces, a file a piece, with none of the design's picture stages
+/// ([`crate::pieces::graph`]). `None` when it draws none, or the design
+/// can't be built from.
+pub(crate) fn for_plan(design: &Value, plan: Option<&ItemPlan>) -> Option<Value> {
+    let plan = plan?;
+    let frames = plan.animation.as_ref();
+    let pieces = plan.pieces.as_ref();
+    frames
+        .and_then(|job| crate::animate::graph(design, job))
+        .or_else(|| pieces.and_then(|job| crate::pieces::graph(design, job)))
+}
 
 /// A declared text stage's model. A job's graph cannot invent a model
 /// choice the blueprint did not make.

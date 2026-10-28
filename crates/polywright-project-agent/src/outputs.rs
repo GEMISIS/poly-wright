@@ -28,6 +28,11 @@
 //! of its own, so such a picture is kept as PNG, cut out of its background,
 //! trimmed and scaled to the size ([`cutout`]).
 //!
+//! An animated part's frames ([`crate::animate`]) and a part's still
+//! pieces ([`crate::pieces`]) are handed back in staging folders of their
+//! own, and land as their jobs planned them: the frames as the part's
+//! sheet and index, each piece at its file, in the pieces' order.
+//!
 //! A new item is named after what its output is of: the name the run gave
 //! the file, else the subject of the request, else the kind, and never the
 //! dispatch's title, which names a button rather than a thing

@@ -141,3 +141,48 @@ fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
     assert!(!root.join(".pw-pieces").exists());
     h.stop();
 }
+
+#[test]
+fn a_saved_design_making_two_kinds_one_after_another_branches_when_it_runs() {
+    // A task for a part of one still picture draws with the design's own
+    // stages: those of live run 6's Sprite Artist, saved before the rule,
+    // branch by the task.
+    let args = json!({
+        "specialist": "sprite-artist",
+        "title": "Draw the tile sheet",
+        "task": "Draw the pond tiles as one sheet",
+        "target": "tileset/pond-tiles"
+    });
+    let rig = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
+        reply("Started."),
+    ])
+    .settings(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    });
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].many = false;
+    for kind in kinds {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    rig.store.inner.save_specialist(&sprite_artist()).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), muse_image()]));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Draw the tile sheet");
+    h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let edges = request.graph["edges"].as_array().unwrap();
+    let leads = |from: &str, to: &str| {
+        let plain = |edge: &&serde_json::Value| edge.get("when").is_none();
+        edges
+            .iter()
+            .filter(plain)
+            .any(|edge| edge["from"] == from && edge["to"] == to)
+    };
+    assert!(!leads("make_character_sheets", "make_tiles"));
+    assert!(leads("brief_and_style", "make_character_sheets"));
+    assert!(leads("brief_and_style", "make_tiles"));
+    h.stop();
+}

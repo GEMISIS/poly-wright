@@ -634,6 +634,15 @@ same. Build it as Leviath runs media:
   planning stage's model plans the key pose and every frame's pose once a
   part; each frame then runs as a short step on Spark that copies its
   pose into a small brief, so never design a loop of your own over frames.
+- A produced kind whose slot keeps several pictures (many: a tile set's
+  tiles): the same two stages. For a task on one item's part, PolyWright
+  draws each piece on your picture stage's model, one picture a file, so
+  never design a loop of your own over pieces.
+- Several produced kinds, each with its own media stage: branch from the
+  planning stage, one edge to each media stage, each hinted with the kind it
+  makes ("The task is for a tile set's tiles"), each going on to the check
+  or report. Never run one kind's media stage into another's: a task for
+  one kind would make both.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
 
