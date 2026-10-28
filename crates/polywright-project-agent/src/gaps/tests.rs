@@ -430,6 +430,7 @@ title: Dash
 layout: main
 header:
   - controllers: [{ pack: ctl.invoke, agent: artist }, { pack: ctl.run, command: command/test }]
+  - controllers: [ctl.run]
 components:
   - slot: main
     component: view.command
@@ -504,6 +505,50 @@ fn a_job_that_runs_a_command_needs_its_run_button() {
             "The job ship runs `make ship` (command/ship), but no panel has a Run button for it.",
             "The job pipe runs `a | b`, but no command item runs it, so no Run button can: \
              make a command item for it.",
+        ]
+    );
+}
+
+#[test]
+fn a_projects_subjects_name_what_its_agents_make_and_its_jobs_run() {
+    use polywright_core::jobs::{Job, Jobs};
+    use polywright_core::store::StateStore;
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    rig.store
+        .inner
+        .save_specialist(&crate::tests::animation::animator("sprite"))
+        .unwrap();
+    let jobs = Jobs {
+        jobs: vec![Job {
+            id: "check".into(),
+            commands: vec!["cargo test".into(), "a | b".into()],
+            ..Job::default()
+        }],
+        ..Jobs::default()
+    };
+    rig.store.save_jobs(&jobs).unwrap();
+    let unit = rig.unit();
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![polywright_core::project_map::WorkflowCommand {
+            stage: "test".into(),
+            command: "cargo test".into(),
+            source: String::new(),
+        }],
+        ..Default::default()
+    });
+    unit.service.seed_commands();
+    let subjects = unit.service.subjects(None);
+    assert_eq!(subjects.agents, ["sprite-animator"]);
+    assert_eq!(subjects.makes["sprite-animator"], ["sprite"]);
+    assert_eq!(
+        subjects.commands,
+        [
+            (
+                "check".into(),
+                "cargo test".into(),
+                Some("command/test".into())
+            ),
+            ("check".into(), "a | b".into(), None),
         ]
     );
 }
