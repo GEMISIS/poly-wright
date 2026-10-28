@@ -387,8 +387,45 @@ fn a_narrow_table_shrinks_its_columns_and_leaves_out_the_last_only_when_unreadab
     let harness = view_harness(Table, bench(), egui::vec2(300.0, 300.0));
     assert!(harness.query_by_label("Title").is_some());
     assert!(harness.query_by_label("Content status").is_some());
-    // Too narrow to read four: the last are left out.
-    let harness = view_harness(Table, bench(), egui::vec2(200.0, 300.0));
+    // Too narrow to read four: what each row is and where it stands are
+    // kept, the rest left out, and said when a row is hovered.
+    let mut harness = view_harness(Table, bench(), egui::vec2(200.0, 300.0));
     assert!(harness.query_by_label("Title").is_some());
-    assert!(harness.query_by_label("Content status").is_none());
+    assert!(harness.query_by_label("Content status").is_some());
+    assert!(harness.query_by_label("Rights notes").is_none());
+    harness.get_by_label("Primary logo").hover();
+    harness.run_ok();
+    assert!(harness.query_by_label_contains("Rights notes: ").is_some());
+    // A click on a kept header sorts by that column, as all columns count.
+    harness.get_by_label("Content status").click();
+    harness.run_ok();
+    assert_eq!(harness.state().state["sort"], json!([3, false]));
+}
+
+#[test]
+fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
+    let columns: Vec<Column> = [
+        "title",
+        "theme",
+        "order",
+        "fly_goal",
+        "part_status:tilemap",
+        "status",
+    ]
+    .iter()
+    .map(|spec| Column {
+        spec: (*spec).to_owned(),
+        header: (*spec).to_owned(),
+    })
+    .collect();
+    assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
+    assert_eq!(kept_columns(&columns, 4), [0, 1, 4, 5]);
+    assert_eq!(kept_columns(&columns, 9), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(kept_columns(&columns, 1), [0]);
+    assert!(kept_columns(&[], 3).is_empty());
+    let item = crate::tests::item("level", "one", json!({"title": "One", "fly_goal": 3}));
+    assert_eq!(
+        rest_of(&item, &columns[3..5]),
+        "fly_goal: 3\npart_status:tilemap: not made yet"
+    );
 }
