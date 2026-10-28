@@ -14,7 +14,7 @@ use crate::backend::{FsItems, ItemStore, StoreError, WriteToken};
 use crate::fixture_tests::{Project, character, create, env, fields, project};
 use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
-use crate::store::{OnDuplicate, Relation, Store};
+use crate::store::{Envelope, OnDuplicate, Relation, Store};
 use crate::working::WorkingCopy;
 
 /// A backend that fails chosen operations: each named one succeeds a set
@@ -220,6 +220,14 @@ fn sheet(make: fn(String, String) -> Mutation) -> Mutation {
 /// Whether applying `mutation` worked.
 fn applies(store: &Store, mutation: Mutation) -> bool {
     store.apply(env(mutation)).is_ok()
+}
+
+/// Paint Mira's file blue behind the store's back; its new bytes.
+fn repaint(store: &Store) -> Vec<u8> {
+    let bytes = crate::working::tests::png(4, 4, [0, 0, 255, 255]);
+    let root = store.backend().project_root().unwrap();
+    std::fs::write(root.join("a.png"), &bytes).unwrap();
+    bytes
 }
 
 /// Every change, by name.
@@ -434,6 +442,46 @@ fn changes() -> Vec<(&'static str, Change)> {
                 true
             })
         }),
+        ("external edit", |s| {
+            let bytes = repaint(s);
+            s.apply(Envelope::new(
+                Mutation::ExternalEdit {
+                    item: "character/mira".into(),
+                    path: "a.png".into(),
+                    sha256: leviath_core::mime::sha256_hex(&bytes),
+                },
+                Actor::External,
+                Origin::Watcher,
+            ))
+            .is_ok()
+        }),
+        ("rebase", |s| {
+            repaint(s);
+            applies(
+                s,
+                sheet(|item, slot| Mutation::RebaseWorkingCopy { item, slot }),
+            )
+        }),
+        ("fork", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::ForkWorkingCopy {
+                    item,
+                    slot,
+                    id: None,
+                }),
+            )
+        }),
+        ("fork named", |s| {
+            applies(
+                s,
+                sheet(|item, slot| Mutation::ForkWorkingCopy {
+                    item,
+                    slot,
+                    id: Some("alt".into()),
+                }),
+            )
+        }),
         ("composite", |s| {
             s.composite("character/mira", "sheet").is_ok()
         }),
@@ -558,4 +606,49 @@ fn a_stale_mark_that_cannot_be_written_is_an_error() {
             .mark_stale_if_changed("character/mira", "sheet")
             .is_err()
     );
+}
+
+#[test]
+fn a_base_that_cannot_be_kept_refuses_the_first_layer() {
+    let p = seeded();
+    let (faulty, store) = faulty(&p);
+    store
+        .apply(env(Mutation::SetAsset {
+            item: "character/tomas".into(),
+            slot: "sheet".into(),
+            path: "a.png".into(),
+        }))
+        .unwrap();
+    faulty.fail("put_blob", 0);
+    let add = Mutation::AddEditLayer {
+        item: "character/tomas".into(),
+        slot: "sheet".into(),
+        layer: EditLayer {
+            id: "s".into(),
+            kind: LayerKind::Strokes,
+            payload: strokes(),
+            visible: true,
+        },
+    };
+    assert!(!applies(&store, add));
+}
+
+#[test]
+fn a_save_that_cannot_keep_the_hidden_layers_base_is_refused() {
+    let p = seeded();
+    let (faulty, store) = faulty(&p);
+    assert!(applies(
+        &store,
+        sheet(|item, slot| Mutation::SetLayerVisibility {
+            item,
+            slot,
+            layer: "i".into(),
+            visible: false,
+        })
+    ));
+    faulty.fail("put_blob", 0);
+    assert!(!applies(
+        &store,
+        sheet(|item, slot| Mutation::CommitAsset { item, slot })
+    ));
 }

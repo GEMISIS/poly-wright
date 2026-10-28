@@ -103,25 +103,26 @@ impl Service {
         let summary = self
             .agent_summaries()
             .into_iter()
-            .find(|summary| summary.id == id)
-            .ok_or_else(missing)?;
-        if let Some(definition) = self.catalog.specialist(id) {
-            return Ok(AgentPage {
+            .find(|summary| summary.id == id);
+        let page = match self.catalog.specialist(id) {
+            Some(definition) => summary.map(|summary| AgentPage {
                 specialist: built_in(definition),
                 built_in: true,
                 summary,
                 stages: Vec::new(),
                 versions: Vec::new(),
-            });
-        }
-        let specialist = self.project_specialist(id).ok_or_else(missing)?;
-        Ok(AgentPage {
-            stages: self.stage_choices(&specialist),
-            versions: agent_versions::list(&self.project.root, id),
-            specialist,
-            built_in: false,
-            summary,
-        })
+            }),
+            None => summary
+                .zip(self.project_specialist(id))
+                .map(|(summary, specialist)| AgentPage {
+                    stages: self.stage_choices(&specialist),
+                    versions: agent_versions::list(&self.project.root, id),
+                    specialist,
+                    built_in: false,
+                    summary,
+                }),
+        };
+        page.ok_or_else(missing)
     }
 
     /// The models each of `specialist`'s stages can run on; none when the

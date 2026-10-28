@@ -157,7 +157,7 @@ impl Service {
 
     /// Point the inbox entry `id` at `target`.
     pub(crate) fn inbox_retarget(&self, id: &str, target: &str) {
-        if let Err(error) = inbox::retarget(&self.project.root, id, target) {
+        if let Err(error) = inbox::retarget(&self.project.root, id, target, "") {
             self.warn(format!("Could not update the inbox: {error}"));
         }
         self.emit_inbox();

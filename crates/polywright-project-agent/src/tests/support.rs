@@ -127,6 +127,7 @@ impl ItemStore for TestStore {
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("load_all_items")?;
         self.inner.load_all_items()
     }
     fn write_item(

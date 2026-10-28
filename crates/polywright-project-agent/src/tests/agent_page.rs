@@ -461,3 +461,36 @@ fn a_stage_whose_models_cant_make_its_media_is_told_which_can() {
     );
     h.stop();
 }
+
+#[test]
+fn a_change_made_while_the_models_cant_be_listed_is_refused_with_why() {
+    let (rig, tidy) = with_tidy();
+    rig.backend
+        .inner
+        .on_models(Err(BackendError::Unavailable("down".to_string())));
+    let mut h = rig.start();
+    let mut renamed = tidy.clone();
+    renamed.name = "Tidy up".to_string();
+    h.send(save(renamed, "Renamed it"));
+    let problems = refused(&mut h);
+    assert!(
+        problems[0].starts_with("Could not read which models"),
+        "{problems:?}"
+    );
+    assert_eq!(h.rig.store.inner.load_specialists().unwrap(), vec![tidy]);
+    h.stop();
+}
+
+#[test]
+fn an_agent_whose_id_is_not_one_cannot_be_changed() {
+    let rig = Rig::new(Vec::new());
+    let odd = mine("Odd_Id", Vec::new(), true);
+    rig.store.inner.save_specialist(&odd).unwrap();
+    let mut h = rig.start();
+    let mut renamed = odd.clone();
+    renamed.name = "Odd one".to_string();
+    h.send(save(renamed, "Renamed it"));
+    let problems = refused(&mut h);
+    assert!(problems[0].contains("is not kebab-case"), "{problems:?}");
+    h.stop();
+}

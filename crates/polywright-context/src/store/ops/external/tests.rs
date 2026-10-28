@@ -265,3 +265,49 @@ fn a_bad_variant_name_is_refused() {
     let code = refused(p.store.apply(fork));
     assert!(code == ErrorCode::AssetUnavailable, "{code:?}");
 }
+
+#[test]
+fn a_variant_whose_id_is_not_an_id_is_refused() {
+    let p = project();
+    drawn(&p);
+    let fork = env(Mutation::ForkWorkingCopy {
+        item: MIRA.into(),
+        slot: SHEET.into(),
+        id: Some("Not An Id".into()),
+    });
+    assert_eq!(refused(p.store.apply(fork)), ErrorCode::BindingUnresolvable);
+}
+
+#[test]
+fn a_variant_that_does_not_fit_its_kind_is_refused() {
+    use crate::testing::Seed;
+    let p = project();
+    drawn(&p);
+    let key = ItemKey::parse(MIRA).unwrap();
+    let mut record = p.store.backend().load_item(&key).unwrap().unwrap();
+    record.fields.insert("age".into(), json!("old"));
+    p.store.backend().save_item(&record).unwrap();
+    let fork = env(Mutation::ForkWorkingCopy {
+        item: MIRA.into(),
+        slot: SHEET.into(),
+        id: None,
+    });
+    assert_eq!(refused(p.store.apply(fork)), ErrorCode::SchemaViolation);
+}
+
+#[test]
+fn a_slot_the_item_has_no_file_in_cannot_be_rebased_or_forked() {
+    let p = project();
+    drawn(&p);
+    let rebase = env(Mutation::RebaseWorkingCopy {
+        item: MIRA.into(),
+        slot: "extras".into(),
+    });
+    assert_eq!(refused(p.store.apply(rebase)), ErrorCode::AssetUnavailable);
+    let fork = env(Mutation::ForkWorkingCopy {
+        item: MIRA.into(),
+        slot: "extras".into(),
+        id: None,
+    });
+    assert_eq!(refused(p.store.apply(fork)), ErrorCode::AssetUnavailable);
+}

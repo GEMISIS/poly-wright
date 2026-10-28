@@ -1336,3 +1336,17 @@ fn what_cannot_be_learned_is_said_and_nothing_is_learned_without_purposes() {
         Event::Notice { text, .. } if text.starts_with("Could not save your settings")
     )));
 }
+
+#[test]
+fn what_the_scout_finds_twice_is_kept_once() {
+    use polywright_core::settings::SettingsStore;
+    let _t = polywright_testkit::tracing_guard();
+    let unit = Rig::new(Vec::new()).unit();
+    let found = crate::capabilities::Learned {
+        models: vec!["acme/rumble-4".to_string()],
+        serves: vec!["sound effect".to_string()],
+    };
+    unit.service.learn_purposes(&found);
+    unit.service.learn_purposes(&found);
+    assert_eq!(unit.rig.settings.inner.load().unwrap().purposes.len(), 1);
+}

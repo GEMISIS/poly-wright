@@ -161,26 +161,27 @@ fn variant_names(
         ProjectPath::new(&format!("{dir}{stem}-{suffix}{ext}"))
             .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))
     };
-    if let Some(id) = id {
-        let path = named(id)?;
-        if taken(id, &path)? {
-            return Err(Refusal::rejected(
-                ErrorCode::SchemaViolation,
-                format!("{}/{id} or its file {path} is taken", record.kind),
-            ));
-        }
-        return Ok((id.to_owned(), path));
-    }
     let mut n = 1;
     loop {
-        let suffix = match n {
-            1 => "variant".to_owned(),
-            n => format!("variant-{n}"),
+        // A given id is tried once, as it is; otherwise the next free
+        // `<id>-variant-<n>`.
+        let (new_id, suffix) = match (id, n) {
+            (Some(id), _) => (id.to_owned(), id.to_owned()),
+            (None, 1) => (format!("{}-variant", record.id.0), "variant".to_owned()),
+            (None, n) => (
+                format!("{}-variant-{n}", record.id.0),
+                format!("variant-{n}"),
+            ),
         };
-        let new_id = format!("{}-{suffix}", record.id.0);
         let path = named(&suffix)?;
         if !taken(&new_id, &path)? {
             return Ok((new_id, path));
+        }
+        if id.is_some() {
+            return Err(Refusal::rejected(
+                ErrorCode::SchemaViolation,
+                format!("{}/{new_id} or its file {path} is taken", record.kind),
+            ));
         }
         n += 1;
     }

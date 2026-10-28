@@ -215,3 +215,15 @@ fn a_rebase_the_store_refuses_is_left_open() {
     p.store.backend().save_item(&record).unwrap();
     assert!(open_why(&p).contains("merged into"));
 }
+
+#[test]
+fn a_copy_whose_file_is_no_longer_a_part_is_no_conflict() {
+    let p = project();
+    drawn(&p);
+    assert!(p.store.stale_conflict("character/nobody", SHEET).is_none());
+    let key = crate::item::ItemKey::parse(MIRA).unwrap();
+    let mut record = p.store.backend().load_item(&key).unwrap().unwrap();
+    record.parts.clear();
+    p.store.backend().save_item(&record).unwrap();
+    assert!(p.store.stale_conflict(MIRA, SHEET).is_none());
+}

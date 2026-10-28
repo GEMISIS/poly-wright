@@ -111,8 +111,9 @@ impl Fed {
 pub(crate) fn feed(store: &Store, spec: &ContextSpec) -> Fed {
     let mut fed = Fed::default();
     let load = |key: &str| {
-        let key = ItemKey::parse(key).ok()?;
-        store.backend().load_item(&key).ok()?
+        ItemKey::parse(key)
+            .ok()
+            .and_then(|key| store.backend().load_item(&key).ok().flatten())
     };
     for key in &spec.ids {
         if let Some(record) = load(key) {
@@ -319,12 +320,12 @@ impl Service {
             .find(|(name, _)| name == crate::panel_host::SELECTION)?;
         let input: Value = serde_json::from_str(input).ok()?;
         let region: Region = serde_json::from_value(input["region"].clone()).ok()?;
-        let record = store
-            .backend()
-            .load_item(&ItemKey::parse(item).ok()?)
-            .ok()??;
-        let catalog = store.catalog().ok()?;
-        crate::slice_dispatch::slice_scope(&record, &catalog, &region, input["halo"].as_f64())
+        let record = ItemKey::parse(item)
+            .ok()
+            .and_then(|key| store.backend().load_item(&key).ok().flatten())?;
+        store.catalog().ok().and_then(|catalog| {
+            crate::slice_dispatch::slice_scope(&record, &catalog, &region, input["halo"].as_f64())
+        })
     }
 }
 

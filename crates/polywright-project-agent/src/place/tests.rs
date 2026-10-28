@@ -644,3 +644,26 @@ fn a_closed_tasks_staged_outputs_go_with_it() {
     unit.service.close_workspace(&record);
     assert!(!staged.dir().exists());
 }
+
+#[test]
+fn items_the_project_cannot_list_are_an_error_not_a_guess() {
+    let unit = unit();
+    let staged = StagedRun::new(&unit.service.project.root, RUN);
+    unit.rig.store.fail.set("load_all_items");
+    let said = overlaid(unit.rig.store.as_ref(), &unit.rig.store.inner, &staged).unwrap_err();
+    assert!(said.contains("a test failure"), "{said}");
+}
+
+#[test]
+fn a_link_removed_here_and_changed_there_conflicts_as_the_removal() {
+    let base = load(&unit(), "shot/opening").unwrap();
+    let mut ours = base.clone();
+    ours.refs.clear();
+    let mut theirs = base.clone();
+    let mut other = base.refs[0].clone();
+    other.id = polywright_context::ids::ItemId("zed".to_owned());
+    theirs.refs.push(other);
+    let (_, conflicts) = merged(&base, &ours, &theirs);
+    let kinds: Vec<MutationKind> = conflicts.iter().map(Mutation::kind).collect();
+    assert_eq!(kinds, [MutationKind::RemoveLink]);
+}

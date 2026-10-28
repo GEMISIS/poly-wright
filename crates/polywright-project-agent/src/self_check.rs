@@ -66,7 +66,7 @@ pub(crate) fn failed(report: &str) -> Option<String> {
     let end = verdict
         .find(|c: char| !c.is_ascii_alphabetic())
         .unwrap_or(verdict.len());
-    let (word, why) = verdict.split_at_checked(end)?;
+    let (word, why) = verdict.split_at(end);
     if !FAILS.iter().any(|fail| word.eq_ignore_ascii_case(fail)) {
         return None;
     }

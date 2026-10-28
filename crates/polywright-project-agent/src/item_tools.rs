@@ -143,6 +143,11 @@ impl Service {
     /// save_item: make or change the item `args` names, and say what was
     /// saved, or why not.
     pub(crate) fn save_item(&self, args: &SaveItemArgs) -> Result<String, String> {
+        self.save_item_in(args, &std::env::temp_dir())
+    }
+
+    /// [`Self::save_item`], judged from a copy made in the folder `temp`.
+    fn save_item_in(&self, args: &SaveItemArgs, temp: &std::path::Path) -> Result<String, String> {
         let (catalog, registry) = self.kinds()?;
         let key = ItemKey::parse(&format!("{}/{}", args.kind, args.item))?;
         if KindCatalog::is_core(key.kind.as_str()) || catalog.get(key.kind.as_str()).is_none() {
@@ -210,7 +215,7 @@ impl Service {
         // so a refusal (a possible duplicate, a slot that takes no text)
         // writes nothing.
         let store = self.model();
-        let copy = rehearsal_copy(written.as_ref(), &std::env::temp_dir())?;
+        let copy = rehearsal_copy(written.as_ref(), temp)?;
         let judged = store.rehearse(Some(copy.path()), &envelopes);
         if let Some(refusal) = judged.into_iter().find_map(Result::err) {
             return Err(refused(&key.to_string(), &refusal));
@@ -294,13 +299,10 @@ impl Service {
             ));
         }
         let root = &self.project.root;
-        let moved = inbox::retarget(root, &args.entry, &args.target).map_err(unwritten_inbox)?;
+        let moved =
+            inbox::retarget(root, &args.entry, &args.target, &args.why).map_err(unwritten_inbox)?;
         if moved.is_none() {
             return Err(format!("There is no inbox entry {:?}.", args.entry));
-        }
-        if !args.why.trim().is_empty() {
-            let why = args.why.trim().to_owned();
-            inbox::annotate(root, &args.entry, &why).map_err(unwritten_inbox)?;
         }
         self.emit_inbox();
         Ok(format!(

@@ -372,10 +372,10 @@ impl Service {
                     )
                     .into_iter()
                     .find(|need| !need.writes.is_empty())?;
-                    let stage = polywright_core::specialist::stage_models(&agent.graph)
+                    let model = polywright_core::specialist::stage_models(&agent.graph)
                         .into_iter()
-                        .find(|stage| stage.stage == writer.stage)?;
-                    let model = stage.models.first()?;
+                        .find(|stage| stage.stage == writer.stage)
+                        .and_then(|stage| stage.models.first().cloned())?;
                     let (provider, model) = model.split_once('/')?;
                     Some(ModelRoute {
                         provider: provider.to_string(),
@@ -596,9 +596,7 @@ impl Service {
             Ready::Run(definition) => *definition,
             Ready::Hold(waiting) => {
                 let home = self.creation_record().and_then(|record| record.agent);
-                if let Some(home) = home {
-                    self.ask_for_stage(&home, &agent, *waiting);
-                }
+                let _asked = home.map(|home| self.ask_for_stage(&home, &agent, *waiting));
                 return Err(
                     "waits for a model that can make it: connect one, then ask for it \
                             again"

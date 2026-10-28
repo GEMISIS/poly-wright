@@ -83,36 +83,23 @@ pub fn take(root: &Path, id: &str) -> io::Result<Option<InboxEntry>> {
     Ok(Some(taken))
 }
 
-/// Point the entry `id` at `target`: the entry as it is now, or `None` when
-/// there is none by that id.
+/// Point the entry `id` at `target`, and put `why` (the Project Agent's
+/// reason for its target, when it gave one) at the head of its diff, in one
+/// write: the entry as it is now, or `None` when there is none by that id.
 ///
 /// # Errors
 ///
 /// When the file can't be read or written.
-pub fn retarget(root: &Path, id: &str, target: &str) -> io::Result<Option<InboxEntry>> {
+pub fn retarget(root: &Path, id: &str, target: &str, why: &str) -> io::Result<Option<InboxEntry>> {
     let mut entries = read(root)?;
     let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
         return Ok(None);
     };
     entry.target = Some(target.to_owned());
-    let changed = entry.clone();
-    rewrite(root, &entries)?;
-    Ok(Some(changed))
-}
-
-/// Put `why` (the Project Agent's reason for its target) at the head of
-/// the entry `id`'s diff: the entry as it is now, or `None` when there is
-/// none by that id.
-///
-/// # Errors
-///
-/// When the file can't be read or written.
-pub fn annotate(root: &Path, id: &str, why: &str) -> io::Result<Option<InboxEntry>> {
-    let mut entries = read(root)?;
-    let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
-        return Ok(None);
-    };
-    entry.diff = format!("{why}\n{}", entry.diff);
+    let why = why.trim();
+    if !why.is_empty() {
+        entry.diff = format!("{why}\n{}", entry.diff);
+    }
     let changed = entry.clone();
     rewrite(root, &entries)?;
     Ok(Some(changed))
@@ -170,13 +157,13 @@ mod tests {
         append_line(&inbox_path(root), "{").unwrap();
         let ids: Vec<String> = read(root).unwrap().into_iter().map(|e| e.id).collect();
         assert_eq!(ids, ["a", "b"]);
-        let moved = retarget(root, "b", "note/c").unwrap().unwrap();
+        let moved = retarget(root, "b", "note/c", " ").unwrap().unwrap();
         assert_eq!(moved.target.as_deref(), Some("note/c"));
+        assert_eq!(moved.diff, "title: A");
         assert_eq!(read(root).unwrap()[1].target.as_deref(), Some("note/c"));
-        assert_eq!(retarget(root, "zz", "note/c").unwrap(), None);
-        let noted = annotate(root, "b", "It is the title's.").unwrap().unwrap();
-        assert_eq!(noted.diff, "It is the title's.\ntitle: A");
-        assert_eq!(annotate(root, "zz", "x").unwrap(), None);
+        assert_eq!(retarget(root, "zz", "note/c", "").unwrap(), None);
+        let noted = retarget(root, "b", "note/c", " It is the title's. ").unwrap();
+        assert_eq!(noted.unwrap().diff, "It is the title's.\ntitle: A");
         assert_eq!(take(root, "a").unwrap().unwrap().id, "a");
         assert_eq!(take(root, "a").unwrap(), None);
         let left: Vec<String> = read(root).unwrap().into_iter().map(|e| e.id).collect();
@@ -189,8 +176,7 @@ mod tests {
         std::fs::create_dir_all(inbox_path(dir.path())).unwrap();
         assert!(read(dir.path()).is_err());
         assert!(take(dir.path(), "a").is_err());
-        assert!(retarget(dir.path(), "a", "b").is_err());
-        assert!(annotate(dir.path(), "a", "b").is_err());
+        assert!(retarget(dir.path(), "a", "b", "").is_err());
         assert!(append(dir.path(), &entry("a")).is_err());
     }
 
@@ -205,11 +191,9 @@ mod tests {
         let local = root.join(".polywright/local");
         std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o555)).unwrap();
         let taken = take(root, "a");
-        let moved = retarget(root, "a", "b");
-        let noted = annotate(root, "a", "b");
+        let moved = retarget(root, "a", "b", "");
         std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(taken.is_err());
         assert!(moved.is_err());
-        assert!(noted.is_err());
     }
 }

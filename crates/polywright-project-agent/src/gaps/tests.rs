@@ -220,3 +220,39 @@ fn the_offer_names_what_was_added_and_asks_once() {
     assert_eq!(plural_gaps(1), "1 gap");
     assert_eq!(plural_gaps(2), "2 gaps");
 }
+
+/// A panel whose editing parts are bound in every odd way: to nothing, to
+/// a binding it lacks, to selections it lacks, to the linked items of a
+/// key.
+const ODD: &str = "panel_id: odd
+title: Odd
+layout: { template: dashboard, cards: a }
+components:
+  - slot: a
+    component: view.field_grid
+    controllers: [ctl.field_edit]
+  - slot: b
+    component: view.field_grid
+    bind: nowhere
+    controllers: [ctl.field_edit]
+  - slot: c
+    component: view.table
+    bind: { selection: ghost }
+    controllers: [ctl.field_edit]
+  - slot: d
+    component: view.field_grid
+    bind: { item: $ghost }
+    controllers: [ctl.field_edit]
+  - slot: e
+    component: view.table
+    bind: { linked: [\"enemy/a\", friends] }
+    controllers: [ctl.field_edit]
+";
+
+#[test]
+fn a_part_bound_to_nothing_known_edits_no_kind() {
+    let spec = panel_spec::yaml::parse_panel(ODD).unwrap();
+    let (edited, started) = reach(&Catalog::builtin(), &spec);
+    assert_eq!(edited, BTreeSet::from(["enemy".to_string()]));
+    assert!(started.is_empty());
+}

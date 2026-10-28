@@ -281,6 +281,7 @@ fn a_design_check_nobody_answers_or_that_cannot_be_asked_passes() {
     std::fs::write(folder.join("a.request.json"), "nope").unwrap();
     std::fs::write(folder.join("b.request.json"), "{}").unwrap();
     std::fs::write(folder.join("c.txt"), "{}").unwrap();
+    std::fs::create_dir(folder.join("d.request.json")).unwrap();
     assert!(design_requests(&desk).is_empty());
 }
 
@@ -341,4 +342,18 @@ fn registrations_waiting_on_a_desk_are_read_in_order_and_the_rest_passed_over() 
             ("2".to_string(), "chemical/x-b".to_string()),
         ]
     );
+}
+
+#[test]
+fn a_connection_that_breaks_ends_the_server_with_the_error() {
+    use crate::context_mcp::tests::Breaks;
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n";
+    for flush_only in [false, true] {
+        let mut out = Breaks { flush_only };
+        assert!(serve(&desk, Duration::ZERO, hello.as_bytes(), &mut out).is_err());
+    }
+    let mut out = Vec::new();
+    assert!(serve(&desk, Duration::ZERO, &[0xff, b'\n'][..], &mut out).is_err());
 }

@@ -377,7 +377,9 @@ impl Store {
 /// there now, holding the same bytes at the same place under it.
 fn stitched(root: &Path, items: &[ItemRecord], paths: &[String]) -> Vec<Move> {
     let exists = |path: &str| root.join(path).symlink_metadata().is_ok();
-    let (gone, there): (Vec<&String>, Vec<&String>) = paths.iter().partition(|p| !exists(p));
+    let named = paths.iter().filter_map(|path| ProjectPath::new(path).ok());
+    let (gone, there): (Vec<ProjectPath>, Vec<ProjectPath>) =
+        named.partition(|path| !exists(path.as_str()));
     let mut moves = Vec::new();
     for from in gone {
         let under = |path: &str| {
@@ -393,11 +395,10 @@ fn stitched(root: &Path, items: &[ItemRecord], paths: &[String]) -> Vec<Move> {
                     .is_ok_and(|bytes| sha256_hex(&bytes) == part.blob.sha256)
             })
         });
-        let pair =
-            to.and_then(|to| Some((ProjectPath::new(from).ok()?, ProjectPath::new(to).ok()?)));
-        if let Some((from, to)) = pair {
-            moves.push(Move { from, to });
-        }
+        moves.extend(to.map(|to| Move {
+            from: from.clone(),
+            to: to.clone(),
+        }));
     }
     moves
 }

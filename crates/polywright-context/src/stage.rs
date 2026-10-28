@@ -508,5 +508,12 @@ mod tests {
         std::fs::write(blocked.path().join(crate::MARKER_DIR), "x").unwrap();
         let run = StagedRun::new(blocked.path(), "r1");
         assert!(run.write_desk(&RunDesk::default()).is_err());
+        assert!(run.stage(&proposal()).is_err());
+        assert!(run.replace(&[]).is_err());
+        // A desk that is a folder can't be read.
+        let folder = tempfile::tempdir().unwrap();
+        let run = StagedRun::new(folder.path(), "r1");
+        std::fs::create_dir_all(run.dir().join(DESK_FILE)).unwrap();
+        assert!(run.desk().is_err());
     }
 }

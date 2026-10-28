@@ -119,10 +119,10 @@ fn drop_tools(stage: &mut Value) {
     if tools.len() == before {
         return;
     }
-    if let Some(stage) = stage.as_object_mut() {
+    stage.as_object_mut().into_iter().for_each(|stage| {
         stage.remove("tool_routing");
         stage.remove("allow_blocking_tools");
-    }
+    });
 }
 
 /// Which of `wanted` the first model `stage` declares that `models` knows
@@ -130,11 +130,12 @@ fn drop_tools(stage: &mut Value) {
 fn made_by(stage: &Value, models: &[ModelInfo], wanted: &[String]) -> Vec<String> {
     let declared = stage["model"]["models"].as_array().into_iter().flatten();
     let named = declared.filter_map(|entry| {
-        let model = entry["model"].as_str()?;
-        Some(match entry["provider"].as_str() {
-            Some(provider) => format!("{provider}/{model}"),
-            None => model.to_string(),
-        })
+        entry["model"]
+            .as_str()
+            .map(|model| match entry["provider"].as_str() {
+                Some(provider) => format!("{provider}/{model}"),
+                None => model.to_string(),
+            })
     });
     let known = named
         .filter_map(|name| models.iter().find(|model| is_named(model, &name)))

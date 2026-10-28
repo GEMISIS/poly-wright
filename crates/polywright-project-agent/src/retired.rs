@@ -283,17 +283,19 @@ impl Service {
     /// The stage of `record`'s project agent that makes media for a
     /// purpose: the one it was last in, else its first.
     fn gone_stage(&self, record: &TaskRecord, last: Option<&str>) -> Option<StageNeed> {
-        let specialist = self.project_specialist(&record.specialist)?;
-        let (kinds, registry) = self.kinds().ok()?;
-        let makers: Vec<StageNeed> =
-            repair::stage_needs_for(&specialist, &specialist.graph, &kinds, &registry)
-                .into_iter()
-                .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())
-                .collect();
-        let found = makers
-            .iter()
-            .find(|stage| Some(stage.stage.as_str()) == last);
-        found.or(makers.first()).cloned()
+        self.project_specialist(&record.specialist)
+            .and_then(|specialist| {
+                let (kinds, registry) = self.kinds().ok()?;
+                let makers: Vec<StageNeed> =
+                    repair::stage_needs_for(&specialist, &specialist.graph, &kinds, &registry)
+                        .into_iter()
+                        .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())
+                        .collect();
+                let found = makers
+                    .iter()
+                    .find(|stage| Some(stage.stage.as_str()) == last);
+                found.or(makers.first()).cloned()
+            })
     }
 
     /// Mark each of `routes` unfit for `purpose`: for good when its

@@ -30,7 +30,7 @@ impl Service {
         let need = self.media_need(media)?;
         let snapshot = self.snapshot().ok()?;
         let routed = self.route_stages(std::slice::from_ref(&need), Scope::Agent, &snapshot);
-        let status = waits(&routed.first()?.pick)?;
+        let status = routed.first().and_then(|routed| waits(&routed.pick))?;
         let content = need.content();
         let purpose = need.purpose.clone().unwrap_or_default().replace('_', " ");
         let kind = need.writes[0]
@@ -90,3 +90,6 @@ impl Service {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

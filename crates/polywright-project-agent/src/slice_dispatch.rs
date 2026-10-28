@@ -58,8 +58,10 @@ pub(crate) fn slice_scope(
         }
         Region::TextRange { .. } | Region::CellRange { .. } => {
             let text = matches!(region, Region::TextRange { .. });
-            let schema = catalog.get(record.kind.as_str())?.fields.as_ref()?;
-            let properties = schema["properties"].as_object()?;
+            let properties = catalog
+                .get(record.kind.as_str())
+                .and_then(|kind| kind.fields.as_ref())
+                .and_then(|schema| schema["properties"].as_object())?;
             let (name, _) = properties.iter().find(|(name, property)| {
                 let typed = property["type"].as_str();
                 let present = record.fields.get(*name);

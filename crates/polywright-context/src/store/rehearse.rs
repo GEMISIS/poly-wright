@@ -43,14 +43,11 @@ struct Rehearsal<'a> {
 impl<'a> Rehearsal<'a> {
     /// A copy of `source`, reading files from `files`.
     fn of(source: &'a dyn ItemStore, files: Option<&Path>) -> Result<Self, StoreError> {
-        let copy = MemoryItems::default();
-        for kind in source.load_kinds()? {
-            copy.write_kind(&kind, WriteToken::new())?;
-        }
-        for item in source.load_all_items()? {
-            copy.write_item(&item, WriteToken::new())?;
-        }
-        copy.save_mime_rows(&source.load_mime_rows()?)?;
+        let copy = MemoryItems::seeded(
+            source.load_kinds()?,
+            source.load_all_items()?,
+            source.load_mime_rows()?,
+        );
         Ok(Self {
             copy,
             source,
@@ -90,7 +87,7 @@ impl ItemStore for Rehearsal<'_> {
         self.copy.put_blob(sha256, bytes)
     }
     fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        match self.copy.load_blob(sha256)? {
+        match self.copy.blob(sha256) {
             Some(bytes) => Ok(Some(bytes)),
             None => self.source.load_blob(sha256),
         }
@@ -231,7 +228,7 @@ mod tests {
             Some("shot/a")
         );
         // Once the shot is made, in the rehearsal, it links.
-        assert!(results[2].is_ok(), "{:?}", results[2]);
+        results[2].as_ref().unwrap();
         assert_eq!(p.store.log().entries().unwrap().len(), before);
         assert!(
             p.store
@@ -332,16 +329,16 @@ mod tests {
             Some(copy.path()),
             &[set, layer("a"), layer("a"), commit, layer("b"), discard],
         );
-        assert!(results[0].is_ok(), "{:?}", results[0]);
-        assert!(results[1].is_ok(), "{:?}", results[1]);
+        results[0].as_ref().unwrap();
+        results[1].as_ref().unwrap();
         // The rehearsal remembers its own layer.
         assert_eq!(
             results[2].as_ref().unwrap_err().code(),
             ErrorCode::SchemaViolation
         );
-        assert!(results[3].is_ok(), "{:?}", results[3]);
-        assert!(results[4].is_ok(), "{:?}", results[4]);
-        assert!(results[5].is_ok(), "{:?}", results[5]);
+        results[3].as_ref().unwrap();
+        results[4].as_ref().unwrap();
+        results[5].as_ref().unwrap();
         // The project has none of it: no file, no copy.
         assert!(!p.root().join("art/mira.png").exists());
         let key = ItemKey::parse("character/mira").unwrap();
@@ -404,6 +401,26 @@ mod tests {
                 .iter()
                 .all(|r| matches!(r, Err(Refusal::Failed { .. })))
         );
+    }
+
+    #[test]
+    fn a_source_that_fails_midway_fails_every_change() {
+        let p = project();
+        for op in ["load_kinds", "load_all_items"] {
+            let (faulty, _) = crate::faulty_tests::faulty(&p);
+            faulty.fail(op, 0);
+            let results = rehearse(faulty.as_ref(), None, &[make("shot", "a")]);
+            results[0].as_ref().unwrap_err();
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error() {
+        let p = project();
+        std::fs::create_dir_all(p.root().join("art/dir.png")).unwrap();
+        let rehearsal = Rehearsal::of(p.store.backend(), Some(p.root())).unwrap();
+        let path = ProjectPath::new("art/dir.png").unwrap();
+        assert!(rehearsal.read_file(&path).is_err());
     }
 
     fn image_png() -> Vec<u8> {

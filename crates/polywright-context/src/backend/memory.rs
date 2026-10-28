@@ -44,6 +44,29 @@ impl MemoryItems {
     }
 }
 
+impl MemoryItems {
+    /// A store holding `kinds`, `items` and `mime_rows`, and no blobs.
+    pub(crate) fn seeded(
+        kinds: Vec<KindDef>,
+        items: Vec<ItemRecord>,
+        mime_rows: toml::Table,
+    ) -> Self {
+        Self {
+            held: Mutex::new(Held {
+                kinds: kinds.into_iter().map(|k| (k.id.clone(), k)).collect(),
+                items: items.into_iter().map(|i| (i.key(), i)).collect(),
+                blobs: BTreeMap::new(),
+                mime_rows,
+            }),
+        }
+    }
+
+    /// The blob kept under `sha256`, if any.
+    pub(crate) fn blob(&self, sha256: &str) -> Option<Vec<u8>> {
+        self.with(|m| m.blobs.get(sha256).cloned())
+    }
+}
+
 impl ItemStore for MemoryItems {
     fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
         Ok(self.with(|m| m.kinds.values().cloned().collect()))
@@ -86,7 +109,7 @@ impl ItemStore for MemoryItems {
         Ok(blob_path(sha256).expect("a checked SHA-256 names a project file"))
     }
     fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        Ok(self.with(|m| m.blobs.get(sha256).cloned()))
+        Ok(self.blob(sha256))
     }
     fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
         Ok(self.with(|m| m.mime_rows.clone()))
