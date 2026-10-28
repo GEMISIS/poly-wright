@@ -1,44 +1,50 @@
 //! The visual check, with a fake camera and a scripted Muse: a look a
-//! builder's check asks for is drawn, kept as the preview and judged, and
-//! its verdict left on the look desk, always, within its budget; an
-//! accepted panel is only drawn.
+//! writer asks for is drawn with the project's items and with none, kept as
+//! the preview and judged, and its verdict left on the look desk, always,
+//! within its budget.
 
 use std::sync::Mutex;
-use std::time::Duration;
 
-use pipeui_core::compile;
 use polywright_backend::ReasonerError;
-use polywright_core::pipe_catalog::catalog;
+use polywright_context::testing::Seed;
+use polywright_core::item::ItemRecord;
 use tempfile::TempDir;
 
 use super::*;
 use crate::look_desk::{LOOK_DIR, read_verdict};
-use crate::tests::support::{Gate, Rig, Step, fails, panics, reply};
+use crate::tests::kinds::{key, part, with_story};
+use crate::tests::support::{Gate, Rig, Step, Unit, fails, panics, reply};
 
-/// A camera that draws `bytes` for every panel, or fails, and counts.
+/// What one shot saw: how many of its components' bindings resolved to
+/// items, and whether the shot's picture was there.
+type Seen = (usize, bool);
+
+/// A camera that draws `bytes` for every panel, or fails, and keeps what
+/// each shot saw.
 struct FakeCamera {
     picture: Result<Vec<u8>, String>,
-    shots: Mutex<Vec<usize>>,
-    /// What each shot read of the panel's picture, `art/look.png`.
-    seen: Mutex<Vec<Option<Vec<u8>>>>,
+    seen: Mutex<Vec<Seen>>,
 }
 
 impl PanelCamera for FakeCamera {
-    fn shoot(
-        &self,
-        _: &Compiled,
-        updates: &[Update],
-        size: [u32; 2],
-        files: &ProjectFiles,
-    ) -> Result<Vec<u8>, String> {
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
         assert_eq!(size, SHOT_SIZE);
-        self.shots.lock().unwrap().push(updates.len());
-        let read = files("art/look.png").map(|bytes| bytes.to_vec());
-        self.seen.lock().unwrap().push(read);
-        // A failing camera still draws a panel with something on it.
-        match updates.is_empty() {
-            true => self.picture.clone(),
-            false => Ok(b"png".to_vec()),
+        let state = ViewState::default();
+        let resolved = scene
+            .spec
+            .components
+            .iter()
+            .filter_map(|instance| instance.bind.as_ref())
+            .map(|binding| (scene.slices)(binding, &state))
+            .filter(|slice| !matches!(slice, ModelSlice::Empty { .. }))
+            .count();
+        let picture = (scene.pictures)("character/mira", "sheet").is_some();
+        let first = self.seen.lock().unwrap().is_empty();
+        self.seen.lock().unwrap().push((resolved, picture));
+        // A failing camera still draws the panel with items.
+        match first {
+            true => Ok(b"png".to_vec()),
+            false => self.picture.clone(),
         }
     }
 }
@@ -47,127 +53,108 @@ impl PanelCamera for FakeCamera {
 struct BrokenCamera;
 
 impl PanelCamera for BrokenCamera {
-    fn shoot(
-        &self,
-        _: &Compiled,
-        _: &[Update],
-        _: [u32; 2],
-        _: &ProjectFiles,
-    ) -> Result<Vec<u8>, String> {
+    fn shoot(&self, _: &Scene<'_>, _: [u32; 2]) -> Result<Vec<u8>, String> {
         panic!("a bug in the camera")
     }
 }
 
-/// A rig whose camera draws `picture` and whose Muse plays `steps`.
-fn rig(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Rig, Arc<FakeCamera>) {
+/// The board panel: the opening shot's fields, every shot, and New.
+const BOARD: &str = "panel_id: board
+title: Board
+description: Every shot.
+layout: { template: editor, main: main, side: side }
+header:
+  - controllers: [{ pack: ctl.create, kind: shot }]
+components:
+  - slot: main
+    component: view.field_grid
+    bind: { item: \"shot/opening\" }
+  - slot: side
+    component: view.table
+    bind: { items: [shot] }
+";
+
+/// The board panel's spec.
+fn board() -> PanelSpec {
+    panel_spec::yaml::parse_panel(BOARD).unwrap()
+}
+
+/// The story's project, Mira's sheet a real picture, with a camera that
+/// draws `picture` and a Muse that plays `steps`.
+fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
     let mut rig = Rig::new(steps);
+    with_story(&rig);
+    let mut png = Vec::new();
+    image::RgbaImage::new(2, 2)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(rig.project.root.join("art/mira.png"), &png).unwrap();
+    let mut mira = ItemRecord::new(key("character/mira").kind, key("character/mira").id);
+    mira.parts
+        .push(part("sheet", "art/mira.png", "image/png", &png));
+    rig.store.inner.save_item(&mira).unwrap();
     let camera = Arc::new(FakeCamera {
         picture,
-        shots: Mutex::default(),
         seen: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
-    (rig, camera)
+    (rig.unit(), camera)
 }
 
-/// The board panel's document.
-fn board() -> serde_json::Value {
-    json!({"pipeui": 1, "id": "board", "title": "Board",
-           "ui": {"kind": "column", "children": [{"kind": "text", "text": "Hi"}]}})
-}
-
-/// A small panel, and what its smoke test left it showing.
-fn panel() -> (PanelFile, Smoke) {
-    let doc = board();
-    let compiled = compile(
-        &doc,
-        &catalog(),
-        &pipeui_core::test_support::FakeAssets::new(),
-    )
-    .unwrap();
-    let panel = PanelFile {
-        id: "board".to_owned(),
-        title: "Board".to_owned(),
-        description: "Every card.".to_owned(),
-        doc,
-    };
-    let smoke = Smoke {
-        compiled: Some(compiled),
-        ..Smoke::default()
-    };
-    (panel, smoke)
-}
-
-/// A workspace holding the panel's brief.
-fn workspace() -> TempDir {
+/// A writer's copy, holding the board panel's file when `file`, and its
+/// look asked for.
+fn asked(file: bool) -> (TempDir, LookRequest) {
     let work = tempfile::tempdir().unwrap();
-    let briefs = work.path().join(BRIEFS_DIR);
-    std::fs::create_dir_all(&briefs).unwrap();
-    std::fs::write(briefs.join("board.md"), "Show every card, with New.").unwrap();
-    work
-}
-
-/// A builder's check of the board panel, asking for its look, as the
-/// workspace `work` holds it, with its file there when `file`.
-fn asked(work: &Path, file: bool) -> LookRequest {
-    let text = board().to_string();
     if file {
-        let panels = work.join(".polywright/panels");
-        std::fs::create_dir_all(&panels).unwrap();
-        std::fs::write(panels.join("board.yaml"), &text).unwrap();
+        let path = panel_path(work.path(), PanelStorage::Committed, "board");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, BOARD).unwrap();
     }
     let request = LookRequest {
-        hash: look_desk::panel_hash(&text),
+        hash: look_desk::panel_hash(BOARD),
         title: "Board".to_owned(),
-        description: "Every card.".to_owned(),
+        description: "Every shot.".to_owned(),
+        brief: "Show every shot, with New.".to_owned(),
     };
-    let dir = work.join(LOOK_DIR);
+    let dir = work.path().join(LOOK_DIR);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("board.request.json"),
         serde_json::to_string(&request).unwrap(),
     )
     .unwrap();
-    request
+    (work, request)
+}
+
+/// Judge the board in `work`, as `request` asks, and the verdict left.
+fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
+    unit.service
+        .judge_panel(work, PanelStorage::Committed, "board", request);
+    unit.events();
+    read_verdict(work, "board").unwrap()
 }
 
 const REPAIR: &str = r#"Here: {"verdict": "repair", "problems": ["The badge fills the panel's height."], "summary": "The toolbar is stretched."}"#;
 
 #[test]
-fn a_look_a_check_asks_for_is_drawn_kept_and_judged_once() {
-    let (rig, camera) = rig(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
-    let unit = rig.unit();
-    let work = workspace();
-    // The panel's picture, as the builder's workspace has it.
-    std::fs::create_dir_all(work.path().join("art")).unwrap();
-    std::fs::write(work.path().join("art/look.png"), b"pixels").unwrap();
-    let request = asked(work.path(), true);
-    let mut looking = BTreeSet::new();
-    let storage = PanelStorage::Committed;
-    unit.service
-        .answer_looks(work.path(), storage, &mut looking);
-    unit.events();
-    // Asked again before the verdict is read, it is not looked at twice.
-    std::fs::write(
-        work.path().join(LOOK_DIR).join("board.request.json"),
-        serde_json::to_string(&request).unwrap(),
-    )
-    .unwrap();
-    unit.service
-        .answer_looks(work.path(), storage, &mut looking);
-    unit.events();
-    assert_eq!(camera.shots.lock().unwrap().len(), 2);
-    let seen = camera.seen.lock().unwrap().clone();
-    assert_eq!(seen, [Some(b"pixels".to_vec()), Some(b"pixels".to_vec())]);
+fn a_look_a_writer_asks_for_is_drawn_with_items_and_without_kept_and_judged() {
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![reply(REPAIR)]);
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    // With items both bindings resolve; empty, neither. (The rig's store
+    // reads no files, so it has no pictures.)
+    assert_eq!(*camera.seen.lock().unwrap(), [(2, false), (0, false)]);
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
-    assert!(previews.join("board-empty.png").exists());
-    let verdict = read_verdict(work.path(), "board").unwrap();
+    assert_eq!(
+        std::fs::read(previews.join("board-empty.png")).unwrap(),
+        b"empty"
+    );
     assert_eq!(verdict.hash, request.hash);
     assert_eq!(verdict.judged, Judged::Repair);
     assert_eq!(verdict.problems, ["The badge fills the panel's height."]);
     assert_eq!(verdict.summary, "The toolbar is stretched.");
-    // Muse saw both pictures, the rubric and the brief.
+    // Muse saw both pictures, the rubric, the brief and the components.
     let asked = unit.rig.reasoner.requests();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].instructions, RUBRIC);
@@ -176,7 +163,8 @@ fn a_look_a_check_asks_for_is_drawn_kept_and_judged_once() {
     let TurnItem::User { text, parts } = &asked[0].history[0] else {
         panic!("a user turn");
     };
-    assert!(text.contains("Show every card, with New."));
+    assert!(text.contains("Show every shot, with New."), "{text}");
+    assert!(text.contains("main (view.field_grid)"), "{text}");
     assert_eq!(parts.len(), 2);
     let PartOf(blob) = PartOf::of(&parts[0]);
     assert_eq!(asked[0].blobs.fetch(&blob).as_deref(), Some(&b"png"[..]));
@@ -195,7 +183,7 @@ impl PartOf {
 }
 
 #[test]
-fn a_look_that_can_t_be_had_is_still_answered_so_no_check_waits_on_it() {
+fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     let _t = polywright_testkit::tracing_guard();
     let good = r#"{"verdict": "good", "problems": [], "summary": "Clear."}"#;
     // A reply may carry reasoning items beside its text.
@@ -205,7 +193,7 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_check_waits_on_it() {
         outcome: crate::tests::support::outcome(
             vec![
                 TurnItem::Opaque {
-                    item: json!({"type": "reasoning"}),
+                    item: serde_json::json!({"type": "reasoning"}),
                 },
                 TurnItem::Agent {
                     text: good.to_owned(),
@@ -219,24 +207,19 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_check_waits_on_it() {
         reply("I can't tell."),
         fails(ReasonerError::Transport("down".to_owned())),
     ];
-    let (rig, _) = rig(Ok(b"png".to_vec()), steps);
-    let unit = rig.unit();
-    let work = workspace();
-    let judged = |hash: &str| {
-        let (panel, smoke) = panel();
-        let camera = unit.rig.camera.clone().unwrap();
-        unit.service
-            .look(camera, work.path(), panel, smoke, Some(hash.to_owned()));
-        unit.events();
-        read_verdict(work.path(), "board").unwrap()
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    let (work, request) = asked(true);
+    let again = |hash: &str| LookRequest {
+        hash: hash.to_owned(),
+        ..request.clone()
     };
-    assert_eq!(judged("a").judged, Judged::Good);
+    assert_eq!(judged(&unit, work.path(), &again("a")).judged, Judged::Good);
     assert_eq!(
-        judged("b"),
+        judged(&unit, work.path(), &again("b")),
         LookVerdict::unjudged("b", "Muse didn't judge it")
     );
     assert_eq!(
-        judged("c"),
+        judged(&unit, work.path(), &again("c")),
         LookVerdict::unjudged("c", "Muse didn't judge it")
     );
     assert_eq!(unit.rig.reasoner.request_count(), 3);
@@ -247,181 +230,80 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_check_waits_on_it() {
     });
     unit.service.look_budget_ms.store(20, Ordering::SeqCst);
     assert_eq!(
-        judged("d"),
+        judged(&unit, work.path(), &again("d")),
         LookVerdict::unjudged("d", "Muse didn't judge it in time")
     );
 }
 
 #[test]
-fn a_look_without_a_camera_or_a_usable_panel_is_answered_at_once() {
+fn a_look_without_a_camera_or_a_spec_is_answered_at_once() {
     let unit = Rig::new(Vec::new()).unit();
-    let work = workspace();
-    let request = asked(work.path(), true);
-    let mut looking = BTreeSet::new();
-    let storage = PanelStorage::Committed;
-    unit.service
-        .answer_looks(work.path(), storage, &mut looking);
+    let (work, request) = asked(true);
     assert_eq!(
-        read_verdict(work.path(), "board"),
-        Some(LookVerdict::unjudged(&request.hash, NO_CAMERA))
+        judged(&unit, work.path(), &request),
+        LookVerdict::unjudged(&request.hash, NO_CAMERA)
     );
-    // A panel file that isn't there can't be used.
-    let (rig, camera) = rig(Ok(b"png".to_vec()), Vec::new());
-    let unit = rig.unit();
-    let work = workspace();
-    asked(work.path(), false);
-    unit.service
-        .answer_looks(work.path(), storage, &mut BTreeSet::new());
-    let verdict = read_verdict(work.path(), "board").unwrap();
-    assert_eq!(verdict.judged, Judged::Unjudged);
-    assert!(
-        verdict.summary.starts_with("it couldn't be used: "),
-        "{}",
-        verdict.summary
+    // A panel file that isn't there, or isn't a spec, can't be drawn.
+    let (unit, camera) = unit_with_camera();
+    let (work, request) = asked(false);
+    assert_eq!(
+        judged(&unit, work.path(), &request),
+        LookVerdict::unjudged(&request.hash, UNREADABLE)
     );
-    // Nor one that doesn't work when used.
-    let stuck = json!({"pipeui": 1, "id": "board", "title": "Board", "ui": {"kind": "row", "children": [
-        {"kind": "text", "text": "Cards"},
-        {"kind": "badge", "text": "Being set up", "level": "pending"}
-    ]}});
-    let work = workspace();
-    let request = asked(work.path(), false);
-    let panels = work.path().join(".polywright/panels");
-    std::fs::create_dir_all(&panels).unwrap();
-    std::fs::write(panels.join("board.yaml"), stuck.to_string()).unwrap();
-    // A look already being answered is not asked again.
-    let mut looking = BTreeSet::from([format!("board {}", request.hash)]);
-    unit.service
-        .answer_looks(work.path(), storage, &mut looking);
-    assert_eq!(read_verdict(work.path(), "board"), None);
-    unit.service
-        .answer_looks(work.path(), storage, &mut BTreeSet::new());
-    let verdict = read_verdict(work.path(), "board").unwrap();
-    assert!(
-        verdict.summary.contains("smoke test"),
-        "{}",
-        verdict.summary
-    );
-    assert!(camera.shots.lock().unwrap().is_empty());
+    assert!(camera.seen.lock().unwrap().is_empty());
+}
+
+/// A unit whose camera draws, and whose Muse says nothing.
+fn unit_with_camera() -> (Unit, Arc<FakeCamera>) {
+    story(Ok(b"png".to_vec()), Vec::new())
 }
 
 #[test]
-fn an_accepted_panel_is_only_drawn_and_one_that_can_t_be_is_left_alone() {
+fn a_panel_that_can_t_be_drawn_or_kept_says_so() {
     let _t = polywright_testkit::tracing_guard();
-    let (rig, camera) = rig(Ok(b"png".to_vec()), Vec::new());
-    let unit = rig.unit();
-    let work = workspace();
-    let (panel, smoke) = panel();
-    unit.service
-        .preview_panel(work.path(), &panel, smoke.clone());
-    unit.events();
-    assert_eq!(camera.shots.lock().unwrap().len(), 2);
-    assert_eq!(unit.rig.reasoner.request_count(), 0);
-    assert_eq!(read_verdict(work.path(), "board"), None);
-    // A smoke test that never compiled it leaves nothing to draw, and a
-    // look asked for says so.
-    let camera_now = unit.rig.camera.clone().unwrap();
-    unit.service.look(
-        camera_now,
-        work.path(),
-        panel.clone(),
-        Smoke::default(),
-        Some("h".to_owned()),
-    );
-    unit.events();
-    assert_eq!(camera.shots.lock().unwrap().len(), 2);
+    // Drawn with items, but not empty: nothing is kept, and the look says
+    // it couldn't be drawn.
+    let (unit, camera) = story(Err("no GPU".to_owned()), Vec::new());
+    let (work, request) = asked(true);
     assert_eq!(
-        read_verdict(work.path(), "board"),
-        Some(LookVerdict::unjudged("h", UNCOMPILED))
+        judged(&unit, work.path(), &request),
+        LookVerdict::unjudged(&request.hash, "it couldn't be drawn: no GPU")
     );
-
-    let (rig, camera) = rig_failing();
-    let unit = rig.unit();
-    unit.service
-        .preview_panel(work.path(), &panel, smoke.clone());
-    unit.events();
+    assert_eq!(camera.seen.lock().unwrap().len(), 2);
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
-    // Drawn with items, but not empty: still nothing is kept, and a look
-    // asked for says it couldn't be drawn.
-    let mut drawn = smoke.clone();
-    drawn.populated = vec![Update::State {
-        node: "n".to_owned(),
-        state: pipeui_core::engine::NodeState::Idle,
-    }];
-    let failing = unit.rig.camera.clone().unwrap();
-    unit.service.look(
-        failing,
-        work.path(),
-        panel.clone(),
-        drawn,
-        Some("h".to_owned()),
-    );
-    unit.events();
-    assert_eq!(camera.shots.lock().unwrap().len(), 3);
-    assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
-    assert_eq!(
-        read_verdict(work.path(), "board"),
-        Some(LookVerdict::unjudged("h", "it couldn't be drawn: no GPU"))
-    );
-    // With no camera, nothing is drawn at all.
-    let unit = Rig::new(Vec::new()).unit();
-    unit.service.preview_panel(work.path(), &panel, smoke);
-    unit.events();
-    assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
-}
-
-fn rig_failing() -> (Rig, Arc<FakeCamera>) {
-    rig(Err("no GPU".to_owned()), Vec::new())
-}
-
-#[test]
-fn a_preview_that_can_t_be_written_is_only_logged() {
-    let _t = polywright_testkit::tracing_guard();
-    let (rig, _) = rig(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
-    let unit = rig.unit();
-    // A file where the folders go.
+    // A preview that can't be written is only logged.
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
     let local = unit.rig.project.root.join(".polywright/local");
     std::fs::create_dir_all(&local).unwrap();
     std::fs::write(local.join("panel-previews"), "in the way").unwrap();
-    let work = workspace();
-    let (panel, smoke) = panel();
-    let camera = unit.rig.camera.clone().unwrap();
-    unit.service
-        .look(camera, work.path(), panel, smoke, Some("h".to_owned()));
-    unit.events();
-    assert_eq!(unit.rig.reasoner.request_count(), 1);
-    let verdict = read_verdict(work.path(), "board").unwrap();
-    assert_eq!(verdict.judged, Judged::Repair);
+    let (work, request) = asked(true);
+    assert_eq!(judged(&unit, work.path(), &request).judged, Judged::Repair);
 }
 
 /// A bug while looking at a panel, in drawing it or in asking Muse, still
-/// answers the check that asked, so it never waits on it; a preview's is
-/// only logged.
+/// answers the writer that asked, so it never waits on it.
 #[test]
-fn a_bug_in_a_look_still_answers_its_check() {
+fn a_bug_in_a_look_still_answers_its_writer() {
     let _t = polywright_testkit::tracing_guard();
-    let (rig, _) = rig(Ok(b"png".to_vec()), vec![panics()]);
-    let unit = rig.unit();
-    let work = workspace();
-    let (board, smoke) = panel();
-    let camera = unit.rig.camera.clone().unwrap();
-    unit.service
-        .look(camera, work.path(), board, smoke, Some("h".to_owned()));
-    unit.events();
-    let verdict = read_verdict(work.path(), "board").unwrap();
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![panics()]);
+    let (work, request) = asked(true);
     assert_eq!(
-        verdict,
+        judged(&unit, work.path(), &request),
         LookVerdict::unjudged(
-            "h",
+            &request.hash,
             "PolyWright hit a bug looking at it: a bug while the model was called"
         )
     );
-    let (board, smoke) = panel();
-    let work = workspace();
-    unit.service
-        .look(Arc::new(BrokenCamera), work.path(), board, smoke, None);
-    unit.events();
-    assert_eq!(read_verdict(work.path(), "board"), None);
+    let mut rig = Rig::new(Vec::new());
+    rig.camera = Some(Arc::new(BrokenCamera));
+    let unit = rig.unit();
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    assert!(
+        verdict.summary.contains("a bug in the camera"),
+        "{}",
+        verdict.summary
+    );
 }
 
 #[test]
@@ -482,7 +364,6 @@ fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
     assert_eq!(polish.polish.len(), 2);
     assert!(polish.polish[0].starts_with("heading: `summary` duplicates"));
     assert!(polish.polish[1].starts_with("emphasis: `open-social-posts-button`"));
-    assert_eq!(polish.repair_text("campaign-overview"), None);
     assert_eq!(polish.polish_notes(), polish.polish.as_slice());
     // A blank area or missing content: sent back for those alone, with the
     // polish (and a finding that names no category) beside them.
@@ -502,9 +383,6 @@ fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
             "the tab labels could say the docs' own names"
         ]
     );
-    let text = blocked.repair_text("campaign-docs").unwrap();
-    assert!(text.contains("- missing: `index` table"), "{text}");
-    assert!(text.contains(look_desk::POLISH_TOO), "{text}");
     // A finding with no words is no finding.
     let blank = critique_of(r#"{"findings": [{"category": "empty"}, ""]}"#).unwrap();
     assert_eq!(blank.verdict("h").judged, Judged::Good);
@@ -516,17 +394,45 @@ fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
 }
 
 #[test]
-fn the_look_is_told_which_elements_the_panel_has() {
-    let ui = serde_json::json!({"kind": "column", "children": [
-        {"kind": "row", "children": [{"kind": "button", "id": "save"}]},
-        {"kind": "text"},
-        {"kind": "card", "id": "side", "children": [{"kind": "badge", "id": "state"}]}
-    ]});
-    assert_eq!(outline(&ui), "save (button), side (card), state (badge)");
-    assert_eq!(outline(&serde_json::json!(null)), "");
-    let many = serde_json::json!({"kind": "column", "children":
-        (0..100).map(|n| serde_json::json!({"kind": "text", "id": format!("t{n}")})).collect::<Vec<_>>()});
+fn the_look_is_told_which_components_the_panel_has() {
+    let spec = board();
+    assert_eq!(
+        outline(&spec),
+        "header (controls), main (view.field_grid), side (view.table)"
+    );
+    let mut many = spec.clone();
+    many.components = (0..100)
+        .map(|n| panel_spec::ComponentInstance {
+            slot: Some(format!("s{n}")),
+            component: Some("view.text_doc".to_owned()),
+            ..Default::default()
+        })
+        .collect();
     assert_eq!(outline(&many).split(", ").count(), OUTLINE_CAP);
     // And is asked to name them.
-    assert!(RUBRIC.contains("names the element it is about by its id"));
+    assert!(RUBRIC.contains("names the component it is about by its slot"));
+}
+
+#[test]
+fn a_picture_is_read_from_its_item_s_part_as_it_shows_now() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".polywright")).unwrap();
+    let items = polywright_context::backend::FsItems::new(dir.path());
+    for kind in crate::tests::kinds::story_kinds() {
+        items.save_kind(&kind).unwrap();
+    }
+    let mut png = Vec::new();
+    image::RgbaImage::new(2, 2)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    std::fs::create_dir_all(dir.path().join("art")).unwrap();
+    std::fs::write(dir.path().join("art/mira.png"), &png).unwrap();
+    let mut mira = ItemRecord::new(key("character/mira").kind, key("character/mira").id);
+    mira.parts
+        .push(part("sheet", "art/mira.png", "image/png", &png));
+    items.save_item(&mira).unwrap();
+    let store = polywright_context::Store::new(Arc::new(items));
+    let shown = picture(&store, "character/mira", "sheet").unwrap();
+    assert!(shown.starts_with(b"\x89PNG"));
+    assert!(picture(&store, "character/nobody", "sheet").is_none());
 }

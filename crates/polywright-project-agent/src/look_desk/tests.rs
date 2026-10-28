@@ -1,5 +1,5 @@
-//! The look desk: a check asks once, waits for its verdict, and answers the
-//! same file the same way every time.
+//! The look desk: a writer's look asks once, waits for its verdict, and
+//! answers the same file the same way every time.
 
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ fn request(hash: &str) -> LookRequest {
         hash: hash.to_string(),
         title: "Board".to_string(),
         description: "Every card.".to_string(),
+        brief: "A board of every card.".to_string(),
     }
 }
 
@@ -150,35 +151,13 @@ fn only_unanswered_requests_are_listed_in_order() {
 }
 
 #[test]
-fn only_a_repair_verdict_says_what_to_change() {
-    assert_eq!(verdict("a", Judged::Good).repair_text("board"), None);
-    assert_eq!(
-        LookVerdict::unjudged("a", "no camera").repair_text("board"),
-        None
-    );
-    let text = verdict("a", Judged::Repair).repair_text("board").unwrap();
-    assert!(text.starts_with("board: Not clean yet: it works, but PolyWright drew it"));
-    assert!(text.contains("The toolbar is stretched.\n- The badge fills the panel's height.\n"));
-    assert!(text.contains(".polywright/local/panel-previews/board.png"));
-    assert!(!text.contains(POLISH_TOO), "{text}");
-    assert!(verdict("a", Judged::Repair).polish_notes().is_empty());
-}
-
-#[test]
 fn polish_rides_along_and_is_kept_only_with_a_panel_nothing_blocks() {
     let polish = vec!["heading: `summary` repeats its card's title.".to_string()];
-    // A repair says what blocks it first, then the polish it may also do.
+    // A repair keeps no polish: it isn't kept with the panel.
     let repair = LookVerdict {
         polish: polish.clone(),
         ..verdict("a", Judged::Repair)
     };
-    let text = repair.repair_text("board").unwrap();
-    assert!(
-        text.contains(&format!(
-            "- The badge fills the panel's height.\n{POLISH_TOO}\n- heading: `summary` repeats"
-        )),
-        "{text}"
-    );
     assert!(repair.polish_notes().is_empty());
     // A panel with only polish is good: nothing to repair, its polish kept.
     let good = LookVerdict {
@@ -186,19 +165,17 @@ fn polish_rides_along_and_is_kept_only_with_a_panel_nothing_blocks() {
         polish: polish.clone(),
         ..verdict("a", Judged::Good)
     };
-    assert_eq!(good.repair_text("board"), None);
     assert_eq!(good.polish_notes(), polish.as_slice());
     assert!(LookVerdict::unjudged("a", "late").polish_notes().is_empty());
-    // A verdict is said again only of the very file it judged.
+    // A verdict is read back as it was left.
     let work = tempfile::tempdir().unwrap();
     let judged = LookVerdict {
         hash: panel_hash("{}"),
         ..good
     };
     write_verdict(work.path(), "board", &judged);
-    assert_eq!(verdict_on(work.path(), "board", "{}"), Some(judged));
-    assert_eq!(verdict_on(work.path(), "board", "{ }"), None);
-    assert_eq!(verdict_on(work.path(), "other", "{}"), None);
+    assert_eq!(read_verdict(work.path(), "board"), Some(judged));
+    assert_eq!(read_verdict(work.path(), "other"), None);
     // An older verdict, written before polish was kept, still reads.
     let older = r#"{"hash": "h", "judged": "good", "problems": [], "summary": "Fine."}"#;
     std::fs::write(work.path().join(LOOK_DIR).join("old.verdict.json"), older).unwrap();

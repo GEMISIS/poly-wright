@@ -16,7 +16,7 @@
 //! The map is kept in memory until the project has its `.polywright/`, then
 //! in `.polywright/local/` ([`project_map::PROJECT_MAP_FILE`]). It reaches
 //! every agent that plans the project as a pinned `project_map` region: the
-//! creator's interview, the Project Agent, the panel planner and the agent
+//! creator's interview, the Project Agent, the panel designer and the agent
 //! creator. Its domains also decide whether version control is worth
 //! showing at all ([`Service::shows_version_control`]).
 

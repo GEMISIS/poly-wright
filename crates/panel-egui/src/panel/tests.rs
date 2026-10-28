@@ -187,3 +187,41 @@ fn an_unknown_panel_key_restores_nothing_odd() {
         &ViewState::default()
     );
 }
+
+/// A card on a heavy transform, and one on a light one.
+const HEAVY: &str = r#"
+panel_id: heavy
+title: Heavy
+layout: { split: { direction: vertical, a: reading, b: plain } }
+components:
+  - slot: reading
+    component: view.item_card
+    bind: { item: "brand_asset/logo", asset: content, transform: [tf.ocr] }
+  - slot: plain
+    component: view.item_card
+    bind: { item: "brand_asset/logo" }
+"#;
+
+#[test]
+fn a_pending_heavy_binding_offers_refresh_and_only_a_press_asks_for_it() {
+    let mut host = FakeHost::brand();
+    host.pending = true;
+    let view = crate::tests::view_with(HEAVY, None, crate::registry::Registry::builtin());
+    let mut harness = panel_harness(view, host, egui::vec2(900.0, 600.0));
+    // Waiting on a person, it asks for nothing by itself, and the light
+    // binding beside it has no button.
+    assert!(harness.state_mut().taken().refreshes.is_empty());
+    assert_eq!(harness.get_all_by_label("Refresh").count(), 1);
+    harness.get_by_label("Refresh").click();
+    harness.run_ok();
+    let refreshes = harness.state_mut().taken().refreshes;
+    assert_eq!(refreshes.len(), 1, "{refreshes:?}");
+    assert_eq!(refreshes[0].binding.transform[0].id, "tf.ocr");
+}
+
+#[test]
+fn a_heavy_binding_with_something_to_show_has_no_refresh_button() {
+    let view = crate::tests::view_with(HEAVY, None, crate::registry::Registry::builtin());
+    let harness = panel_harness(view, FakeHost::brand(), egui::vec2(900.0, 600.0));
+    assert_eq!(harness.query_all_by_label("Refresh").count(), 0);
+}

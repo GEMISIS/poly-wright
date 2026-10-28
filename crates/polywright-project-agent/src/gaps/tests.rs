@@ -1,5 +1,3 @@
-use serde_json::json;
-
 use super::*;
 
 /// What a game's review checks: an enemy and a level, an artist that makes
@@ -25,27 +23,90 @@ fn subjects() -> Subjects {
     }
 }
 
+/// The enemies panel: a list of enemies and the picked one's fields,
+/// edited; a level's fields edited through a named binding; the spells
+/// only shown; the artist started from its header; its sprite sheet named.
+const ENEMIES: &str = "panel_id: enemies
+title: Enemies
+description: Tunes enemies; their sheet is art/sheet.png.
+layout: { template: editor, main: fields, side: list, bottom: level }
+selections:
+  picked: { kind: enemy, default: first }
+bindings:
+  lv: { item: \"level/one\" }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: artist }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [enemy] }
+    controllers: [{ pack: ctl.select, into: picked }]
+  - slot: fields
+    component: view.field_grid
+    bind: { item: $picked }
+    controllers: [ctl.field_edit]
+  - slot: level
+    component: view.field_grid
+    bind: lv
+    controllers: [ctl.field_edit]
+";
+
+/// A board that only shows: spells, a log, a selection and the scout's
+/// state, and a field of a key whose kind it can't tell.
+const BOARD: &str = "panel_id: board
+title: Board
+layout: { template: dashboard, cards: spells }
+selections:
+  any: {}
+components:
+  - slot: spells
+    component: view.table
+    bind: { items: [spell] }
+  - slot: history
+    component: view.log
+    bind: { log: {} }
+    controllers: [ctl.field_edit]
+  - slot: picked
+    component: view.table
+    bind: { selection: any }
+    controllers: [ctl.field_edit]
+  - slot: title
+    component: view.field_grid
+    bind: { field: [\"nokind\", /title] }
+    controllers: [ctl.field_edit]
+  - slot: scout
+    component: view.agent_status
+    bind: { item: \"agent/scout\" }
+  - slot: stray
+    component: view.agent_status
+    bind: { items: [agent] }
+  - slot: levels
+    component: view.table
+    bind: { items: [level] }
+    controllers: [ctl.arrange]
+";
+
+/// `texts` read as specs, each with its text.
+fn specs(texts: &[&str]) -> Vec<(PanelSpec, String)> {
+    texts
+        .iter()
+        .map(|text| {
+            (
+                panel_spec::yaml::parse_panel(text).unwrap(),
+                text.to_string(),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
-    let docs = vec![
-        json!({
-            "id": "enemies",
-            "edits": ["enemy"],
-            "sinks": {
-                "make": {"kind": "dispatch", "agent": "artist"},
-                "save": {"kind": "item_update", "of": "level"},
-                "open": {"kind": "open"}
-            },
-            "sources": {"sheet": {"kind": "file", "path": "art/sheet.png"}}
-        }),
-        json!({"pipeui": 1}),
-    ];
     let covers = BTreeMap::from([
         ("enemies".to_string(), vec!["tune-enemy".to_string()]),
         ("gone".to_string(), vec!["lay-out-level".to_string()]),
     ]);
     assert_eq!(
-        gaps(&subjects(), &docs, &covers),
+        gaps(&subjects(), &specs(&[ENEMIES, BOARD]), &covers),
         [
             "The kind spell is edited in no panel.",
             "The agent mapper can be started from no panel.",
@@ -54,10 +115,33 @@ fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
         ]
     );
     assert!(gaps(&Subjects::default(), &[], &BTreeMap::new()).is_empty());
+    // The scout is started from the board, by its status.
+    let scouted = Subjects {
+        agents: vec!["scout".to_string()],
+        ..Subjects::default()
+    };
+    assert!(gaps(&scouted, &specs(&[BOARD]), &BTreeMap::new()).is_empty());
 }
 
 #[test]
-fn only_a_job_no_panel_was_planned_for_goes_back_to_the_planner() {
+fn only_a_pack_that_edits_makes_a_kind_editable() {
+    let catalog = Catalog::builtin();
+    let spec = panel_spec::yaml::parse_panel(ENEMIES).unwrap();
+    let editing_ones: Vec<bool> = spec
+        .components
+        .iter()
+        .map(|instance| editing(&catalog, instance))
+        .collect();
+    assert_eq!(editing_ones, [false, true, true]);
+    // An invoke or a pack the catalog doesn't have edits nothing.
+    assert!(!editing(&catalog, &spec.header[0]));
+    let mut unknown = spec.components[1].clone();
+    unknown.controllers = vec![panel_spec::PackRef::new("ctl.nothing")];
+    assert!(!editing(&catalog, &unknown));
+}
+
+#[test]
+fn only_a_job_no_panel_was_planned_for_goes_back_to_the_designer() {
     // One job has a panel, one a panel planned that wasn't added: neither
     // goes back, so there is no round.
     let mut covers = BTreeMap::from([
@@ -71,9 +155,8 @@ fn only_a_job_no_panel_was_planned_for_goes_back_to_the_planner() {
         ["The job lay-out-level needs a panel and has none."]
     );
     // The gap says the same either way.
-    let docs = vec![json!({"id": "enemies"})];
     assert!(
-        gaps(&subjects(), &docs, &covers)
+        gaps(&subjects(), &specs(&[ENEMIES]), &covers)
             .contains(&"The job lay-out-level needs a panel and has none.".to_string())
     );
 }
@@ -118,26 +201,6 @@ fn a_file_the_slice_changed_in_several_pieces_and_a_source_file_need_no_panel() 
     assert_eq!(
         needing_a_panel(root.path(), planned.map(str::to_string).to_vec()),
         ["art/blob.bin", "art/gone.png"]
-    );
-}
-
-#[test]
-fn which_jobs_a_panel_covers_is_kept_from_its_brief() {
-    let mut covers = BTreeMap::from([("old".to_string(), vec!["a".to_string()])]);
-    covered(
-        &mut covers,
-        &[
-            json!({"id": "enemies", "jobs": ["tune-enemy", 3]}),
-            json!({"id": "notes", "jobs": []}),
-            json!({"jobs": ["orphan"]}),
-        ],
-    );
-    assert_eq!(
-        covers,
-        BTreeMap::from([
-            ("enemies".to_string(), vec!["tune-enemy".to_string()]),
-            ("old".to_string(), vec!["a".to_string()]),
-        ])
     );
 }
 

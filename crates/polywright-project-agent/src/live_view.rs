@@ -38,7 +38,7 @@ pub(crate) const CODER: &str = "coder";
 pub(crate) const LIVE_VIEW_CALL: &str = "live_view";
 
 /// The input that carries the protocol: the coder, investigator, scaffolder
-/// and panel planner declare it, and a project agent's graph gets it
+/// and panel designer declare it, and a project agent's graph gets it
 /// declared when a task sends it.
 pub(crate) const LIVE_VIEW_PROTOCOL: &str = "live_view_protocol";
 

@@ -139,7 +139,7 @@ impl Service {
         fence: Option<&[String]>,
     ) -> Result<Landing, LandError> {
         let changes = self.lander.changes(workspace).unwrap_or_default();
-        let paths = changes.iter().map(crate::pipeline::changed_path);
+        let paths = changes.iter().map(crate::designer::changed_path);
         let paths: Vec<&str> = paths
             .filter(|path| fence.is_none_or(|fence| fence.iter().any(|kept| kept == path)))
             .collect();
@@ -187,7 +187,7 @@ impl Service {
             .flatten()
             .filter(|landed| landed.task == record.id)
             .flat_map(|landed| landed.files)
-            .map(|change| crate::pipeline::changed_path(&change).to_string())
+            .map(|change| crate::designer::changed_path(&change).to_string())
             .collect();
         let entry = record.landing.get_or_insert_with(TaskLanding::default);
         entry.problem = None;

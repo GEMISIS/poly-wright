@@ -1,7 +1,7 @@
 //! The slice planner and the job deriver: read-only graphs whose answers
 //! are a slice and a list of jobs.
 
-use polywright_backend::tools::SlicePlanned;
+use polywright_backend::tools::{PanelsDesigned, SlicePlanned};
 use polywright_core::jobs::JobsDerived;
 
 use super::*;
@@ -144,33 +144,35 @@ fn the_jobs_schema_matches_their_type() {
 }
 
 #[test]
-fn the_panel_planner_plans_from_the_jobs_and_says_which_each_panel_covers() {
+fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
     let catalog = catalog();
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
     let plan = prompt_words(designer_stage(graph, "plan"));
-    assert!(
-        plan.contains("When `jobs` lists the project's jobs"),
-        "{plan}"
-    );
-    assert!(plan.contains("bind to the real items"), "{plan}");
-    assert!(plan.contains("gaps a review found"), "{plan}");
-    // Each brief names its blocks as their tools take them, an item editor
-    // per kind, so its builder builds them, not what they say in words.
     for phrase in [
-        "its blocks, one line each as its tool takes it",
-        "`item_editor kind=<kind> editors=[form] agent=<agent>`, two kinds being two item editors",
-        "`agent_status agent=<agent>`",
+        "Every job in `jobs` that needs a panel is covered by one panel",
+        "Every kind of the project's own is editable in some panel",
+        "(ctl.invoke, view.agent_status)",
+        "gaps a review found",
+        "`jobs` lists the ids of the jobs it covers",
     ] {
         assert!(plan.contains(phrase), "{phrase:?} in {plan}");
     }
     let summary = prompt_words(designer_stage(graph, "summary"));
-    assert!(summary.contains("- jobs: the ids of the jobs"), "{summary}");
+    assert!(
+        summary.contains("with the jobs its plan entry lists"),
+        "{summary}"
+    );
     let schema = terminal(graph)["output"]["schema"].clone();
-    let brief = &schema["properties"]["panels"]["items"];
-    assert!(properties(brief).contains("jobs"));
-    let planned: PanelsPlanned = serde_json::from_value(json!({"panels": [
-        {"id": "enemies", "title": "Enemies", "brief": "b", "jobs": ["tune-enemy"]}
-    ]}))
-    .unwrap();
-    assert_eq!(planned.panels[0].jobs, ["tune-enemy"]);
+    let written = &schema["properties"]["panels"]["items"];
+    assert!(properties(written).contains("jobs"));
+    let full = json!({
+        "panels": [{"id": "enemies", "title": "Enemies", "jobs": ["tune-enemy"]}],
+        "failed": [{"id": "levels", "why": "No level kind yet."}],
+        "notes": ""
+    });
+    check(&schema, &full, "designed").expect("a full answer fits");
+    let designed: PanelsDesigned = serde_json::from_value(full).unwrap();
+    assert_eq!(designed.panels[0].jobs, ["tune-enemy"]);
+    let jobless = json!({"panels": [{"id": "a", "title": "A"}], "failed": []});
+    check(&schema, &jobless, "designed").expect("jobs may be left out");
 }

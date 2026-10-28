@@ -180,6 +180,13 @@ fn a_brand_assets_panel_lists_resolves_edits_and_refreshes() {
         panic!("{:?}", got[1].1)
     };
     assert_eq!(item.fields["title"], "Honolulu shoreline");
+    // A person's Refresh answers as Resolve does.
+    service.panel(PanelCommand::Refresh {
+        panel: "brand-assets".to_owned(),
+        requests: vec![request(details.clone(), &state)],
+    });
+    let again = wait_for(&unit, "the refreshed slices", slices);
+    assert_eq!(again.len(), 1);
 
     // A field edit from the panel lands, and the slices it touched come
     // again on their own.

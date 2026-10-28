@@ -27,13 +27,14 @@ use std::sync::Arc;
 
 use eframe::egui::{Context, Ui};
 use panel_egui::view::SurfaceKind;
-use panel_egui::{FrameOutput, InvokeRequest, PanelView, Registry, Theme};
+use panel_egui::{FrameOutput, InvokeRequest, PanelView, RefreshRequest, Registry, Theme};
 use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError};
 use polywright_core::Command;
 use polywright_core::worker::{
-    ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict,
+    ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict, SliceRequest,
+    selections_for, slice_key,
 };
 
 use super::Ctx;
@@ -259,6 +260,11 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             playback: &page.view.view_state().playback,
         };
         surfaces::fill(ui, &fill, &out.surfaces);
+        ctx.outbox.extend(refresh_command(
+            id,
+            page.view.view_state(),
+            std::mem::take(&mut out.refreshes),
+        ));
         let state = out.state_changed.then(|| page.view.view_state().clone());
         handle(ctx, id, out, state);
     }
@@ -313,6 +319,30 @@ fn handle(ctx: &mut Ctx<'_>, panel: &str, out: FrameOutput, state: Option<panel_
             state,
         }));
     }
+}
+
+/// The command for the Refresh buttons pressed this frame: the same
+/// request each binding's Resolve carries, so the worker starts its heavy
+/// transform steps. `None` when none were pressed.
+fn refresh_command(
+    panel: &str,
+    state: &panel_spec::ViewState,
+    pressed: Vec<RefreshRequest>,
+) -> Option<Command> {
+    let requests: Vec<SliceRequest> = pressed
+        .into_iter()
+        .map(|press| SliceRequest {
+            key: slice_key(&press.binding, state),
+            state: selections_for(&press.binding, state),
+            binding: press.binding,
+        })
+        .collect();
+    (!requests.is_empty()).then(|| {
+        Command::Panel(PanelCommand::Refresh {
+            panel: panel.to_owned(),
+            requests,
+        })
+    })
 }
 
 /// An agent button's request, as the worker takes it.

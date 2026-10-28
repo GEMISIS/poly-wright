@@ -100,30 +100,6 @@ fn the_floor_is_polywright_s_state_and_git_in_any_case() {
 }
 
 #[test]
-fn only_a_panel_s_own_folder_is_a_panel_asset() {
-    for path in [
-        ".polywright/panels/roadmap/data.json",
-        ".polywright/local/panels/board/web/index.html",
-        ".PolyWright/Panels/roadmap/data.json",
-    ] {
-        assert!(panel_asset(path), "{path}");
-    }
-    for path in [
-        ".polywright/panels/roadmap.yaml",
-        ".polywright/agents/coder.toml",
-        ".polywright/project.toml",
-        ".polywright/kinds/shot.toml",
-        ".polywright/items/shot/a.toml",
-        ".polywright/models.toml",
-        ".polywright/local/pipeui/state.json",
-        ".polywright/panels/roadmap/.git/config",
-        "src/panels/roadmap/data.json",
-    ] {
-        assert!(!panel_asset(path), "{path}");
-    }
-}
-
-#[test]
 fn a_path_through_a_link_or_up_and_out_escapes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -753,31 +729,6 @@ fn a_design_keeps_the_creator_s_focus_or_the_one_it_was_asked_with() {
         Some("the app")
     );
     assert_eq!(chosen_focus(None, None), None);
-}
-
-#[test]
-fn a_panel_never_binds_polywright_s_configuration() {
-    use polywright_core::panel::PanelFile;
-    let panel = |path: &str| PanelFile {
-        id: "roadmap".to_string(),
-        title: "Roadmap".to_string(),
-        description: String::new(),
-        doc: json!({"sources": {"rows": {"kind": "file", "path": path}}}),
-    };
-    assert!(crate::panels::bindings_fit(panel(".polywright/panels/roadmap/data.json")).is_ok());
-    assert!(crate::panels::bindings_fit(panel("docs/roadmap.md")).is_ok());
-    for config in [
-        ".polywright/agents/coder.toml",
-        ".polywright/project.toml",
-        ".git/HEAD",
-    ] {
-        let (id, why) = crate::panels::bindings_fit(panel(config)).unwrap_err();
-        assert_eq!(id, "roadmap");
-        assert!(
-            why.contains(&format!("{config} is PolyWright's or git's own state")),
-            "{why}"
-        );
-    }
 }
 
 #[test]

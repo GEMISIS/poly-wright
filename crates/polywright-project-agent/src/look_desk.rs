@@ -1,33 +1,28 @@
-//! The look desk: how a builder's own check gets its panel's screenshot
-//! judged before the builder submits, so the critique never races the run.
+//! The look desk: how a panel designer's writer gets its panel's
+//! screenshot judged before it submits, so the critique never races the run.
 //!
-//! The check ([`crate::panel_check`]) runs in its own process, started by
-//! Leviath, with no window to draw in and no Muse to ask. PolyWright's
-//! service has both, and already reads the builder's workspace every few
-//! seconds while it builds. So they meet there, in [`LOOK_DIR`]:
+//! The writer's `look_panel` runs in the context tools' own process
+//! ([`crate::context_mcp`]), started by Leviath, with no window to draw in
+//! and no Muse to ask. PolyWright's service has both, and reads the run's
+//! copy of the project every few seconds while it runs
+//! ([`crate::designer`]). So they meet there, in [`LOOK_DIR`]:
 //!
-//! 1. Once a submitted panel checks clean and works when used, the
-//!    submission's check (never a builder's own check as it works) leaves a
-//!    request, `<id>.request.json`, naming the panel file's hash
-//!    ([`panel_hash`]), and waits up to [`LOOK_WAIT`] for its verdict.
+//! 1. `look_panel` leaves a request, `<id>.request.json`, naming the panel
+//!    file's hash ([`panel_hash`]), and waits up to [`LOOK_WAIT`] for its
+//!    verdict.
 //! 2. The service picks the request up ([`requests`]), draws the panel and
 //!    asks Muse ([`crate::panel_look`]), within [`LOOK_BUDGET_MS`], and
 //!    leaves the verdict, `<id>.verdict.json`, for that hash
 //!    ([`write_verdict`]). Without a camera it says at once that the look
 //!    can't be judged.
-//! 3. The check answers with the verdict: a panel whose look has a blocking
-//!    finding is refused, and its builder fixes it in the same turn, with
-//!    its context, and submits again. Polish alone never refuses one: it is
-//!    kept with the panel once it lands ([`LookVerdict::polish_notes`]).
-//!    A check of the same file later says the same, without asking again
-//!    ([`verdict_on`]), so what the check last said of it keeps the
-//!    findings for whoever finishes it.
+//! 3. The tool answers with the verdict: what blocks the panel, which its
+//!    writer fixes once, and what would only polish it, which is kept with
+//!    the panel once it lands ([`LookVerdict::polish_notes`]).
 //!
-//! Each panel is judged once per build: a check of a panel already judged
-//! (under any hash) asks nothing more, so a repair costs one more check and
-//! never another critique. The same file always gets the same answer, as a
-//! validator tool must give. A verdict that doesn't come in time is written
-//! by the check itself as [`Judged::Unjudged`], so the wait happens once.
+//! Each panel is judged once per run: a look at a panel already judged
+//! (under any hash) asks nothing more, so a fix costs one more write and
+//! never another critique. A verdict that doesn't come in time is written
+//! by the tool itself as [`Judged::Unjudged`], so the wait happens once.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -35,14 +30,15 @@ use std::time::{Duration, Instant};
 use leviath_core::mime::sha256_hex;
 use serde::{Deserialize, Serialize};
 
-/// Where, in a panel builder's workspace, looks are asked for and answered.
+/// Where, in a panel designer's copy of the project, looks are asked for
+/// and answered.
 pub(crate) const LOOK_DIR: &str = ".polywright/local/panel-check/look";
 
-/// How long a check waits for its panel's verdict: within the two minutes
-/// Leviath gives an MCP call, with room for the check itself.
+/// How long `look_panel` waits for its panel's verdict: within the two
+/// minutes Leviath gives an MCP call.
 pub const LOOK_WAIT: Duration = Duration::from_secs(95);
 
-/// How often a waiting check looks for its verdict.
+/// How often a waiting look reads for its verdict.
 pub const LOOK_POLL: Duration = Duration::from_millis(500);
 
 /// How long the service may spend on one look, drawing and asking Muse, in
@@ -50,16 +46,19 @@ pub const LOOK_POLL: Duration = Duration::from_millis(500);
 /// interval.
 pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;
 
-/// A check's request for a look at a panel.
+/// A writer's request for a look at a panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct LookRequest {
-    /// The hash of the panel file it checked ([`panel_hash`]).
+    /// The hash of the panel file to judge ([`panel_hash`]).
     pub(crate) hash: String,
-    /// The title the builder will submit.
+    /// The panel's title.
     pub(crate) title: String,
-    /// The description the builder will submit.
+    /// The panel's description.
     #[serde(default)]
     pub(crate) description: String,
+    /// What the panel is for, from the writer's brief.
+    #[serde(default)]
+    pub(crate) brief: String,
 }
 
 /// What came of a look.
@@ -106,28 +105,6 @@ impl LookVerdict {
         }
     }
 
-    /// What the check tells the builder about a panel `id` whose look
-    /// needs work: what blocks it, then what would polish it, which is
-    /// never required. `None` when nothing blocks it.
-    pub(crate) fn repair_text(&self, id: &str) -> Option<String> {
-        if self.judged != Judged::Repair {
-            return None;
-        }
-        let problems: Vec<String> = self.problems.iter().map(|p| format!("- {p}")).collect();
-        let polish = match self.polish.is_empty() {
-            true => String::new(),
-            false => format!("\n{POLISH_TOO}\n{}", listed(&self.polish)),
-        };
-        Some(format!(
-            "{id}: Not clean yet: it works, but PolyWright drew it and its screenshot needs \
-             work: {}\n{}{polish}\nFix what blocks it, keeping what works, then check it \
-             again. Its screenshots are .polywright/local/panel-previews/{id}.png (with \
-             items) and {id}-empty.png (empty), in the project.",
-            self.summary.trim(),
-            problems.join("\n")
-        ))
-    }
-
     /// What would polish the panel it judged, when nothing blocks it: what
     /// is kept with the panel once it is accepted.
     pub(crate) fn polish_notes(&self) -> &[String] {
@@ -136,24 +113,6 @@ impl LookVerdict {
             Judged::Repair | Judged::Unjudged => &[],
         }
     }
-}
-
-/// What a repair says before the polish it may also do.
-pub(crate) const POLISH_TOO: &str = "Polish, which doesn't hold it back (do it only if it \
-    costs nothing more):";
-
-/// `notes`, one per line, each after "- ".
-fn listed(notes: &[String]) -> String {
-    let lines: Vec<String> = notes.iter().map(|note| format!("- {note}")).collect();
-    lines.join("\n")
-}
-
-/// The verdict left on the panel `id` in the workspace at `work` for the
-/// file whose text is `text`, if one was: what the check says again of
-/// that very file, without asking for another look.
-pub(crate) fn verdict_on(work: &Path, id: &str, text: &str) -> Option<LookVerdict> {
-    let hash = panel_hash(text);
-    read_verdict(work, id).filter(|known| known.hash == hash)
 }
 
 /// What a waiting check learned about its panel's look.

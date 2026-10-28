@@ -1,41 +1,25 @@
-//! The panel designer's guardrails (contract 16.7). Leviath holds every
-//! write the panel builder makes to its graph's `write_paths` (`docs/` and the
-//! panel folders); what only PolyWright knows (which panels a run may change,
-//! and what a panel's folder may keep) is held here, as the task lands.
+//! The panel designer's guardrails (contract 16.7). The context tools hold
+//! every panel its writers write to the run's desk ([`crate::designer`]);
+//! what lands is held here, as the task lands.
 //!
 //! - **Scope lock.** Every run is told, in its `scope` input, the existing
 //!   panels it may change and how many new ones it may create: up to
 //!   [`STARTING_PANELS`] new ones and no existing one for a new project's
-//!   starting panels, otherwise as many new panels as its dispatch names
-//!   (one when it names none, at most [`MAX_NEW_PANELS`]) plus the existing
-//!   panels its task names by id. Collection holds it to that: a builder's panel
-//!   outside the scope is not added, and a panel file outside it is put
-//!   back.
+//!   starting panels and the gap review's round, otherwise as many new
+//!   panels as its dispatch names (one when it names none, at most
+//!   [`MAX_NEW_PANELS`]) plus the existing panels its task names by id.
+//!   Its desk holds `write_panel_spec` to that, and collection holds the
+//!   copy to it again: a panel outside the scope is not added, and its file
+//!   is put back.
 //! - **Write fence.** Before the task lands, every path its workspace
-//!   changed outside `docs/` and the panel folders is put back (a second
-//!   line behind Leviath's `write_paths`), through
-//!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
-//!   task's summary says so. The fence fails closed: when those paths
-//!   cannot be put back, only the paths it allows land, and when what the
-//!   task changed cannot be told, nothing lands and the task says why. A
-//!   panel landed while its siblings were still being built only ever took
-//!   its own files through the fence. A panel's own data and assets live in
-//!   `.polywright/panels/<id>/`, which only a panel the run may own may
-//!   change, and only with files of the types [`ASSET_EXTENSIONS`] lists,
-//!   within [`TEXT_ASSET_CAP`] ([`WASM_ASSET_CAP`] for a wasm component),
-//!   and never a symbolic link. Its file, `.polywright/panels/<id>.json`,
-//!   its builder writes, and PolyWright reads, checks and writes again as
-//!   it keeps panels: one PolyWright never accepted is put back. Panel state,
-//!   `.polywright/pipeui/` and everything else in `.polywright/local/`
-//!   besides its panels, is never a builder's to write.
-//! - **Recipes first.** Every run gets pipeui's recipes in its `recipes`
-//!   input, and starts each panel from one.
+//!   changed outside `docs/` and the panel files it added is put back,
+//!   through [`Lander::revert`](polywright_core::landing::Lander::revert),
+//!   and the task's summary says so. The fence fails closed: when those
+//!   paths cannot be put back, only the paths it allows land, and when what
+//!   the task changed cannot be told, nothing lands and the task says why.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
-use polywright_backend::tools::PanelsPlanned;
-use polywright_core::TaskId;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 
@@ -49,8 +33,8 @@ use crate::tasks::{Launch, changed_file};
 /// editors of its workflow's stages, one per stage that edits a kind, and a
 /// workflow that makes things takes several (writing, then drawing, then
 /// drafting, then finishing, then putting the pieces together): five is
-/// common. Six is as many as the builder fans out to at once
-/// ([`MAX_NEW_PANELS`]), so every starting panel is built in one round.
+/// common. Six is as many as the designer fans out to at once
+/// ([`MAX_NEW_PANELS`]), so every starting panel is written in one round.
 pub(crate) const STARTING_PANELS: usize = MAX_NEW_PANELS;
 
 /// The panels a run may create later when its task names none to create,
@@ -58,7 +42,7 @@ pub(crate) const STARTING_PANELS: usize = MAX_NEW_PANELS;
 pub(crate) const NEW_PANELS: usize = 1;
 
 /// The most new panels a later run may create, however many its task asks
-/// for: as many as the builder fans out to at once.
+/// for: as many as the designer fans out to at once.
 pub(crate) const MAX_NEW_PANELS: usize = 6;
 
 /// What starts the constraint that names the new panels a designer task
@@ -73,18 +57,6 @@ pub(crate) const PANEL_DIRS: [&str; 2] = [".polywright/panels/", ".polywright/lo
 
 /// The folder a panel designer may write any file in.
 pub(crate) const DOCS: &str = "docs/";
-
-/// The file types a panel's folder may hold.
-pub(crate) const ASSET_EXTENSIONS: [&str; 14] = [
-    "js", "mjs", "wasm", "html", "css", "json", "md", "svg", "png", "jpg", "jpeg", "webp", "gif",
-    "txt",
-];
-
-/// The most bytes an asset other than a wasm component may have.
-pub(crate) const TEXT_ASSET_CAP: u64 = pipeui_core::compile::TEXT_CAP as u64;
-
-/// The most bytes a wasm component may have.
-pub(crate) const WASM_ASSET_CAP: u64 = pipeui_core::compile::WASM_CAP as u64;
 
 /// What a panel designer run may change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -129,8 +101,8 @@ impl Scope {
         self.existing.contains(id) && !self.panels.contains(id)
     }
 
-    /// Why a builder's panel `id` is outside the scope, or `None` when it
-    /// may be built: then it is in `owned`, which holds the panels the run
+    /// Why a written panel `id` is outside the scope, or `None` when it
+    /// may be kept: then it is in `owned`, which holds the panels the run
     /// may own so far.
     pub(crate) fn refuses(&self, id: &str, owned: &mut BTreeSet<String>) -> Option<String> {
         if !panel::valid_panel_id(id) || owned.contains(id) {
@@ -171,64 +143,21 @@ pub(crate) enum Fenced {
     Out,
 }
 
-/// Where `path` falls, for a run that wrote the panels `written` and may
-/// own the panels `owned`.
-pub(crate) fn fenced(path: &str, written: &BTreeSet<&str>, owned: &BTreeSet<String>) -> Fenced {
+/// Where `path` falls, for a run that added the panels `written`.
+pub(crate) fn fenced(path: &str, written: &BTreeSet<&str>) -> Fenced {
     let Some(rest) = PANEL_DIRS.iter().find_map(|dir| path.strip_prefix(dir)) else {
         return match path.starts_with(DOCS) {
             true => Fenced::Kept,
             false => Fenced::Out,
         };
     };
-    let kept = match rest.split_once('/') {
-        // The panel's own folder: its data and assets.
-        Some((id, _)) => owned.contains(id),
-        // The panel's file, which only PolyWright writes.
-        None => rest
-            .strip_suffix(".yaml")
-            .is_some_and(|id| written.contains(id)),
-    };
-    match kept {
+    let added = rest
+        .strip_suffix(&format!(".{}", panel::PANEL_EXTENSION))
+        .is_some_and(|id| written.contains(id));
+    match added {
         true => Fenced::Kept,
         false => Fenced::Panel,
     }
-}
-
-/// Where `path`, as the workspace in `dir` holds it, falls: as [`fenced`]
-/// says, except that a file in a panel's folder that isn't an allowed
-/// asset ([`asset_allowed`]) is put back as outside the fence.
-pub(crate) fn fenced_in(
-    dir: &Path,
-    path: &str,
-    written: &BTreeSet<&str>,
-    owned: &BTreeSet<String>,
-) -> Fenced {
-    let in_folder = PANEL_DIRS
-        .iter()
-        .find_map(|panels| path.strip_prefix(panels))
-        .is_some_and(|rest| rest.contains('/'));
-    match fenced(path, written, owned) {
-        Fenced::Kept if in_folder && !asset_allowed(&dir.join(path)) => Fenced::Out,
-        other => other,
-    }
-}
-
-/// Whether the file at `file`, in a panel's folder, may stay: gone (a
-/// removal), or a regular file (never a link) of an allowed type within its
-/// size cap.
-pub(crate) fn asset_allowed(file: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(file) else {
-        return true;
-    };
-    let extension = file
-        .extension()
-        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    let cap = match extension.as_str() {
-        "wasm" => WASM_ASSET_CAP,
-        _ => TEXT_ASSET_CAP,
-    };
-    meta.is_file() && ASSET_EXTENSIONS.contains(&extension.as_str()) && meta.len() <= cap
 }
 
 impl Service {
@@ -274,17 +203,6 @@ impl Service {
         }
     }
 
-    /// `plan` without the briefs for panels panel designer task `task` may
-    /// only read: a builder for one would only be refused, so none starts.
-    pub(crate) fn buildable(&self, task: &TaskId, mut plan: PanelsPlanned) -> PanelsPlanned {
-        let record = self.state().tasks.get(task).map(|live| live.record.clone());
-        if let Some(record) = record {
-            let scope = self.scope_of(&record);
-            plan.panels.retain(|brief| !scope.read_only(&brief.id));
-        }
-        plan
-    }
-
     /// Every panel the project has, by id: its panel files, committed or
     /// local, and the panels its workspace lists.
     pub(crate) fn existing_panels(&self) -> BTreeSet<String> {
@@ -313,7 +231,7 @@ impl Service {
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut kept, mut reverted, mut kept_out) = (Vec::new(), Vec::new(), Vec::new());
         for path in changes.iter().map(|change| changed_file(change).path) {
-            match fenced_in(&workspace.dir, &path, &written, &gathered.owned) {
+            match fenced(&path, &written) {
                 Fenced::Kept => kept.push(path),
                 Fenced::Panel => reverted.push(path),
                 Fenced::Out => kept_out.push(path),
@@ -335,27 +253,23 @@ impl Service {
         }
     }
 
-    /// Give a panel designer `launch` its scope, the recipes, where its
-    /// panels are kept, and the project's kinds, agents and workflow, which
-    /// its panels edit and start.
+    /// Give a panel designer `launch` its scope, where its panels are kept,
+    /// and the project's kinds, agents and workflow, which its panels edit
+    /// and start.
     pub(crate) fn designer_inputs(&self, launch: &mut Launch) {
         if launch.args.specialist != PANEL_DESIGNER {
             return;
         }
         // The new panels it asks for go with its constraints, which its
-        // record keeps, and which the planner reads.
+        // record keeps, and which its plan reads.
         let asked = std::mem::take(&mut launch.args.new_panels);
         launch.args.constraints.extend(new_panels_line(&asked));
         let args = &launch.args;
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
         let scope = self.designer_scope(&texts);
-        // The recipes that suit what the project is come first.
-        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
-        let about = format!("{}\n{project}\n{}", texts.join("\n"), self.kinds_input());
         launch.context.extend([
             ("scope".to_string(), scope.words()),
-            ("recipes".to_string(), recipe_index(&about)),
             (
                 "storage".to_string(),
                 storage_word(self.panel_storage()).to_string(),
@@ -399,13 +313,6 @@ pub(crate) fn new_panels_in(texts: &[&str]) -> BTreeSet<String> {
         .filter(|id| panel::valid_panel_id(id))
         .map(str::to_string)
         .collect()
-}
-
-/// The recipes, as a compact index for the designer's `recipes` input,
-/// those suiting what the project is (`about`) first; a builder reads its
-/// recipe whole with the read_recipe tool.
-pub(crate) fn recipe_index(about: &str) -> String {
-    polywright_core::pipe_recipes::recipe_index(about)
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@
 
 use eframe::egui::Context;
 use pipeui_core::open::{FILE, OpenRequest};
-use polywright_core::pipe_catalog::{AGENTS, DECISION, HISTORY, PANEL, SETTINGS, START, TASK};
+use polywright_core::open_targets::{AGENTS, DECISION, HISTORY, PANEL, SETTINGS, START, TASK};
 use polywright_core::{DecisionId, TaskId, project_file};
 
 use super::Ctx;

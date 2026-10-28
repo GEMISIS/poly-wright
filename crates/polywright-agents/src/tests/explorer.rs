@@ -155,7 +155,7 @@ fn the_planners_take_the_project_map() {
     }
     let planner = serde_json::to_string(&specialist(&catalog, PANEL_DESIGNER_ID).graph).unwrap();
     let survey = prompt_words(&stages(&specialist(&catalog, PANEL_DESIGNER_ID).graph)[0]);
-    assert!(survey.contains("read at most two files under `.polywright/` in all"));
+    assert!(survey.contains("Read at most two files under `.polywright/` in all"));
     assert!(!planner.contains("\".polywright/project.toml\""));
     for creator in [
         &catalog.project_creator.instructions,

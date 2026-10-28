@@ -32,7 +32,6 @@ use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel_versions::ChangedBy;
-use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
@@ -49,18 +48,18 @@ use polywright_core::{
 };
 use tokio::runtime::Handle;
 
+use crate::ServiceParts;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
+use crate::designer::{LOOKS_EVERY_MS, PanelTask};
 use crate::editor::Editor;
 use crate::panel_host::{Jobs, PanelHost};
-use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
-use crate::{PanelValidator, ServiceParts};
 
 /// Work for a blocking thread.
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
@@ -103,11 +102,10 @@ pub(crate) struct State {
     /// The requests the user said no to this session ([`crate::declined`]).
     pub(crate) declined: Vec<crate::declined::Declined>,
     /// What a new project's panel designer is to be asked, from the proposal
-    /// the user accepted, until its planner starts or the Project Agent's
-    /// conversation opens.
+    /// the user accepted, until the Project Agent's conversation opens.
     pub(crate) starting_panels: Option<String>,
-    /// A new project's panel designer task, once its planner started while
-    /// the scaffolder builds, until the Project Agent's conversation opens.
+    /// A new project's panel designer task, while it makes the starting
+    /// panels.
     pub(crate) starting_task: Option<TaskId>,
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
@@ -124,11 +122,8 @@ pub(crate) struct State {
     /// ([`crate::starting::Service::format_advice`]): the second proposal
     /// is the creator's last word.
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
-    /// Each panel designer task's plan and panels, by task.
+    /// Each running panel designer task, by task ([`crate::designer`]).
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
-    /// Each panel designer task's plan as it is kept across a restart, by
-    /// task ([`crate::kept`]).
-    pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
@@ -165,10 +160,9 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
-    /// Draws built panels off screen, for their visual check.
+    /// Draws written panels off screen, for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
-    pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
     /// Jobs in flight.
@@ -191,9 +185,6 @@ pub(crate) struct Service {
     pub(crate) sign_in_tries: AtomicU32,
     /// What the panels' watcher knows.
     pub(crate) panels: PanelHost,
-    /// Runs the retired pipeui panels' JS and wasm transforms, for the
-    /// builder's smoke test only.
-    pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
     /// Where to look for evidence of how the user works.
     pub(crate) surroundings: Surroundings,
     /// Setting the project up, while it runs: kept apart from [`State`] so
@@ -206,17 +197,15 @@ pub(crate) struct Service {
     pub(crate) editor: Editor,
     /// The file browser's open folders.
     pub(crate) browser: Browser,
-    /// How often a panel builder's workers are read, in milliseconds.
-    pub(crate) builders_poll_ms: AtomicU64,
+    /// How often a running panel designer's look desk is read, in
+    /// milliseconds ([`crate::designer`]).
+    pub(crate) looks_poll_ms: AtomicU64,
     /// How long one look at a panel may take, drawing and asking Muse, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
-    /// Held while a panel builder's workers are read, so two reads never
-    /// land the same panel.
-    pub(crate) popping: Mutex<()>,
     /// Held while a panel changes, from its state before to its state after
     /// ([`Service::panel_change`]).
     pub(crate) versioning: Mutex<()>,
@@ -287,7 +276,6 @@ impl Service {
             reasoner: parts.reasoner,
             camera: parts.panel_camera,
             catalog: parts.catalog,
-            validate_panel: parts.validate_panel,
             runtime,
             events,
             busy,
@@ -299,16 +287,14 @@ impl Service {
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels,
-            transforms: parts.transforms,
             surroundings: parts.surroundings,
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
             editor: Editor::default(),
             browser,
-            builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
+            looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
-            popping: Mutex::new(()),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),

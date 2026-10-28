@@ -148,10 +148,5 @@ fn rest_from(text: &str, line: usize, column: usize) -> &str {
     text.split_at(at).1
 }
 
-/// `text` parsed as `T`, or why not, [`explain`]ed.
-pub(crate) fn parse<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
-    serde_json::from_str(text).map_err(|error| explain(text, &error))
-}
-
 #[cfg(test)]
 mod tests;

@@ -45,6 +45,17 @@ pub struct Submission {
     pub mutations: Vec<Mutation>,
 }
 
+/// A person's press of Refresh on a binding whose heavy transform has not
+/// produced anything yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshRequest {
+    /// The component instance whose binding is pending.
+    pub component: String,
+    /// Its binding, with named bindings expanded; the host reads the
+    /// selections it names from the view state.
+    pub binding: Binding,
+}
+
 /// What one frame of a panel asks of its host.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FrameOutput {
@@ -54,6 +65,8 @@ pub struct FrameOutput {
     pub invokes: Vec<InvokeRequest>,
     /// Commands to run (behind the host's approvals), from a button press.
     pub runs: Vec<RunRequest>,
+    /// Bindings with a heavy transform to start, from a Refresh press.
+    pub refreshes: Vec<RefreshRequest>,
     /// Things the panel dropped or refused: a pack output outside its
     /// whitelist, a write to an undeclared selection.
     pub errors: Vec<PanelError>,

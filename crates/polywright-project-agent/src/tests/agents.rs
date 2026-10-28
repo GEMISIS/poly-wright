@@ -9,13 +9,12 @@ use polywright_backend::{BackendError, TaskEvent};
 use polywright_core::agents::{AgentDetail, AgentNode, AgentState, AgentTree};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::StateStore;
-use polywright_core::task::TaskStatus;
 use polywright_core::{Command, Event, Subject, TaskId};
 use serde_json::json;
 
-use super::designer::{finish, plan, running_in, with_designer};
+use super::designer::{running_in, with_designer};
 use super::support::*;
-use crate::agents::{BUILDER, NOT_STOPPED, PLANNER};
+use crate::agents::NOT_STOPPED;
 use crate::panels::PANEL_DESIGNER;
 
 fn ready() -> BackendStatus {
@@ -182,7 +181,7 @@ fn what_an_agent_wrote_is_read_only_when_asked_for() {
 }
 
 #[test]
-fn a_panel_designer_s_planner_and_builder_are_named_under_its_one_task() {
+fn a_task_s_runs_are_grafted_under_its_one_task() {
     let rig = with_designer(Rig::new(vec![
         calls(vec![call(
             "d",
@@ -213,29 +212,18 @@ fn a_panel_designer_s_planner_and_builder_are_named_under_its_one_task() {
         },
     );
     let tree = shown(&mut h, &task);
-    assert_eq!(
-        tree.get("run_plan").map(|node| node.label.as_str()),
-        Some(PLANNER)
-    );
-    finish(&h, &task, TaskStatus::Succeeded, &plan(&["tests"]));
-    h.rig.backend.wait_started(2);
-    running_in(&h, &task, "run_build", "build");
+    assert!(tree.get("run_plan").is_some());
+    // A run started again for the same task joins the first.
     h.rig.backend.emit(
         &task,
         TaskEvent::Agents {
             task: task.clone(),
-            tree: deep("run_build"),
+            tree: deep("run_again"),
         },
     );
     let tree = shown(&mut h, &task);
-    assert_eq!(runs(&tree.roots()), ["run_plan", "run_build"]);
-    let labels: Vec<&str> = tree
-        .roots()
-        .iter()
-        .map(|node| node.label.as_str())
-        .collect();
-    assert_eq!(labels, [PLANNER, BUILDER]);
-    assert_eq!(runs(&tree.subtree("run_build")).len(), 4);
+    assert_eq!(runs(&tree.roots()), ["run_plan", "run_again"]);
+    assert_eq!(runs(&tree.subtree("run_again")).len(), 4);
     assert_eq!(tree.sub_agents_running(), 3);
     h.stop();
 }

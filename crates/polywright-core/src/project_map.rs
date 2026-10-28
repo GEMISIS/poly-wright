@@ -19,7 +19,7 @@
 //!
 //! The map is kept with the project's local state
 //! ([`PROJECT_MAP_FILE`]) and handed to the creator's interview, the panel
-//! planner and the agent creator, so none of them has to read the project
+//! designer and the agent creator, so none of them has to read the project
 //! from scratch.
 
 use std::collections::{BTreeMap, BTreeSet};

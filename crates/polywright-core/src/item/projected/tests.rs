@@ -12,7 +12,6 @@ use crate::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact}
 use crate::item::PartStatus;
 use crate::kind::KindCatalog;
 use crate::manifest::ProjectManifest;
-use crate::pipeline::PanelPlan;
 use crate::specialist::SPECIALIST_SCHEMA;
 use crate::store::{FsStateStore, MemoryStateStore};
 use crate::task::{TaskDisposition, TaskStatus};
@@ -472,15 +471,6 @@ impl StateStore for Failing {
     }
     fn save_jobs(&self, jobs: &crate::jobs::Jobs) -> Result<(), StoreError> {
         self.inner.save_jobs(jobs)
-    }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        self.inner.load_panel_plans()
-    }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.inner.save_panel_plan(plan)
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.inner.remove_panel_plan(task)
     }
 }
 

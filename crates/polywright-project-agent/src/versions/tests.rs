@@ -77,7 +77,7 @@ fn every_change_keeps_the_state_before_and_after_it() {
 #[test]
 fn a_panel_on_disk_is_read_from_its_file_and_assets() {
     let unit = unit(vec![view("todos", "one")]);
-    let file = "{\"pipeui\": 1, \"id\": \"todos\"}\n";
+    let file = "panel_id: todos\ntitle: Todos\n";
     put(&unit, ".polywright/panels/todos.yaml", file);
     put(&unit, ".polywright/panels/todos/transforms/a.js", "a");
     let state = unit.service.panel_state("todos").unwrap();

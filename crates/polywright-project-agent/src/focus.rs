@@ -270,23 +270,6 @@ pub(crate) fn below_floor(path: &str) -> bool {
         || parts.iter().any(|part| part.eq_ignore_ascii_case(".git"))
 }
 
-/// Whether `path` is a file in a panel's own folder,
-/// `.polywright/panels/<id>/...` or `.polywright/local/panels/<id>/...`:
-/// the one place under the floor a working agent may keep a file current,
-/// when a panel shows it. Never a panel's own file, and never PolyWright's
-/// configuration (its agents, kinds, items or project file).
-pub(crate) fn panel_asset(path: &str) -> bool {
-    let parts = plain_parts(path);
-    let lower: Vec<String> = parts.iter().map(|part| part.to_ascii_lowercase()).collect();
-    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
-    let rest = match lower.as_slice() {
-        [".polywright", "panels", rest @ ..] => rest,
-        [".polywright", "local", "panels", rest @ ..] => rest,
-        _ => return false,
-    };
-    rest.len() >= 2 && !rest.iter().any(|part| part.is_empty() || *part == ".git")
-}
-
 /// Whether `path` leads out of the folder `dir`: it is not a plain relative
 /// path, or the folder it is in, once links are followed, is not inside
 /// `dir`. A link that stays inside the project is fine. When `dir` itself

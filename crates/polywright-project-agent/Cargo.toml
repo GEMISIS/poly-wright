@@ -16,7 +16,7 @@ polywright-core = { workspace = true }
 # The model store: every item and kind write goes through it.
 polywright-context = { workspace = true }
 polywright-backend = { workspace = true }
-# The panel guide, whose topics the read_guide tool serves a builder.
+# The built-in agents' constants and model tools.
 polywright-agents = { workspace = true }
 # Three-way merges, conflicts and diffs, for settling conflicts and
 # bringing in round 4's tasks; the lander itself comes in as a trait.
@@ -37,8 +37,9 @@ symphonia = { workspace = true }
 media-frames = { workspace = true }
 # Pictures handed to and from a run's context tools.
 base64 = { workspace = true }
-# pipeui panels: the driver and engine, and their host ports implemented here.
-pipeui-core = { workspace = true, features = ["std-ports"] }
+# What pipeui still lends: project paths, JSON Schema checks and command
+# categories (the pipe engine itself is gone).
+pipeui-core = { workspace = true }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }
@@ -54,7 +55,6 @@ leviath-runtime = { workspace = true }
 
 [dev-dependencies]
 polywright-context = { workspace = true, features = ["test-support"] }
-pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.
 pipeui-sys = { workspace = true, features = ["test-support"] }
@@ -62,8 +62,6 @@ polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 # An image layer's picture, as a page or a panel hands it over.
 base64 = { workspace = true }
-# The real JS sandbox, so the smoke test runs a panel's JS transforms.
-pipeui-wasm = { workspace = true }
 
 [lints]
 workspace = true

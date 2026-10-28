@@ -1,29 +1,30 @@
 //! The gap review, and updating the panels as the project grows.
 //!
 //! **The review** ([`CreationStep::GapReview`]) checks the panels against
-//! the project itself, from the panels' own documents ([`gaps`]):
+//! the project itself, from the panels' own specs ([`gaps`]):
 //!
-//! - every kind of the project's own is edited somewhere: a panel declares
-//!   it in `edits`, or changes its items through an item sink;
+//! - every kind of the project's own is editable somewhere: a component
+//!   bound to its items (by kind, by key, or through a selection of that
+//!   kind) carries a pack that edits them ([`editing`]);
 //! - every agent that makes items, and every agent a job that needs a panel
-//!   starts, can be started from a panel: a `dispatch` sink names it;
+//!   starts, can be started from a panel: a `ctl.invoke` names it, or a
+//!   `view.agent_status` is bound to it;
 //! - every file the slice made is editable somewhere: a text file in
-//!   PolyWright's editor, any other in a panel that names it;
-//! - every job that needs a panel is covered by one that landed, as its
-//!   planner said ([`Jobs::covers`]), for a panel that is there.
+//!   PolyWright's editor, any other in a panel whose spec names it;
+//! - every job that needs a panel is covered by one that landed, as the
+//!   designer said ([`Jobs::covers`]), for a panel that is there.
 //!
 //! The check is exact, so it needs no model: the judgement is the
-//! planner's, which the gaps go back to once ([`GAP_TASK`]), asked only for
-//! new panels that close them. Only a job no panel was planned for goes
-//! back ([`unplanned`]): a job whose planned panel was not added (its
-//! builder couldn't finish it) already had its builders and repair round,
-//! and planning it again was a second whole panel round that spent the
-//! setup's budget; it is reported, for the user to ask for again. With no
-//! such job, there is no round. The panels there are stay as they are:
-//! they are read-only in the run's scope, and a brief for one is never
-//! built, so only the new panels are. A round that plans no new panel
-//! builds nothing and ends there. What is still uncovered after that is
-//! reported, in the step and the conversation.
+//! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
+//! only for new panels that close them. Only a job no panel was planned
+//! for goes back ([`unplanned`]): a job whose planned panel was not added
+//! (its writer couldn't finish it) already had its round, and planning it
+//! again was a second whole panel round that spent the setup's budget; it
+//! is reported, for the user to ask for again. With no such job, there is
+//! no round. The panels there are stay as they are: they are read-only in
+//! the run's scope, so only the new panels are written. A round that plans
+//! no new panel writes nothing and ends there. What is still uncovered
+//! after that is reported, in the step and the conversation.
 //!
 //! **Updating the panels.** Once the project is set up, a kind or an agent
 //! added since its jobs were worked out ([`Jobs::seen`]) is noticed after
@@ -37,6 +38,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
 use leviath_core::mime::MimeRegistry;
+use panel_spec::catalog::Catalog;
+use panel_spec::slice::MutationKind;
+use panel_spec::spec::{ComponentInstance, PanelSpec};
+use panel_spec::{ItemRef, Source};
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::conversation::{
     Answer, ConversationKind, MessageContent, NoticeTone, Question, QuestionOption, Role,
@@ -69,16 +74,31 @@ const TEXT_TYPES: [&str; 6] = [
     "application/javascript",
 ];
 
-/// The sinks that change an item of the kind they name.
-const ITEM_SINKS: [&str; 3] = ["item_update", "item_part", "item_create"];
+/// The changes that make a pack an editing one: a component carrying it
+/// edits the items it is bound to. Creating, annotating and the model's
+/// own bookkeeping (merges, types) are not editing an item.
+const EDITS: [MutationKind; 6] = [
+    MutationKind::SetField,
+    MutationKind::SetAsset,
+    MutationKind::AddLink,
+    MutationKind::RemoveLink,
+    MutationKind::AddEditLayer,
+    MutationKind::UpdateLayer,
+];
 
-/// What the gap review sends back to the planner starts so.
+/// The pack that starts an agent, and the view that shows one's state.
+const INVOKE: &str = "ctl.invoke";
+
+/// The view that shows an agent's state.
+const AGENT_STATUS: &str = "view.agent_status";
+
+/// What the gap review sends back to the designer starts so.
 pub(crate) const GAPS_BACK: &str = "A review of the panels you made found these gaps. Plan only \
     new panels that close them: the panels there are stay as they are, so plan none of them \
     again, and when no new panel would close a gap, plan none:";
 
 /// The panel designer's task when the gaps go back to it.
-pub(crate) const GAP_TASK: &str = "Plan and build only the new panels that close the gaps \
+pub(crate) const GAP_TASK: &str = "Plan and write only the new panels that close the gaps \
     `request` lists. The existing panels, in `scope`, stay as they are: plan none of them \
     again. When no new panel would close a gap, plan no panels.";
 
@@ -114,33 +134,87 @@ pub(crate) struct Subjects {
     pub(crate) jobs: Vec<(String, Vec<String>)>,
 }
 
-/// What the panels in `docs` leave uncovered of `subjects`, a line each,
-/// with `covers` the jobs each panel covers, by panel id.
+/// The kind of the items `instance` in `spec` is bound to: its binding's
+/// kind, the kind of a key it names, or the kind of the selection it
+/// reads.
+fn bound_kind(spec: &PanelSpec, instance: &ComponentInstance) -> Option<String> {
+    let binding = instance.bind.as_ref()?;
+    let binding = match &binding.source {
+        Source::Named(name) => spec.bindings.get(name)?,
+        _ => binding,
+    };
+    let item = match &binding.source {
+        Source::Items { kind, .. } => return Some(kind.clone()),
+        Source::Selection(name) => return spec.selections.get(name)?.kind.clone(),
+        Source::Item(item) | Source::Field { item, .. } | Source::Linked { from: item, .. } => item,
+        Source::Log(_) | Source::Named(_) => return None,
+    };
+    match item {
+        ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
+        ItemRef::Selection(name) => spec.selections.get(name)?.kind.clone(),
+    }
+}
+
+/// Whether `instance` carries a pack that edits what it is bound to
+/// ([`EDITS`]).
+pub(crate) fn editing(catalog: &Catalog, instance: &ComponentInstance) -> bool {
+    instance.controllers.iter().any(|pack| {
+        let emits = catalog
+            .pack(&pack.id)
+            .map(|spec| spec.effective_emits(pack));
+        emits
+            .into_iter()
+            .flatten()
+            .any(|kind| EDITS.contains(&kind))
+    })
+}
+
+/// The kinds `spec` edits, and the agents it can start.
+fn reach(catalog: &Catalog, spec: &PanelSpec) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (mut edited, mut started) = (BTreeSet::new(), BTreeSet::new());
+    for instance in spec.header.iter().chain(&spec.components) {
+        if editing(catalog, instance) {
+            edited.extend(bound_kind(spec, instance));
+        }
+        for pack in instance.controllers.iter().filter(|pack| pack.id == INVOKE) {
+            started.extend(
+                pack.params
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+        if instance.component.as_deref() == Some(AGENT_STATUS) {
+            let agent = instance
+                .bind
+                .as_ref()
+                .and_then(|binding| match &binding.source {
+                    Source::Item(ItemRef::Key(key)) => key.rsplit('/').next().map(str::to_owned),
+                    _ => None,
+                });
+            started.extend(agent);
+        }
+    }
+    (edited, started)
+}
+
+/// What the panels `specs` (each with its file's text) leave uncovered of
+/// `subjects`, a line each, with `covers` the jobs each panel covers, by
+/// panel id.
 pub(crate) fn gaps(
     subjects: &Subjects,
-    docs: &[Value],
+    specs: &[(PanelSpec, String)],
     covers: &BTreeMap<String, Vec<String>>,
 ) -> Vec<String> {
-    let mut edited: BTreeSet<&str> = BTreeSet::new();
-    let mut dispatched: BTreeSet<&str> = BTreeSet::new();
+    let catalog = Catalog::builtin();
+    let mut edited: BTreeSet<String> = BTreeSet::new();
+    let mut dispatched: BTreeSet<String> = BTreeSet::new();
     let mut ids: BTreeSet<&str> = BTreeSet::new();
-    for doc in docs {
-        ids.extend(doc["id"].as_str());
-        let declared = doc["edits"].as_array().into_iter().flatten();
-        edited.extend(declared.filter_map(Value::as_str));
-        let sinks = doc["sinks"]
-            .as_object()
-            .into_iter()
-            .flat_map(|sinks| sinks.values());
-        for sink in sinks {
-            let kind = sink["kind"].as_str().unwrap_or_default();
-            if ITEM_SINKS.contains(&kind) {
-                edited.extend(sink["of"].as_str());
-            }
-            if kind == "dispatch" {
-                dispatched.extend(sink["agent"].as_str());
-            }
-        }
+    for (spec, _) in specs {
+        ids.insert(spec.panel_id.as_str());
+        let (kinds, agents) = reach(&catalog, spec);
+        edited.extend(kinds);
+        dispatched.extend(agents);
     }
     let mut lines = Vec::new();
     for kind in &subjects.kinds {
@@ -159,7 +233,7 @@ pub(crate) fn gaps(
         }
     }
     let registry = MimeRegistry::builtin();
-    let texts: Vec<String> = docs.iter().map(Value::to_string).collect();
+    let texts: Vec<&str> = specs.iter().map(|(_, text)| text.as_str()).collect();
     let mut listed = BTreeSet::new();
     for file in &subjects.files {
         let shown = texts.iter().any(|text| text.contains(file.as_str()));
@@ -192,7 +266,7 @@ fn no_panel(job: &str) -> String {
     format!("The job {job} needs a panel and has none.")
 }
 
-/// The gaps the planner is asked again for: each job of `subjects` that
+/// The gaps the designer is asked again for: each job of `subjects` that
 /// needs a panel and that no panel was planned for, by `covers`. A job
 /// whose planned panel was not added is left out: it is reported instead.
 pub(crate) fn unplanned(
@@ -239,23 +313,6 @@ pub(crate) fn needing_a_panel(root: &std::path::Path, planned: Vec<String>) -> V
         .into_iter()
         .filter(|path| seen.insert(path.clone()) && !text(path))
         .collect()
-}
-
-/// The jobs each brief in `briefs` says its panel covers, added to
-/// `covers`.
-pub(crate) fn covered(covers: &mut BTreeMap<String, Vec<String>>, briefs: &[Value]) {
-    for brief in briefs {
-        let jobs: Vec<String> = brief["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-        if let (Some(id), false) = (brief["id"].as_str(), jobs.is_empty()) {
-            covers.insert(id.to_string(), jobs);
-        }
-    }
 }
 
 /// The question offering to update the panels for `added`.
@@ -323,7 +380,7 @@ impl Service {
     }
 
     /// What the project's panels leave uncovered, and of that what goes
-    /// back to the planner: the jobs no panel was planned for
+    /// back to the designer: the jobs no panel was planned for
     /// ([`unplanned`]).
     fn reviewed(&self, record: Option<&CreationRecord>) -> (Vec<String>, Vec<String>) {
         let covers = self
@@ -333,31 +390,39 @@ impl Service {
             .flatten()
             .unwrap_or_default()
             .covers;
-        let docs: Vec<Value> = panel::read_panels(&self.project.root)
+        let specs: Vec<(PanelSpec, String)> = panel::read_panels(&self.project.root)
             .into_iter()
-            .filter_map(|(_, read)| read.ok().map(|panel| panel.doc))
+            .filter_map(|(_, read)| {
+                let text = panel::to_text(&read.ok()?);
+                let spec = panel_spec::yaml::parse_panel(&text).ok()?;
+                Some((spec, text))
+            })
             .collect();
         let subjects = self.subjects(record);
         (
-            gaps(&subjects, &docs, &covers),
+            gaps(&subjects, &specs, &covers),
             unplanned(&subjects, &covers),
         )
     }
 
-    /// Keep which jobs each of `briefs`' panels covers with the project's
+    /// Keep which jobs each panel in `covers` covers with the project's
     /// jobs, once they were worked out.
-    pub(crate) fn note_covers(&self, briefs: &[Value]) {
+    pub(crate) fn note_covers(&self, covers: &BTreeMap<String, Vec<String>>) {
         let Some(mut jobs) = self.store.load_jobs().ok().flatten() else {
             return;
         };
-        covered(&mut jobs.covers, briefs);
+        if covers.is_empty() {
+            return;
+        }
+        jobs.covers
+            .extend(covers.iter().map(|(id, jobs)| (id.clone(), jobs.clone())));
         if let Err(error) = self.store.save_jobs(&jobs) {
             self.store_failed(&error);
         }
     }
 
     /// Review what the panels leave uncovered: send the jobs no panel was
-    /// planned for back to their planner once, then report what is left.
+    /// planned for back to the designer once, then report what is left.
     pub(crate) fn review_gaps(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
         let panels_failed = matches!(
             record.step(CreationStep::Panels).map(|known| &known.state),
@@ -376,7 +441,7 @@ impl Service {
         if record.gap_rounds == 0 && !back.is_empty() {
             self.change_record(&mut |record| record.gap_rounds = 1);
             let detail = format!(
-                "Sending {} back to the panel planner",
+                "Sending {} back to the panel designer",
                 plural_gaps(back.len())
             );
             self.progress(CreationStep::GapReview, StepState::Running, Some(detail));

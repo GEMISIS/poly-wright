@@ -826,51 +826,6 @@ pub struct BugFiled {
     pub gist_url: Option<String>,
 }
 
-/// The stage of the panel builder's graph that builds one panel, run once
-/// per panel by its fan-out. Each run's final output, submitted from this
-/// stage, is the panel as its file holds it
-/// ([`polywright_core::panel::PanelFile`]).
-pub const PANEL_BUILDER_STAGE: &str = "build_panel";
-
-/// What the panel planner hands back: the panels to build, each as a brief
-/// its builder works from alone. Nothing else in a planner's answer is
-/// allowed, which tells it apart from a [`PanelsDesigned`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PanelsPlanned {
-    /// The panels, in the order they should appear.
-    pub panels: Vec<PanelBrief>,
-    /// Anything the user should know about the plan, such as a panel left
-    /// out and why.
-    #[serde(default)]
-    pub notes: String,
-}
-
-/// One planned panel: what its builder is handed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PanelBrief {
-    /// Its id, which names its file.
-    pub id: String,
-    /// Its title.
-    pub title: String,
-    /// Everything its builder needs to know about it: its purpose, its
-    /// visualization, the files it writes and may read, its actions, and
-    /// where it is kept.
-    pub brief: String,
-    /// The facts about the project its builder needs: the product, the
-    /// parts and their files, the commands.
-    #[serde(default)]
-    pub facts: String,
-    /// The recipe it starts from, by id; empty when none fits.
-    #[serde(default)]
-    pub recipe: String,
-    /// The project's jobs it covers, by id, when its plan was made from
-    /// them: the gap review checks every job that needs a panel has one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub jobs: Vec<String>,
-}
-
 /// What the slice planner hands back: the smallest working version of a
 /// new project, end to end, which PolyWright builds in small pieces once
 /// the user approves its cost.
@@ -937,9 +892,9 @@ pub struct SliceCode {
     pub files: Vec<String>,
 }
 
-/// What the panel builder hands back once its builders are done: what it
-/// says was built and what was not. PolyWright reads the panels themselves
-/// from the builders' outputs.
+/// What the panel designer hands back once its writers are done: what it
+/// says was written and what was not. PolyWright reads the panels
+/// themselves from the run's copy of the project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelsDesigned {
     /// The panels built, by id and title.
@@ -951,13 +906,17 @@ pub struct PanelsDesigned {
     pub notes: String,
 }
 
-/// A panel the designer built.
+/// A panel the designer wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelNamed {
     /// Its id.
     pub id: String,
     /// Its title.
     pub title: String,
+    /// The project's jobs it covers, by id, as its plan said: the gap
+    /// review checks every job that needs a panel has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
 }
 
 /// A panel the designer could not build.
@@ -1523,29 +1482,6 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_reads_only_as_a_plan() {
-        let planned: PanelsPlanned = serde_json::from_value(json!({
-            "panels": [{"id": "roadmap", "title": "Roadmap", "brief": "Goals and progress."}],
-        }))
-        .unwrap();
-        assert_eq!(
-            planned.panels,
-            [PanelBrief {
-                id: "roadmap".to_string(),
-                title: "Roadmap".to_string(),
-                brief: "Goals and progress.".to_string(),
-                ..PanelBrief::default()
-            }]
-        );
-        assert_eq!(planned.notes, "");
-        // What a builder reports is no plan, even with no panels in it.
-        let report = json!({"panels": [], "failed": [], "notes": ""});
-        assert!(serde_json::from_value::<PanelsPlanned>(report).is_err());
-        let named = json!({"panels": [{"id": "roadmap", "title": "Roadmap"}]});
-        assert!(serde_json::from_value::<PanelsPlanned>(named).is_err());
-    }
-
-    #[test]
     fn a_slice_plan_reads_with_one_unit_of_media_unless_it_says() {
         let planned: SlicePlanned = serde_json::from_value(json!({
             "summary": "One level.",
@@ -1563,10 +1499,6 @@ mod tests {
         assert_eq!(planned.code[0].files, ["level.tscn"]);
         assert_eq!(planned.wire, "");
         assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());
-        let brief: PanelBrief =
-            serde_json::from_value(json!({"id": "a", "title": "A", "brief": "b", "jobs": ["j"]}))
-                .unwrap();
-        assert_eq!(brief.jobs, ["j"]);
     }
 
     #[test]
@@ -1575,7 +1507,7 @@ mod tests {
             serde_json::from_value(json!({"panels": [], "failed": []})).unwrap();
         assert_eq!(designed, PanelsDesigned::default());
         let designed: PanelsDesigned = serde_json::from_value(json!({
-            "panels": [{"id": "architecture", "title": "Architecture"}],
+            "panels": [{"id": "architecture", "title": "Architecture", "jobs": ["map"]}],
             "failed": [{"id": "tests", "why": "There are no tests yet."}],
             "notes": "The roadmap waits for docs/roadmap.json.",
         }))
@@ -1584,7 +1516,8 @@ mod tests {
             designed.panels,
             [PanelNamed {
                 id: "architecture".to_string(),
-                title: "Architecture".to_string()
+                title: "Architecture".to_string(),
+                jobs: vec!["map".to_string()],
             }]
         );
         assert_eq!(designed.failed[0].why, "There are no tests yet.");

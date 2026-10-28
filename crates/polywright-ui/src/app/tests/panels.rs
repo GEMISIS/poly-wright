@@ -1101,3 +1101,48 @@ fn a_gallerys_videos_ask_for_their_poster_frames_and_show_them() {
         "nothing asked again"
     );
 }
+
+/// A card on a heavy transform.
+const HEAVY: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { single: reading }
+components:
+  - slot: reading
+    component: view.item_card
+    bind: { item: brand_asset/logo, asset: content, transform: [tf.ocr] }
+";
+
+#[test]
+fn a_pending_heavy_binding_sends_refresh_with_its_request_only_on_a_click() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(HEAVY).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, HEAVY);
+    let first = panel_commands(&rig);
+    let asked = first.iter().find_map(|command| match command {
+        PanelCommand::Resolve { requests, .. } => Some(requests.clone()),
+        _ => None,
+    });
+    let asked = asked.expect("the binding is resolved");
+    answer(&mut rig, &first, &|_| ModelSlice::Pending);
+    assert!(
+        !panel_commands(&rig)
+            .iter()
+            .any(|command| matches!(command, PanelCommand::Refresh { .. })),
+        "nothing refreshes by itself"
+    );
+    rig.click("Refresh");
+    let sent = panel_commands(&rig);
+    let Some(PanelCommand::Refresh { panel, requests }) = sent
+        .into_iter()
+        .find(|command| matches!(command, PanelCommand::Refresh { .. }))
+    else {
+        panic!("a click sends Refresh");
+    };
+    assert_eq!(panel, "brand");
+    assert_eq!(requests, asked);
+}

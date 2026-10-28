@@ -13,7 +13,7 @@
 //! declared models are configured and capable, then reports gaps without
 //! rewriting the graph.
 //!
-//! The stages that decide how the work goes (the panel planner's plan, the
+//! The stages that decide how the work goes (the panel designer's plan, the
 //! coder's discover and plan, project setup's plan, the agent creator's
 //! study, the conflict resolver's resolve and review, and the investigator
 //! for a scope question) may ask the user with Leviath's `ask_user_choice`,
@@ -23,11 +23,10 @@
 //! autonomy says to ask about. Fan-out workers and the stages that build,
 //! implement or report never ask.
 //!
-//! The panel designer is two graphs: the planner, which only reads and
-//! hands back a brief per panel, and the builder, which fans out to one
-//! worker per brief, each a stage of its own graph, so nothing has to be
-//! installed for it either. Its builders' answers are checked against the
-//! panel schema PolyWright adds here.
+//! The panel designer plans which panels serve the project's jobs, then
+//! fans out to one writer per panel, each a stage of its own graph, so
+//! nothing has to be installed for it either. Its writers' answers and its
+//! summary are checked against the schemas PolyWright adds here.
 //!
 //! Every output stage submits once and then ends its turn without a tool
 //! call: a model that keeps calling `submit_output` would otherwise keep the
@@ -49,12 +48,12 @@
 //! work around a denial.
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
+use polywright_backend::tools::RESOLVE_FILE_STAGE;
 use serde_json::Value;
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    PANEL_BUILDER_ID, PANEL_DESIGNER_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -64,8 +63,7 @@ const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
-const PANEL_PLANNER: &str = include_str!("graphs/panel_planner.toml");
-const PANEL_BUILDER: &str = include_str!("graphs/panel_builder.toml");
+const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage's schema is the
@@ -107,48 +105,25 @@ fn say_schema(graph: &mut Value, schema: Value) {
         format!("{said}\n\nIt must be JSON valid against this schema:\n{schema}").into();
 }
 
-/// The panel designer, as the Project Agent dispatches it: the panel
-/// planner's graph, which only reads and answers with a `PanelsPlanned`.
-/// Its task then runs the [`panel_builder`] on the plan. Its `guide` region
-/// is seeded with the panel format ([`crate::guide::panel_guide`]).
+/// The panel designer: its plan stage decides which panels serve which
+/// jobs, and one writer per panel writes its spec through the context
+/// tools. Its `guide` region is seeded with the panel format
+/// ([`crate::guide::panel_guide`]); its writers answer with `{id, title}`
+/// and its summary with a `PanelsDesigned`.
 fn panel_designer() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_DESIGNER_ID,
         "Panel designer",
-        "Designs this project's workspace panels and builds them in parallel, one builder per \
-         panel: plans which panels to make and how each works (graphs, tables, charts, \
-         progress), then writes the docs and data files each one shows. Each panel joins the \
-         workspace as soon as it is built. Give it what to make: the starting panels, or one \
-         panel the user asked for, with what it should show.",
+        "Designs this project's workspace panels and writes them in parallel, one writer per \
+         panel: plans which panels serve the project's jobs, then writes each one's spec, bound \
+         to the project's real items, checked and looked at before it is kept. Give it what to \
+         make: the starting panels, or one panel the user asked for, with what it should show.",
         false,
-        PANEL_PLANNER,
+        PANEL_DESIGNER,
     );
     seed(&mut definition.graph, "guide", crate::guide::panel_guide());
-    set_schema(&mut definition.graph, crate::panels::panels_planned());
-    definition
-}
-
-/// The panel builder, which a panel designer task runs on its plan. Its
-/// `guide` region is seeded with the panel format
-/// ([`crate::guide::panel_guide`]); its builders write each panel's file and
-/// answer with its id, title and description, and its summary with a
-/// `PanelsDesigned`.
-pub(crate) fn panel_builder() -> SpecialistDefinition {
-    let mut definition = specialist(
-        PANEL_BUILDER_ID,
-        "Panel builder",
-        "Builds the panels the panel designer planned, one builder per panel, all at once, and \
-         reports which were built.",
-        false,
-        PANEL_BUILDER,
-    );
-    seed(
-        &mut definition.graph,
-        "guide",
-        crate::guide::panel_guide_core(),
-    );
-    stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] =
-        crate::panels::panel_built();
+    stage(&mut definition.graph, PANEL_WRITER_STAGE)["output"]["schema"] =
+        crate::panels::panel_written();
     set_schema(&mut definition.graph, crate::panels::panels_designed());
     definition
 }
