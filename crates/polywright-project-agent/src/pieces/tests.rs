@@ -190,6 +190,21 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     let at = (&hop_catalog(), Some(&aim), None);
     let flat = prepare((&agent, &design), &tiles_task(Some(6)), at, root.path());
     assert_eq!(flat, Ok(None));
+    // With no slot named, a kind with two picture parts names none.
+    let mut kinds = hop_kinds();
+    let mut icon = kinds[0].parts[0].clone();
+    icon.name = "icon".to_owned();
+    kinds[0].parts.push(icon);
+    let two = KindCatalog::with_project(kinds).0;
+    let mut unnamed = tiles_task(Some(6));
+    unnamed.slot = None;
+    let mut both = agent.clone();
+    both.produces[1].slot = None;
+    let at = (&two, Some(&aim), None);
+    assert_eq!(
+        prepare((&both, &both.graph), &unnamed, at, root.path()),
+        Ok(None)
+    );
     // A count past the most a task draws is refused.
     let at = (&hop_catalog(), Some(&aim), None);
     let many = prepare(
@@ -199,6 +214,25 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
         root.path(),
     );
     assert!(many.is_err());
+}
+
+#[test]
+fn a_kind_with_no_layout_keeps_its_pieces_in_a_folder_named_after_it() {
+    let mut kinds = hop_kinds();
+    kinds[0].layout = None;
+    let catalog = KindCatalog::with_project(kinds).0;
+    let agent = sprite_artist();
+    let aim = key("tileset/pond-tiles");
+    let root = tempfile::tempdir().unwrap();
+    let at = (&catalog, Some(&aim), None);
+    let job = prepare(
+        (&agent, &agent.graph),
+        &tiles_task(Some(2)),
+        at,
+        root.path(),
+    );
+    let job = job.unwrap().unwrap();
+    assert_eq!(job.pieces[1].path, "tileset/pond-tiles-tiles-2.png");
 }
 
 #[test]
@@ -361,6 +395,11 @@ fn a_design_without_a_text_or_picture_stage_builds_no_pieces_graph() {
         stage.as_object_mut().unwrap().remove("output_routing");
     }
     assert_eq!(graph(&design, &job), None);
+    // Nor one with a picture stage and no stage to plan on.
+    let mut drawing = sprite_artist_graph();
+    let stages = drawing["stages"].as_array_mut().unwrap();
+    stages.retain(|stage| stage.get("output_routing").is_some());
+    assert_eq!(graph(&drawing, &job), None);
     let mut empty = job.clone();
     empty.pieces.clear();
     assert_eq!(graph(&sprite_artist_graph(), &empty), None);

@@ -228,8 +228,9 @@ impl Service {
             });
             kept.extend(drawn.map(|drawn| drawn.line));
         }
-        if let Some(job) = &plan.pieces
-            && let Some(drawn) = self.land_pieces(&landing, job, &mut result.notes)
+        let pieces = plan.pieces.as_ref().zip(plan.target.as_ref());
+        if let Some(drawn) =
+            pieces.and_then(|job| self.land_pieces(&landing, job, &mut result.notes))
         {
             landed += drawn.placed;
             kept.push(drawn.line);

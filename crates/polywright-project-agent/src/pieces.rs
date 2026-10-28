@@ -118,8 +118,7 @@ pub(crate) fn prepare(
         .produces
         .iter()
         .filter(|kind| kind.kind == aim.kind);
-    let mut slots: Vec<&PartSlot> = own.flat_map(|kind| kind.slots(catalog)).collect();
-    slots.dedup_by(|a, b| a.name == b.name);
+    let slots: Vec<&PartSlot> = own.flat_map(|kind| kind.slots(catalog)).collect();
     let found = match &args.slot {
         Some(named) => slots.into_iter().find(|slot| slot.name == *named),
         None => match slots

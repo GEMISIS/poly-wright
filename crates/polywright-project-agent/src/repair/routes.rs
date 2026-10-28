@@ -137,17 +137,17 @@ fn split_one(
     (kinds, catalog): (&[&KindRef], &KindCatalog),
 ) -> Option<String> {
     let all = edges(graph);
+    let named = |end: &Value| end.as_str().unwrap_or_default().to_owned();
     let maker = |name: &Value| makers.iter().any(|known| name == known.as_str());
-    let kind_of = |name: &str| serves(graph, name, (kinds, catalog));
-    let (at, link) = all.iter().enumerate().find(|(_, edge)| {
-        let (from, to) = (edge["from"].as_str(), edge["to"].as_str());
-        let kinds = from.zip(to).map(|(from, to)| (kind_of(from), kind_of(to)));
-        plain(edge)
-            && maker(&edge["from"])
-            && maker(&edge["to"])
-            && kinds.is_some_and(|(a, b)| a.is_some() && b.is_some() && a != b)
+    let kind_of = |name: &Value| serves(graph, &named(name), (kinds, catalog));
+    let (at, a, b) = all.iter().enumerate().find_map(|(at, edge)| {
+        let link = plain(edge) && maker(&edge["from"]) && maker(&edge["to"]);
+        match (kind_of(&edge["from"]), kind_of(&edge["to"])) {
+            (Some(a), Some(b)) if link && a != b => Some((at, a, b)),
+            _ => None,
+        }
     })?;
-    let (first, second) = (link["from"].clone(), link["to"].clone());
+    let (first, second) = (all[at]["from"].clone(), all[at]["to"].clone());
     let into: Vec<usize> = (0..all.len())
         .filter(|&i| plain(&all[i]) && all[i]["to"] == first && !maker(&all[i]["from"]))
         .collect();
@@ -157,17 +157,13 @@ fn split_one(
         .find(|edge| plain(edge) && edge["from"] == second && !maker(&edge["to"]))?
         .clone();
     let planner = all[entry]["from"].clone();
-    let (first_kind, second_kind) = (
-        kinds[kind_of(first.as_str()?)?],
-        kinds[kind_of(second.as_str()?)?],
-    );
     let mut rewired = all.clone();
-    rewired[entry]["hint"] = json!(hint(first_kind, catalog));
+    rewired[entry]["hint"] = json!(hint(kinds[a], catalog));
     rewired.remove(at);
     let mut branch = all[entry].clone();
     branch["name"] = json!(free_name(&rewired, &planner, &second));
     branch["to"] = second.clone();
-    branch["hint"] = json!(hint(second_kind, catalog));
+    branch["hint"] = json!(hint(kinds[b], catalog));
     rewired.push(branch);
     let goes_on = |edge: &Value| plain(edge) && edge["from"] == first && edge["to"] == onward["to"];
     if !rewired.iter().any(goes_on) {
@@ -180,10 +176,10 @@ fn split_one(
     Some(format!(
         "{} went straight on to {}, so a task for one kind made both: {} now picks one by \
          the task, and each goes on to {}.",
-        first.as_str()?,
-        second.as_str()?,
-        planner.as_str()?,
-        onward["to"].as_str()?
+        named(&first),
+        named(&second),
+        named(&planner),
+        named(&onward["to"])
     ))
 }
 

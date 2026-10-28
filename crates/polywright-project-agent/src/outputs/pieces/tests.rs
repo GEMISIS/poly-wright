@@ -245,3 +245,65 @@ fn a_task_that_did_not_succeed_lands_no_piece_and_clears_the_staging_folder() {
     assert!(kept.lines.is_empty());
     assert!(!dir.join(STAGING).exists());
 }
+
+#[test]
+fn pieces_that_cannot_be_read_written_or_named_are_said_and_two_missing_are_listed() {
+    let (unit, dir) = rig();
+    let mut asked = job(&[], false);
+    asked.pieces[1].path = "../out.png".to_owned();
+    // The first piece's staging file is a folder, the second's file has no
+    // project path, and the third can't be written where a file stands.
+    std::fs::create_dir_all(dir.join(STAGING).join("1.png")).unwrap();
+    stage(&dir, &[("2.png", drawn(64)), ("3.png", drawn(64))]);
+    std::fs::write(dir.join("art"), "").unwrap();
+    let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
+    assert!(kept.lines.is_empty());
+    let notes = &result.notes;
+    for said in [
+        ".pw-pieces/1.png wasn't kept",
+        "piece 2 (dirt) wasn't kept",
+        "piece 3 wasn't kept: PolyWright couldn't write art/tiles/pond-tiles-3.png",
+    ] {
+        assert!(says(notes, said), "{said}: {notes:?}");
+    }
+    // With the folder back, two of the three missing are both listed.
+    std::fs::remove_file(dir.join("art")).unwrap();
+    stage(&dir, &[("3.png", drawn(64))]);
+    let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert!(
+        says(
+            &result.notes,
+            "1 of the 3 pieces asked for tileset/pond's tiles were made; piece 1 (grass), \
+             piece 2 (dirt) are missing."
+        ),
+        "{:?}",
+        result.notes
+    );
+}
+
+#[test]
+fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lands_nothing() {
+    let (unit, dir) = rig();
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].image = None;
+    for kind in &kinds {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    stage(&dir, &[("1.png", drawn(32))]);
+    let (_, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None);
+    let tile = image::open(dir.join("art/tiles/pond-tiles.png")).unwrap();
+    assert_eq!((tile.width(), tile.height()), (32, 32), "kept as drawn");
+    // A record that can't be read, in a task of its own.
+    let (unit, dir) = rig();
+    let records = dir.join(".polywright/items/tileset");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join("pond.yaml"), "not: [yaml").unwrap();
+    stage(&dir, &[("1.png", drawn(32))]);
+    let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert!(
+        says(&result.notes, "PolyWright couldn't read tileset/pond"),
+        "{:?}",
+        result.notes
+    );
+}

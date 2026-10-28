@@ -18,8 +18,8 @@ use std::path::Path;
 
 use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
-use polywright_core::item::{ItemRecord, PartRef};
-use polywright_core::kind::pieces::{PiecesJob, STAGING};
+use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::pieces::{Piece, PiecesJob, STAGING};
 
 use super::{Landing, STILL_FORMATS, made_to_fit, record, redraw};
 use polywright_core::files;
@@ -49,22 +49,19 @@ pub(crate) struct Landed {
 }
 
 impl crate::service::Service {
-    /// Land the pieces `landing`'s run staged for `job` on the item they
-    /// are for, its target; what was kept, or `None` (with a note on
+    /// Land the pieces `landing`'s run staged for `job` on the item `key`
+    /// they are for, its target; what was kept, or `None` (with a note on
     /// `notes`) when nothing was.
     pub(super) fn land_pieces(
         &self,
         landing: &Landing<'_>,
-        job: &PiecesJob,
+        (job, key): (&PiecesJob, &ItemKey),
         notes: &mut Vec<String>,
     ) -> Option<Landed> {
         let dir = &landing.workspace.dir;
         let drawn = drawn(dir, job, notes);
         clear(dir);
-        let Some(key) = landing.plan.target.clone() else {
-            notes.push("The pieces have no item to land on.".to_owned());
-            return None;
-        };
+        let key = key.clone();
         let spec = landing
             .catalog
             .slot(job.kind.as_str(), &job.slot)
@@ -77,8 +74,7 @@ impl crate::service::Service {
             }
         };
         let mut placed = Vec::new();
-        for (n, bytes) in drawn {
-            let Some(piece) = job.piece(n) else { continue };
+        for (piece, bytes) in drawn {
             let called = PiecesJob::called(piece);
             let to = kept_as(&piece.path);
             let fitted = match &spec {
@@ -143,25 +139,25 @@ impl crate::service::Service {
 
 /// The pictures staged in the copy at `dir` that `job` planned, by piece,
 /// in order; what else is there, or can't be read, is said on `notes`.
-fn drawn(dir: &Path, job: &PiecesJob, notes: &mut Vec<String>) -> Vec<(u32, Vec<u8>)> {
+fn drawn<'a>(dir: &Path, job: &'a PiecesJob, notes: &mut Vec<String>) -> Vec<(&'a Piece, Vec<u8>)> {
     let folder = dir.join(STAGING);
     let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
-    let mut found: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut found: Vec<(&Piece, Vec<u8>)> = Vec::new();
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{STAGING}/{name}");
-        let Some(n) = PiecesJob::unstage(&path).filter(|n| job.piece(*n).is_some()) else {
+        let Some(piece) = PiecesJob::unstage(&path).and_then(|n| job.piece(n)) else {
             notes.push(format!(
                 "{path} was left out: this task drew no such piece."
             ));
             continue;
         };
         match std::fs::read(entry.path()) {
-            Ok(bytes) => found.push((n, bytes)),
+            Ok(bytes) => found.push((piece, bytes)),
             Err(error) => notes.push(format!("{path} wasn't kept: {error}")),
         }
     }
-    found.sort_by_key(|(n, _)| *n);
+    found.sort_by_key(|(piece, _)| piece.n);
     found
 }
 

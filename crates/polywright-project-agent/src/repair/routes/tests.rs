@@ -66,6 +66,14 @@ fn live_run_6_s_sprite_artist_branches_from_its_brief_by_the_task() {
         .find(|edge| edge["name"] == "brief_and_style_to_make_tiles")
         .unwrap();
     assert_eq!(branch["gate"]["require_regions"], json!(["brief"]));
+    // A first media stage that already goes on there gets no second way.
+    let mut already = sprite_artist_graph();
+    let edges_of = already["edges"].as_array_mut().unwrap();
+    edges_of.push(json!({"name": "sheets_done", "from": "make_character_sheets", "to": "deliver"}));
+    assert_eq!(routed(&mut already).len(), 1);
+    let onward = plain_edges(&already).into_iter();
+    let onward = onward.filter(|(from, to, _)| from == "make_character_sheets" && to == "deliver");
+    assert_eq!(onward.count(), 1);
     // A second pass finds nothing more to split.
     assert!(routed(&mut graph).is_empty());
     // And Leviath takes the graph.
