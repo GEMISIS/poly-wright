@@ -453,12 +453,7 @@ fn handle(ctx: &mut Ctx<'_>, panel: &str, out: FrameOutput, state: Option<panel_
         }));
     }
     ctx.outbox.extend(stop_commands(panel, out.stops));
-    if !out.rechecks.is_empty() {
-        ctx.outbox.push(send(PanelCommand::CheckAgents {
-            panel: panel.to_owned(),
-            agents: out.rechecks,
-        }));
-    }
+    ctx.outbox.extend(recheck_command(panel, out.rechecks));
     if !out.errors.is_empty() {
         let event = polywright_core::worker::PanelEvent::Refused {
             panel: panel.to_owned(),
@@ -510,6 +505,17 @@ pub(crate) fn stop_commands(panel: &str, stops: Vec<panel_spec::ActionKey>) -> V
             })
         })
         .collect()
+}
+
+/// The Check again presses beside the panel `panel`'s agent buttons that
+/// can't run, as one command for the worker; `None` when there were none.
+pub(crate) fn recheck_command(panel: &str, agents: Vec<String>) -> Option<Command> {
+    (!agents.is_empty()).then(|| {
+        Command::Panel(PanelCommand::CheckAgents {
+            panel: panel.to_owned(),
+            agents,
+        })
+    })
 }
 
 /// An agent button's request, as the worker takes it.

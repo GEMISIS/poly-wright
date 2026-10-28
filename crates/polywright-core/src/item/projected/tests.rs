@@ -652,10 +652,22 @@ fn with_core_reads_the_projects_files_as_file_items() {
         core.load_item(&make).unwrap().unwrap().fields["text"],
         "all:\n"
     );
-    // A record the store keeps under that id comes first.
+    // A record the store keeps under that id comes first. Through this
+    // view, none is made over the file: it would hide it.
     let mut kept = ItemRecord::new(make.kind.clone(), make.id.clone());
     kept.fields.insert("title".to_owned(), json!("Kept"));
+    let refused = core.save_item(&kept).unwrap_err().to_string();
+    assert!(
+        refused.contains("is the project file Makefile"),
+        "{refused}"
+    );
+    store.save_item(&kept).unwrap();
+    // One the store keeps is written as any record.
     core.save_item(&kept).unwrap();
+    // A file item that is no file is no record either.
+    let gone = ItemRecord::new(make.kind.clone(), crate::ItemId("gone".to_owned()));
+    core.save_item(&gone).unwrap();
+    store.remove_item(&gone.key()).unwrap();
     assert_eq!(
         core.load_item(&make).unwrap().unwrap().fields["title"],
         "Kept"

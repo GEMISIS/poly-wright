@@ -17,6 +17,18 @@ fn stops_go_to_the_worker_by_key() {
 }
 
 #[test]
+fn check_again_asks_the_worker_once_for_every_agent_pressed() {
+    assert_eq!(recheck_command("audio", Vec::new()), None);
+    assert_eq!(
+        recheck_command("audio", vec!["sound-designer".to_owned()]),
+        Some(Command::Panel(PanelCommand::CheckAgents {
+            panel: "audio".to_owned(),
+            agents: vec!["sound-designer".to_owned()],
+        }))
+    );
+}
+
+#[test]
 fn an_agent_button_asks_with_everything_it_was_given() {
     let request = InvokeRequest {
         agent: "painter".to_owned(),

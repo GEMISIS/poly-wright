@@ -621,7 +621,11 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
     .unwrap();
     let cache = SliceCache::default();
     let (pictures, media) = (Pictures::default(), Media::default());
-    let (live, model) = (LiveFrames::default(), ModelSnapshot::default());
+    let mut model = ModelSnapshot::default();
+    model
+        .unavailable
+        .insert("singer".to_owned(), "no model sings".to_owned());
+    let live = LiveFrames::default();
     let tasks = [task];
     let host = UiHost {
         panel: "p",
@@ -637,4 +641,10 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
     };
     assert_eq!(host.agent_state("painter"), Some(ActionState::Waiting));
     assert_eq!(host.agent_state("nobody"), None);
+    // Where an agent can't run, the worker said why.
+    assert_eq!(
+        host.agent_unavailable("singer").as_deref(),
+        Some("no model sings")
+    );
+    assert_eq!(host.agent_unavailable("painter"), None);
 }

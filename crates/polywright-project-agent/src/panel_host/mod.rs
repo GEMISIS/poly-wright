@@ -13,7 +13,10 @@
 //!   resolves it again and pushes it.
 //! - **Mutations.** A panel's submissions are applied through
 //!   [`Store::apply`] as the user, from the panel; refusals go back to the
-//!   panel as agent-legible errors.
+//!   panel as agent-legible errors. A project file's text saved after the
+//!   file changed on disk is kept as a card to settle ([`texts`]).
+//! - **Agents.** Which agents can run is worked out here, never while a
+//!   slice resolves, and sent with the model ([`availability`]).
 //! - **Gestures.** An agent button starts a task ([`dispatch`]); a run
 //!   button runs a `command` item behind the project's approvals
 //!   ([`runs`]), into a live preview for `view.preview_frame`

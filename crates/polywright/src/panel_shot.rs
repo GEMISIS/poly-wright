@@ -230,6 +230,10 @@ impl ViewHost for SceneHost<'_> {
         known.as_ref().map(|(texture, _)| texture.id())
     }
 
+    fn agent_unavailable(&self, agent: &str) -> Option<String> {
+        self.scene.model.unavailable.get(agent).cloned()
+    }
+
     fn kind_policy(&self, kind: &str) -> EditPolicy {
         self.scene
             .model

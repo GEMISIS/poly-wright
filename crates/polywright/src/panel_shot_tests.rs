@@ -228,7 +228,10 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
     let root = tempfile::tempdir().unwrap();
     let store = project(root.path());
     let spec = preset("item-editor", json!({"item": "entry/a"}));
-    let model = model(&store);
+    let mut model = model(&store);
+    model
+        .unavailable
+        .insert("painter".into(), "no model draws".into());
     let slices = |_: &Binding, _: &ViewState| ModelSlice::Pending;
     let scene = Scene {
         spec: &spec,
@@ -238,6 +241,11 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
     };
     let ctx = egui::Context::default();
     let host = SceneHost::new(&scene, &ctx);
+    assert_eq!(
+        host.agent_unavailable("painter").as_deref(),
+        Some("no model draws")
+    );
+    assert_eq!(host.agent_unavailable("scout"), None);
     assert!(host.kind_schema("entry").is_some());
     assert_eq!(host.kind_schema("ghost"), None);
     assert_eq!(host.pickable("entry").len(), 1);
