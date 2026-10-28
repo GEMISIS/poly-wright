@@ -151,12 +151,35 @@ fn model() -> BTreeMap<String, SliceItem> {
         item("command", id, fields)
     };
     [
-        command("build", "Build", &["godot", "--headless", "--export-release", "macOS"], Some("passed")),
-        command("test", "Tests", &["godot", "--headless", "-s", "tests/run.gd"], None),
+        command(
+            "build",
+            "Build",
+            &["godot", "--headless", "--export-release", "macOS"],
+            Some("passed"),
+        ),
+        command(
+            "test",
+            "Tests",
+            &["godot", "--headless", "-s", "tests/run.gd"],
+            None,
+        ),
         command("play", "Play", &["godot", "--path", "."], None),
-        command("deploy", "Upload to itch.io", &["butler", "push", "build", "hop/game:mac"], None),
-        item("sprite", "frog", json!({"title": "Frog", "size": "32×32", "frames": 8})),
-        item("sprite", "beetle", json!({"title": "Beetle", "size": "24×24", "frames": 6})),
+        command(
+            "deploy",
+            "Upload to itch.io",
+            &["butler", "push", "build", "hop/game:mac"],
+            None,
+        ),
+        item(
+            "sprite",
+            "frog",
+            json!({"title": "Frog", "size": "32×32", "frames": 8}),
+        ),
+        item(
+            "sprite",
+            "beetle",
+            json!({"title": "Beetle", "size": "24×24", "frames": 6}),
+        ),
         item(
             "agent",
             "sprite-artist",
@@ -180,7 +203,11 @@ fn at(key: ActionKey, state: ActionState, title: &str) -> Action {
 
 /// The frog's Regenerate.
 fn frog() -> ActionKey {
-    ActionKey::agent("sprite-artist", vec!["sprite/frog".into()], Some("sheet".into()))
+    ActionKey::agent(
+        "sprite-artist",
+        vec!["sprite/frog".into()],
+        Some("sheet".into()),
+    )
 }
 
 /// Draw the panel `yaml` over the model with `actions`.
@@ -205,8 +232,16 @@ fn draw(ui: &mut Ui, yaml: &str, actions: Vec<Action>) {
 /// failed with its reason on hover.
 fn runs(ui: &mut Ui) {
     let actions = vec![
-        at(ActionKey::command("command/test"), ActionState::Waiting, "Tests"),
-        at(ActionKey::command("command/play"), ActionState::Running, "Play"),
+        at(
+            ActionKey::command("command/test"),
+            ActionState::Waiting,
+            "Tests",
+        ),
+        at(
+            ActionKey::command("command/play"),
+            ActionState::Running,
+            "Play",
+        ),
         at(
             ActionKey::command("command/deploy"),
             ActionState::Failed {
@@ -232,7 +267,11 @@ fn regenerate(ui: &mut Ui) {
 fn header(ui: &mut Ui) {
     let actions = vec![
         at(frog(), ActionState::Running, "sprite-artist on 1 item"),
-        at(ActionKey::command("command/play"), ActionState::Waiting, "Play"),
+        at(
+            ActionKey::command("command/play"),
+            ActionState::Waiting,
+            "Play",
+        ),
     ];
     // Narrow, so the row wraps.
     let room = eframe::egui::vec2(560.0, ui.available_height());

@@ -51,7 +51,7 @@ fn live_line(ui: &mut Ui, theme: &Theme, state: &ActionState) {
         let text = match state {
             ActionState::Waiting => WAITING,
             _ => {
-                ui.add(egui::Spinner::new().size(theme.body_size));
+                crate::controls::spinner(ui, theme.body_size + 2.0, theme.pending);
                 RUNNING
             }
         };

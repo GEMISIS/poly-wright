@@ -166,16 +166,15 @@ fn live_button(
                     .color(color),
             )
         };
-        let spinner = egui::Spinner::new().size(theme.body_size + 3.0);
         match (live, whose) {
             (Some(ActionState::Starting), _) => {
-                ui.add(spinner);
+                controls::spinner(ui, theme.body_size + 2.0, theme.pending);
                 caption(ui, STARTING, theme.text_secondary);
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
             }
             (_, Whose::Shown) | (None, _) => {}
             (Some(ActionState::Running), _) => {
-                ui.add(spinner);
+                controls::spinner(ui, theme.body_size + 2.0, theme.pending);
                 caption(ui, RUNNING, theme.text_secondary);
             }
             (Some(ActionState::Waiting), Whose::Command) => {

@@ -292,5 +292,24 @@ pub fn tabs(ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Res
     response
 }
 
+/// A busy indicator `side` points square in `color`: a three-quarter ring
+/// turning once a second, the same length whenever it is drawn (egui's
+/// own grows from nothing, so a still frame can catch it as a speck).
+pub fn spinner(ui: &mut Ui, side: f32, color: egui::Color32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    let turn = ui.input(|input| input.time) as f32 * std::f32::consts::TAU;
+    let radius = side / 2.0 - 1.5;
+    let points: Vec<egui::Pos2> = (0..=24)
+        .map(|at| {
+            let angle = turn + at as f32 / 24.0 * std::f32::consts::TAU * 0.75;
+            rect.center() + radius * egui::vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
+    ui.ctx().request_repaint();
+    response
+}
+
 #[cfg(test)]
 mod tests;

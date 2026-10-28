@@ -84,6 +84,37 @@ fn an_asset_slice_is_the_item_it_came_from() {
 }
 
 #[test]
+fn a_command_says_how_its_run_just_ended_over_how_it_last_went() {
+    let slice = || ModelSlice::Item {
+        item: item(
+            "command",
+            "test",
+            json!({"title": "Tests", "argv": ["cargo", "test"], "last_status": "passed"}),
+        ),
+    };
+    for (state, word) in [
+        (
+            ActionState::Failed {
+                reason: "exit 101".into(),
+            },
+            "failed",
+        ),
+        (ActionState::Stopped, "stopped"),
+    ] {
+        let mut bench = ViewBench::new(slice());
+        bench.host.actions = vec![panel_spec::Action {
+            key: ActionKey::command("command/test"),
+            state,
+            title: String::new(),
+            since_ms: 0,
+        }];
+        let harness = view_harness(Command, bench, size());
+        assert!(harness.query_by_label(word).is_some(), "{word}");
+        assert!(harness.query_by_label("passed").is_none());
+    }
+}
+
+#[test]
 fn the_summary_and_last_status_read_the_usual_fields() {
     let one = item(
         "command",

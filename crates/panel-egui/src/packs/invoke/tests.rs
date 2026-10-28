@@ -217,7 +217,7 @@ fn a_run_button_waits_runs_and_stops_and_its_command_says_so() {
     assert!(h.query_by_label("Waiting for approval").is_some());
     h.get_by_role_and_label(Role::Button, STOP).click();
     h.run_ok();
-    assert_eq!(h.state_mut().taken().stops, [test.clone()]);
+    assert_eq!(h.state_mut().taken().stops, std::slice::from_ref(&test));
     h.state_mut().host.actions = vec![action(test, ActionState::Running)];
     h.state_mut().view.refresh();
     h.run_ok();
