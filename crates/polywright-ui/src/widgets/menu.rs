@@ -16,8 +16,8 @@
 //! ```
 
 use eframe::egui::{
-    Align, Context, Id, Layout, Popup, PopupCloseBehavior, Rect, RectAlign, Response, Ui, Vec2,
-    vec2,
+    Align, Context, Id, Layout, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, Ui,
+    Vec2, vec2,
 };
 
 use super::Size;
@@ -139,8 +139,9 @@ pub(crate) fn set_popup_bounds(ctx: &Context, bounds: Option<Rect>) {
     });
 }
 
-/// `popup`, lined up as `preferred` unless that would spill outside the
-/// dialog's bounds, then flipped to whichever side fits best.
+/// `popup`, kept inside the dialog's bounds: on the side `preferred` says,
+/// slid back in when it overhangs a little, or on whichever side fits when
+/// that would cover the control it belongs to.
 fn inside_bounds(popup: Popup<'_>, preferred: RectAlign, width: f32) -> Popup<'_> {
     let ctx = popup.ctx().clone();
     let Some(bounds) = ctx.data(|data| data.get_temp::<Rect>(bounds_id())) else {
@@ -150,29 +151,39 @@ fn inside_bounds(popup: Popup<'_>, preferred: RectAlign, width: f32) -> Popup<'_
         return popup;
     };
     let size = popup.get_expected_size().unwrap_or(vec2(width, 0.0));
-    let best = best_align(preferred, bounds, anchor, size);
-    popup.align(best).align_alternatives(&[])
+    let corner = place(preferred, bounds, anchor, size);
+    popup
+        .anchor(Rect::from_min_size(corner, Vec2::ZERO))
+        .align(RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
 }
 
-/// The alignment of a popup of `size` around `anchor` that keeps most of it
-/// inside `bounds`, `preferred` when it fits whole.
-fn best_align(preferred: RectAlign, bounds: Rect, anchor: Rect, size: Vec2) -> RectAlign {
+/// How far a popup may slide to get back inside the bounds before another
+/// side is tried.
+const SLIDE: f32 = 48.0;
+
+/// Where the top left corner of a popup of `size` goes around `anchor` so it
+/// stays inside `bounds` without covering `anchor`: on the `preferred` side,
+/// slid up to [`SLIDE`] points; otherwise on the first side where that works
+/// (any, at last); otherwise squeezed into the bounds on the preferred side.
+fn place(preferred: RectAlign, bounds: Rect, anchor: Rect, size: Vec2) -> Pos2 {
+    let slid = |align: RectAlign| {
+        let rect = align.align_rect(&anchor, size, 0.0);
+        let dx = (bounds.left() - rect.left()).max(0.0) + (bounds.right() - rect.right()).min(0.0);
+        let dy = (bounds.top() - rect.top()).max(0.0) + (bounds.bottom() - rect.bottom()).min(0.0);
+        (rect.translate(vec2(dx, dy)), vec2(dx, dy))
+    };
     let candidates = std::iter::once(preferred)
         .chain(preferred.symmetries())
         .chain(RectAlign::MENU_ALIGNS);
-    let mut best = (preferred, -1.0_f32);
     for align in candidates {
-        let rect = align.align_rect(&anchor, size, 0.0);
-        let inside = bounds.intersect(rect);
-        let area = inside.width().max(0.0) * inside.height().max(0.0);
-        if bounds.contains_rect(rect) {
-            return align;
-        }
-        if area > best.1 {
-            best = (align, area);
+        let (rect, shift) = slid(align);
+        let near = shift.x.abs() <= SLIDE && shift.y.abs() <= SLIDE;
+        if near && bounds.contains_rect(rect) && !rect.intersects(anchor) {
+            return rect.min;
         }
     }
-    best.0
+    slid(preferred).0.min
 }
 
 /// What a confirmation's way out says unless told otherwise.
