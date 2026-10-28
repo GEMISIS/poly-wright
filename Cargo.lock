@@ -5616,6 +5616,7 @@ dependencies = [
 name = "polywright-project-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "diffy",
  "dunce",
