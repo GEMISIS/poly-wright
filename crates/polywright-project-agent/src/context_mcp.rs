@@ -707,8 +707,11 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
 /// problems.
 fn check_panel(run: &Run, args: &Value) -> Result<(PanelFile, Vec<PanelError>), PanelError> {
     let text = string(args, "spec")?;
-    let file = polywright_core::panel::from_text(&text)
-        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
+    // A spec that isn't even a panel file is refused with the fix too.
+    let file = polywright_core::panel::from_text(&text).map_err(|error| {
+        let error = PanelError::new(ErrorCode::ParseError, error.to_string());
+        coach(None, vec![error]).remove(0)
+    })?;
     let errors = match panel_spec::yaml::parse_panel(&text) {
         Ok(spec) => {
             let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());

@@ -130,6 +130,9 @@ fn shared_slot(spec: &PanelSpec, slot: &str) -> String {
 
 /// The fix for the parse problem `message`, when it is one writers make.
 fn parse_fix(message: &str) -> Option<String> {
+    if message.contains("mapping values are not allowed") {
+        return Some(quote_fix(message));
+    }
     if message.contains("a layout map has one key") {
         return Some(format!("`layout:` holds one form: {FORMS}"));
     }
@@ -154,6 +157,18 @@ fn parse_fix(message: &str) -> Option<String> {
         return Some(BINDINGS.to_owned());
     }
     None
+}
+
+/// The fix for a string holding `: ` written unquoted, which YAML reads as
+/// a second key: on the line `message` names, when it names one.
+fn quote_fix(message: &str) -> String {
+    let at =
+        between(message, "at line ", " ").map_or(String::new(), |line| format!("on line {line}, "));
+    format!(
+        "{at}a value holding `: ` (a colon then a space) is read as another key unless it is \
+         quoted: put the whole value in double quotes, as in `description: \"Levels: pick one \
+         to edit\"`"
+    )
 }
 
 /// The fix for a split written wrong, by what `message` says was wrong.

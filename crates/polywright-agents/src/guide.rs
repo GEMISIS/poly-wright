@@ -13,7 +13,9 @@ use serde_json::Value;
 /// What a spec is, before the catalog.
 const FORMAT: &str = r#"# Panel specs
 A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes), `title`, `description`, a `layout` (below), named `selections`, and `components`, each in a slot of its own: a catalog `component`, what it is bound to (`bind`: `{item: kind/id}`, `{item: $selection}`, `{items: [kind]}`, `{linked: [$selection, link]}`; add `asset: <part>` to show an item's file), its `props`, and the controller packs that make it editable (`controllers`; none is view-only). `header` holds entries with no slot: an agent's status, or controller-only entries such as a New button.
+- Quote every string that holds `: ` (a colon then a space): `description: "Levels: pick one to edit"`. Unquoted, YAML reads the rest as another key and the spec doesn't parse.
 - Bind to the project's real kinds and items, never sample rows.
+- A table of items shows what each is first: its `columns` start with the kind's title (or its identity field), then its status and other columns, as in `columns: [title, part_status:music]`. A table of status columns alone names no row.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
 - An agent is started from a panel with ctl.invoke (Buttons, below); view.agent_status bound to it shows its state.
 - Tasks, agents, panels, decisions and conversations are PolyWright's own and read-only: show them, never ctl.create or edit them. A task is made by an agent button.

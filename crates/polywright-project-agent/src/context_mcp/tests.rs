@@ -757,6 +757,12 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
         "ParseError"
     );
+    // A string with `: ` left unquoted is told to quote it.
+    let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
+    let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
+    assert!(error);
+    let fix = unquoted["error"]["suggestions"][0].as_str().unwrap();
+    assert!(fix.contains("double quotes"), "{unquoted}");
     let unparsed = "panel_id: shots\ntitle: S\nlayout: [what\n";
     assert_eq!(
         f.refused("check_panel_spec", json!({"spec": unparsed})),
