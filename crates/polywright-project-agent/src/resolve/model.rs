@@ -304,6 +304,21 @@ impl Service {
         }
     }
 
+    /// Drop the held changes `run` made, its task undone: choosing "Use
+    /// the agent's change" on one would put back what was undone.
+    pub(crate) fn forget_held(&self, run: &str) {
+        let _locked = self.pending_locked();
+        let mut pending = self.pending_conflicts();
+        let before = pending.len();
+        pending.retain(|open| match &open.conflict {
+            ModelConflict::HeldPlacement(held) => !crate::place::from_run(&held.proposal, run),
+            ModelConflict::StaleWorkingCopy(_) => true,
+        });
+        if pending.len() != before {
+            self.save_pending(&pending);
+        }
+    }
+
     /// Keep `pending` as the open model conflicts.
     fn save_pending(&self, pending: &[Pending]) {
         let text = serde_json::to_string_pretty(pending).unwrap_or_default();

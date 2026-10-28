@@ -293,14 +293,15 @@ impl Service {
     /// saying why, for the user to accept.
     pub(crate) fn place_output_call(&self, args: &PlaceOutputArgs) -> Result<String, String> {
         let target = ItemKey::parse(&args.target)?;
-        if !matches!(self.store.load_item(&target), Ok(Some(_))) {
+        let Ok(Some(record)) = self.store.load_item(&target) else {
             return Err(format!(
                 "There is no item {target}; name one that exists, by kind/id."
             ));
-        }
+        };
         let root = &self.project.root;
+        let aimed = (args.target.as_str(), Some(record.version));
         let moved =
-            inbox::retarget(root, &args.entry, &args.target, &args.why).map_err(unwritten_inbox)?;
+            inbox::retarget(root, &args.entry, aimed, &args.why).map_err(unwritten_inbox)?;
         if moved.is_none() {
             return Err(format!("There is no inbox entry {:?}.", args.entry));
         }

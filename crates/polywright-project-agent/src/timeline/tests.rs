@@ -125,6 +125,48 @@ fn entry(id: &str, title: &str) -> InboxEntry {
     }
 }
 
+/// `key`'s version and title now.
+fn now(unit: &Unit, key: &str) -> (u64, serde_json::Value) {
+    let key = polywright_context::item::ItemKey::parse(key).unwrap();
+    let record = unit.service.model().backend().load_item(&key);
+    let record = record.unwrap().unwrap();
+    (record.version, record.fields["title"].clone())
+}
+
+#[test]
+fn an_accepted_output_goes_where_it_was_pointed_and_never_over_a_later_edit() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    let root = &unit.rig.project.root;
+    let (shore, _) = now(&unit, "brand_asset/shore");
+    // Parked at the shoreline's version, then pointed at the logo.
+    let mut aimed = entry("a", "Moved");
+    aimed.proposal.base_version = Some(shore);
+    inbox::append(root, &aimed).unwrap();
+    service.inbox_retarget("a", "brand_asset/logo");
+    let shore_before = now(&unit, "brand_asset/shore");
+    service.inbox_accept("a");
+    assert_eq!(now(&unit, "brand_asset/logo").1, "Moved");
+    assert_eq!(now(&unit, "brand_asset/shore"), shore_before);
+    // Accepted twice, it is placed once.
+    let (logo, _) = now(&unit, "brand_asset/logo");
+    service.inbox_accept("a");
+    assert_eq!(now(&unit, "brand_asset/logo").0, logo);
+    // The user edits the shoreline after it was parked: accepting it
+    // holds it on the item's card, over nothing.
+    let (shore, _) = now(&unit, "brand_asset/shore");
+    let mut late = entry("b", "Agent's");
+    late.proposal.base_version = Some(shore);
+    inbox::append(root, &late).unwrap();
+    service.model().apply(edit("Mine")).unwrap();
+    service.inbox_accept("b");
+    assert_eq!(title(&unit), "Mine");
+    assert!(inbox::read(root).unwrap().is_empty());
+    let cards = service.conflict_cards();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].item, "brand_asset/shore");
+}
+
 #[test]
 fn inbox_entries_are_accepted_retargeted_and_rejected() {
     let unit = brand_unit();
@@ -167,6 +209,12 @@ fn inbox_entries_are_accepted_retargeted_and_rejected() {
         }
         _ => None,
     });
+    let kept: Vec<String> = inbox::read(root)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(kept, ["c", "d"], "it went back");
     // An inbox that can't be read or written says so.
     let file = inbox::inbox_path(root);
     std::fs::remove_file(&file).unwrap();

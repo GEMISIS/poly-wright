@@ -667,3 +667,185 @@ fn a_link_removed_here_and_changed_there_conflicts_as_the_removal() {
     let kinds: Vec<MutationKind> = conflicts.iter().map(Mutation::kind).collect();
     assert_eq!(kinds, [MutationKind::RemoveLink]);
 }
+
+/// The changes still staged for the run.
+fn still_staged(unit: &Unit) -> Vec<Staged> {
+    StagedRun::new(&unit.service.project.root, RUN)
+        .entries()
+        .unwrap()
+}
+
+#[test]
+fn each_change_leaves_the_staged_list_as_it_is_placed_and_a_failed_one_stays() {
+    let _t = polywright_testkit::tracing_guard();
+    let unit = unit();
+    propose(
+        &unit,
+        proposal(title("shot/opening", "Parked")),
+        Placement::Review,
+    );
+    propose(
+        &unit,
+        proposal(title("shot/opening", "Direct")).base(1),
+        Placement::Direct,
+    );
+    // The project can't be written: the direct change waits, the parked
+    // one is in the inbox and off the list.
+    unit.rig.store.fail.set("save_item");
+    let settled = unit.service.place_run(RUN, None);
+    assert_eq!(settled.inbox, 1);
+    assert!(
+        settled.notes[0].contains("wasn't placed yet"),
+        "{:?}",
+        settled.notes
+    );
+    let left = still_staged(&unit);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].key(), "shot/opening");
+    // Placed again, only what waited is placed: nothing twice.
+    unit.rig.store.fail.clear("save_item");
+    let settled = unit.service.place_run(RUN, None);
+    assert_eq!(settled.inbox, 0);
+    assert!(settled.applied.contains("shot/opening"));
+    assert_eq!(inbox::read(&unit.service.project.root).unwrap().len(), 1);
+    assert!(
+        !StagedRun::new(&unit.service.project.root, RUN)
+            .dir()
+            .exists()
+    );
+    // A record that can't be saved waits the same way.
+    let mut record = load(&unit, "shot/opening").unwrap();
+    record.fields.insert("title".to_owned(), json!("Whole"));
+    let fed = load(&unit, "shot/opening").unwrap();
+    StagedRun::new(&unit.service.project.root, RUN)
+        .stage_record(
+            record,
+            Some(fed),
+            agent(),
+            Origin::Run { id: RUN.to_owned() },
+        )
+        .unwrap();
+    unit.rig.store.fail.set("save_item");
+    unit.service.place_run(RUN, None);
+    assert_eq!(still_staged(&unit).len(), 1);
+    unit.rig.store.fail.clear("save_item");
+    unit.service.place_run(RUN, None);
+    assert_eq!(
+        load(&unit, "shot/opening").unwrap().fields["title"],
+        "Whole"
+    );
+    // A staged list that can't be rewritten is logged; placing goes on.
+    use std::os::unix::fs::PermissionsExt;
+    propose(
+        &unit,
+        proposal(title("shot/opening", "x")),
+        Placement::Review,
+    );
+    let dir = StagedRun::new(&unit.service.project.root, RUN)
+        .dir()
+        .to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let settled = unit.service.place_run(RUN, None);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(settled.inbox, 1);
+}
+
+#[test]
+fn an_agents_duplicate_choice_for_a_kind_the_user_sees_is_only_the_cards_advice() {
+    let unit = unit();
+    let conversation = unit.service.open_conversation();
+    let _ = unit.events();
+    let anyway =
+        proposal(create("character", Some("mira"), "x")).on_duplicate(OnDuplicate::CreateAnyway);
+    propose(&unit, anyway, Placement::Direct);
+    let settled = unit.service.place_run(RUN, Some(&conversation));
+    assert_eq!(settled.asked.len(), 1, "{:?}", settled.notes);
+    assert_eq!(settled.asked[0].recommended, Some(2), "its advice");
+    assert_eq!(
+        load(&unit, "character/mira").unwrap().version,
+        1,
+        "nothing made"
+    );
+    assert_eq!(hinted(OnDuplicate::Reuse), Some(0));
+    assert_eq!(
+        hinted(OnDuplicate::Link {
+            rel: Relation::VariantOf
+        }),
+        Some(1)
+    );
+    assert_eq!(hinted(OnDuplicate::Ask), None);
+}
+
+#[test]
+fn a_parked_output_is_guarded_by_its_items_version_then() {
+    let unit = unit();
+    propose(
+        &unit,
+        proposal(title("shot/opening", "Parked")),
+        Placement::Review,
+    );
+    unit.service.place_run(RUN, None);
+    let entries = inbox::read(&unit.service.project.root).unwrap();
+    let version = load(&unit, "shot/opening").unwrap().version;
+    assert_eq!(entries[0].proposal.base_version, Some(version));
+}
+
+#[test]
+fn undoing_a_task_takes_what_still_waits_on_the_user_with_it() {
+    let unit = unit();
+    let conversation = unit.service.open_conversation();
+    let _ = unit.events();
+    let mut record = task_record(RUN);
+    record.conversation = Some(conversation.clone());
+    // One parked, one asked about, one held.
+    propose(
+        &unit,
+        proposal(title("shot/opening", "Parked")),
+        Placement::Review,
+    );
+    propose(
+        &unit,
+        proposal(create("character", Some("mira"), "x")),
+        Placement::Direct,
+    );
+    let name = Mutation::SetField {
+        item: "character/mira".to_owned(),
+        path: "/name".to_owned(),
+        value: json!("Mira"),
+    };
+    propose(&unit, proposal(name).base(0), Placement::Direct);
+    unit.service.place_task(&mut record);
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    assert_eq!(asked.len(), 1);
+    let root = &unit.service.project.root;
+    assert_eq!(inbox::read(root).unwrap().len(), 1);
+    assert_eq!(unit.service.pending_conflicts().len(), 1);
+    // Another run's held change stays.
+    let mut other = unit.service.pending_conflicts();
+    other[0].id = "held:other".to_owned();
+    if let crate::resolve::model::ModelConflict::HeldPlacement(held) = &mut other[0].conflict {
+        held.proposal.actor = Actor::User;
+        held.proposal.origin = Origin::System;
+    }
+    let mut both = unit.service.pending_conflicts();
+    both.extend(other);
+    let path = root.join(".polywright/local/conflicts.json");
+    std::fs::write(&path, serde_json::to_string(&both).unwrap()).unwrap();
+    unit.service.unplace_task(&mut record);
+    assert!(inbox::read(root).unwrap().is_empty());
+    assert!(!unit.service.duplicates().asks(&asked[0].id));
+    let left: Vec<String> = unit
+        .service
+        .pending_conflicts()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(left, ["held:other"]);
+    // Nothing of its left: undoing again changes nothing.
+    unit.service.unplace_task(&mut record);
+    assert_eq!(unit.service.pending_conflicts().len(), 1);
+    // Answering its card now makes nothing.
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(2));
+    assert_eq!(load(&unit, "character/mira").unwrap().version, 1);
+}
