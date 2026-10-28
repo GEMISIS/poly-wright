@@ -29,7 +29,7 @@ pub(crate) const MAX_WAV_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_BOXES: usize = 4096;
 
 /// The file in `slot` of the item `item` in `store`: its path.
-fn part_path(store: &Store, item: &str, slot: &str) -> Result<String, String> {
+pub(crate) fn part_path(store: &Store, item: &str, slot: &str) -> Result<String, String> {
     let key = ItemKey::parse(item).map_err(|error| error.to_string())?;
     let record = store
         .backend()
@@ -66,9 +66,8 @@ pub(crate) fn load(
         },
         "mp4" | "m4a" | "m4v" | "mov" => {
             let full = project_file::contained(root, &path)?;
-            let mut file = File::open(&full).map_err(|error| format!("{path}: {error}"))?;
-            let duration_ms =
-                movie_duration(&mut file).map_err(|error| format!("{path}: {error}"))?;
+            let read = File::open(&full).and_then(|mut file| movie_duration(&mut file));
+            let duration_ms = read.map_err(|error| format!("{path}: {error}"))?;
             Ok(TrackInfo {
                 duration_ms,
                 peaks: Vec::new(),
