@@ -24,6 +24,8 @@ type Seen = (usize, bool);
 struct FakeCamera {
     picture: Result<Vec<u8>, String>,
     seen: Mutex<Vec<Seen>>,
+    /// The agents each shot's model said can't run.
+    blocked: Mutex<Vec<Vec<String>>>,
 }
 
 impl PanelCamera for FakeCamera {
@@ -41,6 +43,8 @@ impl PanelCamera for FakeCamera {
         let picture = scene.media.picture("character/mira", "sheet").is_some();
         let first = self.seen.lock().unwrap().is_empty();
         self.seen.lock().unwrap().push((resolved, picture));
+        let blocked = scene.model.unavailable.keys().cloned().collect();
+        self.blocked.lock().unwrap().push(blocked);
         // A failing camera still draws the panel with items.
         match first {
             true => Ok(b"png".to_vec()),
@@ -96,6 +100,7 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
     let camera = Arc::new(FakeCamera {
         picture,
         seen: Mutex::default(),
+        blocked: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
     (rig.unit(), camera)
@@ -194,6 +199,49 @@ impl PartOf {
             other => panic!("not stored: {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_look_sees_which_of_its_agents_can_t_run_as_the_app_shows_them() {
+    // Live run 6's previews showed "Sound Designer: ready" for an agent no
+    // model could run.
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    *unit.service.backend_status.lock().unwrap() =
+        polywright_backend::BackendStatus::NotInstalled {
+            hint: "brew install leviath".to_owned(),
+        };
+    let (work, request) = asked(true);
+    let with_agents = BOARD.replace(
+        "header:\n",
+        "header:\n  - component: view.agent_status\n    bind: { item: agent/coder }\n",
+    );
+    let path = panel_path(work.path(), PanelStorage::Committed, "board");
+    std::fs::write(path, with_agents).unwrap();
+    judged(&unit, work.path(), &request);
+    let blocked = camera.blocked.lock().unwrap();
+    assert_eq!(blocked[0], ["coder"]);
+}
+
+#[test]
+fn the_agents_a_spec_names_are_its_buttons_and_its_status_views_once_each() {
+    let spec = panel_spec::yaml::parse_panel(
+        "panel_id: p
+title: P
+description: d
+layout: { single: main }
+header:
+  - component: view.agent_status
+    bind: { item: agent/painter }
+  - controllers: [{ pack: ctl.invoke, agent: painter }, { pack: ctl.invoke, agent: singer }]
+components:
+  - slot: main
+    component: view.field_grid
+    bind: { item: shot/opening }
+    controllers: [ctl.field_edit]
+",
+    )
+    .unwrap();
+    assert_eq!(named_agents(&spec), ["painter", "singer"]);
 }
 
 #[test]

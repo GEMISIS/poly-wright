@@ -777,4 +777,36 @@ fn the_notice_says_what_is_uncovered_apart_from_what_is_not_made_yet() {
         said(&[unmade]),
         format!("Not made yet, each with the button in its panel that makes it:\n- {unmade}")
     );
+    let absent = "scripts/a.gd:2 names res://a.png, which isn't in the project, and nothing \
+                  like it is: have its agent make it, or ask the coder to stop loading it.";
+    assert_eq!(
+        said(&[absent]),
+        format!(
+            "The project's code names files that aren't there, so it can't load them, each \
+             with its fix:\n- {absent}"
+        )
+    );
+}
+
+#[test]
+fn a_file_the_project_s_code_names_that_isn_t_there_is_a_gap() {
+    // Live run 6's frog: its script loaded a sheet by a name its artist
+    // never landed it at.
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(
+        root.join("scripts/player.gd"),
+        "const S := \"res://art/frog.png\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("art/frog-sprite.png"), "png").unwrap();
+    let unit = rig.unit();
+    let subjects = unit.service.subjects(None);
+    let line = "scripts/player.gd:1 names res://art/frog.png, which isn't in the project: \
+                art/frog-sprite.png is the file like it that is; ask the coder to load that one.";
+    assert_eq!(subjects.missing, [line]);
+    let lines = gaps(&subjects, &[], &BTreeMap::new());
+    assert!(lines.contains(&line.to_string()), "{lines:?}");
 }

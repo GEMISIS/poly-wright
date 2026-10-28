@@ -161,6 +161,13 @@ pub trait ViewHost {
         None
     }
 
+    /// The title of the agent `agent`'s newest task, whose state
+    /// [`ViewHost::agent_state`] is, so a badge can say which work it is
+    /// about; `None` when it has none, or the host doesn't know.
+    fn agent_last_task(&self, _agent: &str) -> Option<String> {
+        None
+    }
+
     /// Why the agent `agent` can't run now (no model the user set up
     /// handles what it works with), as the worker last checked; `None`
     /// when it can, or the host doesn't know.

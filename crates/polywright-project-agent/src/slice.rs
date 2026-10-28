@@ -592,12 +592,18 @@ impl Service {
     }
 
     /// The project's `jobs` input for the panel designer: its jobs, then
-    /// its real items but its commands; `None` before the jobs were
-    /// worked out.
+    /// its real items but its commands, each with its parts and which of
+    /// its values the code reads ([`crate::tuning`]); `None` before the
+    /// jobs were worked out.
     pub(crate) fn jobs_input(&self) -> Option<String> {
         let jobs = self.store.load_jobs().ok().flatten()?;
         let items = self.store.load_all_items().unwrap_or_default();
         let mut text = format!("Jobs:\n{}", jobs.text());
+        let tunable = self.tunable_fields();
+        let words: std::collections::BTreeSet<String> =
+            tunable.values().flatten().cloned().collect();
+        let read = crate::tuning::read_by_code(&self.project.root, &words);
+        let none = std::collections::BTreeSet::new();
         let lines: Vec<String> = items
             .iter()
             // Commands are told in `workflow`, with what they run.
@@ -605,9 +611,18 @@ impl Service {
             .take(MAX_ITEMS)
             .map(|item| {
                 let parts: Vec<&str> = item.parts.iter().map(|part| part.slot.as_str()).collect();
-                match parts.is_empty() {
+                let fields = tunable.get(item.kind.as_str()).unwrap_or(&none);
+                let mut said = Vec::new();
+                if !parts.is_empty() {
+                    said.push(format!("parts: {}", parts.join(", ")));
+                }
+                let values = crate::tuning::values_words(fields, read.as_ref());
+                if !values.is_empty() {
+                    said.push(values);
+                }
+                match said.is_empty() {
                     true => format!("- {}", item.key()),
-                    false => format!("- {} (parts: {})", item.key(), parts.join(", ")),
+                    false => format!("- {} ({})", item.key(), said.join("; ")),
                 }
             })
             .collect();

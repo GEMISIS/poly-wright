@@ -57,6 +57,10 @@ impl ModelInfo for KnownAgents<'_> {
     fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
         self.model.agent_kinds(id)
     }
+
+    fn file_part(&self, path: &str) -> Option<(String, String)> {
+        self.model.file_part(path)
+    }
 }
 
 /// The built-in agents' ids and those of the project's own agents in
@@ -118,6 +122,9 @@ mod tests {
         fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
             (id == "artist").then(panel_spec::AgentKinds::default)
         }
+        fn file_part(&self, path: &str) -> Option<(String, String)> {
+            (path == "art/frog.png").then(|| ("sprite/frog".to_owned(), "sheet".to_owned()))
+        }
     }
 
     #[test]
@@ -135,6 +142,10 @@ mod tests {
             Some("image/png")
         );
         assert!(known.agent_kinds("artist").is_some());
+        assert_eq!(
+            known.file_part("art/frog.png"),
+            Some(("sprite/frog".to_owned(), "sheet".to_owned()))
+        );
         assert!(Frog.item_part_mime("x/y", "s").is_none() && Frog.agent_kinds("x").is_none());
     }
 

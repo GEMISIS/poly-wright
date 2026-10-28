@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::theme::Theme;
 use crate::view::{
-    ComponentState, FrameRequest, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
+    ComponentState, FrameRequest, Props, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
 };
 
 pub use chart::Chart;
@@ -76,6 +76,37 @@ pub fn item_title(item: &SliceItem) -> String {
             },
             str::to_owned,
         )
+}
+
+/// The items of `items` whose file has one of the `extensions` prop's
+/// extensions (`[gd, tscn]`, with or without the dot, in any case), by its
+/// `path` field, else its `name`, else its key; all of them when the prop
+/// names none. A list of a project's files for its code shows its code,
+/// not its pictures and sounds.
+pub fn with_extensions(items: &[SliceItem], props: &Props<'_>) -> Vec<SliceItem> {
+    let wanted: Vec<String> = props
+        .strings("extensions")
+        .iter()
+        .map(|ext| ext.trim_start_matches('.').to_ascii_lowercase())
+        .collect();
+    if wanted.is_empty() {
+        return items.to_vec();
+    }
+    let named = |item: &SliceItem| {
+        let field = ["path", "name"]
+            .iter()
+            .find_map(|field| item.fields.get(*field).and_then(Value::as_str));
+        field.unwrap_or(&item.key).to_ascii_lowercase()
+    };
+    items
+        .iter()
+        .filter(|item| {
+            let name = named(item);
+            let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_owned());
+            ext.is_some_and(|ext| wanted.contains(&ext))
+        })
+        .cloned()
+        .collect()
 }
 
 /// What the badge on an item a button's work is going on says.

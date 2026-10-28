@@ -343,6 +343,10 @@ impl ViewHost for UiHost<'_> {
         polywright_core::task::agent_state(self.tasks, agent)
     }
 
+    fn agent_last_task(&self, agent: &str) -> Option<String> {
+        polywright_core::task::newest_task(self.tasks, agent).map(|task| task.title.clone())
+    }
+
     fn agent_unavailable(&self, agent: &str) -> Option<String> {
         self.model.unavailable.get(agent).cloned()
     }

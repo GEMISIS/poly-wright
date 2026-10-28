@@ -9,12 +9,40 @@
 //!   ([`Check::header_notes`]). A header button that works on a selection
 //!   only some tabs show is drawn only while one of them is open, so
 //!   buttons on different tabs' selections never show together.
+//! - An agent button that remakes one part of its item (it names a `slot`)
+//!   whose prompt asks for changes to files: it may change only that part,
+//!   so the files stay as they are ([`Check::fenced_prompt`]).
+//! - A frames view (an animation, a sprite sheet) bound to a bare project
+//!   file that is an item's part: the file is one picture, while the item
+//!   knows its frames ([`Check::bare_frames`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Check;
+use crate::binding::{ItemRef, Source};
 use crate::error::{ErrorCode, PanelError, Where};
+use crate::open::FILE;
 use crate::spec::{ComponentInstance, Layout, PackRef};
+
+/// The views that play or cut an item's frames.
+pub(crate) const FRAMES_VIEWS: [&str; 2] = ["view.animation", "view.sprite_sheet"];
+
+/// The files `prompt` names: words with a folder and an extension
+/// (`scripts/player.gd`), trimmed of the punctuation around them.
+pub(crate) fn named_files(prompt: &str) -> Vec<&str> {
+    let edge = |c: char| !(c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    prompt
+        .split_whitespace()
+        .map(|word| word.trim_matches(edge).trim_end_matches('.'))
+        .filter(|word| {
+            let file = word.rsplit('/').next().unwrap_or_default();
+            let ext = file.rsplit_once('.').map(|(_, ext)| ext);
+            word.contains('/')
+                && !word.contains("://")
+                && ext.is_some_and(|ext| !ext.is_empty() && ext.chars().all(char::is_alphanumeric))
+        })
+        .collect()
+}
 
 impl Check<'_> {
     /// How an agent button fits its agent, when the model knows what the
@@ -70,6 +98,74 @@ impl Check<'_> {
                 at.clone(),
             );
         }
+    }
+
+    /// An agent button that names a `slot` (it remakes that part and
+    /// changes nothing else) whose prompt asks for changes to files.
+    pub(super) fn fenced_prompt(&mut self, attached: &PackRef, at: &Where) {
+        let (Some(slot), Some(prompt)) = (attached.param_str("slot"), attached.param_str("prompt"))
+        else {
+            return;
+        };
+        let files = named_files(prompt);
+        if files.is_empty() {
+            return;
+        }
+        self.push(
+            PanelError::new(
+                ErrorCode::OutOfScope,
+                format!(
+                    "this button remakes only its item's {slot} part, but its prompt asks for \
+                     changes to {}, which it may not touch",
+                    files.join(", ")
+                ),
+            )
+            .expected("no slot, so the item is what the agent works from and the prompt says what changes")
+            .actual(format!("slot: {slot}"))
+            .note(),
+            at.clone(),
+        );
+    }
+
+    /// A frames view bound to a bare project file that is an item's part:
+    /// the item's part knows its frames (its index), the file alone is one
+    /// picture.
+    pub(super) fn bare_frames(&mut self, instance: &ComponentInstance, at: &Where) {
+        let Some(component) = instance
+            .component
+            .as_deref()
+            .filter(|id| FRAMES_VIEWS.contains(id))
+        else {
+            return;
+        };
+        let Some(Source::Item(ItemRef::Key(key))) = instance.bind.as_ref().map(|b| &b.source)
+        else {
+            return;
+        };
+        let Some(path) = key
+            .strip_prefix(FILE)
+            .and_then(|rest| rest.strip_prefix('/'))
+        else {
+            return;
+        };
+        let Some((item, slot)) = self.model.file_part(path) else {
+            return;
+        };
+        let fix = format!("bind: {{item: {item}, asset: {slot}}}");
+        self.push(
+            PanelError::new(
+                ErrorCode::BindingUnresolvable,
+                format!(
+                    "{component} is bound to the bare file {path}, which shows as one frame: it \
+                     is {item}'s {slot} part, whose frames the item knows"
+                ),
+            )
+            .expected(fix.clone())
+            .actual(format!("bind: {{item: {key}}}"))
+            .suggest([fix])
+            .note(),
+            at.clone(),
+        );
     }
 
     /// The header's buttons: two that say the same thing and show

@@ -147,7 +147,14 @@ components:
         sprite_host(),
         egui::vec2(600.0, 400.0),
     );
-    assert!(harness.query_by_label(NOT_LINKED).is_some());
+    // On a sheet's frames that are no sprite's, the controls could change
+    // nothing: none are drawn, and no note says so in jargon (live run 6).
+    assert!(harness.query_by_label(PICK).is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Frames can be changed")
+            .is_none()
+    );
     let mut host = sprite_host();
     host.items.get_mut("frame/f0").unwrap().policy = EditPolicy::Derived;
     let linked = sheet.replace(
@@ -160,6 +167,25 @@ components:
             .query_by_label("These frames are derived, so they cannot be changed here")
             .is_some()
     );
+}
+
+#[test]
+fn a_sprite_s_frames_with_no_sprite_picked_draw_no_controls() {
+    let yaml = r#"
+panel_id: hero
+title: "Hero"
+layout: { single: strip }
+selections:
+  sprite: { kind: sprite }
+components:
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: [$sprite, frames] }
+    controllers: [ctl.sprite_frames]
+"#;
+    let harness = panel_harness(view_of(yaml, None), sprite_host(), egui::vec2(600.0, 400.0));
+    assert!(harness.query_by_label(PICK).is_none());
+    assert!(harness.query_by_label("Move earlier").is_none());
 }
 
 #[test]

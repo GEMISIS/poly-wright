@@ -94,9 +94,10 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.table",
-            "Items (or a grid) as rows; columns may show part_status:<slot>",
+            "Items (or a grid) as rows; columns may show part_status:<slot>; extensions keeps \
+             only files of those types (a list of the code: [gd, tscn])",
             one_of(vec![records(), Shape::Grid]),
-            object(json!({"columns": strings()}), &[]),
+            object(json!({"columns": strings(), "extensions": strings()}), &[]),
             &[Subset],
             false,
         ),
@@ -239,9 +240,12 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.tree",
-            "Items (or files) as a collapsible tree",
+            "Items (or files) as a collapsible tree; extensions keeps only files of those types",
             one_of(vec![records(), record()]),
-            object(json!({"path": {"type": "string"}}), &[]),
+            object(
+                json!({"path": {"type": "string"}, "extensions": strings()}),
+                &[],
+            ),
             &[Subset],
             false,
         ),

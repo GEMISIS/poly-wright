@@ -68,11 +68,16 @@ impl TaskStatus {
 /// Where the agent `agent` stands by `tasks`: as its newest task leaves it
 /// ([`TaskStatus::action_state`]), or `None` when it has none.
 pub fn agent_state(tasks: &[TaskRecord], agent: &str) -> Option<ActionState> {
+    newest_task(tasks, agent).map(|task| task.status.action_state())
+}
+
+/// The newest of `tasks` the agent `agent` ran, whose state is the agent's
+/// ([`agent_state`]); its title says which work a badge's state is about.
+pub fn newest_task<'a>(tasks: &'a [TaskRecord], agent: &str) -> Option<&'a TaskRecord> {
     tasks
         .iter()
         .filter(|task| task.specialist == agent)
         .max_by_key(|task| task.created_at)
-        .map(|task| task.status.action_state())
 }
 
 /// What happened to the work a task produced.
@@ -568,6 +573,8 @@ mod tests {
         assert_eq!(agent_state(&tasks, "coder"), Some(ActionState::Waiting));
         assert_eq!(agent_state(&tasks, "painter"), Some(ActionState::Done));
         assert_eq!(agent_state(&tasks, "nobody"), None);
+        let newest = newest_task(&tasks, "coder").map(|task| task.created_at);
+        assert_eq!(newest, Some(tasks[0].created_at));
     }
 
     fn record() -> TaskRecord {

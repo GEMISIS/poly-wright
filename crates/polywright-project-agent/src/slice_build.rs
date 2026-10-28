@@ -3,19 +3,22 @@
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
-//! 2. At once: all of its code and files, with the wiring that joins them
-//!    up, as one coder task ([`code_brief`]): each piece of code is a goal
-//!    of its own with its own acceptance, and the smoke commands are in its
-//!    acceptance, so the coder's own verify stage runs them. The first slice
-//!    is one small codebase, so one task reads and reviews it once. The
-//!    parts of its items no media piece makes (a level's tile map) are
-//!    listed with the exact paths their kinds keep them at
-//!    ([`Service::laid_out_parts`]), so a file the code writes for one lands
-//!    on its item ([`crate::laid_out`]). And
-//!    each piece of media, made by the project's own agent for that kind,
-//!    with its target item, at cheap quality ([`CHEAP`]): media is never
-//!    made as code.
-//! 3. With no code to make, the wiring (a coder task), once the media is in,
+//! 2. At once, each piece of media, made by the project's own agent for
+//!    that kind, with its target item, at cheap quality ([`CHEAP`]): media
+//!    is never made as code.
+//! 3. Once the media is in: all of its code and files, with the wiring that
+//!    joins them up, as one coder task ([`code_brief`]): each piece of code
+//!    is a goal of its own with its own acceptance, and the smoke commands
+//!    are in its acceptance, so the coder's own verify stage runs them. The
+//!    first slice is one small codebase, so one task reads and reviews it
+//!    once. It is told what landed ([`crate::slice_landed`]): the files the
+//!    media agents made, by their items, with a sheet's index, what they
+//!    didn't make, and the items' values, so the code loads what is there
+//!    and reads what a panel tunes, never a guess. The parts of its items
+//!    no media piece makes (a level's tile map) are listed with the exact
+//!    paths their kinds keep them at ([`Service::laid_out_parts`]), so a
+//!    file the code writes for one lands on its item ([`crate::laid_out`]).
+//!    With no code to make, the wiring (a coder task) runs here instead,
 //!    and then a smoke run of the project's build, run and test commands,
 //!    from its map, and the slice's own checks (a coder task that runs each
 //!    once and fixes only what stops it running).
@@ -46,6 +49,7 @@ use crate::designing::Ready;
 use crate::live_view::CODER;
 use crate::service::Service;
 use crate::slice::setup_args;
+use crate::slice_landed::Landed;
 
 /// The hint every piece of the slice's media carries: low effort, for the
 /// first slice. The media agents read it in their constraints.
@@ -133,12 +137,13 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
     if !plan.items.is_empty() {
         pieces.push(piece(ITEMS_PIECE.to_string(), 0, Work::Items));
     }
-    let code = !plan.code.is_empty();
-    if code {
-        pieces.push(piece(format!("{SLICE_PART}code"), 1, Work::Code));
-    }
     for at in 0..plan.media.len() {
         pieces.push(piece(format!("{SLICE_PART}media_{at}"), 1, Work::Media(at)));
+    }
+    // The code loads what the media agents landed, so it waits for them.
+    let code = !plan.code.is_empty();
+    if code {
+        pieces.push(piece(format!("{SLICE_PART}code"), 2, Work::Code));
     }
     if !code && !plan.wire.trim().is_empty() {
         pieces.push(piece(format!("{SLICE_PART}wire"), 2, Work::Wire));
@@ -218,6 +223,14 @@ pub(crate) fn one_of(slot: &str, index: u32, count: u32) -> String {
     )
 }
 
+/// What the slice's code task is held to when media landed before it.
+pub(crate) const LOADS_LANDED: &str = "Every file the code loads that an agent made is one \
+    listed as landed, at its listed path, read as its listed type, a sheet cut as its index says";
+
+/// What the slice's code task is held to when its items have values.
+pub(crate) const READS_VALUES: &str = "Each item value the code uses is read from the item's \
+    record at run time, the listed value only its fallback";
+
 /// What the slice's code task is told of its items' parts no other agent
 /// makes, before the list of them and their paths.
 pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by no other \
@@ -225,14 +238,16 @@ pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by 
     its item, and load it from there:";
 
 /// The slice's one code task for `plan`: its task, with each piece of code
-/// a goal (and the files it makes), the wiring, the media made beside it,
-/// and the parts of its items no one else makes, each at the path its kind
-/// keeps it (`laid_out`, a line each); and its acceptance, a line for each
-/// goal, the wiring, those parts, and each of the smoke `commands`.
+/// a goal (and the files it makes), the wiring, what its media agents
+/// `landed` before it, and the parts of its items no one else makes, each
+/// at the path its kind keeps it (`laid_out`, a line each); and its
+/// acceptance, a line for each goal, the wiring, the landed files and
+/// values, those parts, and each of the smoke `commands`.
 pub(crate) fn code_brief(
     plan: &SlicePlanned,
     commands: &[String],
     laid_out: &[String],
+    landed: &Landed,
 ) -> (String, Vec<String>) {
     let mut task = CODE_TASK.to_string();
     let mut acceptance = Vec::new();
@@ -253,20 +268,15 @@ pub(crate) fn code_brief(
         task.push_str(&format!("\n\nThen wire them together: {wire}"));
         acceptance.push(format!("The goals are wired together: {wire}"));
     }
-    if !plan.media.is_empty() {
-        let media: Vec<String> = plan
-            .media
-            .iter()
-            .map(|media| match media.slot.trim() {
-                "" => format!("- {}: {}", media.item, media.what.trim()),
-                slot => format!("- {} ({slot}): {}", media.item, media.what.trim()),
-            })
-            .collect();
-        task.push_str(&format!(
-            "\n\nMade beside this task by other agents, so it may not be there yet: load \
-             each from its item, and keep running without it:\n{}",
-            media.join("\n")
-        ));
+    let words = landed.words();
+    if !words.is_empty() {
+        task.push_str(&format!("\n\n{words}"));
+    }
+    if !landed.parts.is_empty() {
+        acceptance.push(LOADS_LANDED.to_string());
+    }
+    if !landed.values.is_empty() {
+        acceptance.push(READS_VALUES.to_string());
     }
     if !laid_out.is_empty() {
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
@@ -574,7 +584,8 @@ impl Service {
         let started = match piece.work {
             Work::Items => Err(self.save_slice_items(plan)),
             Work::Code => {
-                let brief = code_brief(plan, commands, &self.laid_out_parts(plan));
+                let landed = self.slice_landed(plan, record);
+                let brief = code_brief(plan, commands, &self.laid_out_parts(plan), &landed);
                 self.start_coder((&piece.part, true), "Slice: code", brief, plan)
             }
             Work::Media(at) => self.start_media(&piece.part, &plan.media[at], None),

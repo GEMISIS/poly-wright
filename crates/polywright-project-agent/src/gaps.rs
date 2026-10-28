@@ -38,6 +38,15 @@
 //!   version of it draws: a frog's idle with 2 of its 4 is a gap, said
 //!   with the button that makes the rest ([`short_frames`]).
 //!
+//! - every file the project's code names is there: a sprite sheet or a
+//!   track named by a path its agent never landed at is a gap, said with
+//!   where it is named and the file like it that is
+//!   ([`crate::references`]).
+//!
+//! - every value a panel tunes is one the project's code reads: a slider
+//!   on a speed the code keeps a constant of its own for changes nothing
+//!   ([`crate::tuning`]).
+//!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
 //! only for new panels that close them. Only a job no panel was planned
@@ -183,6 +192,12 @@ pub(crate) struct Subjects {
     /// which state it has (`has 2 of 4 idle frames`)
     /// ([`Service::short_frames_of`]).
     pub(crate) short: Vec<(String, String, String)>,
+    /// The files the project's code names that aren't there, a line each
+    /// with its fix ([`crate::references`]).
+    pub(crate) missing: Vec<String>,
+    /// The fields a panel can tune that no code of the project reads, by
+    /// kind ([`crate::tuning`]).
+    pub(crate) unread: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The pack of a Run button.
@@ -403,7 +418,7 @@ fn cells_unread(
 /// The kind of the items `instance` in `spec` is bound to: its binding's
 /// kind, the kind of a key it names, the kind of the selection it reads,
 /// or, for a link, the kind the link points at (by `links`).
-fn bound_kind(
+pub(crate) fn bound_kind(
     spec: &PanelSpec,
     instance: &ComponentInstance,
     links: &BTreeMap<(String, String), String>,
@@ -544,6 +559,8 @@ pub(crate) fn gaps(
     lines.extend(empty_parts(subjects, specs));
     lines.extend(short_frames(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
+    lines.extend(subjects.missing.iter().cloned());
+    lines.extend(crate::tuning::untuned(subjects, specs));
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -753,8 +770,15 @@ impl Service {
                 (job.id.clone(), text.clone(), item)
             })
         });
+        let missing = crate::references::missing(&self.project.root);
+        let unread = crate::tuning::unread(&self.project.root, &self.tunable_fields());
         Subjects {
+            unread,
             kinds,
+            missing: missing
+                .iter()
+                .map(crate::references::Missing::words)
+                .collect(),
             agents: makers.iter().map(|agent| agent.id.clone()).collect(),
             makes: makers
                 .iter()
@@ -942,8 +966,11 @@ impl Service {
 
     /// Say in `home` what the panels still leave uncovered.
     fn gap_notice(&self, home: &ConversationId, found: &[String]) {
+        let (absent, found): (Vec<&String>, Vec<&String>) = found
+            .iter()
+            .partition(|line| line.contains(crate::references::NOT_THERE));
         let (unmade, uncovered): (Vec<&String>, Vec<&String>) =
-            found.iter().partition(|line| line.contains(NOT_MADE));
+            found.into_iter().partition(|line| line.contains(NOT_MADE));
         let listed = |lines: &[&String]| {
             let lines: Vec<&str> = lines.iter().map(|line| line.as_str()).collect();
             lines.join("\n- ")
@@ -960,6 +987,13 @@ impl Service {
             parts.push(format!(
                 "Not made yet, each with the button in its panel that makes it:\n- {}",
                 listed(&unmade)
+            ));
+        }
+        if !absent.is_empty() {
+            parts.push(format!(
+                "The project's code names files that aren't there, so it can't load them, each \
+                 with its fix:\n- {}",
+                listed(&absent)
             ));
         }
         let text = parts.join("\n\n");

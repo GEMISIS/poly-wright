@@ -116,7 +116,8 @@ impl ViewComponent for AgentStatus {
 /// Where the agent `item` stands, as its badge's word, what it is doing,
 /// and why it failed (on hover): what one of this panel's buttons has
 /// going for it; else its newest task, from wherever it was started
-/// (idle once that ended well or was stopped), unless it can't run now
+/// (idle once that ended well or was stopped; once it failed, which task
+/// that was, by its title), unless it can't run now
 /// ([`CANT_RUN`], and why); else what the item says (an agent still being
 /// set up, say); else, for an agent there to ask, [`READY`].
 fn agent_words(cx: &ViewCx<'_>, item: &SliceItem) -> (String, Option<String>, Option<String>) {
@@ -139,7 +140,15 @@ fn agent_words(cx: &ViewCx<'_>, item: &SliceItem) -> (String, Option<String>, Op
         return (CANT_RUN.to_owned(), Some(why.clone()), Some(why));
     }
     match state {
-        Some(ActionState::Failed { reason }) => ("failed".to_owned(), said(), Some(reason)),
+        // Which task failed: the agent's newest may be about other items
+        // than this panel's (a tileset's, on a characters panel).
+        Some(ActionState::Failed { reason }) => {
+            let which = cx
+                .host
+                .agent_last_task(agent)
+                .map(|title| format!("{title} failed"));
+            ("failed".to_owned(), which.or_else(said), Some(reason))
+        }
         Some(ActionState::Done | ActionState::Stopped) => (READY.to_owned(), said(), None),
         Some(state) => (state.word().to_owned(), said(), None),
         None => {

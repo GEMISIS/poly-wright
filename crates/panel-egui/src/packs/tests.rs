@@ -353,7 +353,8 @@ fn invoke_sends_the_region_and_halo_and_its_preset_prompt_in_one_click() {
     let asked = &out.invokes[0];
     assert_eq!(asked.agent, "maker");
     assert_eq!(asked.prompt, "Redo it");
-    assert!(!asked.only);
+    // On a card bound to one item, the button is about that item.
+    assert!(asked.only);
     assert_eq!(asked.items, ["brand_asset/logo"]);
     assert_eq!(asked.region, Some(rect_region()));
     assert_eq!(asked.halo, Some(0.25));
@@ -373,24 +374,28 @@ fn invoke_says_why_it_is_off() {
 }
 
 #[test]
-fn an_invoke_with_nothing_bound_asks_with_no_item() {
+fn an_invoke_on_a_view_of_an_empty_selection_is_off_until_one_is_picked() {
+    // Live run 6's "Design sound effect" in the sound's view stayed on
+    // with no sound picked, and asked with no item.
     let mut empty = FakeHost::brand();
     empty
         .items
         .retain(|key, _| !key.starts_with("brand_asset/"));
     let mut harness = run(INVOKE, empty, None);
     assert!(
-        !harness
+        harness
             .get_by_label("Make it")
             .accesskit_node()
             .is_disabled()
     );
+    assert!(
+        harness
+            .query_by_label("Select a brand asset first")
+            .is_some()
+    );
     harness.get_by_label("Make it").click();
     harness.run_ok();
-    let out = harness.state_mut().taken();
-    assert_eq!(out.invokes.len(), 1);
-    assert!(out.invokes[0].items.is_empty());
-    assert!(!out.invokes[0].only);
+    assert!(harness.state_mut().taken().invokes.is_empty());
 }
 
 const HEADER_INVOKE: &str = r#"
@@ -417,6 +422,35 @@ fn an_invoke_whose_slice_selection_is_its_bound_item_asks_about_it_once() {
     harness.run_ok();
     let out = harness.state_mut().taken();
     assert_eq!(out.invokes[0].items, ["brand_asset/logo"]);
+}
+
+#[test]
+fn an_invoke_on_a_list_asks_about_its_items_and_its_selection_once_each() {
+    // On a list, the button isn't about one item: it asks about the
+    // list's items, the picked one among them only once.
+    let yaml = HEADER_INVOKE
+        .replace(
+            "  - controllers: [{ pack: ctl.invoke, agent: maker, slice: $asset, label: \"Make it\", prompt: \"Go\" }]\n",
+            "  - component: view.agent_status\n    bind: { item: agent/maker }\n",
+        )
+        .replace(
+            "controllers: [{ pack: ctl.select, into: asset }]",
+            "controllers: [{ pack: ctl.select, into: asset }, { pack: ctl.invoke, agent: maker, \
+             slice: $asset, label: \"Make it\", prompt: \"Go\" }]",
+        );
+    let mut harness = run(&yaml, FakeHost::brand(), None);
+    harness.run_ok();
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert!(!out.invokes[0].only);
+    let all = FakeHost::brand()
+        .items
+        .keys()
+        .filter(|key| key.starts_with("brand_asset/"))
+        .count();
+    assert_eq!(out.invokes[0].items.len(), all);
 }
 
 #[test]

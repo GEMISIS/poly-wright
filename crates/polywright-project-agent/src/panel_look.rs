@@ -536,6 +536,34 @@ impl Service {
     }
 }
 
+/// The agents `spec` names: its agent buttons' and its agent status
+/// views', each once.
+pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {
+    let mut agents: Vec<String> = Vec::new();
+    for instance in spec.header.iter().chain(&spec.components) {
+        let buttons = instance
+            .controllers
+            .iter()
+            .filter(|pack| pack.id == "ctl.invoke");
+        let named = buttons.filter_map(|pack| pack.param_str("agent"));
+        let shown = instance
+            .bind
+            .as_ref()
+            .and_then(|binding| match &binding.source {
+                panel_spec::Source::Item(panel_spec::ItemRef::Key(key)) => {
+                    key.strip_prefix("agent/")
+                }
+                _ => None,
+            });
+        for agent in named.chain(shown) {
+            if !agents.iter().any(|known| known == agent) {
+                agents.push(agent.to_owned());
+            }
+        }
+    }
+    agents
+}
+
 impl Look {
     /// Draw, keep, ask and leave the verdict: one that can't be had is left
     /// as unjudged, so the writer never waits on it.
@@ -553,7 +581,12 @@ impl Look {
     /// as its preview: the two shots, or why it couldn't be drawn.
     fn draw(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
         let service = &self.service;
-        let model = crate::panel_host::snapshot(service.model());
+        let mut model = crate::panel_host::snapshot(service.model());
+        // Which of its agents can run, checked now as the app checks it, so
+        // the look sees the badges and buttons the user would.
+        let agents = named_agents(&self.spec);
+        service.check_agents(Some(&agents));
+        model.unavailable = service.panels.availability.blocked();
         let named = self.spec.bindings.clone();
         let slices = move |binding: &Binding, state: &ViewState| {
             let at = (service.model(), service.transforms());

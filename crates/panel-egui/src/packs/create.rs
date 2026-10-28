@@ -1,13 +1,14 @@
 //! `ctl.create`: a "New" button (`New brand asset`) for a kind.
 //!
-//! It emits one `CreateItem` (the store runs its duplicate check) and
+//! It emits one `CreateItem` (the store runs its duplicate check), with
+//! the kind's defaults and a name of its own ([`starting_fields`]), and
 //! remembers that the result should be selected into the pack's `select`
 //! selection: the host calls [`crate::PanelView::item_created`] once it
 //! confirms what was made.
 
 use egui::Ui;
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, ViewState};
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 use crate::controls::{self, ButtonStyle};
 use crate::fields::humanize;
@@ -16,6 +17,42 @@ use crate::packs::reason;
 
 /// `ctl.create`.
 pub struct Create;
+
+/// The fields that name an item, in the order a new one is named by.
+pub const NAME_FIELDS: [&str; 2] = ["title", "name"];
+
+/// What a new item of `kind` starts with, by its fields `schema`: each
+/// field's `default`, so a sound starts at its default length, not at its
+/// slider's least; and, when the kind is named by a `title` or `name`
+/// with no default, a name of its own: `Sound effect 2`, the first number
+/// no item in `taken` (the kind's items' labels) is called. Nothing for a
+/// kind whose schema isn't known.
+pub fn starting_fields(kind: &str, schema: Option<&Value>, taken: &[String]) -> Map<String, Value> {
+    let mut fields = Map::new();
+    let properties = schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(Value::as_object);
+    let Some(properties) = properties else {
+        return fields;
+    };
+    for (name, property) in properties {
+        if let Some(default) = property.get("default") {
+            fields.insert(name.clone(), default.clone());
+        }
+    }
+    let named = NAME_FIELDS
+        .iter()
+        .find(|field| properties.contains_key(**field));
+    if let Some(field) = named.filter(|field| !fields.contains_key(**field)) {
+        let base = humanize(kind);
+        let name = (1..)
+            .map(|n| format!("{base} {n}"))
+            .find(|name| !taken.iter().any(|label| label.eq_ignore_ascii_case(name)))
+            .unwrap_or(base);
+        fields.insert((*field).to_owned(), Value::from(name));
+    }
+    fields
+}
 
 impl ControllerPack for Create {
     fn id(&self) -> &'static str {
@@ -53,10 +90,17 @@ impl ControllerPack for Create {
                 reason(ui, cx, why);
             }
             if press.clicked() && refused.is_none() {
+                let schema = cx.host.kind_schema(kind);
+                let taken: Vec<String> = cx
+                    .host
+                    .pickable(kind)
+                    .into_iter()
+                    .map(|(_, label)| label)
+                    .collect();
                 out.mutations.push(Mutation::CreateItem {
                     kind: kind.to_owned(),
                     id: None,
-                    fields: Map::new(),
+                    fields: starting_fields(kind, schema.as_ref(), &taken),
                 });
                 out.pending_create = Some(PendingCreate {
                     kind: kind.to_owned(),
