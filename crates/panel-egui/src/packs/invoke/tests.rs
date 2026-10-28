@@ -1,1 +1,277 @@
+//! The agent and run buttons: fixed contexts, asking for a prompt, and
+//! their live states.
 
+use egui::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use panel_spec::action::{Action, ActionKey, ActionState};
+use panel_spec::slice::ViewState;
+use serde_json::json;
+
+use super::*;
+use crate::tests::{Bench, FakeHost, item, panel_harness, view_of};
+
+const LOGO: &str = "brand_asset/logo";
+const ICON: &str = "brand_asset/icon";
+
+fn harness(
+    yaml: &str,
+    host: FakeHost,
+    saved: Option<ViewState>,
+) -> egui_kittest::Harness<'static, Bench> {
+    panel_harness(view_of(yaml, saved), host, egui::vec2(900.0, 600.0))
+}
+
+/// Two Regenerate buttons, one per asset, each with a fixed item and slot.
+const REGENERATE: &str = r#"
+panel_id: sheets
+title: Sheets
+layout: { split: { direction: horizontal, a: logo, b: icon } }
+components:
+  - slot: logo
+    component: view.item_card
+    bind: { item: "brand_asset/logo" }
+    controllers: [{ pack: ctl.invoke, agent: maker, item: "brand_asset/logo", slot: content, prompt: "Draw it again", label: "Regenerate logo" }]
+  - slot: icon
+    component: view.item_card
+    bind: { item: "brand_asset/icon" }
+    controllers: [{ pack: ctl.invoke, agent: maker, item: "brand_asset/icon", slot: content, prompt: "Draw it again", label: "Regenerate icon" }]
+"#;
+
+fn key(item: &str) -> ActionKey {
+    ActionKey::agent("maker", vec![item.to_owned()], Some("content".to_owned()))
+}
+
+fn action(key: ActionKey, state: ActionState) -> Action {
+    Action {
+        key,
+        state,
+        title: String::new(),
+        since_ms: now_ms() + 60_000,
+    }
+}
+
+fn disabled(harness: &egui_kittest::Harness<'static, Bench>, label: &str) -> bool {
+    harness
+        .get_by_role_and_label(Role::Button, label)
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn a_fixed_context_button_starts_once_and_shows_its_work_beside_the_others() {
+    let mut h = harness(REGENERATE, FakeHost::brand(), None);
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    // A second press while it starts asks nothing more.
+    assert!(disabled(&h, "Regenerate logo"));
+    assert!(h.query_by_label(STARTING).is_some());
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    let asked = &out.invokes[0];
+    assert_eq!(asked.items, [LOGO]);
+    assert_eq!(asked.slot.as_deref(), Some("content"));
+    assert!(asked.only);
+    assert_eq!(asked.prompt, "Draw it again");
+    assert_eq!(asked.key(), key(LOGO));
+    // The other asset's button goes on its own.
+    assert!(!disabled(&h, "Regenerate icon"));
+    // The host hears of it: running, with a Stop.
+    h.state_mut().host.actions = vec![action(key(LOGO), ActionState::Running)];
+    h.state_mut().view.refresh();
+    h.run_ok();
+    assert!(h.query_by_label(RUNNING).is_some());
+    assert!(disabled(&h, "Regenerate logo"));
+    h.get_by_role_and_label(Role::Button, STOP).click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().stops, [key(LOGO)]);
+    // Ended, it is on again and says how it went.
+    for (state, word) in [
+        (ActionState::Done, DONE),
+        (
+            ActionState::Failed {
+                reason: "no model".into(),
+            },
+            FAILED,
+        ),
+        (ActionState::Stopped, STOPPED),
+    ] {
+        h.state_mut().host.actions = vec![action(key(LOGO), state)];
+        h.run_ok();
+        assert!(h.query_by_label(word).is_some(), "{word}");
+        assert!(!disabled(&h, "Regenerate logo"));
+    }
+    // An agent waiting on the user says where, and can be stopped.
+    h.state_mut().host.actions = vec![action(key(ICON), ActionState::Waiting)];
+    h.run_ok();
+    assert!(h.query_by_label(WAITING_YOU).is_some());
+    assert!(disabled(&h, "Regenerate icon"));
+}
+
+#[test]
+fn a_press_the_host_never_heard_of_is_let_go() {
+    let pressed = |at: u64| {
+        let mut saved = ViewState::default();
+        saved.components.insert(
+            "logo/ctl.invoke".into(),
+            json!({"pressed": {"key": key(LOGO), "at": at}}),
+        );
+        saved
+    };
+    // Long ago: the button is on again.
+    let h = harness(REGENERATE, FakeHost::brand(), Some(pressed(0)));
+    assert!(!disabled(&h, "Regenerate logo"));
+    // A moment ago, with only an older state reported: still starting.
+    let mut host = FakeHost::brand();
+    let mut old = action(key(LOGO), ActionState::Done);
+    old.since_ms = 1;
+    host.actions = vec![old];
+    let h = harness(REGENERATE, host, Some(pressed(now_ms())));
+    assert!(h.query_by_label(STARTING).is_some());
+}
+
+const SELECTED: &str = r#"
+panel_id: pick
+title: Pick
+layout: { single: list }
+selections:
+  asset: { kind: brand_asset }
+  other: { }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: $asset, label: "Redo" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: $other, label: "Other" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+
+#[test]
+fn a_selection_button_works_on_what_is_selected_and_asks_its_prompt_first() {
+    let mut h = harness(SELECTED, FakeHost::brand(), None);
+    assert!(h.query_by_label("Select a brand asset first").is_some());
+    assert!(h.query_by_label(SELECT_ONE).is_some());
+    assert!(disabled(&h, "Redo"));
+    h.get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    h.run_ok();
+    h.get_by_label("Redo").click();
+    h.run_ok();
+    // No preset prompt: it asks, with the default placeholder.
+    h.get_by_label(WHAT).focus();
+    h.run_ok();
+    h.get_by_label(WHAT).type_text("Bolder");
+    h.run_ok();
+    h.get_by_label(START).click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert_eq!(out.invokes[0].items, [LOGO]);
+    assert_eq!(out.invokes[0].prompt, "Bolder");
+    assert!(out.invokes[0].only);
+    assert_eq!(out.invokes[0].slot, None);
+}
+
+const RUNNER: &str = r#"
+panel_id: runner
+title: Runner
+layout: { single: c }
+header:
+  - controllers: [{ pack: ctl.create, kind: brand_asset, label: "New" }]
+  - component: view.agent_status
+    bind: { item: "agent/brand-asset-maker" }
+  - controllers: [{ pack: ctl.run, command: "command/test", label: "Test" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: "brand_asset/logo", prompt: "Go", label: "Ask" }]
+components:
+  - slot: c
+    component: view.command
+    bind: { item: "command/test" }
+"#;
+
+fn runner_host() -> FakeHost {
+    let mut host = FakeHost::brand();
+    let command = item(
+        "command",
+        "test",
+        json!({"title": "Run the tests", "argv": ["cargo", "test"]}),
+    );
+    host.items.insert(command.key.clone(), command);
+    host
+}
+
+#[test]
+fn a_run_button_waits_runs_and_stops_and_its_command_says_so() {
+    let mut h = harness(RUNNER, runner_host(), None);
+    let test = ActionKey::command("command/test");
+    h.get_by_label("Test").click();
+    h.run_ok();
+    assert!(h.query_by_label(STARTING).is_some());
+    assert_eq!(h.state_mut().taken().runs.len(), 1);
+    h.state_mut().host.actions = vec![action(test.clone(), ActionState::Waiting)];
+    h.state_mut().view.refresh();
+    h.run_ok();
+    assert!(h.query_by_label(WAITING_APPROVAL).is_some());
+    assert!(h.query_by_label("Waiting for approval").is_some());
+    h.get_by_role_and_label(Role::Button, STOP).click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().stops, [test.clone()]);
+    h.state_mut().host.actions = vec![action(test, ActionState::Running)];
+    h.state_mut().view.refresh();
+    h.run_ok();
+    assert!(h.query_all_by_label(RUNNING).count() == 2);
+}
+
+#[test]
+fn header_buttons_share_a_row_and_a_status_keeps_its_own_line() {
+    let h = harness(RUNNER, runner_host(), None);
+    let top = |label: &str| {
+        h.get_by_role_and_label(Role::Button, label)
+            .accesskit_node()
+            .raw_bounds()
+            .unwrap()
+            .y0
+    };
+    assert!(top("Ask") > top("New"), "the status line is between them");
+    assert!((top("Test") - top("Ask")).abs() < 1.0, "one row");
+}
+
+#[test]
+fn an_agents_status_and_its_items_show_its_work() {
+    let mut host = FakeHost::brand();
+    host.actions = vec![action(
+        ActionKey::agent("brand-asset-maker", vec![LOGO.into()], None),
+        ActionState::Running,
+    )];
+    let yaml = r#"
+panel_id: board
+title: Board
+layout: { split: { direction: horizontal, a: list, b: tiles } }
+header:
+  - component: view.agent_status
+    bind: { item: "agent/brand-asset-maker" }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+  - slot: tiles
+    component: view.gallery
+    bind: { items: [brand_asset] }
+"#;
+    let h = harness(yaml, host, None);
+    assert!(h.query_by_label("working").is_some());
+    assert!(h.query_by_label("Working on brand_asset/logo").is_some());
+    let running = format!("Primary logo ({})", crate::views::RUNNING_BADGE);
+    assert_eq!(h.query_all_by_label(&running).count(), 2, "row and tile");
+    assert_eq!(h.query_all_by_label("App icon").count(), 2, "not busy");
+}
+
+#[test]
+fn a_run_with_nothing_to_run_has_no_state() {
+    let yaml = RUNNER.replace(", command: \"command/test\"", "");
+    let h = harness(&yaml, runner_host(), None);
+    assert!(h.query_by_label(NOTHING_TO_RUN).is_some());
+}
