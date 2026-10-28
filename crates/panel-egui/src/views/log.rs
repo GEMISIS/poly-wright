@@ -40,6 +40,9 @@ pub fn describe(mutation: &Mutation) -> String {
         },
         Mutation::SetField { item, path, .. } => format!("set {path} of {item}"),
         Mutation::SetAsset { item, slot, .. } => format!("set the {slot} file of {item}"),
+        Mutation::SetPartValue {
+            item, slot, path, ..
+        } => format!("set {path} in the {slot} file of {item}"),
         Mutation::AddLink { from, link, to } => format!("linked {from} {link} {to}"),
         Mutation::RemoveLink { from, link, to } => format!("unlinked {from} {link} {to}"),
         Mutation::DeleteItem { item } => format!("deleted {item}"),

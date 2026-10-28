@@ -7,7 +7,8 @@
 //! ([`Seen`]): panels whose spec file changed (an edit by hand, a landed
 //! task, a `git pull`), the workspace's order file, items' and kinds'
 //! records changed behind the store's back, which the store re-reads and
-//! announces on its change bus, and every other project file that changed
+//! announces on its change bus, tasks' and agents' records (which panels
+//! read as items of the core kinds), and every other project file that changed
 //! (for external edits to parts; polling sees only PolyWright's own
 //! folders). Changes inside `.git`, `node_modules` and the rest of
 //! `.polywright/` (where view state and the log are written) go nowhere,
@@ -30,9 +31,10 @@ use ignore::gitignore::Gitignore;
 use notify::RecursiveMode;
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use polywright_core::MARKER_DIR;
+use polywright_core::kind;
 use polywright_core::panel::valid_panel_id;
 use polywright_core::project_file::{self, Stamp};
-use polywright_core::store::{ITEMS_DIR, KINDS_DIR, WORKSPACE_FILE};
+use polywright_core::store::{AGENTS_DIR, ITEMS_DIR, KINDS_DIR, TASKS_DIR, WORKSPACE_FILE};
 
 /// How long changes settle before they are delivered.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(50);
@@ -49,6 +51,9 @@ pub(crate) struct Seen {
     pub(crate) workspace: bool,
     /// Items' and kinds' records that changed, relative to the root.
     pub(crate) records: Vec<PathBuf>,
+    /// What PolyWright keeps itself and panels read as items of the core
+    /// kinds (tasks, agents) that changed, by `kind/id`.
+    pub(crate) core: Vec<String>,
     /// Every other project file that changed, relative to the root,
     /// `/`-separated.
     pub(crate) files: Vec<String>,
@@ -125,6 +130,18 @@ pub(crate) fn classify(path: &str, noise: &Noise, seen: &mut Seen) {
             let record = PathBuf::from(path);
             if !seen.records.contains(&record) {
                 seen.records.push(record);
+            }
+        }
+        [_, dir, file] if *dir == TASKS_DIR || *dir == AGENTS_DIR => {
+            let (kind, ext) = match *dir == TASKS_DIR {
+                true => (kind::TASK, ".json"),
+                false => (kind::AGENT, ".toml"),
+            };
+            if let Some(id) = file.strip_suffix(ext) {
+                let key = format!("{kind}/{id}");
+                if !seen.core.contains(&key) {
+                    seen.core.push(key);
+                }
             }
         }
         [_, "panels", file] | [_, "local", "panels", file] => {
@@ -265,10 +282,18 @@ impl Hub {
 }
 
 /// Every file polling looks at, with its stamp: the panels' spec files,
-/// items' and kinds' records, and the workspace's order file.
+/// items', kinds', tasks' and agents' records, and the workspace's order
+/// file.
 fn polled(root: &Path) -> BTreeMap<String, Stamp> {
     let mut paths = vec![format!("{MARKER_DIR}/{WORKSPACE_FILE}")];
-    for dir in ["panels", "local/panels", ITEMS_DIR, KINDS_DIR] {
+    for dir in [
+        "panels",
+        "local/panels",
+        ITEMS_DIR,
+        KINDS_DIR,
+        TASKS_DIR,
+        AGENTS_DIR,
+    ] {
         let prefix = format!("{MARKER_DIR}/{dir}");
         walk(&root.join(&prefix), &prefix, &mut paths);
     }

@@ -106,6 +106,10 @@ pub struct SlicePart {
     /// Its working copy, when edits are staged over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working: Option<WorkingInfo>,
+    /// A small JSON part's content, read, for a view that shows it as
+    /// data (a level's tile layout); `None` for any other part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
 }
 
 impl SlicePart {
@@ -171,11 +175,48 @@ impl SliceItem {
         }
     }
 
-    /// The part in `slot`.
+    /// The part in `slot` (the first, for a slot that holds many).
     pub fn part(&self, slot: &str) -> Option<&SlicePart> {
         self.parts.iter().find(|part| part.slot == slot)
     }
+
+    /// The first part in `slot` whose media type starts with `mime`
+    /// (`image/`), else its first: a sprite's picture, not the frame index
+    /// kept beside it in the same slot.
+    pub fn part_of_type(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
+        self.parts
+            .iter()
+            .find(|part| {
+                part.slot == slot
+                    && part
+                        .mime
+                        .as_deref()
+                        .is_some_and(|have| have.starts_with(mime))
+            })
+            .or_else(|| self.part(slot))
+    }
+
+    /// The part in `slot` that media views show: its first picture, sound,
+    /// video or model, else its first.
+    pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
+        MEDIA
+            .iter()
+            .find_map(|mime| {
+                self.parts.iter().find(|part| {
+                    part.slot == slot
+                        && part
+                            .mime
+                            .as_deref()
+                            .is_some_and(|have| have.starts_with(mime))
+                })
+            })
+            .or_else(|| self.part(slot))
+    }
 }
+
+/// The media types' prefixes [`SliceItem::media_part`] looks for, first
+/// found first.
+pub const MEDIA: [&str; 4] = ["image/", "audio/", "video/", "model/"];
 
 /// One mutation log entry, as a log binding shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -462,6 +503,19 @@ pub enum Mutation {
         /// The project-relative file.
         path: String,
     },
+    /// Set one value inside a JSON part's file (a level's tile layout):
+    /// the file is rewritten with only that value changed, and the bytes
+    /// it replaces are kept so the change can be undone.
+    SetPartValue {
+        /// The item's key.
+        item: String,
+        /// The part's slot.
+        slot: String,
+        /// A JSON Pointer into the file's value, to one that is there.
+        path: String,
+        /// The new value.
+        value: Value,
+    },
     /// Add a link.
     AddLink {
         /// The linking item.
@@ -612,6 +666,8 @@ pub enum MutationKind {
     SetField,
     /// [`Mutation::SetAsset`].
     SetAsset,
+    /// [`Mutation::SetPartValue`].
+    SetPartValue,
     /// [`Mutation::AddLink`].
     AddLink,
     /// [`Mutation::RemoveLink`].
@@ -648,10 +704,11 @@ pub enum MutationKind {
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 19] = [
+    pub const ALL: [MutationKind; 20] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
+        MutationKind::SetPartValue,
         MutationKind::AddLink,
         MutationKind::RemoveLink,
         MutationKind::DeleteItem,
@@ -677,6 +734,7 @@ impl MutationKind {
             self,
             MutationKind::SetField
                 | MutationKind::SetAsset
+                | MutationKind::SetPartValue
                 | MutationKind::AddEditLayer
                 | MutationKind::UpdateLayer
                 | MutationKind::RemoveLayer
@@ -696,6 +754,7 @@ impl Mutation {
             Mutation::CreateItem { .. } => MutationKind::CreateItem,
             Mutation::SetField { .. } => MutationKind::SetField,
             Mutation::SetAsset { .. } => MutationKind::SetAsset,
+            Mutation::SetPartValue { .. } => MutationKind::SetPartValue,
             Mutation::AddLink { .. } => MutationKind::AddLink,
             Mutation::RemoveLink { .. } => MutationKind::RemoveLink,
             Mutation::DeleteItem { .. } => MutationKind::DeleteItem,
@@ -724,6 +783,7 @@ impl Mutation {
             Mutation::MergeItems { survivor, .. } => survivor,
             Mutation::SetField { item, .. }
             | Mutation::SetAsset { item, .. }
+            | Mutation::SetPartValue { item, .. }
             | Mutation::DeleteItem { item }
             | Mutation::Annotate { item, .. }
             | Mutation::MarkDuplicate { item, .. }

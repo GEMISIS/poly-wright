@@ -16,6 +16,7 @@ use panel_spec::slice::{
     ModelSlice, Mutation, MutationKind, Playback, Region, SelectionValue, ViewState,
 };
 use panel_spec::{Binding, EditPolicy, PackRef, SelectionDecl};
+use serde_json::{Map, Value};
 
 use crate::theme::Theme;
 use crate::view::{ViewHost, ViewNeeds, ViewResponse};
@@ -107,6 +108,10 @@ pub struct PackCx<'a> {
     /// The component's binding (named bindings expanded), for a pack that
     /// edits what it points through (the sprite whose frames are shown).
     pub binding: Option<&'a Binding>,
+    /// The component's props, its binding's extras among them (the
+    /// component's own win), for a pack that reads what the view is told
+    /// (a tile map's link and part).
+    pub props: &'a Map<String, Value>,
     /// Where the component's playhead is now.
     pub playback: Playback,
 }

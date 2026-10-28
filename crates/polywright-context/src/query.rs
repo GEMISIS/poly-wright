@@ -6,7 +6,7 @@
 //! | Source | Resolves to |
 //! |---|---|
 //! | `item` | the item (following a tombstone to its survivor), or one of its files with `asset` |
-//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's |
+//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's, read kind by kind |
 //! | `linked` | the items `from` links through `link`; when its kind has no such link, the items linking to it through one of that name |
 //! | `field` | one field's value |
 //! | `log` | mutation log entries, newest first |
@@ -34,6 +34,10 @@ use crate::transforms::Transforms;
 /// How many named bindings deep a binding may refer before it is taken
 /// for a cycle.
 const MAX_NAMED_DEPTH: usize = 8;
+
+/// The largest JSON part whose content a slice carries, in bytes: a tile
+/// layout or a small table, not a data dump.
+pub const MAX_INLINE_JSON: u64 = 256 * 1024;
 
 /// How many tombstones a reference follows to reach its survivor.
 const MAX_TOMBSTONES: usize = 8;
@@ -74,6 +78,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
                     }
                     info
                 });
+            let value = root.and_then(|root| json_value(root, part));
             SlicePart {
                 slot: part.slot.clone(),
                 path: Some(part.path.to_string()),
@@ -81,6 +86,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
                 sha256: Some(part.blob.sha256.clone()),
                 status,
                 working,
+                value,
             }
         })
         .collect();
@@ -99,6 +105,19 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         derived: record.derivation.is_some(),
         pending: false,
     }
+}
+
+/// The content of `part`, a JSON file of at most [`MAX_INLINE_JSON`]
+/// bytes in the project at `root`, read; `None` for any other part, or one
+/// that is not there or does not parse.
+fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
+    let mime = part.blob.mime_type.as_str();
+    let json = mime == "application/json" || mime.ends_with("+json");
+    if !json || part.blob.size > MAX_INLINE_JSON {
+        return None;
+    }
+    let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// A binding that can't be resolved, saying `message`.
@@ -223,13 +242,27 @@ impl Resolver<'_> {
                     return Err(unresolvable(format!("there is no kind {kind:?}"))
                         .suggest(panel_spec::suggest::near_owned(kind, &ids)));
                 }
-                let items = self
-                    .all()?
-                    .into_iter()
-                    .filter(|i| self.catalog.is_a(i.kind.as_str(), kind))
-                    .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
-                    .map(|i| self.slice(&i))
-                    .collect();
+                // Kind by kind, so a backend that projects a core kind
+                // (tasks, agents) answers for it without listing it with
+                // every item.
+                let mut items = Vec::new();
+                for def in self.catalog.kinds() {
+                    if !self.catalog.is_a(def.id.as_str(), kind) {
+                        continue;
+                    }
+                    let records = self
+                        .store
+                        .backend()
+                        .load_items(&def.id)
+                        .map_err(|e| unresolvable(e.to_string()))?;
+                    items.extend(
+                        records
+                            .iter()
+                            .filter(|i| i.tombstone.is_none())
+                            .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
+                            .map(|i| self.slice(i)),
+                    );
+                }
                 Ok(ModelSlice::Collection { items })
             }
             Source::Linked { from, link } => {

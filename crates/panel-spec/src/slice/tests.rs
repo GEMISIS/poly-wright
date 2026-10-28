@@ -25,6 +25,12 @@ fn every_mutation() -> Vec<Mutation> {
             slot: slot(),
             path: "a.png".into(),
         },
+        Mutation::SetPartValue {
+            item: item(),
+            slot: slot(),
+            path: "/tiles/0".into(),
+            value: json!("GG.G"),
+        },
         Mutation::AddLink {
             from: item(),
             link: "l".into(),
@@ -112,13 +118,13 @@ fn mutations_know_their_kind_and_subject() {
     assert_eq!(kinds, MutationKind::ALL.to_vec());
     let subjects: Vec<&str> = all.iter().map(Mutation::subject).collect();
     assert_eq!(subjects[0], "k");
-    assert_eq!(subjects[7], "k");
-    assert_eq!(subjects[9], "k/2");
+    assert_eq!(subjects[8], "k");
+    assert_eq!(subjects[10], "k/2");
     assert!(
         subjects
             .iter()
             .enumerate()
-            .all(|(i, s)| matches!(i, 0 | 7 | 9) || *s == "k/1")
+            .all(|(i, s)| matches!(i, 0 | 8 | 10) || *s == "k/1")
     );
     for (mutation, kind) in all.iter().zip(MutationKind::ALL) {
         let value = serde_json::to_value(mutation).unwrap();
@@ -132,7 +138,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 10);
+    assert_eq!(authored.len(), 11);
 }
 
 #[test]
@@ -347,4 +353,37 @@ fn working_copies() {
     part.status = PartStatus::Stale;
     assert!(part.is_stale());
     assert_eq!(json!(WorkingInfo::default()), json!({}));
+}
+
+#[test]
+fn a_slot_of_many_files_shows_its_picture_not_its_index() {
+    let mut item = SliceItem::new("character", "frog");
+    item.parts.push(SlicePart::made(
+        "sprite",
+        "art/frog.json",
+        "application/json",
+    ));
+    let mut unknown = SlicePart::made("sprite", "art/frog.bin", "x/y");
+    unknown.mime = None;
+    item.parts.push(unknown);
+    item.parts
+        .push(SlicePart::made("sprite", "art/frog.png", "image/png"));
+    item.parts
+        .push(SlicePart::made("song", "audio/frog.ogg", "audio/ogg"));
+    let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
+    assert_eq!(path(item.part("sprite")), Some("art/frog.json".into()));
+    assert_eq!(
+        path(item.part_of_type("sprite", "image/")),
+        Some("art/frog.png".into())
+    );
+    assert_eq!(
+        path(item.part_of_type("sprite", "video/")),
+        Some("art/frog.json".into())
+    );
+    assert_eq!(path(item.media_part("sprite")), Some("art/frog.png".into()));
+    assert_eq!(path(item.media_part("song")), Some("audio/frog.ogg".into()));
+    item.parts
+        .retain(|part| part.slot == "song" || part.mime.is_none());
+    assert_eq!(path(item.media_part("sprite")), Some("art/frog.bin".into()));
+    assert!(item.media_part("none").is_none());
 }

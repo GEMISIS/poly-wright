@@ -388,6 +388,51 @@ fn invoke_says_why_it_is_off() {
     );
 }
 
+const HEADER_INVOKE: &str = r#"
+panel_id: ask
+title: Ask
+layout: { single: list }
+selections:
+  asset: { kind: brand_asset, default: first }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: maker, slice: $asset, label: "Make it" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+
+#[test]
+fn an_invoke_whose_slice_selection_is_its_bound_item_asks_about_it_once() {
+    let yaml = INVOKE.replace("slice: $region", "slice: $asset");
+    let mut harness = run(&yaml, FakeHost::brand(), Some(with_region()));
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes[0].items, ["brand_asset/logo"]);
+}
+
+#[test]
+fn a_header_invoke_asks_about_the_items_its_slice_selection_holds() {
+    let mut harness = run(HEADER_INVOKE, FakeHost::brand(), None);
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label(crate::packs::invoke::NOTHING_TO_ASK)
+            .is_none()
+    );
+    harness.get_by_label("Make it").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    let selected = harness.state().view.view_state().selected("asset").to_vec();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(out.invokes[0].items, selected);
+    assert_eq!(out.invokes[0].region, None);
+}
+
 #[test]
 fn an_invoke_with_no_label_names_its_agent() {
     let yaml = INVOKE.replace(", label: \"Make it\"", "");
@@ -609,6 +654,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
         attached: &attached,
         decls: &no_decls,
         binding: None,
+        props: crate::tests::no_props(),
         playback: Default::default(),
     };
     assert_eq!(cx.state_key(), "list/ctl.select");

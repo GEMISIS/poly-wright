@@ -472,8 +472,24 @@ pub struct KindProblem {
     pub message: String,
 }
 
+/// The core kinds PolyWright keeps itself, which panels read as items
+/// (its panels, agents, tasks, decisions and conversations): read-only
+/// ([`EditPolicy::Locked`]) as items, each changed PolyWright's own way.
+pub const KEPT_BY_POLYWRIGHT: [&str; 5] = [PANEL, AGENT, TASK, DECISION, CONVERSATION];
+
 /// The core kinds every project has, in the order of [`CORE_KINDS`].
 pub fn core_kinds() -> Vec<KindDef> {
+    let mut kinds = core_defs();
+    for kind in &mut kinds {
+        if KEPT_BY_POLYWRIGHT.contains(&kind.id.as_str()) {
+            kind.policy = EditPolicy::Locked;
+        }
+    }
+    kinds
+}
+
+/// [`core_kinds`] as each is defined, every one authored.
+fn core_defs() -> Vec<KindDef> {
     let string = || json!({"type": "string"});
     vec![
         core(
@@ -545,7 +561,9 @@ pub fn core_kinds() -> Vec<KindDef> {
             Some(json!({"type": "object", "properties": {
                 "title": string(),
                 "instructions": string(),
-                "status": {"type": "object"},
+                "status": {"enum": ["queued", "starting", "running", "needs_attention",
+                                    "succeeded", "failed", "cancelled"]},
+                "status_detail": string(),
                 "disposition": string(),
             }})),
             vec![],

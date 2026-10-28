@@ -51,12 +51,14 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use leviath_core::mime::MimeRegistry;
 use panel_spec::slice::{Actor, Origin};
 use panel_spec::{ErrorCode, PanelError, Where};
 use polywright_context::bus::Changed;
 use polywright_context::files::Report as FilesReport;
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Envelope, ItemStore, Mutation, Store};
+use polywright_core::item::projected::WithCore;
 use polywright_core::worker::{
     Event, HostedPanel, InvokeAsk, NoticeLevel, PanelCommand, PanelEvent, RecordBadge, Subject,
 };
@@ -227,10 +229,15 @@ fn with_service(weak: &Weak<Service>, f: impl FnOnce(Arc<Service>)) {
 }
 
 impl Service {
-    /// The project's model store: the one writer of its kinds and items.
+    /// The project's model store: the one writer of its kinds and items,
+    /// with what PolyWright keeps itself (tasks, agents, panels, decisions,
+    /// conversations) read in as items of the core kinds.
     pub(crate) fn model(&self) -> &Store {
         self.panels.store.get_or_init(|| {
-            let backend: Arc<dyn ItemStore> = Arc::clone(&self.store) as Arc<dyn ItemStore>;
+            let backend: Arc<dyn ItemStore> = Arc::new(WithCore::new(
+                Arc::clone(&self.store),
+                MimeRegistry::builtin(),
+            ));
             Store::new(backend)
         })
     }
@@ -348,6 +355,20 @@ impl Service {
         }
         if !seen.files.is_empty() {
             self.files_checked(self.model().files_seen(&seen.files));
+        }
+        if !seen.core.is_empty() {
+            let mut kinds: Vec<String> = seen
+                .core
+                .iter()
+                .filter_map(|key| key.split_once('/').map(|(kind, _)| kind.to_owned()))
+                .collect();
+            kinds.sort();
+            kinds.dedup();
+            self.refresh_slices(&Changed {
+                keys: seen.core.clone(),
+                kinds,
+                seq: None,
+            });
         }
         if seen.polled {
             self.files_checked(self.model().check_files());

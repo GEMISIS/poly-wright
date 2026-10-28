@@ -703,3 +703,42 @@ fn an_empty_model_suggests_nothing() {
 fn normalized_titles() {
     assert_eq!(normalize("  Hero   Sprite "), "hero sprite");
 }
+
+#[test]
+fn a_binding_sets_only_the_props_its_component_declares() {
+    // A part bound to a tile map is a prop it takes.
+    let clean = single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", part: layout }\n",
+    );
+    assert_eq!(errors(&clean), Vec::new());
+    // A misspelt one is refused, with the prop it was likely meant to be.
+    let typo = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", prat: layout }\n",
+    ));
+    assert_eq!(typo.code, ErrorCode::SchemaViolation);
+    assert_eq!(typo.actual.as_deref(), Some("prat"));
+    assert_eq!(typo.suggestions, ["part"]);
+    assert_eq!(typo.at.binding.as_deref(), Some("bind"));
+    assert!(
+        typo.message.contains("view.tile_grid has no prop \"prat\""),
+        "{}",
+        typo.message
+    );
+    // One of the wrong type is refused too.
+    let wrong = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", part: 3 }\n",
+    ));
+    assert!(wrong.message.starts_with("part: "), "{}", wrong.message);
+    // A component that takes no props takes none from a binding.
+    let none = only(&single(
+        "    component: view.lanes\n    bind: { item: \"game.sprite/hero\", frame: selected }\n",
+    ));
+    assert!(
+        none.message.ends_with("it takes no props"),
+        "{}",
+        none.message
+    );
+    // A named binding's extras are checked where it is used.
+    let named = "panel_id: p\ntitle: P\nlayout: main\nbindings:\n  map: { item: \"game.sprite/hero\", layer: 2 }\ncomponents:\n  - slot: main\n    component: view.tile_grid\n    bind: map\n";
+    assert_eq!(only(named).actual.as_deref(), Some("layer"));
+}

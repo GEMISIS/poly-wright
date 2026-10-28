@@ -152,6 +152,9 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
         },
         Mutation::SetField { item, path, .. } => format!("Set {path} of {item}"),
         Mutation::SetAsset { item, slot, path } => format!("Set {slot} of {item} to {path}"),
+        Mutation::SetPartValue {
+            item, slot, path, ..
+        } => format!("Set {path} in {item}'s {slot}"),
         Mutation::AddLink { from, link, to } => format!("Linked {from} to {to} as {link}"),
         Mutation::RemoveLink { from, link, to } => {
             format!("Unlinked {to} from {from}'s {link}")

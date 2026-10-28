@@ -32,6 +32,19 @@ fn the_file_a_slice_shows_is_its_asset_or_the_first_part_of_the_type() {
         slot: "content".into(),
     };
     assert_eq!(file_of(&asset, "image/").unwrap().1.slot, "content");
+    // A slot of many files shows its picture, not the index before it.
+    let mut sprite = item("k", "s", json!({}));
+    sprite
+        .parts
+        .push(SlicePart::made("sprite", "s.json", "application/json"));
+    sprite
+        .parts
+        .push(SlicePart::made("sprite", "s.png", "image/png"));
+    let sheet = ModelSlice::Asset {
+        item: sprite,
+        slot: "sprite".into(),
+    };
+    assert_eq!(file_name(file_of(&sheet, "image/").unwrap().1), "s.png");
     let gone = ModelSlice::Asset {
         item: one.clone(),
         slot: "nope".into(),

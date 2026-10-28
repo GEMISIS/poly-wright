@@ -471,3 +471,59 @@ fn links_and_fields_of_a_missing_item_are_errors_and_an_asset_tracks_its_item() 
     let deps = Deps::of(&asset, &slice, &none());
     assert!(deps.keys.contains("character/mira"));
 }
+
+#[test]
+fn a_small_json_part_carries_its_content() {
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let catalog = p.store.catalog().unwrap();
+    let extras = |path: &str, bytes: &[u8]| {
+        p.file(path, bytes);
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: "character/mira".into(),
+                slot: "extras".into(),
+                path: path.into(),
+            }))
+            .unwrap();
+        let record = p
+            .store
+            .backend()
+            .load_item(&crate::item::ItemKey::parse("character/mira").unwrap())
+            .unwrap()
+            .unwrap();
+        slice_item(&record, &catalog, Some(p.root())).parts[0]
+            .value
+            .clone()
+    };
+    assert_eq!(
+        extras("levels/a.json", br#"{"tiles": ["G."]}"#),
+        Some(json!({"tiles": ["G."]}))
+    );
+    // Not JSON, too large, gone, or broken: nothing carried.
+    assert_eq!(extras("notes.txt", b"hello"), None);
+    let large = format!("[{}0]", "0,".repeat(MAX_INLINE_JSON as usize));
+    assert_eq!(extras("levels/large.json", large.as_bytes()), None);
+    std::fs::remove_file(p.root().join("levels/a.json")).unwrap();
+    let record = p
+        .store
+        .backend()
+        .load_item(&crate::item::ItemKey::parse("character/mira").unwrap())
+        .unwrap()
+        .unwrap();
+    let mut gone = record.clone();
+    gone.parts[0].path = panel_spec::path::ProjectPath::new("levels/a.json").unwrap();
+    gone.parts[0].blob.mime_type = leviath_core::mime::MimeType::parse("application/json").unwrap();
+    gone.parts[0].blob.size = 4;
+    assert_eq!(
+        slice_item(&gone, &catalog, Some(p.root())).parts[0].value,
+        None
+    );
+    p.file("levels/a.json", b"{broken");
+    assert_eq!(
+        slice_item(&gone, &catalog, Some(p.root())).parts[0].value,
+        None
+    );
+    // A store not on disk reads no file.
+    assert_eq!(slice_item(&gone, &catalog, None).parts[0].value, None);
+}

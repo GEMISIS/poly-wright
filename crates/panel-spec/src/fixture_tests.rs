@@ -14,7 +14,7 @@ bindings:
 components:
   - slot: canvas
     component: view.image_canvas
-    bind: { <<: *sprite, asset: frames, frame: selected }
+    bind: { <<: *sprite, asset: frames }
     controllers: [ctl.pixel_edit, ctl.navigate]
   - slot: frames
     component: view.sprite_sheet

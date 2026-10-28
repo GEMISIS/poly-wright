@@ -164,6 +164,15 @@ fn every_origin_and_mutation_says_itself() {
             "Set content of note/a to a.png",
         ),
         (
+            Mutation::SetPartValue {
+                item: item(),
+                slot: slot(),
+                path: "/tiles/0".to_owned(),
+                value: json!("G."),
+            },
+            "Set /tiles/0 in note/a's content",
+        ),
+        (
             Mutation::AddLink {
                 from: item(),
                 link: "tiles".to_owned(),

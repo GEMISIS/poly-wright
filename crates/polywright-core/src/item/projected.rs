@@ -13,14 +13,19 @@ use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use panel_spec::path::ProjectPath;
 use serde_json::{Value, json};
 
-use super::{ItemRecord, ItemRef, PartRef};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polywright_context::backend::{ItemStore, WriteToken};
+
+use super::{ItemKey, ItemRecord, ItemRef, PartRef};
 use crate::conversation::ConversationKind;
 use crate::decision::DecisionRecord;
-use crate::kind::{self, KindId};
+use crate::kind::{self, KindDef, KindId};
 use crate::panel::{self, PanelStorage};
 use crate::specialist::ProjectSpecialist;
 use crate::store::{AGENTS_DIR, StateStore, StoreError, TranscriptRecord};
-use crate::task::TaskRecord;
+use crate::task::{TaskRecord, TaskStatus};
 use crate::workspace::ViewSpec;
 use crate::{ConversationId, ItemId, MARKER_DIR};
 
@@ -131,19 +136,43 @@ pub fn agent_item(specialist: &ProjectSpecialist, registry: &MimeRegistry) -> It
     record
 }
 
+/// Where `status` stands, as a word (`running`), and what it says beside
+/// that (the stage, what it waits for, what went wrong), when it says
+/// anything.
+fn status_words(status: &TaskStatus) -> (Value, Option<&str>) {
+    let detail = match status {
+        TaskStatus::Running { stage } => stage.as_deref(),
+        TaskStatus::NeedsAttention { reason } => Some(reason.as_str()),
+        TaskStatus::Failed { message } => Some(message.as_str()),
+        TaskStatus::Queued
+        | TaskStatus::Starting
+        | TaskStatus::Succeeded
+        | TaskStatus::Cancelled => None,
+    };
+    let word = json!(status).get("state").cloned().unwrap_or(Value::Null);
+    (word, detail)
+}
+
 /// The task `task` as a `task` item, linked to its agent and, when it has
-/// them, its conversation and the task whose conflicts it settles.
+/// them, its conversation and the task whose conflicts it settles. Its
+/// status is a word a table shows as is, with its detail beside it.
 pub fn task_item(task: &TaskRecord) -> ItemRecord {
+    let (status, detail) = status_words(&task.status);
     let mut record = item(
         kind::TASK,
         &task.id.0,
         json!({
             "title": task.title,
             "instructions": task.instructions,
-            "status": task.status,
+            "status": status,
             "disposition": task.disposition,
         }),
     );
+    if let Some(detail) = detail {
+        record
+            .fields
+            .insert("status_detail".to_owned(), json!(detail));
+    }
     record.created = Some(task.created_at);
     record
         .refs
@@ -225,32 +254,148 @@ pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> I
     record
 }
 
+/// The core kinds read from what PolyWright already keeps, in the order
+/// [`all`] lists them.
+pub const PROJECTED: [&str; 5] = kind::KEPT_BY_POLYWRIGHT;
+
+/// What `store` keeps of the core kind `kind`, as items: `None` for a
+/// kind that is not [projected](PROJECTED). Decisions are each at their
+/// latest record.
+pub fn of_kind(
+    store: &dyn StateStore,
+    registry: &MimeRegistry,
+    kind: &str,
+) -> Result<Option<Vec<ItemRecord>>, StoreError> {
+    let items = match kind {
+        kind::PANEL => store
+            .load_workspace()?
+            .views
+            .iter()
+            .map(|view| panel_item(view, registry))
+            .collect(),
+        kind::AGENT => store
+            .load_specialists()?
+            .iter()
+            .map(|s| agent_item(s, registry))
+            .collect(),
+        kind::TASK => store.load_tasks()?.iter().map(task_item).collect(),
+        kind::DECISION => {
+            let mut decisions: Vec<DecisionRecord> = Vec::new();
+            for decision in store.load_decisions()? {
+                match decisions.iter_mut().find(|d| d.id == decision.id) {
+                    Some(earlier) => *earlier = decision,
+                    None => decisions.push(decision),
+                }
+            }
+            decisions.iter().map(decision_item).collect()
+        }
+        kind::CONVERSATION => {
+            let mut items = Vec::new();
+            for id in store.list_conversations()? {
+                let records = store.load_transcript(&id)?;
+                items.push(conversation_item(&id, &records));
+            }
+            items
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(items))
+}
+
 /// Everything `store` keeps, as items of the core kinds: panels, agents,
 /// tasks, decisions (each at its latest record) and conversations, in that
 /// order.
 pub fn all(store: &dyn StateStore, registry: &MimeRegistry) -> Result<Vec<ItemRecord>, StoreError> {
-    let mut items: Vec<ItemRecord> = store
-        .load_workspace()?
-        .views
-        .iter()
-        .map(|view| panel_item(view, registry))
-        .collect();
-    let specialists = store.load_specialists()?;
-    items.extend(specialists.iter().map(|s| agent_item(s, registry)));
-    items.extend(store.load_tasks()?.iter().map(task_item));
-    let mut decisions: Vec<DecisionRecord> = Vec::new();
-    for decision in store.load_decisions()? {
-        match decisions.iter_mut().find(|d| d.id == decision.id) {
-            Some(earlier) => *earlier = decision,
-            None => decisions.push(decision),
-        }
-    }
-    items.extend(decisions.iter().map(decision_item));
-    for id in store.list_conversations()? {
-        let records = store.load_transcript(&id)?;
-        items.push(conversation_item(&id, &records));
+    let mut items = Vec::new();
+    for kind in PROJECTED {
+        items.extend(of_kind(store, registry, kind)?.unwrap_or_default());
     }
     Ok(items)
+}
+
+/// A store's items with the [projected](PROJECTED) core kinds read in: an
+/// item or the items of one of those kinds are what PolyWright keeps of
+/// it, so a panel can list tasks or show an agent. They only read: writing
+/// or removing one is refused (PolyWright changes them its own way), and
+/// listing every item ([`ItemStore::load_all_items`]) is the store's own,
+/// so what is projected is never checked as a project file.
+pub struct WithCore {
+    /// The store read and written.
+    store: Arc<dyn StateStore>,
+    /// The mime types projected parts are described with.
+    registry: MimeRegistry,
+}
+
+impl WithCore {
+    /// `store`'s items with the core kinds read in, parts described with
+    /// `registry`.
+    pub fn new(store: Arc<dyn StateStore>, registry: MimeRegistry) -> Self {
+        Self { store, registry }
+    }
+}
+
+/// Refuse to write `key` when its kind is [projected](PROJECTED).
+fn read_only(key: &ItemKey) -> Result<(), StoreError> {
+    match PROJECTED.contains(&key.kind.as_str()) {
+        true => Err(StoreError::Invalid {
+            path: PathBuf::from(key.to_string()),
+            message: format!(
+                "PolyWright keeps each {} itself; a panel can show it, not change it",
+                key.kind
+            ),
+        }),
+        false => Ok(()),
+    }
+}
+
+impl ItemStore for WithCore {
+    fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
+        self.store.load_kinds()
+    }
+    fn write_kind(&self, kind: &KindDef, token: WriteToken) -> Result<(), StoreError> {
+        self.store.write_kind(kind, token)
+    }
+    fn delete_kind(&self, id: &KindId, token: WriteToken) -> Result<(), StoreError> {
+        self.store.delete_kind(id, token)
+    }
+    fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        match of_kind(self.store.as_ref(), &self.registry, key.kind.as_str())? {
+            Some(items) => Ok(items.into_iter().find(|item| item.id == key.id)),
+            None => self.store.load_item(key),
+        }
+    }
+    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        match of_kind(self.store.as_ref(), &self.registry, kind.as_str())? {
+            Some(items) => Ok(items),
+            None => self.store.load_items(kind),
+        }
+    }
+    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.store.load_all_items()
+    }
+    fn write_item(&self, item: &ItemRecord, token: WriteToken) -> Result<(), StoreError> {
+        read_only(&item.key())?;
+        self.store.write_item(item, token)
+    }
+    fn delete_item(&self, key: &ItemKey, token: WriteToken) -> Result<(), StoreError> {
+        read_only(key)?;
+        self.store.delete_item(key, token)
+    }
+    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+        self.store.put_blob(sha256, bytes)
+    }
+    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.store.load_blob(sha256)
+    }
+    fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+        self.store.load_mime_rows()
+    }
+    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
+        self.store.save_mime_rows(rows)
+    }
+    fn project_root(&self) -> Option<PathBuf> {
+        self.store.project_root()
+    }
 }
 
 #[cfg(test)]

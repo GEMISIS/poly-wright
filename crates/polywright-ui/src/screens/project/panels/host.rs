@@ -162,9 +162,10 @@ impl SliceCache {
             .map(|(_, shown)| shown)
     }
 
-    /// The part in `slot` of `item`, as [`SliceCache::item`] has it.
+    /// The part in `slot` of `item` that media views show (its picture,
+    /// not an index kept beside it), as [`SliceCache::item`] has it.
     pub(crate) fn part(&self, item: &str, slot: &str) -> Option<&SlicePart> {
-        self.item(item)?.part(slot)
+        self.item(item)?.media_part(slot)
     }
 }
 

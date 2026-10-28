@@ -126,6 +126,7 @@ impl FakeHost {
             sha256: None,
             status: PartStatus::Made,
             working: None,
+            value: None,
         });
         let logo = item(
             "brand_asset",
@@ -616,6 +617,14 @@ pub(crate) fn pack_cx<'a>(
         attached,
         decls,
         binding,
+        props: no_props(),
         playback: Default::default(),
     }
+}
+
+/// No props, for a pack context in a test.
+pub(crate) fn no_props() -> &'static serde_json::Map<String, serde_json::Value> {
+    static EMPTY: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> =
+        std::sync::OnceLock::new();
+    EMPTY.get_or_init(serde_json::Map::new)
 }

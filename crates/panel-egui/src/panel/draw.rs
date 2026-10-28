@@ -462,6 +462,7 @@ impl PanelView {
                         attached: &attached.pack,
                         decls: &self.spec.selections,
                         binding,
+                        props: &instance.props,
                         playback,
                     };
                     registry
@@ -528,6 +529,7 @@ impl PanelView {
                     attached: &attached.pack,
                     decls: &self.spec.selections,
                     binding,
+                    props: &instance.props,
                     playback,
                 };
                 let behavior = registry.pack_or_none(&attached.spec.id);
@@ -549,6 +551,7 @@ impl PanelView {
                             attached: &attached.pack,
                             decls: &self.spec.selections,
                             binding,
+                            props: &instance.props,
                             playback,
                         };
                         let output = registry.pack_or_none(&attached.spec.id).affordances(

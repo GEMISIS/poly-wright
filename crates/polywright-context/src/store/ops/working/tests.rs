@@ -753,3 +753,30 @@ fn merging_moves_the_duplicates_copies_onto_the_survivor() {
         .unwrap();
     assert_eq!(p.store.layers(MIRA, SHEET).unwrap().len(), 2);
 }
+
+#[test]
+fn a_slot_whose_first_file_is_an_index_shows_its_picture() {
+    use crate::item::PartRef;
+    use crate::testing::Seed;
+    use panel_spec::path::ProjectPath;
+
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    p.file("art/mira.json", br#"{"frames": 1}"#);
+    p.file("art/mira.png", &png(4, 4, RED));
+    let key = ItemKey::parse(MIRA).unwrap();
+    let mut record = p.store.backend().load_item(&key).unwrap().unwrap();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    for (path, bytes) in [
+        ("art/mira.json", br#"{"frames": 1}"#.to_vec()),
+        ("art/mira.png", png(4, 4, RED)),
+    ] {
+        let path = ProjectPath::new(path).unwrap();
+        record
+            .parts
+            .push(PartRef::detect("extras", path, bytes, &registry));
+    }
+    p.store.backend().save_item(&record).unwrap();
+    let picture = p.store.composite(MIRA, "extras").unwrap();
+    assert_eq!((picture.width, picture.height), (4, 4));
+}

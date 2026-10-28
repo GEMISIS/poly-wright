@@ -188,6 +188,15 @@ fn seeded() -> Project {
         "a.png",
         &crate::working::tests::png(4, 4, [255, 255, 255, 255]),
     );
+    // Tomas's extras are a JSON layout.
+    p.file("t.json", br#"{"tiles": ["..", "GG"]}"#);
+    p.store
+        .apply(env(Mutation::SetAsset {
+            item: "character/tomas".into(),
+            slot: "extras".into(),
+            path: "t.json".into(),
+        }))
+        .unwrap();
     // Mira's sheet has a working copy with a stroke and an image layer.
     p.store
         .apply(env(Mutation::SetAsset {
@@ -305,6 +314,28 @@ fn changes() -> Vec<(&'static str, Change)> {
                     item: "character/mira".into(),
                     slot: "sheet".into(),
                     path: "a.png".into(),
+                },
+            )
+        }),
+        ("set part value", |s| {
+            applies(
+                s,
+                Mutation::SetPartValue {
+                    item: "character/tomas".into(),
+                    slot: "extras".into(),
+                    path: "/tiles/0".into(),
+                    value: json!("G."),
+                },
+            )
+        }),
+        ("set a missing item's part value", |s| {
+            applies(
+                s,
+                Mutation::SetPartValue {
+                    item: "character/zed".into(),
+                    slot: "extras".into(),
+                    path: "/tiles/0".into(),
+                    value: json!("G."),
                 },
             )
         }),

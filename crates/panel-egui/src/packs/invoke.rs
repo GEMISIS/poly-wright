@@ -55,12 +55,20 @@ impl ControllerPack for Invoke {
             .param_str("agent")
             .unwrap_or_default()
             .to_owned();
-        let items = bound_items(slice);
-        let region = cx
+        let named = cx
             .attached
             .param_str("slice")
-            .and_then(|name| name.strip_prefix('$'))
-            .and_then(|name| state.region(name).cloned());
+            .and_then(|name| name.strip_prefix('$'));
+        let region = named.and_then(|name| state.region(name).cloned());
+        // The subject: what the component is bound to, and the items an
+        // item selection named as `slice` holds (a header button has no
+        // binding of its own, only the selection).
+        let mut items = bound_items(slice);
+        for key in named.map_or(&[][..], |name| state.selected(name)) {
+            if !items.contains(key) {
+                items.push(key.clone());
+            }
+        }
         let hint = cx.attached.param_str("prompt");
         let label = cx
             .attached

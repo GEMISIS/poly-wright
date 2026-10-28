@@ -32,7 +32,7 @@ pub use canvas::{ImageCanvas, MAX_HEIGHT, MIN_HEIGHT, STALE, Viewport};
 pub use composite::{fitted_size, shrink};
 pub use frames::{Animation, Frame, SpriteSheet, frame_at, frames_of};
 pub use surface::{Model3d, PreviewFrame, Video, Web};
-pub use tiles::TileGrid;
+pub use tiles::{Grid, Legend, Rows, Shown, Target, TileGrid, grid_of};
 pub use timeline::{Audio, Lanes};
 
 /// Every media view.
@@ -59,7 +59,7 @@ pub const NO_PICTURE: &str = "No picture yet";
 /// the item has no typed ones). The part may not be made yet.
 pub fn file_of<'a>(slice: &'a ModelSlice, mime: &str) -> Option<(&'a SliceItem, &'a SlicePart)> {
     match slice {
-        ModelSlice::Asset { item, slot } => Some((item, item.part(slot)?)),
+        ModelSlice::Asset { item, slot } => Some((item, item.part_of_type(slot, mime)?)),
         ModelSlice::Item { item } => item
             .parts
             .iter()

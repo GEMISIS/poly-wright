@@ -193,6 +193,15 @@ fn every_mutation_reads_in_words() {
             },
             "kept the edits to s of k/a as a variant",
         ),
+        (
+            Mutation::SetPartValue {
+                item: "k/a".into(),
+                slot: "layout".into(),
+                path: "/tiles/0".into(),
+                value: serde_json::json!("G."),
+            },
+            "set /tiles/0 in the layout file of k/a",
+        ),
     ];
     for (mutation, words) in cases {
         assert_eq!(describe(&mutation), words);

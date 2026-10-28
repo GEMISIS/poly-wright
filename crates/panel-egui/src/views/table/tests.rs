@@ -48,6 +48,7 @@ fn cells_show_fields_keys_kinds_statuses_and_gaps() {
         sha256: None,
         status: PartStatus::Made,
         working: None,
+        value: None,
     });
     assert_eq!(cell(&one, "part_status:content"), "made");
     // A title column of an item with no title field falls back to its name.
@@ -337,21 +338,26 @@ fn headers_keep_their_width_when_the_others_can_spare_it() {
 }
 
 #[test]
-fn a_narrow_table_leaves_out_its_last_columns_rather_than_cut_every_header() {
-    let floors = [50.0, 60.0, 90.0, 110.0];
-    // Room for all, the first at its least.
-    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 260.0), 4);
+fn a_narrow_table_shrinks_its_columns_and_leaves_out_the_last_only_when_unreadable() {
+    // Room for all at their least: all show, cut short.
+    assert_eq!(columns_that_fit(4, MIN_LEAD + 3.0 * MIN_COLUMN), 4);
     // Less: the last go first.
-    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 200.0), 3);
-    assert_eq!(columns_with_whole_headers(&floors, MIN_LEAD + 10.0), 1);
+    assert_eq!(columns_that_fit(4, MIN_LEAD + 2.5 * MIN_COLUMN), 3);
+    assert_eq!(columns_that_fit(4, MIN_LEAD + 10.0), 1);
     // The first always shows; no columns is none.
-    assert_eq!(columns_with_whole_headers(&floors, 10.0), 1);
-    assert_eq!(columns_with_whole_headers(&[], 500.0), 0);
-    // Drawn narrow, the brand list keeps its first headers whole.
-    let bench = ViewBench::new(brand_collection()).props(json!({
-        "columns": ["title", "type", "rights_notes", "part_status:content"]
-    }));
-    let harness = view_harness(Table, bench, egui::vec2(300.0, 300.0));
+    assert_eq!(columns_that_fit(4, 10.0), 1);
+    assert_eq!(columns_that_fit(0, 500.0), 0);
+    // A side pane's list of four keeps all four, headers cut short.
+    let bench = || {
+        ViewBench::new(brand_collection()).props(json!({
+            "columns": ["title", "type", "rights_notes", "part_status:content"]
+        }))
+    };
+    let harness = view_harness(Table, bench(), egui::vec2(300.0, 300.0));
+    assert!(harness.query_by_label("Title").is_some());
+    assert!(harness.query_by_label("Content status").is_some());
+    // Too narrow to read four: the last are left out.
+    let harness = view_harness(Table, bench(), egui::vec2(200.0, 300.0));
     assert!(harness.query_by_label("Title").is_some());
     assert!(harness.query_by_label("Content status").is_none());
 }
