@@ -405,6 +405,10 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "minimum": 2,
                     "description": "With slot, for a part that keeps many files: how many files to make, one per piece (six tiles are six files). Say the pieces in task too. A run that makes fewer is reported short."
                 },
+                "missing": {
+                    "type": "boolean",
+                    "description": "With slot, for a part that keeps many files: make only the files it lacks (of count, or of the pieces its item names), keeping those it has. For a task reported short."
+                },
                 "new_panels": {
                     "type": "array",
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },

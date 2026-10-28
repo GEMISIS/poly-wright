@@ -1,0 +1,625 @@
+{
+  "description": "Frog, beetle and 16x16 tile pixel art in one style",
+  "edges": [
+    {
+      "from": "brief_and_style",
+      "gate": {
+        "message": "Record the style bible and prompts in brief before generating.",
+        "require_regions": [
+          "brief"
+        ]
+      },
+      "hint": "Brief written, generate sheets",
+      "name": "brief_to_sprites",
+      "to": "make_character_sheets"
+    },
+    {
+      "from": "make_character_sheets",
+      "gate": {
+        "message": "Write the brief (context_write to brief) before making the media.",
+        "require_regions": [
+          "brief"
+        ]
+      },
+      "hint": "Sheets done, generate tiles",
+      "name": "sprites_to_tiles",
+      "to": "make_tiles"
+    },
+    {
+      "from": "make_tiles",
+      "hint": "Art done, verify and report",
+      "name": "tiles_to_deliver",
+      "to": "deliver"
+    },
+    {
+      "from": "brief_and_style",
+      "name": "brief_error",
+      "to": "deliver",
+      "when": "error"
+    },
+    {
+      "from": "brief_and_style",
+      "name": "brief_dead_end",
+      "to": "deliver",
+      "when": "dead_end"
+    },
+    {
+      "from": "make_character_sheets",
+      "name": "sprites_error",
+      "to": "deliver",
+      "when": "error"
+    },
+    {
+      "from": "make_character_sheets",
+      "name": "sprites_dead_end",
+      "to": "deliver",
+      "when": "dead_end"
+    },
+    {
+      "from": "make_tiles",
+      "name": "tiles_error",
+      "to": "deliver",
+      "when": "error"
+    },
+    {
+      "from": "make_tiles",
+      "name": "tiles_dead_end",
+      "to": "deliver",
+      "when": "dead_end"
+    }
+  ],
+  "entry": "brief_and_style",
+  "inputs": [
+    {
+      "binds": [
+        {
+          "region": "task"
+        }
+      ],
+      "description": "Which character or tileset items to make or redo, and why.",
+      "name": "task",
+      "required": true,
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "constraints"
+        }
+      ],
+      "description": "Limits on the work, one per line.",
+      "name": "constraints",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "acceptance"
+        }
+      ],
+      "description": "What a complete result covers, one point per line.",
+      "name": "acceptance",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "project"
+        }
+      ],
+      "description": "Hop project manifest (Godot 4, GDScript, desktop platformer).",
+      "name": "project",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "request"
+        }
+      ],
+      "description": "User words for intent and style cues.",
+      "name": "request",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "autonomy"
+        }
+      ],
+      "description": "How much to consult the user; autonomous with recorded assumptions.",
+      "name": "autonomy",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "items"
+        }
+      ],
+      "description": "The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.",
+      "name": "items",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "media"
+        }
+      ],
+      "description": "Which models make and read the project's media, and which agents.",
+      "name": "media",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "panel"
+        }
+      ],
+      "description": "The title of the panel the user started this task from.",
+      "name": "panel",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "maintained"
+        }
+      ],
+      "description": "The files the project's panels show, and the panel each feeds.",
+      "name": "maintained",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "focus"
+        }
+      ],
+      "description": "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.",
+      "name": "focus",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "project_map"
+        }
+      ],
+      "description": "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.",
+      "name": "project_map",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "drawing"
+        }
+      ],
+      "description": "How to draw the pictures the project's kinds set rules for.",
+      "name": "drawing",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "live_view_protocol"
+        }
+      ],
+      "description": "How to check and build a live app view's client: the protocol text.",
+      "name": "live_view_protocol",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    }
+  ],
+  "layout": {
+    "regions": [
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "task",
+        "required": true,
+        "required_message": "This task needs which sprites or tiles to make."
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "constraints"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "acceptance"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "project"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "request"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "autonomy"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "8%",
+        "describe_in_prompt": true,
+        "description": "Reference character sheets for style consistency.",
+        "kind": "pinned",
+        "name": "character"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "6%",
+        "describe_in_prompt": true,
+        "description": "Existing tile PNGs for reference.",
+        "kind": "pinned",
+        "name": "tileset"
+      },
+      {
+        "budget": "6%",
+        "describe_in_prompt": true,
+        "description": "Style bible and per-asset generation prompts.",
+        "kind": "pinned",
+        "name": "brief"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "8%"
+        },
+        "kind": {
+          "eviction": {
+            "bulk": 20
+          },
+          "kind": "sliding_window",
+          "max_items": 40
+        },
+        "name": "findings"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "10%"
+        },
+        "kind": "compacting",
+        "name": "files"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "5%"
+        },
+        "kind": "temporary",
+        "name": "run_output"
+      },
+      {
+        "budget": {
+          "max": 24000,
+          "percent": "8%"
+        },
+        "kind": {
+          "eviction": {
+            "bulk": 20
+          },
+          "kind": "sliding_window",
+          "max_items": 40
+        },
+        "name": "conversation"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "2%",
+        "description": "What this agent's media stages made, for PolyWright to land.",
+        "kind": "pinned",
+        "name": "made",
+        "volatility": "grows"
+      },
+      {
+        "budget": "3%",
+        "kind": "pinned",
+        "name": "items",
+        "volatility": "stable"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "media",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "panel",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "maintained",
+        "volatility": "stable"
+      },
+      {
+        "budget": "1%",
+        "kind": "pinned",
+        "name": "focus",
+        "volatility": "stable"
+      },
+      {
+        "budget": "4%",
+        "kind": "pinned",
+        "name": "project_map",
+        "volatility": "stable"
+      },
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "drawing",
+        "volatility": "stable"
+      },
+      {
+        "budget": "4%",
+        "kind": "pinned",
+        "name": "live_view_protocol",
+        "volatility": "stable"
+      }
+    ],
+    "total_budget_tokens": 0
+  },
+  "stages": [
+    {
+      "allow_blocking_tools": true,
+      "description": "Fix asset list and write style bible and prompts",
+      "max_iterations": 30,
+      "max_revisits": 2,
+      "model": {
+        "allow_user_default": false,
+        "effort": "medium",
+        "models": [
+          {
+            "model": "muse-spark-1.3"
+          },
+          {
+            "model": "muse-wonder-1.0"
+          }
+        ]
+      },
+      "name": "brief_and_style",
+      "system_prompt": "You work for PolyWright on Hop, a Godot 4 desktop 2D pixel-art platformer. Inputs: task (which frog/beetle/tiles to make), project, request, autonomy, items in character/tileset regions, kinds in files. You may ask the user only about scope gaps task and files cannot answer, every one-way door (e.g. replacing an accepted style), otherwise decide two-way doors and record assumptions. Do: read character/tileset kind specs (32x32 frames at 8fps sheet plus JSON index with idle 4 loop, hop 4 no-loop, walk 4 loop; tiles exactly 16x16, transparent, ground/platforms/decoration/hazards), list art/characters and art/tiles but stop after a few reads if missing (no references yet means frog sets the style). Write to brief: shared palette hexes, dark outline, flat shading plus one highlight, frog about 2x2 tiles, then one prompt per asset (frog idle 4 plus hop 4 one row per state 32x32 cells transparent true pixel art; beetle walk 4 matching palette; each tile 16x16 tileable). Done when brief holds the style bible and every asset prompt.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {
+          "context_append": "findings",
+          "context_read": "brief",
+          "context_write": "brief",
+          "list_dir": "files",
+          "read_file": "files",
+          "read_files": "files"
+        }
+      },
+      "tools": [
+        "read_file",
+        "read_files",
+        "list_dir",
+        "context_write",
+        "context_append",
+        "context_read",
+        "ask_user_choice",
+        "ask_user_text",
+        "ask_user_confirm"
+      ]
+    },
+    {
+      "description": "Generate one character sprite sheet per run step",
+      "hide": [
+        "task",
+        "constraints",
+        "acceptance",
+        "project",
+        "request",
+        "autonomy",
+        "files",
+        "findings",
+        "run_output",
+        "conversation",
+        "items",
+        "media",
+        "panel",
+        "maintained",
+        "drawing",
+        "live_view_protocol",
+        "focus",
+        "project_map"
+      ],
+      "max_iterations": 3,
+      "max_revisits": 2,
+      "model": {
+        "allow_user_default": false,
+        "effort": "medium",
+        "models": [
+          {
+            "model": "muse-image-1.0"
+          },
+          {
+            "model": "gpt-image-1-mini"
+          }
+        ]
+      },
+      "name": "make_character_sheets",
+      "output_routing": {
+        "image/*": "made"
+      },
+      "prompt_regions": [
+        "brief"
+      ],
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright. Make exactly one pixel-art character sprite sheet image from the brief prompt plus the character reference image: transparent background, true pixel art, one row per animation state, 32x32 cells left to right, frog idle 4 and hop 4 or beetle walk 4, shared palette. Output only the image; never ASCII, SVG, PPM or script-drawn art.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": []
+    },
+    {
+      "description": "Generate one 16x16 tile per run step",
+      "hide": [
+        "task",
+        "constraints",
+        "acceptance",
+        "project",
+        "request",
+        "autonomy",
+        "files",
+        "findings",
+        "run_output",
+        "conversation",
+        "items",
+        "media",
+        "panel",
+        "maintained",
+        "drawing",
+        "live_view_protocol",
+        "focus",
+        "project_map"
+      ],
+      "max_iterations": 3,
+      "max_revisits": 2,
+      "model": {
+        "allow_user_default": false,
+        "effort": "medium",
+        "models": [
+          {
+            "model": "muse-image-1.0"
+          },
+          {
+            "model": "gpt-image-1-mini"
+          }
+        ]
+      },
+      "name": "make_tiles",
+      "output_routing": {
+        "image/*": "made"
+      },
+      "prompt_regions": [
+        "brief"
+      ],
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright. Make exactly one 16x16 pixel-art tile image from the brief prompt plus the frog reference image: transparent where not solid, true pixel art, tileable edges, shared palette and outline treatment. Output only the image; never ASCII, SVG, PPM or script-drawn art.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": []
+    },
+    {
+      "allow_complete": true,
+      "description": "Verify assets, write JSON index, report",
+      "max_iterations": 30,
+      "mode": "output",
+      "model": {
+        "allow_user_default": false,
+        "effort": "medium",
+        "models": [
+          {
+            "model": "muse-spark-1.3"
+          },
+          {
+            "model": "muse-wonder-1.0"
+          }
+        ]
+      },
+      "name": "deliver",
+      "output": {
+        "format": "markdown",
+        "instructions": "Verdict: PASS or Verdict: FAIL - reason first line. Then Assets made (paths, states, sizes); Style bible summary; Verification per asset; Beyond the focus (what changed outside focus and why, or Nothing); Assumptions and how to redo. At most about 300 words."
+      },
+      "require_output": true,
+      "system_prompt": "You work for PolyWright. Inputs: brief style bible, made images routed to character/tileset regions, task and acceptance. Do: visually check readability at native size, transparency, frame separation, palette match; shell checks wait for user approval every time so batch into one command line, say in one sentence what it runs and why before each call (sheet dimensions divisible by 32x32, tiles exactly 16x16, alpha present, frame counts idle 4 hop 4 walk 4); if denied never rerun or bypass. Write each sheet JSON index text beside the sheet with write_file (state, frame rects, 8fps, loop flags) and save tiles as art/tiles/{id}-tiles-{tilename}.png and sheets as art/characters/{id}-sprite.png; create files only with write_file and change with edit_file, never via shell; never touch .polywright/; do not commit, push or switch branches. Record checks in findings. Done when assets verified or flaws stated. Beyond the focus section required.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {
+          "edit_file": "run_output",
+          "list_dir": "files",
+          "read_file": "files",
+          "read_files": "files",
+          "shell": "run_output",
+          "write_file": "run_output"
+        }
+      },
+      "tools": [
+        "read_file",
+        "read_files",
+        "list_dir",
+        "write_file",
+        "edit_file",
+        "shell",
+        "context_append",
+        "context_read",
+        "submit_output"
+      ]
+    }
+  ],
+  "title": "Sprite Artist"
+}

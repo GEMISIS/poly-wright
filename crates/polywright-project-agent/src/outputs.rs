@@ -57,6 +57,7 @@ use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
+use polywright_core::kind::pieces::STAGING as PIECES_STAGING;
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -71,6 +72,7 @@ use crate::service::Service;
 
 mod animation;
 mod cutout;
+mod pieces;
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -159,6 +161,11 @@ impl Service {
             if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
                 animation::clear(&workspace.dir);
             }
+            // Nor do a part's staged pieces.
+            let pieced = plan.is_some_and(|plan| plan.pieces.is_some());
+            if let Some(workspace) = workspace.as_ref().filter(|_| pieced) {
+                pieces::clear(&workspace.dir);
+            }
             return Kept::default();
         };
         let (catalog, registry) = match self.kinds() {
@@ -216,6 +223,12 @@ impl Service {
             });
             kept.extend(drawn.map(|drawn| drawn.line));
         }
+        if let Some(job) = &plan.pieces
+            && let Some(drawn) = self.land_pieces(&landing, job, &mut result.notes)
+        {
+            landed += drawn.placed;
+            kept.push(drawn.line);
+        }
         let redraw = plan.animation.as_ref().filter(|job| job.redraw.is_some());
         let missing = (landed == 0 && !plan.makes.is_empty()).then(|| match redraw {
             Some(job) => crate::redraw::stays_missing(job, plan.target.as_ref()),
@@ -245,8 +258,11 @@ impl Service {
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
         // An animation's staged frames and key pose are its own to assemble
         // ([`Service::land_animation`]), never parts of their own.
+        // So are a part's staged pieces ([`Service::land_pieces`]).
         let staged = |output: &RunOutput| {
-            output.path.starts_with(&format!("{STAGING}/")) && landing.plan.animation.is_some()
+            let plan = landing.plan;
+            (output.path.starts_with(&format!("{STAGING}/")) && plan.animation.is_some())
+                || (output.path.starts_with(&format!("{PIECES_STAGING}/")) && plan.pieces.is_some())
         };
         let outputs: Vec<&RunOutput> = outputs.iter().filter(|output| !staged(output)).collect();
         let lone = lone(landing, &outputs);

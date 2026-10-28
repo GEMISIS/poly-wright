@@ -266,7 +266,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "ambiguous": true,
             "animation": {"state": "walk", "frame": 2, "budget": "cheap"},
             "slot": "frame",
-            "count": 6
+            "count": 6,
+            "missing": true
         }),
     );
     // The panel designer's dispatch names its new panels and no items.

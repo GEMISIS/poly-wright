@@ -56,6 +56,9 @@ pub struct PiecesJob {
     pub count: u32,
     /// The pieces to draw, in order.
     pub pieces: Vec<Piece>,
+    /// Every piece's file, in order: the part's files as they are kept,
+    /// piece `n`'s the `n`th.
+    pub files: Vec<String>,
     /// What the part's pictures must look like, in words (`pixel art,
     /// transparent background`); empty when it says nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -124,7 +127,8 @@ impl PiecesJob {
             planned.push(path);
         }
         let pieces: Vec<Piece> = planned
-            .into_iter()
+            .iter()
+            .cloned()
             .zip(1..)
             .filter(|(path, _)| !(planning.missing && held.contains(path) && on_disk(path)))
             .map(|(path, n)| Piece {
@@ -146,6 +150,7 @@ impl PiecesJob {
             slot: slot.to_owned(),
             count,
             pieces,
+            files: planned,
             rules: String::new(),
         })
     }

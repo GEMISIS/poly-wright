@@ -114,6 +114,7 @@ fn only_the_missing_pieces_are_drawn_when_asked() {
     assert_eq!(drawn, [2, 3, 4]);
     assert_eq!(job.piece(3).unwrap().path, "art/tiles/pond-tiles-3.png");
     assert_eq!(job.piece(1), None);
+    assert_eq!(job.files[..2], held);
     assert!(job.brief().contains("Draw only these 3 of them"));
     // With every file there, there is nothing to draw.
     let all = Planning {

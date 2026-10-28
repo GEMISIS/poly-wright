@@ -90,6 +90,9 @@ pub(crate) struct Handed {
     /// What an agent that makes an animated part draws
     /// ([`crate::animate`]).
     pub(crate) animation: Option<(String, String)>,
+    /// What an agent that fills a part of several still pictures draws
+    /// ([`crate::pieces::inputs`]).
+    pub(crate) pieces: Vec<(String, String)>,
 }
 
 impl Handed {
@@ -229,6 +232,11 @@ impl Service {
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
         let animation = job.map(|job| (crate::animate::ANIMATION.to_string(), job.brief()));
+        let pieces = plan
+            .as_ref()
+            .and_then(|plan| plan.pieces.as_ref())
+            .map(crate::pieces::inputs)
+            .unwrap_or_default();
         // An animation's own frames are drawn again from the key pose and
         // the frame before, which its seeds give; its other files would
         // only crowd the attachments.
@@ -241,6 +249,7 @@ impl Service {
                 plan,
                 guide,
                 animation,
+                pieces,
                 ..Handed::default()
             });
         }
@@ -298,6 +307,7 @@ impl Service {
             plan,
             guide,
             animation,
+            pieces,
         })
     }
 
@@ -324,12 +334,14 @@ impl Service {
             None => None,
         };
         let at = (self.project.root.as_path(), copy);
-        plan.animation = crate::animate::prepare(
-            specialist,
-            args,
-            (&catalog, plan.target.as_ref(), target.as_ref()),
-            at,
-        )?;
+        let aimed = (&catalog, plan.target.as_ref(), target.as_ref());
+        plan.animation = crate::animate::prepare(specialist, args, aimed, at)?;
+        // A part of several still pictures is drawn a piece at a time; an
+        // animated one is drawn as its frames.
+        if plan.animation.is_none() {
+            let agent = (specialist, graph);
+            plan.pieces = crate::pieces::prepare(agent, args, aimed, at.0)?;
+        }
         Ok(plan)
     }
 

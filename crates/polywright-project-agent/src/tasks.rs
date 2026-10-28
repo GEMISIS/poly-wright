@@ -442,6 +442,7 @@ impl Service {
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
+        context.extend(handed.pieces.clone());
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -527,11 +528,15 @@ impl Service {
         self.designer_desk(&task, &workdir, &mut graph);
         // An agent that draws an animated part runs the frames' graph,
         // built from its design; its poses may be the plan's to work out.
-        let job = handed
-            .plan
-            .as_ref()
-            .and_then(|plan| plan.animation.as_ref());
-        if let Some(built) = job.and_then(|job| crate::animate::graph(&graph, job)) {
+        // One that fills a part of several still pictures runs the pieces'
+        // graph, a file a piece, and none of its design's picture stages.
+        let plan = handed.plan.as_ref();
+        let frames = plan.and_then(|plan| plan.animation.as_ref());
+        let pieces = plan.and_then(|plan| plan.pieces.as_ref());
+        let built = frames
+            .and_then(|job| crate::animate::graph(&graph, job))
+            .or_else(|| pieces.and_then(|job| crate::pieces::graph(&graph, job)));
+        if let Some(built) = built {
             graph = built;
         }
         // A project agent's graph is a design, so what this task sends is

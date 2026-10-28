@@ -59,6 +59,9 @@ use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
 
 use crate::context_mcp::OWN_TOOLS;
+use crate::job_graph::{
+    Kept, hidden, image_model, kept, permissions, routing, step_model, text_model,
+};
 use crate::outputs::aimed;
 
 /// The input the job is described in.
@@ -128,58 +131,9 @@ pub(crate) fn prepare(
     Ok(Some(job))
 }
 
-/// A declared text stage's model. An animation graph cannot invent a model
-/// choice the blueprint did not make.
-fn text_model(design: &Value) -> Option<Value> {
-    stages(design)
-        .find(|stage| stage.get("output_routing").is_none() && stage.get("model").is_some())
-        .map(|stage| stage["model"].clone())
-}
-
-/// The model the design draws pictures on: its stage that routes them.
-fn image_model(design: &Value) -> Option<Value> {
-    stages(design)
-        .find(|stage| {
-            stage["output_routing"]
-                .as_object()
-                .is_some_and(|routes| routes.keys().any(|mime| mime.starts_with("image/")))
-        })
-        .map(|stage| stage["model"].clone())
-}
-
-fn stages(design: &Value) -> impl Iterator<Item = &Value> {
-    design["stages"].as_array().into_iter().flatten()
-}
-
 /// A stage name for `state`.
 fn stage_name(lead: &str, state: &str) -> String {
     format!("{lead}_{}", state.replace('-', "_"))
-}
-
-/// Every region but the brief, the references and the images a stage
-/// draws from: what an image stage must not see.
-fn hidden(regions: &[Value], keep: &[&str]) -> Vec<String> {
-    regions
-        .iter()
-        .filter_map(|region| region["name"].as_str())
-        .filter(|name| !keep.contains(name))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The model a defined step runs on: Spark at low effort. Each of these
-/// steps (save a picture, hand out the states, attach a frame's references
-/// and copy its pose into the brief) is small and fully described by its
-/// prompt, and the frame loop runs them once a frame, so they never run on
-/// the design's planning model; only the plan, the one open step, does.
-fn step_model() -> Value {
-    json!({"models": [{"model": polywright_agents::MUSE_MODEL}],
-           "allow_user_default": false, "effort": "low"})
-}
-
-/// The routing every stage that calls tools has.
-fn routing() -> Value {
-    json!({"default_region": "conversation", "keep_results": true, "tool_regions": {}})
 }
 
 /// The frames a state's worker exports, in words.
@@ -355,41 +309,13 @@ fn frame_steps(
 pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     let image = image_model(design)?;
     let text = text_model(design)?;
-    let mut inputs: Vec<Value> = design["inputs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|input| input["name"] != ANIMATION)
-        .cloned()
-        .collect();
-    let bound: Vec<String> = inputs
-        .iter()
-        .filter_map(|input| input["name"].as_str().map(str::to_owned))
-        .collect();
-    inputs.push(json!({
-        "name": ANIMATION,
-        "type": {"kind": "text", "multiline": true},
-        "description": "What to draw: the frame size, the key pose, each state's frames \
-                        and their poses, and the files they are saved as.",
-        "binds": [{"region": ANIMATION}],
-    }));
-    let design_regions = design["layout"]["regions"].as_array().into_iter().flatten();
-    // The design's inputs and the regions that take pictures (its
-    // references, such as a character's sheet) stay; the rest is the
-    // design's own working space, which this graph replaces.
-    let mut regions: Vec<Value> = design_regions
-        .filter(|region| {
-            let name = region["name"].as_str().unwrap_or_default();
-            !OWN_REGIONS.contains(&name)
-                && (bound.iter().any(|input| input == name) || region.get("accepts").is_some())
-        })
-        .cloned()
-        .collect();
-    let references: Vec<String> = regions
-        .iter()
-        .filter(|region| region.get("accepts").is_some())
-        .filter_map(|region| region["name"].as_str().map(str::to_owned))
-        .collect();
+    let says = "What to draw: the frame size, the key pose, each state's frames and their \
+                poses, and the files they are saved as.";
+    let Kept {
+        inputs,
+        mut regions,
+        references,
+    } = kept(design, (ANIMATION, says), &OWN_REGIONS);
     let images = json!(["image/*"]);
     regions.extend([
         json!({"name": ANIMATION, "kind": "pinned", "budget": "3%", "volatility": "stable"}),
@@ -551,13 +477,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         "title": design["title"],
         "description": design["description"],
         "entry": "plan",
-        "tool_permissions": {
-            "read_file": "allow", "read_files": "allow", "list_dir": "allow",
-            "context_export": "allow", "context_attach": "allow", "context_list": "allow",
-            "write_file": "deny", "edit_file": "deny",
-            "shell": "deny", "bash": "deny", "install_self_tool": "deny",
-            "install_global_tool": "deny",
-        },
+        "tool_permissions": permissions(),
         "inputs": inputs,
         "layout": {"total_budget_tokens": 0, "regions": regions},
         "stages": stages,
