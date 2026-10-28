@@ -172,6 +172,18 @@ pub trait ItemStore: Send + Sync {
         let _ = token;
         working::write_file(self.project_root().as_deref(), path, bytes)
     }
+    /// Remove the project file `path`: what undoing a write that made it
+    /// does. Removing one that is not there is not an error.
+    fn remove_file(&self, path: &ProjectPath, token: WriteToken) -> Result<(), StoreError> {
+        let _ = token;
+        working::remove_file(self.project_root().as_deref(), path)
+    }
+    /// The project kind `id` as its record holds it, before the reading
+    /// that [`ItemStore::load_kinds`] does (field order, dropdowns its
+    /// items fit); `None` when the project has no such kind.
+    fn load_kind_record(&self, id: &KindId) -> Result<Option<KindDef>, StoreError> {
+        Ok(self.load_kinds()?.into_iter().find(|kind| kind.id == *id))
+    }
 }
 
 /// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,

@@ -46,6 +46,9 @@ pub(super) enum Write {
         /// Its new bytes.
         bytes: Vec<u8>,
     },
+    /// Remove a project file (one a change made, put back). Its bytes go
+    /// to the blob cache first, as for [`Write::File`].
+    RemoveFile(ProjectPath),
 }
 
 /// What a checked change writes, and what it says it did besides.
@@ -99,6 +102,7 @@ fn put(backend: &dyn ItemStore, write: &Write) -> Result<(), StoreError> {
             backend.write_working(key, slot, copy.as_deref(), token)
         }
         Write::File { path, bytes } => backend.write_file(path, bytes, token),
+        Write::RemoveFile(path) => backend.remove_file(path, token),
     }
 }
 
@@ -107,8 +111,8 @@ fn touches(backend: &dyn ItemStore, write: &Write) -> Result<Touched, StoreError
     match write {
         Write::Item(record) => item_touched(backend, &record.key(), Some(record.version)),
         Write::RemoveItem(key) => item_touched(backend, key, None),
-        Write::Kind(def) => kind_touched(backend, &def.id),
-        Write::RemoveKind(id) => kind_touched(backend, id),
+        Write::Kind(def) => kind_touched(backend, &def.id, Some(def)),
+        Write::RemoveKind(id) => kind_touched(backend, id, None),
         Write::Working { key, slot, copy } => {
             let before = backend.load_working(key, slot)?;
             Ok(Touched {
@@ -128,27 +132,45 @@ fn touches(backend: &dyn ItemStore, write: &Write) -> Result<Touched, StoreError
                 version: None,
             })
         }
-        Write::File { path, bytes } => {
-            // A file that is not there is kept as an empty one.
-            let before = backend.read_file(path)?.unwrap_or_default();
-            let sha256 = sha256_hex(&before);
-            backend.put_blob(&sha256, &before)?;
-            Ok(Touched {
-                prior: Prior::File {
-                    path: path.to_string(),
-                    sha256,
-                    after_sha256: sha256_hex(bytes),
-                },
-                restore: Write::File {
-                    path: path.clone(),
-                    bytes: before,
-                },
-                key: None,
-                kind: None,
-                version: None,
-            })
-        }
+        Write::File { path, bytes } => file_touched(backend, path, Some(bytes)),
+        Write::RemoveFile(path) => file_touched(backend, path, None),
     }
+}
+
+/// What writing the project file `path` (to `after`; `None` removes it)
+/// touches. The bytes it replaces go to the blob cache; a file that was
+/// not there is removed again to put it back.
+fn file_touched(
+    backend: &dyn ItemStore,
+    path: &ProjectPath,
+    after: Option<&[u8]>,
+) -> Result<Touched, StoreError> {
+    let before = backend.read_file(path)?;
+    let existed = before.is_some();
+    let before = before.unwrap_or_default();
+    let sha256 = sha256_hex(&before);
+    let restore = match existed {
+        true => {
+            backend.put_blob(&sha256, &before)?;
+            Write::File {
+                path: path.clone(),
+                bytes: before,
+            }
+        }
+        false => Write::RemoveFile(path.clone()),
+    };
+    Ok(Touched {
+        prior: Prior::File {
+            path: path.to_string(),
+            sha256,
+            after_sha256: after.map(sha256_hex).unwrap_or_default(),
+            existed,
+        },
+        restore,
+        key: None,
+        kind: None,
+        version: None,
+    })
 }
 
 /// What writing the item `key`, to `version` (`None` to remove it), touches.
@@ -174,12 +196,20 @@ fn item_touched(
     })
 }
 
-/// What writing the project kind `id` touches.
-fn kind_touched(backend: &dyn ItemStore, id: &KindId) -> Result<Touched, StoreError> {
-    let before = backend
-        .load_kinds()?
-        .into_iter()
-        .find(|kind| kind.id == *id);
+/// The SHA-256 a [`Prior::Kind`] keeps of `def` (of nothing, for `None`).
+pub(super) fn kind_sha256(def: Option<&KindDef>) -> String {
+    let text = def.map(|def| serde_json::to_string(def).expect("a kind always serializes"));
+    sha256_hex(text.unwrap_or_default().as_bytes())
+}
+
+/// What writing the project kind `id` (as `after`; `None` removes it)
+/// touches: its record as kept, so putting it back writes what was there.
+fn kind_touched(
+    backend: &dyn ItemStore,
+    id: &KindId,
+    after: Option<&KindDef>,
+) -> Result<Touched, StoreError> {
+    let before = backend.load_kind_record(id)?;
     let restore = match &before {
         Some(def) => Write::Kind(Box::new(def.clone())),
         None => Write::RemoveKind(id.clone()),
@@ -188,6 +218,7 @@ fn kind_touched(backend: &dyn ItemStore, id: &KindId) -> Result<Touched, StoreEr
         prior: Prior::Kind {
             id: id.to_string(),
             def: before.map(Box::new),
+            after_sha256: Some(kind_sha256(after)),
         },
         restore,
         key: None,
@@ -196,11 +227,26 @@ fn kind_touched(backend: &dyn ItemStore, id: &KindId) -> Result<Touched, StoreEr
     })
 }
 
-/// Put back what `touched` wrote, last first, best effort: a failure here
-/// leaves the first failure's error to report.
-fn put_back(backend: &dyn ItemStore, touched: &[Touched]) {
-    for done in touched.iter().rev() {
-        let _ignored = put(backend, &done.restore);
+/// What a commit wrote so far, put back (last first, best effort) unless
+/// it is kept: when a later write or the log fails, and when anything
+/// panics part way, so a change applies whole or not at all.
+struct Rollback<'a> {
+    /// Where it writes.
+    backend: &'a dyn ItemStore,
+    /// What it wrote, and how to put each back.
+    touched: Vec<Touched>,
+    /// Whether the change is whole and logged.
+    kept: bool,
+}
+
+impl Drop for Rollback<'_> {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        for done in self.touched.iter().rev() {
+            let _ignored = put(self.backend, &done.restore);
+        }
     }
 }
 
@@ -218,21 +264,22 @@ pub(super) fn commit(
     if plan.writes.is_empty() {
         return Ok((plan.applied, Changed::default()));
     }
-    let mut touched: Vec<Touched> = Vec::new();
+    let mut rollback = Rollback {
+        backend,
+        touched: Vec::new(),
+        kept: false,
+    };
     for write in &plan.writes {
-        let done = touches(backend, write).and_then(|done| put(backend, write).map(|()| done));
-        match done {
-            Ok(done) => touched.push(done),
-            Err(error) => {
-                put_back(backend, &touched);
-                return Err(error.into());
-            }
-        }
+        let done = touches(backend, write)?;
+        // A write that fails part way is put back with the rest.
+        let put = put(backend, write);
+        rollback.touched.push(done);
+        put?;
     }
     let mut keys: Vec<String> = Vec::new();
     let mut kinds: Vec<String> = Vec::new();
     let mut versions = BTreeMap::new();
-    for done in &touched {
+    for done in &rollback.touched {
         if let Some(key) = &done.key
             && !keys.contains(key)
         {
@@ -253,8 +300,12 @@ pub(super) fn commit(
             _ => {}
         }
     }
-    let inverse: Vec<Prior> = touched.iter().map(|done| done.prior.clone()).collect();
-    let logged = log.append(|seq, at| {
+    let inverse: Vec<Prior> = rollback
+        .touched
+        .iter()
+        .map(|done| done.prior.clone())
+        .collect();
+    let seq = log.append(|seq, at| {
         Entry::Mutation(Box::new(MutationEntry {
             seq,
             at,
@@ -268,14 +319,8 @@ pub(super) fn commit(
             kinds: kinds.clone(),
             after_versions: versions.clone(),
         }))
-    });
-    let seq = match logged {
-        Ok(seq) => seq,
-        Err(error) => {
-            put_back(backend, &touched);
-            return Err(error.into());
-        }
-    };
+    })?;
+    rollback.kept = true;
     let changed = Changed {
         keys: keys.clone(),
         kinds: kinds.clone(),

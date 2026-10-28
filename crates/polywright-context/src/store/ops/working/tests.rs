@@ -302,6 +302,34 @@ fn a_commit_over_a_file_changed_outside_is_held_as_stale() {
 }
 
 #[test]
+fn undo_keeps_a_copy_stale_when_its_file_changed_under_it() {
+    let p = drawn();
+    let layer = |id: &str| {
+        env(add(
+            MIRA,
+            id,
+            LayerKind::Strokes,
+            dot([0, 0], "#ff0000"),
+            true,
+        ))
+    };
+    p.store.apply(layer("one")).unwrap();
+    let second = p.store.apply(layer("two")).unwrap();
+    // The file changes; the watcher marks the copy stale (no revision).
+    p.file("art/mira.png", &png(4, 4, GREEN));
+    assert!(p.store.mark_stale_if_changed(MIRA, SHEET).unwrap());
+    p.store
+        .undo(second.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    let copy = p.store.working_copy(MIRA, SHEET).unwrap().unwrap();
+    assert_eq!(copy.layers.len(), 1);
+    assert!(
+        copy.stale,
+        "the badge stays: the file is not the copy's base"
+    );
+}
+
+#[test]
 fn a_discarded_copy_comes_back_on_undo() {
     let p = drawn();
     for (id, visible) in [("a", true), ("b", false)] {
@@ -605,6 +633,7 @@ fn undo_refuses_priors_that_name_nothing() {
         path: "../x".into(),
         sha256: String::new(),
         after_sha256: String::new(),
+        existed: true,
     });
     assert!(p.store.undo(file, Actor::User, true).is_err());
     // Removing a copy that is already gone.
@@ -615,6 +644,24 @@ fn undo_refuses_priors_that_name_nothing() {
         after_rev: None,
     });
     p.store.undo(gone, Actor::User, false).unwrap();
+    // A copy put back alone takes its flag from the file now, and one
+    // whose slot has no file is stale.
+    let base =
+        leviath_core::mime::sha256_hex(&std::fs::read(p.root().join("art/mira.png")).unwrap());
+    for (slot, stale) in [(SHEET, false), ("extras", true)] {
+        let alone = bad(Prior::Working {
+            key: MIRA.into(),
+            slot: slot.into(),
+            copy: Some(Box::new(WorkingCopy {
+                stale: !stale,
+                ..WorkingCopy::over(&base)
+            })),
+            after_rev: None,
+        });
+        p.store.undo(alone, Actor::User, true).unwrap();
+        let copy = p.store.working_copy(MIRA, slot).unwrap().unwrap();
+        assert_eq!(copy.stale, stale, "{slot}");
+    }
     let item = crate::log::Prior::Working {
         key: MIRA.into(),
         slot: SHEET.into(),

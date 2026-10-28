@@ -207,6 +207,52 @@ fn a_fork_keeps_the_edits_as_a_variant_from_the_old_version() {
 }
 
 #[test]
+fn undoing_a_fork_removes_the_variant_s_file_too() {
+    let p = project();
+    drawn(&p);
+    let blue = png(4, 4, BLUE);
+    p.file(PATH, &blue);
+    p.store.apply(edit(&blue)).unwrap();
+    let fork = env(Mutation::ForkWorkingCopy {
+        item: MIRA.into(),
+        slot: SHEET.into(),
+        id: None,
+    });
+    let applied = p.store.apply(fork.clone()).unwrap();
+    let variant = p.root().join("art/mira-variant.png");
+    assert!(variant.exists());
+    let undone = p
+        .store
+        .undo(applied.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    assert!(!variant.exists(), "no empty file is left behind");
+    // So the next fork takes the first name again.
+    assert_eq!(
+        p.store.apply(fork.clone()).unwrap().created.as_deref(),
+        Some("character/mira-variant")
+    );
+    // Undoing the undo now that a variant is back is held.
+    let redo = p.store.undo(undone.seq.unwrap(), Actor::User, false);
+    assert!(redo.is_err());
+}
+
+#[test]
+fn an_external_revert_clears_the_stale_flag() {
+    let p = project();
+    drawn(&p);
+    let white = std::fs::read(p.root().join(PATH)).unwrap();
+    let blue = png(4, 4, BLUE);
+    p.file(PATH, &blue);
+    p.store.apply(edit(&blue)).unwrap();
+    assert!(p.store.working_copy(MIRA, SHEET).unwrap().unwrap().stale);
+    // Changed back in the editor: the copy sits on the file again.
+    p.file(PATH, &white);
+    p.store.apply(edit(&white)).unwrap();
+    let copy = p.store.working_copy(MIRA, SHEET).unwrap().unwrap();
+    assert!(!copy.stale);
+}
+
+#[test]
 fn a_named_fork_and_one_whose_base_is_not_kept() {
     let p = project();
     drawn(&p);

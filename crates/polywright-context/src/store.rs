@@ -317,6 +317,8 @@ struct Inner {
     landing: RwLock<Option<Arc<dyn LandingUndo>>>,
     /// The project files' fingerprints and the records' problems.
     watch: Mutex<WatchState>,
+    /// The landings being undone now.
+    undoing: Mutex<BTreeSet<u64>>,
 }
 
 /// A project's model store: the one writer of its kinds and items. Cheap
@@ -347,6 +349,7 @@ impl Store {
                 backend,
                 landing: RwLock::new(None),
                 watch: Mutex::default(),
+                undoing: Mutex::default(),
             }),
         }
     }
@@ -439,7 +442,8 @@ impl Store {
     /// Undo the log entry `seq` as `actor`: put back what it changed, as a
     /// new entry from [`Origin::Undo`]. Held when something it changed
     /// changed again since, unless `force`. A landing is undone by the
-    /// host's [`LandingUndo`].
+    /// host's [`LandingUndo`], once, and outside the store's write lock,
+    /// so the Lander may write to the store while it undoes.
     pub fn undo(&self, seq: u64, actor: Actor, force: bool) -> Result<Applied, Refusal> {
         let landing = self
             .inner
@@ -447,7 +451,6 @@ impl Store {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let _writing = write_lock();
         let (applied, changed) = undo::undo(
             self.backend(),
             &self.inner.log,
@@ -455,6 +458,7 @@ impl Store {
             &actor,
             force,
             landing.as_deref(),
+            &self.inner.undoing,
         )?;
         self.inner.bus.send(changed);
         Ok(applied)

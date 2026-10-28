@@ -206,7 +206,7 @@ pub fn read_file(root: Option<&Path>, path: &ProjectPath) -> Result<Option<Vec<u
     let Some(root) = root else {
         return Ok(None);
     };
-    let full = root.join(path.as_str());
+    let full = inside(root, path)?;
     match std::fs::read(&full) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -218,8 +218,38 @@ pub fn read_file(root: Option<&Path>, path: &ProjectPath) -> Result<Option<Vec<u
 /// atomically.
 pub fn write_file(root: Option<&Path>, path: &ProjectPath, bytes: &[u8]) -> Result<(), StoreError> {
     let root = root.ok_or(StoreError::NotInitialized)?;
-    let full = root.join(path.as_str());
+    let full = inside(root, path)?;
     files::write_atomic(&full, bytes).map_err(io(&full))
+}
+
+/// Remove the project file `path` in the project at `root`; one that is
+/// not there is not an error.
+pub fn remove_file(root: Option<&Path>, path: &ProjectPath) -> Result<(), StoreError> {
+    let root = root.ok_or(StoreError::NotInitialized)?;
+    let full = inside(root, path)?;
+    match std::fs::remove_file(&full) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&full)(error)),
+        _ => Ok(()),
+    }
+}
+
+/// The project file `path` in the project at `root`, refused when a link
+/// on the way (a folder or the file itself) leads outside the project: a
+/// [`ProjectPath`] is checked by its spelling only.
+pub fn inside(root: &Path, path: &ProjectPath) -> Result<PathBuf, StoreError> {
+    let full = root.join(path.as_str());
+    let base = std::fs::canonicalize(root).map_err(io(root))?;
+    // The deepest part of the path that is there, links followed.
+    let reached = full
+        .ancestors()
+        .find_map(|at| std::fs::canonicalize(at).ok());
+    match reached.is_some_and(|at| at.starts_with(&base)) {
+        true => Ok(full),
+        false => Err(StoreError::Invalid {
+            message: format!("{path} leads outside the project"),
+            path: full,
+        }),
+    }
 }
 
 #[cfg(test)]

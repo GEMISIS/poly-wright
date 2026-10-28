@@ -185,6 +185,24 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The live item `key` names: the item itself, or the survivor its
+    /// tombstones lead to. Refused when they lead in a loop.
+    pub fn live(&self, key: &str) -> Result<ItemRecord, Refusal> {
+        let mut record = self.existing(key)?;
+        let mut seen = vec![record.key()];
+        while let Some(next) = record.tombstone.clone() {
+            if seen.contains(&next) {
+                return Err(Refusal::rejected(
+                    ErrorCode::BindingUnresolvable,
+                    format!("{key} was merged in a loop, so no item lives on for it"),
+                ));
+            }
+            record = self.existing(&next.to_string())?;
+            seen.push(next);
+        }
+        Ok(record)
+    }
+
     /// Held unless `record` is at the version the writer last saw.
     pub fn guard(&self, record: &ItemRecord) -> Result<(), Refusal> {
         match self.envelope.and_then(|envelope| envelope.base_version) {

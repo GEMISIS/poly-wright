@@ -12,13 +12,14 @@
 //! History timeline, newest first.
 //!
 //! Writers in other processes (the context MCP server) append to the same
-//! files; each append reads the newest file's last `seq` first, so entries
-//! from two processes stay in order as long as they do not append at the
-//! same instant.
+//! files; each append takes the newest file's last `seq` (remembered, and
+//! read again once that file grew or another is newest), so entries from
+//! two processes stay in order as long as they do not append at the same
+//! instant.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use panel_spec::slice::{Actor, LogEntry, Mutation, Origin};
@@ -51,6 +52,11 @@ pub enum Prior {
         id: String,
         /// Its definition before.
         def: Option<Box<KindDef>>,
+        /// The SHA-256 of its definition after (of nothing, when removed),
+        /// so undo can tell it changed since; `None` in entries logged
+        /// before it was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_sha256: Option<String>,
     },
     /// An item's working copy of an asset slot; `None` when it had none.
     Working {
@@ -70,9 +76,22 @@ pub enum Prior {
         path: String,
         /// The SHA-256 of its bytes before, in the blob cache.
         sha256: String,
-        /// The SHA-256 of its bytes after.
+        /// The SHA-256 of its bytes after; empty when it was removed.
         after_sha256: String,
+        /// Whether it was there before; undo removes one that was not.
+        #[serde(default = "existed", skip_serializing_if = "is_true")]
+        existed: bool,
     },
+}
+
+/// A file a [`Prior::File`] logged before it said whether it existed did.
+fn existed() -> bool {
+    true
+}
+
+/// Whether `flag` is set, so a file that existed says nothing of it.
+fn is_true(flag: &bool) -> bool {
+    *flag
 }
 
 impl Prior {
@@ -320,9 +339,24 @@ impl Log {
         }
     }
 
-    /// The entry `seq`, if the log has it.
+    /// The entry `seq`, if the log has it. The newest months are read
+    /// first, and no further back than the month that has it.
     pub fn get(&self, seq: u64) -> Result<Option<Entry>, StoreError> {
-        Ok(self.entries()?.into_iter().find(|entry| entry.seq() == seq))
+        match &self.kept {
+            Kept::Memory(entries) => Ok(lock(entries).iter().find(|e| e.seq() == seq).cloned()),
+            Kept::Disk(dir) => {
+                for path in list_files(dir, LOG_EXTENSION)?.iter().rev() {
+                    let entries = read_file(path)?;
+                    if let Some(found) = entries.iter().find(|entry| entry.seq() == seq) {
+                        return Ok(Some(found.clone()));
+                    }
+                    if entries.first().is_some_and(|first| first.seq() < seq) {
+                        break;
+                    }
+                }
+                Ok(None)
+            }
+        }
     }
 
     /// The entries `query` wants, newest first.
@@ -339,17 +373,30 @@ impl Log {
         Ok(found)
     }
 
-    /// The last entry's `seq`; 0 for an empty log.
+    /// The last entry's `seq`; 0 for an empty log. On disk, it is
+    /// remembered with the newest file's length, and read again only when
+    /// that file is another or has grown (another process appended).
     pub fn last_seq(&self) -> Result<u64, StoreError> {
         match &self.kept {
             Kept::Memory(entries) => Ok(lock(entries).last().map_or(0, Entry::seq)),
             Kept::Disk(dir) => {
-                for path in list_files(dir, LOG_EXTENSION)?.iter().rev() {
+                let files = list_files(dir, LOG_EXTENSION)?;
+                let Some(newest) = files.last() else {
+                    return Ok(0);
+                };
+                let tail = Tail::of(newest, 0);
+                if let Some(known) = tails().get(dir).filter(|known| known.same(&tail)) {
+                    return Ok(known.seq);
+                }
+                let mut seq = 0;
+                for path in files.iter().rev() {
                     if let Some(last) = read_file(path)?.last() {
-                        return Ok(last.seq());
+                        seq = last.seq();
+                        break;
                     }
                 }
-                Ok(0)
+                tails().insert(dir.clone(), Tail { seq, ..tail });
+                Ok(seq)
             }
         }
     }
@@ -368,7 +415,9 @@ impl Log {
             Kept::Disk(dir) => {
                 let path = dir.join(format!("{}.{LOG_EXTENSION}", at.format("%Y-%m")));
                 let line = serde_json::to_string(&entry).expect("a log entry always serializes");
-                files::append_line(&path, &line).map_err(io(&path))?;
+                let appended = files::append_line(&path, &line).map_err(io(&path));
+                remember(dir, &path, &line, seq);
+                appended?;
             }
         }
         Ok(seq)
@@ -396,6 +445,61 @@ impl Log {
 /// The entries, even after a panic elsewhere left them locked.
 fn lock(entries: &Mutex<Vec<Entry>>) -> std::sync::MutexGuard<'_, Vec<Entry>> {
     entries.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a log on disk last knew of its newest file: the file, its length
+/// then, and the last `seq` in it (or before it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tail {
+    /// The newest file.
+    file: PathBuf,
+    /// Its length.
+    len: u64,
+    /// The last `seq`.
+    seq: u64,
+}
+
+impl Tail {
+    /// `file` as it is now, with `seq`.
+    fn of(file: &Path, seq: u64) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            len: std::fs::metadata(file).map_or(0, |meta| meta.len()),
+            seq,
+        }
+    }
+
+    /// Whether `other` is the same file at the same length.
+    fn same(&self, other: &Tail) -> bool {
+        self.file == other.file && self.len == other.len
+    }
+}
+
+/// The tails of the logs this process knows, by folder.
+fn tails() -> MutexGuard<'static, BTreeMap<PathBuf, Tail>> {
+    static TAILS: Mutex<BTreeMap<PathBuf, Tail>> = Mutex::new(BTreeMap::new());
+    TAILS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// After appending `line` as entry `seq` to `path` in the log folder
+/// `dir`: remember the tail when `path` is the newest file and grew by
+/// that line alone since [`Log::last_seq`] read it, and forget it
+/// otherwise (another process appended too, or the append failed).
+fn remember(dir: &Path, path: &Path, line: &str, seq: u64) {
+    let newest = list_files(dir, LOG_EXTENSION)
+        .ok()
+        .and_then(|files| files.last().cloned());
+    let grown = Tail::of(path, seq);
+    let mut tails = tails();
+    let before = tails.remove(dir);
+    let alone = before.is_some_and(|before| {
+        // The line and its newline, and one more when it ended a torn line.
+        let lengths = [1, 2].map(|n| before.len + line.len() as u64 + n);
+        before.file == path && before.seq + 1 == seq && lengths.contains(&grown.len)
+    });
+    if alone && newest.as_deref() == Some(path) {
+        tails.insert(dir.to_path_buf(), grown);
+    }
 }
 
 /// The entries in the log file at `path`, skipping (with a warning) lines

@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::super::Refusal;
 use super::super::commit::Plan;
 use super::{Ctx, writes};
-use crate::item::ItemRecord;
+use crate::item::{ItemRecord, ItemRef};
 
 /// The mutation `record`'s save is logged as, and its plan.
 pub(super) fn plan(
@@ -57,6 +57,22 @@ pub(super) fn plan(
         record.updated = Some(ctx.now);
     }
     record.provenance_mut().modified_by = Some(ctx.actor.clone());
+    // A new link to a merged-away item links its survivor.
+    let old = before.as_ref().map(|b| b.refs.clone()).unwrap_or_default();
+    let mut refs: Vec<ItemRef> = Vec::new();
+    for mut link in std::mem::take(&mut record.refs) {
+        if !old.contains(&link)
+            && let Some(target) = ctx.backend.load_item(&link.key())?
+            && target.tombstone.is_some()
+        {
+            let live = ctx.live(&link.key().to_string())?.key();
+            (link.kind, link.id) = (live.kind, live.id);
+        }
+        if !refs.contains(&link) {
+            refs.push(link);
+        }
+    }
+    record.refs = refs;
     ctx.fits(&record)?;
     let effects = effects(before.as_ref(), &record);
     let mutation = match (&before, effects.first()) {

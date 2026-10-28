@@ -38,6 +38,10 @@ pub const DESK_FILE: &str = "run.json";
 /// A run's staged changes, in its folder.
 pub const PROPOSALS_FILE: &str = "proposals.jsonl";
 
+/// What a writer holds while it changes a run's staged changes, in its
+/// folder.
+pub const LOCK_FILE: &str = "proposals.lock";
+
 /// Where a proposal goes when its run is placed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,7 +186,7 @@ impl RunVersions {
     /// Guard `envelope` by the version the run's own changes left its item
     /// at, when they changed it and it is guarded at all.
     pub fn guard(&self, envelope: &mut Envelope) {
-        let left = self.0.get(envelope.mutation.subject());
+        let left = self.0.get(envelope.mutation.subject().trim());
         if let (Some(version), Some(_)) = (left, envelope.base_version) {
             envelope.base_version = Some(*version);
         }
@@ -208,22 +212,26 @@ pub struct StagedRun {
 
 impl StagedRun {
     /// The staged folder of `run` in the project at `root`, named after
-    /// it: a run id is safe as a file name, and any other character (a
-    /// separator, a dot) becomes `_`, so the folder is always in
-    /// [`STAGED_DIR`].
+    /// it: a run id is safe as a file name. Any other id has each other
+    /// character (a separator, a dot) made `_` and a `.` and its hash
+    /// added, so the folder is always in [`STAGED_DIR`] and two ids never
+    /// share one (a safe id has no `.`).
     pub fn new(root: &Path, run: &str) -> Self {
-        let name: String = run
-            .chars()
-            .map(
-                |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    true => c,
-                    false => '_',
-                },
-            )
-            .collect();
-        let name = match is_record_id(&name) {
-            true => name,
-            false => "_".to_owned(),
+        let name = match is_record_id(run) {
+            true => run.to_owned(),
+            false => {
+                let safe: String = run
+                    .chars()
+                    .map(
+                        |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            true => c,
+                            false => '_',
+                        },
+                    )
+                    .collect();
+                let hash = leviath_core::mime::sha256_hex(run.as_bytes());
+                format!("{safe}.{}", hash.get(..16).unwrap_or(&hash))
+            }
         };
         Self {
             dir: staged_dir(root).join(name),
@@ -268,11 +276,14 @@ impl StagedRun {
     pub fn stage(&self, staged: &Staged) -> io::Result<()> {
         self.ignored()?;
         let line = serde_json::to_string(staged).expect("a staged change serializes");
+        let _held = self.hold()?;
         append_line(&self.dir.join(PROPOSALS_FILE), &line)
     }
 
     /// Stage `record`, made over `fed`, replacing a record staged for the
-    /// same item before (whose `fed` it keeps: what the run was fed).
+    /// same item before (whose `fed` it keeps: what the run was fed). The
+    /// run's changes are held meanwhile, so a proposal another process
+    /// stages at the same time is not lost.
     ///
     /// # Errors
     ///
@@ -284,6 +295,8 @@ impl StagedRun {
         actor: Actor,
         origin: Origin,
     ) -> io::Result<()> {
+        self.ignored()?;
+        let _held = self.hold()?;
         let key = record.key().to_string();
         let mut entries = self.entries()?;
         let earlier = entries
@@ -299,7 +312,7 @@ impl StagedRun {
             actor,
             origin,
         });
-        self.replace(&entries)
+        self.write(&entries)
     }
 
     /// The whole records staged so far, in order.
@@ -339,12 +352,32 @@ impl StagedRun {
     /// When the file can't be written.
     pub fn replace(&self, entries: &[Staged]) -> io::Result<()> {
         self.ignored()?;
+        let _held = self.hold()?;
+        self.write(entries)
+    }
+
+    /// Write `entries` as the staged changes; the caller holds them.
+    fn write(&self, entries: &[Staged]) -> io::Result<()> {
         let mut text = String::new();
         for staged in entries {
             text.push_str(&serde_json::to_string(staged).expect("a staged change serializes"));
             text.push('\n');
         }
         write_atomic(&self.dir.join(PROPOSALS_FILE), text.as_bytes())
+    }
+
+    /// Hold the run's changes for this writer alone, against writers in
+    /// this process and others, until the returned file is dropped.
+    fn hold(&self) -> io::Result<std::fs::File> {
+        std::fs::create_dir_all(&self.dir)
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(self.dir.join(LOCK_FILE))
+            })
+            .and_then(|file| file.lock().map(|()| file))
     }
 
     /// Remove the run's folder, desk and changes. A folder that is gone
@@ -411,8 +444,24 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         // A name that isn't a run id stays inside the staged folder.
         let odd = StagedRun::new(temp.path(), "../x");
-        assert_eq!(odd.dir(), temp.path().join(".polywright/local/staged/___x"));
-        assert!(StagedRun::new(temp.path(), "").dir().ends_with("staged/_"));
+        assert_eq!(odd.dir().parent(), Some(staged_dir(temp.path()).as_path()));
+        let name = odd
+            .dir()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("___x."), "{name}");
+        let empty = StagedRun::new(temp.path(), "");
+        assert_eq!(
+            empty.dir().parent(),
+            Some(staged_dir(temp.path()).as_path())
+        );
+        // Two ids that read alike never share a folder.
+        let dotted = StagedRun::new(temp.path(), "r.1");
+        assert_ne!(dotted.dir(), StagedRun::new(temp.path(), "r_1").dir());
+        assert_ne!(dotted.dir(), StagedRun::new(temp.path(), "r/1").dir());
+        assert_eq!(dotted, StagedRun::new(temp.path(), "r.1"));
         let run = StagedRun::new(temp.path(), "r1");
         assert_eq!(run.dir(), temp.path().join(".polywright/local/staged/r1"));
         assert_eq!(run.desk().unwrap(), None);
@@ -503,6 +552,16 @@ mod tests {
         let other = StagedRun::new(temp.path(), "r2");
         std::fs::write(other.dir(), "x").unwrap();
         assert!(other.clear().is_err());
+        // Nor can a run whose folder is a file, or whose lock is a
+        // folder, be held to change.
+        assert!(other.stage(&proposal()).is_err());
+        let actor = Actor::System;
+        let restaged = other.stage_record(record("b", "x"), None, actor, Origin::System);
+        assert!(restaged.is_err());
+        assert!(other.replace(&[]).is_err());
+        let locked = StagedRun::new(temp.path(), "r3");
+        std::fs::create_dir_all(locked.dir().join(LOCK_FILE)).unwrap();
+        assert!(locked.stage(&proposal()).is_err());
         // Nor can a marker that is a file be kept out of git.
         let blocked = tempfile::tempdir().unwrap();
         std::fs::write(blocked.path().join(crate::MARKER_DIR), "x").unwrap();
@@ -510,10 +569,59 @@ mod tests {
         assert!(run.write_desk(&RunDesk::default()).is_err());
         assert!(run.stage(&proposal()).is_err());
         assert!(run.replace(&[]).is_err());
+        let actor = Actor::System;
+        let restaged = run.stage_record(record("b", "x"), None, actor, Origin::System);
+        assert!(restaged.is_err());
         // A desk that is a folder can't be read.
         let folder = tempfile::tempdir().unwrap();
         let run = StagedRun::new(folder.path(), "r1");
         std::fs::create_dir_all(run.dir().join(DESK_FILE)).unwrap();
         assert!(run.desk().is_err());
+    }
+
+    #[test]
+    fn a_run_s_own_change_guards_its_next_however_the_key_is_padded() {
+        let mut versions = RunVersions::default();
+        versions.applied(&crate::store::Applied {
+            versions: [("shot/a".to_owned(), 3)].into(),
+            ..Default::default()
+        });
+        let mutation = Mutation::SetField {
+            item: " shot/a ".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("A"),
+        };
+        let mut padded = Envelope::new(mutation, Actor::User, Origin::System).base(1);
+        versions.guard(&mut padded);
+        assert_eq!(padded.base_version, Some(3));
+    }
+
+    #[test]
+    fn a_proposal_staged_while_a_record_is_restaged_waits_and_is_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let run = StagedRun::new(temp.path(), "r1");
+        let (actor, origin) = (Actor::System, Origin::System);
+        run.stage_record(record("b", "one"), None, actor.clone(), origin.clone())
+            .unwrap();
+        // Another writer (the context MCP server) holds the changes.
+        let held = run.hold().unwrap();
+        std::thread::scope(|scope| {
+            let restage = scope.spawn(|| {
+                run.stage_record(record("b", "two"), None, actor.clone(), origin.clone())
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!restage.is_finished(), "the restage waits for the holder");
+            // The holder appends a proposal, then lets go.
+            append_line(
+                &run.dir().join(PROPOSALS_FILE),
+                &serde_json::to_string(&proposal()).unwrap(),
+            )
+            .unwrap();
+            drop(held);
+            restage.join().unwrap().unwrap();
+        });
+        let entries = run.entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0], proposal());
     }
 }

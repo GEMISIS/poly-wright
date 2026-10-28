@@ -44,13 +44,38 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 ///
 /// The parents matter for a fresh clone of a project that commits
 /// `.polywright/`: its git-ignored `conversations/` is not there yet.
+///
+/// A file whose last line was torn (a crash part way through a write) is
+/// ended first, so the new line is not run into the torn one and lost
+/// with it.
 pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
-    let mut buffer = String::with_capacity(line.len() + 1);
+    let mut buffer = String::with_capacity(line.len() + 2);
     buffer.push_str(line);
     buffer.push('\n');
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
-        .and_then(|()| OpenOptions::new().create(true).append(true).open(path))
-        .and_then(|mut file| file.write_all(buffer.as_bytes()))
+        .and_then(|()| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .read(true)
+                .open(path)
+        })
+        .and_then(|mut file| {
+            if torn(&mut file) {
+                buffer.insert(0, '\n');
+            }
+            file.write_all(buffer.as_bytes())
+        })
+}
+
+/// Whether `file` has a last byte and it is not a newline (an empty file,
+/// or one whose end can't be read, is not torn).
+fn torn(file: &mut std::fs::File) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = [0_u8; 1];
+    file.seek(SeekFrom::End(-1))
+        .and_then(|_| file.read_exact(&mut last))
+        .is_ok_and(|()| last != *b"\n")
 }
 
 /// A temporary name in `path`'s directory, unique within this process and
@@ -122,6 +147,14 @@ mod tests {
         append_line(&path, "{}").unwrap();
         append_line(&path, "[]").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n[]\n");
+    }
+
+    #[test]
+    fn an_append_after_a_torn_line_starts_a_line_of_its_own() {
+        let temp = TempProject::new().with_file("log.jsonl", "{}\n{\"torn");
+        let path = temp.path().join("log.jsonl");
+        append_line(&path, "[]").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n{\"torn\n[]\n");
     }
 
     #[test]

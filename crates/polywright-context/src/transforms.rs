@@ -37,8 +37,9 @@
 //! thread. The completion writes the derived item, which the change bus
 //! announces; until then the binding resolves to a pending slice.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use panel_spec::binding::Binding;
 use panel_spec::catalog::Catalog;
@@ -163,9 +164,7 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// The bytes of `part`: the project file, else the blob cache.
     pub fn bytes(&self, part: &PartRef) -> Result<Vec<u8>, TransformError> {
-        if let Some(root) = self.backend.project_root()
-            && let Ok(bytes) = std::fs::read(root.join(part.path.as_str()))
-        {
+        if let Ok(Some(bytes)) = self.backend.read_file(&part.path) {
             return Ok(bytes);
         }
         match self.backend.load_blob(&part.blob.sha256) {
@@ -245,20 +244,36 @@ pub struct HeavyRequest {
 ///
 /// `start` must not block on the work: it returns the job's id, and when
 /// the work ends the runner calls `done` exactly once, from any thread,
-/// with the output or a failure message. Dropping `done` unanswered leaves
-/// the binding pending until the next refresh.
+/// with the output or a failure message. Dropping `done` unanswered fails
+/// the job, so the next refresh starts it again; a job that never answers
+/// at all is given up on after [`Transforms::with_timeout`]'s time.
 pub trait HeavyRunner: Send + Sync {
     /// Start `request`; `done` delivers its outcome later.
     fn start(&self, request: HeavyRequest, done: Completion) -> Result<JobId, String>;
+}
+
+/// How long a heavy job may run before a refresh may start it again.
+pub const HEAVY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// One job computing a derived group.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    /// Which start it was, so a job another took the place of changes
+    /// nothing.
+    generation: u64,
+    /// When it started.
+    started: Instant,
 }
 
 /// What the engine remembers between calls.
 #[derive(Default)]
 struct State {
     /// The derived groups a job is computing.
-    running: BTreeSet<String>,
+    running: BTreeMap<String, Run>,
     /// Failure messages by derived group, until the next refresh.
     failed: BTreeMap<String, String>,
+    /// The generation the next start takes.
+    next: u64,
 }
 
 /// The transforms: a registry of [`Transform`]s keyed by catalog id, the
@@ -276,6 +291,8 @@ pub struct Transforms {
     runner: Option<Arc<dyn HeavyRunner>>,
     /// Running and failed jobs.
     state: Arc<Mutex<State>>,
+    /// How long a job may run before it is given up on.
+    timeout: Duration,
 }
 
 impl Default for Transforms {
@@ -292,6 +309,7 @@ impl Transforms {
             registry: BTreeMap::new(),
             runner: None,
             state: Arc::default(),
+            timeout: HEAVY_TIMEOUT,
         };
         for transform in local::builtin() {
             transforms.register(transform);
@@ -302,6 +320,14 @@ impl Transforms {
     /// The same, started by `runner` when a heavy one runs.
     pub fn with_runner(mut self, runner: Arc<dyn HeavyRunner>) -> Self {
         self.runner = Some(runner);
+        self
+    }
+
+    /// The same, giving up on a heavy job that has not answered after
+    /// `timeout` (an hour, [`HEAVY_TIMEOUT`], unless set): a refresh then
+    /// starts it again, and its late answer is passed over.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 

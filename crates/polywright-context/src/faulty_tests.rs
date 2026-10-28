@@ -24,6 +24,8 @@ pub(crate) struct Faulty {
     inner: FsItems,
     /// Operation → how many more calls succeed.
     budget: Mutex<HashMap<&'static str, usize>>,
+    /// An operation that panics once, after succeeding this many times.
+    panics: Mutex<Option<(&'static str, usize)>>,
 }
 
 impl Faulty {
@@ -32,8 +34,25 @@ impl Faulty {
         self.budget.lock().unwrap().insert(op, after);
     }
 
+    /// Let `op` succeed `after` more times, then panic once.
+    pub fn panic_after(&self, op: &'static str, after: usize) {
+        *self.panics.lock().unwrap() = Some((op, after));
+    }
+
     /// Whether `op` may run now.
     fn check(&self, op: &'static str) -> Result<(), StoreError> {
+        let boom = {
+            let mut panics = self.panics.lock().unwrap();
+            match panics.as_mut() {
+                Some((name, 0)) if *name == op => panics.take().is_some(),
+                Some((name, left)) if *name == op => {
+                    *left -= 1;
+                    false
+                }
+                _ => false,
+            }
+        };
+        assert!(!boom, "{op} panicked");
         let mut budget = self.budget.lock().unwrap();
         match budget.get_mut(op) {
             Some(0) => Err(StoreError::NotInitialized),
@@ -522,6 +541,7 @@ fn every_change_meets_every_failure_whole() {
                 let faulty = Arc::new(Faulty {
                     inner: FsItems::new(temp.path()),
                     budget: Mutex::default(),
+                    panics: Mutex::default(),
                 });
                 let store = Store::new(faulty.clone());
                 let log = crate::log::Log::for_root(Some(temp.path()));
@@ -543,6 +563,7 @@ fn every_change_meets_every_failure_whole() {
     let faulty = Arc::new(Faulty {
         inner: FsItems::new(p.root()),
         budget: Mutex::default(),
+        panics: Mutex::default(),
     });
     faulty.fail("load_kinds", 0);
     let store = Store::new(faulty);
@@ -554,6 +575,7 @@ pub(crate) fn faulty(p: &Project) -> (Arc<Faulty>, Store) {
     let faulty = Arc::new(Faulty {
         inner: FsItems::new(p.root()),
         budget: Mutex::default(),
+        panics: Mutex::default(),
     });
     (faulty.clone(), Store::new(faulty))
 }
@@ -651,4 +673,32 @@ fn a_save_that_cannot_keep_the_hidden_layers_base_is_refused() {
         &store,
         sheet(|item, slot| Mutation::CommitAsset { item, slot })
     ));
+}
+
+#[test]
+fn a_change_that_panics_part_way_is_put_back() {
+    let p = seeded();
+    let (faulty, store) = faulty(&p);
+    let load = |key: &str| {
+        store
+            .backend()
+            .load_item(&ItemKey::parse(key).unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let (mira, tomas) = (load("character/mira"), load("character/tomas"));
+    let logged = store.log().last_seq().unwrap();
+    // The merge writes the survivor, then panics writing the tombstone.
+    faulty.panic_after("write_item", 1);
+    let merge = env(Mutation::MergeItems {
+        survivor: "character/mira".into(),
+        duplicate: "character/tomas".into(),
+    });
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.apply(merge)));
+    assert!(result.is_err());
+    assert_eq!(load("character/mira"), mira);
+    assert_eq!(load("character/tomas"), tomas);
+    assert_eq!(store.log().last_seq().unwrap(), logged);
+    // The store goes on taking changes.
+    character(&store, "ana", "Ana");
 }

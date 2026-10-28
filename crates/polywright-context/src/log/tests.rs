@@ -59,6 +59,7 @@ fn a_line_that_does_not_parse_is_skipped() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(p.store.log().entries().is_err());
+    assert!(p.store.log().get(1).is_err());
     assert!(p.store.log().last_seq().is_err());
 }
 
@@ -185,6 +186,7 @@ fn a_prior_names_the_record_of_its_own_item_only() {
     let kind = Prior::Kind {
         id: "shot".into(),
         def: None,
+        after_sha256: None,
     };
     assert_eq!(kind.item("shot/a"), None);
 }
@@ -200,4 +202,29 @@ fn an_append_the_folder_refuses_is_an_error() {
     let log = Log::for_root(Some(temp.path()));
     assert!(log.append_landed("t", json!(null), Actor::User).is_err());
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn the_last_seq_is_remembered_until_another_writer_appends() {
+    let _t = tracing_guard();
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    // Another log over the same folder, as in another process.
+    let other = Log::for_root(Some(p.root()));
+    assert_eq!(other.last_seq().unwrap(), 1);
+    let dir = p.root().join(".polywright/local/log");
+    let file = list_files(&dir, "jsonl").unwrap().remove(0);
+    let line = serde_json::to_string(&mutation(2, Utc::now(), Actor::User, &[], &[])).unwrap();
+    files::append_line(&file, &line).unwrap();
+    assert_eq!(p.store.log().last_seq().unwrap(), 2);
+    assert_eq!(character(&p.store, "tomas", "Tomas").seq, Some(3));
+    assert_eq!(other.last_seq().unwrap(), 3);
+    // A line torn by a crash is ended, and numbering goes on past it.
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"torn");
+    std::fs::write(&file, text).unwrap();
+    assert_eq!(character(&p.store, "ana", "Ana").seq, Some(4));
+    assert_eq!(other.last_seq().unwrap(), 4);
+    assert_eq!(p.store.log().get(4).unwrap().unwrap().seq(), 4);
+    assert_eq!(p.store.log().entries().unwrap().len(), 4);
 }
