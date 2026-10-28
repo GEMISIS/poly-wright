@@ -43,6 +43,8 @@ fn only_strings_that_name_a_file_are_paths() {
         "Flies: %d/%d",
         "art/{id}.png",
         "user://save.json",
+        // An export's archive is made by running it (live run 6).
+        "exports/macos/Hop.zip",
     ] {
         assert_eq!(named(not), None, "{not}");
     }

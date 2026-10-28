@@ -10,9 +10,11 @@
 //! that names a file, and looks for it.
 //!
 //! A string names a file when it is a `res://` path (an engine's project
-//! root, Godot's), or a relative path with a folder and an extension the
-//! media types know (`art/hero.png`, `../levels/one.json`). URLs, absolute
-//! paths and strings with placeholders in them are left alone. A relative
+//! root, Godot's), or a relative path with a folder to an asset code loads,
+//! a picture, a sound, a video, a font or JSON data (`art/hero.png`,
+//! `../levels/one.json`), never an archive or a build's output it may make
+//! ([`ASSETS`]). URLs, absolute paths and strings with placeholders in them
+//! are left alone. A relative
 //! path is looked for from the project's root and from the file's own
 //! folder. Each one missing is said with where it is named and its fix:
 //! the file in the project most like it (the one that landed under a name
@@ -35,6 +37,14 @@ pub(crate) const DOCUMENTS: [&str; 5] = ["md", "markdown", "txt", "rst", "adoc"]
 /// What a gap line about a missing file says between the name and its fix:
 /// the gap notice tells these apart from the panels' gaps by it.
 pub(crate) const NOT_THERE: &str = ", which isn't in the project";
+
+/// The media families of the files a relative path is checked for: what
+/// code loads. Other files a relative path names (an export's archive, a
+/// build's output) may be made by running it.
+pub(crate) const ASSETS: [&str; 4] = ["image/", "audio/", "video/", "font/"];
+
+/// The data type a relative path is checked for besides the media.
+pub(crate) const DATA: &str = "application/json";
 
 /// The characters that make a string a pattern or a template, not a path.
 const PLACEHOLDERS: [char; 10] = ['*', '?', '{', '}', '%', '$', '<', '>', '\\', ' '];
@@ -99,8 +109,11 @@ pub(crate) fn named_path<'a>(text: &'a str, registry: &MimeRegistry) -> Option<N
     }
     let relative = !text.contains("://") && !text.starts_with(['/', '~']);
     let file = text.rsplit('/').next().unwrap_or(text);
-    let typed = registry.from_name(file).is_some();
-    (relative && text.contains('/') && typed).then_some(Named::Relative(text))
+    let asset = registry.from_name(file).is_some_and(|mime| {
+        let mime = mime.as_str();
+        ASSETS.iter().any(|family| mime.starts_with(family)) || mime == DATA
+    });
+    (relative && text.contains('/') && asset).then_some(Named::Relative(text))
 }
 
 /// A path a string names.
