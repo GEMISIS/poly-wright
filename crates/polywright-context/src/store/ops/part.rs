@@ -53,18 +53,27 @@ pub(super) fn set_part_value(
 /// `bytes`, a JSON text, with the value at `path` replaced by `value`, or
 /// why it can't be.
 fn patched(bytes: &[u8], path: &str, value: &Value) -> Result<Vec<u8>, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "is not text".to_owned())?;
+    std::str::from_utf8(bytes).map_err(|_| "is not text".to_owned())?;
     let parsed: Value =
-        serde_json::from_str(text).map_err(|error| format!("is not JSON: {error}"))?;
+        serde_json::from_slice(bytes).map_err(|error| format!("is not JSON: {error}"))?;
     let missing = || format!("has no value at {path:?}");
     parsed.pointer(path).ok_or_else(missing)?;
-    let (start, end) = span(text, path).ok_or_else(missing)?;
-    Ok(format!("{}{value}{}", &text[..start], &text[end..]).into_bytes())
+    let (start, end) = span(bytes, path).ok_or_else(missing)?;
+    let mut out = rest(bytes, 0).to_vec();
+    out.truncate(start);
+    out.extend_from_slice(value.to_string().as_bytes());
+    out.extend_from_slice(rest(bytes, end));
+    Ok(out)
+}
+
+/// The bytes of `text` from `at` on; none past its end.
+fn rest(text: &[u8], at: usize) -> &[u8] {
+    text.get(at..).unwrap_or_default()
 }
 
 /// Where the value at `path` is in the JSON `text`: its first byte and
 /// the byte after it.
-fn span(text: &str, path: &str) -> Option<(usize, usize)> {
+fn span(text: &[u8], path: &str) -> Option<(usize, usize)> {
     let mut at = skip_space(text, 0);
     for token in path.split('/').skip(1) {
         let token = token.replace("~1", "/").replace("~0", "~");
@@ -74,32 +83,36 @@ fn span(text: &str, path: &str) -> Option<(usize, usize)> {
 }
 
 /// `at`, past any white space.
-fn skip_space(text: &str, at: usize) -> usize {
-    let rest = &text[at..];
-    at + rest.len() - rest.trim_start().len()
+fn skip_space(text: &[u8], at: usize) -> usize {
+    at + rest(text, at)
+        .iter()
+        .take_while(|byte| byte.is_ascii_whitespace())
+        .count()
 }
 
 /// Where the JSON value starting at `at` ends.
-fn value_end(text: &str, at: usize) -> Option<usize> {
-    let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<IgnoredAny>();
+fn value_end(text: &[u8], at: usize) -> Option<usize> {
+    let mut values = serde_json::Deserializer::from_slice(rest(text, at)).into_iter::<IgnoredAny>();
     values.next()?.ok()?;
     Some(at + values.byte_offset())
 }
 
 /// Where the member `token` of the object or array starting at `at`
 /// starts.
-fn child(text: &str, at: usize, token: &str) -> Option<usize> {
-    let object = text[at..].starts_with('{');
+fn child(text: &[u8], at: usize, token: &str) -> Option<usize> {
+    let object = rest(text, at).starts_with(b"{");
     let mut index = 0usize;
     let mut next = at + 1;
     loop {
         let mut start = skip_space(text, next);
-        if text[start..].starts_with(['}', ']']) {
+        if matches!(rest(text, start).first(), Some(b'}' | b']')) {
             return None;
         }
         let found = if object {
             let end = value_end(text, start)?;
-            let key: String = serde_json::from_str(&text[start..end]).ok()?;
+            let key: String =
+                serde_json::from_slice(rest(text, start).get(..end - start).unwrap_or_default())
+                    .ok()?;
             // Past the colon.
             start = skip_space(text, skip_space(text, end) + 1);
             key == token
@@ -170,15 +183,16 @@ mod tests {
 
     #[test]
     fn spans_are_found_only_where_the_text_holds_them() {
-        assert_eq!(span("[1, 2]", "/1"), Some((4, 5)));
-        assert_eq!(span("[1, 2]", "/2"), None);
-        assert_eq!(span("{}", "/a"), None);
-        assert_eq!(span("{1: 2}", "/a"), None);
-        assert_eq!(span("{\"a\" 1}", "/a"), None);
-        assert_eq!(span("[1 2]", "/1"), None);
-        assert_eq!(span("[x, 1]", "/1"), None);
-        assert_eq!(span("{\"a", "/a"), None);
-        assert_eq!(span("", ""), None);
+        assert_eq!(span(b"[1, 2]", "/1"), Some((4, 5)));
+        assert_eq!(span(b"[1, 2]", "/2"), None);
+        assert_eq!(span(b"{}", "/a"), None);
+        assert_eq!(span(b"{1: 2}", "/a"), None);
+        assert_eq!(span(b"{\"a\" 1}", "/a"), None);
+        assert_eq!(span(b"[1 2]", "/1"), None);
+        assert_eq!(span(b"[x, 1]", "/1"), None);
+        assert_eq!(span(b"{\"a", "/a"), None);
+        assert_eq!(span(b"", ""), None);
+        assert_eq!(span(b"{\"a\"", "/a"), None);
     }
 
     #[test]
