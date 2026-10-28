@@ -20,6 +20,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod workflow;
+
 use panel_spec::hash::ContentHash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -179,6 +181,12 @@ impl CommandSpec {
         found
     }
 
+    /// The fields of the `command` item that declares it.
+    pub fn to_fields(&self) -> Map<String, Value> {
+        let value = serde_json::to_value(self).unwrap_or_default();
+        value.as_object().cloned().unwrap_or_default()
+    }
+
     /// What it is called: its title, else its program.
     pub fn label(&self) -> String {
         match self.title.trim() {
@@ -289,6 +297,12 @@ mod tests {
         let bare = CommandSpec::from_fields(&fields(json!({"argv": ["make"]}))).unwrap();
         assert_eq!(bare.category, CommandCategory::Check, "a check by default");
         assert_eq!(bare.label(), "make");
+        let back = CommandSpec::from_fields(&spec.to_fields()).unwrap();
+        assert_eq!(back, spec, "its fields declare it again");
+        assert!(
+            !bare.to_fields().contains_key("cwd"),
+            "what it leaves out stays out"
+        );
         let err = CommandSpec::from_fields(&fields(json!({"argv": []}))).unwrap_err();
         assert!(err.contains("no program"), "{err}");
         let err = CommandSpec::from_fields(&fields(json!({"argv": [""]}))).unwrap_err();

@@ -7,9 +7,15 @@
 //!   bound to its items (by kind, by key, through a selection of that
 //!   kind, or through a link to items of that kind) carries a pack that
 //!   edits them ([`editing`]);
-//! - every agent that makes items, and every agent a job that needs a panel
-//!   starts, can be started from a panel: a `ctl.invoke` names it, or a
-//!   `view.agent_status` is bound to it;
+//! - every agent that makes items has a button that starts it (a
+//!   `ctl.invoke` naming it) in a panel where those items are edited; any
+//!   other agent a job that needs a panel starts, and one whose items no
+//!   panel edits, can be started from some panel: a `ctl.invoke` names it,
+//!   or a `view.agent_status` is bound to it ([`agent_gap`]);
+//! - every command a job runs has a Run button: a `ctl.run` whose `command`
+//!   (or bound item) is the command item that runs it, found by what it
+//!   runs ([`crate::seed_commands::command_for`]); a command no item runs
+//!   can have none, and is said so ([`command_gaps`]);
 //! - every file the slice made is editable somewhere: a text file in
 //!   PolyWright's editor, any other in a panel whose spec names it as a
 //!   value (not inside a longer one, nor in a title or a description);
@@ -149,6 +155,28 @@ pub(crate) struct Subjects {
     /// The project's own kinds' field names, by kind; none for a kind
     /// whose schema names none, whose fields are unknown.
     pub(crate) fields: BTreeMap<String, BTreeSet<String>>,
+    /// The kinds each agent that makes items makes, by agent.
+    pub(crate) makes: BTreeMap<String, Vec<String>>,
+    /// The commands the jobs run: each job, the command as it gives it,
+    /// and the command item that runs it, when one does.
+    pub(crate) commands: Vec<(String, String, Option<String>)>,
+}
+
+/// The pack of a Run button.
+const RUN: &str = "ctl.run";
+
+/// What one panel reaches: the kinds it edits, the agents it can start,
+/// and the command items its Run buttons run.
+#[derive(Debug, Default)]
+struct Reach {
+    /// The kinds edited.
+    edited: BTreeSet<String>,
+    /// The agents started: by a button, or shown by their status.
+    started: BTreeSet<String>,
+    /// The agents a button starts.
+    invoked: BTreeSet<String>,
+    /// The command items run.
+    runs: BTreeSet<String>,
 }
 
 /// The component that draws a tile map, and the field it reads its cells
@@ -313,38 +341,39 @@ pub(crate) fn editing(catalog: &Catalog, instance: &ComponentInstance) -> bool {
     })
 }
 
-/// The kinds `spec` edits (its links' kinds by `links`), and the agents
-/// it can start.
-fn reach(
-    catalog: &Catalog,
-    spec: &PanelSpec,
-    links: &BTreeMap<(String, String), String>,
-) -> (BTreeSet<String>, BTreeSet<String>) {
-    let (mut edited, mut started) = (BTreeSet::new(), BTreeSet::new());
+/// The key an instance is bound to, when it is bound to one item by key.
+fn bound_key(instance: &ComponentInstance) -> Option<String> {
+    match &instance.bind.as_ref()?.source {
+        Source::Item(ItemRef::Key(key)) => Some(key.clone()),
+        _ => None,
+    }
+}
+
+/// What `spec` reaches: the kinds it edits (its links' kinds by
+/// `links`), the agents it can start, and the command items it runs (a
+/// Run button's `command`, else the item it is bound to).
+fn reach(catalog: &Catalog, spec: &PanelSpec, links: &BTreeMap<(String, String), String>) -> Reach {
+    let mut reach = Reach::default();
+    let (edited, started) = (&mut reach.edited, &mut reach.started);
     for instance in spec.header.iter().chain(&spec.components) {
         if editing(catalog, instance) {
             edited.extend(bound_kind(spec, instance, links));
         }
         for pack in instance.controllers.iter().filter(|pack| pack.id == INVOKE) {
-            started.extend(
-                pack.params
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            );
+            let agent = pack.param_str("agent").map(str::to_owned);
+            started.extend(agent.clone());
+            reach.invoked.extend(agent);
+        }
+        for pack in instance.controllers.iter().filter(|pack| pack.id == RUN) {
+            let command = pack.param_str("command").map(str::to_owned);
+            reach.runs.extend(command.or_else(|| bound_key(instance)));
         }
         if instance.component.as_deref() == Some(AGENT_STATUS) {
-            let agent = instance
-                .bind
-                .as_ref()
-                .and_then(|binding| match &binding.source {
-                    Source::Item(ItemRef::Key(key)) => key.rsplit('/').next().map(str::to_owned),
-                    _ => None,
-                });
-            started.extend(agent);
+            let key = bound_key(instance);
+            started.extend(key.and_then(|key| key.rsplit('/').next().map(str::to_owned)));
         }
     }
-    (edited, started)
+    reach
 }
 
 /// What the panels `specs` (each with its file's text) leave uncovered of
@@ -357,18 +386,23 @@ pub(crate) fn gaps(
 ) -> Vec<String> {
     let catalog = Catalog::builtin();
     let unshown = unshown(&catalog, subjects, specs);
-    let mut edited: BTreeSet<String> = BTreeSet::new();
-    let mut dispatched: BTreeSet<String> = BTreeSet::new();
-    let mut ids: BTreeSet<&str> = BTreeSet::new();
-    for (spec, _) in specs {
-        ids.insert(spec.panel_id.as_str());
-        let (kinds, agents) = reach(&catalog, spec, &subjects.links);
-        edited.extend(kinds);
-        dispatched.extend(agents);
-    }
+    let reaches: Vec<Reach> = specs
+        .iter()
+        .map(|(spec, _)| reach(&catalog, spec, &subjects.links))
+        .collect();
+    let ids: BTreeSet<&str> = specs
+        .iter()
+        .map(|(spec, _)| spec.panel_id.as_str())
+        .collect();
+    let edited: BTreeSet<&String> = reaches.iter().flat_map(|reach| &reach.edited).collect();
+    let dispatched: BTreeSet<&str> = reaches
+        .iter()
+        .flat_map(|reach| &reach.started)
+        .map(String::as_str)
+        .collect();
     let mut lines = Vec::new();
     for kind in &subjects.kinds {
-        if !edited.contains(kind.as_str()) {
+        if !edited.contains(kind) {
             lines.push(format!("The kind {kind} is edited in no panel."));
         }
     }
@@ -377,11 +411,10 @@ pub(crate) fn gaps(
         agents.extend(starts.iter().map(String::as_str));
     }
     let mut named = BTreeSet::new();
-    for agent in agents {
-        if named.insert(agent) && !dispatched.contains(agent) {
-            lines.push(format!("The agent {agent} can be started from no panel."));
-        }
+    for agent in agents.into_iter().filter(|agent| named.insert(*agent)) {
+        lines.extend(agent_gap(agent, subjects, &reaches, &dispatched));
     }
+    lines.extend(command_gaps(subjects, &reaches));
     let registry = MimeRegistry::builtin();
     let texts: Vec<&str> = specs.iter().map(|(_, text)| text.as_str()).collect();
     let mut listed = BTreeSet::new();
@@ -408,6 +441,59 @@ pub(crate) fn gaps(
                 crate::panels::join(panels)
             ),
         });
+    }
+    lines
+}
+
+/// The gap of `agent`, if it has one: an agent that makes items needs a
+/// button that starts it in a panel where they are edited (where none is,
+/// the kinds' own gaps say so); any other agent, a button or its status
+/// somewhere.
+fn agent_gap(
+    agent: &str,
+    subjects: &Subjects,
+    reaches: &[Reach],
+    dispatched: &BTreeSet<&str>,
+) -> Option<String> {
+    let makes = subjects.makes.get(agent).filter(|kinds| !kinds.is_empty());
+    if let Some(kinds) = makes {
+        let editing: Vec<&Reach> = reaches
+            .iter()
+            .filter(|reach| kinds.iter().any(|kind| reach.edited.contains(kind)))
+            .collect();
+        if !editing.is_empty() {
+            let started = editing.iter().any(|reach| reach.invoked.contains(agent));
+            return (!started).then(|| {
+                format!(
+                    "The agent {agent} makes {} items, but no panel where they are edited has \
+                     a button that starts it.",
+                    kinds.join(", ")
+                )
+            });
+        }
+    }
+    (!dispatched.contains(agent))
+        .then(|| format!("The agent {agent} can be started from no panel."))
+}
+
+/// The gaps of the commands the jobs run: each needs a Run button for the
+/// command item that runs it, and one no item runs can have none.
+fn command_gaps(subjects: &Subjects, reaches: &[Reach]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (job, text, item) in &subjects.commands {
+        let line = match item {
+            None => format!(
+                "The job {job} runs `{text}`, but no command item runs it, so no Run button \
+                 can: make a command item for it."
+            ),
+            Some(key) if !reaches.iter().any(|reach| reach.runs.contains(key)) => format!(
+                "The job {job} runs `{text}` ({key}), but no panel has a Run button for it."
+            ),
+            Some(_) => continue,
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
     }
     lines
 }
@@ -529,14 +615,29 @@ impl Service {
             let names = fields.flat_map(|fields| fields.keys().cloned());
             subjects.fields.insert(id, names.collect());
         }
+        let makers: Vec<_> = self
+            .project_specialists()
+            .into_iter()
+            .filter(|agent| !agent.produces.is_empty())
+            .collect();
+        let known = self.command_items();
+        let commands = jobs.jobs.iter().flat_map(|job| {
+            job.commands.iter().map(|text| {
+                let item = crate::seed_commands::command_for(text, &known);
+                (job.id.clone(), text.clone(), item)
+            })
+        });
         Subjects {
             kinds,
-            agents: self
-                .project_specialists()
-                .into_iter()
-                .filter(|agent| !agent.produces.is_empty())
-                .map(|agent| agent.id)
+            agents: makers.iter().map(|agent| agent.id.clone()).collect(),
+            makes: makers
+                .iter()
+                .map(|agent| {
+                    let kinds = agent.produces.iter().map(|made| made.kind.to_string());
+                    (agent.id.clone(), kinds.collect())
+                })
                 .collect(),
+            commands: commands.collect(),
             files,
             jobs: jobs
                 .jobs

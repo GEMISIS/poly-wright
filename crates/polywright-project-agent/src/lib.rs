@@ -107,6 +107,7 @@ mod retired;
 mod routing;
 mod scaffold_items;
 mod scene_media;
+mod seed_commands;
 mod selector;
 mod self_check;
 mod service;

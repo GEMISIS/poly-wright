@@ -248,6 +248,47 @@ fn a_designer_is_given_its_scope_and_its_storage() {
 }
 
 #[test]
+fn setting_up_a_designer_is_told_the_commands_made_items_first() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .begin_record(polywright_core::creation::CreationRecord::default());
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![polywright_core::project_map::WorkflowCommand {
+            stage: "test".to_string(),
+            command: "cargo test".to_string(),
+            source: String::new(),
+        }],
+        ..Default::default()
+    });
+    let mut designer = launch(PANEL_DESIGNER);
+    unit.service.designer_inputs(&mut designer);
+    let workflow = &designer.context[4].1;
+    assert!(
+        workflow.starts_with(crate::starting::NO_WORKFLOW),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("- command/test (Run tests): `cargo test` [check]"),
+        "{workflow}"
+    );
+    // Once set up, nothing is made; what there is is still told.
+    unit.service
+        .change_record(&mut |record| record.finished = true);
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![polywright_core::project_map::WorkflowCommand {
+            stage: "build".to_string(),
+            command: "cargo build".to_string(),
+            source: String::new(),
+        }],
+        ..Default::default()
+    });
+    let mut designer = launch(PANEL_DESIGNER);
+    unit.service.designer_inputs(&mut designer);
+    assert!(!designer.context[4].1.contains("command/build"));
+    assert_eq!(unit.service.command_items().len(), 1);
+}
+
+#[test]
 fn a_designer_may_create_each_new_panel_its_dispatch_names() {
     let unit = Rig::new(Vec::new()).unit();
     let mut designer = launch(PANEL_DESIGNER);

@@ -590,13 +590,16 @@ impl Service {
     }
 
     /// The project's `jobs` input for the panel designer: its jobs, then
-    /// its real items; `None` before the jobs were worked out.
+    /// its real items but its commands; `None` before the jobs were
+    /// worked out.
     pub(crate) fn jobs_input(&self) -> Option<String> {
         let jobs = self.store.load_jobs().ok().flatten()?;
         let items = self.store.load_all_items().unwrap_or_default();
         let mut text = format!("Jobs:\n{}", jobs.text());
         let lines: Vec<String> = items
             .iter()
+            // Commands are told in `workflow`, with what they run.
+            .filter(|item| item.kind.as_str() != polywright_core::kind::COMMAND)
             .take(MAX_ITEMS)
             .map(|item| {
                 let parts: Vec<&str> = item.parts.iter().map(|part| part.slot.as_str()).collect();
