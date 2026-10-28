@@ -364,8 +364,7 @@ fn files_seen_on_disk_reach_the_store_and_the_workspace() {
         panels: ["brand-assets".to_owned()].into(),
         workspace: true,
         records: vec![".polywright/items/brand_asset/shore.yaml".into()],
-        files: Vec::new(),
-        polled: false,
+        ..Seen::default()
     };
     // The workspace is as last shown, so nothing new is sent for it.
     service.panel_files_seen(seen.clone());
@@ -996,4 +995,66 @@ fn a_resolve_looks_at_the_files_at_most_every_so_often() {
     });
     wait_for(&unit, "the slices", slices);
     assert!(!host.files_due(), "not looked at again");
+}
+
+#[test]
+fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
+    use polywright_core::TaskId;
+    use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+
+    let unit = brand_unit();
+    let service = &unit.service;
+    let task = TaskRecord {
+        id: TaskId("task_1".to_owned()),
+        conversation: None,
+        specialist: "coder".to_owned(),
+        title: "Wire the hop".to_owned(),
+        instructions: "Make it hop".to_owned(),
+        constraints: vec![],
+        workdir: std::path::PathBuf::from("/work"),
+        branch: None,
+        base: None,
+        created_at: chrono::Utc::now(),
+        status: TaskStatus::Running { stage: None },
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    };
+    unit.rig.store.inner.save_task(&task).unwrap();
+    let tasks = Binding::new(Source::Items {
+        kind: "task".to_owned(),
+        filter: Map::new(),
+    });
+    let state = ViewState::default();
+    service.panel(PanelCommand::Resolve {
+        panel: "brand-assets".to_owned(),
+        requests: vec![request(tasks, &state)],
+    });
+    let got = wait_for(&unit, "the tasks", slices);
+    let ModelSlice::Collection { items } = &got[0].1 else {
+        panic!("{:?}", got[0].1)
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].key, "task/task_1");
+    assert_eq!(items[0].fields["title"], "Wire the hop");
+    // A task's record changing on disk pushes the slice again.
+    let renamed = TaskRecord {
+        title: "Wire the stomp".to_owned(),
+        ..task
+    };
+    unit.rig.store.inner.save_task(&renamed).unwrap();
+    service.panel_files_seen(Seen {
+        core: vec!["task/task_1".to_owned()],
+        ..Seen::default()
+    });
+    let again = wait_for(&unit, "the tasks again", slices);
+    let ModelSlice::Collection { items } = &again[0].1 else {
+        panic!("{:?}", again[0].1)
+    };
+    assert_eq!(items[0].fields["title"], "Wire the stomp");
 }

@@ -96,6 +96,14 @@ fn paths_are_sorted_into_panels_the_workspace_and_records() {
             PathBuf::from(".polywright/kinds/note.yaml")
         ]
     );
+    // Tasks and agents, which panels read as items, each once.
+    let core = seen_of(&[
+        ".polywright/tasks/task_1.json",
+        ".polywright/tasks/task_1.json",
+        ".polywright/agents/coder.toml",
+        ".polywright/tasks/notes.txt",
+    ]);
+    assert_eq!(core.core, ["task/task_1", "agent/coder"]);
     assert!(seen_of(&[".polywright", ".git/HEAD", "web/node_modules/x.js"]).is_empty());
     assert_eq!(
         seen_of(&["README.md", "art/a.png"]).files,

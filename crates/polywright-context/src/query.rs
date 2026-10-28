@@ -6,7 +6,7 @@
 //! | Source | Resolves to |
 //! |---|---|
 //! | `item` | the item (following a tombstone to its survivor), or one of its files with `asset` |
-//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's |
+//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's, read kind by kind |
 //! | `linked` | the items `from` links through `link`; when its kind has no such link, the items linking to it through one of that name |
 //! | `field` | one field's value |
 //! | `log` | mutation log entries, newest first |
@@ -223,13 +223,27 @@ impl Resolver<'_> {
                     return Err(unresolvable(format!("there is no kind {kind:?}"))
                         .suggest(panel_spec::suggest::near_owned(kind, &ids)));
                 }
-                let items = self
-                    .all()?
-                    .into_iter()
-                    .filter(|i| self.catalog.is_a(i.kind.as_str(), kind))
-                    .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
-                    .map(|i| self.slice(&i))
-                    .collect();
+                // Kind by kind, so a backend that projects a core kind
+                // (tasks, agents) answers for it without listing it with
+                // every item.
+                let mut items = Vec::new();
+                for def in self.catalog.kinds() {
+                    if !self.catalog.is_a(def.id.as_str(), kind) {
+                        continue;
+                    }
+                    let records = self
+                        .store
+                        .backend()
+                        .load_items(&def.id)
+                        .map_err(|e| unresolvable(e.to_string()))?;
+                    items.extend(
+                        records
+                            .iter()
+                            .filter(|i| i.tombstone.is_none())
+                            .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
+                            .map(|i| self.slice(i)),
+                    );
+                }
                 Ok(ModelSlice::Collection { items })
             }
             Source::Linked { from, link } => {

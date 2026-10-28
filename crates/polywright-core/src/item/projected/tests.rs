@@ -498,3 +498,62 @@ fn reading_everything_as_items_stops_at_what_could_not_be_read() {
         );
     }
 }
+
+#[test]
+fn with_core_reads_projected_kinds_and_forwards_the_rest() {
+    use polywright_context::testing::Seed;
+
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    fs.save_task(&task("task_1")).unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin());
+    let task_kind = KindId::new(kind::TASK).unwrap();
+    let tasks = core.load_items(&task_kind).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].fields["title"], "Task task_1");
+    let key = ItemKey::parse("task/task_1").unwrap();
+    assert_eq!(core.load_item(&key).unwrap().unwrap().id.0, "task_1");
+    let missing = ItemKey::parse("task/task_2").unwrap();
+    assert!(core.load_item(&missing).unwrap().is_none());
+    // A task can be shown, not written or removed.
+    let refused = core.save_item(&tasks[0]).unwrap_err().to_string();
+    assert!(
+        refused.contains("PolyWright keeps each task itself"),
+        "{refused}"
+    );
+    assert!(core.remove_item(&key).is_err());
+    // Any other kind is the store's own.
+    let note = KindDef::new(KindId::new("note").unwrap(), "Note");
+    core.save_kind(&note).unwrap();
+    assert_eq!(core.load_kinds().unwrap().len(), 1);
+    let mut record = ItemRecord::new(note.id.clone(), crate::ItemId("one".to_owned()));
+    record.fields.insert("title".to_owned(), json!("One"));
+    core.save_item(&record).unwrap();
+    assert_eq!(core.load_items(&note.id).unwrap().len(), 1);
+    assert!(core.load_item(&record.key()).unwrap().is_some());
+    // Listing everything is the store's own: nothing projected.
+    assert_eq!(core.load_all_items().unwrap().len(), 1);
+    core.remove_item(&record.key()).unwrap();
+    assert!(core.load_item(&record.key()).unwrap().is_none());
+    core.remove_kind(&note.id).unwrap();
+    assert!(core.load_kinds().unwrap().is_empty());
+    let bytes = b"blob";
+    let sha = sha256_hex(bytes);
+    core.put_blob(&sha, bytes).unwrap();
+    assert_eq!(core.load_blob(&sha).unwrap().unwrap(), bytes);
+    let mut rows = toml::Table::new();
+    rows.insert("x".to_owned(), toml::Value::Integer(1));
+    core.save_mime_rows(&rows).unwrap();
+    assert_eq!(core.load_mime_rows().unwrap(), rows);
+    assert_eq!(core.project_root(), store.project_root());
+    // A projected kind that cannot be read is an error.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "tasks",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin());
+    assert!(core.load_items(&task_kind).is_err());
+    assert!(core.load_item(&key).is_err());
+}
