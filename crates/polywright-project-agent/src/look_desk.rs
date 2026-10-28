@@ -119,6 +119,16 @@ impl LookVerdict {
     }
 }
 
+/// What blocks the panel `id` in the workspace at `work` that its writer
+/// has not repaired: the problems of a [repair](Judged::Repair) verdict on
+/// the very file the panel is now, `text`. `None` when its look found
+/// nothing blocking, or the panel was written again since.
+pub(crate) fn unrepaired(work: &Path, id: &str, text: &str) -> Option<Vec<String>> {
+    let verdict = read_verdict(work, id)?;
+    (verdict.judged == Judged::Repair && verdict.hash == panel_hash(text))
+        .then_some(verdict.problems)
+}
+
 /// What a waiting check learned about its panel's look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Looked {

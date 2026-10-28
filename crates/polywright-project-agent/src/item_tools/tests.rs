@@ -50,6 +50,17 @@ internal = true
 fields = { type = "object", properties = { title = { type = "string" } } }
 "#,
         r#"
+id = "level"
+name = "Level"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[parts]]
+name = "tilemap"
+accepts = ["application/json"]
+[layout]
+folder = "levels"
+file = "{id}-{slot}.{ext}"
+"#,
+        r#"
 id = "odd"
 name = "Odd"
 [[parts]]
@@ -99,6 +110,27 @@ fn text(slot: &str, content: &str) -> Option<ItemText> {
 
 fn load(unit: &Unit, text: &str) -> ItemRecord {
     unit.service.store.load_item(&key(text)).unwrap().unwrap()
+}
+
+#[test]
+fn a_data_part_is_saved_as_the_type_its_slot_takes() {
+    // A level's tile map is JSON: written as markdown, the slot refused it
+    // and the whole level went unsaved.
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Pondside"})),
+            text: text("tilemap", "{\"rows\": [\"..P..\"]}"),
+            ..saving("level", "pondside")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Made level/pondside. Its tilemap is levels/pondside-tilemap.json."
+    );
+    let level = load(&unit, "level/pondside");
+    assert_eq!(level.parts[0].blob.mime_type.as_str(), "application/json");
 }
 
 #[test]

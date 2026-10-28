@@ -404,6 +404,7 @@ impl crate::store::ItemStore for Failing {
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("items")?;
         self.inner.load_all_items()
     }
     fn write_item(
@@ -595,4 +596,35 @@ fn with_core_reads_projected_kinds_and_forwards_the_rest() {
     let core = WithCore::new(failing, MimeRegistry::builtin());
     assert!(core.load_items(&task_kind).is_err());
     assert!(core.load_item(&key).is_err());
+}
+
+#[test]
+fn listing_core_lists_the_projected_items_after_the_stores_own() {
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    fs.save_task(&task("task_1")).unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin()).listing_core();
+    let keys: Vec<String> = core
+        .load_all_items()
+        .unwrap()
+        .iter()
+        .map(|item| item.key().to_string())
+        .collect();
+    assert_eq!(keys, ["task/task_1"]);
+    // A projected kind that cannot be read fails the listing.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "tasks",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
+    assert!(core.load_all_items().is_err());
+    // So does the store's own.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "items",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
+    assert!(core.load_all_items().is_err());
 }

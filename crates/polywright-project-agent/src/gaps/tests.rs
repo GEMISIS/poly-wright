@@ -369,8 +369,32 @@ fn a_part_no_bound_component_can_show_is_a_gap() {
     // level hasn't. The tiles show in the gallery; the hero's sprite in
     // the canvas, through a named binding; its index nowhere a component
     // can show it.
+    // A map reading the level's JSON layout through `part` reads its
+    // cells, and shows the layout.
     assert_eq!(
         unshown_of(&hop(), LEVELS),
+        [
+            "The character's index part (application/json) is shown in no panel: no component \
+             that shows it is bound to it.",
+        ]
+    );
+    let props = LEVELS
+        .replace(
+            "bind: { item: $level, part: layout }",
+            "bind: { item: $level }",
+        )
+        .replace(
+            "props: { tiles_via_link: tileset, tile_asset: tiles }",
+            "props: { tiles_via_link: tileset, part: layout }",
+        );
+    assert_eq!(unshown_of(&hop(), &props).len(), 1, "a prop of its own too");
+    // With no part, no field and no file, it draws nothing of the level.
+    let bare = LEVELS.replace(
+        "bind: { item: $level, part: layout }",
+        "bind: { item: $level }",
+    );
+    assert_eq!(
+        unshown_of(&hop(), &bare),
         [
             "The level's tile map (map in lay-out-levels) reads its cells from the field cells, \
              which a level hasn't: it draws no level's layout.",
@@ -379,6 +403,25 @@ fn a_part_no_bound_component_can_show_is_a_gap() {
             "The level's layout part (application/json) is shown in no panel: no component that \
              shows it is bound to it.",
         ]
+    );
+    // A part a tile map names that holds no JSON is not shown by it.
+    let mut pictures = hop();
+    pictures.parts.insert(
+        "level".into(),
+        vec![("layout".into(), vec!["image/png".into()])],
+    );
+    let found = unshown_of(&pictures, LEVELS);
+    assert!(
+        found.iter().any(|line| line.contains("layout part")),
+        "{found:?}"
+    );
+    // An item whose part holds no file is a gap, however a panel shows it.
+    let mut empty = hop();
+    empty.empty = vec![("level/forest".into(), "layout".into())];
+    let found = unshown_of(&empty, LEVELS);
+    assert!(
+        found.contains(&"level/forest has no layout file.".to_string()),
+        "{found:?}"
     );
     // A map reading a field the level has, from its binding or its props,
     // or bound to one of its files, reads its cells.
@@ -550,5 +593,21 @@ fn a_projects_subjects_name_what_its_agents_make_and_its_jobs_run() {
             ),
             ("check".into(), "a | b".into(), None),
         ]
+    );
+}
+
+#[test]
+fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    crate::tests::kinds::with_story(&rig);
+    let unit = rig.unit();
+    let empty = unit.service.subjects(None).empty;
+    assert!(
+        empty.contains(&("shot/opening".to_string(), "frame".to_string())),
+        "{empty:?}"
+    );
+    assert!(
+        !empty.iter().any(|(item, _)| item == "character/mira"),
+        "Mira's sheet holds her picture: {empty:?}"
     );
 }

@@ -93,6 +93,10 @@ pub(crate) enum Work {
     Code,
     /// Make its media piece at this place in the plan.
     Media(usize),
+    /// Make one of the files of the media piece at this place in the plan:
+    /// the first number of the second, from one, for an agent that makes
+    /// one picture a run ([`fanned`]).
+    MediaPiece(usize, u32, u32),
     /// Join the pieces up.
     Wire,
     /// Run its commands once.
@@ -143,6 +147,75 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
         pieces.push(piece(format!("{SLICE_PART}smoke"), 3, Work::Smoke));
     }
     pieces
+}
+
+/// `pieces` with each media piece that `fan` says makes its files one a
+/// run (a count of them) as that many pieces, one a file, in its wave:
+/// `slice_media_3_1` to `slice_media_3_6` for six tiles drawn one at a time.
+pub(crate) fn fanned(pieces: Vec<Piece>, fan: &dyn Fn(usize) -> Option<u32>) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for piece in pieces {
+        let Work::Media(at) = piece.work else {
+            out.push(piece);
+            continue;
+        };
+        let Some(count) = fan(at) else {
+            out.push(piece);
+            continue;
+        };
+        out.extend((1..=count).map(|index| Piece {
+            part: format!("{}_{index}", piece.part),
+            wave: piece.wave,
+            work: Work::MediaPiece(at, index, count),
+        }));
+    }
+    out
+}
+
+/// Whether the agent's `graph` makes one picture a run: one stage writes
+/// pictures, declaring at most one, nothing comes after it, and no stage
+/// fans out. Such an agent asked for six tiles makes one.
+pub(crate) fn draws_one_picture(graph: &serde_json::Value) -> bool {
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let needs = crate::repair::stage_needs(graph, &registry);
+    let pictures = |pattern: &String| pattern.starts_with("image/");
+    let drawing: Vec<&str> = needs
+        .iter()
+        .filter(|need| need.writes.iter().any(pictures))
+        .map(|need| need.stage.as_str())
+        .collect();
+    let [stage] = drawing.as_slice() else {
+        return false;
+    };
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    let mut fans = false;
+    let mut declared = 0;
+    for each in stages {
+        fans |= each["mode"].get("fan_out").is_some();
+        if each["name"] == *stage {
+            let artifacts = each["output"]["artifacts"].as_array().into_iter().flatten();
+            declared = artifacts
+                .filter(|artifact| {
+                    artifact["mime_type"]
+                        .as_str()
+                        .is_some_and(|m| m.starts_with("image/"))
+                })
+                .count();
+        }
+    }
+    let edges = graph["edges"].as_array().into_iter().flatten();
+    let onward = edges.into_iter().any(|edge| edge["from"] == *stage);
+    !fans && !onward && declared <= 1
+}
+
+/// What one run of a media piece made one file a run is told: which of
+/// the `count` files it makes.
+pub(crate) fn one_of(slot: &str, index: u32, count: u32) -> String {
+    format!(
+        "\n\nIt fills the item's {slot} part, which keeps one file per piece. This run makes \
+         piece {index} of {count}, and only it: one file on its own (when the pieces are named \
+         above, the one named {index}th), never one picture of them all."
+    )
 }
 
 /// What the slice's code task is told of its items' parts no other agent
@@ -461,8 +534,11 @@ impl Service {
         };
         let commands = self.smoke_commands(&plan);
         let pieces = pieces(&plan, !commands.is_empty());
+        let pieces = fanned(pieces, &|at| self.fan_count(&plan.media[at]));
         let held = |piece: &Piece| match piece.work {
-            Work::Media(at) => self.agent_starting(&plan.media[at].agent),
+            Work::Media(at) | Work::MediaPiece(at, _, _) => {
+                self.agent_starting(&plan.media[at].agent)
+            }
             _ => false,
         };
         match step(&pieces, record, &held) {
@@ -501,7 +577,10 @@ impl Service {
                 let brief = code_brief(plan, commands, &self.laid_out_parts(plan));
                 self.start_coder((&piece.part, true), "Slice: code", brief, plan)
             }
-            Work::Media(at) => self.start_media(&piece.part, &plan.media[at]),
+            Work::Media(at) => self.start_media(&piece.part, &plan.media[at], None),
+            Work::MediaPiece(at, index, count) => {
+                self.start_media(&piece.part, &plan.media[at], Some((index, count)))
+            }
             Work::Wire => {
                 let task = format!(
                     "Wire the project's slice together: {}\n\nWhat the slice made:\n{}",
@@ -580,8 +659,14 @@ impl Service {
     }
 
     /// Start the agent that makes `media`, cheaply, on its item, as
-    /// `part`. Err says why it could not start.
-    fn start_media(self: &Arc<Self>, part: &str, media: &SliceMedia) -> Result<(), String> {
+    /// `part`: all of it, or the one file of it `one` names (its place, of
+    /// how many). Err says why it could not start.
+    fn start_media(
+        self: &Arc<Self>,
+        part: &str,
+        media: &SliceMedia,
+        one: Option<(u32, u32)>,
+    ) -> Result<(), String> {
         let agent = self
             .project_specialist(&media.agent)
             .ok_or_else(|| self.no_agent(&media.agent))?;
@@ -618,7 +703,12 @@ impl Service {
         });
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
-        if let Some(slot) = args.slot.clone() {
+        if let (Some(slot), Some((index, count))) = (args.slot.clone(), one) {
+            args.task.push_str(&one_of(&slot, index, count));
+            args.acceptance.push(format!(
+                "One file in the item's {slot} part: piece {index} of {count}"
+            ));
+        } else if let Some(slot) = args.slot.clone() {
             args.count = self.piece_count(media, &slot);
             args.task.push_str(&fills(&slot, args.count));
             if let Some(count) = args.count {
@@ -642,6 +732,15 @@ impl Service {
         let pictures = part.accepts.iter().any(|mime| mime.starts_with("image/"));
         let pieces = part.many && pictures && part.animation.is_none();
         (pieces && media.units > 1).then_some(media.units)
+    }
+
+    /// How many runs `media` takes, one a file, when its agent makes one
+    /// picture a run ([`draws_one_picture`]) and it asks for more
+    /// ([`Self::piece_count`]); `None` when one run makes them all.
+    pub(crate) fn fan_count(&self, media: &SliceMedia) -> Option<u32> {
+        let count = self.piece_count(media, media.slot.trim())?;
+        let agent = self.project_specialist(&media.agent)?;
+        draws_one_picture(&agent.graph).then_some(count)
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it
@@ -762,4 +861,4 @@ pub(crate) fn fills(slot: &str, count: Option<u32>) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

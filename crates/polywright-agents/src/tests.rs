@@ -3039,7 +3039,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         "the exact edit that fixes it",
         "`rounds_left` says how many rounds of fixes you have left",
         "items__look_panel",
-        "write once more; polish never holds it back",
+        "`required` changes come before submitting",
+        "check each is fixed; polish never holds it back",
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
     }
@@ -3083,6 +3084,8 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
         "A `$name` with no `selections` entry is an error.",
         "never an item key",
         "`suggestions`: the exact edit that fixes it",
+        "Quote every string that holds `: `",
+        "its `columns` start with the kind's title",
     ] {
         assert!(guide.contains(syntax), "{syntax}");
     }

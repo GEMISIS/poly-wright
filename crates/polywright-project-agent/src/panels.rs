@@ -59,6 +59,11 @@ pub(crate) const RAN_OUT: &str = "its writer ran out of replies before submittin
 pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWright's look of \
     its screenshot noted these, and they didn't hold it back):";
 
+/// What the summary says before what a panel's look found blocking it that
+/// its writer submitted without repairing.
+pub(crate) const UNREPAIRED: &str = "Added unrepaired (its writer submitted it without the \
+    changes its look asked for; ask the panel designer to make them):";
+
 /// What a designer task's run came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Gathered {
@@ -70,6 +75,10 @@ pub(crate) struct Gathered {
     /// What the look found would only polish each panel added, by id
     /// ([`crate::panel_look`]): said in the summary, for a later pass.
     pub(crate) polish: BTreeMap<String, Vec<String>>,
+    /// What the look found blocking each panel added that its writer
+    /// submitted unrepaired, by id: the panel works, and is flagged in the
+    /// summary with what is still to fix.
+    pub(crate) unrepaired: BTreeMap<String, Vec<String>>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
     /// The panels written that could not be used: their id, and why.
@@ -143,6 +152,9 @@ impl Service {
                     if !polish.is_empty() {
                         gathered.polish.insert(id.clone(), polish);
                     }
+                    if let Some(blocking) = self.unrepaired(&workspace.dir, &id) {
+                        gathered.unrepaired.insert(id.clone(), blocking);
+                    }
                     gathered.added.push((id, title));
                 }
                 Err(why) => gathered.refused.push((id, why)),
@@ -164,15 +176,29 @@ impl Service {
         Some(gathered)
     }
 
-    /// The title of the panel `id` written in the workspace at `work`, when
-    /// it reads as a panel named after its file and its spec checks against
-    /// the catalog and the project's model; why not otherwise.
-    pub(crate) fn checked_panel(&self, work: &Path, id: &str) -> Result<String, String> {
+    /// What the look at the panel `id` written in the workspace at `work`
+    /// found blocking it that its writer left as it was
+    /// ([`crate::look_desk::unrepaired`]).
+    fn unrepaired(&self, work: &Path, id: &str) -> Option<Vec<String>> {
+        let text = std::fs::read_to_string(self.panel_file(work, id)).unwrap_or_default();
+        crate::look_desk::unrepaired(work, id, &text)
+    }
+
+    /// The file of the panel `id` written in the workspace at `work`:
+    /// committed, else kept on this machine; committed when it is neither.
+    fn panel_file(&self, work: &Path, id: &str) -> std::path::PathBuf {
         let storage = [PanelStorage::Committed, PanelStorage::Local]
             .into_iter()
             .find(|storage| panel::panel_path(work, *storage, id).is_file())
             .unwrap_or_default();
-        let path = panel::panel_path(work, storage, id);
+        panel::panel_path(work, storage, id)
+    }
+
+    /// The title of the panel `id` written in the workspace at `work`, when
+    /// it reads as a panel named after its file and its spec checks against
+    /// the catalog and the project's model; why not otherwise.
+    pub(crate) fn checked_panel(&self, work: &Path, id: &str) -> Result<String, String> {
+        let path = self.panel_file(work, id);
         let file = panel::read_panel(&path, id).map_err(|error| error.to_string())?;
         // Read just now: gone since, it reads as an empty spec, refused below.
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -249,6 +275,14 @@ impl Gathered {
             .collect();
         if !polish.is_empty() {
             parts.push(format!("{POLISH}\n{}", polish.join("\n")));
+        }
+        let unrepaired: Vec<String> = self
+            .unrepaired
+            .iter()
+            .flat_map(|(id, notes)| notes.iter().map(move |note| format!("- {id}: {note}")))
+            .collect();
+        if !unrepaired.is_empty() {
+            parts.push(format!("{UNREPAIRED}\n{}", unrepaired.join("\n")));
         }
         let mut missing: Vec<String> = self
             .refused

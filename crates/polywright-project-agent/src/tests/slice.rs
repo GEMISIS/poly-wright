@@ -288,6 +288,14 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         "{given}"
     );
     assert!(given.contains("Real items:\n- enemy/slime"), "{given}");
+    // The slime's sprite, which its missing agent never made, is drawn
+    // since: a part with no file would be a gap.
+    let mut drawn = h.rig.store.inner.load_item(&slime).unwrap().unwrap();
+    let sprite = "art/slime.png";
+    drawn
+        .parts
+        .push(super::kinds::part("sprite", sprite, "image/png", b"png"));
+    h.rig.store.inner.save_item(&drawn).unwrap();
     design(
         &mut h,
         &designer,
@@ -657,6 +665,52 @@ fn a_slice_s_pieces_for_a_slot_of_many_pictures_are_counted_in_the_brief_and_the
 }
 
 #[test]
+fn six_tiles_from_an_agent_that_draws_one_picture_a_run_are_six_runs() {
+    let (mut h, _, planner) = planning("autonomous");
+    let mut artist = super::routing::mine("artist", Vec::new(), false);
+    artist.graph = crate::slice_build::tests::one_picture(|_| {});
+    artist.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("enemy").unwrap(),
+        slot: Some("sprite".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&artist).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let mut kinds = h.rig.store.inner.load_kinds().unwrap();
+    let enemy = kinds.iter_mut().find(|kind| kind.id.as_str() == "enemy");
+    enemy.unwrap().parts[0].many = true;
+    for kind in &kinds {
+        h.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let mut plan: Value = serde_json::from_str(&slice()).unwrap();
+    plan["media"][0]["agent"] = json!("artist");
+    plan["media"][0]["units"] = json!(6);
+    plan["code"] = json!([]);
+    plan["wire"] = json!("");
+    plan["checks"] = json!([]);
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let mut told = Vec::new();
+    for at in 0..6 {
+        let run = h.task_started();
+        let request = started(&h, &run);
+        assert_eq!(request.specialist, "artist", "run {at}");
+        let tasks = h.rig.store.inner.load_tasks().unwrap();
+        let record = tasks.into_iter().find(|task| task.id == run).unwrap();
+        let landing = record.landing.unwrap().items.unwrap();
+        // Each lands in the same slot, and none counts six of its own.
+        assert_eq!(
+            (landing.slot.as_deref(), landing.count),
+            (Some("sprite"), None)
+        );
+        told.push(request.acceptance[0].clone());
+    }
+    told.sort();
+    assert_eq!(told[0], "One file in the item's sprite part: piece 1 of 6");
+    assert_eq!(told[5], "One file in the item's sprite part: piece 6 of 6");
+    h.stop();
+}
+
+#[test]
 fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     use polywright_core::kind::animation::AnimationSpec;
     let rig = Rig::new(Vec::new());
@@ -689,6 +743,10 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
         None
     );
     assert_eq!(unit.service.piece_count(&media("ghost/x", 6), &slot), None);
+    // Many, but by an agent the project hasn't: no runs to fan out to.
+    let mut unknown = media("shot/opening", 6);
+    unknown.slot = slot.clone();
+    assert_eq!(unit.service.fan_count(&unknown), None);
     assert_eq!(unit.service.piece_count(&media("opening", 6), &slot), None);
     // An animation's frames are no pieces.
     boards.parts[many].animation = Some(AnimationSpec {

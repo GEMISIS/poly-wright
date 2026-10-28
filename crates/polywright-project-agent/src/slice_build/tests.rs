@@ -261,3 +261,74 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
     let odd = vec![model("meta", "muse-spark-1.3", true, tokens("1", "free"))];
     assert_eq!(cost(1, &[], &odd).unknown, ["1 coder tasks"]);
 }
+
+/// An artist's graph: a brief, then one picture drawn from it, with the
+/// edges and stages `edit` adds.
+pub(crate) fn one_picture(edit: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
+    let mut graph = serde_json::json!({
+        "entry": "brief",
+        "edges": [{"from": "brief", "to": "sprite"}],
+        "stages": [
+            {"name": "brief", "tools": ["context_write"]},
+            {"name": "sprite", "mode": "output", "tools": ["submit_output"],
+             "require_output": true, "allow_complete": true,
+             "model": {"models": [{"model": "brush-1"}]},
+             "output": {"artifacts": [{"name": "sprite", "mime_type": "image/*", "required": true}]},
+             "output_routing": {"image/*": "sprites"}}
+        ]
+    });
+    edit(&mut graph);
+    graph
+}
+
+#[test]
+fn an_agent_that_draws_one_picture_a_run_is_told_apart() {
+    assert!(draws_one_picture(&one_picture(|_| {})));
+    // A stage after the drawing (keeping, redrawing) draws more.
+    assert!(!draws_one_picture(&one_picture(|graph| {
+        graph["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"from": "sprite", "to": "brief"}));
+    })));
+    // A fan-out draws as many as it is given.
+    assert!(!draws_one_picture(&one_picture(|graph| {
+        graph["stages"][0]["mode"] = serde_json::json!({"fan_out": {"stage": "sprite"}});
+    })));
+    // Two pictures declared, or two stages drawing, or none.
+    assert!(!draws_one_picture(&one_picture(|graph| {
+        let artifact = graph["stages"][1]["output"]["artifacts"][0].clone();
+        graph["stages"][1]["output"]["artifacts"]
+            .as_array_mut()
+            .unwrap()
+            .push(artifact);
+    })));
+    assert!(!draws_one_picture(&one_picture(|graph| {
+        let mut again = graph["stages"][1].clone();
+        again["name"] = serde_json::json!("again");
+        graph["stages"].as_array_mut().unwrap().push(again);
+    })));
+    assert!(!draws_one_picture(&serde_json::json!({"stages": []})));
+}
+
+#[test]
+fn a_media_piece_made_one_file_a_run_is_that_many_pieces() {
+    let mut two = plan();
+    two.media.push(SliceMedia::default());
+    let all = fanned(pieces(&two, false), &|at| (at == 1).then_some(3));
+    assert_eq!(
+        parts(&all),
+        [
+            "slice_items",
+            "slice_code",
+            "slice_media_0",
+            "slice_media_1_1",
+            "slice_media_1_2",
+            "slice_media_1_3"
+        ]
+    );
+    assert_eq!(all[4].work, Work::MediaPiece(1, 2, 3));
+    assert!(all[3..].iter().all(|piece| piece.wave == 1));
+    let told = one_of("tiles", 2, 3);
+    assert!(told.contains("piece 2 of 3, and only it"), "{told}");
+}

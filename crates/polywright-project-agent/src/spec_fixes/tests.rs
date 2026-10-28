@@ -193,6 +193,24 @@ fn a_selection_and_a_binding_written_wrong_are_shown_how_they_go() {
 }
 
 #[test]
+fn a_string_with_a_colon_left_unquoted_is_told_to_quote_it() {
+    let unquoted = "panel_id: p\ntitle: P\ndescription: Levels: pick one\nlayout: main\n";
+    let error = parse_error(unquoted);
+    let fix = suggestion(None, error.clone()).unwrap_or_else(|| panic!("{error}"));
+    assert!(fix.contains("line 3"), "{fix}");
+    assert!(fix.contains("double quotes"), "{fix}");
+    // The panel file's own reading says it in its own words: the same fix.
+    let file = polywright_core::panel::from_text(unquoted).unwrap_err();
+    let error = PanelError::new(ErrorCode::ParseError, file.to_string());
+    let fix = suggestion(None, error.clone()).unwrap_or_else(|| panic!("{error}"));
+    assert!(fix.contains("line 3"), "{fix}");
+    // Said with no line, it still says to quote it.
+    let bare = PanelError::new(ErrorCode::ParseError, "mapping values are not allowed");
+    let fix = suggestion(None, bare).unwrap();
+    assert!(fix.starts_with("a value"), "{fix}");
+}
+
+#[test]
 fn rounds_are_counted_per_panel_and_say_what_is_left() {
     let staged = tempfile::tempdir().unwrap();
     let rounds = Rounds::new(staged.path());

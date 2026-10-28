@@ -12,6 +12,9 @@ use polywright_context::testing::Seed;
 use polywright_context::{Actor, Origin, RunScope};
 use serde_json::{Value, json};
 
+use polywright_context::backend::FsItems;
+use polywright_core::store::{FsStateStore, StateStore};
+
 use super::*;
 
 /// The fixture's kinds.
@@ -252,10 +255,54 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
     );
     assert_eq!(graph["stages"][2]["tools"], json!(["submit_output"]));
     assert_eq!(graph["tool_permissions"]["items__read_item"], "allow");
+    // A stage that names the store's tools it uses keeps only those the
+    // run was granted, and gets no others.
+    let mut planned = json!({
+        "stages": [
+            {"name": "plan", "tools": ["read_file", "items__find_items", "items__write_panel_spec"]},
+            {"name": "write", "tools": ["submit_output"]}
+        ]
+    });
+    with_context_tools(&mut planned, Path::new("/bin/pw"), &site, Access::Read);
+    assert_eq!(
+        planned["stages"][0]["tools"],
+        json!(["read_file", "items__find_items"])
+    );
+    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 6);
     // A second server goes beside the first.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
     assert_eq!(tool_specs(Access::Slice).len(), 7);
+}
+
+#[test]
+fn the_panel_designers_planner_only_reads_and_its_writers_write() {
+    let catalog = polywright_agents::catalog();
+    let designer = catalog.specialist(crate::panels::PANEL_DESIGNER).unwrap();
+    let mut graph = designer.graph.clone();
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
+    let tools = |name: &str| -> Vec<String> {
+        let stages = graph["stages"].as_array().unwrap();
+        let stage = stages.iter().find(|stage| stage["name"] == name).unwrap();
+        let tools = stage["tools"].as_array().unwrap().iter();
+        tools
+            .map(|tool| tool.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let plan = tools("plan");
+    assert!(plan.contains(&tool_name("find_items")), "{plan:?}");
+    assert!(!plan.contains(&tool_name("write_panel_spec")), "{plan:?}");
+    assert!(!plan.contains(&tool_name(LOOK_TOOL)), "{plan:?}");
+    let writer = tools("write_panel");
+    assert!(
+        writer.contains(&tool_name("write_panel_spec")),
+        "{writer:?}"
+    );
+    assert!(writer.contains(&tool_name(LOOK_TOOL)), "{writer:?}");
 }
 
 #[test]
@@ -646,6 +693,43 @@ fn a_slice_run_replaces_its_selection_and_nothing_else() {
     assert_eq!(f.staged().len(), 3);
 }
 
+#[test]
+fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() {
+    let f = fixture();
+    let artist = crate::tests::animation::animator("sprite");
+    FsStateStore::new(f.root())
+        .save_specialist(&artist)
+        .unwrap();
+    let agent = format!("agent/{}", artist.id);
+    f.desk(|desk| desk.panels = vec!["status".to_owned()]);
+    // The registry counts the agent, a search finds it, and it reads whole.
+    let (registry, error) = f.call("describe_registry", json!({}));
+    assert!(!error, "{registry}");
+    let kinds = registry["kinds"].as_array().unwrap();
+    let agents = kinds.iter().find(|kind| kind["id"] == "agent").unwrap();
+    assert_eq!(agents["count"], 1, "{agents}");
+    let (found, _) = f.call("find_items", json!({"kind": "agent"}));
+    assert_eq!(found[0]["key"], agent.as_str(), "{found}");
+    let (read, error) = f.call("read_item", json!({"item": agent}));
+    assert!(!error, "{read}");
+    // A spec bound to it checks.
+    let status = format!(
+        "panel_id: status\ntitle: Status\nlayout: main\ncomponents:\n  - slot: main\n    \
+         component: view.agent_status\n    bind: {{ item: \"{agent}\" }}\n"
+    );
+    let (checked, error) = f.call("check_panel_spec", json!({"spec": status}));
+    assert!(!error);
+    assert_eq!(checked["errors"], json!([]), "{checked}");
+    // Proposing a change to it is refused.
+    f.desk(|desk| desk.scope.mutate_kinds = ["agent".to_owned()].into());
+    let (refused, error) = f.call(
+        "propose_set_field",
+        json!({"item": agent, "path": "/name", "value": "X"}),
+    );
+    assert!(error, "{refused}");
+    assert!(f.staged().is_empty());
+}
+
 /// A clean one-component spec of the panel `id`.
 fn spec(id: &str) -> String {
     format!(
@@ -673,6 +757,26 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
         f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
         "ParseError"
     );
+    // A note suggests, and never holds a spec back.
+    let unpicked = "panel_id: shots\ntitle: S\nlayout: main\nselections:\n  shot: { kind: shot, default: first }\nheader:\n  - controllers: [{ pack: ctl.create, kind: shot, select: shot }]\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: { item: $shot }\n";
+    let (noted, error) = f.call("check_panel_spec", json!({"spec": unpicked}));
+    assert!(!error);
+    assert_eq!(noted["errors"], json!([]), "{noted}");
+    assert_eq!(noted["notes"][0]["severity"], "note", "{noted}");
+    assert!(noted.get("rounds_left").is_none(), "{noted}");
+    let (written, _) = f.call("write_panel_spec", json!({"spec": unpicked}));
+    assert_eq!(written["written"], true, "{written}");
+    assert_eq!(written["notes"][0]["severity"], "note", "{written}");
+    let both = unpicked.replace("view.field_grid", "view.nothing");
+    let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
+    assert_eq!(unwritten["written"], false, "{unwritten}");
+    assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
+    // A string with `: ` left unquoted is told to quote it.
+    let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
+    let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
+    assert!(error);
+    let fix = unquoted["error"]["suggestions"][0].as_str().unwrap();
+    assert!(fix.contains("double quotes"), "{unquoted}");
     let unparsed = "panel_id: shots\ntitle: S\nlayout: [what\n";
     assert_eq!(
         f.refused("check_panel_spec", json!({"spec": unparsed})),
@@ -799,6 +903,37 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
     let said = answered["content"][0]["text"].as_str().unwrap();
     assert!(said.contains("no camera"), "{said}");
+    // A verdict with problems makes them the writer's next step: a write
+    // of the same file says they are still required, and one that changed
+    // it says to check each was fixed.
+    let mut repair = look_desk::LookVerdict::unjudged(&panel_hash(&text), "x");
+    repair.judged = look_desk::Judged::Repair;
+    repair.problems = vec!["empty: show the shots.".to_owned()];
+    look_desk::write_verdict(work, "shots", &repair);
+    let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
+    let said: Value =
+        serde_json::from_str(answered["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        said["required"],
+        json!(["empty: show the shots."]),
+        "{said}"
+    );
+    assert_eq!(said["next"], REPAIR_FIRST);
+    let (again, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert_eq!(
+        again["required"],
+        json!(["empty: show the shots."]),
+        "{again}"
+    );
+    assert_eq!(again["next"], STILL_BLOCKED);
+    let fixed = spec("shots").replace("title: Shots", "title: All shots");
+    let (fixed, _) = f.call("write_panel_spec", json!({"spec": fixed}));
+    assert_eq!(
+        fixed["repaired"],
+        json!(["empty: show the shots."]),
+        "{fixed}"
+    );
+    assert_eq!(fixed["next"], REPAIRED);
     // A file that isn't a panel says so.
     std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
     let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();

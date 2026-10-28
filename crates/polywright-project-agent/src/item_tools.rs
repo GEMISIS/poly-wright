@@ -424,12 +424,14 @@ impl Service {
         let Some(slot) = catalog.slot(kind, &text.slot) else {
             return Err(format!("A {kind} has no part {:?}.", text.slot));
         };
-        let own = slot
-            .accepts
-            .iter()
-            .filter(|pattern| pattern.starts_with("text/") && !pattern.ends_with('*'));
-        // The slot's own text type, else markdown: text is saved as text
-        // whatever the slot takes, and the part records that.
+        let own = slot.accepts.iter().filter(|pattern| {
+            let text =
+                pattern.starts_with("text/") || crate::gaps::TEXT_TYPES.contains(&pattern.as_str());
+            text && !pattern.ends_with('*')
+        });
+        // The slot's own text type (a data format such as JSON is one),
+        // else markdown: text is saved as text whatever the slot takes, and
+        // the part records that.
         let mime = own
             .map(String::as_str)
             .chain(TEXT_TYPES)

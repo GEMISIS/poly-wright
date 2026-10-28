@@ -199,3 +199,20 @@ fn an_id_that_is_no_panels_reads_and_writes_nothing_outside_the_desk() {
     assert!(!work.path().join("x.verdict.json").exists());
     assert!(!inside.join(LOOK_DIR).exists(), "nothing is written at all");
 }
+
+#[test]
+fn a_repair_is_unrepaired_until_the_panel_is_written_again() {
+    let work = tempfile::tempdir().unwrap();
+    assert_eq!(unrepaired(work.path(), "board", "a"), None, "no look yet");
+    let hash = panel_hash("a");
+    write_verdict(work.path(), "board", &verdict(&hash, Judged::Repair));
+    let blocking = unrepaired(work.path(), "board", "a").unwrap();
+    assert_eq!(blocking, ["The badge fills the panel's height."]);
+    assert_eq!(unrepaired(work.path(), "board", "b"), None, "written again");
+    write_verdict(work.path(), "board", &verdict(&hash, Judged::Good));
+    assert_eq!(
+        unrepaired(work.path(), "board", "a"),
+        None,
+        "nothing blocks it"
+    );
+}
