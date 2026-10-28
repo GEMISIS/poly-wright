@@ -226,3 +226,14 @@ fn a_task_s_details_tell_it_and_list_what_it_was_told() {
     assert!(!rig.has_label(TELL_FIELD));
     assert!(rig.has_label("Told it: “hello” · Not sent"));
 }
+
+#[test]
+fn the_tell_field_gets_the_whole_line_on_a_narrow_card() {
+    let _trace = tracing_guard();
+    let mut rig = rig();
+    open_from_menu(&mut rig);
+    let field = rig.harness.get_by_label(TELL_FIELD).rect();
+    let send = rig.control(&send_name("Add a footer")).rect();
+    assert!(field.width() >= 280.0, "the field is {field:?}");
+    assert!(send.top() >= field.bottom(), "Send sits under it");
+}

@@ -130,7 +130,8 @@ The roadmap reads goals from `useRoadmap`, so the bar only needs to call \
 2. Focus it with **N**, and add the goal on Enter.\n\
 3. Keep the store's per-tick batching, so typing never lags.\n\n\
 ### The store change\n\
-```ts\nexport const addGoal = (title: string) =>\n  set((s) => ({ goals: [...s.goals, goal(title)] }));\n```\n\
+```ts\nexport const addGoal = (title: string) =>\n  set((s) => ({ goals: [...s.goals, goal(title)] }));\n\
+export const addGoalInTheCurrentQuarterWithoutLeavingTheKeyboard = (title: string, quarter: Quarter) => addGoal(title, quarter);\n```\n\
 Nothing else in the store changes. See [the store notes](https://northstar.dev/store) \
 for why writes are batched.\n\n\
 - Two-way door: easy to remove later\n\

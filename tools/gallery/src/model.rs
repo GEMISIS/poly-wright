@@ -243,7 +243,9 @@ impl Model {
                     slices,
                 }]
             }
-            PanelCommand::LoadPicture { panel, item, slot, .. } => vec![PanelEvent::Picture {
+            PanelCommand::LoadPicture {
+                panel, item, slot, ..
+            } => vec![PanelEvent::Picture {
                 sha256: None,
                 panel: panel.clone(),
                 item: item.clone(),
@@ -294,7 +296,9 @@ impl Model {
                     picture,
                 }]
             }
-            PanelCommand::LoadTrack { panel, item, slot, .. } => vec![PanelEvent::Track {
+            PanelCommand::LoadTrack {
+                panel, item, slot, ..
+            } => vec![PanelEvent::Track {
                 sha256: None,
                 panel: panel.clone(),
                 item: item.clone(),

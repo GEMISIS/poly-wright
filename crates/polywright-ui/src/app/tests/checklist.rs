@@ -299,10 +299,12 @@ fn let_specialists_use_meta(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> 
         .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
         .collect();
     buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    // Settings keeps the popover inside its sheet, so on a row near the
+    // sheet's bottom it opens above the row's button, not below it.
     if popover {
-        buttons.pop().expect("the popover's button")
-    } else {
         buttons.remove(0)
+    } else {
+        buttons.pop().expect("the row's button")
     }
 }
 

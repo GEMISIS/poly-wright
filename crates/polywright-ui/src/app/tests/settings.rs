@@ -63,6 +63,21 @@ fn own_level(level: AutonomyLevel) -> SetupReport {
 }
 
 #[test]
+fn a_confirmation_in_settings_stays_inside_the_sheet() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(ready_report(), SettingsSection::Model);
+    rig.type_into(Role::TextInput, "Model", "-contributor");
+    rig.reveal_and_click("Save model");
+    rig.harness.run();
+    let popover = rig.control(SHARE_DATA).rect();
+    let note = rig.harness.get_by_label(DATA_SHARING_NOTE).rect();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    let sheet = egui::Rect::from_center_size(window.center(), crate::screens::settings::SIZE);
+    assert!(sheet.contains_rect(popover), "{popover:?} in {sheet:?}");
+    assert!(sheet.contains_rect(note), "{note:?} in {sheet:?}");
+}
+
+#[test]
 fn the_dialog_lists_its_sections_and_closes() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::General);

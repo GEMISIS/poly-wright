@@ -4,6 +4,7 @@
 mod banner;
 mod close;
 mod display;
+mod fade;
 mod menus;
 mod overflow;
 

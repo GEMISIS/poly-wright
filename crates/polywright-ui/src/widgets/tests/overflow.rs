@@ -167,3 +167,25 @@ fn a_long_tag_is_no_wider_than_its_space() {
     hover(&mut harness, COMMAND);
     assert_eq!(harness.query_all_by_label(COMMAND).count(), 2);
 }
+
+#[test]
+fn a_key_and_value_that_fit_alone_but_not_together_stack_instead_of_being_cut() {
+    let mut harness = narrow(240.0, |ui| {
+        key_value(
+            ui,
+            "Project configuration",
+            "Saved with the project",
+            Tone::Success,
+        );
+        false
+    });
+    let name = "Project configuration: Saved with the project";
+    let row = harness.get_by_label(name).rect();
+    assert!(row.height() > 40.0, "two lines: {row:?}");
+    hover(&mut harness, name);
+    assert_eq!(
+        harness.query_all_by_label(name).count(),
+        1,
+        "nothing was cut, so there is no tooltip"
+    );
+}

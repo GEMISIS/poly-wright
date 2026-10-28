@@ -132,3 +132,29 @@ fn escape_dismisses_a_confirmation_without_an_answer() {
     assert!(!harness.state().confirming);
     assert!(harness.state().answers.is_empty());
 }
+
+#[test]
+fn a_popover_flips_to_stay_inside_the_bounds_it_is_given() {
+    let bounds = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(500.0, 300.0));
+    let mut harness = themed(
+        move |ui: &mut Ui, open: &mut bool| {
+            menu::set_popup_bounds(ui.ctx(), Some(bounds));
+            let anchor = ui.put(
+                egui::Rect::from_min_size(egui::pos2(480.0, 350.0), egui::vec2(100.0, 30.0)),
+                |ui: &mut Ui| Button::primary("Save").show(ui),
+            );
+            let ask = Confirm {
+                title: "Use this model?",
+                body: "It trains on your data.",
+                confirm: "Use it",
+                destructive: false,
+            };
+            confirm_popover_end(&anchor, open, ask);
+        },
+        true,
+    );
+    harness.run();
+    harness.run();
+    let popover = harness.get_by_label("Use this model?").rect();
+    assert!(bounds.contains_rect(popover), "{popover:?} in {bounds:?}");
+}

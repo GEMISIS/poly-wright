@@ -232,13 +232,17 @@ pub(crate) fn lines_view(ui: &mut Ui, lines: &[DiffLine], salt: &str, max_height
         .corner_radius(radius::CARD)
         .inner_margin(Margin::same(1))
         .show(ui, |ui| {
+            // Rows sit flush, and the scroll area counts them by the spacing
+            // it is given here, not the spacing inside: a gap left here
+            // makes it think the rows taller than they are and stop drawing
+            // them short of the bottom.
+            ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::both()
                 .id_salt(salt)
                 .max_height(max_height)
                 .min_scrolled_height(tall)
                 .auto_shrink([false, max_height.is_finite()])
                 .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, visible| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
                     let width = ui.available_width().max(content);
                     for row in rows.get(visible).unwrap_or_default() {
                         diff_row(ui, row, width);

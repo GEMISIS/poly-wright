@@ -414,7 +414,9 @@ fn menu(ui: &mut Ui, recent: &ProjectCard, cue: Cue, os: OperatingSystem) -> Opt
 /// The popover a missing project's card opens: where did the folder go?
 fn missing_prompt(card: &Response, recent: &ProjectCard) -> Option<CardAction> {
     let mut action = None;
+    // It opens over the card it is about, never over its neighbours.
     Popup::from_response(card)
+        .at_position(card.rect.min + vec2(space::S12, space::S12))
         .id(missing_id(card))
         .open_memory(None)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

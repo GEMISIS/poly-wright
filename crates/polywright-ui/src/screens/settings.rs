@@ -15,6 +15,7 @@ use eframe::egui::{self, Id, Margin, Ui, vec2};
 
 use crate::icons::Icon;
 use crate::theme::{Text, colors, radius, space};
+use crate::widgets::menu::set_popup_bounds;
 use crate::widgets::{CloseStyle, NavItem, dialog_close, nav_row};
 
 /// The dialog's size, in points.
@@ -156,6 +157,7 @@ pub(crate) fn show(
             let size = SIZE.min(room);
             ui.set_min_size(size);
             ui.set_max_size(size);
+            set_popup_bounds(ui.ctx(), Some(ui.max_rect()));
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.horizontal_top(|ui| {
                 list(ui, sections, &mut current);
@@ -182,6 +184,7 @@ pub(crate) fn show(
             });
             close = dialog_close(ui, ui.min_rect(), CLOSE).clicked();
         });
+    set_popup_bounds(ui.ctx(), None);
     *open = (!close && !response.should_close()).then_some(current);
 }
 

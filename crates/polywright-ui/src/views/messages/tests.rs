@@ -26,3 +26,20 @@ fn the_thinking_line_is_the_latest_reasoning() {
     assert_eq!(line.chars().count(), THINKING_CHARS);
     assert!(line.ends_with('…'));
 }
+
+#[test]
+fn a_code_line_wider_than_its_block_scrolls_inside_it() {
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
+    let width = std::rc::Rc::clone(&seen);
+    let mut harness = crate::tests::themed(
+        move |ui: &mut Ui, _: &mut ()| {
+            let used = ui.allocate_ui(vec2(300.0, 400.0), |ui| {
+                code_block(ui, &format!("let {} = 1;", "very_long_name_".repeat(12)));
+            });
+            width.set(used.response.rect.width());
+        },
+        (),
+    );
+    harness.run();
+    assert!(seen.get() <= 300.5, "the block is {}", seen.get());
+}
