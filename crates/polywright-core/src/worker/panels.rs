@@ -114,6 +114,19 @@ pub enum PanelCommand {
         /// The asset slot.
         slot: String,
     },
+    /// Decode the frame shown `at_ms` into the video in `slot` of `item`
+    /// (a poster, a scrub position, a thumbnail); answered with
+    /// [`PanelEvent::Frame`].
+    LoadFrame {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// Where in the video, in milliseconds.
+        at_ms: u64,
+    },
     /// Decode the image layer `layer` of the working copy of `slot` of
     /// `item`; answered with [`PanelEvent::Layer`].
     LoadLayer {
@@ -301,6 +314,19 @@ pub enum PanelEvent {
         item: String,
         /// The asset slot.
         slot: String,
+        /// The pixels, or why there are none.
+        picture: Result<DecodedImage, String>,
+    },
+    /// The answer to a [`PanelCommand::LoadFrame`].
+    Frame {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// Where in the video it was asked for, in milliseconds.
+        at_ms: u64,
         /// The pixels, or why there are none.
         picture: Result<DecodedImage, String>,
     },

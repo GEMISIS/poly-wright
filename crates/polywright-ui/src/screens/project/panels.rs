@@ -17,6 +17,7 @@
 //! debounces it into the session file). Nothing here reads the disk.
 
 pub(crate) mod bridge;
+pub(crate) mod frames;
 pub(crate) mod host;
 pub(crate) mod media;
 pub(crate) mod surfaces;
@@ -40,6 +41,7 @@ use crate::model::panels::{MediaArrival, Panels};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Banner, Button, Size, banner, disclosure};
 use bridge::{BridgeState, WebBridge};
+use frames::VideoFrames;
 use host::{Pictures, SliceCache, UiHost};
 use media::{LiveFrames, Media};
 
@@ -84,6 +86,8 @@ pub(crate) struct PanelPage {
     pictures: Pictures,
     /// Its layers, sounds and videos.
     pub(crate) media: Media,
+    /// Its videos' still frames.
+    pub(crate) frames: VideoFrames,
     /// What its web bridges share with its web views.
     pub(crate) bridge: Arc<BridgeState>,
     /// Whether it was last themed dark.
@@ -132,6 +136,11 @@ impl PanelViews {
         for (panel, item, slot, picture) in panels.take_pictures() {
             if let Some(page) = self.pages.get_mut(&panel) {
                 page.pictures.arrived(egui, &item, &slot, picture);
+            }
+        }
+        for (panel, item, slot, at_ms, picture) in panels.take_frames() {
+            if let Some(page) = self.pages.get(&panel) {
+                page.frames.arrived(egui, (&item, &slot), at_ms, picture);
             }
         }
         for (panel, arrival) in panels.take_media() {
@@ -198,6 +207,7 @@ impl PanelViews {
                 cache: SliceCache::default(),
                 pictures: Pictures::default(),
                 media: Media::default(),
+                frames: VideoFrames::default(),
                 bridge,
                 dark: None,
             };
@@ -223,6 +233,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             cache: &page.cache,
             pictures: &page.pictures,
             media: &page.media,
+            frames: &page.frames,
             live: &ctx.panels.live,
             model: &model,
         };
@@ -236,6 +247,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
                 .take_wanted(id)
                 .into_iter()
                 .chain(page.media.take_wanted())
+                .chain(page.frames.take_wanted())
                 .map(Command::Panel),
         );
         let fill = surfaces::Fill {

@@ -22,6 +22,7 @@ members = [
     "crates/pipeui-web",
     "crates/pipeui-surface",
     "crates/pipeui-sys",
+    "crates/media-frames",
     "xtask",
 ]
 # The screenshot gallery renders through egui_kittest's `wgpu` feature, which
@@ -49,9 +50,10 @@ publish = false
 # `cargo xtask structure`). These mirror Leviath's policy:
 #
 # - `unsafe_code = "forbid"` cannot be re-enabled by a local `#[allow]`. If a
-#   platform call ever needs unsafe, it goes in one audited crate that restates
-#   these tables minus that lint. That crate is `pipeui-sys`, and `cargo
-#   xtask structure` checks its restated tables against these.
+#   platform call ever needs unsafe, it goes in an audited crate that restates
+#   these tables minus that lint. Those crates are `pipeui-sys` (GPU
+#   profiles) and `media-frames` (AVFoundation), and `cargo xtask structure`
+#   checks their restated tables against these.
 # - `missing_docs` is a warning that CI's `RUSTFLAGS=-D warnings` makes
 #   blocking: every public item carries a doc comment.
 [workspace.lints.rust]
@@ -96,6 +98,9 @@ pipeui-wasm = { path = "crates/pipeui-wasm" }
 pipeui-web = { path = "crates/pipeui-web" }
 pipeui-surface = { path = "crates/pipeui-surface" }
 pipeui-sys = { path = "crates/pipeui-sys" }
+# Still frames from video files (AVFoundation on macOS). Generic: no
+# workspace crate in its dependencies, so it can be published on its own.
+media-frames = { path = "crates/media-frames" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
 # loaded at runtime, accesskit, default fonts) plus `persistence` so settings
@@ -207,6 +212,15 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLResource", "MTLTexture", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
 mach2 = "0.7"
+# media-frames: still frames through AVFoundation (an asset, its video
+# tracks, an image generator), CoreMedia's times and a CoreGraphics bitmap
+# context to read a frame's pixels; block2 for the completion handlers.
+# All already in the tree through winit and eframe.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "AVAssetTrack", "AVMediaFormat", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+block2 = "0.6"
 libc = "0.2"
 # Linux: the raw Vulkan calls behind DMA-BUF export, at wgpu-hal's version.
 ash = "0.38"

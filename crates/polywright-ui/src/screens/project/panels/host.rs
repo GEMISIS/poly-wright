@@ -13,6 +13,8 @@
 //! - **Layers, sounds and videos** ([`Media`]): an image layer's pixels and
 //!   a file's length and loudness, asked of the worker the same way, by
 //!   fingerprint.
+//! - **Videos' still frames** ([`VideoFrames`]): a poster, a scrub
+//!   position or a thumbnail, decoded on the worker at the playhead's step.
 //! - **Live previews** ([`LiveFrames`]): a running preview's newest frame.
 //! - **The model** ([`ModelSnapshot`]): each kind's schema and edit policy,
 //!   and the items a ref field can point at, as the worker last sent them.
@@ -30,6 +32,7 @@ use polywright_core::worker::{
     DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
 };
 
+use super::frames::VideoFrames;
 use super::media::{LiveFrames, Media};
 use serde_json::Value;
 
@@ -224,6 +227,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) pictures: &'a Pictures,
     /// Its layers, sounds and videos.
     pub(crate) media: &'a Media,
+    /// Its videos' still frames.
+    pub(crate) frames: &'a VideoFrames,
     /// The window's live previews.
     pub(crate) live: &'a LiveFrames,
     /// The model, as views need it.
@@ -320,10 +325,16 @@ impl ViewHost for UiHost<'_> {
                 .live
                 .frame(self.panel, request.source)
                 .map(|(texture, _)| texture),
-            // A video plays, a model turns and a page runs in a webview
-            // over the view's rectangle; with none, the view says what
-            // would be there.
-            SurfaceKind::Video | SurfaceKind::Model | SurfaceKind::Web => None,
+            // A video's still frame at the playhead: its poster, where a
+            // scrub is, a thumbnail. It plays in a webview over the view.
+            SurfaceKind::Video => request.slot.and_then(|slot| {
+                let sha = self.sha(request.source, slot);
+                let at = (request.source, slot);
+                self.frames.frame(self.panel, at, sha, request.position_ms)
+            }),
+            // A model turns and a page runs in a webview over the view's
+            // rectangle; with none, the view says what would be there.
+            SurfaceKind::Model | SurfaceKind::Web => None,
         }
     }
 }

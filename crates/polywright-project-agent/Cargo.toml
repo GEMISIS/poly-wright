@@ -33,6 +33,8 @@ zip = { workspace = true }
 image = { workspace = true }
 # Sounds' and soundtracks' lengths and waveforms, decoded on the worker.
 symphonia = { workspace = true }
+# Videos' still frames for panels' posters, scrubs and thumbnails.
+media-frames = { workspace = true }
 # pipeui panels: the driver and engine, and their host ports implemented here.
 pipeui-core = { workspace = true, features = ["std-ports"] }
 # Live app views: the app view protocol's host, and the protocol text a

@@ -1043,3 +1043,61 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
     settle(&mut rig);
     assert!(rig.project_screen().model.panels.previews.is_empty());
 }
+
+#[test]
+fn a_gallerys_videos_ask_for_their_poster_frames_and_show_them() {
+    let _trace = tracing_guard();
+    let clip = || {
+        let mut item = SliceItem::new("brand_asset", "clip");
+        item.fields.insert("title".to_owned(), json!("Launch clip"));
+        item.parts.push(SlicePart {
+            sha256: Some("sha-clip".to_owned()),
+            ..SlicePart::made("content", "media/clip.mp4", "video/mp4")
+        });
+        item
+    };
+    let videos = move |bound: &str| match bound.contains("$asset") {
+        true => ModelSlice::Item { item: clip() },
+        false => ModelSlice::Collection {
+            items: vec![clip()],
+        },
+    };
+    let mut rig = rig_with(hosted(Vec::new()));
+    let first = panel_commands(&rig);
+    answer(&mut rig, &first, &videos);
+    let next = panel_commands(&rig);
+    answer(&mut rig, &next, &videos);
+    let asked: Vec<u64> = next
+        .iter()
+        .chain(&panel_commands(&rig))
+        .filter_map(|command| match command {
+            PanelCommand::LoadFrame {
+                item, slot, at_ms, ..
+            } if item == "brand_asset/clip" && slot == "content" => Some(*at_ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, vec![panel_egui::views::POSTER_MS], "{next:?}");
+    // The frame is uploaded; one for a panel not open is passed over.
+    for panel in ["brand", "elsewhere"] {
+        rig.emit(Event::Panel(PanelEvent::Frame {
+            panel: panel.to_owned(),
+            item: "brand_asset/clip".to_owned(),
+            slot: "content".to_owned(),
+            at_ms: panel_egui::views::POSTER_MS,
+            picture: Ok(DecodedImage {
+                width: 2,
+                height: 1,
+                rgba: Arc::from(vec![255u8; 8]),
+            }),
+        }));
+    }
+    settle(&mut rig);
+    assert!(rig.has_label_containing("Launch clip"));
+    assert!(
+        !panel_commands(&rig)
+            .iter()
+            .any(|command| matches!(command, PanelCommand::LoadFrame { .. })),
+        "nothing asked again"
+    );
+}

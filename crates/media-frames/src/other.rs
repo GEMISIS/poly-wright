@@ -1,0 +1,19 @@
+//! Every platform without a backend yet: nothing decodes.
+
+use std::path::Path;
+
+use crate::{Frame, FrameError, VideoInfo};
+
+/// See [`crate::probe`].
+pub(crate) fn probe(_path: &Path) -> Result<VideoInfo, FrameError> {
+    Err(FrameError::Unsupported)
+}
+
+/// See [`crate::frame_at`].
+pub(crate) fn frame_at(
+    _path: &Path,
+    _at_ms: u64,
+    _max_size: Option<(u32, u32)>,
+) -> Result<Frame, FrameError> {
+    Err(FrameError::Unsupported)
+}

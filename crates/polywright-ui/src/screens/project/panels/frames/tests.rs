@@ -1,0 +1,104 @@
+use std::sync::Arc;
+
+use super::*;
+
+/// A `width` by 1 frame.
+fn shot(width: u32) -> Result<DecodedImage, String> {
+    Ok(DecodedImage {
+        width,
+        height: 1,
+        rgba: Arc::from(vec![255; width as usize * 4]),
+    })
+}
+
+/// The times asked for, in order.
+fn asked(frames: &VideoFrames) -> Vec<u64> {
+    frames
+        .take_wanted()
+        .into_iter()
+        .map(|command| match command {
+            PanelCommand::LoadFrame {
+                panel,
+                item,
+                slot,
+                at_ms,
+                ..
+            } => {
+                assert_eq!(
+                    (panel.as_str(), item.as_str(), slot.as_str()),
+                    ("p", "clip/a", "content")
+                );
+                at_ms
+            }
+            other => panic!("not a frame: {other:?}"),
+        })
+        .collect()
+}
+
+const AT: (&str, &str) = ("clip/a", "content");
+
+#[test]
+fn a_frame_is_asked_at_its_step_and_shown_once_here() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    let sha = || Some("1".to_owned());
+    assert_eq!(frames.frame("p", AT, sha(), 1_234), None);
+    assert_eq!(frames.frame("p", AT, sha(), 1_299), None, "same step");
+    assert_eq!(asked(&frames), vec![1_200]);
+    frames.arrived(&egui, AT, 1_200, shot(2));
+    let shown = frames.frame("p", AT, sha(), 1_250).expect("here");
+    assert!(asked(&frames).is_empty());
+    // Elsewhere, the nearest here shows while it is asked for.
+    assert_eq!(frames.frame("p", AT, sha(), 5_000), Some(shown));
+    assert_eq!(asked(&frames), vec![5_000]);
+    // An answer for nothing asked, or asked twice, is let go.
+    frames.arrived(&egui, AT, 1_200, shot(3));
+    frames.arrived(&egui, ("clip/other", "content"), 0, shot(2));
+    assert_eq!(frames.frame("p", AT, sha(), 1_200), Some(shown));
+    // Another fingerprint starts over.
+    assert_eq!(frames.frame("p", AT, Some("2".to_owned()), 1_200), None);
+    assert_eq!(asked(&frames), vec![1_200]);
+}
+
+#[test]
+fn a_scrub_asks_a_few_at_a_time() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    for at in (0..1_000).step_by(100) {
+        frames.frame("p", AT, None, at);
+    }
+    assert_eq!(asked(&frames), vec![0, 100]);
+    frames.arrived(&egui, AT, 0, shot(2));
+    frames.frame("p", AT, None, 900);
+    assert_eq!(asked(&frames), vec![900]);
+}
+
+#[test]
+fn a_video_that_fails_is_not_asked_again() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    frames.frame("p", AT, None, 0);
+    frames.frame("p", AT, None, 100);
+    asked(&frames);
+    frames.arrived(&egui, AT, 0, Err("no decoder".to_owned()));
+    // A frame whose pixels don't add up fails the same way.
+    frames.arrived(&egui, AT, 100, shot(0));
+    assert_eq!(frames.frame("p", AT, None, 200), None);
+    assert!(asked(&frames).is_empty());
+}
+
+#[test]
+fn the_frames_farthest_from_the_last_are_let_go() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    for step in 0..=MAX_KEPT as u64 {
+        let at = step * STEP_MS;
+        frames.frame("p", AT, None, at);
+        frames.arrived(&egui, AT, at, shot(1));
+    }
+    asked(&frames);
+    let clips = frames.clips.borrow();
+    let clip = &clips[&("clip/a".to_owned(), "content".to_owned())];
+    assert_eq!(clip.shots.len(), MAX_KEPT);
+    assert!(!clip.shots.contains_key(&0), "the farthest went");
+}

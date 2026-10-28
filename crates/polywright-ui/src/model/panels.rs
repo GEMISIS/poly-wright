@@ -24,6 +24,10 @@ use polywright_core::worker::{
 /// there are none.
 pub(crate) type PictureArrival = (String, String, String, Result<DecodedImage, String>);
 
+/// A video's still frame for a panel: the panel, the item, the slot, the
+/// time asked, the pixels or why there are none.
+pub(crate) type FrameArrival = (String, String, String, u64, Result<DecodedImage, String>);
+
 /// A layer or a track for a panel, decoded or read on the worker.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MediaArrival {
@@ -60,6 +64,8 @@ pub(crate) struct Panels {
     created: Vec<(String, String, String)>,
     /// Pictures decoded, not yet uploaded.
     pictures: Vec<PictureArrival>,
+    /// Videos' still frames decoded, not yet uploaded.
+    frames: Vec<FrameArrival>,
     /// Whether the model snapshot changed since the screen last looked.
     model_changed: bool,
     /// Layers and tracks arrived, not yet given to the views, by panel.
@@ -149,6 +155,13 @@ impl Panels {
                 slot,
                 picture,
             } => self.pictures.push((panel, item, slot, picture)),
+            PanelEvent::Frame {
+                panel,
+                item,
+                slot,
+                at_ms,
+                picture,
+            } => self.frames.push((panel, item, slot, at_ms, picture)),
             PanelEvent::Layer {
                 panel,
                 item,
@@ -230,6 +243,11 @@ impl Panels {
     /// The pictures since the last call.
     pub(crate) fn take_pictures(&mut self) -> Vec<PictureArrival> {
         std::mem::take(&mut self.pictures)
+    }
+
+    /// The videos' still frames since the last call.
+    pub(crate) fn take_frames(&mut self) -> Vec<FrameArrival> {
+        std::mem::take(&mut self.frames)
     }
 }
 
