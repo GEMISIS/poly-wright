@@ -782,6 +782,42 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     );
 }
 
+#[test]
+fn the_states_a_media_piece_asks_for_are_those_its_words_name() {
+    let rig = Rig::new(Vec::new());
+    for kind in super::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let media = |item: &str, slot: &str| polywright_backend::tools::SliceMedia {
+        item: item.to_owned(),
+        slot: slot.to_owned(),
+        agent: "hero-animator".to_owned(),
+        what: "The knight's walk, 3 frames.".to_owned(),
+        units: 3,
+    };
+    let walk = vec!["walk".to_owned()];
+    assert_eq!(unit.service.asked_states(&media("hero/knight", "")), walk);
+    assert_eq!(
+        unit.service.asked_states(&media("hero/knight", "sprite")),
+        walk
+    );
+    // A slot that isn't animated, a key that isn't one, a kind there
+    // isn't, and kinds that can't be read ask for every state.
+    for (item, slot) in [("hero/knight", "nope"), ("knight", ""), ("ghost/x", "")] {
+        assert!(
+            unit.service.asked_states(&media(item, slot)).is_empty(),
+            "{item}"
+        );
+    }
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .asked_states(&media("hero/knight", ""))
+            .is_empty()
+    );
+}
+
 /// A project already set up, whose jobs were worked out when it had no
 /// kinds or agents, with the panel designer and a coder to dispatch: the
 /// harness and its conversation, once a coder task has ended.

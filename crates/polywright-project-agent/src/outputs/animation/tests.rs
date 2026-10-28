@@ -562,4 +562,11 @@ fn what_is_left_out_is_said_for_one_state_many_and_a_redraw() {
         again,
         " No frame of walk came back on its one redraw either, so it stays missing."
     );
+    let short = [("walk".to_string(), "1 of 3 frames".to_string())];
+    assert_eq!(
+        fewer(&planned, &short),
+        " Only what came back is indexed: walk has 1 of 3 frames; the frames missing stay \
+         missing."
+    );
+    assert_eq!(fewer(&planned, &[]), "");
 }

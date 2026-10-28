@@ -623,23 +623,31 @@ fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() 
     }
     std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
     std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
-    let index = serde_json::json!({"frame_size": "4x4", "fps": 8, "states": [
-        {"name": "idle", "frames": [{"file": "i1.png"}]},
-        {"name": "jump", "frames": [{"file": "j1.png"}]}
-    ]});
-    let path = "art/heroes/knight/sprite.json";
-    let bytes = index.to_string().into_bytes();
-    std::fs::create_dir_all(rig.project.root.join("art/heroes/knight")).unwrap();
-    std::fs::write(rig.project.root.join(path), &bytes).unwrap();
-    let mut knight = crate::tests::kinds::item("hero/knight");
-    knight.parts = vec![crate::tests::kinds::part(
-        "sprite",
-        path,
-        "application/json",
-        &bytes,
-    )];
-    rig.store.inner.save_item(&knight).unwrap();
-    // Walk is left out of the knight's index: an item's own states.
+    let animated = |id: &str, states: serde_json::Value| {
+        let index = serde_json::json!({"frame_size": "4x4", "fps": 8, "states": states});
+        let path = format!("art/heroes/{id}/sprite.json");
+        let bytes = index.to_string().into_bytes();
+        std::fs::create_dir_all(rig.project.root.join(format!("art/heroes/{id}"))).unwrap();
+        std::fs::write(rig.project.root.join(&path), &bytes).unwrap();
+        let mut hero = crate::tests::kinds::item(&format!("hero/{id}"));
+        let sprite = crate::tests::kinds::part("sprite", &path, "application/json", &bytes);
+        hero.parts = vec![sprite];
+        rig.store.inner.save_item(&hero).unwrap();
+    };
+    // The knight's idle is short; a state the kind doesn't declare isn't
+    // counted, and its walk is left out of its index: its own states.
+    animated(
+        "knight",
+        serde_json::json!([
+            {"name": "idle", "frames": [{"file": "i1.png"}]},
+            {"name": "jump", "frames": [{"file": "j1.png"}]}
+        ]),
+    );
+    // The squire's walk has all its frames.
+    let walk = serde_json::json!([{"name": "walk", "frames": [
+        {"file": "w1.png"}, {"file": "w2.png"}, {"file": "w3.png"}
+    ]}]);
+    animated("squire", walk);
     let unit = rig.unit();
     let short = unit.service.subjects(None).short;
     assert_eq!(
