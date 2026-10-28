@@ -198,6 +198,7 @@ impl Service {
                 animation: None,
                 slot: None,
                 count: None,
+                missing: false,
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: record

@@ -56,6 +56,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         count: None,
         prompt: "Draw it".to_string(),
         animation: None,
+        pieces: None,
         makes: Vec::new(),
     }
 }

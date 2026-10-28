@@ -171,6 +171,7 @@ impl Service {
             animation: None,
             slot: None,
             count: None,
+            missing: false,
         };
         let started = match self.run_problem() {
             Some(_) => false,

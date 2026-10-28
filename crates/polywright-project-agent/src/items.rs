@@ -498,6 +498,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         count,
         prompt: args.task.clone(),
         animation: None,
+        pieces: None,
         makes: Vec::new(),
     })
 }

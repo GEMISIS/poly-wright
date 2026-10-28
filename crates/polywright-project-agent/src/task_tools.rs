@@ -140,6 +140,7 @@ impl Service {
             animation: None,
             slot: None,
             count: None,
+            missing: false,
         };
         self.dispatch(id, call, dispatch)
     }

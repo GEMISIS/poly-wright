@@ -378,6 +378,7 @@ impl Service {
                 animation: None,
                 slot: None,
                 count: None,
+                missing: false,
             };
             self.state()
                 .starting_agents

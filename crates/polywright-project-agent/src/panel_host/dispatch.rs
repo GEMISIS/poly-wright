@@ -225,6 +225,7 @@ impl Service {
             animation: None,
             slot: scope.as_ref().and(ask.slot.clone()),
             count: None,
+            missing: false,
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

@@ -308,6 +308,10 @@ pub struct ItemPlan {
     /// The frames it draws, for an agent that makes an animated part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<crate::kind::animation::job::AnimationJob>,
+    /// The pieces it draws, a file each, for an agent that fills a part
+    /// keeping several still pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pieces: Option<crate::kind::pieces::PiecesJob>,
     /// The media types its graph's stages make, by family (`audio/*`): a
     /// run of it that lands none of them did not do its job.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -866,6 +870,7 @@ mod tests {
                 count: None,
                 prompt: "Draw the opening shot".to_string(),
                 animation: None,
+                pieces: None,
                 makes: vec!["image/*".to_string()],
             }),
             ..TaskLanding::default()

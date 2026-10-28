@@ -1175,6 +1175,7 @@ pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry
 pub mod adopt;
 pub mod animation;
 pub mod lint;
+pub mod pieces;
 mod view;
 
 #[cfg(test)]

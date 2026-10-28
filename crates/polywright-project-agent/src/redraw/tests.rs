@@ -236,6 +236,7 @@ fn ended(id: &str, agent: &str, job: AnimationJob, status: TaskStatus) -> TaskRe
             count: None,
             prompt: format!("{REDRAW_LEAD} draw it again.\n\nAnimate the knight."),
             animation: Some(job),
+            pieces: None,
             makes: Vec::new(),
         }),
         ..TaskLanding::default()
@@ -498,6 +499,7 @@ fn a_redraw_is_asked_what_the_first_task_was() {
         count: None,
         prompt: prompt.to_string(),
         animation: None,
+        pieces: None,
         makes: Vec::new(),
     };
     let first = redraw_task(&plan("Animate the knight."), &knight, "sprite", "attack");

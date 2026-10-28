@@ -264,6 +264,7 @@ impl Service {
                     animation: None,
                     slot: None,
                     count: None,
+                    missing: false,
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
                     Ok(_) => return Ok(()),

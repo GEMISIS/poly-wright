@@ -217,6 +217,10 @@ pub struct DispatchArgs {
     /// short, never taken as done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+    /// With a `slot` that keeps many files: make only the files it lacks,
+    /// keeping those it has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1339,6 +1343,7 @@ mod tests {
                 animation: None,
                 slot: None,
                 count: None,
+                missing: false,
             }
         );
     }
@@ -1607,6 +1612,7 @@ mod tests {
             }),
             slot: Some("frame".to_string()),
             count: None,
+            missing: true,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

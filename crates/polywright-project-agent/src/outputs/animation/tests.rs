@@ -50,6 +50,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         count: None,
         prompt: "Animate a knight".to_string(),
         animation: Some(job),
+        pieces: None,
         makes: Vec::new(),
     };
     TaskRecord {

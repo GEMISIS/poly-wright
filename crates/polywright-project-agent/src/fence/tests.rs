@@ -205,6 +205,7 @@ fn launch(specialist: &str) -> Launch {
             animation: None,
             slot: None,
             count: None,
+            missing: false,
         },
         definition: polywright_backend::SpecialistDefinition {
             id: specialist.to_string(),
