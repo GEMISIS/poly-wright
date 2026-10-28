@@ -56,6 +56,8 @@ pipeui-surface = { workspace = true, features = ["test-support"] }
 pipeui-sys = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
+# An image layer's picture, as a page or a panel hands it over.
+base64 = { workspace = true }
 # The real JS sandbox, so the smoke test runs a panel's JS transforms.
 pipeui-wasm = { workspace = true }
 

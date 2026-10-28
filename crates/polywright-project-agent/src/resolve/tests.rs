@@ -42,7 +42,7 @@ fn the_conflicts_input_gives_every_version_of_every_file() {
     };
     let input = conflicts_input(&[conflict("a.js"), removed, binary]);
     assert!(
-        input.starts_with("--- conflict: a.js ---\ntext: "),
+        input.starts_with("--- conflict: a.js ---\nkind: file_landing\ntext: "),
         "{input}"
     );
     assert!(input.contains("[base: before either changed it]\nbase\n"));
@@ -53,7 +53,7 @@ fn the_conflicts_input_gives_every_version_of_every_file() {
     assert!(input.contains("(the project removed it)"));
     assert!(input.contains("(the task removed it)"));
     assert!(input.contains("(none: a whole version must win)"));
-    assert!(input.contains("--- conflict: logo.png ---\nbinary: "));
+    assert!(input.contains("--- conflict: logo.png ---\nkind: file_landing\nbinary: "));
     assert!(input.contains("(binary)"));
 }
 

@@ -16,24 +16,32 @@
 //! "Ask to fix", and the view state whenever it changes (the worker
 //! debounces it into the session file). Nothing here reads the disk.
 
+pub(crate) mod bridge;
 pub(crate) mod host;
+pub(crate) mod media;
+pub(crate) mod surfaces;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use eframe::egui::{Align2, Context, Ui};
-use panel_egui::{FrameOutput, InvokeRequest, PanelView, Registry, Theme, view::SurfaceKind};
+use eframe::egui::{Context, Ui};
+use panel_egui::view::SurfaceKind;
+use panel_egui::{FrameOutput, InvokeRequest, PanelView, Registry, Theme};
 use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError};
 use polywright_core::Command;
-use polywright_core::worker::{HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict};
+use polywright_core::worker::{
+    ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict,
+};
 
 use super::Ctx;
-use crate::model::panels::Panels;
+use crate::model::panels::{MediaArrival, Panels};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Banner, Button, Size, banner, disclosure};
+use bridge::{BridgeState, WebBridge};
 use host::{Pictures, SliceCache, UiHost};
+use media::{LiveFrames, Media};
 
 /// What a panel whose spec does not parse says above its problems.
 pub(crate) const BROKEN: &str = "This panel's spec has problems, so it can't be shown.";
@@ -47,7 +55,8 @@ pub(crate) const ASK_FIX: &str = "Ask to fix";
 /// The Spec drawer's title.
 pub(crate) const SPEC: &str = "Spec";
 
-/// What a surface this build can't host says where it would be.
+/// What a web view says where its page would be, in a window with no web
+/// host.
 pub(crate) const NOT_AVAILABLE: &str = "Not available in this build";
 
 /// What the approval strip's buttons say.
@@ -60,6 +69,9 @@ pub(crate) const DENY: &str = "Deny";
 /// What a running command's stop button says.
 pub(crate) const STOP: &str = "Stop";
 
+/// The badge on an item with an open model conflict.
+pub(crate) const STALE_BADGE: &str = "Out of date";
+
 /// One panel's view and what it draws from.
 pub(crate) struct PanelPage {
     /// The view.
@@ -70,6 +82,10 @@ pub(crate) struct PanelPage {
     pub(crate) cache: SliceCache,
     /// Its pictures.
     pictures: Pictures,
+    /// Its layers, sounds and videos.
+    pub(crate) media: Media,
+    /// What its web bridges share with its web views.
+    pub(crate) bridge: Arc<BridgeState>,
     /// Whether it was last themed dark.
     dark: Option<bool>,
 }
@@ -80,8 +96,8 @@ pub(crate) struct PanelViews {
     pub(crate) pages: BTreeMap<String, PanelPage>,
     /// The components and packs panels may use.
     catalog: Arc<Catalog>,
-    /// What draws them.
-    registry: Arc<Registry>,
+    /// The window's live previews.
+    pub(crate) live: LiveFrames,
 }
 
 impl Default for PanelViews {
@@ -89,7 +105,7 @@ impl Default for PanelViews {
         Self {
             pages: BTreeMap::new(),
             catalog: Arc::new(Catalog::builtin()),
-            registry: Arc::new(Registry::builtin()),
+            live: LiveFrames::default(),
         }
     }
 }
@@ -118,11 +134,30 @@ impl PanelViews {
                 page.pictures.arrived(egui, &item, &slot, picture);
             }
         }
+        for (panel, arrival) in panels.take_media() {
+            let Some(page) = self.pages.get(&panel) else {
+                continue;
+            };
+            match arrival {
+                MediaArrival::Layer(item, slot, layer, picture) => {
+                    page.media.layer_arrived((&item, &slot, &layer), picture);
+                }
+                MediaArrival::Track(item, slot, track) => {
+                    page.media.track_arrived(&item, &slot, track);
+                }
+            }
+        }
         if panels.take_model_changed() {
             for page in self.pages.values_mut() {
                 page.view.refresh();
             }
         }
+        let files = panels.take_files_changed();
+        if !files.is_empty() {
+            crate::web::files_changed(egui, files);
+        }
+        let registry = panels.surfaces.as_ref().map(|shared| Arc::clone(&shared.0));
+        self.live.sync(egui, registry, &panels.previews);
     }
 
     /// The worker listed `panels`: make a view for each new one with a
@@ -143,11 +178,18 @@ impl PanelViews {
                 Some(page) => Some(page.view.view_state().clone()),
                 None => panel.saved.clone(),
             };
+            // Each panel's registry has its own web bridge, which knows the
+            // panel's web views.
+            let bridge = Arc::new(BridgeState::new(&panel.id));
+            let mut registry = Registry::builtin();
+            registry.add_pack(Box::new(WebBridge {
+                state: Arc::clone(&bridge),
+            }));
             let view = PanelView::new(
                 (**spec).clone(),
                 Arc::clone(&self.catalog),
                 PresetLayers::builtin_ref(),
-                Arc::clone(&self.registry),
+                Arc::new(registry),
                 state,
             );
             let page = PanelPage {
@@ -155,6 +197,8 @@ impl PanelViews {
                 spec: Arc::clone(spec),
                 cache: SliceCache::default(),
                 pictures: Pictures::default(),
+                media: Media::default(),
+                bridge,
                 dark: None,
             };
             self.pages.insert(panel.id.clone(), page);
@@ -175,35 +219,43 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             page.dark = Some(dark);
         }
         let host = UiHost {
+            panel: id,
             cache: &page.cache,
             pictures: &page.pictures,
+            media: &page.media,
+            live: &ctx.panels.live,
             model: &model,
         };
-        let out = page.view.show(ui, &host);
+        let mut out = page.view.show(ui, &host);
+        ctx.panels.live.presented();
+        out.errors.extend(page.bridge.take_problems());
         ctx.outbox
             .extend(page.cache.take_wanted(id).map(Command::Panel));
         ctx.outbox.extend(
             page.pictures
                 .take_wanted(id)
                 .into_iter()
+                .chain(page.media.take_wanted())
                 .map(Command::Panel),
         );
+        let fill = surfaces::Fill {
+            panel: id,
+            root: &ctx.project.root,
+            cache: &page.cache,
+            bridge: &page.bridge,
+            playback: &page.view.view_state().playback,
+        };
+        surfaces::fill(ui, &fill, &out.surfaces);
         let state = out.state_changed.then(|| page.view.view_state().clone());
-        handle(ui, ctx, id, out, state);
+        handle(ctx, id, out, state);
     }
     ui.add_space(space::S16);
     spec_drawer(ui, ctx, panel);
 }
 
-/// What one frame of the panel `panel` asked: commands for the worker,
-/// errors to show, places for surfaces this build can't host.
-fn handle(
-    ui: &mut Ui,
-    ctx: &mut Ctx<'_>,
-    panel: &str,
-    out: FrameOutput,
-    state: Option<panel_spec::ViewState>,
-) {
+/// What one frame of the panel `panel` asked: commands for the worker and
+/// errors to show. A run button on a live preview runs into it.
+fn handle(ctx: &mut Ctx<'_>, panel: &str, out: FrameOutput, state: Option<panel_spec::ViewState>) {
     let send = |command| Command::Panel(command);
     for submission in out.submissions {
         ctx.outbox.push(send(PanelCommand::Submit {
@@ -220,9 +272,19 @@ fn handle(
         }));
     }
     for run in out.runs {
-        ctx.outbox.push(send(PanelCommand::Run {
-            panel: panel.to_owned(),
-            command: run.command,
+        let preview = out.surfaces.iter().find(|surface| {
+            surface.kind == SurfaceKind::Preview && surface.component == run.component
+        });
+        ctx.outbox.push(send(match preview {
+            Some(preview) => PanelCommand::Preview {
+                panel: panel.to_owned(),
+                command: run.command,
+                source: preview.source.clone(),
+            },
+            None => PanelCommand::Run {
+                panel: panel.to_owned(),
+                command: run.command,
+            },
         }));
     }
     if !out.errors.is_empty() {
@@ -237,53 +299,6 @@ fn handle(
             panel: panel.to_owned(),
             state,
         }));
-    }
-    let live = crate::web::state(ui.ctx(), |web| web.live);
-    for surface in &out.surfaces {
-        match (surface.kind, live) {
-            (SurfaceKind::Web, true) => {
-                let page = web_page(&ctx.project.root, panel, surface);
-                crate::web::show_pipe(ui, panel, page, surface.rect);
-            }
-            (SurfaceKind::Web | SurfaceKind::Preview, _) => {
-                let p = colors(ui);
-                ui.painter().text(
-                    surface.rect.center(),
-                    Align2::CENTER_CENTER,
-                    NOT_AVAILABLE,
-                    Text::Caption.font(),
-                    p.text_tertiary,
-                );
-            }
-            (SurfaceKind::Video | SurfaceKind::Model, _) => {}
-        }
-    }
-}
-
-/// The page a `view.web` component shows: its entry, a project file,
-/// served read-only with its folder as a site and reloaded when it
-/// changes. It has no bridge to the model in this build.
-pub(crate) fn web_page(
-    root: &std::path::Path,
-    panel: &str,
-    surface: &panel_egui::view::SurfacePlacement,
-) -> pipeui_web::WebPage {
-    let (dir, page) = match surface.source.rsplit_once('/') {
-        Some((dir, page)) => (dir.to_owned(), page.to_owned()),
-        None => (String::new(), surface.source.clone()),
-    };
-    pipeui_web::WebPage {
-        key: format!("{panel}:{}", surface.component),
-        root: root.to_path_buf(),
-        source: pipeui_web::Source::Site {
-            dir,
-            page,
-            live: true,
-        },
-        files: Vec::new(),
-        network: Vec::new(),
-        ports: pipeui_web::Ports::default(),
-        seeds: Vec::new(),
     }
 }
 
@@ -338,6 +353,23 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         if banner(ui, shown) {
             ctx.model.panels.dismiss(id);
         }
+        ui.add_space(space::S8);
+    }
+    let model = Arc::clone(&ctx.model.panels.model);
+    for card in &model.conflicts {
+        if let Some(choice) = conflict_card(ui, card) {
+            ctx.outbox.push(Command::Panel(PanelCommand::Settle {
+                conflict: card.id.clone(),
+                choice,
+            }));
+        }
+        ui.add_space(space::S8);
+    }
+    for badge in &model.problems {
+        let item = badge.item.as_deref().unwrap_or(&badge.path);
+        let text = format!("{item}: {}", badge.message);
+        let at = format!("Kept as it is in {}", badge.path);
+        banner(ui, Banner::new(Tone::Warning, &text).details(Some(&at)));
         ui.add_space(space::S8);
     }
     let waiting = ctx
@@ -415,6 +447,31 @@ fn problems(ui: &mut Ui, errors: &[PanelError]) {
         );
         ui.add_space(space::S4);
     }
+}
+
+/// An open model conflict's decision card: the item badged stale (or
+/// held), why, and each way to settle it with what it loses on hover. The
+/// choice, when one was pressed.
+fn conflict_card(ui: &mut Ui, card: &ConflictCard) -> Option<String> {
+    let p = colors(ui);
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(Text::Caption.color(STALE_BADGE, p.text_secondary));
+        ui.label(Text::BodyStrong.color(&card.title, p.text));
+        ui.label(Text::Caption.color(&card.why, p.text_tertiary));
+        for option in &card.options {
+            let pressed = Button::secondary(&option.label)
+                .size(Size::Small)
+                .name(format!("{} {}", option.label, card.item))
+                .show(ui)
+                .on_hover_text(&option.loses)
+                .clicked();
+            if pressed {
+                chosen = Some(option.choice.clone());
+            }
+        }
+    });
+    chosen
 }
 
 /// A run waiting for approval: what it runs, and Run once, Always allow

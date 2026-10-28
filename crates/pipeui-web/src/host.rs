@@ -133,7 +133,8 @@ impl<V: PanelView> Host<V> {
 
     /// Bring the webviews in line with `frame`, making the ones that show
     /// for the first time with `create`, which gets the page and the script
-    /// to run before it (`None` for a site, which gets no bridge). Returns
+    /// to run before it (`None` for a site without the panel bridge, which
+    /// gets no bridge at all). Returns
     /// each view whose webview could not be made, by key, with why.
     pub fn sync(&mut self, frame: &Frame, create: &mut MakeView<'_, V>) -> Vec<(String, String)> {
         let pages: Vec<&WebPage> = frame.surfaces.iter().map(|s| &s.page).collect();
@@ -141,10 +142,7 @@ impl<V: PanelView> Host<V> {
         let synced = self
             .views
             .sync(frame, &mut |page: &WebPage, theme: &Theme| {
-                let script = match page.source {
-                    Source::Site { .. } => None,
-                    _ => Some(init_script(theme, &page.ports)),
-                };
+                let script = page.has_bridge().then(|| init_script(theme, &page.ports));
                 create(page, script)
             });
         for key in synced.created.iter().chain(&synced.closed) {
@@ -196,10 +194,9 @@ impl<V: PanelView> Host<V> {
             let Some(page) = self.views.page(&message.key) else {
                 continue;
             };
-            // A served site has no bridge, but the webview still gives it
-            // an IPC channel: nothing it posts counts.
-            let site = matches!(page.source, Source::Site { .. });
-            if site || !self.urls.is_own(&message.url, page) {
+            // A served site without the panel bridge has no bridge, but the
+            // webview still gives it an IPC channel: nothing it posts counts.
+            if !page.has_bridge() || !self.urls.is_own(&message.url, page) {
                 continue;
             }
             let key = message.key;

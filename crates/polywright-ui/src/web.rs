@@ -14,15 +14,16 @@
 //! stay alive, hidden, so a panel comes back as it was left.
 //!
 //! What the shell keeps between frames lives in egui's memory
-//! ([`WebState`]): whether there is a host, the project and the user's
-//! network decisions, what was shown, and what goes to and comes from each
-//! view's ports.
+//! ([`WebState`]): whether there is a host, the project, what was shown,
+//! what goes to and comes from each view's ports ([`offer`], [`emitted`],
+//! [`take_emitted`]), and the project files that changed, for live reload
+//! ([`files_changed`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
-use pipeui_core::payload::Signal;
+use pipeui_core::payload::{ContentHash, Signal};
 use pipeui_web::{
     Emitted, Frame, Layer, LayerKind, PageProblems, PixelRect, Placement, Theme, WebStats,
 };
@@ -113,6 +114,18 @@ pub(crate) struct WebState {
     pub(crate) placed: Vec<Rect>,
     /// Why a view's webview could not be made, by instance key.
     pub(crate) failed: BTreeMap<String, String>,
+    /// Signals for views' input ports, to deliver after this frame: key,
+    /// port, signal.
+    pub(crate) deliveries: Vec<(String, String, Signal)>,
+    /// The value last delivered on each view's port, by key, then port, so
+    /// a value goes to the host only when it changes.
+    pub(crate) delivered: BTreeMap<String, BTreeMap<String, ContentHash>>,
+    /// What each view's page emitted, by key, as port and JSON, until its
+    /// panel takes it.
+    pub(crate) emitted: BTreeMap<String, Vec<(String, serde_json::Value)>>,
+    /// Project files that changed, for the host's live reload after this
+    /// frame.
+    pub(crate) files_changed: Vec<String>,
 }
 
 /// Where [`WebState`] is kept.
@@ -130,7 +143,49 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
     state(ctx, |web| {
         web.live = live;
         web.shown.clear();
+        web.deliveries.clear();
     });
+}
+
+/// Queue `signal` for the view `key`'s input `port`, after this frame: a
+/// value only when it differs from the last one delivered there.
+pub(crate) fn offer(ctx: &Context, key: &str, port: &str, signal: Signal) {
+    state(ctx, |web| {
+        if let Signal::Value(payload) = &signal {
+            let delivered = web.delivered.entry(key.to_owned()).or_default();
+            let hash = payload.hash();
+            if delivered.get(port) == Some(&hash) {
+                return;
+            }
+            delivered.insert(port.to_owned(), hash);
+        }
+        web.deliveries
+            .push((key.to_owned(), port.to_owned(), signal));
+    });
+}
+
+/// What the host's pages emitted, kept for their panels to take.
+pub(crate) fn emitted(ctx: &Context, emitted: Vec<Emitted>) {
+    state(ctx, |web| {
+        for Emitted { key, port, signal } in emitted {
+            let value = signal.payload().and_then(|payload| payload.as_json().ok());
+            if let Some(value) = value {
+                web.emitted.entry(key).or_default().push((port, value));
+            }
+        }
+    });
+}
+
+/// What the view `key`'s page emitted since the last call, as port and
+/// JSON.
+pub(crate) fn take_emitted(ctx: &Context, key: &str) -> Vec<(String, serde_json::Value)> {
+    state(ctx, |web| web.emitted.remove(key).unwrap_or_default())
+}
+
+/// The project files `files` changed: live views showing them reload after
+/// this frame.
+pub(crate) fn files_changed(ctx: &Context, files: Vec<String>) {
+    state(ctx, |web| web.files_changed.extend(files));
 }
 
 /// The project window is drawing `root`. A different project forgets the
@@ -343,6 +398,10 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
         }
         let excess = web.known.len().saturating_sub(KEEP_ALIVE);
         web.known.drain(..excess);
+        let known = &web.known;
+        let alive = |key: &String| known.iter().any(|page| page.key() == key);
+        web.delivered.retain(|key, _| alive(key));
+        web.emitted.retain(|key, _| alive(key));
         for page in &web.known {
             if surfaces.iter().all(|(shown, _)| shown.key() != page.key()) {
                 surfaces.push((page.clone(), Placement::Hide));

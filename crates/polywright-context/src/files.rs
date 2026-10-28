@@ -1,10 +1,17 @@
 //! Small file operations the stores share: whole-file writes that are atomic,
-//! reads that treat a missing file as "nothing yet", and one-write appends.
+//! reads that treat a missing file as "nothing yet", and one-write appends;
+//! and the project files' [fingerprints](fingerprint), which tell the
+//! [external edits](external) made to them.
 
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub mod external;
+pub mod fingerprint;
+
+pub use external::{Edited, RecordProblem, Report, StaleCopy};
 
 /// The file's contents, or `None` when it does not exist.
 pub fn read_if_exists(path: &Path) -> io::Result<Option<String>> {

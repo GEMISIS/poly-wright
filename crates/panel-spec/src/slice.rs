@@ -570,6 +570,37 @@ pub enum Mutation {
         /// The asset slot.
         slot: String,
     },
+    /// Record that a part's file changed outside PolyWright (an edit in
+    /// another program, a `git pull`): its reference takes the file as it
+    /// is now. Only the file watcher makes it.
+    ExternalEdit {
+        /// The item's key.
+        item: String,
+        /// The project-relative file.
+        path: String,
+        /// The SHA-256 the watcher saw.
+        sha256: String,
+    },
+    /// Move a stale working copy onto the file as it is now: its layers
+    /// stay as they are, so they may no longer line up with the picture.
+    RebaseWorkingCopy {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+    /// Keep a stale working copy as a new item, a `variant_of` this one:
+    /// the version the copy sat on with its visible layers on top, as a
+    /// new file. The copy is dropped from this item.
+    ForkWorkingCopy {
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The new item's id; the store picks one when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
 }
 
 /// A mutation's kind, for `emits` whitelists.
@@ -607,11 +638,17 @@ pub enum MutationKind {
     CommitAsset,
     /// [`Mutation::DiscardWorkingCopy`].
     DiscardWorkingCopy,
+    /// [`Mutation::ExternalEdit`].
+    ExternalEdit,
+    /// [`Mutation::RebaseWorkingCopy`].
+    RebaseWorkingCopy,
+    /// [`Mutation::ForkWorkingCopy`].
+    ForkWorkingCopy,
 }
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 16] = [
+    pub const ALL: [MutationKind; 19] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
@@ -628,6 +665,9 @@ impl MutationKind {
         MutationKind::SetLayerVisibility,
         MutationKind::CommitAsset,
         MutationKind::DiscardWorkingCopy,
+        MutationKind::ExternalEdit,
+        MutationKind::RebaseWorkingCopy,
+        MutationKind::ForkWorkingCopy,
     ];
 
     /// Whether it edits an item's authored content (fields or assets),
@@ -643,6 +683,8 @@ impl MutationKind {
                 | MutationKind::SetLayerVisibility
                 | MutationKind::CommitAsset
                 | MutationKind::DiscardWorkingCopy
+                | MutationKind::RebaseWorkingCopy
+                | MutationKind::ForkWorkingCopy
         )
     }
 }
@@ -667,6 +709,9 @@ impl Mutation {
             Mutation::SetLayerVisibility { .. } => MutationKind::SetLayerVisibility,
             Mutation::CommitAsset { .. } => MutationKind::CommitAsset,
             Mutation::DiscardWorkingCopy { .. } => MutationKind::DiscardWorkingCopy,
+            Mutation::ExternalEdit { .. } => MutationKind::ExternalEdit,
+            Mutation::RebaseWorkingCopy { .. } => MutationKind::RebaseWorkingCopy,
+            Mutation::ForkWorkingCopy { .. } => MutationKind::ForkWorkingCopy,
         }
     }
 
@@ -687,7 +732,10 @@ impl Mutation {
             | Mutation::RemoveLayer { item, .. }
             | Mutation::SetLayerVisibility { item, .. }
             | Mutation::CommitAsset { item, .. }
-            | Mutation::DiscardWorkingCopy { item, .. } => item,
+            | Mutation::DiscardWorkingCopy { item, .. }
+            | Mutation::ExternalEdit { item, .. }
+            | Mutation::RebaseWorkingCopy { item, .. }
+            | Mutation::ForkWorkingCopy { item, .. } => item,
         }
     }
 }

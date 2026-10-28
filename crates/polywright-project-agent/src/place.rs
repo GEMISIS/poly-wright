@@ -489,8 +489,9 @@ impl Service {
 
     /// Place what `record`'s task staged, now that it landed: what went
     /// wrong joins its notes, the inbox is shown again when it gained
-    /// entries, and what was held is handed on ([`Service::held_placements`]).
-    pub(crate) fn place_task(&self, record: &mut TaskRecord) {
+    /// entries, and what was held goes to the conflict resolver
+    /// ([`Service::held_placements`]).
+    pub(crate) fn place_task(self: &Arc<Self>, record: &mut TaskRecord) {
         let settled = self.place_run(&record.id.0, record.conversation.as_ref());
         if settled.inbox > 0 {
             self.emit_inbox();
@@ -544,18 +545,28 @@ impl Service {
         }
     }
 
-    /// `held`, placements of `record`'s the version guard held: the
-    /// conflict resolver's to settle. Until it routes them, the task's
-    /// notes say which items they were about.
-    pub(crate) fn held_placements(&self, record: &mut TaskRecord, held: Vec<HeldPlacement>) {
+    /// `held`, placements of `record`'s the version guard held: code
+    /// settles what it safely can and the conflict resolver works on the
+    /// rest, since the task was the user's to start. The task's notes say
+    /// which items still wait on a decision.
+    pub(crate) fn held_placements(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        held: Vec<HeldPlacement>,
+    ) {
         if held.is_empty() {
             return;
         }
-        let keys: BTreeSet<&str> = held.iter().map(|held| held.key.as_str()).collect();
-        let keys: Vec<&str> = keys.into_iter().collect();
+        let keys: BTreeSet<String> = held.iter().map(|held| held.key.clone()).collect();
+        let open = self.resolve_held(held);
+        if open.is_empty() {
+            return;
+        }
+        let keys: Vec<String> = keys.into_iter().collect();
         let result = record.result.get_or_insert_with(Default::default);
         result.notes.push(format!(
-            "{} changed while the task ran, so some of what it made for them is held for review.",
+            "{} changed while the task ran, so some of what it made for them waits on a \
+             decision.",
             keys.join(", ")
         ));
     }

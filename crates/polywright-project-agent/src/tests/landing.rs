@@ -27,8 +27,8 @@ use crate::land::{
 };
 use crate::migrate::{migrated_notice, not_migrated};
 use crate::resolve::{
-    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_LANDED, NOT_STARTED,
-    NOT_WRITTEN, STILL_MARKED, UNFENCED,
+    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_FOR_FILES, NOT_LANDED,
+    NOT_STARTED, NOT_WRITTEN, STILL_MARKED, UNFENCED,
 };
 use crate::restart::{INTERRUPTED, KEEP_FAILED_DAYS};
 use crate::tasks::{LiveTask, NO_DIFF, NOT_RUNNING, STOP_FAILED};
@@ -177,6 +177,8 @@ fn answer(files: &[(&str, Resolution, &str)]) -> TaskResult {
                 path: path.to_string(),
                 outcome: *outcome,
                 why: why.to_string(),
+                loses: String::new(),
+                value: None,
             })
             .collect(),
     };
@@ -524,7 +526,9 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
 #[test]
 fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
     let unit = Rig::new(Vec::new()).unit();
-    let paths = ["a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md"];
+    let paths = [
+        "a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md", "i.md",
+    ];
     let mut conflicts: Vec<Conflict> = paths.iter().map(|path| conflict(path)).collect();
     conflicts.push(binary("d.png"));
     conflicted(&unit, "t1", conflicts);
@@ -548,6 +552,7 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         ("e.md", Resolution::Ours, "the user's edit wins"),
         ("f.md", Resolution::Unresolved, "both rewrote the intro"),
         ("g.md", Resolution::Unresolved, " "),
+        ("i.md", Resolution::Rebase, "not a file's"),
     ]);
     finish_resolver(&unit, resolver.clone(), TaskStatus::Succeeded, &result);
 
@@ -575,6 +580,7 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
             ("f.md".to_string(), "both rewrote the intro".to_string()),
             ("g.md".to_string(), NOT_ANSWERED.to_string()),
             ("h.md".to_string(), NOT_ANSWERED.to_string()),
+            ("i.md".to_string(), NOT_FOR_FILES.to_string()),
         ])
     );
     assert_eq!(

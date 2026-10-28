@@ -31,7 +31,7 @@ use panel_spec::spec::PanelSpec;
 use panel_spec::{Binding, EditPolicy, PanelError};
 use serde_json::Value;
 
-use super::DecodedImage;
+use super::{DecodedImage, PreviewSurfaces, TrackInfo};
 
 /// A request to the project's panel host, from a panel on screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +123,88 @@ pub enum PanelCommand {
         /// The asset slot.
         slot: String,
     },
+    /// Decode the image layer `layer` of the working copy of `slot` of
+    /// `item`; answered with [`PanelEvent::Layer`].
+    LoadLayer {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer's id.
+        layer: String,
+    },
+    /// Read the sound or video in `slot` of `item` for its length and
+    /// loudness; answered with [`PanelEvent::Track`].
+    LoadTrack {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+    /// The user pressed the run button of a live preview
+    /// (`view.preview_frame` with `ctl.run`): run the command item behind
+    /// the project's approvals, with a live view its app renders into.
+    Preview {
+        /// The panel.
+        panel: String,
+        /// The `command` item's key.
+        command: String,
+        /// What the preview shows, as its view names it (its command, or
+        /// the item it is bound to); echoed in [`PanelEvent::Preview`].
+        source: String,
+    },
+    /// The user settled an open model conflict ([`ConflictCard`]) one of
+    /// the ways it offers.
+    Settle {
+        /// The conflict's id.
+        conflict: String,
+        /// The option chosen ([`SettleOption::choice`]).
+        choice: String,
+    },
+}
+
+/// An open model conflict, for the badge and decision card on its item:
+/// a working copy whose file changed under it, or an agent's change held
+/// because its item changed since.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConflictCard {
+    /// Its id.
+    pub id: String,
+    /// The item, `kind/id`.
+    pub item: String,
+    /// What it is, in a short sentence.
+    pub title: String,
+    /// Why it is still open.
+    pub why: String,
+    /// The ways to settle it.
+    pub options: Vec<SettleOption>,
+}
+
+/// One way to settle a [`ConflictCard`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettleOption {
+    /// The choice, as [`PanelCommand::Settle`] names it.
+    pub choice: String,
+    /// Its button's label.
+    pub label: String,
+    /// What it loses, in a sentence.
+    pub loses: String,
+}
+
+/// An item record kept as it is but badged: it does not load, or does
+/// not fit its kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordBadge {
+    /// The record's file, project-relative.
+    pub path: String,
+    /// The item it is named after.
+    pub item: Option<String>,
+    /// What is wrong.
+    pub message: String,
 }
 
 /// One binding to resolve.
@@ -231,6 +313,44 @@ pub enum PanelEvent {
         /// The pixels, or why there are none.
         picture: Result<DecodedImage, String>,
     },
+    /// The answer to a [`PanelCommand::LoadLayer`].
+    Layer {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer's id.
+        layer: String,
+        /// The pixels, or why there are none.
+        picture: Result<DecodedImage, String>,
+    },
+    /// The answer to a [`PanelCommand::LoadTrack`].
+    Track {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// What its file says, or why it couldn't be read.
+        track: Result<TrackInfo, String>,
+    },
+    /// The project's live previews, sent once, when the first opens.
+    Surfaces(PreviewSurfaces),
+    /// A live preview opened (its surface) or closed (`None`).
+    Preview {
+        /// The panel.
+        panel: String,
+        /// What it shows, as [`PanelCommand::Preview`] named it.
+        source: String,
+        /// Its surface id in [`PreviewSurfaces`], while it is open.
+        surface: Option<String>,
+    },
+    /// Project files changed on disk (relative to the root,
+    /// `/`-separated): web views showing them reload.
+    FilesChanged(Vec<String>),
 }
 
 /// One panel, as the host loaded and checked it.
@@ -264,6 +384,11 @@ pub struct ModelSnapshot {
     pub kinds: BTreeMap<String, KindView>,
     /// Each kind's items, as `(key, label)`.
     pub pickable: BTreeMap<String, Vec<(String, String)>>,
+    /// The model conflicts still open, each badged on its item until it
+    /// is settled.
+    pub conflicts: Vec<ConflictCard>,
+    /// The item records that are kept but do not load or fit.
+    pub problems: Vec<RecordBadge>,
 }
 
 /// One kind, as views see it.

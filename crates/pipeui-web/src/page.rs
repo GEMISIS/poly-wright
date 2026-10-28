@@ -90,6 +90,14 @@ impl Port {
     }
 }
 
+/// The input port a panel's web view is handed its component's slice on
+/// (`pw.slice()`, `pw.onChange`).
+pub const SLICE_PORT: &str = "slice";
+
+/// The output port a panel's web view proposes mutations on
+/// (`pw.propose`).
+pub const PROPOSE_PORT: &str = "propose";
+
 /// What a web view accepts and emits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ports {
@@ -129,6 +137,16 @@ impl Ports {
         Self {
             accepts: convert(&declared.inputs),
             emits: convert(&declared.outputs),
+        }
+    }
+
+    /// The panel bridge's ports (`window.pw`): the component's slice in,
+    /// as a JSON value, and proposed mutations out, as JSON events.
+    pub fn panel_bridge() -> Self {
+        let json = ["application/json"];
+        Self {
+            accepts: vec![Port::new(SLICE_PORT, &json, PortMode::Value)],
+            emits: vec![Port::new(PROPOSE_PORT, &json, PortMode::Event)],
         }
     }
 
@@ -313,6 +331,12 @@ impl WebPage {
             page: plain(src)?,
         };
         Ok(self)
+    }
+
+    /// Whether its page gets the bridge: every page but a served site, and
+    /// a served site with the panel bridge's ports ([`Ports::panel_bridge`]).
+    pub fn has_bridge(&self) -> bool {
+        !matches!(self.source, Source::Site { .. }) || self.ports.accept(SLICE_PORT).is_some()
     }
 
     /// The instance as a URL path part.

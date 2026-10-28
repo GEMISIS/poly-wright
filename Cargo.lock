@@ -5541,6 +5541,7 @@ dependencies = [
  "leviath-core",
  "panel-spec",
  "pipeui-core",
+ "pipeui-surface",
  "polywright-context",
  "polywright-testkit",
  "serde",

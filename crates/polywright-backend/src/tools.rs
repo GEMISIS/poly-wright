@@ -981,30 +981,77 @@ pub struct ConflictsResolved {
     pub files: Vec<FileResolved>,
 }
 
-/// How the conflict resolver settled one file.
+/// How the conflict resolver settled one conflict: a file, or a model
+/// conflict (a stale working copy, a held placement) by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileResolved {
-    /// The file, relative to the project root.
+    /// The file, relative to the project root; for a model conflict, its
+    /// id as the `conflicts` input gives it.
     pub path: String,
     /// What it did.
     pub outcome: Resolution,
     /// Why, in one line.
     pub why: String,
+    /// What the choice loses, in one line, when it loses something; its
+    /// [`Resolution::loss`] when it says nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub loses: String,
+    /// For a held placement it merged, the merged value of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }
 
-/// How a conflicted file was settled.
+/// How a conflict was settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     /// Merged by hand: the file in its workspace holds the result, with no
-    /// conflict markers left.
+    /// conflict markers left (for a held placement, `value` does).
     Merged,
     /// The project's version wins.
     Ours,
     /// The task's version wins.
     Theirs,
+    /// A stale working copy moves onto the new version of its file.
+    Rebase,
+    /// A stale working copy, or a held change, becomes a new item, a
+    /// `variant_of` the one it was for.
+    Fork,
+    /// A stale working copy, or a held change, is dropped.
+    Discard,
     /// It could not decide: the user does.
     Unresolved,
+}
+
+impl Resolution {
+    /// What choosing it loses, in a sentence, when it can lose anything.
+    pub fn loss(self) -> Option<&'static str> {
+        match self {
+            Resolution::Merged | Resolution::Unresolved => None,
+            Resolution::Ours => Some("The other side's change is dropped."),
+            Resolution::Theirs => Some("The project's own change is replaced."),
+            Resolution::Rebase => Some(
+                "The edits stay where they were drawn, so they may no longer line up with the \
+                 new picture.",
+            ),
+            Resolution::Fork => Some(
+                "The edits are kept apart, on a new variant item; this item keeps only the new \
+                 version.",
+            ),
+            Resolution::Discard => Some("The edits are dropped; only the new version stays."),
+        }
+    }
+}
+
+impl FileResolved {
+    /// What its choice loses: what the resolver said, else its outcome's
+    /// [`Resolution::loss`].
+    pub fn loss(&self) -> Option<&str> {
+        match self.loses.trim() {
+            "" => self.outcome.loss(),
+            said => Some(said),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1538,6 +1585,36 @@ mod tests {
         assert_eq!(resolved.files[3].why, "both rewrote login");
         assert_eq!(ConflictsResolved::default().files, []);
         assert_eq!(RESOLVE_FILE_STAGE, "resolve_file");
+    }
+
+    #[test]
+    fn model_conflicts_settle_with_a_stated_loss() {
+        let resolved: ConflictsResolved = serde_json::from_value(json!({"files": [
+            {"path": "stale:sprite/hero#image", "outcome": "rebase", "why": "a small shift"},
+            {"path": "stale:sprite/hero#icon", "outcome": "fork", "why": "both matter",
+             "loses": "the icon splits in two"},
+            {"path": "held:1", "outcome": "discard", "why": "the user's is newer"},
+            {"path": "held:2", "outcome": "merged", "why": "kept both", "value": "Mira B"},
+        ]}))
+        .unwrap();
+        let losses: Vec<Option<&str>> = resolved.files.iter().map(FileResolved::loss).collect();
+        assert_eq!(losses[0], Resolution::Rebase.loss());
+        assert_eq!(losses[1], Some("the icon splits in two"));
+        assert_eq!(losses[2], Resolution::Discard.loss());
+        assert_eq!(losses[3], None);
+        assert_eq!(resolved.files[3].value, Some(json!("Mira B")));
+        for outcome in [
+            Resolution::Ours,
+            Resolution::Theirs,
+            Resolution::Rebase,
+            Resolution::Fork,
+            Resolution::Discard,
+        ] {
+            assert!(outcome.loss().is_some(), "{outcome:?}");
+        }
+        assert_eq!(Resolution::Unresolved.loss(), None);
+        let back = serde_json::to_value(&resolved.files[0]).unwrap();
+        assert!(back.get("loses").is_none() && back.get("value").is_none());
     }
 
     #[test]

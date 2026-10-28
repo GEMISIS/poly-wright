@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::backend::{ItemStore, StoreError};
 use crate::bus::{Bus, Changed};
+use crate::files::external::WatchState;
 use crate::item::ItemRecord;
 use crate::kind::KindDef;
 use crate::log::{LandingUndo, Log};
@@ -314,6 +315,8 @@ struct Inner {
     bus: Arc<Bus>,
     /// What undoes a landing, once the host gives one.
     landing: RwLock<Option<Arc<dyn LandingUndo>>>,
+    /// The project files' fingerprints and the records' problems.
+    watch: Mutex<WatchState>,
 }
 
 /// A project's model store: the one writer of its kinds and items. Cheap
@@ -343,8 +346,17 @@ impl Store {
                 bus: Bus::for_root(root.as_deref()),
                 backend,
                 landing: RwLock::new(None),
+                watch: Mutex::default(),
             }),
         }
+    }
+
+    /// What it remembers of the project's files between checks.
+    pub(crate) fn watch(&self) -> MutexGuard<'_, WatchState> {
+        self.inner
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where its kinds and items are kept, for reading.
@@ -364,6 +376,11 @@ impl Store {
 
     /// Check `envelope`'s change and apply it, or say why not.
     pub fn apply(&self, envelope: Envelope) -> Result<Applied, Refusal> {
+        if let Mutation::CommitAsset { item, .. } = &envelope.mutation {
+            // A file changed outside is recorded first, so the commit is
+            // judged against it.
+            self.check_item_files(item);
+        }
         let _writing = write_lock();
         let result = ops::apply(self.backend(), &self.inner.log, &envelope);
         announced(&self.inner.bus, &envelope, result)

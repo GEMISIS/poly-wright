@@ -41,10 +41,10 @@ mod media;
 mod panels;
 
 pub use browse::{BrowseCommand, BrowseEvent};
-pub use media::DecodedImage;
+pub use media::{DecodedImage, PreviewSurfaces, TrackInfo};
 pub use panels::{
-    HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, RunAsk, RunVerdict,
-    SliceRequest, selections_for, slice_key,
+    ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent,
+    RecordBadge, RunAsk, RunVerdict, SettleOption, SliceRequest, selections_for, slice_key,
 };
 
 /// Wakes the UI so it repaints and drains new events.

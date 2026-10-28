@@ -1358,9 +1358,15 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
     let wonder = match id {
         AGENT_CREATOR_ID => ["study", "plan", "review"].contains(&name),
         CODER_ID => ["discover", "review", "error_recovery"].contains(&name),
-        CONFLICT_RESOLVER_ID => {
-            ["resolve", "resolve_file", "review", "error_recovery"].contains(&name)
-        }
+        CONFLICT_RESOLVER_ID => [
+            "resolve",
+            "resolve_file",
+            "review",
+            "resolve_stale",
+            "resolve_held",
+            "error_recovery",
+        ]
+        .contains(&name),
         INVESTIGATOR_ID => name == "investigate",
         PANEL_BUILDER_ID => name == "plan_panel",
         PANEL_DESIGNER_ID => ["survey", "plan"].contains(&name),
@@ -1373,7 +1379,15 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
     let effort = match id {
         CODER_ID if ["review", "error_recovery"].contains(&name) => "high",
         CONFLICT_RESOLVER_ID
-            if ["resolve", "resolve_file", "review", "error_recovery"].contains(&name) =>
+            if [
+                "resolve",
+                "resolve_file",
+                "review",
+                "resolve_stale",
+                "resolve_held",
+                "error_recovery",
+            ]
+            .contains(&name) =>
         {
             "high"
         }
@@ -2537,7 +2551,7 @@ fn askers(id: &str) -> &'static [&'static str] {
         PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         AGENT_CREATOR_ID => &["study"],
-        CONFLICT_RESOLVER_ID => &["resolve", "review"],
+        CONFLICT_RESOLVER_ID => &["resolve", "review", "resolve_stale", "resolve_held"],
         _ => &[],
     }
 }

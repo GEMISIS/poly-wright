@@ -48,7 +48,15 @@ pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 /// `ConnectHow`'s kinds, as serde tags them.
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
 /// `Resolution`, as serde writes it.
-pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
+pub(crate) const RESOLUTIONS: [&str; 7] = [
+    "merged",
+    "ours",
+    "theirs",
+    "rebase",
+    "fork",
+    "discard",
+    "unresolved",
+];
 /// `FieldType`, as serde writes it.
 pub(crate) const FIELD_TYPES: [&str; 5] = ["string", "number", "integer", "boolean", "list"];
 /// `StepBy`, as serde writes it.
@@ -1005,16 +1013,23 @@ pub(crate) fn file_resolved() -> Value {
         "properties": {
             "path": {
                 "type": "string",
-                "description": "The file, relative to the project root, exactly as the task names it."
+                "description": "The file, relative to the project root, exactly as the task names it; for a model conflict, its id as conflicts gives it."
             },
             "outcome": {
                 "type": "string",
                 "enum": RESOLUTIONS,
-                "description": "merged: the file in the workspace holds the merge, with no conflict marker left. ours: the project's version wins. theirs: the task's version wins. unresolved: it could not be settled safely, so the user decides."
+                "description": "merged: the file in the workspace holds the merge, with no conflict marker left (for a held change, value holds it). ours: the project's version wins. theirs: the task's (or agent's) version wins. rebase: a stale working copy moves onto the new version. fork: a stale working copy becomes a variant item. discard: a stale working copy or a held change is dropped. unresolved: it could not be settled safely, so the user decides."
             },
             "why": {
                 "type": "string",
                 "description": "Why, in one plain line a person can read."
+            },
+            "loses": {
+                "type": "string",
+                "description": "What the choice loses, in one plain line, when it loses something."
+            },
+            "value": {
+                "description": "For a held field change settled as merged, the merged value."
             }
         },
         "required": ["path", "outcome", "why"],

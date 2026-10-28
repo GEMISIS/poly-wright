@@ -380,11 +380,28 @@ impl PolyWrightApp {
         }
         let frame = web::frame(ctx, now);
         web::failed(ctx, host.sync(window, &frame));
-        // Panels' web views have no bridge in this build, so nothing is
-        // delivered to their pages and what they emit or report goes
-        // nowhere. Their sites reload on their own changes.
-        drop(host.drain());
+        // What the panels gave their views goes to the pages, what the
+        // pages emitted goes to the panels next frame, and changed files
+        // reload the live sites serving them. A page's own failures are
+        // the host's log's.
+        let (deliveries, files) = web::state(ctx, |web| {
+            let deliveries = std::mem::take(&mut web.deliveries);
+            (deliveries, std::mem::take(&mut web.files_changed))
+        });
+        for (key, port, signal) in &deliveries {
+            if let Err(why) = host.deliver(key, port, signal) {
+                tracing::debug!(%key, %port, %why, "a web view was not given a signal");
+            }
+        }
+        let emitted = host.drain();
+        if !emitted.is_empty() {
+            web::emitted(ctx, emitted);
+            ctx.request_repaint();
+        }
         drop(host.take_page_problems());
+        if !files.is_empty() {
+            host.files_changed(&files);
+        }
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
         }

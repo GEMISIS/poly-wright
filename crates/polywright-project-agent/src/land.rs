@@ -232,7 +232,7 @@ impl Service {
     /// Everything `record` changed is settled: it reads as landed (or, for
     /// an undo, undone), its workspace closes, and it is committed when the
     /// user asked for that.
-    pub(crate) fn finish_landing(&self, record: &mut TaskRecord, workspace: &Workspace) {
+    pub(crate) fn finish_landing(self: &Arc<Self>, record: &mut TaskRecord, workspace: &Workspace) {
         let landing = record.landing.get_or_insert_with(TaskLanding::default);
         let undoing = landing.undoing;
         landing.conflicts.clear();
@@ -435,7 +435,7 @@ impl Service {
         }));
     }
 
-    fn choose(&self, task: &TaskId, path: &str, choice: ConflictChoice) {
+    fn choose(self: &Arc<Self>, task: &TaskId, path: &str, choice: ConflictChoice) {
         let subject = Subject::Task(task.clone());
         let found = self.task_record(task).and_then(|record| {
             let conflict = record
@@ -464,7 +464,12 @@ impl Service {
 
     /// `path` of `record` is settled: once nothing is left open, the task
     /// has landed (or been undone); otherwise it still needs the user.
-    pub(crate) fn settled(&self, record: &mut TaskRecord, workspace: &Workspace, path: &str) {
+    pub(crate) fn settled(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        workspace: &Workspace,
+        path: &str,
+    ) {
         let entry = record.landing.get_or_insert_with(TaskLanding::default);
         entry.conflicts.retain(|conflict| conflict.path != path);
         if !entry.files.iter().any(|file| file == path) {

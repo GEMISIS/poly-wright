@@ -253,8 +253,9 @@ impl crate::web::WebPanels for FakeWeb {
     ) -> Result<(), String> {
         let told = (key.to_owned(), port.to_owned(), signal.clone());
         self.0.delivered.lock().expect("delivered").push(told);
+        // A page that won't pause, so a refused delivery is seen logged.
         match port {
-            "refused" => Err("refused".to_owned()),
+            "refused" | "pause" => Err("refused".to_owned()),
             _ => Ok(()),
         }
     }

@@ -89,6 +89,8 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         },
     )]);
     let mut pictures = Pictures::default();
+    let media = Media::default();
+    let live = LiveFrames::default();
     let mut model = ModelSnapshot::default();
     model.kinds.insert(
         "art".to_owned(),
@@ -103,7 +105,10 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     {
         let host = UiHost {
             cache: &cache,
+            panel: "p",
             pictures: &pictures,
+            media: &media,
+            live: &live,
             model: &model,
         };
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
@@ -134,7 +139,10 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     {
         let host = UiHost {
             cache: &cache,
+            panel: "p",
             pictures: &pictures,
+            media: &media,
+            live: &live,
             model: &model,
         };
         assert!(host.image("art/a", "content", 64).is_some());
@@ -155,7 +163,10 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     {
         let host = UiHost {
             cache: &cache,
+            panel: "p",
             pictures: &pictures,
+            media: &media,
+            live: &live,
             model: &model,
         };
         assert_eq!(host.image("art/a", "content", 64), None);
@@ -167,10 +178,131 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     };
     pictures.arrived(&egui, "art/a", "content", Ok(wrong));
     let host = UiHost {
+        panel: "p",
         cache: &cache,
         pictures: &pictures,
+        media: &media,
+        live: &live,
         model: &model,
     };
     assert_eq!(host.raster("art/a", "content"), None);
     let _ = BTreeMap::<u8, u8>::new();
+}
+
+/// An item `art/<id>` whose `content` has a working copy with one image
+/// layer `l1` of `payload`, and a `take` sound fingerprinted `sha`.
+fn layered(id: &str, payload: serde_json::Value, sha: &str) -> SliceItem {
+    let mut item = pictured(id, "1");
+    item.parts[0].working = Some(panel_spec::slice::WorkingInfo {
+        layers: vec![panel_spec::slice::LayerInfo {
+            id: "l1".to_owned(),
+            kind: panel_spec::slice::LayerKind::Image,
+            actor: panel_spec::slice::Actor::User,
+            visible: true,
+            payload,
+        }],
+        ..Default::default()
+    });
+    item.parts.push(SlicePart {
+        sha256: Some(sha.to_owned()),
+        ..SlicePart::made("take", "a.wav", "audio/wav")
+    });
+    item
+}
+
+#[test]
+fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    let show = |cache: &mut SliceCache, item: SliceItem| {
+        let slice = ModelSlice::Collection { items: vec![item] };
+        cache.arrived(vec![(slice_key(&binding, &state), slice)]);
+    };
+    show(&mut cache, layered("a", json!({"sha256": "x"}), "s1"));
+    let pictures = Pictures::default();
+    let media = Media::default();
+    let live = LiveFrames::default();
+    let model = ModelSnapshot::default();
+    let host = UiHost {
+        panel: "p",
+        cache: &cache,
+        pictures: &pictures,
+        media: &media,
+        live: &live,
+        model: &model,
+    };
+    assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
+    assert_eq!(host.layer_raster("art/a", "content", "nope"), None);
+    assert_eq!(host.waveform("art/a", "take", 4), None);
+    assert_eq!(host.duration_ms("art/a", "take"), None);
+    let asked = media.take_wanted();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(matches!(&asked[0], PanelCommand::LoadLayer { layer, .. } if layer == "l1"));
+    assert!(matches!(&asked[1], PanelCommand::LoadTrack { slot, .. } if slot == "take"));
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: Arc::from(vec![9u8, 9, 9, 9]),
+    };
+    media.layer_arrived(("art/a", "content", "l1"), Ok(image));
+    let track = TrackInfo {
+        duration_ms: Some(2_000),
+        peaks: vec![0.5, 1.0],
+    };
+    media.track_arrived("art/a", "take", Ok(track));
+    // Answers for what was never asked are passed over.
+    media.layer_arrived(("art/z", "content", "l1"), Err("no".to_owned()));
+    media.track_arrived("art/z", "take", Err("no".to_owned()));
+    let raster = host.layer_raster("art/a", "content", "l1").unwrap();
+    assert_eq!((raster.width, raster.height), (1, 1));
+    assert_eq!(host.waveform("art/a", "take", 1), Some(vec![1.0]));
+    assert_eq!(host.duration_ms("art/a", "take"), Some(2_000));
+    assert!(media.take_wanted().is_empty(), "nothing asked again");
+    // A preview's frame has no slot: it is never asked for as a picture,
+    // and with no preview running there is none.
+    assert_eq!(host.image("command/game", "", 64), None);
+    assert_eq!(host.image_size("command/game", ""), None);
+    assert!(pictures.take_wanted("p").is_empty());
+    for kind in [
+        SurfaceKind::Preview,
+        SurfaceKind::Video,
+        SurfaceKind::Model,
+        SurfaceKind::Web,
+    ] {
+        let request = FrameRequest {
+            kind,
+            source: "art/a",
+            slot: Some("take"),
+            position_ms: 0,
+            max_side: 64,
+        };
+        assert_eq!(host.frame(&request), None);
+    }
+    assert_eq!(cache.part_path("art/a", "take").as_deref(), Some("a.wav"));
+    assert_eq!(cache.part_path("art/a", "nope"), None);
+    // Another fingerprint asks again; what the worker couldn't do is none.
+    show(&mut cache, layered("a", json!({"sha256": "y"}), "s2"));
+    let host = UiHost {
+        panel: "p",
+        cache: &cache,
+        pictures: &pictures,
+        media: &media,
+        live: &live,
+        model: &model,
+    };
+    assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
+    assert_eq!(host.duration_ms("art/a", "take"), None);
+    assert_eq!(media.take_wanted().len(), 2);
+    media.layer_arrived(("art/a", "content", "l1"), Err("gone".to_owned()));
+    media.track_arrived("art/a", "take", Err("gone".to_owned()));
+    assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
+    assert_eq!(host.waveform("art/a", "take", 4), None);
+    let bad = DecodedImage {
+        width: 3,
+        height: 3,
+        rgba: Arc::from(vec![0u8; 2]),
+    };
+    media.layer_arrived(("art/a", "content", "l1"), Ok(bad));
+    assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
 }

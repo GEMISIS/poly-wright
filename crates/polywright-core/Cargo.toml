@@ -33,6 +33,8 @@ panel-spec = { workspace = true }
 # Mime types, parts and the layered mime registry that kinds and items use.
 leviath-core = { workspace = true }
 image = { workspace = true }
+# Live previews: the running app's frames, shared with the window.
+pipeui-surface = { workspace = true }
 base64 = { workspace = true }
 
 [dev-dependencies]
