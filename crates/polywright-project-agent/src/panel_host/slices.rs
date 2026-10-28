@@ -48,11 +48,10 @@ impl Tracked {
         self.order.retain(|known| known != &key);
         self.order.push_back(key.clone());
         self.requests.insert(key, request);
-        while self.order.len() > MAX_TRACKED {
-            if let Some(oldest) = self.order.pop_front() {
-                self.requests.remove(&oldest);
-                self.subscriptions.untrack(&oldest);
-            }
+        let excess = self.order.len().saturating_sub(MAX_TRACKED);
+        for oldest in self.order.drain(..excess).collect::<Vec<_>>() {
+            self.requests.remove(&oldest);
+            self.subscriptions.untrack(&oldest);
         }
     }
 

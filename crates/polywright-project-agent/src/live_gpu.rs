@@ -2,7 +2,6 @@
 //! queue (built panels are drawn on it off screen, for their visual check)
 //! and its renderer's textures, for frames drawn on the GPU.
 
-use std::fmt;
 use std::sync::Arc;
 
 use pipeui_sys::wgpu;
@@ -33,13 +32,4 @@ pub struct LiveGpu {
     pub textures: Arc<dyn Textures>,
     /// Which profiles are on (`dxgi` is off by default).
     pub settings: Settings,
-}
-
-impl fmt::Debug for LiveGpu {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LiveGpu")
-            .field("gpu", &self.gpu)
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
 }

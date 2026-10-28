@@ -56,9 +56,8 @@ impl Service {
             id: specialist.to_owned(),
             run: Some(task.0.clone()),
         };
-        if let Err(error) = self.model().record_landing(&task.0, lander, actor) {
-            tracing::warn!(%error, task = %task.0, "a landing could not be logged");
-        }
+        let logged = self.model().record_landing(&task.0, lander, actor);
+        crate::panel_host::logged("logging a landing", logged);
     }
 
     /// UndoTask: undo a landed task through its timeline entry, so the
@@ -73,7 +72,7 @@ impl Service {
 
     /// The timeline entry of `task`'s landing, while it is not undone.
     fn landed_seq(&self, task: &TaskId) -> Option<u64> {
-        let entries = self.model().log().entries().ok()?;
+        let entries = self.model().log().entries().unwrap_or_default();
         timeline(&entries)
             .into_iter()
             .find_map(|entry| match entry.kind {
@@ -90,16 +89,13 @@ impl Service {
             limit: None,
             ..LogQuery::default()
         };
-        match self.model().log().query(&query) {
-            Ok(mut entries) => {
-                // The query is newest first; the timeline reads oldest first.
-                entries.reverse();
-                let mut line = timeline(&entries);
-                line.truncate(TIMELINE_LIMIT);
-                self.emit(Event::Timeline(line));
-            }
-            Err(error) => self.warn(format!("Could not read History: {error}")),
-        }
+        let read = self.model().log().query(&query);
+        let mut entries = crate::panel_host::logged("reading History", read).unwrap_or_default();
+        // The query is newest first; the timeline reads oldest first.
+        entries.reverse();
+        let mut line = timeline(&entries);
+        line.truncate(TIMELINE_LIMIT);
+        self.emit(Event::Timeline(line));
     }
 
     /// Undo the timeline entry `seq`, as the user.
@@ -129,9 +125,8 @@ impl Service {
         match taken {
             Ok(Some(entry)) => match self.model().apply(entry.proposal) {
                 Ok(_) => {
-                    if let Err(error) = inbox::take(&self.project.root, id) {
-                        self.warn(format!("Could not update the inbox: {error}"));
-                    }
+                    let taken = inbox::take(&self.project.root, id);
+                    crate::panel_host::logged("updating the inbox", taken);
                 }
                 Err(refusal) => self.warn(format!(
                     "That output couldn't be placed: {}",

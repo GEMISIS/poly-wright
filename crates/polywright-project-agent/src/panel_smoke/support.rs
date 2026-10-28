@@ -96,6 +96,31 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_missing_changed_or_present() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "four").unwrap();
+        let part = |size: u64, path: &str| -> PartRef {
+            serde_json::from_value(json!({
+                "slot": "content", "path": path, "sha256": "x",
+                "mime_type": "text/plain", "size": size,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            part_status(dir.path(), &part(4, "a.txt")),
+            PartStatus::Present
+        );
+        assert!(matches!(
+            part_status(dir.path(), &part(9, "a.txt")),
+            PartStatus::Changed { .. }
+        ));
+        assert_eq!(
+            part_status(dir.path(), &part(4, "b.txt")),
+            PartStatus::Missing
+        );
+    }
+
+    #[test]
     fn a_part_reads_as_text_or_json() {
         assert_eq!(part_content(b"hi", true).payload.as_text().unwrap(), "hi");
         let json = part_content(b"{\"a\": 1}", false);

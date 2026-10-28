@@ -162,9 +162,10 @@ fn history_inbox_and_a_panel_s_run_go_through_the_service() {
         panel: "checks".to_string(),
         command: "command/wait".to_string(),
     }));
-    let started = h.next("the run's activity", &|e| {
-        matches!(e, Event::ActivityStarted { label, .. } if label == "Wait")
-    });
+    let started = h.next(
+        "the run's activity",
+        &|e| matches!(e, Event::ActivityStarted { label, .. } if label == "Wait"),
+    );
     let Event::ActivityStarted { id, .. } = started else {
         unreachable!()
     };

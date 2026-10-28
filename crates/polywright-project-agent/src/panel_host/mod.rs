@@ -119,6 +119,18 @@ impl PanelHost {
     }
 }
 
+/// `result`'s value, or `None` with its error logged, for a write whose
+/// failure only costs history (a log line, a disposable record).
+pub(crate) fn logged<T, E: std::fmt::Display>(doing: &str, result: Result<T, E>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!(%error, doing, "a write failed");
+            None
+        }
+    }
+}
+
 /// Run `f` with the service `weak` names, while it is alive.
 fn with_service(weak: &Weak<Service>, f: impl FnOnce(Arc<Service>)) {
     if let Some(service) = weak.upgrade() {

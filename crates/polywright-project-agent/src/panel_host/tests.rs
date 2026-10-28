@@ -422,3 +422,324 @@ fn a_panel_whose_spec_fails_says_why() {
     assert_eq!(panels[2].errors[0].code, ErrorCode::UnknownComponent);
     assert!(panels.iter().all(HostedPanel::failed));
 }
+
+// ── Agent buttons, pictures, runs and moves ────────────────────────────────
+
+/// The Brand Assets ask of `agent`, on the shoreline, about a rectangle.
+fn ask_of(agent: &str, items: &[&str]) -> InvokeAsk {
+    InvokeAsk {
+        agent: agent.to_owned(),
+        prompt: "Bluer".to_owned(),
+        items: items.iter().map(|key| (*key).to_owned()).collect(),
+        region: Some(panel_spec::slice::Region::Rect {
+            x: 1.0,
+            y: 1.0,
+            w: 4.0,
+            h: 4.0,
+        }),
+        halo: Some(0.1),
+    }
+}
+
+#[test]
+fn an_agent_button_starts_its_agent_once_on_the_selection() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.open_conversation();
+    let ask = ask_of("coder", &["brand_asset/shore"]);
+    service.panel(PanelCommand::Invoke {
+        panel: "brand-assets".to_owned(),
+        ask: ask.clone(),
+    });
+    wait_until("the task", &mut || !unit.rig.backend.started().is_empty());
+    let request = &unit.rig.backend.started()[0];
+    let selection = request
+        .context
+        .iter()
+        .find(|(name, _)| name == dispatch::SELECTION)
+        .expect("the selection goes with it");
+    assert!(selection.1.contains("rect"), "{}", selection.1);
+    // A second press while it goes starts nothing, and says so.
+    service.panel(PanelCommand::Invoke {
+        panel: "brand-assets".to_owned(),
+        ask,
+    });
+    wait_for(&unit, "the note", |event| match event {
+        Event::Notice { text, .. } if text.contains("already working") => Some(()),
+        _ => None,
+    });
+    assert_eq!(unit.rig.backend.started().len(), 1);
+    // An item that isn't there is refused before anything starts.
+    let missing = ask_of("coder", &["brand_asset/none"]);
+    assert!(
+        service
+            .invoke_once("brand-assets", "Brand", &missing)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
+    let unit = brand_unit();
+    let store = &unit.rig.store.inner;
+    store
+        .save_specialist(&crate::tests::routing::mine("helper", Vec::new(), true))
+        .unwrap();
+    let mut mesh =
+        crate::tests::routing::mine("mesh-checker", vec![crate::tests::routing::obj()], true);
+    for stage in mesh.graph["stages"].as_array_mut().into_iter().flatten() {
+        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
+    }
+    mesh.graph["stages"][0]["layout"]["regions"] =
+        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
+    store.save_specialist(&mesh).unwrap();
+    let service = &unit.service;
+    service.open_conversation();
+    let ask = ask_of("helper", &["brand_asset/shore"]);
+    assert!(matches!(
+        service.invoke_once("brand-assets", "Brand", &ask),
+        Ok(Dispatched::Started(..))
+    ));
+    let held = service.invoke_once("brand-assets", "Brand", &ask_of("mesh-checker", &[]));
+    assert!(held.unwrap_err().starts_with("No model you set up handles"));
+    // With no project state, nothing starts.
+    let bare = Rig::new(Vec::new()).without_state().unit();
+    let refused = bare
+        .service
+        .invoke_once("brand-assets", "Brand", &ask_of("coder", &[]));
+    assert!(refused.is_err());
+}
+
+/// A one-pixel PNG.
+fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let pixel = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+    pixel
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+#[test]
+fn an_items_picture_is_decoded_or_says_why_not() {
+    let unit = brand_unit();
+    let model = unit.service.model();
+    let kind = Mutation::RegisterType {
+        kind: "art".to_owned(),
+        definition: json!({"name": "Art", "parts": [
+            {"name": "content", "accepts": ["*/*"]}
+        ]}),
+    };
+    model.apply(user(kind)).unwrap();
+    let root = unit.rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/a.png"), png()).unwrap();
+    std::fs::write(root.join("art/b.png"), b"not a picture").unwrap();
+    std::fs::write(root.join("art/c.txt"), b"text").unwrap();
+    for (id, path) in [
+        ("a", "art/a.png"),
+        ("b", "art/b.png"),
+        ("c", "art/c.txt"),
+        ("d", "art/d.png"),
+    ] {
+        let create = Mutation::CreateItem {
+            kind: "art".to_owned(),
+            id: Some(id.to_owned()),
+            fields: Map::new(),
+        };
+        model.apply(user(create)).unwrap();
+        if id != "d" {
+            let set = Mutation::SetAsset {
+                item: format!("art/{id}"),
+                slot: "content".to_owned(),
+                path: path.to_owned(),
+            };
+            model.apply(user(set)).unwrap();
+        }
+    }
+    // d's part is set to a file that isn't there.
+    let set = Mutation::SetAsset {
+        item: "art/d".to_owned(),
+        slot: "content".to_owned(),
+        path: "art/d.png".to_owned(),
+    };
+    let _ = model.apply(user(set));
+    let load = |id: &str| pictures::load(&root, model, &format!("art/{id}"), "content");
+    let decoded = load("a").unwrap();
+    assert_eq!((decoded.width, decoded.height), (1, 1));
+    assert!(load("b").is_err());
+    assert!(load("c").is_err());
+    assert!(load("d").is_err());
+    unit.rig.store.fail.set("load_item");
+    assert!(load("a").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn runs_stop_with_the_host_and_failures_to_remember_or_record_are_said() {
+    let settings = polywright_core::settings::UserSettings {
+        autonomy: polywright_core::decision::AutonomyLevel::GuideMe,
+        ..polywright_core::settings::UserSettings::default()
+    };
+    let unit = Rig::new(Vec::new()).settings(settings).unit();
+    let service = &unit.service;
+    for (id, argv) in [("slow", json!(["sleep", "30"])), ("ok", json!(["true"]))] {
+        let create = Mutation::CreateItem {
+            kind: polywright_core::kind::COMMAND.to_owned(),
+            id: Some(id.to_owned()),
+            fields: fields(json!({"argv": argv})),
+        };
+        service.model().apply(user(create)).unwrap();
+    }
+    let ask = |command: &str| {
+        service.panel(PanelCommand::Run {
+            panel: "checks".to_owned(),
+            command: command.to_owned(),
+        });
+        wait_for(&unit, "the approval", |event| match event {
+            Event::Panel(PanelEvent::Approval { ask, .. }) => Some(ask.run),
+            _ => None,
+        })
+    };
+    // Remembering fails where the approvals file can't be written.
+    let approvals = unit
+        .rig
+        .project
+        .root
+        .join(".polywright/local/approvals.json");
+    std::fs::create_dir_all(&approvals).unwrap();
+    let run = ask("command/ok");
+    service.panel(PanelCommand::Approve {
+        panel: "checks".to_owned(),
+        run,
+        verdict: polywright_core::worker::RunVerdict::Always,
+    });
+    let why = wait_for(&unit, "the refusal", |event| match event {
+        Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors[0].message.clone()),
+        _ => None,
+    });
+    assert!(
+        why.starts_with("PolyWright couldn't remember that"),
+        "{why}"
+    );
+    // A run going stops with the host.
+    let run = ask("command/slow");
+    service.panel(PanelCommand::Approve {
+        panel: "checks".to_owned(),
+        run,
+        verdict: polywright_core::worker::RunVerdict::Once,
+    });
+    wait_for(&unit, "the run going", |event| match event {
+        Event::Panel(PanelEvent::Running { going: true, .. }) => Some(()),
+        _ => None,
+    });
+    service.stop_panels();
+    wait_for(&unit, "the run stopped", |event| match event {
+        Event::Panel(PanelEvent::Running { going: false, .. }) => Some(()),
+        _ => None,
+    });
+    // A command that can't be read, and a run that can't be recorded.
+    service.panel(PanelCommand::Cancel {
+        panel: "checks".to_owned(),
+        run: 999,
+    });
+    let refused = |unit: &Unit| {
+        wait_for(unit, "a refusal", |event| match event {
+            Event::Panel(PanelEvent::Refused { .. }) => Some(()),
+            _ => None,
+        })
+    };
+    unit.rig.store.fail.set("load_item");
+    service.run_command("checks", "command/ok");
+    refused(&unit);
+    unit.rig.store.fail.clear("load_item");
+    let run = ask("command/ok");
+    unit.rig.store.fail.set("save_item");
+    service.approve_run("checks", run, polywright_core::worker::RunVerdict::Once);
+    refused(&unit);
+}
+
+#[test]
+fn a_binding_that_cant_resolve_shows_why_and_writes_that_only_cost_history_are_logged() {
+    let unit = brand_unit();
+    let named = std::collections::BTreeMap::new();
+    let binding = Binding::new(Source::Named("nowhere".to_owned()));
+    let slice = slices::resolve(
+        unit.service.model(),
+        &binding,
+        &ViewState::default(),
+        &named,
+    );
+    assert!(matches!(slice, ModelSlice::Empty { hint } if !hint.is_empty()));
+    assert_eq!(logged("testing", Err::<(), _>("no")), None);
+    assert_eq!(logged("testing", Ok::<_, String>(3)), Some(3));
+    with_service(&std::sync::Weak::new(), |_| panic!("no service"));
+}
+
+#[test]
+fn a_panel_moves_between_the_project_and_this_machine() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.move_panel("brand-assets", PanelStorage::Local);
+    let moved = unit.rig.store.inner.load_workspace().unwrap();
+    assert_eq!(moved.views[0].storage, PanelStorage::Local);
+    service.move_panel("brand-assets", PanelStorage::Committed);
+    let back = unit.rig.store.inner.load_workspace().unwrap();
+    assert_eq!(back.views[0].storage, PanelStorage::Committed);
+    service.move_panel("nope", PanelStorage::Local);
+    let mut broken = back.clone();
+    broken.views[0].error = Some("bad".to_owned());
+    unit.rig.store.inner.save_workspace(&broken).unwrap();
+    service.move_panel("brand-assets", PanelStorage::Local);
+    let mut said = Vec::new();
+    wait_until("two refusals", &mut || {
+        said.extend(
+            unit.link
+                .drain()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Refused { message, .. } => Some(message),
+                    _ => None,
+                }),
+        );
+        said.len() >= 2
+    });
+    assert!(
+        said.iter()
+            .any(|said| said == crate::panel_moves::BROKEN_PANEL)
+    );
+}
+
+#[test]
+fn the_hub_hears_a_panel_file_and_a_sync_with_nothing_new_sends_nothing() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    *lock(&service.panels.poll) = Some(Duration::from_millis(20));
+    service.start_panels();
+    wait_for(&unit, "the panels", listed);
+    service.sync_panels();
+    let root = unit.rig.project.root.clone();
+    let file = root.join(".polywright/panels/brand-assets.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, BRAND_ASSETS).unwrap();
+    let record = root.join(".polywright/items/brand_asset/shore.yaml");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "fields: {}\n").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    // As shown already: nothing more is sent for the same workspace.
+    service.panel_files_seen(Seen {
+        workspace: true,
+        ..Seen::default()
+    });
+    let sent = unit.link.drain();
+    assert!(
+        !sent
+            .iter()
+            .any(|event| matches!(event, Event::Panel(PanelEvent::Listed(_)))),
+        "{sent:?}"
+    );
+    service.stop_panels();
+}

@@ -87,25 +87,25 @@ fn check(
 /// and edit policy, and each kind's items as `(key, label)`.
 pub(crate) fn snapshot(store: &Store) -> ModelSnapshot {
     let mut snapshot = ModelSnapshot::default();
-    if let Ok(catalog) = store.catalog() {
-        for def in catalog.kinds() {
-            let view = KindView {
-                schema: def.fields.clone(),
-                policy: def.policy,
-            };
-            snapshot.kinds.insert(def.id.to_string(), view);
-        }
+    // A catalog that can't be read describes the core kinds only.
+    for def in store.catalog().unwrap_or_default().kinds() {
+        let view = KindView {
+            schema: def.fields.clone(),
+            policy: def.policy,
+        };
+        snapshot.kinds.insert(def.id.to_string(), view);
     }
     let mut pickable: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for record in store.backend().load_all_items().unwrap_or_default() {
+        let label = ["title", "name", "label"]
+            .iter()
+            .find_map(|field| record.fields.get(*field).and_then(|v| v.as_str()))
+            .map_or_else(|| record.id.0.clone(), str::to_owned);
         let items = pickable.entry(record.kind.to_string()).or_default();
-        if items.len() < MAX_PICKABLE {
-            let label = ["title", "name", "label"]
-                .iter()
-                .find_map(|field| record.fields.get(*field).and_then(|v| v.as_str()))
-                .map_or_else(|| record.id.0.clone(), str::to_owned);
-            items.push((record.key().to_string(), label));
-        }
+        items.push((record.key().to_string(), label));
+    }
+    for items in pickable.values_mut() {
+        items.truncate(MAX_PICKABLE);
     }
     snapshot.pickable = pickable;
     snapshot

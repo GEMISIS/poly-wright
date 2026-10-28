@@ -8,13 +8,13 @@
 //!   unless the user chose "Always allow" for this command in this panel,
 //!   which is pinned to the command's template hash ([`super::approvals`]),
 //!   so any change to what it runs asks again.
-//! - **Records.** A run is a `run` item linked to its command: `running`
+//! - **Records.** A run is a `run` item naming its command: `running`
 //!   while it goes, then how it ended, its exit code, when, and the end of
 //!   what it said. The panel shows it like any other item.
 //! - **Gestures only.** Nothing here runs on its own: a run starts from a
 //!   press, or from the user's answer to its approval.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,7 @@ use polywright_core::command::{CommandSpec, RunStatus, tail};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, json};
 
 use super::approvals::Approvals;
 use super::lock;
@@ -60,6 +60,8 @@ pub(crate) struct Runs {
     waiting: Mutex<BTreeMap<u64, Waiting>>,
     /// Runs going, by number, with their panel.
     going: Mutex<BTreeMap<u64, (String, Arc<Stop>)>>,
+    /// Runs the user stopped before their process started, by number.
+    stopped: Mutex<BTreeSet<u64>>,
 }
 
 impl Runs {
@@ -71,6 +73,7 @@ impl Runs {
             next: AtomicU64::new(1),
             waiting: Mutex::default(),
             going: Mutex::default(),
+            stopped: Mutex::default(),
         }
     }
 
@@ -172,12 +175,14 @@ impl Service {
                 run,
             }));
         }
-        let stop = lock(&runs.going)
-            .get(&run)
-            .filter(|(owner, _)| owner == panel)
-            .map(|(_, stop)| Arc::clone(stop));
-        if let Some(stop) = stop {
-            stop.cancel();
+        let going = lock(&runs.going);
+        match going.get(&run) {
+            Some((owner, stop)) if owner == panel => stop.cancel(),
+            Some(_) => {}
+            // Not started yet: it stops as it starts.
+            None => {
+                lock(&runs.stopped).insert(run);
+            }
         }
     }
 
@@ -207,6 +212,7 @@ impl Service {
         fields.insert("title".to_owned(), json!(title));
         fields.insert("status".to_owned(), json!(RunStatus::Running.as_str()));
         fields.insert("started".to_owned(), json!(Utc::now().to_rfc3339()));
+        fields.insert("command".to_owned(), json!(command));
         let name = command.rsplit('/').next().unwrap_or("run");
         let create = Mutation::CreateItem {
             kind: RUN.to_owned(),
@@ -220,17 +226,6 @@ impl Service {
             Ok(applied) => applied.created.unwrap_or_default(),
             Err(refusal) => return self.refused(panel, vec![refusal.panel_error()]),
         };
-        let link = Mutation::AddLink {
-            from: item.clone(),
-            link: "command".to_owned(),
-            to: command.to_owned(),
-        };
-        if let Err(refusal) = self
-            .model()
-            .apply(Envelope::new(link, Actor::User, origin.clone()))
-        {
-            tracing::debug!(error = %refusal.panel_error(), "a run's link to its command");
-        }
         let activity = self.announce(title.clone(), ActivityKind::Background, true);
         self.state()
             .targets
@@ -250,14 +245,20 @@ impl Service {
             activity,
         };
         let done: runner::Done = Box::new(move |exit, output| {
-            if let Some(service) = weak.upgrade() {
-                service.end_run(&ended, &exit, &output);
-            }
+            // A service gone has no one to tell.
+            let _service = weak
+                .upgrade()
+                .inspect(|service| service.end_run(&ended, &exit, &output));
         });
         let root = self.panels.runs.root.clone();
         match runner::start(&root, spec, &self.panels.jobs, done) {
             Ok(stop) => {
-                lock(&self.panels.runs.going).insert(run, (panel.to_owned(), stop));
+                let runs = &self.panels.runs;
+                let mut going = lock(&runs.going);
+                if lock(&runs.stopped).remove(&run) {
+                    stop.cancel();
+                }
+                going.insert(run, (panel.to_owned(), stop));
             }
             Err(why) => {
                 self.record_run(&origin, &item, RunStatus::Failed, None, "", &why);
@@ -316,19 +317,22 @@ impl Service {
         }
         // When it ended goes last: a record with an end is a whole one.
         set.push(("/ended", json!(Utc::now().to_rfc3339())));
-        for (path, value) in set {
+        let changes = set.into_iter().map(|(path, value)| {
             let change = Mutation::SetField {
                 item: item.to_owned(),
                 path: path.to_owned(),
-                value: Value::clone(&value),
+                value,
             };
-            if let Err(refusal) =
-                self.model()
-                    .apply(Envelope::new(change, Actor::User, origin.clone()))
-            {
-                tracing::warn!(error = %refusal.panel_error(), %item, "a run's record");
-            }
-        }
+            Envelope::new(change, Actor::User, origin.clone())
+        });
+        let refused: Vec<PanelError> = self
+            .model()
+            .apply_all(changes.collect())
+            .into_iter()
+            .filter_map(Result::err)
+            .map(|refusal| refusal.panel_error())
+            .collect();
+        tracing::debug!(?refused, %item, "a run's record");
     }
 
     /// End the activity `activity` as `outcome`.

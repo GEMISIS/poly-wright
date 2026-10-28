@@ -640,9 +640,11 @@ pub fn core_kinds() -> Vec<KindDef> {
         core(
             RUN,
             "Run",
-            "One run of a command: when it ran, how it ended, and what it said.",
+            "One run of a command, which its `command` field names: when it ran, how it ended, \
+             and what it said.",
             Some(json!({"type": "object", "properties": {
                 "title": string(),
+                "command": string(),
                 "status": {"enum": ["waiting", "running", "succeeded", "failed", "cancelled",
                                     "timed_out"]},
                 "exit": {"type": "integer"},
@@ -653,7 +655,7 @@ pub fn core_kinds() -> Vec<KindDef> {
                 "log": string(),
             }})),
             vec![],
-            vec![link("command", Some(COMMAND), false, "The command it ran.")],
+            vec![],
         ),
     ]
 }

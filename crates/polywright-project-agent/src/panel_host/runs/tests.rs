@@ -214,3 +214,17 @@ fn what_is_not_a_runnable_command_is_refused() {
     assert!(why.contains("couldn't start"), "{why}");
     assert_eq!(ended_run(&unit)["status"], "failed");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_run_stopped_before_its_process_starts_stops_as_it_starts() {
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("slow", &["sleep", "30"], "check")],
+    );
+    let next = unit.service.panels.runs.next.load(Ordering::SeqCst);
+    lock(&unit.service.panels.runs.stopped).insert(next);
+    press(&unit, "slow");
+    assert_eq!(ended_run(&unit)["status"], "cancelled");
+    assert!(lock(&unit.service.panels.runs.stopped).is_empty());
+}
