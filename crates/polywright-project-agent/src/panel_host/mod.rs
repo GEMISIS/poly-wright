@@ -17,7 +17,17 @@
 //! - **Gestures.** An agent button starts a task ([`dispatch`]); a run
 //!   button runs a `command` item behind the project's approvals
 //!   ([`runs`]), into a live preview for `view.preview_frame`
-//!   ([`previews`]). Both only ever come from a press.
+//!   ([`previews`]). Both only ever come from a press, and a double press
+//!   starts one: each claims its key (the command; the agent with its
+//!   items and slot) before it starts, so different contexts go on their
+//!   own. A button with a fixed `item` feeds its run that item alone, and
+//!   that item is all it may change.
+//! - **Button states.** Where each button's work stands (waiting for
+//!   approval, running, done, failed with why, stopped) is told to its
+//!   panel whenever it changes and when the panel opens ([`actions`]);
+//!   what agent buttons started is kept on this machine, so the states
+//!   come back after a restart. Stop beside a running button stops its run
+//!   or its task.
 //! - **Media.** Pictures, working copies' image layers and sounds' and
 //!   videos' timelines and still frames are read and decoded here, never
 //!   on the UI thread ([`pictures`], [`track`], [`frames`]), a few at a
@@ -29,6 +39,7 @@
 //! - **View state** is debounced into `.polywright/local/session/`
 //!   ([`session`]).
 
+mod actions;
 mod approvals;
 mod dispatch;
 pub(crate) mod frames;
@@ -111,6 +122,8 @@ pub(crate) struct PanelHost {
     pub(crate) runs: Runs,
     /// What agent buttons started, for the busy guard.
     pub(crate) going: Going,
+    /// Where each button's work stands.
+    pub(crate) actions: actions::Actions,
     /// The duplicate decision cards placement asked, waiting on the user.
     pub(crate) duplicates: crate::place::Duplicates,
     /// The transforms bindings are resolved with, once made.
@@ -166,6 +179,7 @@ impl PanelHost {
             shown: Mutex::default(),
             tracked: Mutex::default(),
             going: Going::default(),
+            actions: actions::Actions::new(root),
             duplicates: crate::place::Duplicates::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
@@ -275,6 +289,7 @@ impl Service {
             })
             .expect("the OS refused to start the panels' change listener");
         self.spawn(Box::new(|service| {
+            service.load_calls();
             service.sync_panels();
             // On open: records edited while PolyWright was closed are
             // badged, and files changed outside are taken as they are.
@@ -321,6 +336,7 @@ impl Service {
     /// Note what the UI is told that the host must know: a changed
     /// workspace may add, change or remove panels.
     pub(crate) fn panels_observe(&self, event: &Event) {
+        self.actions_observe(event);
         let Event::Workspace(workspace) = event else {
             return;
         };
@@ -491,6 +507,8 @@ impl Service {
                         service.files_checked(service.model().check_files());
                     }
                     service.resolve_slices(&panel, requests);
+                    // An opening panel hears where its buttons stand.
+                    service.emit_actions(&panel);
                 }));
             }
             PanelCommand::Refresh { panel, requests } => {
@@ -527,11 +545,7 @@ impl Service {
                 service.approve_run(&panel, run, verdict);
             })),
             PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
-            // WIP: stopping a button's work by its key lands with the
-            // live button states.
-            PanelCommand::Stop { panel, action } => {
-                tracing::debug!(%panel, ?action, "stop asked");
-            }
+            PanelCommand::Stop { panel, action } => self.stop_action(&panel, &action),
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
             PanelCommand::SaveViewState { panel, state } => {
                 self.panels.sessions.save(&panel, &state);
@@ -647,7 +661,7 @@ impl Service {
         let title = self.panel_title(panel);
         match self.invoke_once(panel, &title, ask) {
             Ok(Dispatched::Started(..)) => {}
-            Ok(Dispatched::Going(_, title)) => self.emit(Event::Notice {
+            Ok(Dispatched::Going(title)) => self.emit(Event::Notice {
                 level: NoticeLevel::Info,
                 text: format!("“{title}” is already working on this."),
             }),

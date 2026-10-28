@@ -196,6 +196,25 @@ pub(crate) fn run_scope(specialist: &ProjectSpecialist, fed: &Fed) -> RunScope {
     }
 }
 
+/// The input that fixes a panel button's run to its one item: it says, in
+/// words, what the run may change, and only that item is fed and in scope.
+pub(crate) const SCOPE: &str = "scope";
+
+/// The one item `args` is fixed to, when `context` has the [`SCOPE`] input
+/// and `args` names exactly one item.
+pub(crate) fn fixed_item<'a>(
+    args: &'a DispatchArgs,
+    context: &[(String, String)],
+) -> Option<&'a str> {
+    let [item] = args.items.as_slice() else {
+        return None;
+    };
+    context
+        .iter()
+        .any(|(name, _)| name == SCOPE)
+        .then_some(item.as_str())
+}
+
 /// The items `fed` holds beyond those `named`, in words, for the run's
 /// items context; `None` when there are none.
 pub(crate) fn fed_text(fed: &Fed, named: &[String]) -> Option<String> {
@@ -238,9 +257,26 @@ impl Service {
             return;
         }
         let store = self.model();
-        let fed = feed(store, &default_spec(specialist, args));
+        // A button with a fixed context feeds its one item, and it may
+        // change only that.
+        let fixed = fixed_item(args, context);
+        let spec = match fixed {
+            Some(item) => ContextSpec {
+                ids: vec![item.to_owned()],
+                ..ContextSpec::default()
+            },
+            None => default_spec(specialist, args),
+        };
+        let fed = feed(store, &spec);
         let slice = self.slice_of(store, args, context);
         let (scope, access) = match (&slice, specialist.read_only) {
+            (_, false) if fixed.is_some() && slice.is_none() => {
+                let only = RunScope {
+                    mutate_items: fed.items.iter().map(|(key, _)| key.clone()).collect(),
+                    ..RunScope::default()
+                };
+                (only, Access::Propose)
+            }
             (Some(slice), _) => {
                 let only = RunScope {
                     mutate_items: [slice.item.clone()].into(),

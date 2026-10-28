@@ -498,6 +498,80 @@ fn an_agent_button_starts_its_agent_once_on_the_selection() {
 }
 
 #[test]
+fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.open_conversation();
+    let fixed = InvokeAsk {
+        agent: "coder".to_owned(),
+        prompt: "Redo it".to_owned(),
+        items: vec!["brand_asset/shore".to_owned()],
+        only: true,
+        ..InvokeAsk::default()
+    };
+    // A double click: two presses at once start one task.
+    for _ in 0..2 {
+        service.panel(PanelCommand::Invoke {
+            panel: "brand-assets".to_owned(),
+            ask: fixed.clone(),
+        });
+    }
+    let mut seen: Vec<Event> = Vec::new();
+    wait_until("the task going and the second press's note", &mut || {
+        seen.extend(unit.link.drain());
+        let noted = seen.iter().any(
+            |event| matches!(event, Event::Notice { text, .. } if text.contains("already working")),
+        );
+        let going = seen.iter().any(|event| {
+            matches!(event, Event::Panel(PanelEvent::Actions { actions, .. }) if !actions.is_empty())
+        });
+        noted && going
+    });
+    let going = seen
+        .iter()
+        .find_map(|event| match event {
+            Event::Panel(PanelEvent::Actions { panel, actions }) if panel == "brand-assets" => {
+                actions.first().cloned()
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(going.key, fixed.key());
+    assert_eq!(going.state, panel_spec::ActionState::Running);
+    assert_eq!(going.title, "coder on brand_asset/shore");
+    let started = unit.rig.backend.started();
+    assert_eq!(started.len(), 1, "a double click starts one");
+    let scope = started[0]
+        .context
+        .iter()
+        .find(|(name, _)| name == crate::feed::SCOPE)
+        .expect("the scope goes with it");
+    assert!(
+        scope.1.contains("Change only brand_asset/shore"),
+        "{}",
+        scope.1
+    );
+    assert!(started[0].instructions.contains("Redo it"));
+    // Another context goes on its own.
+    let logo = InvokeAsk {
+        items: vec!["brand_asset/logo".to_owned()],
+        ..fixed.clone()
+    };
+    assert!(matches!(
+        service.invoke_once("brand-assets", "Brand", &logo),
+        Ok(Dispatched::Started(_, title)) if title == "coder on brand_asset/logo"
+    ));
+    // Stop beside the frog's button stops its task.
+    service.panel(PanelCommand::Stop {
+        panel: "brand-assets".to_owned(),
+        action: fixed.key(),
+    });
+    wait_until("the task stopping", &mut || {
+        service.state().tasks.values().any(|live| live.stopping)
+    });
+}
+
+#[test]
 fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
     let unit = brand_unit();
     let store = &unit.rig.store.inner;

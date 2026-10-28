@@ -108,6 +108,12 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     model
         .pickable
         .insert("art".to_owned(), vec![("art/a".to_owned(), "A".to_owned())]);
+    let going = [panel_spec::Action {
+        key: panel_spec::ActionKey::command("command/tests"),
+        state: panel_spec::ActionState::Running,
+        title: "Tests".to_owned(),
+        since_ms: 1,
+    }];
     {
         let host = UiHost {
             cache: &cache,
@@ -118,7 +124,9 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             web_live: false,
             live: &live,
             model: &model,
+            actions: &going,
         };
+        assert_eq!(host.actions(), going.to_vec());
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
         assert_eq!(host.kind_schema("none"), None);
         assert_eq!(host.pickable("art").len(), 1);
@@ -154,6 +162,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             web_live: false,
             live: &live,
             model: &model,
+            actions: &[],
         };
         assert!(host.image("art/a", "content", 64).is_some());
         assert_eq!(host.image_size("art/a", "content"), Some([1, 1]));
@@ -183,6 +192,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             web_live: false,
             live: &live,
             model: &model,
+            actions: &[],
         };
         assert_eq!(host.image("art/a", "content", 64), None);
     }
@@ -201,6 +211,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         web_live: false,
         live: &live,
         model: &model,
+        actions: &[],
     };
     assert_eq!(host.raster("art/a", "content"), None);
     let _ = BTreeMap::<u8, u8>::new();
@@ -250,6 +261,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         web_live: false,
         live: &live,
         model: &model,
+        actions: &[],
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.layer_raster("art/a", "content", "nope"), None);
@@ -312,6 +324,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         web_live: false,
         live: &live,
         model: &model,
+        actions: &[],
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.duration_ms("art/a", "take"), None);
@@ -355,6 +368,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         web_live: false,
         live: &live,
         model: &model,
+        actions: &[],
     };
     let request = |slot| FrameRequest {
         kind: SurfaceKind::Video,
@@ -494,6 +508,7 @@ fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
             web_live: false,
             live: &live,
             model: &model,
+            actions: &[],
         };
         assert_eq!(host.image("art/a", "content", 64), None);
         pictures.follow(&cache);
@@ -538,6 +553,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
             web_live: false,
             live: &live,
             model: &model,
+            actions: &[],
         };
         (
             host.image("art/a", "content", 64),
