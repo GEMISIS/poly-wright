@@ -5,6 +5,7 @@
 //! the panel is made of; and nothing reaches the worker that the user did
 //! not do.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -469,8 +470,18 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
         slot: None,
         rect: eframe::egui::Rect::ZERO,
     };
-    let page = crate::screens::project::panels::web_page(std::path::Path::new("/p"), "x", &placed);
-    assert!(matches!(page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+    let cache = crate::screens::project::panels::host::SliceCache::default();
+    let bridge = crate::screens::project::panels::bridge::BridgeState::new("x");
+    let fill = crate::screens::project::panels::surfaces::Fill {
+        panel: "x",
+        root: std::path::Path::new("/p"),
+        cache: &cache,
+        bridge: &bridge,
+        playback: &BTreeMap::new(),
+    };
+    let page = crate::screens::project::panels::surfaces::web_page(&fill, &placed);
+    assert!(matches!(&page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+    assert!(!page.has_bridge(), "no ctl.web_bridge, no bridge");
 }
 
 /// A panel whose buttons make, run and ask, and whose table writes a
@@ -631,4 +642,355 @@ fn the_web_host_is_told_of_focus_wakes_and_a_closed_project() {
     rig.click(crate::screens::project::toolbar::BACK);
     settle(&mut rig);
     assert!(rig.web.frames().len() > 1);
+}
+
+/// A panel of every surface: a bridged web page, a video, a 3D model, a
+/// live preview, a sound and a layered picture.
+const MEDIA: &str = "\
+panel_id: brand
+title: Brand Assets
+layout:
+  split:
+    direction: vertical
+    a: page
+    b:
+      split:
+        direction: vertical
+        a: { split: { direction: horizontal, a: clip, b: model } }
+        b:
+          split:
+            direction: vertical
+            a: game
+            b: { split: { direction: horizontal, a: take, b: canvas } }
+components:
+  - slot: page
+    component: view.web
+    bind: { item: brand_asset/shore }
+    props: { entry: site/index.html }
+    controllers: [{ pack: ctl.web_bridge, emits: [SetField] }]
+  - slot: clip
+    component: view.video
+    bind: { item: brand_asset/clip }
+    controllers: [ctl.transport]
+  - slot: model
+    component: view.model3d
+    bind: { item: brand_asset/robot }
+  - slot: game
+    component: view.preview_frame
+    props: { command: command/game }
+    controllers: [{ pack: ctl.run, command: command/game, label: Start game }]
+  - slot: take
+    component: view.audio
+    bind: { item: brand_asset/take }
+  - slot: canvas
+    component: view.image_canvas
+    bind: { item: brand_asset/shore }
+";
+
+/// An item `brand_asset/<id>` whose `content` is `path` of `mime`.
+fn media_item(id: &str, path: &str, mime: &str) -> SliceItem {
+    let mut item = SliceItem::new("brand_asset", id);
+    item.parts.push(SlicePart {
+        sha256: Some(format!("sha-{id}")),
+        status: PartStatus::Made,
+        ..SlicePart::made("content", path, mime)
+    });
+    item
+}
+
+/// The Media panel's slices, by the item each binding names.
+fn media_slices(bound: &str) -> ModelSlice {
+    let mut shore = asset("shore", "Honolulu shoreline");
+    shore.parts[0].working = Some(panel_spec::slice::WorkingInfo {
+        layers: vec![panel_spec::slice::LayerInfo {
+            id: "pasted".to_owned(),
+            kind: panel_spec::slice::LayerKind::Image,
+            actor: panel_spec::slice::Actor::User,
+            visible: true,
+            payload: json!({"sha256": "p1", "at": [0, 0]}),
+        }],
+        ..Default::default()
+    });
+    let item = if bound.contains("clip") {
+        media_item("clip", "media/clip.mp4", "video/mp4")
+    } else if bound.contains("robot") {
+        media_item("robot", "models/robot.glb", "model/gltf-binary")
+    } else if bound.contains("take") {
+        media_item("take", "audio/take.wav", "audio/wav")
+    } else {
+        shore
+    };
+    ModelSlice::Item { item }
+}
+
+/// The page shown as `key` in the last frame the web host was sent.
+fn page_shown(rig: &Rig, key: &str) -> Option<pipeui_web::WebPage> {
+    let frames = rig.web.frames();
+    frames
+        .last()?
+        .surfaces
+        .iter()
+        .find(|surface| surface.page.key == key)
+        .map(|surface| surface.page.clone())
+}
+
+/// The ports each signal was delivered on to the view `key`, oldest first.
+fn delivered_to(rig: &Rig, key: &str) -> Vec<(String, pipeui_core::payload::Signal)> {
+    rig.web
+        .delivered
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(to, _, _)| to == key)
+        .map(|(_, port, signal)| (port.clone(), signal.clone()))
+        .collect()
+}
+
+#[test]
+fn every_surface_is_filled_through_the_web_host_and_the_worker() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(MEDIA).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(true, panel, MEDIA);
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &media_slices);
+        sent.extend(asked);
+    }
+    sent.extend(panel_commands(&rig));
+    // The bridged page is a site with the panel bridge, handed its slice.
+    let page = page_shown(&rig, "brand:page").expect("the page");
+    assert!(page.has_bridge());
+    let slices = delivered_to(&rig, "brand:page");
+    let (port, slice) = slices.last().expect("its slice");
+    assert_eq!(port, pipeui_web::page::SLICE_PORT);
+    let json = slice.payload().unwrap().as_json().unwrap();
+    assert_eq!(json["item"]["key"], "brand_asset/shore");
+    // The video and the model show their files in the built-in pages.
+    let clip = page_shown(&rig, "brand:clip").expect("the video");
+    assert!(matches!(&clip.source, pipeui_web::Source::Builtin { name, .. } if name == "video"));
+    assert_eq!(
+        clip.seeds,
+        vec![(
+            "src".to_owned(),
+            pipeui_web::page::file_ref("media/clip.mp4")
+        )]
+    );
+    let model = page_shown(&rig, "brand:model").expect("the model");
+    assert!(matches!(&model.source, pipeui_web::Source::Builtin { name, .. } if name == "model3d"));
+    // The sound's timeline, the video's length and, once the picture
+    // under it is here, the pasted layer are asked of the worker.
+    let picture = DecodedImage {
+        width: 2,
+        height: 2,
+        rgba: Arc::from(vec![9u8; 16]),
+    };
+    rig.emit(Event::Panel(PanelEvent::Picture {
+        panel: "brand".to_owned(),
+        item: "brand_asset/shore".to_owned(),
+        slot: "content".to_owned(),
+        picture: Ok(picture),
+    }));
+    settle(&mut rig);
+    sent.extend(panel_commands(&rig));
+    let tracks: Vec<&PanelCommand> = sent
+        .iter()
+        .filter(|command| matches!(command, PanelCommand::LoadTrack { .. }))
+        .collect();
+    assert!(
+        tracks.iter().any(|command| matches!(command, PanelCommand::LoadTrack { item, .. } if item == "brand_asset/take")),
+        "{sent:?}"
+    );
+    assert!(
+        sent.iter().any(
+            |command| matches!(command, PanelCommand::LoadLayer { layer, .. } if layer == "pasted")
+        ),
+        "{sent:?}"
+    );
+    for (item, track) in [
+        (
+            "brand_asset/take",
+            Ok(polywright_core::worker::TrackInfo {
+                duration_ms: Some(3_000),
+                peaks: vec![0.2, 0.9, 0.4],
+            }),
+        ),
+        (
+            "brand_asset/clip",
+            Ok(polywright_core::worker::TrackInfo {
+                duration_ms: Some(4_000),
+                peaks: Vec::new(),
+            }),
+        ),
+    ] {
+        rig.emit(Event::Panel(PanelEvent::Track {
+            panel: "brand".to_owned(),
+            item: item.to_owned(),
+            slot: "content".to_owned(),
+            track,
+        }));
+    }
+    let image = DecodedImage {
+        width: 1,
+        height: 1,
+        rgba: Arc::from(vec![1u8, 2, 3, 255]),
+    };
+    for panel in ["brand", "other"] {
+        rig.emit(Event::Panel(PanelEvent::Layer {
+            panel: panel.to_owned(),
+            item: "brand_asset/shore".to_owned(),
+            slot: "content".to_owned(),
+            layer: "pasted".to_owned(),
+            picture: Ok(image.clone()),
+        }));
+    }
+    settle(&mut rig);
+    assert!(rig.has_label_containing("0:03"), "the sound's length");
+    // What the page proposes is checked against the pack's emits.
+    let set =
+        json!({"op": "SetField", "item": "brand_asset/shore", "path": "/title", "value": "Shore"});
+    let create = json!({"op": "CreateItem", "kind": "brand_asset", "fields": {}});
+    let proposed = json!([set, create, {"op": "Nope"}]);
+    rig.web.emitting.lock().unwrap().extend([
+        pipeui_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: pipeui_web::page::PROPOSE_PORT.to_owned(),
+            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::json(
+                &proposed,
+            )),
+        },
+        pipeui_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: "other".to_owned(),
+            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::json(
+                &json!(1),
+            )),
+        },
+        // Text isn't JSON, and a page no longer shown is let go.
+        pipeui_web::Emitted {
+            key: "brand:page".to_owned(),
+            port: "other".to_owned(),
+            signal: pipeui_core::payload::Signal::Event(pipeui_core::payload::Payload::text("hi")),
+        },
+        pipeui_web::Emitted {
+            key: "gone:page".to_owned(),
+            port: "time".to_owned(),
+            signal: pipeui_core::payload::Signal::Value(pipeui_core::payload::Payload::json(
+                &json!(2.5),
+            )),
+        },
+    ]);
+    settle(&mut rig);
+    let submitted: Vec<PanelCommand> = panel_commands(&rig)
+        .into_iter()
+        .filter(|command| matches!(command, PanelCommand::Submit { .. }))
+        .collect();
+    assert_eq!(submitted.len(), 1, "{submitted:?}");
+    let PanelCommand::Submit {
+        pack, mutations, ..
+    } = &submitted[0]
+    else {
+        unreachable!()
+    };
+    assert_eq!(pack, "ctl.web_bridge");
+    assert!(matches!(
+        mutations.as_slice(),
+        [panel_spec::Mutation::SetField { .. }]
+    ));
+    let refused = &rig.project_screen().model.panels.refusals["brand"];
+    assert!(
+        refused
+            .iter()
+            .any(|error| error.message.contains("CreateItem")),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .iter()
+            .any(|error| error.message.contains("isn't a mutation")),
+        "{refused:?}"
+    );
+    // The video follows its transport.
+    rig.reveal_and_click(panel_egui::packs::transport::PLAY);
+    settle(&mut rig);
+    let ports: Vec<String> = delivered_to(&rig, "brand:clip")
+        .into_iter()
+        .map(|(port, _)| port)
+        .collect();
+    assert!(ports.contains(&"play".to_owned()), "{ports:?}");
+    rig.reveal_and_click(panel_egui::packs::transport::PAUSE);
+    settle(&mut rig);
+    let ports: Vec<String> = delivered_to(&rig, "brand:clip")
+        .into_iter()
+        .map(|(port, _)| port)
+        .collect();
+    assert!(ports.contains(&"pause".to_owned()), "{ports:?}");
+    // Changed files reach the web host, for live reload.
+    rig.emit(Event::Panel(PanelEvent::FilesChanged(vec![
+        "site/index.html".to_owned(),
+    ])));
+    settle(&mut rig);
+    assert!(
+        rig.web
+            .files
+            .lock()
+            .unwrap()
+            .contains(&vec!["site/index.html".to_owned()])
+    );
+    // The preview's button runs into it; its frames show once it runs.
+    rig.reveal_and_click("Start game");
+    assert!(panel_commands(&rig).contains(&PanelCommand::Preview {
+        panel: "brand".to_owned(),
+        command: "command/game".to_owned(),
+        source: "command/game".to_owned(),
+    }));
+    let dir = polywright_testkit::TempProject::new();
+    let config = pipeui_surface::HubConfig {
+        base_dir: dir.path().to_owned(),
+        profiles: vec!["file".to_owned()],
+    };
+    let hub = pipeui_surface::Hub::new(config, pipeui_surface::Seams::default());
+    let size = pipeui_surface::Size::new(4, 2, 1.0);
+    let view = hub
+        .open(pipeui_surface::ViewConfig::new(size), Vec::new())
+        .unwrap();
+    let live = Arc::new(pipeui_surface::LiveView::new(
+        Arc::new(view),
+        Box::new(|_| {}),
+    ));
+    let registry = Arc::new(pipeui_surface::SurfaceRegistry::new(Arc::new(|| {})));
+    registry.insert(Arc::clone(&live));
+    {
+        let mut canvas = live.board().lock();
+        *canvas = pipeui_surface::Canvas::new(4, 2);
+        canvas.rgba.fill(200);
+    }
+    live.frame_ready(pipeui_surface::FrameReady {
+        slot: 0,
+        generation: 1,
+        seq: 1,
+        damage: None,
+        layout: pipeui_surface::Layout::new("file", pipeui_surface::proto::Format::Rgba8, size, 3),
+        dropped: 0,
+    });
+    let shared = polywright_core::worker::PreviewSurfaces(Arc::clone(&registry));
+    rig.emit(Event::Panel(PanelEvent::Surfaces(shared)));
+    rig.emit(Event::Panel(PanelEvent::Preview {
+        panel: "brand".to_owned(),
+        source: "command/game".to_owned(),
+        surface: Some(live.surface().to_owned()),
+    }));
+    settle(&mut rig);
+    assert!(live.take_frame().is_none(), "the frame was taken and shown");
+    rig.emit(Event::Panel(PanelEvent::Preview {
+        panel: "brand".to_owned(),
+        source: "command/game".to_owned(),
+        surface: None,
+    }));
+    settle(&mut rig);
+    assert!(rig.project_screen().model.panels.previews.is_empty());
 }

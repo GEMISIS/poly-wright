@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::PixelRect;
-use crate::page::{Port, Ports, file_ref};
+use crate::page::{PROPOSE_PORT, Port, Ports, SLICE_PORT, file_ref};
 use crate::tests::{URLS, builtin_page, panel_page, site_page};
 use crate::views::{Placement, Surface};
 
@@ -325,6 +325,44 @@ fn a_served_site_cannot_talk_to_the_host() {
     assert!(rig.take_log().is_empty(), "nothing is run in it");
     assert!(rig.host.take_problems().is_empty());
     assert!(!rig.host.is_ready("site:preview"));
+}
+
+#[test]
+fn a_site_with_the_panel_bridge_is_handed_its_slice_and_proposes() {
+    let mut rig = Rig::new();
+    let mut site = site_page(Path::new("/p"), "web", true);
+    site.ports = Ports::panel_bridge();
+    assert!(site.has_bridge());
+    rig.sync(std::slice::from_ref(&site));
+    let script = rig.scripts[0].1.as_deref().expect("a bridge");
+    assert!(script.contains(r#"Object.defineProperty(window, "pw""#));
+    assert!(script.contains(r#""accepts":{"slice""#), "{script}");
+    rig.take_log();
+    let slice = Signal::Value(Payload::json(&json!({"kind": "item"})));
+    rig.host
+        .deliver("site:preview", SLICE_PORT, &slice)
+        .unwrap();
+    assert!(rig.take_log().is_empty(), "held until the page listens");
+    rig.post(&site, json!({"t": "hello"}));
+    rig.post(&site, json!({"t": "ready"}));
+    let proposed = json!([{"op": "SetField", "item": "a/b", "path": "/x", "value": 1}]);
+    rig.post(
+        &site,
+        json!({"t": "emit", "port": PROPOSE_PORT, "mime": "application/json", "encoding": "json", "data": proposed}),
+    );
+    let emitted = rig.host.drain();
+    assert_eq!(emitted.len(), 1);
+    assert_eq!(emitted[0].port, PROPOSE_PORT);
+    assert_eq!(
+        emitted[0].signal.payload().unwrap().as_json().unwrap(),
+        proposed
+    );
+    let log = rig.take_log();
+    assert!(
+        log.iter().any(|line| line.contains(r#""port":"slice""#)),
+        "{log:?}"
+    );
+    assert!(rig.host.is_ready("site:preview"));
 }
 
 #[test]

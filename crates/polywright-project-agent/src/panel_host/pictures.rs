@@ -5,10 +5,10 @@
 use std::path::Path;
 
 use polywright_context::Store;
-use polywright_context::item::ItemKey;
 use polywright_core::project_file::PictureLoad;
 use polywright_core::worker::DecodedImage;
 
+use super::track::part_path;
 use crate::pictures::{self as decode, MAX_PICTURE_BYTES};
 
 /// The picture in `slot` of the item `item` in `store`, in the project at
@@ -19,18 +19,8 @@ pub(crate) fn load(
     item: &str,
     slot: &str,
 ) -> Result<DecodedImage, String> {
-    let key = ItemKey::parse(item).map_err(|error| error.to_string())?;
-    let record = store
-        .backend()
-        .load_item(&key)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("There is no item {item}."))?;
-    let part = record
-        .parts
-        .iter()
-        .find(|part| part.slot == slot)
-        .ok_or_else(|| format!("{item} has no {slot} yet."))?;
-    match decode::load(root, part.path.as_str(), MAX_PICTURE_BYTES) {
+    let path = part_path(store, item, slot)?;
+    match decode::load(root, &path, MAX_PICTURE_BYTES) {
         PictureLoad::Ready(picture) => Ok(DecodedImage {
             width: picture.width,
             height: picture.height,

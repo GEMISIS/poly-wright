@@ -31,7 +31,7 @@ use panel_spec::spec::PanelSpec;
 use panel_spec::{Binding, EditPolicy, PanelError};
 use serde_json::Value;
 
-use super::DecodedImage;
+use super::{DecodedImage, PreviewSurfaces, TrackInfo};
 
 /// A request to the project's panel host, from a panel on screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +113,40 @@ pub enum PanelCommand {
         item: String,
         /// The asset slot.
         slot: String,
+    },
+    /// Decode the image layer `layer` of the working copy of `slot` of
+    /// `item`; answered with [`PanelEvent::Layer`].
+    LoadLayer {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer's id.
+        layer: String,
+    },
+    /// Read the sound or video in `slot` of `item` for its length and
+    /// loudness; answered with [`PanelEvent::Track`].
+    LoadTrack {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+    },
+    /// The user pressed the run button of a live preview
+    /// (`view.preview_frame` with `ctl.run`): run the command item behind
+    /// the project's approvals, with a live view its app renders into.
+    Preview {
+        /// The panel.
+        panel: String,
+        /// The `command` item's key.
+        command: String,
+        /// What the preview shows, as its view names it (its command, or
+        /// the item it is bound to); echoed in [`PanelEvent::Preview`].
+        source: String,
     },
 }
 
@@ -222,6 +256,44 @@ pub enum PanelEvent {
         /// The pixels, or why there are none.
         picture: Result<DecodedImage, String>,
     },
+    /// The answer to a [`PanelCommand::LoadLayer`].
+    Layer {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// The layer's id.
+        layer: String,
+        /// The pixels, or why there are none.
+        picture: Result<DecodedImage, String>,
+    },
+    /// The answer to a [`PanelCommand::LoadTrack`].
+    Track {
+        /// The panel.
+        panel: String,
+        /// The item's key.
+        item: String,
+        /// The asset slot.
+        slot: String,
+        /// What its file says, or why it couldn't be read.
+        track: Result<TrackInfo, String>,
+    },
+    /// The project's live previews, sent once, when the first opens.
+    Surfaces(PreviewSurfaces),
+    /// A live preview opened (its surface) or closed (`None`).
+    Preview {
+        /// The panel.
+        panel: String,
+        /// What it shows, as [`PanelCommand::Preview`] named it.
+        source: String,
+        /// Its surface id in [`PreviewSurfaces`], while it is open.
+        surface: Option<String>,
+    },
+    /// Project files changed on disk (relative to the root,
+    /// `/`-separated): web views showing them reload.
+    FilesChanged(Vec<String>),
 }
 
 /// One panel, as the host loaded and checked it.

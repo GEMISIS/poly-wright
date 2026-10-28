@@ -5541,6 +5541,7 @@ dependencies = [
  "leviath-core",
  "panel-spec",
  "pipeui-core",
+ "pipeui-surface",
  "polywright-context",
  "polywright-testkit",
  "serde",
@@ -5616,6 +5617,7 @@ dependencies = [
 name = "polywright-project-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "diffy",
  "dunce",
