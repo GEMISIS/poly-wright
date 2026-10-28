@@ -87,6 +87,12 @@ fn extension(slot: &PartSlot) -> Option<&'static str> {
         .map(|(_, ext)| ext)
 }
 
+/// Whether the pieces' graph can be built from `design`: it has a text
+/// stage to plan on and a stage that draws pictures.
+pub(crate) fn draws_pieces(design: &Value) -> bool {
+    text_model(design).is_some() && image_model(design).is_some()
+}
+
 /// The job for `args` on `specialist`, whose design is `design`, when the
 /// task fills a part keeping several still pictures of the item it is
 /// aimed at (`aim`, whose record is `target`), a kind of `catalog` the
@@ -105,7 +111,7 @@ pub(crate) fn prepare(
     let Some(aim) = aim else {
         return Ok(None);
     };
-    if text_model(design).is_none() || image_model(design).is_none() {
+    if !draws_pieces(design) {
         return Ok(None);
     }
     let own = specialist
@@ -354,4 +360,4 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

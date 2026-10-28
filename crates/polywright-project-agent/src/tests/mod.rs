@@ -34,6 +34,7 @@ mod media_tools;
 mod mime_rows;
 mod panel_files;
 mod panels;
+mod pieces;
 pub(crate) mod records;
 mod restart;
 pub(crate) mod resume;

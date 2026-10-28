@@ -787,11 +787,14 @@ impl Service {
 
     /// How many runs `media` takes, one a file, when its agent makes one
     /// picture a run ([`draws_one_picture`]) and it asks for more
-    /// ([`Self::piece_count`]); `None` when one run makes them all.
+    /// ([`Self::piece_count`]); `None` when one run makes them all, as one
+    /// does whose design the pieces' graph is built from
+    /// ([`crate::pieces::draws_pieces`]): it draws them a file a piece.
     pub(crate) fn fan_count(&self, media: &SliceMedia) -> Option<u32> {
         let count = self.piece_count(media, media.slot.trim())?;
         let agent = self.project_specialist(&media.agent)?;
-        draws_one_picture(&agent.graph).then_some(count)
+        let one = draws_one_picture(&agent.graph) && !crate::pieces::draws_pieces(&agent.graph);
+        one.then_some(count)
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it

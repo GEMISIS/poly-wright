@@ -720,6 +720,49 @@ fn six_tiles_from_an_agent_that_draws_one_picture_a_run_are_six_runs() {
 }
 
 #[test]
+fn six_tiles_from_an_agent_the_pieces_graph_is_built_for_are_one_run_of_six() {
+    // Its design plans on a text model and draws on a picture model, so
+    // one task draws the six a file a piece; six runs of it would each
+    // plan the part's first file.
+    let (mut h, _, planner) = planning("autonomous");
+    let mut artist = super::routing::mine("artist", Vec::new(), false);
+    artist.graph = crate::slice_build::tests::one_picture(|graph| {
+        graph["stages"][0]["model"] = json!({"models": [{"model": "muse-spark-1.3"}]});
+    });
+    artist.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("enemy").unwrap(),
+        slot: Some("sprite".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&artist).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let mut kinds = h.rig.store.inner.load_kinds().unwrap();
+    let enemy = kinds.iter_mut().find(|kind| kind.id.as_str() == "enemy");
+    enemy.unwrap().parts[0].many = true;
+    for kind in &kinds {
+        h.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let mut plan: Value = serde_json::from_str(&slice()).unwrap();
+    plan["media"][0]["agent"] = json!("artist");
+    plan["media"][0]["units"] = json!(6);
+    plan["code"] = json!([]);
+    plan["wire"] = json!("");
+    plan["checks"] = json!([]);
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let run = h.task_started();
+    let request = started(&h, &run);
+    let tasks = h.rig.store.inner.load_tasks().unwrap();
+    let record = tasks.into_iter().find(|task| task.id == run).unwrap();
+    let landing = record.landing.unwrap().items.unwrap();
+    assert_eq!(landing.count, Some(6));
+    assert_eq!(landing.pieces.unwrap().pieces.len(), 6);
+    let draws = request.graph["stages"].as_array().unwrap().iter();
+    let draws = draws.filter(|stage| stage["name"].as_str().unwrap().starts_with("draw_"));
+    assert_eq!(draws.count(), 6);
+    h.stop();
+}
+
+#[test]
 fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     use polywright_core::kind::animation::AnimationSpec;
     let rig = Rig::new(Vec::new());

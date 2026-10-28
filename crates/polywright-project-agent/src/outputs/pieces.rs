@@ -179,3 +179,6 @@ fn in_order(item: &mut ItemRecord, job: &PiecesJob) {
     item.parts = other;
     item.parts.extend(own);
 }
+
+#[cfg(test)]
+mod tests;

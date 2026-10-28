@@ -1,0 +1,247 @@
+//! A part's staged pieces, landed on its item.
+
+use polywright_context::testing::Seed;
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use polywright_core::TaskId;
+use polywright_core::kind::pieces::{PiecesJob, Planning};
+use polywright_core::kind::{KindId, Layout};
+use polywright_core::landing::Lander;
+use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::task::{
+    ItemPlan, RunOutput, TaskDisposition, TaskLanding, TaskRecord, TaskResult, TaskStatus,
+};
+
+use super::*;
+use crate::outputs::Kept;
+use crate::pieces::tests::hop_kinds;
+use crate::tests::animation::drawn;
+use crate::tests::kinds::*;
+use crate::tests::support::*;
+
+fn task() -> TaskId {
+    TaskId("task_1".to_string())
+}
+
+/// A rig with live run 6's kinds, and the task's workspace open.
+fn rig() -> (Unit, PathBuf) {
+    let rig = Rig::new(Vec::new());
+    for kind in hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let workspace = rig.lander.open(&task()).unwrap();
+    std::fs::create_dir_all(FsStateStore::new(&workspace.dir).dir()).unwrap();
+    (rig.unit(), workspace.dir)
+}
+
+/// Six pond tiles, two of them named, planned over `held` (the files the
+/// set has), or only those missing.
+fn job(held: &[String], missing: bool) -> PiecesJob {
+    let layout = Layout::new("art/tiles", "{id}-{slot}.{ext}");
+    let kind = KindId::new("tileset").unwrap();
+    let names = ["grass".to_owned(), "dirt".to_owned()];
+    let planning = Planning {
+        part: (&kind, "tiles"),
+        id: "pond",
+        layout: (&layout, "png"),
+        count: Some(3),
+        names: &names,
+        held,
+        missing,
+    };
+    PiecesJob::plan(planning, &|_| true).unwrap()
+}
+
+fn record(job: PiecesJob) -> TaskRecord {
+    let plan = ItemPlan {
+        agent: "sprite-artist".to_string(),
+        produces: Vec::new(),
+        from: Vec::new(),
+        target: Some(key("tileset/pond")),
+        slot: Some("tiles".to_string()),
+        count: Some(3),
+        prompt: "Make three pond tiles".to_string(),
+        animation: None,
+        pieces: Some(job),
+        makes: vec!["image/*".to_string()],
+    };
+    TaskRecord {
+        id: task(),
+        conversation: None,
+        specialist: "sprite-artist".to_string(),
+        title: "Tiles".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: Utc::now(),
+        status: TaskStatus::Running { stage: None },
+        run_id: Some("run_1".to_string()),
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: Some(TaskLanding {
+            items: Some(plan),
+            ..TaskLanding::default()
+        }),
+        resolves: None,
+        ambiguous: false,
+    }
+}
+
+/// Stage `files` (name and bytes) in `dir`'s staging folder, as the run
+/// wrote them.
+fn stage(dir: &Path, files: &[(&str, Vec<u8>)]) {
+    std::fs::create_dir_all(dir.join(STAGING)).unwrap();
+    for (name, bytes) in files {
+        std::fs::write(dir.join(STAGING).join(name), bytes).unwrap();
+    }
+}
+
+fn keep_as(unit: &Unit, record: &TaskRecord, status: TaskStatus) -> (TaskResult, Kept) {
+    let outputs = ["1.png", "2.png"]
+        .iter()
+        .map(|name| RunOutput {
+            name: (*name).to_string(),
+            path: format!("{STAGING}/{name}"),
+            mime: "image/png".to_string(),
+            sha256: None,
+            size: None,
+            part: false,
+        })
+        .collect();
+    let mut result = TaskResult {
+        outputs,
+        ..TaskResult::default()
+    };
+    let kept = unit.service.keep_outputs(record, &status, &mut result);
+    (result, kept)
+}
+
+fn says(notes: &[String], text: &str) -> bool {
+    notes.iter().any(|note| note.contains(text))
+}
+
+#[test]
+fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
+    let (unit, dir) = rig();
+    stage(
+        &dir,
+        &[
+            ("2.png", drawn(64)),
+            ("1.png", drawn(64)),
+            // What the job didn't plan is left out, and said.
+            ("7.png", drawn(64)),
+            ("notes.txt", b"hi".to_vec()),
+        ],
+    );
+    let (mut result, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    let notes = &result.notes;
+    for said in [
+        ".pw-pieces/7.png was left out",
+        ".pw-pieces/notes.txt was left out",
+        "Short: 2 of the 3 pieces asked for tileset/pond's tiles were made; piece 3 is missing. \
+         Ask for the rest again with missing.",
+    ] {
+        assert!(says(notes, said), "{said}: {notes:?}");
+    }
+    // The staged files never land as parts of their own.
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert!(
+        result.summary.starts_with(
+            "Kept as tileset/pond: 2 of the 3 pieces planned (piece 1 (grass), piece 2 (dirt))."
+        ),
+        "{}",
+        result.summary
+    );
+    assert!(!dir.join(STAGING).exists(), "the staging folder is gone");
+    let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
+    let paths: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["art/tiles/pond-tiles.png", "art/tiles/pond-tiles-2.png"]
+    );
+    let tile = image::open(dir.join("art/tiles/pond-tiles-2.png")).unwrap();
+    assert_eq!(
+        (tile.width(), tile.height()),
+        (16, 16),
+        "cut to the part's size"
+    );
+    assert_eq!(
+        tile.to_rgba8().get_pixel(0, 0).0[..3],
+        [200, 30, 30],
+        "cut out of its background"
+    );
+}
+
+#[test]
+fn a_redrawn_piece_replaces_the_file_it_had_and_the_part_keeps_the_pieces_order() {
+    let (unit, dir) = rig();
+    let held = [
+        "art/tiles/pond-tiles.png".to_owned(),
+        "art/tiles/pond-tiles-2.png".to_owned(),
+        "art/tiles/pond-tiles-3.png".to_owned(),
+    ];
+    // The set has its three tiles and an icon; the second tile is redrawn.
+    let mut pond = item("tileset/pond");
+    for (path, bytes) in [
+        (&held[2], drawn(16)),
+        (&held[0], drawn(16)),
+        (&held[1], drawn(16)),
+    ] {
+        std::fs::create_dir_all(dir.join("art/tiles")).unwrap();
+        std::fs::write(dir.join(path), &bytes).unwrap();
+        pond.parts.push(part("tiles", path, "image/png", &bytes));
+    }
+    FsStateStore::new(&dir).save_item(&pond).unwrap();
+    let mut asked = job(&held, false);
+    asked.pieces.retain(|piece| piece.n == 2);
+    stage(&dir, &[("2.png", drawn(64))]);
+    let (mut result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(result.notes.is_empty(), "{:?}", result.notes);
+    let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
+    let paths: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(paths, held.iter().map(String::as_str).collect::<Vec<_>>());
+    // The new tile, cut out, in place of the 16x16 one it had, which was
+    // a picture with its white background still on it.
+    let redrawn = image::open(dir.join(&held[1])).unwrap().to_rgba8();
+    assert_eq!(redrawn.get_pixel(0, 0).0[..3], [200, 30, 30]);
+}
+
+#[test]
+fn nothing_staged_lands_nothing_and_says_so() {
+    let (unit, dir) = rig();
+    let (_, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert!(kept.missing.unwrap().starts_with("Nothing landed"));
+    // A piece that isn't a picture is said, and lands nothing either.
+    stage(&dir, &[("1.png", b"not a picture".to_vec())]);
+    let (result, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    assert!(kept.missing.is_some());
+    assert!(
+        says(&result.notes, "piece 1 (grass) wasn't kept"),
+        "{:?}",
+        result.notes
+    );
+    assert!(says(
+        &result.notes,
+        "none of the pieces of tileset/pond's tiles"
+    ));
+}
+
+#[test]
+fn a_task_that_did_not_succeed_lands_no_piece_and_clears_the_staging_folder() {
+    let (unit, dir) = rig();
+    stage(&dir, &[("1.png", drawn(64))]);
+    let failed = TaskStatus::Failed {
+        message: "stopped".to_string(),
+    };
+    let (_, kept) = keep_as(&unit, &record(job(&[], false)), failed);
+    assert!(kept.lines.is_empty());
+    assert!(!dir.join(STAGING).exists());
+}

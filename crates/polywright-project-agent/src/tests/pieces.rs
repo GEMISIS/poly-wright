@@ -1,0 +1,143 @@
+//! A part of several still pictures end to end, on live run 6's Sprite
+//! Artist: its tile set's task ran the design's character sheet stage,
+//! then its tile stage once, which drew one picture of all six tiles, and
+//! failed. A dispatch for the tiles now runs the pieces' graph, a tile a
+//! piece, and what it hands back lands as the set's tiles, in order.
+
+use polywright_backend::TaskEvent;
+use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_context::testing::Seed;
+use polywright_core::Event;
+use polywright_core::capability::ModelInfo;
+use polywright_core::decision::AutonomyLevel;
+use polywright_core::item::ItemKey;
+use polywright_core::kind::pieces::TILE_NAMES;
+use polywright_core::settings::UserSettings;
+use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
+use serde_json::json;
+
+use super::animation::drawn;
+use super::designer::running_in;
+use super::kinds::*;
+use super::support::*;
+use crate::pieces::tests::{hop_kinds, sprite_artist};
+
+/// Meta's image model, as Leviath's catalog lists it.
+fn muse_image() -> ModelInfo {
+    ModelInfo {
+        model: "muse-image-1.0".to_string(),
+        provider: "meta".to_string(),
+        ..brush()
+    }
+}
+
+#[test]
+fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
+    let args = json!({
+        "specialist": "sprite-artist",
+        "title": "Slice: tileset/pond-tiles",
+        "task": "Make 3 pond-shore tiles at 16x16: grass top, dirt fill and water.",
+        "target": "tileset/pond-tiles",
+        "slot": "tiles",
+        "count": 3
+    });
+    let rig = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
+        reply("Started."),
+    ])
+    .settings(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    })
+    .with_lander();
+    for kind in hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let mut set = item("tileset/pond-tiles");
+    set.fields
+        .insert(TILE_NAMES.to_owned(), json!(["grass-top", "dirt", "water"]));
+    rig.store.inner.save_item(&set).unwrap();
+    rig.store.inner.save_specialist(&sprite_artist()).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), muse_image()]));
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the pond tiles");
+    let task = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let stages: Vec<&str> = request.graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|stage| stage["name"].as_str().unwrap())
+        .collect();
+    // No character sheet, and no one stage drawing every tile.
+    assert_eq!(
+        stages,
+        [
+            "plan", "draw_1", "keep_1", "draw_2", "keep_2", "draw_3", "keep_3", "report"
+        ]
+    );
+    let sent = |name: &str| {
+        let found = request.context.iter().find(|(input, _)| input == name);
+        found.map(|(_, text)| text.clone()).unwrap()
+    };
+    assert!(sent("pieces").contains("- piece 3 (water): save it as .pw-pieces/3.png"));
+    assert!(sent("piece_2").starts_with("piece 2 (dirt) of the 3"));
+    // Leviath is sent no mark of PolyWright's own.
+    for stage in request.graph["stages"].as_array().unwrap() {
+        assert!(stage.get(crate::context_mcp::OWN_TOOLS).is_none());
+    }
+    // The run saves the second and first tiles.
+    for n in [2, 1, 3] {
+        let path = request.workdir.join(format!(".pw-pieces/{n}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, drawn(48)).unwrap();
+    }
+    running_in(&h, &task, "Sprite-Artist-1", "report");
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: "Saved .pw-pieces/1.png, 2.png and 3.png.".to_string(),
+                ..TaskResult::default()
+            }),
+        },
+    );
+    h.until("the task lands", &|seen: &[Event]| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(record)
+                if record.disposition == TaskDisposition::Landed)
+        })
+    });
+    let root = h.rig.project.root.clone();
+    let set = ItemStore::load_item(
+        &h.rig.store.inner,
+        &ItemKey::parse("tileset/pond-tiles").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    let paths: Vec<&str> = set.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "art/tiles/pond-tiles-tiles.png",
+            "art/tiles/pond-tiles-tiles-2.png",
+            "art/tiles/pond-tiles-tiles-3.png"
+        ]
+    );
+    for path in paths {
+        let tile = image::open(root.join(path)).unwrap();
+        assert_eq!((tile.width(), tile.height()), (16, 16), "{path}");
+    }
+    assert_eq!(
+        set.fields[TILE_NAMES],
+        json!(["grass-top", "dirt", "water"])
+    );
+    assert!(!root.join(".pw-pieces").exists());
+    h.stop();
+}
