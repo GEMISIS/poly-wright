@@ -378,11 +378,14 @@ fn approvals_runs_and_refusals_have_their_controls() {
 const SITE: &str = "\
 panel_id: brand
 title: Brand Assets
-layout: main
+layout: { split: { direction: vertical, a: main, b: clip } }
 components:
   - slot: main
     component: view.web
     props: { entry: site/index.html }
+  - slot: clip
+    component: view.video
+    bind: { items: [brand_asset] }
 ";
 
 #[test]
@@ -422,4 +425,153 @@ fn a_web_view_shows_its_page_through_the_web_host_or_says_it_cannot() {
     };
     let page = crate::screens::project::panels::web_page(std::path::Path::new("/p"), "x", &placed);
     assert!(matches!(page.source, pipeui_web::Source::Site { dir, .. } if dir.is_empty()));
+}
+
+/// A panel whose buttons make, run and ask, and whose table writes a
+/// selection it never declared.
+const GESTURES: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { split: { direction: horizontal, a: assets, b: details } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+header:
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset, label: New asset }]
+  - controllers: [{ pack: ctl.run, command: command/tests, label: Run tests }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers:
+      - { pack: ctl.select, into: elsewhere }
+      - { pack: ctl.invoke, agent: painter, label: Ask painter }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+";
+
+#[test]
+fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel.clone(), GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    rig.click("New asset");
+    rig.click("Run tests");
+    rig.click("Ask painter");
+    let sent = panel_commands(&rig);
+    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Submit { mutations, .. }
+        if matches!(mutations[0], panel_spec::Mutation::CreateItem { .. }))), "{sent:?}");
+    assert!(sent.contains(&PanelCommand::Run {
+        panel: "brand".to_owned(),
+        command: "command/tests".to_owned(),
+    }));
+    assert!(sent.iter().any(|command| matches!(command, PanelCommand::Invoke { ask, .. }
+        if ask.agent == "painter" && ask.items.contains(&"brand_asset/shore".to_owned()))), "{sent:?}");
+    // The Spec drawer of a panel with no problems: controls with no
+    // binding, and no Ask to fix.
+    rig.reveal_and_click(SPEC);
+    assert!(rig.has_label_containing("(controls only)"));
+    // News for a panel the window has no view of is passed over.
+    rig.emit(Event::Panel(PanelEvent::Created {
+        panel: "other".to_owned(),
+        kind: "brand_asset".to_owned(),
+        key: "brand_asset/x".to_owned(),
+    }));
+    rig.emit(Event::Panel(PanelEvent::Picture {
+        panel: "other".to_owned(),
+        item: "brand_asset/x".to_owned(),
+        slot: "content".to_owned(),
+        picture: Err("none".to_owned()),
+    }));
+    // The Inbox counts what waits.
+    let waiting = polywright_core::inbox::InboxEntry {
+        id: "a".to_owned(),
+        run: "r".to_owned(),
+        proposal: polywright_core::inbox::Envelope::new(
+            panel_spec::Mutation::DeleteItem {
+                item: "brand_asset/x".to_owned(),
+            },
+            panel_spec::Actor::User,
+            panel_spec::Origin::System,
+        ),
+        target: None,
+        diff: String::new(),
+        created: chrono::Utc::now(),
+    };
+    rig.emit(Event::Inbox(vec![waiting]));
+    settle(&mut rig);
+    // A row's press writes a selection the spec never declared: the panel
+    // says so above itself.
+    rig.harness
+        .query_all_by_label("Logo")
+        .next()
+        .expect("the row")
+        .click();
+    settle(&mut rig);
+    assert!(!rig.project_screen().model.panels.refusals["brand"].is_empty());
+    // A changed spec is a new view in the same place; a panel that stops
+    // parsing has none.
+    let mut changed = panel_spec::parse_panel(GESTURES).unwrap();
+    changed.title = "Brands".to_owned();
+    let renamed = HostedPanel {
+        spec: Some(Arc::new(changed)),
+        ..panel.clone()
+    };
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![renamed.clone()])));
+    settle(&mut rig);
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![renamed])));
+    settle(&mut rig);
+    assert!(rig.project_screen().panels.pages.contains_key("brand"));
+    let broken = HostedPanel { spec: None, ..panel };
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![broken])));
+    settle(&mut rig);
+    assert!(!rig.project_screen().panels.pages.contains_key("brand"));
+}
+
+#[test]
+fn the_compact_rail_reaches_the_inbox_the_panels_and_a_new_one() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    rig.click("Toggle compact navigation");
+    settle(&mut rig);
+    let tabs = |rig: &Rig| -> usize {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .count()
+    };
+    assert!(tabs(&rig) >= 7, "start, four pages, a panel, new");
+    for at in [2, 5, 6] {
+        rig.harness
+            .query_all_by_role(egui::accesskit::Role::Tab)
+            .nth(at)
+            .expect("a rail row")
+            .click();
+        settle(&mut rig);
+    }
+    assert!(rig.project_screen().ui_state.nav_compact);
+}
+
+#[test]
+fn the_web_host_is_told_of_focus_wakes_and_a_closed_project() {
+    let _trace = tracing_guard();
+    let mut rig = Setup {
+        web: true,
+        ..Setup::default()
+    }
+    .build()
+    .loaded();
+    *rig.web.focused.lock().unwrap() = Some("brand:main".to_owned());
+    *rig.web.wake.lock().unwrap() = Some(0.5);
+    settle(&mut rig);
+    rig.click(crate::screens::project::toolbar::BACK);
+    settle(&mut rig);
+    assert!(rig.web.pipe_frames.lock().unwrap().len() > 1);
 }

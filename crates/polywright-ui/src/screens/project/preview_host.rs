@@ -113,3 +113,6 @@ impl RenderHost for PipeHost<'_> {
     }
 }
 
+
+#[cfg(test)]
+mod tests;

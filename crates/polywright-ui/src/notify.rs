@@ -142,6 +142,15 @@ mod tests {
     }
 
     #[test]
+    fn what_cant_be_opened_says_why_in_the_project() {
+        let why = "There's no panel “x” to open.".to_string();
+        assert_eq!(
+            words(Alert::CantOpen { why: why.clone() }),
+            (why, "In web demo.".to_string(), None)
+        );
+    }
+
+    #[test]
     fn a_task_s_end_or_request_names_it() {
         let task = TaskId("t".to_string());
         let ended = |failed: Option<&str>| Alert::TaskEnded {

@@ -9,6 +9,7 @@ fn pages_have_labels_and_project_start_comes_first() {
     let labels: Vec<&str> = [
         Page::ProjectStart,
         Page::History,
+        Page::Inbox,
         Page::Decisions,
         Page::Agents,
         Page::Panel("roadmap".to_string()),
@@ -18,7 +19,7 @@ fn pages_have_labels_and_project_start_comes_first() {
     .collect();
     assert_eq!(
         labels,
-        ["Project start", "History", "Decisions", "Agents", "Panel"]
+        ["Project start", "History", "Inbox", "Decisions", "Agents", "Panel"]
     );
 }
 
@@ -27,6 +28,7 @@ fn pages_are_remembered_by_key() {
     for page in [
         Page::ProjectStart,
         Page::History,
+        Page::Inbox,
         Page::Decisions,
         Page::Agents,
         Page::Panel("roadmap".to_string()),

@@ -380,15 +380,11 @@ impl PolyWrightApp {
         }
         let frame = web::frame(ctx, now);
         web::failed(ctx, host.sync(window, &frame));
-        // Changed files reload the sites serving them. Panels' web views
-        // have no bridge in this build, so nothing is delivered to their
-        // pages and what they emit or report goes nowhere.
-        let files = web::state(ctx, |web| std::mem::take(&mut web.files_changed));
+        // Panels' web views have no bridge in this build, so nothing is
+        // delivered to their pages and what they emit or report goes
+        // nowhere. Their sites reload on their own changes.
         drop(host.drain());
         drop(host.take_page_problems());
-        if !files.is_empty() {
-            host.files_changed(&files);
-        }
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
         }

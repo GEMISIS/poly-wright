@@ -118,6 +118,18 @@ fn refusals_approvals_and_runs_follow_the_list() {
         going,
     };
     panels.apply(running(true));
+    panels.apply(PanelEvent::Running {
+        panel: "b".to_owned(),
+        run: 7,
+        title: "U".to_owned(),
+        going: true,
+    });
+    panels.apply(PanelEvent::Running {
+        panel: "b".to_owned(),
+        run: 7,
+        title: "U".to_owned(),
+        going: false,
+    });
     assert_eq!(panels.running["b"][&3], "T");
     panels.apply(running(false));
     assert!(panels.running.is_empty());

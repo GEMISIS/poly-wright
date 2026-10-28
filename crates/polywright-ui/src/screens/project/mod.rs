@@ -407,25 +407,16 @@ impl ProjectScreen {
         }
     }
 
-    /// The panels the View menu lists: in workspace order, then any panel
-    /// the workspace has not listed yet.
+    /// The panels the View menu lists, in workspace order.
     pub(crate) fn panel_items(&self) -> Vec<crate::menu::PanelItem> {
-        let item = |id: &str, title: &str| crate::menu::PanelItem {
-            id: id.to_owned(),
-            title: title.to_owned(),
-        };
-        let workspace = &self.model.workspace;
-        let unlisted = self
-            .model
-            .panels
-            .listed
-            .iter()
-            .filter(|panel| workspace.get(&panel.id).is_none());
-        workspace
+        self.model
+            .workspace
             .views
             .iter()
-            .map(|view| item(&view.spec.id, &view.spec.title))
-            .chain(unlisted.map(|panel| item(&panel.id, &panel.title)))
+            .map(|view| crate::menu::PanelItem {
+                id: view.spec.id.clone(),
+                title: view.spec.title.clone(),
+            })
             .collect()
     }
 

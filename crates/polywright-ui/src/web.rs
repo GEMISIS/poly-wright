@@ -113,9 +113,6 @@ pub(crate) struct WebState {
     pub(crate) placed: Vec<Rect>,
     /// Why a view's webview could not be made, by instance key.
     pub(crate) failed: BTreeMap<String, String>,
-    /// Project files that changed, for the host's live reload after this
-    /// frame.
-    pub(crate) files_changed: Vec<String>,
 }
 
 /// Where [`WebState`] is kept.
@@ -133,7 +130,6 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
     state(ctx, |web| {
         web.live = live;
         web.shown.clear();
-        web.files_changed.clear();
     });
 }
 
