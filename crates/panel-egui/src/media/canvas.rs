@@ -431,8 +431,8 @@ impl ViewComponent for ImageCanvas {
             (!cells.is_empty()).then_some((tile, cells))
         });
         if let Some(viewport) = &viewport {
-            if let Some((_, cells)) = &cut {
-                draw_cells(ui, cx, viewport, cells);
+            if let Some((tile, _)) = &cut {
+                draw_cells(ui, cx, viewport, *tile);
             }
             if let Some(region) = cx.region {
                 draw_region(ui, cx, viewport, region);
@@ -515,20 +515,28 @@ fn files(
     Some((at + 1, pictures.len()))
 }
 
-/// Draw the cell lines of an atlas sheet over the picture.
-fn draw_cells(ui: &Ui, cx: &ViewCx<'_>, viewport: &Viewport, cells: &[[f32; 4]]) {
+/// Draw the lines between an atlas sheet's `tile`-sized cells over the
+/// picture.
+fn draw_cells(ui: &Ui, cx: &ViewCx<'_>, viewport: &Viewport, tile: [u32; 2]) {
     let painter = ui.painter().with_clip_rect(viewport.well);
-    let size = [f64::from(viewport.size[0]), f64::from(viewport.size[1])];
     let stroke = Stroke::new(1.0, cx.theme.accent.gamma_multiply(0.5));
-    for [left, top, right, bottom] in cells {
-        let min = viewport.to_screen([f64::from(*left) * size[0], f64::from(*top) * size[1]]);
-        let max = viewport.to_screen([f64::from(*right) * size[0], f64::from(*bottom) * size[1]]);
-        painter.rect_stroke(
-            Rect::from_min_max(min, max),
-            0.0,
+    let [w, h] = viewport.size.map(f64::from);
+    let [tw, th] = tile.map(f64::from);
+    let mut x = tw;
+    while x < w {
+        painter.line_segment(
+            [viewport.to_screen([x, 0.0]), viewport.to_screen([x, h])],
             stroke,
-            egui::StrokeKind::Inside,
         );
+        x += tw;
+    }
+    let mut y = th;
+    while y < h {
+        painter.line_segment(
+            [viewport.to_screen([0.0, y]), viewport.to_screen([w, y])],
+            stroke,
+        );
+        y += th;
     }
 }
 

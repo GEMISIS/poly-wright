@@ -511,11 +511,7 @@ pub(crate) fn draw_look(
             let tile = drawn.set.tiles.get(*at);
             let picture = tile.and_then(|tile| {
                 let texture = host.image(&tile.item, &tile.slot, max)?;
-                let [left, top, right, bottom] = tile.cell.unwrap_or([0.0, 0.0, 1.0, 1.0]);
-                Some((
-                    texture,
-                    Rect::from_min_max(pos2(left, top), pos2(right, bottom)),
-                ))
+                Some((texture, tile.uv()))
             });
             (picture, theme.series(*at).gamma_multiply(0.7))
         }

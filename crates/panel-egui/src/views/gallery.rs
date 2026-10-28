@@ -9,6 +9,8 @@
 
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem};
+
+use crate::media::{Tile, TileSet};
 use serde_json::Value;
 
 use crate::fit;
@@ -66,18 +68,24 @@ impl ViewComponent for Gallery {
         let slot = props.str("asset").unwrap_or_default();
         let caption_height = theme.caption_size + 10.0;
         let row_height = side + caption_height + gap;
-        // Each item, or each of its pictures: the item, the picture's
-        // address, and its number among them.
-        let cards: Vec<(&SliceItem, String, Option<usize>)> = items
+        // Each item, or each of its tiles (its pictures, or its atlas
+        // sheet's cells): the item, the tile, and its number among them.
+        let size = |item: &str, slot: &str| cx.host.image_size(item, slot);
+        let cards: Vec<(&SliceItem, Option<Tile>, Option<usize>)> = items
             .iter()
             .flat_map(|item| {
-                let pictures = item.pictures(slot);
-                match pictures.len() {
-                    0 | 1 => vec![(item, slot.to_owned(), None)],
-                    _ => pictures
+                let keys = [item.key.clone()];
+                let set = match slot.is_empty() {
+                    true => TileSet::default(),
+                    false => TileSet::of(&keys, &[item], Some(slot), None, &size),
+                };
+                match set.tiles.len() {
+                    0 | 1 => vec![(item, None, None)],
+                    _ => set
+                        .tiles
                         .into_iter()
                         .enumerate()
-                        .map(|(n, (address, _))| (item, address, Some(n + 1)))
+                        .map(|(n, tile)| (item, Some(tile), Some(n + 1)))
                         .collect(),
                 }
             })
@@ -94,7 +102,7 @@ impl ViewComponent for Gallery {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for row in shown {
                     ui.horizontal_top(|ui| {
-                        for (at, (item, address, number)) in cards
+                        for (at, (item, tile, number)) in cards
                             .iter()
                             .enumerate()
                             .take((row + 1) * across)
@@ -111,7 +119,10 @@ impl ViewComponent for Gallery {
                             let response = ui
                                 .vertical(|ui| {
                                     ui.set_width(side);
-                                    let response = thumbnail(ui, cx, item, address, side);
+                                    let response = match tile {
+                                        Some(tile) => tile_card(ui, cx, tile, side),
+                                        None => thumbnail(ui, cx, item, slot, side),
+                                    };
                                     let (galley, _) =
                                         fit::line(ui, &text, theme.font(theme.caption_size), side);
                                     let (rect, _) = ui.allocate_exact_size(
@@ -167,6 +178,20 @@ impl ViewComponent for Gallery {
             });
         out
     }
+}
+
+/// One tile of an item's set as a card's picture, `side` points square:
+/// its file, or its cell of the atlas sheet; a quiet well until the host
+/// has the picture.
+fn tile_card(ui: &mut Ui, cx: &ViewCx<'_>, tile: &Tile, side: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let rounding = cx.theme.radius / 2;
+    ui.painter().rect_filled(rect, rounding, cx.theme.inset);
+    if let Some(texture) = cx.host.image(&tile.item, &tile.slot, (side * 2.0) as u32) {
+        ui.painter()
+            .image(texture, rect, tile.uv(), egui::Color32::WHITE);
+    }
+    response
 }
 
 #[cfg(test)]

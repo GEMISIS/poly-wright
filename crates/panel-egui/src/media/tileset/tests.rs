@@ -38,9 +38,28 @@ fn tile_sizes_are_numbers_or_width_by_height() {
 fn an_atlas_is_cut_left_to_right_then_top_to_bottom() {
     let cells = atlas_cells([48, 32], [16, 16]);
     assert_eq!(cells.len(), 6);
-    assert_eq!(cells[0], [0.0, 0.0, 1.0 / 3.0, 0.5]);
-    assert_eq!(cells[1], [1.0 / 3.0, 0.0, 2.0 / 3.0, 0.5]);
-    assert_eq!(cells[3], [0.0, 0.5, 1.0 / 3.0, 1.0]);
+    // Each half a texel inside its edges.
+    assert_eq!(cells[0], [0.5 / 48.0, 0.5 / 32.0, 15.5 / 48.0, 15.5 / 32.0]);
+    assert_eq!(
+        cells[1],
+        [16.5 / 48.0, 0.5 / 32.0, 31.5 / 48.0, 15.5 / 32.0]
+    );
+    assert_eq!(
+        cells[3],
+        [0.5 / 48.0, 16.5 / 32.0, 15.5 / 48.0, 31.5 / 32.0]
+    );
+    let tile = Tile {
+        item: "tileset/a".into(),
+        slot: "tiles".into(),
+        cell: Some(cells[1]),
+        name: None,
+    };
+    assert_eq!(tile.uv().min, egui::pos2(16.5 / 48.0, 0.5 / 32.0));
+    let whole = Tile { cell: None, ..tile };
+    assert_eq!(
+        whole.uv(),
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+    );
     // One tile or less: not an atlas.
     assert!(atlas_cells([16, 16], [16, 16]).is_empty());
     assert!(atlas_cells([8, 8], [16, 16]).is_empty());

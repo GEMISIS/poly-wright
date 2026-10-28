@@ -49,6 +49,15 @@ pub struct Tile {
     pub name: Option<String>,
 }
 
+impl Tile {
+    /// Where in its picture it is, as texture coordinates: its atlas
+    /// cell, else the whole picture.
+    pub fn uv(&self) -> egui::Rect {
+        let [left, top, right, bottom] = self.cell.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+    }
+}
+
 /// A map's tiles, in place order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TileSet {
@@ -97,8 +106,14 @@ fn tile_slot<'a>(item: &'a SliceItem, asset: Option<&'a str>) -> &'a str {
         .unwrap_or(CONTENT)
 }
 
+/// How far inside its cell an atlas tile is sampled, in texels: drawn
+/// scaled, a cell sampled to its very edge picks up its neighbour's
+/// pixels as a seam.
+pub const CELL_INSET: f32 = 0.5;
+
 /// The atlas cells of a `size` picture cut into `tile` tiles, read left to
-/// right, top to bottom; none when the picture is one tile or less.
+/// right, top to bottom, each [`CELL_INSET`] inside its edges; none when
+/// the picture is one tile or less.
 pub fn atlas_cells(size: [u32; 2], tile: [u32; 2]) -> Vec<[f32; 4]> {
     let across = size[0] / tile[0].max(1);
     let down = size[1] / tile[1].max(1);
@@ -109,10 +124,10 @@ pub fn atlas_cells(size: [u32; 2], tile: [u32; 2]) -> Vec<[f32; 4]> {
     let mut cells = Vec::new();
     for row in 0..down {
         for col in 0..across {
-            let left = (col * tile[0]) as f32 / w;
-            let top = (row * tile[1]) as f32 / h;
-            let right = ((col + 1) * tile[0]) as f32 / w;
-            let bottom = ((row + 1) * tile[1]) as f32 / h;
+            let left = ((col * tile[0]) as f32 + CELL_INSET) / w;
+            let top = ((row * tile[1]) as f32 + CELL_INSET) / h;
+            let right = (((col + 1) * tile[0]) as f32 - CELL_INSET) / w;
+            let bottom = (((row + 1) * tile[1]) as f32 - CELL_INSET) / h;
             cells.push([left, top, right, bottom]);
         }
     }
