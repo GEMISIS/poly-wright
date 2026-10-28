@@ -106,10 +106,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         pending: false,
     };
     let key = record.key();
-    for (at, now) in now.iter().enumerate() {
-        let Some(address) = item.address(at) else {
-            continue;
-        };
+    for (at, (now, address)) in now.iter().zip(item.addresses()).enumerate() {
         // A copy that does not load is left out here; the store reports
         // it when it is changed.
         let Some(copy) = crate::working::load(root, &key, &address).ok().flatten() else {

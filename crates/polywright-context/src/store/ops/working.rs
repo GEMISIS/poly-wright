@@ -484,10 +484,9 @@ pub(crate) fn sync_stale(
     let Some(mut copy) = backend.load_working(&key, slot)? else {
         return Ok((false, false));
     };
-    let part = backend.load_item(&key)?.and_then(|record| {
-        let at = record.part_at(slot)?;
-        record.parts.into_iter().nth(at)
-    });
+    let part = backend
+        .load_item(&key)?
+        .and_then(|mut record| record.part_at(slot).map(|at| record.parts.swap_remove(at)));
     let now = match part {
         Some(part) => backend
             .read_file(&part.path)?

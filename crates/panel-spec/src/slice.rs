@@ -189,7 +189,7 @@ impl SliceItem {
         self.parts
             .iter()
             .filter(|part| part.slot == slot)
-            .nth(n.checked_sub(1)?)
+            .nth(n.saturating_sub(1))
     }
 
     /// The address of the part at `at` among its parts: its slot when it
@@ -197,18 +197,31 @@ impl SliceItem {
     /// `slot#n`, its place in the slot. Every file of a slot that holds
     /// many has its own, so a view shows (and edits) each one.
     pub fn address(&self, at: usize) -> Option<String> {
-        let part = self.parts.get(at)?;
+        self.parts.get(at).map(|part| self.address_of(at, part))
+    }
+
+    /// The address of `part`, the part at `at`.
+    fn address_of(&self, at: usize, part: &SlicePart) -> String {
         let named = self
             .media_part(&part.slot)
             .is_some_and(|named| std::ptr::eq(named, part));
         if named {
-            return Some(part.slot.clone());
+            return part.slot.clone();
         }
         let n = self.parts[..at]
             .iter()
             .filter(|before| before.slot == part.slot)
             .count();
-        Some(slot_at(&part.slot, n + 1))
+        slot_at(&part.slot, n + 1)
+    }
+
+    /// Each part's address ([`SliceItem::address`]), in part order.
+    pub fn addresses(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .enumerate()
+            .map(|(at, part)| self.address_of(at, part))
+            .collect()
     }
 
     /// The pictures in `slot`, each with its address
@@ -224,7 +237,7 @@ impl SliceItem {
                         .as_deref()
                         .is_some_and(|mime| mime.starts_with("image/"))
             })
-            .filter_map(|(at, part)| Some((self.address(at)?, part)))
+            .map(|(at, part)| (self.address_of(at, part), part))
             .collect()
     }
 

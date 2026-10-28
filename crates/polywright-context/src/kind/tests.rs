@@ -693,6 +693,10 @@ fn a_kinds_view_schema_shows_its_links_as_item_pickers() {
                "x-link": true})
     );
     assert_eq!(schema["x-order"], json!(["name", "scenes"]));
+    // A link the order names already stays where it is.
+    character.fields.as_mut().unwrap()["x-order"] = json!(["scenes", "name"]);
+    let schema = character.view_schema().unwrap();
+    assert_eq!(schema["x-order"], json!(["scenes", "name"]));
     // A link to one, described; one to any kind; a field of the same name
     // wins.
     let mut level = bare("level");

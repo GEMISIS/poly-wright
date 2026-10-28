@@ -473,6 +473,7 @@ fn each_file_of_a_slot_that_holds_many_has_its_own_address() {
     assert_eq!(set.address(2), Some("tiles#2".into()));
     assert_eq!(set.address(3), Some("tiles#3".into()));
     assert_eq!(set.address(4), None);
+    assert_eq!(set.addresses(), ["tiles", "notes", "tiles#2", "tiles#3"]);
     let pictures: Vec<String> = set
         .pictures("tiles")
         .into_iter()
