@@ -44,6 +44,9 @@ pub struct InvokeRequest {
 pub struct RunRequest {
     /// The command item's key (the bound item, or the pack's `command`).
     pub command: String,
+    /// The component instance whose button it is (the panel fills this
+    /// in), so a live preview's run goes into its view.
+    pub component: String,
 }
 
 /// A selection to write.

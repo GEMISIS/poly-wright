@@ -10,6 +10,10 @@
 //!   item and slot, decoded there, and uploaded here as a texture; a slice
 //!   that shows the part with another fingerprint drops it, so an edited
 //!   picture is asked for again.
+//! - **Layers, sounds and videos** ([`Media`]): an image layer's pixels and
+//!   a file's length and loudness, asked of the worker the same way, by
+//!   fingerprint.
+//! - **Live previews** ([`LiveFrames`]): a running preview's newest frame.
 //! - **The model** ([`ModelSnapshot`]): each kind's schema and edit policy,
 //!   and the items a ref field can point at, as the worker last sent them.
 
@@ -18,13 +22,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
-use panel_egui::{PanelHost, ViewHost};
+use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use polywright_core::worker::{
-    DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, selections_for, slice_key,
+    DecodedImage, ModelSnapshot, PanelCommand, SliceRequest, TrackInfo, selections_for, slice_key,
 };
+
+use super::media::{LiveFrames, Media};
 use serde_json::Value;
 
 /// The most slices one panel's cache keeps.
@@ -82,6 +88,15 @@ impl SliceCache {
             panel: panel.to_owned(),
             requests,
         })
+    }
+
+    /// The project path of the file in `slot` of `item`, as the slices
+    /// show it.
+    pub(crate) fn part_path(&self, item: &str, slot: &str) -> Option<String> {
+        self.items()
+            .find(|shown| shown.key == item)
+            .and_then(|shown| shown.part(slot))
+            .and_then(|part| part.path.clone())
     }
 
     /// The items the cached slices show.
@@ -201,10 +216,16 @@ impl Pictures {
 
 /// A panel's host for one frame.
 pub(crate) struct UiHost<'a> {
+    /// The panel's id.
+    pub(crate) panel: &'a str,
     /// Its slices.
     pub(crate) cache: &'a SliceCache,
     /// Its pictures.
     pub(crate) pictures: &'a Pictures,
+    /// Its layers, sounds and videos.
+    pub(crate) media: &'a Media,
+    /// The window's live previews.
+    pub(crate) live: &'a LiveFrames,
     /// The model, as views need it.
     pub(crate) model: &'a ModelSnapshot,
 }
@@ -219,9 +240,19 @@ impl UiHost<'_> {
             .and_then(|part| part.sha256.clone())
     }
 
-    /// The picture in `slot` of `item`, read with `f`.
+    /// The picture in `slot` of `item`, read with `f`. A preview's frame
+    /// has no slot, and is never asked for as a picture.
     fn picture<T>(&self, item: &str, slot: &str, f: impl Fn(&Picture) -> Option<T>) -> Option<T> {
+        if slot.is_empty() {
+            return None;
+        }
         self.pictures.with(item, slot, self.sha(item, slot), f)
+    }
+
+    /// The timeline of the file in `slot` of `item`.
+    fn track(&self, item: &str, slot: &str) -> Option<TrackInfo> {
+        self.media
+            .track(self.panel, item, slot, self.sha(item, slot))
     }
 }
 
@@ -256,8 +287,44 @@ impl ViewHost for UiHost<'_> {
     }
 
     fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
+        if slot.is_empty() {
+            return self.live.frame(self.panel, item).map(|(_, size)| size);
+        }
         self.raster(item, slot)
             .map(|raster| [raster.width, raster.height])
+    }
+
+    fn layer_raster(&self, item: &str, slot: &str, layer: &str) -> Option<Arc<Raster>> {
+        let print = self
+            .cache
+            .items()
+            .find(|shown| shown.key == item)
+            .and_then(|shown| shown.part(slot))
+            .and_then(|part| part.working.as_ref())
+            .and_then(|working| working.layers.iter().find(|known| known.id == layer))
+            .map(|known| known.payload.to_string())?;
+        self.media.layer(self.panel, (item, slot, layer), print)
+    }
+
+    fn waveform(&self, item: &str, slot: &str, buckets: usize) -> Option<Vec<f32>> {
+        self.track(item, slot)?.peaks_in(buckets)
+    }
+
+    fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
+        self.track(item, slot)?.duration_ms
+    }
+
+    fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {
+        match request.kind {
+            SurfaceKind::Preview => self
+                .live
+                .frame(self.panel, request.source)
+                .map(|(texture, _)| texture),
+            // A video plays, a model turns and a page runs in a webview
+            // over the view's rectangle; with none, the view says what
+            // would be there.
+            SurfaceKind::Video | SurfaceKind::Model | SurfaceKind::Web => None,
+        }
     }
 }
 

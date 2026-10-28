@@ -16,12 +16,22 @@ use panel_spec::slice::ModelSlice;
 use polywright_core::inbox::InboxEntry;
 use polywright_core::timeline::TimelineEntry;
 use polywright_core::worker::{
-    DecodedImage, HostedPanel, ModelSnapshot, PanelCommand, PanelEvent, RunAsk,
+    DecodedImage, HostedPanel, ModelSnapshot, PanelCommand, PanelEvent, PreviewSurfaces, RunAsk,
+    TrackInfo,
 };
 
 /// A picture for a panel: the panel, the item, the slot, the pixels or why
 /// there are none.
 pub(crate) type PictureArrival = (String, String, String, Result<DecodedImage, String>);
+
+/// A layer or a track for a panel, decoded or read on the worker.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MediaArrival {
+    /// An image layer of a working copy: item, slot, layer, the pixels.
+    Layer(String, String, String, Result<DecodedImage, String>),
+    /// A sound's or video's timeline: item, slot, what its file says.
+    Track(String, String, Result<TrackInfo, String>),
+}
 
 /// What the shell knows about panels.
 #[derive(Debug, Default)]
@@ -52,6 +62,14 @@ pub(crate) struct Panels {
     pictures: Vec<PictureArrival>,
     /// Whether the model snapshot changed since the screen last looked.
     model_changed: bool,
+    /// Layers and tracks arrived, not yet given to the views, by panel.
+    media: Vec<(String, MediaArrival)>,
+    /// The project's live previews, once the worker shared them.
+    pub(crate) surfaces: Option<PreviewSurfaces>,
+    /// Each open preview's surface, by panel and what it shows.
+    pub(crate) previews: BTreeMap<(String, String), String>,
+    /// Project files changed since the web views last heard.
+    files_changed: Vec<String>,
 }
 
 /// The most refusals a panel keeps showing.
@@ -131,6 +149,38 @@ impl Panels {
                 slot,
                 picture,
             } => self.pictures.push((panel, item, slot, picture)),
+            PanelEvent::Layer {
+                panel,
+                item,
+                slot,
+                layer,
+                picture,
+            } => {
+                let arrival = MediaArrival::Layer(item, slot, layer, picture);
+                self.media.push((panel, arrival));
+            }
+            PanelEvent::Track {
+                panel,
+                item,
+                slot,
+                track,
+            } => self
+                .media
+                .push((panel, MediaArrival::Track(item, slot, track))),
+            PanelEvent::Surfaces(surfaces) => self.surfaces = Some(surfaces),
+            PanelEvent::Preview {
+                panel,
+                source,
+                surface,
+            } => match surface {
+                Some(surface) => {
+                    self.previews.insert((panel, source), surface);
+                }
+                None => {
+                    self.previews.remove(&(panel, source));
+                }
+            },
+            PanelEvent::FilesChanged(files) => self.files_changed.extend(files),
         }
     }
 
@@ -165,6 +215,16 @@ impl Panels {
     /// The creations since the last call.
     pub(crate) fn take_created(&mut self) -> Vec<(String, String, String)> {
         std::mem::take(&mut self.created)
+    }
+
+    /// The layers and tracks since the last call.
+    pub(crate) fn take_media(&mut self) -> Vec<(String, MediaArrival)> {
+        std::mem::take(&mut self.media)
+    }
+
+    /// The project files changed since the last call.
+    pub(crate) fn take_files_changed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.files_changed)
     }
 
     /// The pictures since the last call.

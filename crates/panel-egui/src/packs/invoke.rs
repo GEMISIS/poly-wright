@@ -136,7 +136,10 @@ impl ControllerPack for Run {
             if press.clicked()
                 && let Some(command) = target.clone()
             {
-                out.run = Some(RunRequest { command });
+                out.run = Some(RunRequest {
+                    command,
+                    component: String::new(),
+                });
             }
         });
         out

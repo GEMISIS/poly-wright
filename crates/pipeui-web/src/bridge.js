@@ -207,6 +207,30 @@
   });
   Object.defineProperty(window, "pipeui", { value: api });
 
+  // The panel bridge, for a panel's web view with `ctl.web_bridge`:
+  //
+  //   pw.slice()            the component's slice, as JSON (null until it arrives)
+  //   pw.onChange(cb)       call `cb(slice)` each time it re-resolves; returns an unsubscribe
+  //   pw.propose(mutation)  propose one mutation (or a list); the host checks it
+  //                         against the pack's `emits` before anything is applied
+  if (PORTS.accepts.slice && PORTS.emits.propose) {
+    const changeListeners = new Set();
+    api.on("slice", (value) => {
+      for (const listener of changeListeners) call(listener, value);
+    });
+    const pw = Object.freeze({
+      slice: () => (last.has("slice") ? last.get("slice")[0] : null),
+      onChange(listener) {
+        changeListeners.add(listener);
+        return () => changeListeners.delete(listener);
+      },
+      propose(mutation) {
+        api.emit("propose", mutation, "application/json");
+      },
+    });
+    Object.defineProperty(window, "pw", { value: pw });
+  }
+
   // The page stays in its panel: no new windows.
   window.open = () => null;
   addEventListener("focus", () => post({ t: "focus" }));
@@ -214,6 +238,9 @@
   // Said before any of the page's scripts run, so it always comes before
   // their `ready()`: the host forgets an older load's readiness.
   post({ t: "hello" });
+  // A panel bridge listens from the start: its slice is kept for
+  // `pw.slice()` whatever the page does.
+  if (window.pw) post({ t: "ready" });
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", applyTheme, { once: true });
   }

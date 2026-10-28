@@ -18,7 +18,7 @@ use crate::controls;
 use crate::enforce::{apply_write, enforce};
 use crate::fields::humanize;
 use crate::host::{FrameOutput, PanelHost, Submission};
-use crate::pack::{PackCx, PackOutput};
+use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
 use crate::states;
 use crate::theme::Theme;
@@ -460,7 +460,10 @@ impl PanelView {
                 });
             }
             out.invokes.extend(output.invoke);
-            out.runs.extend(output.run);
+            out.runs.extend(output.run.map(|run| RunRequest {
+                component: instance.id.clone(),
+                ..run
+            }));
             self.pending.extend(output.pending_create);
         }
         if changed.is_empty() {
