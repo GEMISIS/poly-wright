@@ -234,3 +234,14 @@ fn empty_pending_and_wrong_slices_say_so() {
             .is_some()
     );
 }
+
+#[test]
+fn a_shown_document_is_parsed_once_not_every_frame() {
+    let ctx = egui::Context::default();
+    let first = super::parsed(&ctx, "# Title\n\nbody");
+    let again = super::parsed(&ctx, "# Title\n\nbody");
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    let other = super::parsed(&ctx, "# Other");
+    assert!(!std::sync::Arc::ptr_eq(&first, &other));
+    assert_eq!(first.len(), 2);
+}
