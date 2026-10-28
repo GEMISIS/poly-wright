@@ -20,6 +20,7 @@ mod external;
 pub(super) mod items;
 mod kinds;
 mod merge;
+mod part;
 pub(super) mod record;
 pub(super) mod working;
 
@@ -114,6 +115,12 @@ impl<'a> Ctx<'a> {
             }
             Mutation::SetField { item, path, value } => items::set_field(self, item, path, value),
             Mutation::SetAsset { item, slot, path } => items::set_asset(self, item, slot, path),
+            Mutation::SetPartValue {
+                item,
+                slot,
+                path,
+                value,
+            } => part::set_part_value(self, item, slot, path, value),
             Mutation::AddLink { from, link, to } => items::add_link(self, from, link, to),
             Mutation::RemoveLink { from, link, to } => items::remove_link(self, from, link, to),
             Mutation::DeleteItem { item } => items::delete(self, item),

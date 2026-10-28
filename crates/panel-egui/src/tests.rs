@@ -126,6 +126,7 @@ impl FakeHost {
             sha256: None,
             status: PartStatus::Made,
             working: None,
+            value: None,
         });
         let logo = item(
             "brand_asset",

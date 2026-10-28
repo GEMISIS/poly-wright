@@ -48,6 +48,7 @@ fn cells_show_fields_keys_kinds_statuses_and_gaps() {
         sha256: None,
         status: PartStatus::Made,
         working: None,
+        value: None,
     });
     assert_eq!(cell(&one, "part_status:content"), "made");
     // A title column of an item with no title field falls back to its name.
