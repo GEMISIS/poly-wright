@@ -82,6 +82,26 @@ pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize
     asked.clamp(1, fit)
 }
 
+/// The header's entries in rows: each component on its own, and each run
+/// of controller-only entries (buttons) together.
+pub(crate) fn header_rows(header: &[Arc<Instance>]) -> Vec<&[Arc<Instance>]> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for (at, instance) in header.iter().enumerate() {
+        if instance.component.is_some() {
+            if start < at {
+                rows.push(&header[start..at]);
+            }
+            rows.push(&header[at..=at]);
+            start = at + 1;
+        }
+    }
+    if start < header.len() {
+        rows.push(&header[start..]);
+    }
+    rows
+}
+
 impl PanelView {
     /// Draw everything.
     pub(super) fn draw(&mut self, ui: &mut Ui, host: &dyn PanelHost, out: &mut FrameOutput) {
@@ -99,10 +119,23 @@ impl PanelView {
                     .filter(|instance| instance.header)
                     .cloned()
                     .collect();
-                // One line each: a wrapped row of them would squeeze a
-                // control into what the last one left over.
-                for instance in &header {
-                    self.instance(ui, host, instance, theme, false, out);
+                // A run of buttons (entries with no component: ctl.create,
+                // ctl.invoke, ctl.run) shares one row that wraps when
+                // narrow; a component (an agent's status) has its own line.
+                for run in header_rows(&header) {
+                    match run {
+                        [one] if one.component.is_some() => {
+                            self.instance(ui, host, one, theme, false, out);
+                        }
+                        buttons => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(theme.gap, theme.gap);
+                                for instance in buttons {
+                                    self.instance(ui, host, instance, theme, false, out);
+                                }
+                            });
+                        }
+                    }
                 }
                 let body: Vec<Arc<Instance>> = self
                     .instances
@@ -539,7 +572,10 @@ impl PanelView {
                 ));
             }
             if !wanted.is_empty() {
-                ui.add_space(theme.gap);
+                // A button in the header's row sits in it as it is.
+                if !(instance.header && instance.component.is_none()) {
+                    ui.add_space(theme.gap);
+                }
                 ui.vertical(|ui| {
                     for at in wanted {
                         let attached = &instance.packs[at];
@@ -625,6 +661,7 @@ impl PanelView {
                 });
             }
             out.invokes.extend(output.invoke);
+            out.stops.extend(output.stop);
             out.runs.extend(output.run.map(|run| RunRequest {
                 component: instance.id.clone(),
                 ..run

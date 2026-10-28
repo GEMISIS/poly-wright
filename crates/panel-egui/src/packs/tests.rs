@@ -340,11 +340,11 @@ components:
   - slot: card
     component: view.item_card
     bind: { item: $asset }
-    controllers: [{ pack: ctl.invoke, agent: maker, slice: $region, label: "Make it", halo: 0.25 }]
+    controllers: [{ pack: ctl.invoke, agent: maker, slice: $region, label: "Make it", halo: 0.25, prompt: "Redo it" }]
 "#;
 
 #[test]
-fn invoke_sends_the_region_and_halo_and_needs_no_prompt_when_none_is_asked_for() {
+fn invoke_sends_the_region_and_halo_and_its_preset_prompt_in_one_click() {
     let mut harness = run(INVOKE, FakeHost::brand(), Some(with_region()));
     harness.get_by_label("Make it").click();
     harness.run_ok();
@@ -352,7 +352,8 @@ fn invoke_sends_the_region_and_halo_and_needs_no_prompt_when_none_is_asked_for()
     assert_eq!(out.invokes.len(), 1);
     let asked = &out.invokes[0];
     assert_eq!(asked.agent, "maker");
-    assert_eq!(asked.prompt, "");
+    assert_eq!(asked.prompt, "Redo it");
+    assert!(!asked.only);
     assert_eq!(asked.items, ["brand_asset/logo"]);
     assert_eq!(asked.region, Some(rect_region()));
     assert_eq!(asked.halo, Some(0.25));
@@ -395,7 +396,7 @@ layout: { single: list }
 selections:
   asset: { kind: brand_asset, default: first }
 header:
-  - controllers: [{ pack: ctl.invoke, agent: maker, slice: $asset, label: "Make it" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, slice: $asset, label: "Make it", prompt: "Go" }]
 components:
   - slot: list
     component: view.table

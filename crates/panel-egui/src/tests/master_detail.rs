@@ -315,11 +315,19 @@ fn editing_a_field_reports_a_set_field_when_it_settles() {
 }
 
 #[test]
-fn invoke_is_off_until_there_is_a_prompt_and_says_why() {
-    let harness = brand_harness();
-    assert!(harness.query_by_label("Say what you want first").is_some());
-    let ask = harness.get_by_label("Ask Brand asset maker");
-    assert!(ask.accesskit_node().is_disabled());
+fn invoke_asks_for_its_prompt_first_and_starts_only_with_one() {
+    let mut harness = brand_harness();
+    assert!(harness.query_by_label("What to change").is_none());
+    harness.get_by_label("Ask Brand asset maker").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("What to change").is_some());
+    let start = harness.get_by_label(crate::packs::invoke::START);
+    assert!(start.accesskit_node().is_disabled());
+    // Cancel puts the question away, asking nothing.
+    harness.get_by_label(crate::packs::invoke::CANCEL).click();
+    harness.run_ok();
+    assert!(harness.query_by_label("What to change").is_none());
+    assert!(harness.state_mut().taken().invokes.is_empty());
 }
 
 #[test]
@@ -327,13 +335,15 @@ fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
     let mut harness = brand_harness();
     click_row(&mut harness, "Primary logo");
     harness.state_mut().taken();
+    harness.get_by_label("Ask Brand asset maker").click();
+    harness.run_ok();
     harness.get_by_label("What to change").focus();
     harness.run_ok();
     harness
         .get_by_label("What to change")
         .type_text("Make it bluer");
     harness.run_ok();
-    harness.get_by_label("Ask Brand asset maker").click();
+    harness.get_by_label(crate::packs::invoke::START).click();
     harness.run_ok();
     let out = harness.state_mut().taken();
     assert_eq!(

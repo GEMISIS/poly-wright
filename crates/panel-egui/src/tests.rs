@@ -52,7 +52,7 @@ components:
   - slot: preview
     component: view.item_card
     bind: { item: $asset }
-    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, prompt: "What to change" }]
+    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, hint: "What to change" }]
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
@@ -106,6 +106,8 @@ pub(crate) struct FakeHost {
     pub durations: BTreeMap<String, u64>,
     /// Surface frames, by source.
     pub frames: BTreeMap<String, TextureId>,
+    /// Where the buttons' work stands.
+    pub actions: Vec<panel_spec::Action>,
 }
 
 impl FakeHost {
@@ -274,6 +276,10 @@ impl ViewHost for FakeHost {
     fn frame(&self, request: &crate::view::FrameRequest<'_>) -> Option<TextureId> {
         self.frames.get(request.source).copied()
     }
+
+    fn actions(&self) -> Vec<panel_spec::Action> {
+        self.actions.clone()
+    }
 }
 
 impl PanelHost for FakeHost {
@@ -373,6 +379,7 @@ impl Bench {
             all.submissions.extend(frame.submissions);
             all.invokes.extend(frame.invokes);
             all.runs.extend(frame.runs);
+            all.stops.extend(frame.stops);
             all.refreshes.extend(frame.refreshes);
             all.errors.extend(frame.errors);
             all.selections_changed.extend(frame.selections_changed);
