@@ -12,6 +12,9 @@ use polywright_context::testing::Seed;
 use polywright_context::{Actor, Origin, RunScope};
 use serde_json::{Value, json};
 
+use polywright_context::backend::FsItems;
+use polywright_core::store::{FsStateStore, StateStore};
+
 use super::*;
 
 /// The fixture's kinds.
@@ -252,10 +255,54 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
     );
     assert_eq!(graph["stages"][2]["tools"], json!(["submit_output"]));
     assert_eq!(graph["tool_permissions"]["items__read_item"], "allow");
+    // A stage that names the store's tools it uses keeps only those the
+    // run was granted, and gets no others.
+    let mut planned = json!({
+        "stages": [
+            {"name": "plan", "tools": ["read_file", "items__find_items", "items__write_panel_spec"]},
+            {"name": "write", "tools": ["submit_output"]}
+        ]
+    });
+    with_context_tools(&mut planned, Path::new("/bin/pw"), &site, Access::Read);
+    assert_eq!(
+        planned["stages"][0]["tools"],
+        json!(["read_file", "items__find_items"])
+    );
+    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 6);
     // A second server goes beside the first.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
     assert_eq!(tool_specs(Access::Slice).len(), 7);
+}
+
+#[test]
+fn the_panel_designers_planner_only_reads_and_its_writers_write() {
+    let catalog = polywright_agents::catalog();
+    let designer = catalog.specialist(crate::panels::PANEL_DESIGNER).unwrap();
+    let mut graph = designer.graph.clone();
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
+    let tools = |name: &str| -> Vec<String> {
+        let stages = graph["stages"].as_array().unwrap();
+        let stage = stages.iter().find(|stage| stage["name"] == name).unwrap();
+        let tools = stage["tools"].as_array().unwrap().iter();
+        tools
+            .map(|tool| tool.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let plan = tools("plan");
+    assert!(plan.contains(&tool_name("find_items")), "{plan:?}");
+    assert!(!plan.contains(&tool_name("write_panel_spec")), "{plan:?}");
+    assert!(!plan.contains(&tool_name(LOOK_TOOL)), "{plan:?}");
+    let writer = tools("write_panel");
+    assert!(
+        writer.contains(&tool_name("write_panel_spec")),
+        "{writer:?}"
+    );
+    assert!(writer.contains(&tool_name(LOOK_TOOL)), "{writer:?}");
 }
 
 #[test]
@@ -644,6 +691,43 @@ fn a_slice_run_replaces_its_selection_and_nothing_else() {
         "OutOfScope"
     );
     assert_eq!(f.staged().len(), 3);
+}
+
+#[test]
+fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() {
+    let f = fixture();
+    let artist = crate::tests::animation::animator("sprite");
+    FsStateStore::new(f.root())
+        .save_specialist(&artist)
+        .unwrap();
+    let agent = format!("agent/{}", artist.id);
+    f.desk(|desk| desk.panels = vec!["status".to_owned()]);
+    // The registry counts the agent, a search finds it, and it reads whole.
+    let (registry, error) = f.call("describe_registry", json!({}));
+    assert!(!error, "{registry}");
+    let kinds = registry["kinds"].as_array().unwrap();
+    let agents = kinds.iter().find(|kind| kind["id"] == "agent").unwrap();
+    assert_eq!(agents["count"], 1, "{agents}");
+    let (found, _) = f.call("find_items", json!({"kind": "agent"}));
+    assert_eq!(found[0]["key"], agent.as_str(), "{found}");
+    let (read, error) = f.call("read_item", json!({"item": agent}));
+    assert!(!error, "{read}");
+    // A spec bound to it checks.
+    let status = format!(
+        "panel_id: status\ntitle: Status\nlayout: main\ncomponents:\n  - slot: main\n    \
+         component: view.agent_status\n    bind: {{ item: \"{agent}\" }}\n"
+    );
+    let (checked, error) = f.call("check_panel_spec", json!({"spec": status}));
+    assert!(!error);
+    assert_eq!(checked["errors"], json!([]), "{checked}");
+    // Proposing a change to it is refused.
+    f.desk(|desk| desk.scope.mutate_kinds = ["agent".to_owned()].into());
+    let (refused, error) = f.call(
+        "propose_set_field",
+        json!({"item": agent, "path": "/name", "value": "X"}),
+    );
+    assert!(error, "{refused}");
+    assert!(f.staged().is_empty());
 }
 
 /// A clean one-component spec of the panel `id`.

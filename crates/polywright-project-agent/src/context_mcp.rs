@@ -40,12 +40,12 @@ use base64::Engine as _;
 use panel_spec::catalog::{Catalog, describe_catalog};
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::slice::{EditLayer, Mutation, Region};
-use polywright_context::backend::FsItems;
 use polywright_context::item::ItemKey;
 use polywright_context::registry::FindQuery;
 use polywright_context::stage::{Placement, RunDesk, Staged, StagedRun};
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Envelope, Refusal, Store};
+use polywright_core::item::projected::WithCore;
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
@@ -159,7 +159,8 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
 /// started as `program` for `site`, beside any it declares; each tool
 /// allowed without asking (the desk is the fence) and given to every
 /// stage that already calls tools, but an output stage. A stage given no
-/// tools (a media model's, which takes none) stays as it is.
+/// tools (a media model's, which takes none) stays as it is. A stage that
+/// names some of the store's tools gets only those of them.
 pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite, access: Access) {
     let server = json!({
         "name": SERVER,
@@ -178,8 +179,23 @@ pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite,
     for stage in stages.filter(|stage| stage["mode"] != "output") {
         let tools = stage.get_mut("tools").and_then(Value::as_array_mut);
         if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
-            tools.extend(names.iter().map(|name| json!(name)));
+            give(tools, &names);
         }
+    }
+}
+
+/// A stage's `tools` with the store's tools `names` (those the run was
+/// granted) in them. A stage that names some of the store's tools itself
+/// keeps only those of them the run was granted and gets no others: a
+/// planning stage that only reads never gets the panel writer's tools,
+/// which Leviath then refuses it ([`tool_name`]). Any other stage gets them
+/// all.
+fn give(tools: &mut Vec<Value>, names: &[String]) {
+    let prefix = tool_name("");
+    let own = |tool: &Value| tool.as_str().is_some_and(|name| name.starts_with(&prefix));
+    match tools.iter().any(own) {
+        true => tools.retain(|tool| !own(tool) || names.iter().any(|name| tool == name)),
+        false => tools.extend(names.iter().map(|name| json!(name))),
     }
 }
 
@@ -335,9 +351,8 @@ impl Run {
             .desk()
             .map_err(|error| problem(format!("this run's desk can't be read: {error}")))?
             .ok_or_else(|| problem("PolyWright gave this run no desk".to_owned()))?;
-        let store = Store::new(Arc::new(FsItems::new(&site.project)));
         Ok(Self {
-            store,
+            store: core_view(&site.project),
             staged,
             desk,
         })
@@ -354,6 +369,19 @@ impl Run {
         let record = self.store.backend().load_item(&parsed).ok()??;
         Some(record.version)
     }
+}
+
+/// The project at `project`'s store as the app's model sees it
+/// ([`WithCore`]): what PolyWright keeps itself (its agents, tasks, panels,
+/// decisions and conversations) read in as items of the core kinds, read
+/// only, and listed with the rest, so a writer finds `agent/<id>` and a
+/// spec bound to it checks. A proposal about one is refused: its kind is
+/// locked.
+fn core_view(project: &Path) -> Store {
+    let state: Arc<dyn polywright_core::store::StateStore> =
+        Arc::new(polywright_core::store::FsStateStore::new(project));
+    let view = WithCore::new(state, leviath_core::mime::MimeRegistry::builtin()).listing_core();
+    Store::new(Arc::new(view))
 }
 
 /// The answer to the tool `name` with `args`, for `site`.

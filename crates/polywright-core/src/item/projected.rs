@@ -318,19 +318,37 @@ pub fn all(store: &dyn StateStore, registry: &MimeRegistry) -> Result<Vec<ItemRe
 /// it, so a panel can list tasks or show an agent. They only read: writing
 /// or removing one is refused (PolyWright changes them its own way), and
 /// listing every item ([`ItemStore::load_all_items`]) is the store's own,
-/// so what is projected is never checked as a project file.
+/// so what is projected is never checked as a project file, unless it is
+/// made [`WithCore::listing_core`].
 pub struct WithCore {
     /// The store read and written.
     store: Arc<dyn StateStore>,
     /// The mime types projected parts are described with.
     registry: MimeRegistry,
+    /// Whether listing every item lists the projected ones too.
+    listing: bool,
 }
 
 impl WithCore {
     /// `store`'s items with the core kinds read in, parts described with
     /// `registry`.
     pub fn new(store: Arc<dyn StateStore>, registry: MimeRegistry) -> Self {
-        Self { store, registry }
+        Self {
+            store,
+            registry,
+            listing: false,
+        }
+    }
+
+    /// This view, with listing every item listing the projected ones after
+    /// the store's own: an agent's reading tools see an `agent/<id>` or a
+    /// task as any other item (a registry's counts, a search, a check of a
+    /// panel spec), and nothing checks them as project files.
+    pub fn listing_core(self) -> Self {
+        Self {
+            listing: true,
+            ..self
+        }
     }
 }
 
@@ -371,7 +389,11 @@ impl ItemStore for WithCore {
         }
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
-        self.store.load_all_items()
+        let mut items = self.store.load_all_items()?;
+        if self.listing {
+            items.extend(all(self.store.as_ref(), &self.registry)?);
+        }
+        Ok(items)
     }
     fn write_item(&self, item: &ItemRecord, token: WriteToken) -> Result<(), StoreError> {
         read_only(&item.key())?;
