@@ -440,3 +440,43 @@ fn a_sprites_picture_is_the_sheet_its_index_names_not_its_key_pose() {
     assert!(level.sheet("map").is_none());
     assert!(level.index("map").is_none());
 }
+
+#[test]
+fn each_file_of_a_slot_that_holds_many_has_its_own_address() {
+    assert_eq!(slot_at("tiles", 3), "tiles#3");
+    assert_eq!(split_slot("tiles#3"), ("tiles", Some(3)));
+    assert_eq!(split_slot("tiles"), ("tiles", None));
+    // Not a place from 1: part of the name.
+    assert_eq!(split_slot("tiles#0"), ("tiles#0", None));
+    assert_eq!(split_slot("tiles#x"), ("tiles#x", None));
+    let mut set = SliceItem::new("tileset", "pond");
+    set.parts
+        .push(SlicePart::made("tiles", "art/a.png", "image/png"));
+    set.parts
+        .push(SlicePart::made("notes", "art/n.txt", "text/plain"));
+    set.parts
+        .push(SlicePart::made("tiles", "art/b.png", "image/png"));
+    set.parts
+        .push(SlicePart::made("tiles", "art/c.json", "application/json"));
+    let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
+    assert_eq!(path(set.part("tiles#2")), Some("art/b.png".into()));
+    assert_eq!(path(set.media_part("tiles#2")), Some("art/b.png".into()));
+    assert_eq!(
+        path(set.part_of_type("tiles#3", "image/")),
+        Some("art/c.json".into())
+    );
+    assert!(set.part("tiles#4").is_none());
+    // The slot alone names its first picture: that one's address is the
+    // slot; the others' their place.
+    assert_eq!(set.address(0), Some("tiles".into()));
+    assert_eq!(set.address(1), Some("notes".into()));
+    assert_eq!(set.address(2), Some("tiles#2".into()));
+    assert_eq!(set.address(3), Some("tiles#3".into()));
+    assert_eq!(set.address(4), None);
+    let pictures: Vec<String> = set
+        .pictures("tiles")
+        .into_iter()
+        .map(|(address, _)| address)
+        .collect();
+    assert_eq!(pictures, ["tiles", "tiles#2"]);
+}

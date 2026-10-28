@@ -1,0 +1,287 @@
+//! Tile maps and tile sets end to end against the fake host, shaped like
+//! live run 6's project: a level whose `tilemap` part is a JSON grid of
+//! numbers with a legend (`0` is empty), linked to a tile set whose
+//! `tiles` slot holds its tiles, as separate files or one atlas sheet.
+
+use egui::{Pos2, Role};
+use egui_kittest::kittest::Queryable;
+use panel_spec::slice::{Mutation, SlicePart};
+use serde_json::{Value, json};
+
+use super::*;
+
+/// The level's map, painted, as run 6's Levels panel lays it out.
+pub(crate) const LEVELS: &str = r#"
+panel_id: levels
+title: "Levels"
+layout: { single: map }
+components:
+  - slot: map
+    component: view.tile_grid
+    bind: { item: "level/level-1" }
+    props: { part: tilemap, tiles_via_link: tileset }
+    controllers: [ctl.tile_paint, ctl.navigate]
+"#;
+
+/// The level's map, looked at only, as run 6's Tileset panel's Level
+/// check tab lays it out.
+const LEVEL_CHECK: &str = r#"
+panel_id: tileset
+title: "Tileset"
+layout: { single: levelmap }
+components:
+  - slot: levelmap
+    component: view.tile_grid
+    bind: { item: "level/level-1" }
+    props: { part: tilemap, tile_asset: tiles, tiles_via_link: tileset }
+    controllers: [ctl.navigate]
+"#;
+
+/// Run 6's legend.
+pub(crate) fn legend() -> Value {
+    json!({"0": "empty", "1": "grass-top", "2": "dirt", "3": "wood-platform",
+           "4": "lily-pad", "5": "water-hazard", "6": "flower-deco"})
+}
+
+/// The level: a 4 x 3 grid of numbers, `0` empty.
+pub(crate) fn level() -> SliceItem {
+    let mut level = item("level", "level-1", json!({"title": "Level 1"}));
+    let mut part = SlicePart::made("tilemap", "levels/level-1-tilemap.json", "application/json");
+    part.value = Some(json!({
+        "grid": [[0, 0, 3, 0], [1, 1, 5, 1], [2, 2, 5, 2]],
+        "legend": legend(),
+        "tile_size": 16,
+        "width": 4,
+        "height": 3
+    }));
+    level.parts.push(part);
+    level
+        .refs
+        .insert("tileset".into(), vec!["tileset/pond-tiles".into()]);
+    level
+}
+
+/// The tile set, its six tiles separate 16 x 16 files.
+pub(crate) fn separate_set() -> SliceItem {
+    let mut set = item(
+        "tileset",
+        "pond-tiles",
+        json!({"title": "Pond Tiles", "tile_size": 16}),
+    );
+    for n in 1..=6 {
+        let name = match n {
+            1 => "art/tiles/pond-tiles-tiles.png".to_owned(),
+            n => format!("art/tiles/pond-tiles-tiles-{n}.png"),
+        };
+        set.parts.push(SlicePart::made("tiles", &name, "image/png"));
+    }
+    set
+}
+
+/// The tile set, its six tiles one 96 x 16 atlas sheet.
+pub(crate) fn atlas_set() -> SliceItem {
+    let mut set = item(
+        "tileset",
+        "pond-tiles",
+        json!({"title": "Pond Tiles", "tile_size": 16}),
+    );
+    set.parts.push(SlicePart::made(
+        "tiles",
+        "art/tiles/pond-tiles.png",
+        "image/png",
+    ));
+    set
+}
+
+/// A host with the level and `set`, each tile's picture there.
+pub(crate) fn host_with(set: SliceItem) -> FakeHost {
+    let mut host = FakeHost::default();
+    let level = level();
+    host.items.insert(level.key.clone(), level);
+    for at in 0..set.parts.len() {
+        let address = set.address(at).unwrap_or_default();
+        host.images.insert(
+            format!("{}@{address}", set.key),
+            egui::TextureId::Managed(at as u64 + 1),
+        );
+    }
+    if set.parts.len() == 1 {
+        host.sizes.insert(format!("{}@tiles", set.key), [96, 16]);
+    }
+    host.items.insert(set.key.clone(), set);
+    host
+}
+
+fn harness_of(yaml: &str, host: FakeHost) -> Harness<'static, Bench> {
+    panel_harness(view_of(yaml, None), host, egui::vec2(700.0, 600.0))
+}
+
+/// The screen point at the middle of cell `[row, col]` of a `cols`-wide
+/// map.
+fn cell(harness: &Harness<'static, Bench>, [row, col]: [f32; 2], cols: f32) -> Pos2 {
+    let map = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 4 x 3 cells")
+        .rect();
+    let side = map.width().min(crate::media::TILE_CELL * cols) / cols;
+    map.min + egui::vec2(side * (col + 0.5), side * (row + 0.5))
+}
+
+/// Press and let go at `at`, a frame apart, the way a person clicks.
+fn tap(harness: &mut Harness<'static, Bench>, at: Pos2) {
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+}
+
+/// Every change the frames so far asked for.
+fn changes(harness: &mut Harness<'static, Bench>) -> Vec<Mutation> {
+    let taken = harness.state_mut().taken();
+    assert!(taken.errors.is_empty(), "{:?}", taken.errors);
+    taken.mutations().into_iter().cloned().collect()
+}
+
+/// The pictures drawn, as `item@slot`.
+fn drawn(harness: &Harness<'static, Bench>) -> Vec<String> {
+    harness.state().host.asked.borrow().clone()
+}
+
+#[test]
+fn the_palette_is_the_sets_tiles_each_named_by_the_legend() {
+    let harness = harness_of(LEVELS, host_with(separate_set()));
+    for name in [
+        "grass-top",
+        "dirt",
+        "wood-platform",
+        "lily-pad",
+        "water-hazard",
+        "flower-deco",
+    ] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &format!("Tile {name}"))
+                .is_some(),
+            "no {name} in the palette"
+        );
+    }
+    // Empty is Erase, not a tile.
+    assert!(harness.query_by_label("Tile empty").is_none());
+    // Each swatch is the tile's picture.
+    let drawn = drawn(&harness);
+    for address in ["tiles", "tiles#2", "tiles#6"] {
+        assert!(
+            drawn.contains(&format!("tileset/pond-tiles@{address}")),
+            "{address} not drawn: {drawn:?}"
+        );
+    }
+}
+
+#[test]
+fn painting_a_tile_writes_the_value_its_legend_gives_it_once() {
+    let mut harness = harness_of(LEVELS, host_with(separate_set()));
+    harness.get_by_label("Tile wood-platform").click();
+    harness.run_ok();
+    changes(&mut harness);
+    // The ground cell at row 1, column 0 holds grass-top (1).
+    let at = cell(&harness, [1.0, 0.0], 4.0);
+    tap(&mut harness, at);
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::SetPartValue {
+            item: "level/level-1".into(),
+            slot: "tilemap".into(),
+            path: "/grid/1/0".into(),
+            value: json!(3),
+        }]
+    );
+}
+
+#[test]
+fn one_click_with_the_first_tile_is_one_change() {
+    let mut harness = harness_of(LEVELS, host_with(separate_set()));
+    let at = cell(&harness, [0.0, 0.0], 4.0);
+    tap(&mut harness, at);
+    // The first tile is grass-top, written as 1.
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::SetPartValue {
+            item: "level/level-1".into(),
+            slot: "tilemap".into(),
+            path: "/grid/0/0".into(),
+            value: json!(1),
+        }]
+    );
+}
+
+#[test]
+fn a_stroke_over_several_cells_is_one_change() {
+    let mut harness = harness_of(LEVELS, host_with(separate_set()));
+    let from = cell(&harness, [0.0, 0.0], 4.0);
+    let to = cell(&harness, [0.0, 3.0], 4.0);
+    super::media_panels::drag(&mut harness, from, to);
+    let changes = changes(&mut harness);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let Mutation::SetPartValue { path, value, .. } = &changes[0] else {
+        panic!("{changes:?}")
+    };
+    assert_eq!(path, "/grid/0");
+    assert_eq!(value, &json!([1, 1, 1, 1]));
+}
+
+#[test]
+fn erase_writes_the_legends_empty_value() {
+    let mut harness = harness_of(LEVELS, host_with(separate_set()));
+    harness.get_by_label("Erase").click();
+    harness.run_ok();
+    let at = cell(&harness, [1.0, 1.0], 4.0);
+    tap(&mut harness, at);
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::SetPartValue {
+            item: "level/level-1".into(),
+            slot: "tilemap".into(),
+            path: "/grid/1/1".into(),
+            value: json!(0),
+        }]
+    );
+}
+
+#[test]
+fn each_cell_draws_its_tiles_picture_and_empty_cells_draw_none() {
+    let harness = harness_of(LEVEL_CHECK, host_with(separate_set()));
+    let drawn = drawn(&harness);
+    // grass-top (1) is the first tile, dirt (2) the second, wood-platform
+    // (3) the third, water-hazard (5) the fifth.
+    for address in ["tiles", "tiles#2", "tiles#3", "tiles#5"] {
+        assert!(
+            drawn.contains(&format!("tileset/pond-tiles@{address}")),
+            "{address} not drawn: {drawn:?}"
+        );
+    }
+    // Nothing is a lily pad or a flower, and the empty cells draw nothing.
+    for address in ["tiles#4", "tiles#6"] {
+        assert!(
+            !drawn.contains(&format!("tileset/pond-tiles@{address}")),
+            "{address} drawn: {drawn:?}"
+        );
+    }
+}
+
+#[test]
+fn an_atlas_sheet_is_cut_into_its_tiles() {
+    let harness = harness_of(LEVELS, host_with(atlas_set()));
+    // Six cells of 16 in a 96 x 16 sheet: six tiles, all named.
+    for name in ["grass-top", "flower-deco"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &format!("Tile {name}"))
+                .is_some(),
+            "no {name} in the palette"
+        );
+    }
+    let drawn = drawn(&harness);
+    assert!(drawn.contains(&"tileset/pond-tiles@tiles".to_owned()));
+    assert!(drawn.iter().all(|one| !one.contains('#')), "{drawn:?}");
+}

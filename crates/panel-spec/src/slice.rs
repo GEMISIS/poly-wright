@@ -175,9 +175,57 @@ impl SliceItem {
         }
     }
 
-    /// The part in `slot` (the first, for a slot that holds many).
+    /// The part in `slot` (the first, for a slot that holds many); for an
+    /// address `slot#n`, the slot's `n`th part (see [`split_slot`]).
     pub fn part(&self, slot: &str) -> Option<&SlicePart> {
-        self.parts.iter().find(|part| part.slot == slot)
+        match split_slot(slot) {
+            (slot, Some(n)) => self.placed(slot, n),
+            (slot, None) => self.parts.iter().find(|part| part.slot == slot),
+        }
+    }
+
+    /// The `n`th part (from 1) of `slot`.
+    fn placed(&self, slot: &str, n: usize) -> Option<&SlicePart> {
+        self.parts
+            .iter()
+            .filter(|part| part.slot == slot)
+            .nth(n.checked_sub(1)?)
+    }
+
+    /// The address of the part at `at` among its parts: its slot when it
+    /// is the part the slot alone names ([`SliceItem::media_part`]), else
+    /// `slot#n`, its place in the slot. Every file of a slot that holds
+    /// many has its own, so a view shows (and edits) each one.
+    pub fn address(&self, at: usize) -> Option<String> {
+        let part = self.parts.get(at)?;
+        let named = self
+            .media_part(&part.slot)
+            .is_some_and(|named| std::ptr::eq(named, part));
+        if named {
+            return Some(part.slot.clone());
+        }
+        let n = self.parts[..at]
+            .iter()
+            .filter(|before| before.slot == part.slot)
+            .count();
+        Some(slot_at(&part.slot, n + 1))
+    }
+
+    /// The pictures in `slot`, each with its address
+    /// ([`SliceItem::address`]), in the slot's order.
+    pub fn pictures(&self, slot: &str) -> Vec<(String, &SlicePart)> {
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| {
+                part.slot == slot
+                    && part
+                        .mime
+                        .as_deref()
+                        .is_some_and(|mime| mime.starts_with("image/"))
+            })
+            .filter_map(|(at, part)| Some((self.address(at)?, part)))
+            .collect()
     }
 
     /// The part in `slot` whose media type starts with `mime` (`image/`),
@@ -199,8 +247,12 @@ impl SliceItem {
     }
 
     /// The part in `slot` of a type starting with `mime`: for a picture,
-    /// the sheet the slot's index names when it is there, else the first.
+    /// the sheet the slot's index names when it is there, else the first;
+    /// for an address `slot#n`, the slot's `n`th part whatever its type.
     fn typed(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
+        if let (slot, Some(n)) = split_slot(slot) {
+            return self.placed(slot, n);
+        }
         let sheet = self.sheet(slot).filter(|_| mime.starts_with("image/"));
         sheet.or_else(|| {
             self.parts.iter().find(|part| {
@@ -233,6 +285,29 @@ impl SliceItem {
             .filter(|part| part.slot == slot)
             .filter_map(|part| part.value.as_ref())
             .find(|value| value.get("states").is_some() || value.get("sheet").is_some())
+    }
+}
+
+/// What separates a slot from a file's place in it, in an asset address:
+/// `tiles#3` is the third file of the slot `tiles`.
+pub const PLACE_MARK: char = '#';
+
+/// The address of the `n`th file (from 1) of `slot`: `tiles#3`.
+pub fn slot_at(slot: &str, n: usize) -> String {
+    format!("{slot}{PLACE_MARK}{n}")
+}
+
+/// An asset address split into its slot and, for `slot#n`, the place `n`
+/// (from 1) of the one file of the slot it names. A slot alone names the
+/// file of the slot a view shows ([`SliceItem::media_part`]); text after
+/// a `#` that is not a place from 1 is part of the slot's name.
+pub fn split_slot(address: &str) -> (&str, Option<usize>) {
+    match address.split_once(PLACE_MARK) {
+        Some((slot, place)) => match place.parse::<usize>() {
+            Ok(n) if n > 0 => (slot, Some(n)),
+            _ => (address, None),
+        },
+        None => (address, None),
     }
 }
 

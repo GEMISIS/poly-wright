@@ -30,6 +30,7 @@ use crate::view::{
 mod master_detail;
 pub(crate) mod media_panels;
 mod overflow;
+mod tile_maps;
 
 /// The plan's Brand Assets panel, with a card where the image canvas goes
 /// (the media views come later).
@@ -112,6 +113,8 @@ pub(crate) struct FakeHost {
     pub agents: BTreeMap<String, panel_spec::ActionState>,
     /// Why each agent that can't run can't.
     pub unavailable: BTreeMap<String, String>,
+    /// The pictures views drew, as `item@slot`, in order.
+    pub asked: std::cell::RefCell<Vec<String>>,
 }
 
 impl FakeHost {
@@ -223,6 +226,14 @@ impl FakeHost {
         one.version += 1;
     }
 
+    /// What `map` holds for the file in `slot` of `item`: under
+    /// `item@slot`, else under the item alone.
+    fn of<T: Clone>(map: &BTreeMap<String, T>, item: &str, slot: &str) -> Option<T> {
+        map.get(&format!("{item}@{slot}"))
+            .or_else(|| map.get(item))
+            .cloned()
+    }
+
     /// The key an item reference names, given the selections.
     fn key_of(reference: &ItemRef, state: &ViewState) -> Option<String> {
         match reference {
@@ -245,24 +256,25 @@ impl ViewHost for FakeHost {
             .collect()
     }
 
-    fn image(&self, item: &str, _slot: &str, _max_side: u32) -> Option<TextureId> {
-        self.images.get(item).copied()
+    fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
+        self.asked.borrow_mut().push(format!("{item}@{slot}"));
+        Self::of(&self.images, item, slot)
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
         self.policies.get(kind).copied().unwrap_or_default()
     }
 
-    fn raster(&self, item: &str, _slot: &str) -> Option<Arc<Raster>> {
-        self.rasters.get(item).cloned()
+    fn raster(&self, item: &str, slot: &str) -> Option<Arc<Raster>> {
+        Self::of(&self.rasters, item, slot)
     }
 
     fn layer_raster(&self, _item: &str, _slot: &str, layer: &str) -> Option<Arc<Raster>> {
         self.layer_rasters.get(layer).cloned()
     }
 
-    fn image_size(&self, item: &str, _slot: &str) -> Option<[u32; 2]> {
-        self.sizes.get(item).copied()
+    fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
+        Self::of(&self.sizes, item, slot)
     }
 
     fn waveform(&self, item: &str, _slot: &str, buckets: usize) -> Option<Vec<f32>> {
