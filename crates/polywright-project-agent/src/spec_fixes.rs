@@ -74,7 +74,7 @@ fn fix(spec: Option<&PanelSpec>, error: &PanelError) -> Option<String> {
         }
         ErrorCode::ParseError => parse_fix(message),
         ErrorCode::UnknownSelection if message.contains("with its $") => {
-            let (key, _) = message.split_once(':')?;
+            let key = message.split(':').next().unwrap_or_default();
             let name = error.actual.as_deref()?;
             Some(format!(
                 "write `{key}: ${name}`: a selection is read with its `$`"

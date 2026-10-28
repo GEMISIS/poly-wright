@@ -146,8 +146,8 @@ pub(crate) struct Subjects {
     /// The project's own kinds' parts, by kind: each part's name and the
     /// media types it takes.
     pub(crate) parts: BTreeMap<String, Vec<(String, Vec<String>)>>,
-    /// The project's own kinds' field names, by kind; a kind whose schema
-    /// names none is left out.
+    /// The project's own kinds' field names, by kind; none for a kind
+    /// whose schema names none, whose fields are unknown.
     pub(crate) fields: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -236,7 +236,10 @@ fn cells_unread(
     if instance.component.as_deref() != Some(component) {
         return None;
     }
-    let fields = subjects.fields.get(kind)?;
+    let fields = subjects
+        .fields
+        .get(kind)
+        .filter(|fields| !fields.is_empty())?;
     let props = instance
         .props
         .get("cells_from")
@@ -505,29 +508,26 @@ impl Service {
         let files = needing_a_panel(&self.project.root, files);
         let kinds = self.seen().kinds;
         let mut subjects = Subjects::default();
-        if let Ok((catalog, _)) = self.kinds() {
-            for kind in catalog.kinds() {
-                let id = kind.id.to_string();
-                for link in &kind.refs {
-                    if let Some(to) = &link.kind {
-                        let key = (id.clone(), link.name.clone());
-                        subjects.links.insert(key, to.to_string());
-                    }
-                }
-                if !kinds.contains(&id) {
-                    continue;
-                }
-                let parts = kind.parts.iter();
-                let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
-                subjects.parts.insert(id.clone(), parts.collect());
-                let fields = kind
-                    .fields
-                    .as_ref()
-                    .and_then(|schema| schema["properties"].as_object());
-                if let Some(fields) = fields {
-                    subjects.fields.insert(id, fields.keys().cloned().collect());
+        let catalog = self.kinds().map(|(catalog, _)| catalog).ok();
+        for kind in catalog.iter().flat_map(|catalog| catalog.kinds()) {
+            let id = kind.id.to_string();
+            for link in &kind.refs {
+                if let Some(to) = &link.kind {
+                    let key = (id.clone(), link.name.clone());
+                    subjects.links.insert(key, to.to_string());
                 }
             }
+            if !kinds.contains(&id) {
+                continue;
+            }
+            let parts = kind.parts.iter();
+            let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
+            subjects.parts.insert(id.clone(), parts.collect());
+            // A kind whose schema names no fields has an empty set: unknown.
+            let schema = kind.fields.iter();
+            let fields = schema.filter_map(|schema| schema["properties"].as_object());
+            let names = fields.flat_map(|fields| fields.keys().cloned());
+            subjects.fields.insert(id, names.collect());
         }
         Subjects {
             kinds,
