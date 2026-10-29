@@ -26,6 +26,8 @@ struct FakeCamera {
     seen: Mutex<Vec<Seen>>,
     /// The agents each shot's model said can't run.
     blocked: Mutex<Vec<Vec<String>>>,
+    /// The tabs each shot opened.
+    tabs: Mutex<Vec<Vec<(String, usize)>>>,
 }
 
 impl PanelCamera for FakeCamera {
@@ -45,6 +47,7 @@ impl PanelCamera for FakeCamera {
         self.seen.lock().unwrap().push((resolved, picture));
         let blocked = scene.model.unavailable.keys().cloned().collect();
         self.blocked.lock().unwrap().push(blocked);
+        self.tabs.lock().unwrap().push(scene.tabs.to_vec());
         // A failing camera still draws the panel with items.
         match first {
             true => Ok(b"png".to_vec()),
@@ -101,6 +104,7 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
         picture,
         seen: Mutex::default(),
         blocked: Mutex::default(),
+        tabs: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
     (rig.unit(), camera)
@@ -679,4 +683,171 @@ fn a_second_look_is_told_what_the_first_found_and_answers_its_round() {
         "{text}"
     );
     assert!(text.contains("What each takes, by the catalog"), "{text}");
+}
+
+/// Live run 8's music-and-sfx panel: two tabs, each with its agent's
+/// status and buttons in the header.
+const MUSIC_AND_SFX: &str = "panel_id: board
+title: Music & Sound Effects
+description: Audition the loop and the effects.
+layout:
+  tabs:
+    - title: Music
+      content: { template: browser, list: tracks, detail: [track_fields] }
+    - title: Sound Effects
+      content: { template: browser, list: effects, detail: [effect_fields] }
+selections:
+  track: { kind: shot, default: first }
+  effect: { kind: shot, default: first }
+header:
+  - component: view.agent_status
+    bind: { item: agent/composer }
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, label: Compose loop }]
+  - component: view.agent_status
+    bind: { item: agent/designer }
+  - controllers: [{ pack: ctl.invoke, agent: designer, item: $effect, label: Make clip }]
+components:
+  - slot: tracks
+    component: view.table
+    bind: { items: [shot] }
+    controllers: [{ pack: ctl.select, into: track }]
+  - slot: track_fields
+    component: view.field_grid
+    bind: { item: $track }
+  - slot: effects
+    component: view.table
+    bind: { items: [shot] }
+    controllers: [{ pack: ctl.select, into: effect }]
+  - slot: effect_fields
+    component: view.field_grid
+    bind: { item: $effect }
+";
+
+/// One way a layout is drawn: the open tabs' titles and paths.
+type Way = (Vec<String>, Vec<(String, usize)>);
+
+/// The ways the layout `yaml` is drawn for its look.
+fn ways(yaml: &str) -> Vec<Way> {
+    let value: serde_json::Value = panel_spec::yaml::from_yaml(yaml).unwrap();
+    let layout = Layout::from_value(value).unwrap();
+    let layout = PresetLayers::builtin_ref().expand_layout(&layout).unwrap();
+    tab_views(&layout)
+        .into_iter()
+        .map(|view| (view.titles, view.open))
+        .collect()
+}
+
+/// A way: the open tabs' titles, and their `(path, at)` pairs.
+fn way(titles: &[&str], pairs: &[(&str, usize)]) -> Way {
+    (
+        titles.iter().map(|title| (*title).to_owned()).collect(),
+        open(pairs),
+    )
+}
+
+/// The open tabs of a way, from `(path, at)` pairs.
+fn open(pairs: &[(&str, usize)]) -> Vec<(String, usize)> {
+    pairs
+        .iter()
+        .map(|(path, at)| ((*path).to_owned(), *at))
+        .collect()
+}
+
+#[test]
+fn every_tab_of_a_panel_is_open_in_one_of_the_ways_its_look_draws_it() {
+    // Without tabs: once, as it opens.
+    assert_eq!(
+        ways("{ template: editor, main: m, side: s }"),
+        [way(&[], &[])]
+    );
+    // Live run 8's panel: once per tab.
+    let spec = panel_spec::yaml::parse_panel(MUSIC_AND_SFX).unwrap();
+    let layout = PresetLayers::builtin_ref()
+        .expand_layout(&spec.layout)
+        .unwrap();
+    assert_eq!(
+        tab_views(&layout),
+        [
+            TabView {
+                titles: vec!["Music".to_owned()],
+                open: open(&[("root", 0)]),
+            },
+            TabView {
+                titles: vec!["Sound Effects".to_owned()],
+                open: open(&[("root", 1)]),
+            },
+        ]
+    );
+    // Tabs inside a tab, and tabs side by side: each tab once, the others
+    // on their first.
+    let nested = "tabs:
+  - title: A
+    content: { tabs: [{ title: A1, content: a1 }, { title: A2, content: a2 }] }
+  - title: B
+    content: b
+";
+    assert_eq!(
+        ways(nested),
+        [
+            way(&["A", "A1"], &[("root", 0), ("root/tab0", 0)]),
+            way(&["A", "A2"], &[("root", 0), ("root/tab0", 1)]),
+            way(&["B"], &[("root", 1)]),
+        ]
+    );
+    let beside = "split:
+  direction: horizontal
+  a: { tabs: [{ title: L1, content: l1 }, { title: L2, content: l2 }] }
+  b:
+    grid:
+      rows: 1
+      cols: 2
+      cells: [c, { tabs: [{ title: R1, content: r1 }, { title: R2, content: r2 }] }]
+";
+    assert_eq!(
+        ways(beside),
+        [
+            way(&["L1", "R1"], &[("root/a", 0), ("root/b/1", 0)]),
+            way(&["R1", "L2"], &[("root/b/1", 0), ("root/a", 1)]),
+            way(&["L1", "R2"], &[("root/a", 0), ("root/b/1", 1)]),
+        ]
+    );
+    // A row of no tabs opens as it is; of many tabs, at most the cap.
+    assert_eq!(ways("tabs: []"), [way(&[], &[])]);
+    let many: Vec<String> = (0..9)
+        .map(|at| format!("{{ title: T{at}, content: s{at} }}"))
+        .collect();
+    let many = ways(&format!("tabs: [{}]", many.join(", ")));
+    assert_eq!(many.len(), MOST_TAB_VIEWS);
+}
+
+#[test]
+fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
+    // Live run 8's look saw only the Music tab, and sent the panel back
+    // for the Sound Designer's header its Sound Effects tab shows.
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![reply(REPAIR)]);
+    let (work, request) = asked(true);
+    let path = panel_path(work.path(), PanelStorage::Committed, "board");
+    std::fs::write(path, MUSIC_AND_SFX).unwrap();
+    judged(&unit, work.path(), &request);
+    // Each tab with items, then empty as it opens.
+    assert_eq!(
+        *camera.tabs.lock().unwrap(),
+        [open(&[("root", 0)]), open(&[("root", 1)]), vec![]]
+    );
+    let asked = unit.rig.reasoner.requests();
+    let TurnItem::User { text, parts } = &asked[0].history[0] else {
+        panic!("a user turn");
+    };
+    assert_eq!(parts.len(), 3);
+    assert!(
+        text.contains(
+            "one screenshot with items for each, in this order:\n1. the tab Music\n2. the tab \
+             Sound Effects\nthen one empty"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("what any tab shows is not missing"), "{text}");
+    // The preview is the first tab's.
+    let previews = unit.rig.project.root.join(PREVIEWS_DIR);
+    assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
 }

@@ -41,9 +41,10 @@ use std::time::Duration;
 
 use leviath_core::mime::{Blob, MimeRegistry, Part};
 use panel_spec::catalog::Catalog;
+use panel_spec::presets::PresetLayers;
 use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::{ModelSlice, ViewState};
-use panel_spec::{Binding, PanelSpec};
+use panel_spec::{Binding, Layout, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
 use polywright_core::contain;
 use polywright_core::panel::{PanelStorage, panel_path};
@@ -69,6 +70,101 @@ pub struct Scene<'a> {
     pub slices: &'a Slices<'a>,
     /// Its items' files: pictures, layers, sounds and video frames.
     pub media: &'a dyn SceneMedia,
+    /// Which tab each of its tab rows shows, by the row's path in the
+    /// layout, as the renderer names its nodes; a row not named shows its
+    /// first.
+    pub tabs: &'a [(String, usize)],
+}
+
+/// One way a panel with tabs is drawn for its look: which tab each of its
+/// tab rows shows. A panel's header draws an entry that works on a tab's
+/// selection only while that tab is open, so a look at its first tab alone
+/// never sees the others' buttons (live run 8 sent music-and-sfx back for
+/// a Sound Designer header that its Sound Effects tab shows).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TabView {
+    /// The open tabs' titles, outermost first.
+    pub(crate) titles: Vec<String>,
+    /// Each tab row's path in the layout, as the renderer names its nodes
+    /// (`root`, then `/a` and `/b` in a split, `/<n>` in a grid's cell
+    /// and `/tab<n>` in a tab), with the tab it shows.
+    pub(crate) open: Vec<(String, usize)>,
+}
+
+impl TabView {
+    /// `self` and `other` together: the tabs open in either.
+    fn and(&self, other: &TabView) -> TabView {
+        TabView {
+            titles: self.titles.iter().chain(&other.titles).cloned().collect(),
+            open: self.open.iter().chain(&other.open).cloned().collect(),
+        }
+    }
+}
+
+/// The most ways a panel with tabs is drawn for its look.
+pub(crate) const MOST_TAB_VIEWS: usize = 6;
+
+/// The ways `layout` (templates expanded) is drawn so that every tab in it
+/// is open in one: one for each tab of each tab row, the other rows on
+/// their first. A layout without tabs is drawn once, as it opens. At most
+/// [`MOST_TAB_VIEWS`].
+pub(crate) fn tab_views(layout: &Layout) -> Vec<TabView> {
+    let mut views = views_at(layout, "root");
+    views.truncate(MOST_TAB_VIEWS);
+    views
+}
+
+/// [`tab_views`] for the node `layout` at `path`: never empty, its first
+/// the node as it opens.
+fn views_at(layout: &Layout, path: &str) -> Vec<TabView> {
+    match layout {
+        Layout::Template { .. } | Layout::Single(_) => vec![TabView::default()],
+        Layout::Split(split) => side_by_side(vec![
+            views_at(&split.a, &format!("{path}/a")),
+            views_at(&split.b, &format!("{path}/b")),
+        ]),
+        Layout::Grid(grid) => side_by_side(
+            grid.cells
+                .iter()
+                .enumerate()
+                .map(|(at, cell)| views_at(cell, &format!("{path}/{at}")))
+                .collect(),
+        ),
+        Layout::Tabs(tabs) => {
+            let mut views = Vec::new();
+            for (at, tab) in tabs.iter().enumerate() {
+                let opened = TabView {
+                    titles: vec![tab.title.clone()],
+                    open: vec![(path.to_owned(), at)],
+                };
+                let inner = views_at(&tab.content, &format!("{path}/tab{at}"));
+                views.extend(inner.iter().map(|view| opened.and(view)));
+            }
+            if views.is_empty() {
+                views.push(TabView::default());
+            }
+            views
+        }
+    }
+}
+
+/// The ways of nodes drawn side by side (`parts`, each never empty): each
+/// part's every way once, the others as they open.
+fn side_by_side(parts: Vec<Vec<TabView>>) -> Vec<TabView> {
+    let opening = |except: usize| {
+        parts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at != except)
+            .fold(TabView::default(), |all, (_, ways)| all.and(&ways[0]))
+    };
+    let mut views = vec![opening(usize::MAX)];
+    for (at, ways) in parts.iter().enumerate() {
+        for way in ways.iter().skip(1) {
+            views.push(opening(at).and(way));
+        }
+    }
+    views
 }
 
 /// Draws a panel headless, for its visual check and its preview.
@@ -536,6 +632,53 @@ impl Service {
     }
 }
 
+/// What a look drew: the panel with items, once for each way it opens
+/// its tabs ([`tab_views`]), and with none.
+struct Shots {
+    /// With items: which tabs were open, and the picture.
+    populated: Vec<(TabView, Vec<u8>)>,
+    /// With no items, as it opens.
+    empty: Vec<u8>,
+}
+
+impl Shots {
+    /// Each picture with its file name, in order: with items, then empty.
+    fn named(&self) -> Vec<(String, &[u8])> {
+        let many = self.populated.len() > 1;
+        let populated = self.populated.iter().enumerate().map(|(at, (_, shot))| {
+            let name = match many {
+                true => format!("with-items-{}.png", at + 1),
+                false => "with-items.png".to_owned(),
+            };
+            (name, shot.as_slice())
+        });
+        let empty = ("empty.png".to_owned(), self.empty.as_slice());
+        populated.chain([empty]).collect()
+    }
+
+    /// What the screenshots are, in order, for Muse.
+    fn said(&self) -> String {
+        let tabs: Vec<String> = self
+            .populated
+            .iter()
+            .filter(|(view, _)| !view.titles.is_empty())
+            .enumerate()
+            .map(|(at, (view, _))| format!("{}. the tab {}", at + 1, view.titles.join(" > ")))
+            .collect();
+        if tabs.is_empty() {
+            return "The screenshots: with items, then empty.".to_owned();
+        }
+        format!(
+            "The panel has tabs, and one screenshot with items for each, in this order:\n{}\n\
+             then one empty, on its first tab. Its header shows an entry (an agent's status, its \
+             buttons) that works on a tab's selection only while that tab is open: judge each \
+             header entry on its tab's screenshot, and the panel across all of them; what any \
+             tab shows is not missing.",
+            tabs.join("\n")
+        )
+    }
+}
+
 /// The agents `spec` names: its agent buttons' and its agent status
 /// views', each once.
 pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {
@@ -569,17 +712,17 @@ impl Look {
     /// as unjudged, so the writer never waits on it.
     fn run(self, runtime: &tokio::runtime::Handle) {
         let hash = &self.request.hash;
-        let judged = self
-            .draw()
-            .and_then(|(populated, empty)| self.judge(runtime, &populated, &empty));
+        let judged = self.draw().and_then(|shots| self.judge(runtime, &shots));
         let verdict =
             judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why).answering(&self.request));
         look_desk::write_verdict(&self.work, &self.id, &verdict);
     }
 
-    /// Draw the panel with the project's items and with none, and keep both
-    /// as its preview: the two shots, or why it couldn't be drawn.
-    fn draw(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
+    /// Draw the panel with the project's items, once for each of its tabs
+    /// ([`tab_views`]), and with none, and keep the first with items and
+    /// the one without as its preview: the shots, or why it couldn't be
+    /// drawn.
+    fn draw(&self) -> Result<Shots, String> {
         let service = &self.service;
         let mut model = crate::panel_host::snapshot(service.model());
         // Which of its agents can run, checked now as the app checks it, so
@@ -597,51 +740,53 @@ impl Look {
         };
         let media = StoreMedia::new(&self.root, service.model());
         let blank = ModelSnapshot::default();
-        let full = Scene {
-            spec: &self.spec,
-            model: &model,
-            slices: &slices,
-            media: &media,
+        let views = PresetLayers::builtin_ref()
+            .expand_layout(&self.spec.layout)
+            .map_or_else(|_| vec![TabView::default()], |layout| tab_views(&layout));
+        let mut populated = Vec::new();
+        let id = &self.id;
+        let failed = |error: String| {
+            tracing::warn!(panel = %id, %error, "a written panel could not be drawn");
+            format!("it couldn't be drawn: {error}")
         };
+        for view in views {
+            let full = Scene {
+                spec: &self.spec,
+                model: &model,
+                slices: &slices,
+                media: &media,
+                tabs: &view.open,
+            };
+            let shot = self.camera.shoot(&full, SHOT_SIZE).map_err(failed)?;
+            populated.push((view, shot));
+        }
         let bare = Scene {
             spec: &self.spec,
             model: &blank,
             slices: &empty,
             media: &NoMedia,
+            tabs: &[],
         };
-        let shots = self
-            .camera
-            .shoot(&full, SHOT_SIZE)
-            .and_then(|populated| Ok((populated, self.camera.shoot(&bare, SHOT_SIZE)?)));
-        let id = &self.id;
-        let (populated, empty) = shots.map_err(|error| {
-            tracing::warn!(panel = %id, %error, "a written panel could not be drawn");
-            format!("it couldn't be drawn: {error}")
-        })?;
+        let empty = self.camera.shoot(&bare, SHOT_SIZE).map_err(failed)?;
         let previews = self.root.join(PREVIEWS_DIR);
         let kept = std::fs::create_dir_all(&previews)
-            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated))
+            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated[0].1))
             .and_then(|()| std::fs::write(previews.join(format!("{id}-empty.png")), &empty));
         if let Err(error) = kept {
             tracing::warn!(panel = %id, %error, "a panel's preview could not be kept");
         }
-        Ok((populated, empty))
+        Ok(Shots { populated, empty })
     }
 
     /// Muse's verdict on the panel file its request names, drawn as
-    /// `populated` and `empty`, within the look's budget; or why there is
-    /// none.
+    /// `shots`, within the look's budget; or why there is none.
     fn judge(
         &self,
         runtime: &tokio::runtime::Handle,
-        populated: &[u8],
-        empty: &[u8],
+        shots: &Shots,
     ) -> Result<LookVerdict, String> {
         let id = &self.id;
-        let asked = runtime.block_on(tokio::time::timeout(
-            self.budget,
-            self.ask(populated, empty),
-        ));
+        let asked = runtime.block_on(tokio::time::timeout(self.budget, self.ask(shots)));
         let critique = match asked {
             Ok(Ok(critique)) => critique,
             Ok(Err(why)) => {
@@ -664,12 +809,13 @@ impl Look {
         Ok(critique.verdict(&self.request, &self.spec))
     }
 
-    /// Muse's critique of the shots `populated` and `empty`, against the
-    /// panel's brief; or why it can't be had.
-    async fn ask(&self, populated: &[u8], empty: &[u8]) -> Result<Critique, String> {
+    /// Muse's critique of `shots`, against the panel's brief; or why it
+    /// can't be had.
+    async fn ask(&self, shots: &Shots) -> Result<Critique, String> {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
-        let shots = [("with-items.png", populated), ("empty.png", empty)];
+        let said = shots.said();
+        let shots = shots.named();
         let blobs: Vec<(String, Arc<[u8]>)> = shots
             .iter()
             .map(|(_, bytes)| {
@@ -682,14 +828,13 @@ impl Look {
         let parts = shots
             .iter()
             .map(|(name, bytes)| {
-                let blob = Blob::new(png.clone(), bytes.to_vec()).named(*name);
+                let blob = Blob::new(png.clone(), bytes.to_vec()).named(name.as_str());
                 Part::stored(blob.describe(&registry))
             })
             .collect();
         let mut text = format!(
             "The panel {} ({}): {}\n\nIts brief:\n{}\n\nIts components, by slot: {}\n\nWhat \
-             each takes, by the catalog (ask for nothing else):\n{}\n\nThe screenshots: with \
-             items, then empty.",
+             each takes, by the catalog (ask for nothing else):\n{}\n\n{said}",
             self.request.title,
             self.id,
             self.request.description,

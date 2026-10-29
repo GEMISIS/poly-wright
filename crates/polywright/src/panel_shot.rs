@@ -2,7 +2,8 @@
 //! ([`polywright_project_agent::PanelCamera`]): the panel's spec, its
 //! bindings resolved by the scene, laid out by panel-egui in PolyWright's
 //! own theme and fonts in a window of the size asked for (a panel fits its
-//! window: what doesn't fit scrolls inside its component), then rendered
+//! window: what doesn't fit scrolls inside its component), with the tabs
+//! the scene opens, then rendered
 //! by egui's wgpu renderer into a texture and read back as PNG.
 //!
 //! It runs on the service's blocking pool, never the UI thread, on the
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor, wgpu};
+use panel_egui::panel::{LAYOUT_STATE, set_tab};
 use panel_egui::view::ViewHost;
 use panel_egui::{FrameRequest, PanelHost, PanelView, Registry, SurfaceKind, Theme};
 use panel_spec::catalog::Catalog;
@@ -303,7 +305,7 @@ fn lay_out(
         Arc::new(Catalog::builtin()),
         PresetLayers::builtin_ref(),
         Arc::new(Registry::builtin()),
-        None,
+        opened(scene.tabs),
     );
     view.set_theme(Theme::for_visuals(&ctx.global_style().visuals));
     let host = SceneHost::new(scene, &ctx);
@@ -326,6 +328,21 @@ fn lay_out(
         shapes = ctx.tessellate(output.shapes, 1.0);
     }
     (shapes, textures)
+}
+
+/// The view state that opens each tab row at its path on the tab `tabs`
+/// names; `None`, as it opens, when it names none.
+fn opened(tabs: &[(String, usize)]) -> Option<ViewState> {
+    if tabs.is_empty() {
+        return None;
+    }
+    let mut layout = Value::Null;
+    for (path, at) in tabs {
+        set_tab(&mut layout, path, *at);
+    }
+    let mut state = ViewState::default();
+    state.components.insert(LAYOUT_STATE.to_owned(), layout);
+    Some(state)
 }
 
 /// Render `shapes`, after `textures`, into a texture of `size` on `gpu`,

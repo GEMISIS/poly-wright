@@ -128,6 +128,7 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
                 model: &blank,
                 slices: &empty,
                 media: &NoMedia,
+                tabs: &[],
             },
         ),
         (
@@ -137,6 +138,7 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
                 model: &full,
                 slices: &slices,
                 media: &media,
+                tabs: &[],
             },
         ),
     ];
@@ -242,6 +244,7 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
         model: &model,
         slices: &slices,
         media: &Made,
+        tabs: &[],
     };
     let ctx = egui::Context::default();
     let host = SceneHost::new(&scene, &ctx);
@@ -320,6 +323,7 @@ fn a_camera_with_no_gpu_says_so_and_pixels_that_don_t_fit_are_refused() {
         model: &model,
         slices: &slices,
         media: &NoMedia,
+        tabs: &[],
     };
     let error = camera.shoot(&scene, SHOT_SIZE).unwrap_err();
     assert!(error.contains("no GPU"), "{error}");
@@ -371,6 +375,7 @@ fn a_panic_while_drawing_fails_just_that_picture() {
         model: &model,
         slices: &slices,
         media: &Broken,
+        tabs: &[],
     };
     let camera = OffscreenCamera::new(None);
     let error = camera.shoot(&scene, SHOT_SIZE).unwrap_err();
@@ -381,6 +386,7 @@ fn a_panic_while_drawing_fails_just_that_picture() {
     assert!(error.contains("too big for the GPU"), "{error}");
     let fine = Scene {
         media: &NoMedia,
+        tabs: &[],
         ..scene
     };
     let png = camera.shoot(&fine, SHOT_SIZE).unwrap();
@@ -410,4 +416,46 @@ fn texture_changes_are_cleared_when_a_panic_drops_them() {
         panic!("a bug while they wait");
     });
     assert!(caught.is_err());
+}
+
+/// A scene opens the tabs it names: a panel's look draws each of its tabs
+/// (live run 8's look saw only the first, and asked for what the second
+/// shows).
+#[test]
+fn a_scene_opens_the_tabs_it_names() {
+    let root = tempfile::tempdir().unwrap();
+    let store = project(root.path());
+    let spec = panel_spec::yaml::parse_panel(
+        "panel_id: art\ntitle: Art\nlayout: { tabs: [{ title: Picture, content: main }, \
+         { title: Fields, content: fields }] }\ncomponents:\n  - slot: main\n    \
+         component: view.image_canvas\n    bind: { item: \"entry/a\", asset: picture }\n  \
+         - slot: fields\n    component: view.field_grid\n    bind: { item: \"entry/a\" }\n",
+    )
+    .unwrap();
+    let model = model(&store);
+    let named = spec.bindings.clone();
+    let slices = |binding: &Binding, state: &ViewState| {
+        store
+            .resolve(binding, state, &named)
+            .unwrap_or(ModelSlice::Pending)
+    };
+    let media = StoreMedia::new(&store.root().unwrap(), &store);
+    let camera = OffscreenCamera::new(None);
+    let magenta = |tabs: &[(String, usize)]| {
+        let scene = Scene {
+            spec: &spec,
+            model: &model,
+            slices: &slices,
+            media: &media,
+            tabs,
+        };
+        let png = camera.shoot(&scene, SHOT_SIZE).unwrap();
+        let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+        picture.pixels().any(|pixel| pixel.0 == MAGENTA)
+    };
+    // As it opens, and with its first tab named: the picture.
+    assert!(magenta(&[]));
+    assert!(magenta(&[("root".to_owned(), 0)]));
+    // Its second: the fields, no picture.
+    assert!(!magenta(&[("root".to_owned(), 1)]));
 }
