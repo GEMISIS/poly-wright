@@ -205,9 +205,16 @@ impl PiecesJob {
             None => format!("the one piece of the {} part described below", self.slot),
         };
         format!(
-            "Draw exactly one picture of {what}: that one subject alone, filling the frame, on \
-             a plain flat background. Never a sheet, a grid, a row or a set of several \
-             pieces, and none of the set's other pieces."
+            "Draw exactly one picture of {what}, and none of the set's other pieces: never a \
+             sheet, a grid, a row or a set of several pieces. Its words below say whether it \
+             is a {FILL} or a {SUBJECT}. A {FILL} (ground, dirt, stone, water, sky: a surface \
+             the set repeats side by side) covers the whole picture edge to edge and tiles \
+             seamlessly, with no frame, border, outline or margin around it. A {SUBJECT} (a \
+             leaf, a sign, a platform: a thing placed on a surface) is drawn alone on a plain \
+             flat background of one colour it doesn't use, with no frame, border, square or \
+             second colour behind it.",
+            FILL = PieceShape::Fill.word(),
+            SUBJECT = PieceShape::Subject.word(),
         )
     }
 
@@ -241,9 +248,11 @@ impl PiecesJob {
             );
         }
         text.push_str(
-            "Each piece is a picture of its own, one subject on the same plain background: \
-             never a sheet, a grid or several pieces in one picture. Every piece keeps one \
-             look (palette, outline, lighting, scale), so the set reads as one.",
+            "Each piece is a picture of its own: never a sheet, a grid or several pieces in \
+             one picture. A fill (a surface the set repeats side by side) covers its picture \
+             edge to edge; a subject stands alone on a plain flat background. Neither has a \
+             frame or border drawn around it. Every piece keeps one look (palette, lighting, \
+             scale), so the set reads as one.",
         );
         text
     }
@@ -329,6 +338,47 @@ pub fn name_in(text: &str) -> Option<String> {
         .iter()
         .any(|word| word.chars().any(|c| c.is_ascii_alphabetic()));
     ((1..=MAX_NAME_WORDS).contains(&words.len()) && plain && lettered).then(|| words.join("-"))
+}
+
+/// What a piece is: a surface its set repeats side by side, or a thing
+/// placed on one. The plan says which in the words it writes for the
+/// piece ([`shape_in`]), so the picture model draws a [`PieceShape::Fill`]
+/// edge to edge and a [`PieceShape::Subject`] on a plain background, and
+/// landing cuts each as it is: a fill cropped of any frame drawn around
+/// it, a subject cut out of its background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PieceShape {
+    /// A surface that tiles edge to edge: ground, dirt, stone, water, sky.
+    Fill,
+    /// A thing placed on a surface: a leaf, a flower, a sign, a platform.
+    Subject,
+}
+
+impl PieceShape {
+    /// The word the plan writes for it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Fill => "fill",
+            Self::Subject => "subject",
+        }
+    }
+}
+
+/// What the words written for a piece say it is: the first word after the
+/// colon that ends its name (`dirt: fill. Packed earth ...`), when that is
+/// [`PieceShape::word`] of one; `None` otherwise.
+#[must_use]
+pub fn shape_in(text: &str) -> Option<PieceShape> {
+    let line = text.lines().find(|line| !line.trim().is_empty())?;
+    let (_, rest) = line.split_once(':')?;
+    let word = rest
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find(|word| !word.is_empty())?
+        .to_ascii_lowercase();
+    [PieceShape::Fill, PieceShape::Subject]
+        .into_iter()
+        .find(|shape| shape.word() == word)
 }
 
 /// The name a piece gets when nothing names it, so that a set whose

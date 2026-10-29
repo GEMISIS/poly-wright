@@ -383,7 +383,8 @@ fn an_opaque_tile_drawn_on_a_margin_is_cropped_to_the_tile_before_it_is_scaled()
     let pastel = |pixel: &Rgba<u8>| pixel[0] > 200 && pixel[2] > 200;
     assert!(!fitted.pixels().any(pastel), "a margin pixel is left");
     assert!(fitted.pixels().all(|pixel| pixel[3] == 255));
-    // The outline is the tile's edge, the grass its top, the dirt its body.
+    // The outline along two of its sides is the tile's own (a frame runs
+    // round three), the grass its top, the dirt its body.
     assert_eq!(fitted.get_pixel(0, 8), &Rgba([40, 30, 30, 255]));
     assert_eq!(fitted.get_pixel(8, 2), &Rgba([70, 170, 60, 255]));
     assert_eq!(fitted.get_pixel(8, 10), &Rgba([150, 90, 50, 255]));
@@ -430,4 +431,182 @@ fn a_picture_without_transparency_has_its_holes_filled_from_beside_them() {
     let mut clear = RgbaImage::new(2, 2);
     fill_holes(&mut clear);
     assert!(clear.pixels().all(|pixel| pixel[3] == 0));
+}
+
+mod drawn;
+
+/// The margin each of run 9's tiles was drawn on, by name.
+const MARGINS: [(&str, Color); 8] = [
+    ("sky", [190, 180, 160]),
+    ("grass-top", [153, 163, 175]),
+    ("dirt", [254, 244, 211]),
+    ("floating-platform", [165, 160, 182]),
+    ("stone-block", [254, 244, 211]),
+    ("leaf-decor", [166, 158, 152]),
+    ("flower-decor", [164, 185, 182]),
+    ("exit-sign", [137, 151, 133]),
+];
+
+/// The body color of each of run 9's fills: the color most of it is.
+const BODIES: [(&str, Color); 4] = [
+    ("sky", [94, 153, 226]),
+    ("grass-top", [141, 107, 80]),
+    ("dirt", [137, 106, 78]),
+    ("stone-block", [150, 150, 146]),
+];
+
+fn margin_of(name: &str) -> Color {
+    MARGINS.iter().find(|(own, _)| *own == name).unwrap().1
+}
+
+fn shape(fill: bool) -> PieceShape {
+    match fill {
+        true => PieceShape::Fill,
+        false => PieceShape::Subject,
+    }
+}
+
+/// `fitted`, a tile landed as `fill` or not, checked: a fill solid edge to
+/// edge with nothing of its margin or frame left; a subject clear at its
+/// background, solid somewhere, and none of its margin left solid.
+fn landed_as(name: &str, fill: bool, fitted: &RgbaImage) {
+    let margin = margin_of(name);
+    let solid: Vec<&Rgba<u8>> = fitted.pixels().filter(|pixel| pixel[3] == 255).collect();
+    let marginal = solid
+        .iter()
+        .filter(|pixel| near(rgb(pixel), margin))
+        .count();
+    assert_eq!(
+        marginal, 0,
+        "{name}: {marginal} pixels of its margin are left"
+    );
+    match fill {
+        true => {
+            assert_eq!(solid.len(), 256, "{name}: a fill is solid edge to edge");
+            // Nothing of a frame, an outline or a bevel round it is left.
+            for frame in [[51, 36, 26], [254, 244, 211], [60, 40, 110]] {
+                let left = solid.iter().filter(|p| near(rgb(p), frame)).count();
+                assert!(
+                    left <= 2,
+                    "{name}: {left} pixels of its frame {frame:?} are left"
+                );
+            }
+            // Most of it is its own body, not what is left of its specks.
+            let body = BODIES.iter().find(|(own, _)| *own == name).unwrap().1;
+            let own = solid.iter().filter(|p| near(rgb(p), body)).count();
+            assert!(own >= 128, "{name}: only {own} pixels of its body are left");
+        }
+        false => {
+            let clear = fitted.pixels().filter(|pixel| pixel[3] == 0).count();
+            assert!(clear >= 32, "{name}: only {clear} pixels are clear");
+            assert!(
+                solid.len() >= 24,
+                "{name}: only {} pixels drawn",
+                solid.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn run_9s_tiles_land_as_fills_edge_to_edge_and_subjects_cut_out() {
+    // Live run 9's eight tiles were opaque: five kept the pastel square
+    // each was drawn on, and the sky, dirt and stone their drawn frames.
+    let tile = spec(Some("16x16"), false, true);
+    for (name, fill, picture) in drawn::run9() {
+        // As the plan says what each is.
+        let fitted = fit_piece(&picture, &tile, (Some(shape(fill)), true))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(fitted.dimensions(), (16, 16), "{name}");
+        landed_as(name, fill, &fitted);
+        // And from the picture alone, when it doesn't.
+        assert_eq!(shape_of(&picture.to_rgba8()), shape(fill), "{name}");
+        let unsaid = fit_piece(&picture, &tile, (None, true)).unwrap().to_rgba8();
+        assert_eq!(unsaid, fitted, "{name}");
+    }
+}
+
+#[test]
+fn a_surface_drawn_edge_to_edge_is_kept_as_drawn() {
+    // A dirt tile drawn as the brief asks, specks and all: its brown is
+    // its middle's, so it is no margin, and nothing of it is cleared.
+    let dirt = drawn::bare_dirt();
+    assert_eq!(peel(&dirt.to_rgba8(), OUTLINE).colors, Vec::<Color>::new());
+    assert_eq!(shape_of(&dirt.to_rgba8()), PieceShape::Fill);
+    let tile = spec(Some("16x16"), false, true);
+    let fitted = fit_piece(&dirt, &tile, (None, true)).unwrap().to_rgba8();
+    assert!(fitted.pixels().all(|pixel| pixel[3] == 255));
+    // Its specks reach its edges: one is at the left.
+    assert!(near(rgb(fitted.get_pixel(0, 3)), [96, 72, 52]));
+}
+
+#[test]
+fn a_subject_kept_as_a_jpeg_or_said_to_be_a_fill_stays_solid() {
+    let tile = spec(Some("16x16"), false, true);
+    let leaf = drawn::leaf();
+    let solid = fit_piece(&leaf, &tile, (Some(PieceShape::Subject), false))
+        .unwrap()
+        .to_rgba8();
+    assert!(solid.pixels().all(|pixel| pixel[3] == 255));
+    // A fill in a slot that keeps transparency is solid all the same.
+    let clear = spec(Some("16x16"), true, true);
+    let fill = fit_piece(&drawn::dirt(), &clear, (Some(PieceShape::Fill), true))
+        .unwrap()
+        .to_rgba8();
+    assert!(fill.pixels().all(|pixel| pixel[3] == 255));
+    // With no word, such a slot's piece is cut out as a subject.
+    let cut = fit_piece(&leaf, &clear, (None, true)).unwrap().to_rgba8();
+    let said = fit_piece(&leaf, &clear, (Some(PieceShape::Subject), true));
+    assert_eq!(cut, said.unwrap().to_rgba8());
+    assert_eq!(cut.get_pixel(0, 0)[3], 0);
+    // A subject that is all background can't be cut out.
+    let blank = DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, Rgba([9, 9, 9, 255])));
+    let problem = fit_piece(&blank, &tile, (Some(PieceShape::Subject), true)).unwrap_err();
+    assert!(problem.contains("nothing is left"), "{problem}");
+}
+
+#[test]
+fn a_band_is_peeled_only_round_three_sides_and_never_past_a_third() {
+    // A grass top is one side's band: the tile's own.
+    let mut grass = RgbaImage::from_pixel(30, 30, Rgba([140, 100, 70, 255]));
+    for y in 0..6 {
+        for x in 0..30 {
+            grass.put_pixel(x, y, Rgba([90, 180, 70, 255]));
+        }
+    }
+    assert_eq!(peel(&grass, OUTLINE).colors, Vec::<Color>::new());
+    // A block on a margin is peeled to the block, side by side as each
+    // side reaches it.
+    let block = square(30, 30, [255, 255, 255, 255], [0, 0, 0, 255], (6, 9), 14);
+    assert_eq!(peel(&block.to_rgba8(), MARGIN).at, (6, 9, 20, 23));
+    // A picture too small to peel keeps all of itself, and a line of
+    // nothing has no main color.
+    let tiny = square(2, 2, [255, 255, 255, 255], [0, 0, 0, 255], (0, 0), 1);
+    assert_eq!(peel(&tiny.to_rgba8(), MARGIN).at, (0, 0, 2, 2));
+    assert_eq!(main_color(&[]), None);
+}
+
+#[test]
+fn a_pocket_of_background_is_cleared_and_a_speck_of_its_color_stays() {
+    // A 100 by 100 ring round a pocket of the background's grey, with a
+    // one-pixel speck of that grey in the ring itself.
+    let grey = Rgba([150, 160, 170, 255]);
+    let mut pixels = RgbaImage::from_fn(100, 100, |x, y| {
+        let ring = (20..80).contains(&x) && (20..80).contains(&y);
+        let pocket = (40..60).contains(&x) && (40..60).contains(&y);
+        match ring && !pocket {
+            true => Rgba([200, 30, 30, 255]),
+            false => grey,
+        }
+    });
+    pixels.put_pixel(25, 25, grey);
+    clear_border(&mut pixels, &[[150, 160, 170]]);
+    clear_pockets(&mut pixels, &[[150, 160, 170]]);
+    assert_eq!(pixels.get_pixel(50, 50)[3], 0, "the pocket is background");
+    assert_eq!(
+        pixels.get_pixel(25, 25),
+        &grey,
+        "the speck is the subject's"
+    );
 }

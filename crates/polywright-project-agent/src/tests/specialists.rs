@@ -203,7 +203,8 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert_eq!(
         specialist.model_reason,
         "PolyWright named acme/mesh-1 as mesh-1 by bare name: Leviath picks the provider, in \
-         your order."
+         your order. PolyWright kept mesh-1 on the inspect stage: no Muse model handles its \
+         text. PolyWright kept mesh-1 on the report stage: no Muse model handles its text."
     );
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
@@ -332,16 +333,20 @@ fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
 
 #[test]
 fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
-    // A text stage keeps both candidates, in the order the blueprint wrote.
+    // A text stage keeps both candidates, in the order the blueprint
+    // wrote, the user having asked for the second.
     for reason in ["", "The user asked for GPT-5.5 for its long context."] {
         let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
-        let rig = create(creating(true, vec![]));
+        let mut asked = creating(true, vec![]);
+        asked["purpose"] = json!("Check the game's meshes for holes, on GPT-5.5");
+        let rig = create(asked);
         rig.backend.inner.on_models(Ok(vec![muse()]));
         let mut h = designed(rig, &on_models("mesh-checker", models, reason));
         let (text, is_error) = result(&mut h);
         assert!(!is_error, "{text}");
         let saved = h.rig.store.inner.load_specialists().unwrap();
-        assert_eq!(saved[0].model_reason, reason);
+        let kept = "PolyWright kept gpt-5.5 on the inspect stage: you asked for it.";
+        assert_eq!(saved[0].model_reason, format!("{reason} {kept}").trim());
         let stages = saved[0].graph["stages"].as_array().unwrap();
         assert_eq!(
             stages[0]["model"]["models"],

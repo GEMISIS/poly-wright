@@ -176,10 +176,10 @@ fn each_draw_is_told_to_draw_its_one_piece_alone() {
     let job = PiecesJob::plan(ask, &|_| false).unwrap();
     let named = job.alone(&job.pieces[0]);
     assert!(
-        named.starts_with("Draw exactly one picture of the grass piece of the tiles part:"),
+        named.starts_with("Draw exactly one picture of the grass piece of the tiles part,"),
         "{named}"
     );
-    assert!(named.contains("Never a sheet, a grid"), "{named}");
+    assert!(named.contains("never a sheet, a grid"), "{named}");
     let unnamed = job.alone(&job.pieces[1]);
     assert!(
         unnamed.contains("the one piece of the tiles part described below"),
@@ -261,6 +261,42 @@ fn a_piece_s_name_is_what_its_words_begin_with() {
         assert_eq!(name_in(text), None, "{text}");
     }
     assert_eq!(unnamed("tiles", 7), "tiles-7");
+}
+
+#[test]
+fn a_piece_s_words_say_whether_it_is_a_fill_or_a_subject() {
+    // Live run 9's eight tiles were each drawn as a block or a subject on
+    // a margin; the plan now says which each is, after its name.
+    for (text, shape) in [
+        ("dirt: fill. Packed brown earth", Some(PieceShape::Fill)),
+        (
+            "exit-sign: Subject - a wooden post",
+            Some(PieceShape::Subject),
+        ),
+        ("\n piece 2 (sky):  FILL, blue", Some(PieceShape::Fill)),
+        ("leaf-decor: a sprig of leaves", None),
+        ("no colon fill", None),
+        ("dirt:", None),
+        ("", None),
+    ] {
+        assert_eq!(shape_in(text), shape, "{text}");
+    }
+    assert_eq!(PieceShape::Fill.word(), "fill");
+    assert_eq!(PieceShape::Subject.word(), "subject");
+    // The picture model is told how each is drawn; the brief too.
+    let (layout, kind) = (layout(), tiles());
+    let job = PiecesJob::plan(planning(&layout, &kind), &|_| false).unwrap();
+    let alone = job.alone(&job.pieces[0]);
+    for rule in [
+        "covers the whole picture edge to edge and tiles seamlessly, with no frame",
+        "drawn alone on a plain flat background of one colour it doesn't use",
+    ] {
+        assert!(alone.contains(rule), "{rule}: {alone}");
+    }
+    assert!(
+        job.brief()
+            .contains("Neither has a frame or border drawn around it")
+    );
 }
 
 #[test]

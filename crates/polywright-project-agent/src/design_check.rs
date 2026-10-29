@@ -19,7 +19,7 @@
 use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use serde_json::{Value, json};
 
-use crate::designing::{Unusable, first_value};
+use crate::designing::{Design, Unusable, first_value};
 use crate::model_tools::{self, ModelDesk};
 use crate::service::Service;
 use crate::specialists::RETRY;
@@ -83,7 +83,10 @@ impl Service {
                  the output instructions describe."
             )]);
         }
-        match self.drafted(args, id.as_deref(), submission) {
+        match self
+            .drafted(args, id.as_deref(), submission)
+            .map(Design::by_creator)
+        {
             Ok(design) if design.issues.is_empty() => passes(),
             Ok(design) => refused(&design.issues),
             Err(Unusable::Design(problem)) => refused(&[problem]),

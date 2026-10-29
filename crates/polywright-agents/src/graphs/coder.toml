@@ -447,6 +447,16 @@ then take the `blocked` edge so the summary asks the user.
   literal, its line ending in a comment `polywright: <item>.<field>`
   (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`).
   PolyWright rewrites that file or literal when the user changes the value.
+- A tuned value drives the behaviour its name says, at run time: a count
+  is how many are placed or spawned (a level's `fly_count` of 8 puts 8
+  flies in it, placing the extra ones where the level has room, not just a
+  total on the HUD), a speed is how fast it moves, a damage how much it
+  takes. Each value lives in one place, its item's values file: never copy
+  it into another data file (a tile map, a scene, a config), where a change
+  the user makes would never reach it. Read it from the values file where
+  it is used; a copy you find in another file, remove and read the values
+  file instead. Live run 9 tuned `fly_count` and only the HUD's total
+  changed, and the beetle's speed and damage were copied into the tile map.
 - Do not commit, push, or switch or create branches. PolyWright commits this
   working copy itself when you finish, and the user applies or discards it.
 - Add a dependency only when the plan or the task calls for it; record it in
@@ -588,6 +598,10 @@ check:
 - Tests: do they prove the acceptance criteria, or only exercise the code?
 - Values with a unit in `task` are used as that unit (a height in px is not
   a speed), and no line was added only to record a change.
+- Each tuned value drives what its name says (a count sets how many are
+  placed or spawned, not only a total shown), read from its item's values
+  file, and no other data file holds a copy of it: search the data files
+  for each value's field name.
 - Edge cases, error handling, conventions, and obvious security problems.
 
 Re-run the tests with shell, once, as `workflow`'s VERIFY command writes it:

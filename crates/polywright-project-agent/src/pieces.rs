@@ -49,7 +49,7 @@ use std::path::Path;
 use leviath_core::mime::MimeType;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{PiecesJob, Planning, STAGING, TILE_NAMES};
+use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING, TILE_NAMES};
 use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::MADE_REGION;
@@ -261,17 +261,24 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
              `{PIECES}` says the pieces to draw, what each is called and the file it is saved \
              as; `task` and `items` say what they are for, and the regions of pictures show \
              how they must look. Write to `brief` with context_write the look every piece \
-             shares: the style, outline, lighting, scale and a few shared colours, in the \
-             project's style, each piece one subject on a plain flat background. Every piece \
-             is drawn from the brief, so never name, list or count the pieces in it, nor give \
-             any one piece's colours or materials: what each piece is goes in its own region. \
-             Then write to each piece's own region ({}) what that piece alone shows, in a \
-             sentence or two. Begin each piece's region with its name and a colon \
-             (`grass-top: ...`): the name it has, else a short one of your own in lowercase \
-             words joined by dashes; the set keeps these names. Never write to the alone_ \
-             regions. Never ask the user. You are done when `brief` and each piece's region \
-             are written.",
-            own.join(", ")
+             shares: the style, lighting, scale and a few shared colours, in the project's \
+             style. Every piece is drawn from the brief, so never name, list or count the \
+             pieces in it, nor give any one piece's colours or materials: what each piece is \
+             goes in its own region. Never put a frame, border, margin or outline around a \
+             whole picture in the brief, nor a background colour behind the pieces. Then write \
+             to each piece's own region ({}) what that piece alone shows, in a sentence or \
+             two. Begin each piece's region with its name, a colon and `{FILL}.` or \
+             `{SUBJECT}.`: `{FILL}` for a surface the set repeats side by side (ground, dirt, \
+             stone, water, sky), drawn edge to edge so it tiles seamlessly; `{SUBJECT}` for a \
+             thing placed on a surface (a leaf, a flower, a sign, a platform), drawn alone on a \
+             plain flat background PolyWright removes (`dirt: {FILL}. Packed brown earth ...`, \
+             `exit-sign: {SUBJECT}. A wooden post ...`). The name is the one it has, else a \
+             short one of your own in lowercase words joined by dashes; the set keeps these \
+             names. Never write to the alone_ regions. Never ask the user. You are done when \
+             `brief` and each piece's region are written.",
+            own.join(", "),
+            FILL = PieceShape::Fill.word(),
+            SUBJECT = PieceShape::Subject.word(),
         ),
     })];
     let mut edges = vec![

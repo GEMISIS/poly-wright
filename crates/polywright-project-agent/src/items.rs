@@ -42,6 +42,17 @@ pub(crate) const ATTACHMENTS: &str = "attachments";
 /// in.
 pub(crate) const DRAWING: &str = "drawing";
 
+/// What the drawing guide adds when a slot keeps several still pieces (a
+/// tile set's tiles): a surface its set repeats is drawn edge to edge, not
+/// as a subject on a background. Live run 9's plan read the guide's
+/// "one subject, centered ... on a plain flat background" as the look of
+/// every tile, and its sky, dirt and stone tiles came back as framed
+/// blocks on a margin that showed as a grid in the map.
+const PIECES_GUIDE: &str = " A part of several pieces is the exception: a piece its words call \
+     a fill, a surface the set repeats side by side (ground, dirt, stone, water, sky), covers \
+     its whole picture edge to edge and tiles seamlessly, with no frame, border, outline or \
+     margin; a piece they call a subject is drawn as above.";
+
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
 pub(crate) const MAX_ATTACHED: usize = 16;
@@ -354,10 +365,12 @@ impl Service {
     fn drawing_guide(&self, produces: Vec<&KindRef>, only: Option<&str>) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
+        let mut pieces = false;
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
                 let Some(image) = &slot.image else { continue };
+                pieces |= crate::pieces::many_stills(slot);
                 let _ = writeln!(
                     text,
                     "- {}'s {} is kept as a picture of {}.",
@@ -376,7 +389,11 @@ impl Service {
                  to draw. \
                  No checkerboard or transparency pattern, gradient, shadow, ground, border or \
                  text. PolyWright removes the background and scales the picture to its size, so \
-                 don't draw it small or ask for the size."
+                 don't draw it small or ask for the size.{}",
+                match pieces {
+                    true => PIECES_GUIDE,
+                    false => "",
+                }
             )
         })
     }

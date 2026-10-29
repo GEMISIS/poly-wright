@@ -621,7 +621,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         json!([{"model": "brush-1"}]),
         "blueprint order is unchanged"
     );
-    assert_eq!(specialist.model_reason, "Its draw stage makes pictures.");
+    // No Muse model draws in this catalog: the stage keeps brush-1, said.
+    assert_eq!(
+        specialist.model_reason,
+        "Its draw stage makes pictures. PolyWright kept brush-1 on the draw stage: no Muse \
+         model handles its image/* in, image/* out."
+    );
     h.stop();
 }
 

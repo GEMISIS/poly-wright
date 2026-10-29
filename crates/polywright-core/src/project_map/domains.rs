@@ -85,7 +85,7 @@ pub const DOMAINS: [DomainProfile; 7] = [
         avoid: "",
         slice: "one playable level with the player and one enemy, each with a basic \
                  animation (idle and one move, a few frames each), one spell or attack, one \
-                 music loop and two sound effects, wired so the game runs",
+                 music loop and the sound effects the request names, wired so the game runs",
     },
     DomainProfile {
         id: "film",

@@ -145,6 +145,18 @@ pub(crate) fn load(
     read
 }
 
+/// How long the sound or video file at `path` runs, in milliseconds, read
+/// as a timeline is ([`decode`], [`movie_info`]); `None` when it is no kind
+/// PolyWright reads or can't be read.
+pub(crate) fn length_ms(path: &Path) -> Option<u64> {
+    let kind = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    let file = File::open(path).ok()?;
+    match MOVIES.contains(&kind.as_str()) {
+        true => movie_info(Box::new(file), &kind).duration_ms,
+        false => decode(Box::new(file), &kind, LIMITS).ok()?.duration_ms,
+    }
+}
+
 /// A movie's timeline: its length from its header, or from its soundtrack
 /// when the header can't be read, and the soundtrack's loudness when it
 /// has one PolyWright reads. A header that fails to read never hides a

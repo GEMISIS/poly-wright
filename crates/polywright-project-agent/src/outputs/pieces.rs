@@ -35,11 +35,11 @@ use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::pieces::{
-    Piece, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, unnamed,
+    Piece, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
 };
 use serde_json::{Value, json};
 
-use super::{Landing, STILL_FORMATS, cutout, made_to_fit, record, redraw};
+use super::{Landing, STILL_FORMATS, cutout, piece_to_fit, record, redraw};
 use polywright_core::files;
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
@@ -93,6 +93,15 @@ impl crate::service::Service {
         };
         let before = names_by_file(&item, job);
         let mut placed: Vec<&Piece> = Vec::new();
+        let words: Vec<(u32, Option<String>)> = job
+            .pieces
+            .iter()
+            .map(|piece| (piece.n, self.region_text(landing.run, piece)))
+            .collect();
+        let said = |piece: &Piece| {
+            let found = words.iter().find(|(n, _)| *n == piece.n);
+            found.and_then(|(_, text)| text.clone())
+        };
         for (piece, bytes) in drawn {
             let called = PiecesJob::called(piece);
             let several = image::load_from_memory(&bytes)
@@ -106,8 +115,9 @@ impl crate::service::Service {
                 continue;
             }
             let to = kept_as(&piece.path);
+            let shape = said(piece).as_deref().and_then(shape_in);
             let fitted = match &spec {
-                Some(spec) => made_to_fit(&bytes, spec, &to),
+                Some(spec) => piece_to_fit(&bytes, spec, (shape, &to)),
                 None => redraw(&bytes, &to),
             };
             let written = fitted.and_then(|bytes| {
@@ -133,8 +143,8 @@ impl crate::service::Service {
             return None;
         }
         in_order(&mut item, job);
-        let said = |piece: &Piece| self.region_name(landing.run, piece);
-        if let Some(names) = names_of(&item, job, (&placed, &before), &said) {
+        let named = |piece: &Piece| said(piece).as_deref().and_then(name_in);
+        if let Some(names) = names_of(&item, job, (&placed, &before), &named) {
             let fits = names_fit(&landing.catalog, key.kind.as_str(), &item.fields, &names);
             match fits {
                 true => {
@@ -182,15 +192,14 @@ impl crate::service::Service {
 }
 
 impl crate::service::Service {
-    /// The name the plan of `run` gave `piece` in its own words (its
-    /// region, `piece_3`), which begin with it ([`name_in`]); `None` when
-    /// they can't be read or name none.
-    fn region_name(&self, run: &str, piece: &Piece) -> Option<String> {
+    /// What the plan of `run` wrote for `piece` (its region, `piece_3`),
+    /// which begins with its name ([`name_in`]) and says what it is
+    /// ([`shape_in`]); `None` when it can't be read.
+    fn region_text(&self, run: &str, piece: &Piece) -> Option<String> {
         let asked = self
             .backend
             .run_region(run.to_owned(), format!("piece_{}", piece.n));
-        let text = self.runtime.block_on(asked).ok().flatten()?;
-        name_in(&text)
+        self.runtime.block_on(asked).ok().flatten()
     }
 }
 

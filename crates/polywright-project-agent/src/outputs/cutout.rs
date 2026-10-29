@@ -24,6 +24,7 @@ use std::ops::Range;
 
 use image::{DynamicImage, Rgba, RgbaImage};
 use polywright_core::kind::ImageSpec;
+use polywright_core::kind::pieces::PieceShape;
 
 /// How far, per color channel, a pixel may be from a background color and
 /// still be background.
@@ -63,12 +64,46 @@ const SOLID: u8 = 128;
 
 /// `picture`, made to fit `spec`; `Err` says why it can't be.
 pub(crate) fn fit(picture: &DynamicImage, spec: &ImageSpec) -> Result<DynamicImage, String> {
-    let mut pixels = picture.to_rgba8();
+    let cut = Cut {
+        bands: &[],
+        pockets: false,
+        framing: frame,
+    };
+    fit_around(picture.to_rgba8(), spec, &cut)
+}
+
+/// How a picture is cut to fit its spec ([`fit_around`]).
+struct Cut<'a> {
+    /// Cut out, the colors of the bands round it ([`peel`]), background
+    /// too.
+    bands: &'a [Color],
+    /// Cut out, the pockets of its background inside the subject too
+    /// ([`clear_pockets`]).
+    pockets: bool,
+    /// Kept solid, how its tile is found in a frame round it.
+    framing: fn(&RgbaImage) -> Option<Framed>,
+}
+
+/// A tile cut out of the bands round a picture, and its box in the
+/// picture (left, top, width and height).
+type Framed = (RgbaImage, (u32, u32, u32, u32));
+
+/// `pixels`, made to fit `spec`, cut as `cut` says; `Err` says why it
+/// can't be.
+fn fit_around(
+    mut pixels: RgbaImage,
+    spec: &ImageSpec,
+    cut: &Cut<'_>,
+) -> Result<DynamicImage, String> {
     if spec.alpha {
-        clear_background(&mut pixels);
+        let around = background_colors(&pixels);
+        clear_background(&mut pixels, cut.bands);
+        if cut.pockets {
+            clear_pockets(&mut pixels, &around);
+        }
         pixels =
             trim(&pixels).ok_or("nothing is left of the picture once its background is removed")?;
-    } else if let Some((tile, (left, top, width, height))) = frame(&pixels) {
+    } else if let Some((tile, (left, top, width, height))) = (cut.framing)(&pixels) {
         // Pixel art reads the tile's own colors at its corners; a smooth
         // scale blends what is there, so it keeps the margin's few pixels.
         pixels = match spec.pixel_art {
@@ -169,10 +204,13 @@ fn is_background(pixel: &Rgba<u8>, colors: &[[i32; 3]]) -> bool {
 }
 
 /// Make the background of `pixels` transparent: every background-colored
-/// pixel reachable from the border without crossing the subject.
-fn clear_background(pixels: &mut RgbaImage) {
+/// pixel reachable from the border without crossing the subject, the
+/// colors of `bands` round it too ([`peel`]).
+fn clear_background(pixels: &mut RgbaImage, bands: &[Color]) {
     let colors = background_colors(pixels);
-    clear_border(pixels, &colors);
+    let mut cleared = colors.clone();
+    cleared.extend_from_slice(bands);
+    clear_border(pixels, &cleared);
     if let [key] = colors.as_slice()
         && keyed(*key)
     {
@@ -188,33 +226,399 @@ const MIN_FRAMED_SPAN: u32 = 50;
 /// it fills for it to be a tile drawn on a frame: a block, not a shape.
 const MIN_FRAMED_FILL: usize = 85;
 
-/// The tile an opaque `pixels` holds, cut out of the margin it was drawn
-/// on, when it was: the margin's pixels clear, so a pixel-art scale reads
-/// none of them ([`majority`]) and the tile's own colors fill where they
-/// were ([`fill_holes`]).
+/// What makes a line of pixels round a picture a band ([`peel`]): the
+/// least share of it, in percent, within [`TOLERANCE`] of its main color,
+/// and the fewest sides whose outer lines are bands of one color.
+#[derive(Debug, Clone, Copy)]
+struct Bands {
+    /// The share of a line.
+    line: usize,
+    /// The sides.
+    sides: usize,
+}
+
+/// A margin or a frame round a picture: lines of one color by four in
+/// five, round at least three sides. A drawn frame runs round the picture,
+/// and a model sometimes leaves one side of it off (live run 9's sky). A
+/// grass top, a band of one color on one side, is the tile's own; so is an
+/// outline along two sides of a picture that is not said to be a fill.
+const MARGIN: Bands = Bands { line: 80, sides: 3 };
+
+/// The bands round a piece said to be a fill ([`fill_frame`]): lines of
+/// one color by three in five, round at least two sides. An outline drawn
+/// round a grass block runs beside its turf, not all along a side; and live
+/// run 9's brief gave every tile a cream highlight along its top and left
+/// and a dark shade along its bottom and right, a bevel that showed as a
+/// grid once its sky, stone and grass were tiled side by side.
+const OUTLINE: Bands = Bands { line: 60, sides: 2 };
+
+/// A side of a picture is peeled ([`peel`]) by at most its length over
+/// this: a third.
+const MAX_PEEL: u32 = 3;
+
+/// An RGB color, each channel from 0 to 255.
+type Color = [i32; 3];
+
+/// Whether `a` and `b` are within [`TOLERANCE`] of each other in every
+/// channel.
+fn near(a: Color, b: Color) -> bool {
+    (0..3).all(|channel| (a[channel] - b[channel]).abs() <= TOLERANCE)
+}
+
+/// The color of `pixel`, its alpha aside.
+fn rgb(pixel: &Rgba<u8>) -> Color {
+    [0, 1, 2].map(|channel| i32::from(pixel[channel]))
+}
+
+/// The main color of `pixels` (the mean of the [`BUCKET`] most of them
+/// fall in) and the share of them, in percent, within [`TOLERANCE`] of
+/// it; `None` when there are none.
+fn main_color(pixels: &[Color]) -> Option<(Color, usize)> {
+    let mut buckets: Vec<(Color, [i64; 3], usize)> = Vec::new();
+    for &color in pixels {
+        let id = color.map(|channel| channel / BUCKET);
+        match buckets.iter_mut().find(|bucket| bucket.0 == id) {
+            Some(bucket) => {
+                for (sum, channel) in bucket.1.iter_mut().zip(color) {
+                    *sum += i64::from(channel);
+                }
+                bucket.2 += 1;
+            }
+            None => buckets.push((id, color.map(i64::from), 1)),
+        }
+    }
+    let (_, sum, count) = buckets.into_iter().max_by_key(|bucket| bucket.2)?;
+    let main = sum.map(|channel| (channel / count as i64) as i32);
+    let close = pixels.iter().filter(|&&color| near(color, main)).count();
+    Some((main, close * 100 / pixels.len()))
+}
+
+/// A box in a picture: its left, top, right and bottom edges, the right
+/// and bottom ones just past it.
+type Edges = (u32, u32, u32, u32);
+
+/// What [`peel`] found around a picture.
+#[derive(Debug, PartialEq)]
+struct Peeled {
+    /// The box left inside the bands.
+    at: Edges,
+    /// The colors of the bands, outermost first.
+    colors: Vec<Color>,
+    /// The main color of the picture's middle.
+    center: Option<Color>,
+}
+
+impl Peeled {
+    /// The colors of the bands that are background wherever they reach
+    /// in from the border: all but those near the middle's color. A line
+    /// where a margin blends into a frame can come out near the tile's
+    /// own color (run 9's dirt), and clearing that from the border in
+    /// would clear the tile.
+    fn clearing(&self) -> Vec<Color> {
+        let own = |color: &Color| self.center.is_some_and(|center| near(center, *color));
+        self.colors
+            .iter()
+            .filter(|color| !own(color))
+            .copied()
+            .collect()
+    }
+}
+
+/// The bands of one color each that run round `pixels` (a margin it was
+/// drawn on, a frame or outline drawn round it), peeled off line by line
+/// from each side: what is left inside them, and their colors.
+///
+/// A color is a band when the outer lines of at least `bands.sides` sides
+/// are each, by `bands.line` percent ([`MARGIN`], [`OUTLINE`]), of it,
+/// and it isn't the picture's own: the main color of its middle (a sky's
+/// blue, a dirt's brown: a picture of a surface is that color through and
+/// through) that the side keeps a few lines further in too ([`MIN_BAND`],
+/// [`BAND_SHARE`]). A line where a margin blends into a dark frame can come
+/// out the color of the tile's middle, and the frame follows it. Once
+/// found, each side is peeled for as long as its outer line is a band of a
+/// color found and not the picture's own, by at most [`MAX_PEEL`] of the
+/// picture, and the colors inside are looked for in turn: a pastel margin,
+/// then the dark frame inside it.
+fn peel(pixels: &RgbaImage, bands: Bands) -> Peeled {
+    let (width, height) = pixels.dimensions();
+    let middle: Vec<Color> = pixels
+        .enumerate_pixels()
+        .filter(|(x, _, _)| (width / 4..=width * 3 / 4).contains(x))
+        .filter(|(_, y, _)| (height / 4..=height * 3 / 4).contains(y))
+        .map(|(_, _, pixel)| rgb(pixel))
+        .collect();
+    let center = main_color(&middle).map(|(color, _)| color);
+    let deep = MIN_BAND.max(width.max(height) / BAND_SHARE);
+    let (mut left, mut top, mut right, mut bottom) = (0, 0, width, height);
+    let mut colors: Vec<Color> = Vec::new();
+    loop {
+        let line = |points: &mut dyn Iterator<Item = (u32, u32)>| {
+            let line: Vec<Color> = points.map(|(x, y)| rgb(pixels.get_pixel(x, y))).collect();
+            main_color(&line)
+        };
+        // Top, bottom, left and right, each inside what is peeled; and the
+        // same a few lines further in.
+        let (down, up) = (
+            (top + deep).min(bottom - 1),
+            (bottom - 1).saturating_sub(deep).max(top),
+        );
+        let (inward, back) = (
+            (left + deep).min(right - 1),
+            (right - 1).saturating_sub(deep).max(left),
+        );
+        let outer = [
+            line(&mut (left..right).map(|x| (x, top))),
+            line(&mut (left..right).map(|x| (x, bottom - 1))),
+            line(&mut (top..bottom).map(|y| (left, y))),
+            line(&mut (top..bottom).map(|y| (right - 1, y))),
+        ];
+        let further = [
+            line(&mut (left..right).map(|x| (x, down))),
+            line(&mut (left..right).map(|x| (x, up))),
+            line(&mut (top..bottom).map(|y| (inward, y))),
+            line(&mut (top..bottom).map(|y| (back, y))),
+        ];
+        let is_center = |color: Option<(Color, usize)>| {
+            color
+                .zip(center)
+                .is_some_and(|((color, _), center)| near(color, center))
+        };
+        // Each side's band, when its outer line is one color by `bands.line`
+        // and not the picture's own.
+        let lines: Vec<Option<Color>> = outer
+            .iter()
+            .zip(further)
+            .map(|(&line, further)| {
+                let own = is_center(line) && is_center(further);
+                line.filter(|(_, line)| *line >= bands.line && !own)
+                    .map(|(color, _)| color)
+            })
+            .collect();
+        let banded = lines.iter().flatten();
+        for &color in banded.clone() {
+            let sides = banded.clone().filter(|&&other| near(other, color)).count();
+            let known = colors.iter().any(|&known| near(known, color));
+            if sides >= bands.sides && !known {
+                colors.push(color);
+            }
+        }
+        let band = |at: usize| lines[at].is_some_and(|line| colors.iter().any(|&c| near(c, line)));
+        let moved = [
+            band(0) && top < height / MAX_PEEL,
+            band(1) && height - bottom < height / MAX_PEEL,
+            band(2) && left < width / MAX_PEEL,
+            band(3) && width - right < width / MAX_PEEL,
+        ];
+        if !moved.contains(&true) {
+            break;
+        }
+        top += u32::from(moved[0]);
+        bottom -= u32::from(moved[1]);
+        left += u32::from(moved[2]);
+        right -= u32::from(moved[3]);
+    }
+    Peeled {
+        at: (left, top, right, bottom),
+        colors,
+        center,
+    }
+}
+
+/// The tile an opaque `pixels` holds, cut out of the margin or frame it
+/// was drawn in, when it was: what is left of the bands round it clear, so
+/// a pixel-art scale reads none of them ([`majority`]) and the tile's own
+/// colors fill where they were ([`fill_holes`]).
 ///
 /// Live run 8's model drew each of its seven 16 by 16 tiles as a framed
 /// block on a pastel margin, and the whole picture was scaled to the tile,
-/// margin and all, so every tile kept a pastel border. A margin is a frame
-/// when it is one band of the border's colors around a subject that spans
-/// at least [`MIN_FRAMED_SPAN`] of each side and fills at least
-/// [`MIN_FRAMED_FILL`] of its box: a tile. A cloud on a sky is no block,
-/// and a small subject on a wide margin is a picture of its background
-/// too: both keep it, as does a picture all of one color. With the tile,
-/// its box in `pixels` (left, top, width and height).
-fn frame(pixels: &RgbaImage) -> Option<(RgbaImage, (u32, u32, u32, u32))> {
-    let colors = background_colors(pixels);
-    let mut cleared = pixels.clone();
-    clear_border(&mut cleared, &colors);
-    let at = bounds(&cleared)?;
-    let tile = image::imageops::crop_imm(&cleared, at.0, at.1, at.2, at.3).to_image();
+/// margin and all, so every tile kept a pastel border. Live run 9's sky,
+/// dirt and stone tiles kept theirs still: a margin was the border's
+/// colors, and the sky's blue reached the top of its picture, so it was
+/// taken for background and nothing was left of the sky. So the bands
+/// round the picture are peeled ([`peel`]), only those, and what of their
+/// colors the box inside still holds from its border in is cleared (a
+/// rounded corner, the tufts of a grass top). They are a frame when what
+/// is left spans at least [`MIN_FRAMED_SPAN`] of each side and fills at
+/// least [`MIN_FRAMED_FILL`] of its box: a tile. A cloud on a sky is no
+/// block, and a small subject on a wide margin is a picture of its
+/// background too: both keep it, as does a picture all of one color. With
+/// the tile, its box in `pixels` (left, top, width and height).
+fn frame(pixels: &RgbaImage) -> Option<Framed> {
+    let (tile, at) = inside(pixels, MARGIN)?;
     let (width, height) = pixels.dimensions();
     let (across, down) = tile.dimensions();
     let spans = across * 100 >= width * MIN_FRAMED_SPAN && down * 100 >= height * MIN_FRAMED_SPAN;
     let drawn = tile.pixels().filter(|pixel| pixel[3] > 0).count();
     let filled = drawn * 100 >= (across * down) as usize * MIN_FRAMED_FILL;
-    let margin = (across, down) != (width, height);
-    (spans && filled && margin).then_some((tile, at))
+    (spans && filled).then_some((tile, at))
+}
+
+/// The tile a piece said to be a fill holds ([`PieceShape::Fill`]): what
+/// is inside the bands round it, peeled at [`OUTLINE_LINE`], whatever its
+/// size and shape, for a fill is a surface the set repeats edge to edge
+/// and any frame round it shows as a grid in a map. `None` when nothing
+/// runs round it.
+fn fill_frame(pixels: &RgbaImage) -> Option<Framed> {
+    inside(pixels, OUTLINE)
+}
+
+/// What is inside the bands round `pixels`, peeled at `share` ([`peel`]),
+/// what of their colors it holds from its border in cleared, cut to what
+/// is left; `None` when no band runs round it, or nothing is left.
+fn inside(pixels: &RgbaImage, bands: Bands) -> Option<Framed> {
+    let peeled = peel(pixels, bands);
+    if peeled.colors.is_empty() {
+        return None;
+    }
+    let (left, top, right, bottom) = peeled.at;
+    let mut inside =
+        image::imageops::crop_imm(pixels, left, top, right - left, bottom - top).to_image();
+    clear_border(&mut inside, &peeled.clearing());
+    bounds(&inside).map(|at| {
+        let tile = image::imageops::crop_imm(&inside, at.0, at.1, at.2, at.3).to_image();
+        (tile, (left + at.0, top + at.1, at.2, at.3))
+    })
+}
+
+/// What a piece of an opaque set ([`fit_piece`]) is, from its picture
+/// alone, when the plan didn't say: a [`PieceShape::Fill`] when it is a
+/// tile in a frame or on a margin ([`frame`]), when nothing runs round it
+/// (it is drawn edge to edge), or when the color round it is its middle's
+/// too (a sky with a cloud); else a [`PieceShape::Subject`] on a
+/// background.
+fn shape_of(pixels: &RgbaImage) -> PieceShape {
+    if frame(pixels).is_some() {
+        return PieceShape::Fill;
+    }
+    let colors = around(pixels);
+    let (width, height) = pixels.dimensions();
+    let center = rgb(pixels.get_pixel(width / 2, height / 2));
+    match colors.iter().any(|&color| near(color, center)) || colors.is_empty() {
+        true => PieceShape::Fill,
+        false => PieceShape::Subject,
+    }
+}
+
+/// The colors that run round `pixels`: those of its bands ([`peel`]),
+/// else those of its border ([`background_colors`]) that at least
+/// [`MARGIN`]'s sides hold some of.
+fn around(pixels: &RgbaImage) -> Vec<Color> {
+    let peeled = peel(pixels, MARGIN).colors;
+    if !peeled.is_empty() {
+        return peeled;
+    }
+    let (width, height) = pixels.dimensions();
+    let sides: [Vec<Color>; 4] = [
+        (0..width).map(|x| rgb(pixels.get_pixel(x, 0))).collect(),
+        (0..width)
+            .map(|x| rgb(pixels.get_pixel(x, height - 1)))
+            .collect(),
+        (0..height).map(|y| rgb(pixels.get_pixel(0, y))).collect(),
+        (0..height)
+            .map(|y| rgb(pixels.get_pixel(width - 1, y)))
+            .collect(),
+    ];
+    let holds = |color: Color| {
+        let holding = sides
+            .iter()
+            .filter(|side| side.iter().any(|&c| near(c, color)));
+        holding.count() >= MARGIN.sides
+    };
+    background_colors(pixels)
+        .into_iter()
+        .filter(|&color| holds(color))
+        .collect()
+}
+
+/// `picture`, a piece of a part that keeps several still pictures (a tile
+/// set's tiles), made to fit `spec`, cut as what it is: `shape`, the word
+/// its plan wrote for it, else what its picture shows ([`shape_of`]).
+///
+/// A [`PieceShape::Fill`] (a sky, dirt, stone, water) tiles edge to edge,
+/// so it is never made see-through: it is cropped of any margin, frame or
+/// outline drawn round it ([`fill_frame`]) and kept solid. A [`PieceShape::Subject`]
+/// (a leaf, a flower, a sign, a platform) is cut out of its background,
+/// the bands round it too, though its slot keeps no transparency: live run
+/// 9's five decoration tiles each sat on a pastel square that showed as a
+/// grid in the map. It is kept see-through only when `clear` (it is kept
+/// as a PNG); a JPEG keeps it solid. A piece of a slot that keeps
+/// transparency, with no word for it, is cut out as any picture is
+/// ([`fit`]).
+pub(crate) fn fit_piece(
+    picture: &DynamicImage,
+    spec: &ImageSpec,
+    (shape, clear): (Option<PieceShape>, bool),
+) -> Result<DynamicImage, String> {
+    let pixels = picture.to_rgba8();
+    let shape = match (shape, spec.alpha) {
+        (Some(shape), _) => shape,
+        (None, true) => PieceShape::Subject,
+        (None, false) => shape_of(&pixels),
+    };
+    let alpha = shape == PieceShape::Subject && clear;
+    let bands = match alpha {
+        true => peel(&pixels, MARGIN).clearing(),
+        false => Vec::new(),
+    };
+    let cut = Cut {
+        bands: &bands,
+        pockets: alpha,
+        framing: match shape {
+            PieceShape::Fill => fill_frame,
+            PieceShape::Subject => frame,
+        },
+    };
+    let spec = ImageSpec {
+        alpha,
+        ..spec.clone()
+    };
+    fit_around(pixels, &spec, &cut)
+}
+
+/// A picture's longer side over this is the side of the smallest pocket of
+/// its background inside a subject that is cleared ([`clear_pockets`]): a
+/// fiftieth, the size of a third of a 16 pixel tile's pixel.
+const POCKET_SHARE: u32 = 50;
+
+/// Clear each pocket of the background `colors` left inside the subject of
+/// `pixels`, once what of them reaches the border is cleared: each patch of
+/// them, its pixels side by side, at least [`POCKET_SHARE`] across in area.
+/// A piece is drawn on a background of a color it doesn't use, so what of
+/// it shows between a leaf and its stem is background too: live run 9's
+/// leaf would keep a grey pixel there. A speck of a near color in the
+/// subject's own drawing is smaller, and stays.
+fn clear_pockets(pixels: &mut RgbaImage, colors: &[Color]) {
+    let (width, height) = pixels.dimensions();
+    let side = (width.max(height) / POCKET_SHARE).max(1);
+    let least = (side * side) as usize;
+    let at = |x: u32, y: u32| (y * width + x) as usize;
+    let inside =
+        |pixel: &Rgba<u8>| pixel[3] >= SOLID && colors.iter().any(|&color| near(rgb(pixel), color));
+    let mut seen = vec![false; (width * height) as usize];
+    for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+        if seen[at(x, y)] || !inside(pixels.get_pixel(x, y)) {
+            continue;
+        }
+        let mut patch = vec![(x, y)];
+        let mut queue = vec![(x, y)];
+        seen[at(x, y)] = true;
+        while let Some((x, y)) = queue.pop() {
+            let around = [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter();
+            for (dx, dy) in around {
+                let (x, y) = ((i64::from(x) + dx) as u32, (i64::from(y) + dy) as u32);
+                if x < width && y < height && !seen[at(x, y)] && inside(pixels.get_pixel(x, y)) {
+                    seen[at(x, y)] = true;
+                    patch.push((x, y));
+                    queue.push((x, y));
+                }
+            }
+        }
+        if patch.len() >= least {
+            for (x, y) in patch {
+                pixels.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+            }
+        }
+    }
 }
 
 /// Clear every pixel of `pixels` of one of the background `colors`
@@ -410,7 +814,7 @@ const MIN_CELL_FILL: usize = 5;
 /// could be, and nothing else is.
 pub(crate) fn sheet(picture: &DynamicImage) -> Option<usize> {
     let mut pixels = picture.to_rgba8();
-    clear_background(&mut pixels);
+    clear_background(&mut pixels, &[]);
     let pixels = trim(&pixels)?;
     let solid = |x: usize, y: usize| pixels.get_pixel(x as u32, y as u32)[3] >= SOLID;
     let (width, height) = pixels.dimensions();

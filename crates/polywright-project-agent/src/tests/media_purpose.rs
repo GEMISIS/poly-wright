@@ -440,7 +440,11 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
         .find(|need| need.mime == "audio/*" && need.direction == Direction::Write)
         .unwrap();
     assert_eq!(made.purpose.as_deref(), Some("music"));
-    assert_eq!(saved.model_reason, "Lyria is the declared music model.");
+    assert_eq!(
+        saved.model_reason,
+        "Lyria is the declared music model. PolyWright kept lyria-3-pro-preview on the render \
+         stage: no Muse model handles its audio/* out."
+    );
     let render = &saved.graph["stages"][1];
     assert_eq!(render["prompt_regions"], json!(["brief"]));
     assert!(render["hide"].as_array().unwrap().contains(&json!("items")));

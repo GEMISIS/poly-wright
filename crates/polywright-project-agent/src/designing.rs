@@ -60,6 +60,25 @@ pub(crate) struct Design {
     pub(crate) routing: String,
     /// The stages that wait for a provider, and where each stands.
     pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
+    /// Its models against Meta's Muse first ([`crate::muse_first`]).
+    pub(crate) muse: crate::muse_first::Verdict,
+}
+
+impl Design {
+    /// The design as the agent creator's is held: on Muse models where one
+    /// fits, a stage that names another sent back as a problem, and why a
+    /// stage keeps another model said in its `model_reason`. A design the
+    /// user edits on an agent's page isn't: a model the user picks is the
+    /// user asking for it.
+    pub(crate) fn by_creator(mut self) -> Self {
+        let muse = std::mem::take(&mut self.muse);
+        self.issues.splice(0..0, muse.problems);
+        let reason = &mut self.specialist.model_reason;
+        for said in muse.reasons {
+            *reason = format!("{} {said}", reason.trim()).trim().to_string();
+        }
+        self
+    }
 }
 
 /// Why a design can't be used.
@@ -229,6 +248,7 @@ impl Service {
             )));
         }
         self.drafted(args, id, &result.summary)
+            .map(Design::by_creator)
     }
 
     /// The design the agent creator `answer`ed, under the id `id` when one
@@ -321,6 +341,7 @@ impl Service {
             );
             model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
+        let muse = crate::muse_first::check(&graph, &needs, (&snapshot.0, &args.purpose));
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let mut model_issues = Vec::new();
@@ -397,6 +418,7 @@ impl Service {
             specialist,
             issues,
             waiting,
+            muse,
         })
     }
 
