@@ -137,8 +137,8 @@ impl Service {
             &desk.args(),
         );
         let asked = launch.caller.as_ref().and_then(|caller| {
-            let (args, id) = caller.after.design_request()?;
-            Some(DesignAsk {
+            let request = caller.after.design_request();
+            request.map(|(args, id)| DesignAsk {
                 args,
                 id: id.map(str::to_string),
                 said: self.said_by_user(&caller.conversation),

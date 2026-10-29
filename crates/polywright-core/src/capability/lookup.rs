@@ -374,9 +374,13 @@ fn candidate(
 /// or its first word when it starts with none.
 pub fn family_of(name: &str) -> String {
     let letters: String = name.chars().take_while(char::is_ascii_alphabetic).collect();
+    let word: String = name
+        .chars()
+        .take_while(|c| !matches!(c, '-' | '.' | '_' | ':'))
+        .collect();
     match letters.is_empty() {
-        true => name.split(['-', '.', '_', ':']).next().unwrap_or(name),
-        false => &letters,
+        true => word,
+        false => letters,
     }
     .to_ascii_lowercase()
 }

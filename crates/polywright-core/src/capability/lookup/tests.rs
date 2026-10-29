@@ -178,6 +178,26 @@ fn a_crowded_answer_names_each_model_once_and_the_best_few_of_each_family() {
 }
 
 #[test]
+fn a_family_is_the_letters_a_name_starts_with_and_a_big_one_is_listed_to_its_cap() {
+    assert_eq!(family_of("Qwen2.5-VL"), "qwen");
+    assert_eq!(family_of("3d-mesher"), "3d");
+    assert_eq!(family_of("42"), "42");
+    let models = (0..MAX_IN_FAMILY + 2)
+        .map(|n| model("acme", &format!("big-{n}"), &["image/*"], true))
+        .collect();
+    let snap = snapshot(models, vec![provider("acme", true)]);
+    let mut big = write("image/*", None);
+    big.family = Some("big".to_string());
+    let words = snap.find(&big).words();
+    let listed = words
+        .lines()
+        .filter(|line| line.starts_with("- big-"))
+        .count();
+    assert_eq!(listed, MAX_IN_FAMILY, "{words}");
+    assert!(words.ends_with("- and 2 more, not listed"), "{words}");
+}
+
+#[test]
 fn a_tts_model_is_unfit_for_music_and_lyria_is_verified() {
     let snap = snapshot(
         vec![
