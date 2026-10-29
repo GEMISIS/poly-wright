@@ -3,12 +3,13 @@
 //! The host supplies each picture ([`crate::ViewHost::image`]); until it
 //! has one a tile shows a placeholder with the item's initial. An item
 //! whose `asset` slot holds several pictures (a tile set's tiles) shows
-//! one tile for each, numbered in its caption. Tiles reflow to the width,
+//! one tile for each, numbered in its caption (an animated part's say
+//! which is its key pose and which its sheet). Tiles reflow to the width,
 //! never past it. The selected tiles are highlighted, a click is reported
 //! (the item's key), and with `ctl.arrange` a tile drags to a new place.
 
 use egui::{Sense, Stroke, Ui, pos2, vec2};
-use panel_spec::slice::{ModelSlice, SliceItem};
+use panel_spec::slice::{ModelSlice, SliceItem, SlicePart};
 
 use crate::media::{Tile, TileSet};
 use crate::view::{pick, picked};
@@ -26,8 +27,30 @@ pub const MAX_TILE: f32 = 220.0;
 /// The tallest the gallery gets before it scrolls.
 pub const MAX_HEIGHT: f32 = 520.0;
 
+/// What a gallery calls an animated part's sheet (the picture its index
+/// names as `sheet`).
+pub const SHEET: &str = "sheet";
+/// What a gallery calls an animated part's key pose (the picture its
+/// index names as `key`).
+pub const KEY_POSE: &str = "key pose";
+
 /// `view.gallery`.
 pub struct Gallery;
+
+/// What `part`, a picture in `slot` of `item`, is to the animated part
+/// the slot holds: its sheet or its key pose, as the slot's JSON index
+/// names them; `None` in a slot with no index (a tile set's pictures),
+/// or for a picture it names neither.
+pub fn piece_role(item: &SliceItem, slot: &str, part: &SlicePart) -> Option<&'static str> {
+    let index = item.index(slot)?;
+    let name = part.path.as_deref()?.rsplit('/').next()?;
+    let names = |field: &str| index.get(field).and_then(Value::as_str) == Some(name);
+    match () {
+        _ if names("sheet") => Some(SHEET),
+        _ if names("key") => Some(KEY_POSE),
+        _ => None,
+    }
+}
 
 /// How many tiles of at least [`MIN_TILE`] fit in `width` with `gap`
 /// between them, at least one, and how wide each then is (at most
@@ -72,6 +95,8 @@ impl ViewComponent for Gallery {
         // Each item, or each of its tiles (its pictures, or its atlas
         // sheet's cells): the item, the tile, and its number among them.
         let size = |item: &str, slot: &str| cx.host.image_size(item, slot);
+        // An animated part's pictures are its key pose and sheet, called
+        // so (live run 11's hero picker said "Hop 1", "Hop 2").
         let cards: Vec<(&SliceItem, Option<Tile>, Option<usize>)> = items
             .iter()
             .flat_map(|item| {
@@ -91,6 +116,15 @@ impl ViewComponent for Gallery {
                 }
             })
             .collect();
+        let pictures: Vec<Vec<(String, &SlicePart)>> =
+            items.iter().map(|item| item.pictures(slot)).collect();
+        let role = |item: &SliceItem, tile: &Tile| {
+            let at = items.iter().position(|have| have.key == item.key)?;
+            let (_, part) = pictures[at]
+                .iter()
+                .find(|(address, _)| *address == tile.slot)?;
+            piece_role(item, slot, part)
+        };
         let rows = cards.len().div_ceil(across);
         let busy = busy_items(cx);
         let mut out = ViewResponse::default();
@@ -116,10 +150,12 @@ impl ViewComponent for Gallery {
                             // A tile by the name its set gives it, else its
                             // number.
                             let named = tile.as_ref().and_then(|tile| tile.name.clone());
-                            let text = match (named, number) {
-                                (Some(name), _) => name,
-                                (None, Some(n)) => format!("{text} {n}"),
-                                (None, None) => text,
+                            let played = tile.as_ref().and_then(|tile| role(item, tile));
+                            let text = match (named, played, number) {
+                                (Some(name), _, _) => name,
+                                (None, Some(role), _) => format!("{text} · {role}"),
+                                (None, None, Some(n)) => format!("{text} {n}"),
+                                (None, None, None) => text,
                             };
                             let response = ui
                                 .vertical(|ui| {

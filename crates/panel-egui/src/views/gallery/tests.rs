@@ -192,3 +192,70 @@ fn a_video_shows_its_poster_frame_and_a_missing_one_its_initial() {
         );
     }
 }
+
+/// A hero as its artist writes it (live run 11's): an index, a key pose
+/// and the sheet the index names, all in its `sprite_sheet` slot.
+fn animated_hero() -> SliceItem {
+    use panel_spec::slice::SlicePart;
+    let mut hero = crate::tests::item("hero", "hop", json!({"name": "Hop"}));
+    let mut index = SlicePart::made("sprite_sheet", "art/hop.json", "application/json");
+    index.value = Some(json!({
+        "sheet": "hop.png",
+        "key": "hop-key.png",
+        "states": [{"name": "idle", "frames": [{"x": 0, "y": 0}]}],
+    }));
+    hero.parts.push(index);
+    for file in ["art/hop-key.png", "art/hop.png"] {
+        hero.parts
+            .push(SlicePart::made("sprite_sheet", file, "image/png"));
+    }
+    hero
+}
+
+#[test]
+fn an_animated_part_shows_its_pieces_by_role_never_by_number() {
+    // Live run 11's hero picker listed the key pose and the sheet as
+    // "Hop 1" and "Hop 2".
+    let bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![animated_hero()],
+    })
+    .props(json!({"asset": "sprite_sheet", "caption": "name"}));
+    let mut harness = view_harness(Gallery, bench, size());
+    assert!(harness.query_by_label_contains("Hop 1").is_none());
+    assert!(harness.query_by_label_contains("Hop 2").is_none());
+    let sheet = format!("Hop · {SHEET}");
+    let key = format!("Hop · {KEY_POSE}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &key)
+            .is_some()
+    );
+    // Picking a piece still picks that picture for the part's views.
+    harness.get_by_role_and_label(Role::Button, &sheet).click();
+    harness.run_ok();
+    let responses = &harness.state().responses;
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.clicked.as_deref() == Some("hero/hop"))
+    );
+}
+
+#[test]
+fn a_piece_has_a_role_only_in_an_animated_part() {
+    let hero = animated_hero();
+    let pictures = hero.pictures("sprite_sheet");
+    let roles: Vec<Option<&str>> = pictures
+        .iter()
+        .map(|(_, part)| piece_role(&hero, "sprite_sheet", part))
+        .collect();
+    assert_eq!(roles, [Some(KEY_POSE), Some(SHEET)]);
+    // A tile set's pictures are pieces of no role: they are numbered.
+    let mut tiles = crate::tests::item("tileset", "pond", json!({}));
+    tiles.parts.push(panel_spec::slice::SlicePart::made(
+        "tiles",
+        "a.png",
+        "image/png",
+    ));
+    assert_eq!(piece_role(&tiles, "tiles", &tiles.parts[0]), None);
+}
