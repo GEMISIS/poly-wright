@@ -72,7 +72,7 @@ fn a_whole_animation_draws_every_state_from_a_new_key_pose() {
         budget: Budget::Cheap,
         ..AnimationAsk::default()
     };
-    let job = plan(&ask, Some(&index(2, true))).unwrap();
+    let job = plan(&ask, None).unwrap();
     assert_eq!(job.key, KeyPose::Draw);
     let counts: Vec<(u32, usize)> = job
         .states
@@ -93,6 +93,49 @@ fn a_whole_animation_draws_every_state_from_a_new_key_pose() {
         "- frame 1: your pose for this point of the motion; save it as .pw-animation/wave-1.png"
     ));
     assert!(!brief.contains("Redraw it alone"));
+}
+
+#[test]
+fn a_remake_redraws_the_states_the_part_has_unless_others_are_named() {
+    // Live run 7: a frog of idle and hop, remade from its panel with no
+    // states named, gained the walk and hit its kind declares for beetles.
+    let mut had = index(2, true);
+    had.states.insert(
+        0,
+        IndexState {
+            name: "wave".to_owned(),
+            ..had.states[0].clone()
+        },
+    );
+    let names = |job: &AnimationJob| -> Vec<String> {
+        job.states.iter().map(|state| state.name.clone()).collect()
+    };
+    let job = plan(&AnimationAsk::default(), Some(&had)).unwrap();
+    assert_eq!(names(&job), ["wave", "walk"]);
+    // Each at the frames it declares, from a new key pose: a whole remake.
+    assert_eq!(job.states[1].frames, [1, 2, 3]);
+    assert_eq!(job.key, KeyPose::Draw);
+    // States named are drawn instead, whatever the part has.
+    let named = AnimationAsk {
+        states: vec!["idle".to_owned()],
+        ..AnimationAsk::default()
+    };
+    assert_eq!(names(&plan(&named, Some(&had)).unwrap()), ["idle"]);
+    // Completing the part fills in every state declared.
+    let missing = AnimationAsk {
+        missing: true,
+        ..AnimationAsk::default()
+    };
+    assert_eq!(
+        names(&plan(&missing, Some(&had)).unwrap()),
+        ["idle", "walk"]
+    );
+    // An index of no states remakes every state declared.
+    had.states.clear();
+    assert_eq!(
+        names(&plan(&AnimationAsk::default(), Some(&had)).unwrap()),
+        ["idle", "walk", "wave"]
+    );
 }
 
 #[test]

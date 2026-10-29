@@ -5,7 +5,9 @@
 //!
 //! A dispatch asks for all of an animation, some of its states, one state,
 //! or one frame of one, or only the frames its states lack, keeping the
-//! frames they have ([`AnimationAsk`]), at a budget: [`Budget::Cheap`] draws a few frames a
+//! frames they have ([`AnimationAsk`]); one that names no state remakes
+//! the states the part has, or, when it has none yet, every state its kind
+//! declares, at a budget: [`Budget::Cheap`] draws a few frames a
 //! state (a first, working version), [`Budget::Full`] as many as the part
 //! declares. Each frame's pose comes from the state's name when it is a
 //! common one (a walk's contact, passing and up poses); a state named
@@ -74,12 +76,13 @@ impl Budget {
 /// What a dispatch asks of an animated part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnimationAsk {
-    /// Only this state; every state when absent.
+    /// Only this state; with no `states` either, the states the part has
+    /// when it has frames, every state declared when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     /// Only these states, when there is no `state`: what this item asks
     /// for, such as a hero's idle and hop of a kind that also declares a
-    /// walk; every state when empty.
+    /// walk; when empty, as `state` says.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<String>,
     /// Draw only the frames each state lacks, keeping the frames it has:
@@ -307,9 +310,24 @@ impl AnimationJob {
                 known.join(", ")
             ));
         }
-        let names: Vec<String> = match asked.is_empty() {
-            true => spec.states.iter().map(|state| state.name.clone()).collect(),
-            false => asked,
+        // A remake of a part that has frames redraws the states it has
+        // (live run 7: a frog of idle and hop gained the walk and hit its
+        // kind declares for beetles); one with none yet, or one completed
+        // ([`AnimationAsk::missing`]), gets every state declared.
+        let had_states: Vec<String> = existing
+            .filter(|_| !ask.missing)
+            .map(|index| {
+                index
+                    .states
+                    .iter()
+                    .map(|state| state.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let names: Vec<String> = match (asked.is_empty(), had_states.is_empty()) {
+            (false, _) => asked,
+            (true, false) => had_states,
+            (true, true) => spec.states.iter().map(|state| state.name.clone()).collect(),
         };
         if ask.frame.is_some() && ask.state.is_none() {
             return Err("say which state's frame to draw again, with its frame".to_owned());
