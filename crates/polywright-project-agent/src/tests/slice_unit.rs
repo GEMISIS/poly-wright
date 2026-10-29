@@ -1743,3 +1743,47 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
         "the code waits for the map"
     );
 }
+
+#[test]
+fn a_media_piece_whose_linked_media_landed_nothing_is_told_so() {
+    // The tile set's piece failed: the map is told no file is there, and
+    // isn't held to using one.
+    let (rig, _) = pond();
+    let mut designer = artist();
+    designer.id = "level-designer".to_string();
+    rig.store.inner.save_specialist(&designer).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    rig.backend.inner.on_models(Ok(models));
+    let mut record = approved(json!({
+        "summary": "s",
+        "items": [
+            {"kind": "tile-set", "item": "none"},
+            {"kind": "level", "item": "one",
+             "links": [{"name": "tileset", "items": ["tile-set/none"]}]}
+        ],
+        "media": [
+            {"item": "level/one", "slot": "map", "agent": "level-designer", "what": "A map."},
+            {"item": "tile-set/none", "slot": "tiles", "agent": "nobody", "what": "Tiles."}
+        ]
+    }));
+    record
+        .slice_done
+        .insert("slice_items".to_string(), "made 2 of 2 items".to_string());
+    record.slice_done.insert(
+        format!("{SLICE_PART}media_1"),
+        "failed: no model".to_string(),
+    );
+    let unit = unit(rig, Some(record.clone()));
+    built(&unit, &record);
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the map to start", &mut || !backend.started().is_empty());
+    let map = backend.started()[0].clone();
+    assert_eq!(map.title, "Slice: level/one");
+    let missing = format!(
+        "{}\n- tile-set/none's tiles: failed: no model",
+        crate::slice_landed::MISSING
+    );
+    assert!(map.instructions.contains(&missing), "{}", map.instructions);
+    let uses = crate::slice_build::USES_LANDED.to_string();
+    assert!(!map.acceptance.contains(&uses), "{:?}", map.acceptance);
+}
