@@ -297,6 +297,43 @@ fn the_log_lists_newest_first_and_reports_the_item_clicked() {
 }
 
 #[test]
+fn a_narrow_log_shows_each_entry_whole() {
+    // Live run 11's Playtest log, 260 points wide, read "Oct 29 10:30
+    // PolyWright created co...".
+    let entries = vec![entry(
+        1,
+        Mutation::CreateItem {
+            kind: "command".into(),
+            id: Some("playtest-pondside-level".into()),
+            fields: Map::new(),
+        },
+    )];
+    let harness = view_harness(
+        Log,
+        ViewBench::new(ModelSlice::Log { entries }),
+        egui::vec2(260.0, 300.0),
+    );
+    let texts: Vec<(String, bool)> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.elided)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().all(|(_, elided)| !elided),
+        "an entry was cut: {texts:?}"
+    );
+    let shown: String = texts.iter().map(|(text, _)| text.as_str()).collect();
+    assert!(
+        shown.contains("created command/playtest-pondside-level"),
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn an_empty_log_and_the_other_slices_say_so() {
     let harness = view_harness(
         Log,
