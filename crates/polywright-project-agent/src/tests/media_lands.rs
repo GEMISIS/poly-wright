@@ -361,7 +361,12 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
         MP3
     );
     assert!(!root.join("sounds/whispering-gate-theme-audio.wav").exists());
-    let summary = record.result.unwrap().summary;
+    let result = record.result.unwrap();
+    // The task's record of what the run handed back says what the file is
+    // too: live run 11's music task kept `audio/wav` for its MP3 there.
+    let mimes: Vec<&str> = result.outputs.iter().map(|o| o.mime.as_str()).collect();
+    assert_eq!(mimes, ["audio/mpeg"]);
+    let summary = result.summary;
     assert!(
         summary.contains(
             "Kept as sound/whispering-gate-theme: sounds/whispering-gate-theme-audio.mp3 \

@@ -216,6 +216,7 @@ impl Service {
         let (mut kept, mut landed, aimed) =
             self.land_outputs(&landing, &outputs, (&mut result.notes, &mut misnamed));
         result.summary = restated(&result.summary, &misnamed);
+        retyped(&mut result.outputs, &misnamed);
         // Fewer files than were asked for is said, never taken as done.
         if let Some(short) = short(plan, aimed) {
             result.notes.push(short.clone());
@@ -270,7 +271,7 @@ impl Service {
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
-        (notes, misnamed): (&mut Vec<String>, &mut Vec<(String, String)>),
+        (notes, misnamed): (&mut Vec<String>, &mut Vec<Misnamed>),
     ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
         let mut aimed = 0;
@@ -347,7 +348,11 @@ impl Service {
                 Ok(part) => {
                     let real = part.blob.mime_type.to_string();
                     if real != output.mime && !real.starts_with("image/") {
-                        misnamed.push((output.mime.clone(), real));
+                        misnamed.push(Misnamed {
+                            path: output.path.clone(),
+                            said: output.mime.clone(),
+                            real,
+                        });
                     }
                     if one {
                         item.parts.retain(|kept| kept.slot != slot);
@@ -527,18 +532,41 @@ impl Kept {
     }
 }
 
+/// A file the run handed back that was kept as another type than the run
+/// said it was.
+#[derive(Debug)]
+struct Misnamed {
+    /// The file, as the run handed it back.
+    path: String,
+    /// The type the run said it was.
+    said: String,
+    /// The type its bytes are.
+    real: String,
+}
+
 /// `summary`, what the run said, with each type in `misnamed` that a file
 /// was said to be, where it names a file (`(audio/wav, 724 KB)`), said as
 /// the type the file really is: live run 7's composer said "audio/wav"
 /// of the MP3 it made.
-fn restated(summary: &str, misnamed: &[(String, String)]) -> String {
+fn restated(summary: &str, misnamed: &[Misnamed]) -> String {
     let mut summary = summary.to_owned();
-    for (said, real) in misnamed {
+    for Misnamed { said, real, .. } in misnamed {
         for close in [",", ")"] {
             summary = summary.replace(&format!("({said}{close}"), &format!("({real}{close}"));
         }
     }
     summary
+}
+
+/// `outputs`, the files the run handed back as the task records them,
+/// each one in `misnamed` typed as what its bytes are: live run 11's music
+/// task kept `audio/wav` there for the MP3 it landed as `audio/mpeg`.
+fn retyped(outputs: &mut [RunOutput], misnamed: &[Misnamed]) {
+    for output in outputs {
+        if let Some(found) = misnamed.iter().find(|m| m.path == output.path) {
+            output.mime.clone_from(&found.real);
+        }
+    }
 }
 
 /// The type a file whose bytes are `real` is kept as in `key`'s `slot`,
