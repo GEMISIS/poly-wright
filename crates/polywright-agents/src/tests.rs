@@ -2158,6 +2158,45 @@ fn every_way_to_connect_fits_the_scouts_schema() {
 }
 
 #[test]
+fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a_pickup() {
+    // Live run 10's Level Designer: its intake looked up the items it was
+    // given, wrote its notes, then tried to make the layout until its 10
+    // turns ran out; its map held `flies_count: 5`, a copy of the level's
+    // own `flies`, which a tuned fly count never reached; the fly pickup
+    // was a tile a level could paint, and `water-top` filled the water.
+    let catalog = catalog();
+    let design = stages(&catalog.agent_creator.graph)
+        .iter()
+        .find(|stage| stage["name"] == "design")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a design stage");
+    for phrase in [
+        "already in `items` and `attachments`, so never look them up again",
+        "it makes none of the work's files",
+        "once its notes are written it ends its turn",
+        "at least 12 iterations",
+        "the item's own\nor another's",
+        "never `flies_count` in its map",
+        "never as a tile",
+        "never repeated\nthrough the body below it",
+    ] {
+        assert!(design.contains(phrase), "says {phrase:?}");
+    }
+    // The slice planner names no pickup a tile, and gives a deep surface
+    // a body tile.
+    let planner: String = stages(&catalog.slice_planner.graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .collect();
+    for phrase in [
+        "(a pickup, an enemy) is never a tile",
+        "(\"water-top\" and \"water\")",
+    ] {
+        assert!(planner.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
 fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let catalog = catalog();
     let creator = &catalog.agent_creator;
@@ -2355,6 +2394,59 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "its sections include \"Beyond the focus\"",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
+fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_run() {
+    // Live run 10's coder set `loop_mode = AudioStreamMP3.LOOP_FORWARD` (a
+    // WAV stream's property; an MP3 stream has `loop`), checked its work
+    // with a script that read the files, and reported the slice "bound
+    // and verified in Godot 4" with no Godot on the machine. Its review
+    // approved the call.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let prompt_of = |name: &str| {
+        stages(coder)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .unwrap_or_else(|| panic!("a {name} stage"))
+    };
+    for (stage, phrases) in [
+        (
+            "discover",
+            &[
+                "RUNS HERE:",
+                "never\nwrite or change a file here, through shell or otherwise",
+            ][..],
+        ),
+        (
+            "implement",
+            &[
+                "so confirm each one",
+                "proves the wiring, not that the engine accepts it",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "property or constant of another type",
+                "a check that reads the files is not a run",
+            ][..],
+        ),
+        (
+            "summary",
+            &[
+                "Never say the change is verified, working\nor playable",
+                "what was not run (`workflow`'s RUNS HERE",
+            ][..],
+        ),
+    ] {
+        let prompt = prompt_of(stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
     }
 }
 

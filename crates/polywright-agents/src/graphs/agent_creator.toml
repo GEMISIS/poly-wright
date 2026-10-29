@@ -681,7 +681,12 @@ each input region holds, when it may ask the user (only a deciding stage,
 only what the files and `task` cannot answer, every one-way door, and the
 two-way doors `autonomy` says to ask about; otherwise it decides and
 records the assumption), what this stage
-does and writes, and when it is done. A stage with a shell also says: shell
+does and writes, and when it is done. A stage that gathers before the work
+(an intake, a study) also says: the task's items and their files are
+already in `items` and `attachments`, so never look them up again; read
+only what they don't hold; it makes none of the work's files, which a later
+stage writes; and once its notes are written it ends its turn. Give such a
+stage at least 12 iterations. A stage with a shell also says: shell
 commands wait for the user to approve them, so learn from files, batch what
 you must run into one command line, say in one sentence what it runs and why
 just before each call, and if the user denies a command, never run it again
@@ -689,9 +694,15 @@ or get its effect another way. A stage that writes also says: create files
 with write_file and change them with edit_file, never through the shell;
 never touch .polywright/; do not commit, push or switch branches. A stage
 that writes a data file (a level, a map, a config) also says: refer to
-another item by its id and never copy its field values in (an enemy's
-speed or damage stays in the enemy's values file, which the game reads),
-so a value the user tunes lives in one place.
+another item by its id and never copy a field's value in, the item's own
+or another's (an enemy's speed stays in the enemy's values file, and a
+level's fly count in the level's, never `flies_count` in its map: the game
+reads the values file), so a value the user tunes lives in one place. A
+tile map paints only what a level is built of (ground, walls, water,
+scenery): a thing the game places, collects or moves (a pickup, an enemy)
+goes in the map's lists of where things start, never as a tile; and a top
+or edge tile (`water-top`) goes only along its edge, never repeated
+through the body below it.
 
 # An example
 For "check the game's 3D meshes for holes and flipped normals", which reads

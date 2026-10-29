@@ -50,8 +50,9 @@ pub fn tool_specs() -> Vec<Value> {
             "description": "Which models can handle one content type, for one stage. Answers \
                 that the type is text (any text model handles it: declare no model), that it \
                 is unknown (work out what it is and register it), or the models whose types \
-                fit, best first: each with whether it is connected, whether it is made for \
-                the purpose, and why. Never declare a model it marks unfit. Providers made \
+                fit, best first, the best few of each family: each with whether it is \
+                connected, whether it is made for the purpose, and why. Never declare a \
+                model it marks unfit. Providers made \
                 for the purpose that are not connected come last, to connect before use.",
             "inputSchema": {
                 "type": "object",
@@ -59,7 +60,8 @@ pub fn tool_specs() -> Vec<Value> {
                     "mime": {"type": "string", "description": "The type, type/subtype, or a family such as audio/*."},
                     "direction": {"type": "string", "enum": ["read", "write"], "description": "Whether the stage's model reads it or makes it."},
                     "purpose": {"type": "string", "description": "What the media is for when the stage makes it: one or two lowercase words joined by _, such as music, sound_effect, speech, sprite."},
-                    "needs_tools": {"type": "boolean", "description": "Whether the stage calls tools beyond handing its output back."}
+                    "needs_tools": {"type": "boolean", "description": "Whether the stage calls tools beyond handing its output back."},
+                    "family": {"type": "string", "description": "One family of models to list whole, by the first word of their names (such as gemini or gpt). Without it the answer lists the best few of each family, Muse first, and counts the rest."}
                 },
                 "required": ["mime", "direction"]
             }

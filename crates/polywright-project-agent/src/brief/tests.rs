@@ -13,7 +13,8 @@ fn gated_graph() -> Value {
     json!({
         "stages": [
             {"name": "plan"},
-            {"name": "draw", "mode": "output"},
+            {"name": "draw", "mode": "output",
+             "output": {"artifacts": [{"name": "frames", "mime_type": "image/*"}]}},
             {"name": "check"}
         ],
         "edges": [
@@ -63,6 +64,22 @@ fn edges_without_a_region_gate_or_into_other_stages_are_not() {
     ]);
     assert!(gated(&graph).is_empty());
     assert!(gated(&json!({})).is_empty());
+}
+
+#[test]
+fn an_edge_into_a_report_is_no_media_stage_s_gate() {
+    // Live run 10's Level Designer handed off to a report once its checks
+    // were in its notes: PolyWright took the notes for a media stage's
+    // brief, seeded them with its draft (so every gate on them was met
+    // before any stage wrote), and added a fallback saying the media stage
+    // runs on it.
+    let mut graph = gated_graph();
+    graph["stages"][1] = json!({"name": "draw", "mode": "output",
+        "output": {"format": "markdown", "instructions": "Report."}});
+    assert!(gated(&graph).is_empty());
+    // A stage that routes what it makes is a media stage, artifacts or not.
+    graph["stages"][1]["output_routing"] = json!({"image/*": "frames"});
+    assert_eq!(gated(&graph), [plan_to_draw()]);
 }
 
 #[test]

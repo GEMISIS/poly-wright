@@ -48,6 +48,11 @@ pub struct Query {
     /// Whether the stage calls tools, so its model must take them.
     #[serde(default)]
     pub needs_tools: bool,
+    /// One family of models to list whole (`gemini`, `gpt`), by the
+    /// first word of their names ([`family_of`]); none lists the best few
+    /// of every family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
 }
 
 /// One model that handles the type.
@@ -102,6 +107,9 @@ pub enum Answer {
         /// The purpose asked about, normalized.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         purpose: Option<String>,
+        /// The one family asked for, lowercase, when one was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        family: Option<String>,
         /// The models, ranked.
         candidates: Vec<Candidate>,
         /// The providers made for the purpose to connect before use.
@@ -277,8 +285,19 @@ pub fn find_models(
             b_key,
         ))
     });
+    let family = query
+        .family
+        .as_deref()
+        .map(|family| family.trim().to_ascii_lowercase())
+        .filter(|family| !family.is_empty());
     let candidates = fitting
         .iter()
+        .filter(|(_, _, model)| {
+            let name = resolve::bare_id(&model.model);
+            family
+                .as_ref()
+                .is_none_or(|family| family_of(name) == *family)
+        })
         .map(|(fitness, marked, model)| candidate(model, *fitness, *marked, purpose.as_deref()))
         .collect();
     let makers = purpose
@@ -302,6 +321,7 @@ pub fn find_models(
         mime,
         direction: query.direction,
         purpose,
+        family,
         candidates,
         makers,
     }
@@ -349,9 +369,61 @@ fn candidate(
     }
 }
 
-/// The most models whose provider isn't connected an answer lists in
-/// words ([`Answer::words`]); the rest are counted.
-pub const MAX_UNCONNECTED: usize = 8;
+/// The family of the model `name` (bare): the letters its name starts
+/// with, lowercase (`gemini` for `gemini-3-pro`, `qwen` for `qwen2.5-vl`),
+/// or its first word when it starts with none.
+pub fn family_of(name: &str) -> String {
+    let letters: String = name.chars().take_while(char::is_ascii_alphabetic).collect();
+    let word: String = name
+        .chars()
+        .take_while(|c| !matches!(c, '-' | '.' | '_' | ':'))
+        .collect();
+    match letters.is_empty() {
+        true => word,
+        false => letters,
+    }
+    .to_ascii_lowercase()
+}
+
+/// How many models of each family an answer lists in words, the best
+/// ([`Answer::words`]); the rest of the family are counted.
+pub const PER_FAMILY: usize = 3;
+
+/// How many families an answer lists in words, the best first; the rest
+/// are named and counted on one line.
+pub const MAX_FAMILIES: usize = 10;
+
+/// The most models one family asked for whole lists in words.
+pub const MAX_IN_FAMILY: usize = 40;
+
+/// `candidates`, best first, each name once (a model several providers
+/// serve is one name: a stage names it bare and Leviath picks the route),
+/// grouped by family ([`family_of`]) in the order of each family's best.
+fn by_family(candidates: &[Candidate]) -> Vec<(String, Vec<&Candidate>)> {
+    let mut families: Vec<(String, Vec<&Candidate>)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for candidate in candidates {
+        if !seen.insert(candidate.name.as_str()) {
+            continue;
+        }
+        let family = family_of(&candidate.name);
+        match families.iter_mut().find(|(known, _)| *known == family) {
+            Some((_, members)) => members.push(candidate),
+            None => families.push((family, vec![candidate])),
+        }
+    }
+    families
+}
+
+/// `candidate` as a line of an answer.
+fn line(candidate: &Candidate) -> String {
+    format!(
+        "- {} ({}): {}",
+        candidate.name,
+        candidate.route.provider,
+        candidate.reasons.join("; ")
+    )
+}
 
 impl Answer {
     /// The answer in words, for the agent that asked.
@@ -370,6 +442,7 @@ impl Answer {
                 mime,
                 direction,
                 purpose,
+                family,
                 candidates,
                 makers,
             } => {
@@ -381,34 +454,25 @@ impl Answer {
                     .as_deref()
                     .map(|purpose| format!(" for {purpose}"))
                     .unwrap_or_default();
-                let mut lines = vec![format!("Models that {verb} {mime}{what}, best first:")];
-                // Every connected model, and only the best few of those
-                // whose provider isn't: live run 9's answer for image/*
-                // listed 456 lines, mostly "connect bedrock to use", and
-                // the agent creator's review carried two copies of it.
-                let mut unconnected = 0;
-                for candidate in candidates {
-                    if !candidate.configured {
-                        unconnected += 1;
-                        if unconnected > MAX_UNCONNECTED {
-                            continue;
+                let families = by_family(candidates);
+                let mut lines = match family {
+                    Some(family) => {
+                        let mut lines = vec![format!(
+                            "Models of the {family} family that {verb} {mime}{what}, best first:"
+                        )];
+                        let members = families.iter().flat_map(|(_, members)| members);
+                        lines.extend(members.clone().take(MAX_IN_FAMILY).map(|c| line(c)));
+                        let more = members.count().saturating_sub(MAX_IN_FAMILY);
+                        if more > 0 {
+                            lines.push(format!("- and {more} more, not listed"));
                         }
+                        if candidates.is_empty() {
+                            lines.push(format!("- none in the {family} family"));
+                        }
+                        lines
                     }
-                    lines.push(format!(
-                        "- {} ({}): {}",
-                        candidate.name,
-                        candidate.route.provider,
-                        candidate.reasons.join("; ")
-                    ));
-                }
-                if let Some(more) = unconnected.checked_sub(MAX_UNCONNECTED).filter(|n| *n > 0) {
-                    lines.push(format!(
-                        "- and {more} more whose providers aren't connected, not listed"
-                    ));
-                }
-                if candidates.is_empty() {
-                    lines.push("- none PolyWright knows of".to_string());
-                }
+                    None => everyone((verb, mime, &what), &families),
+                };
                 if !makers.is_empty() {
                     lines.push("Providers made for it that are not connected:".to_string());
                 }
@@ -427,6 +491,54 @@ impl Answer {
             }
         }
     }
+}
+
+/// The lines of an answer for no one family: the best [`PER_FAMILY`] of
+/// each of the first [`MAX_FAMILIES`] `families`, then the rest counted.
+/// Live run 9's answer for image/* ran to 456 lines and run 10's for
+/// reading image/* to 22,634 characters: every connected model, many twice,
+/// once per provider serving it.
+fn everyone(
+    (verb, mime, what): (&str, &str, &str),
+    families: &[(String, Vec<&Candidate>)],
+) -> Vec<String> {
+    let models: usize = families.iter().map(|(_, members)| members.len()).sum();
+    let mut lines = vec![format!(
+        "Models that {verb} {mime}{what}, best first: {models} in {} families, the best \
+         {PER_FAMILY} of each listed:",
+        families.len()
+    )];
+    let mut unlisted = Vec::new();
+    for (family, members) in families.iter().take(MAX_FAMILIES) {
+        lines.extend(members.iter().take(PER_FAMILY).map(|c| line(c)));
+        if members.len() > PER_FAMILY {
+            unlisted.push(format!("{} more {family}", members.len() - PER_FAMILY));
+        }
+    }
+    if !unlisted.is_empty() {
+        lines.push(format!("Not listed: {}.", unlisted.join(", ")));
+    }
+    let rest: Vec<String> = families
+        .iter()
+        .skip(MAX_FAMILIES)
+        .map(|(family, members)| format!("{family} ({})", members.len()))
+        .collect();
+    if !rest.is_empty() {
+        lines.push(format!(
+            "{} more families: {}.",
+            rest.len(),
+            rest.join(", ")
+        ));
+    }
+    if families.is_empty() {
+        lines.push("- none PolyWright knows of".to_string());
+    }
+    if !unlisted.is_empty() || !rest.is_empty() {
+        lines.push(
+            r#"Ask again with "family" (such as "gemini") to list one family whole."#.to_string(),
+        );
+    }
+    lines
 }
 
 #[cfg(test)]

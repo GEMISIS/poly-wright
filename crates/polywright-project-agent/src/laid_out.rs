@@ -46,7 +46,8 @@ impl Service {
     /// Attach each file `record`'s task wrote at an item's layout path to
     /// that item, in its workspace, before the workspace's changes are
     /// read. Nothing happens unless the task succeeded; anything that goes
-    /// wrong is a note on `result`.
+    /// wrong is a note on `result`, as is a data file it wrote that copies
+    /// an item's field ([`crate::copies`]).
     pub(crate) fn keep_laid_out_files(
         &self,
         record: &TaskRecord,
@@ -166,6 +167,12 @@ impl Service {
                 result.notes.push(problem);
             }
         }
+        // With the files placed, each data file it wrote that copies an
+        // item's field is said ([`crate::copies`]).
+        let items = crate::place::overlaid(self.store.as_ref(), &store, &staged);
+        let items = items.unwrap_or_default();
+        let copied = crate::copies::copies(&workspace.dir, &written, &items);
+        result.notes.extend(copied);
     }
 }
 

@@ -56,6 +56,7 @@ mod context;
 pub mod context_mcp;
 mod context_regions;
 mod conversation;
+mod copies;
 mod creator;
 mod data_parts;
 mod declared;

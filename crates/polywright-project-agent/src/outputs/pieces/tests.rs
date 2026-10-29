@@ -323,6 +323,49 @@ fn a_piece_drawn_as_a_sheet_of_pieces_is_not_kept() {
     assert_eq!(tile_names(&dir), Some(serde_json::json!(["grass"])));
 }
 
+/// Packed earth edge to edge, its pebbles strewn in rows, as live run
+/// 10's dirt tile came back: a single texture, whose pebbles stand apart
+/// once its earth is taken for a background.
+fn pebbled_dirt() -> Vec<u8> {
+    let picture = image::RgbaImage::from_fn(160, 160, |x, y| {
+        let pebble = (5..15).contains(&(x % 20)) && (5..15).contains(&(y % 20));
+        match pebble {
+            true => image::Rgba([235, 225, 190, 255]),
+            false => image::Rgba([170, 100, 40, 255]),
+        }
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn a_fill_is_never_taken_for_a_sheet() {
+    // Live run 10's dirt: one texture of earth and pebbles, refused as "a
+    // sheet of 32 pictures". The plan called it a fill: a surface edge to
+    // edge is one piece, whatever its pattern.
+    let picture = image::load_from_memory(&pebbled_dirt()).unwrap();
+    assert!(
+        cutout::sheet(&picture).is_some(),
+        "the look-alike reads as one"
+    );
+    let (unit, dir) = rig();
+    let backend = &unit.rig.backend.inner;
+    for said in [
+        "grass: fill. Grass",
+        "dirt: fill. Packed earth with pebbles",
+    ] {
+        backend.on_run_region(Ok(Some(said.to_owned())));
+    }
+    stage(&dir, &[("1.png", drawn(64)), ("2.png", pebbled_dirt())]);
+    let mut asked = job(&[], false);
+    asked.pieces.truncate(2);
+    let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(dir.join("art/tiles/pond-tiles-2.png").exists());
+    assert_eq!(tile_names(&dir), Some(serde_json::json!(["grass", "dirt"])));
+}
+
 fn record(job: PiecesJob) -> TaskRecord {
     let plan = ItemPlan {
         agent: "sprite-artist".to_string(),

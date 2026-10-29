@@ -127,7 +127,12 @@ anything: PolyWright shows them the plan and its cost.
    zeros. A tile set's item names its tiles in order in a `tile_names`
    field (short names such as "grass-top"): each tile is drawn and labelled
    by its name, a level's tile map names its cells by them, and its tiles'
-   media has one unit per name. Links go to items made before them. A data part of an item
+   media has one unit per name. A tile is what a level is built of
+   (ground, walls, water, scenery): a thing the game places, collects or
+   moves (a pickup, an enemy) is never a tile, but an item or picture of
+   its own that a level lists where it starts. A surface a level fills
+   deeper than one tile takes a tile for its body beside its top
+   ("water-top" and "water"). Links go to items made before them. A data part of an item
    (JSON or text, such as a level's tile map) that an agent in `kinds`
    makes is a piece of media for that agent (a level's layout for the
    level designer), with "every cell filled" in what it makes. Only a short

@@ -10,7 +10,8 @@
 //! item's names for its pieces ([`TILE_NAMES`]) follow. A planned piece
 //! that wasn't drawn is said, and the task is short, never taken as done;
 //! so is one drawn as a sheet of several pictures ([`cutout::sheet`]),
-//! which is never kept.
+//! which is never kept (a fill, a surface edge to edge, is never taken
+//! for one: its pattern is its own).
 //!
 //! **Names.** The set then names its files in their order, as its
 //! [`TILE_NAMES`] field, whatever named them before: a piece drawn goes by
@@ -35,7 +36,7 @@ use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::pieces::{
-    Piece, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
+    Piece, PieceShape, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
 };
 use serde_json::{Value, json};
 
@@ -104,8 +105,12 @@ impl crate::service::Service {
         };
         for (piece, bytes) in drawn {
             let called = PiecesJob::called(piece);
-            let several = image::load_from_memory(&bytes)
-                .ok()
+            let shape = said(piece).as_deref().and_then(shape_in);
+            // A fill is a surface edge to edge: its pattern (live run 10's
+            // dirt, pebbles strewn in rows) is never a sheet of pictures.
+            let several = (shape != Some(PieceShape::Fill))
+                .then(|| image::load_from_memory(&bytes).ok())
+                .flatten()
                 .and_then(|picture| cutout::sheet(&picture));
             if let Some(count) = several {
                 notes.push(format!(
@@ -115,7 +120,6 @@ impl crate::service::Service {
                 continue;
             }
             let to = kept_as(&piece.path);
-            let shape = said(piece).as_deref().and_then(shape_in);
             let fitted = match &spec {
                 Some(spec) => piece_to_fit(&bytes, spec, (shape, &to)),
                 None => redraw(&bytes, &to),

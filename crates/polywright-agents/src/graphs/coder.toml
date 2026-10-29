@@ -247,8 +247,10 @@ Fill the gaps with list_dir and read_file: the build and test commands are
 usually in a manifest (package.json scripts, Cargo.toml, pyproject.toml), a
 Makefile, a CI workflow or the README. Use shell here only when the files
 cannot tell you, at most once, read-only (e.g. `cargo test -- --list`,
-`pytest --collect-only -q`). Change nothing. Spend your few iterations on the
-area the task touches, not a full tour.
+`pytest --collect-only -q`, `command -v <tool>`). Change nothing: never
+write or change a file here, through shell or otherwise; the implement
+stage makes the change. Spend your few iterations on the area the task
+touches, not a full tour.
 
 Write `discovery` (context_write) covering:
 - language, build system, and how to build
@@ -256,6 +258,10 @@ Write `discovery` (context_write) covering:
   SINGLE test or file
 - the directory layout and where the code for this task lives
 - conventions worth obeying that `conventions` does not already state
+- whether the tools that build and run the project (its engine, compiler,
+  interpreter or runtime) are on this machine: `project` or the README may
+  say a tool is not installed; otherwise check the one that matters with
+  the one read-only command above
 
 Then classify the project into one tier and write `workflow` (context_write):
 - TIER 1: no tests, nothing to verify against. The plan must build the
@@ -265,6 +271,10 @@ Then classify the project into one tier and write `workflow` (context_write):
 - TIER 3: a rich suite. Name the subset to run per change and the full-suite
   command for the final pass.
 
+Before them, `workflow` holds one line on what can run here:
+  RUNS HERE: <the tools that build and run it, found or not; when one is
+  missing, what that leaves unchecked: the app itself never runs, so a
+  check of its files proves how they are wired, not that they work>
 `workflow` must end with three literal lines the later stages execute:
   BASELINE: <command to run BEFORE any edit>
   VERIFY: <command to re-run after a change>
@@ -466,6 +476,16 @@ then take the `blocked` edge so the summary asks the user.
   edit_file, and keep any Mermaid diagram in it valid. The same goes for the
   project's own docs (its README): when your change makes a line of one
   wrong (a file it calls a placeholder, a status, how to run it), fix it.
+  Never write in them that it was verified, works or is playable unless a
+  run of the app showed it.
+- The calls you make into an engine or library (a type, its property, its
+  constant, a function's arguments): when `workflow`'s RUNS HERE says the
+  app can't run here, nothing will catch a wrong one, so confirm each one
+  you use against what this machine holds: the project's own working code,
+  the library's source, docs or type stubs on disk. Never take a property
+  from a type it doesn't belong to because a sibling has it. Record in
+  `decisions` each call nothing here confirms. A check script that reads
+  the files proves the wiring, not that the engine accepts it.
 - A value `task` lists with a unit means what its unit says: a height in px
   is how high, so work a jump's speed out from it; never use the number as
   a value of another unit.
@@ -602,6 +622,13 @@ check:
   placed or spawned, not only a total shown), read from its item's values
   file, and no other data file holds a copy of it: search the data files
   for each value's field name.
+- Engine and library calls: each type, property, constant and function is
+  one the project's working code, the library's source or docs on disk, or
+  a command that ran it confirms. A property or constant of another type
+  (one a sibling type has) is NEEDS CHANGES; a call nothing here confirms,
+  name as unconfirmed in your verdict.
+- Docs and the change's own claims: nothing says it was verified, works or
+  is playable that no run showed.
 - Edge cases, error handling, conventions, and obvious security problems.
 
 Re-run the tests with shell, once, as `workflow`'s VERIFY command writes it:
@@ -610,7 +637,8 @@ approve it, so say in one sentence what it runs and why just before the call,
 and run nothing else you do not need. If the user denies it, do not run it
 again or get its effect another way: review the code without it, and say in
 your verdict that the tests were not re-run. Don't approve on an unverified
-claim. Anything that passed in `baseline` and fails now is a regression and
+claim. When `workflow`'s RUNS HERE says the app can't run here, say what was
+not run in your verdict: a check that reads the files is not a run. Anything that passed in `baseline` and fails now is a regression and
 is grounds for NEEDS CHANGES on its own. If `error_report` says implement hit
 its iteration cap, assume the work is incomplete and check every DONE WHEN
 criterion.
@@ -776,11 +804,15 @@ They will see the diff; what they cannot see is what you ran and decided.
 4. Beyond the focus: what you changed outside `focus`, and why the task
    needed it, one line each; "Nothing." when you stayed within it.
 5. Caveats: details you decided (`decisions`), anything you could not verify,
-   and loose ends.
+   what was not run (`workflow`'s RUNS HERE: the app, its engine), each call
+   nothing here confirmed, and loose ends.
 
 If `blockers` holds anything, lead with "Blocked:" and that decision instead,
 and say that you changed nothing, or what you did change. Never claim a test
-passed that you did not see pass. Do not paste the code.
+passed that you did not see pass. Never say the change is verified, working
+or playable in a tool that did not run it (an engine, a browser, a device):
+name the checks that ran and what they cover; a script that reads the files
+proves how they are wired. Do not paste the code.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

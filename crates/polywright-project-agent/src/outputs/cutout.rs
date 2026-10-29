@@ -20,6 +20,7 @@
 //! out of its color and its opacity.
 
 use image::imageops::FilterType;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -424,6 +425,32 @@ fn peel(pixels: &RgbaImage, bands: Bands) -> Peeled {
     }
 }
 
+/// The middle of a picture over this, in area, is the least of it that a
+/// band's color cleared from the border in reaches for the color to be
+/// the picture's pattern, not a frame ([`patterned`]): a hundredth.
+const PATTERN_SHARE: usize = 100;
+
+/// Whether `color`, a band round `pixels`, is its pattern: cleared from
+/// its border in, it reaches at least [`PATTERN_SHARE`] of the middle
+/// (the box half its width and height about its center). A frame or a
+/// margin runs round a tile; live run 10's stone wall had mortar along
+/// its top and left that ran on between its stones, and clearing it from
+/// the border took all of it, leaving a flat grey tile.
+fn patterned(pixels: &RgbaImage, color: Color) -> bool {
+    let mut cleared = pixels.clone();
+    clear_border(&mut cleared, &[color]);
+    let (width, height) = pixels.dimensions();
+    let middle = |x: u32, y: u32| {
+        (width / 4..width * 3 / 4).contains(&x) && (height / 4..height * 3 / 4).contains(&y)
+    };
+    let reached = cleared
+        .enumerate_pixels()
+        .filter(|&(x, y, pixel)| middle(x, y) && pixel[3] == 0 && pixels.get_pixel(x, y)[3] > 0)
+        .count();
+    let area = ((width / 2) * (height / 2)) as usize;
+    reached * PATTERN_SHARE >= area.max(1)
+}
+
 /// The tile an opaque `pixels` holds, cut out of the margin or frame it
 /// was drawn in, when it was: what is left of the bands round it clear, so
 /// a pixel-art scale reads none of them ([`majority`]) and the tile's own
@@ -464,7 +491,9 @@ fn fill_frame(pixels: &RgbaImage) -> Option<Framed> {
 
 /// What is inside the bands round `pixels`, peeled at `share` ([`peel`]),
 /// what of their colors it holds from its border in cleared, cut to what
-/// is left; `None` when no band runs round it, or nothing is left.
+/// is left; `None` when no band runs round it, when every band to clear
+/// is its pattern ([`patterned`]), or when nothing is left. A band that
+/// is its pattern is never cleared.
 fn inside(pixels: &RgbaImage, bands: Bands) -> Option<Framed> {
     let peeled = peel(pixels, bands);
     if peeled.colors.is_empty() {
@@ -473,7 +502,16 @@ fn inside(pixels: &RgbaImage, bands: Bands) -> Option<Framed> {
     let (left, top, right, bottom) = peeled.at;
     let mut inside =
         image::imageops::crop_imm(pixels, left, top, right - left, bottom - top).to_image();
-    clear_border(&mut inside, &peeled.clearing());
+    let clearing = peeled.clearing();
+    let framing: Vec<Color> = clearing
+        .iter()
+        .copied()
+        .filter(|&color| !patterned(&inside, color))
+        .collect();
+    if framing.is_empty() && !clearing.is_empty() {
+        return None;
+    }
+    clear_border(&mut inside, &framing);
     bounds(&inside).map(|at| {
         let tile = image::imageops::crop_imm(&inside, at.0, at.1, at.2, at.3).to_image();
         (tile, (left + at.0, top + at.1, at.2, at.3))
@@ -894,15 +932,122 @@ fn bands(drawn: &[bool]) -> Vec<Range<usize>> {
 /// scaled down ([`majority`]).
 const ART_BUCKET: u8 = 24;
 
+/// Two shades of a pixel-art picture whose means are within this of each
+/// other in every channel are one ([`shades`]).
+const SAME_SHADE: i32 = 16;
+
+/// The least share of a pixel's square, over this, a dark line through
+/// a surface needs to be kept in place of the surface ([`majority`]): a
+/// fifth.
+const LINE_SHARE: u64 = 5;
+
+/// The least share of a pixel's square, over this, a light line through a
+/// surface needs to be kept in place of the surface ([`majority`]): a
+/// third. A highlight is as thin as a line, and keeping each would speckle
+/// a wall; a band of foam along water's top is broader.
+const LIGHT_SHARE: u64 = 3;
+
+/// How much darker or lighter (in luma, from 0 to 255) a line is than the
+/// surface it runs through, at least, for it to be kept ([`majority`]).
+const LINE_CONTRAST: i64 = 40;
+
+/// The luma of `color`, from 0 to 255.
+fn luma(color: [u8; 3]) -> i64 {
+    let [r, g, b] = color.map(i64::from);
+    (299 * r + 587 * g + 114 * b) / 1000
+}
+
+/// How many pixels, and the sums of their red, green and blue.
+type Tally = (u64, [u64; 3]);
+
+/// The shades of a pixel-art picture ([`shades`]).
+struct Shades {
+    /// Each shade's color.
+    colors: Vec<[u8; 3]>,
+    /// The shade each bucket of [`ART_BUCKET`] is.
+    of: HashMap<[u8; 3], usize>,
+    /// The shade most of the picture is: its surface.
+    surface: usize,
+}
+
+/// The shades of the solid pixels of `pixels`: colors counted in buckets
+/// of [`ART_BUCKET`], the most common first, a bucket whose mean is within
+/// [`SAME_SHADE`] of a shade's in every channel taken as that shade; each
+/// shade the mean color of its pixels.
+fn shades(pixels: &RgbaImage) -> Shades {
+    let mut buckets: HashMap<[u8; 3], Tally> = HashMap::new();
+    for pixel in pixels.pixels().filter(|pixel| pixel[3] >= SOLID) {
+        let (count, sum) = buckets.entry(bucket(pixel)).or_default();
+        *count += 1;
+        for (total, channel) in sum.iter_mut().zip([0, 1, 2]) {
+            *total += u64::from(pixel[channel]);
+        }
+    }
+    let mut ordered: Vec<([u8; 3], Tally)> = buckets.into_iter().collect();
+    ordered.sort_by(|(a, (a_count, _)), (b, (b_count, _))| b_count.cmp(a_count).then(a.cmp(b)));
+    let mean = |count: u64, sum: [u64; 3]| sum.map(|total| ((total + count / 2) / count) as u8);
+    let mut found: Vec<Tally> = Vec::new();
+    let mut of = HashMap::new();
+    for (key, (count, sum)) in ordered {
+        let color = mean(count, sum).map(i32::from);
+        let same = |(kept, total): &Tally| {
+            let kept = mean(*kept, *total).map(i32::from);
+            (0..3).all(|channel| (kept[channel] - color[channel]).abs() <= SAME_SHADE)
+        };
+        let at = found.iter().position(same).unwrap_or_else(|| {
+            found.push((0, [0; 3]));
+            found.len() - 1
+        });
+        let (kept, total) = &mut found[at];
+        *kept += count;
+        for (into, add) in total.iter_mut().zip(sum) {
+            *into += add;
+        }
+        of.insert(key, at);
+    }
+    let surface = (0..found.len())
+        .max_by_key(|&at| found[at].0)
+        .unwrap_or_default();
+    let colors = found
+        .into_iter()
+        .map(|(count, sum)| mean(count, sum))
+        .collect();
+    Shades {
+        colors,
+        of,
+        surface,
+    }
+}
+
+/// The bucket of [`ART_BUCKET`] `pixel`'s color falls in.
+fn bucket(pixel: &Rgba<u8>) -> [u8; 3] {
+    [0, 1, 2].map(|channel| pixel[channel] / ART_BUCKET)
+}
+
 /// `pixels` scaled to `size` as pixel art: each pixel is what most of its
-/// square of `pixels` is, see-through or a color (counted in buckets of
-/// [`ART_BUCKET`], and given as the mean of the bucket that wins), never a
-/// mix. A model draws pixel art large, each of its pixels a square of many,
-/// with a band where the subject meets the background blended into it: a
-/// pixel taken from one point of each square (nearest) sometimes landed on
-/// that band, and live run 7's leaf tile kept nine dark purple pixels of
-/// outline blended with the magenta key.
-fn majority(pixels: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
+/// square of `pixels` is, see-through or a shade ([`shades`]), never a
+/// mix. A model draws pixel art large, each of its pixels a square of
+/// many, with a band where the subject meets the background blended into
+/// it: a pixel taken from one point of each square (nearest) sometimes
+/// landed on that band, and live run 7's leaf tile kept nine dark purple
+/// pixels of outline blended with the magenta key.
+///
+/// It also draws finer than the size it is kept at: live run 10's stone
+/// wall, its mortar a third of a pixel of its 16 wide, came out a flat
+/// grey, the mortar never most of a square, in seven grey shades a little
+/// apart, each pixel the mean of its own square's colors. So a shade is
+/// one color through the picture, and with `lines` (a surface drawn edge
+/// to edge, not a cut-out subject, whose small light features a dark
+/// outline round them would swallow) a square most of which is the
+/// picture's surface is a line through it instead when a shade at least
+/// [`LINE_CONTRAST`] darker holds at least [`LINE_SHARE`] of it, or one as
+/// much lighter at least [`LIGHT_SHARE`] (the one that stands out most, by
+/// contrast and area, when several do): the mortar of a wall, the foam
+/// along water's top. Detail on what is not the surface (a tuft of grass)
+/// keeps what most of its square is, as does a cut-out subject's.
+fn majority(pixels: &RgbaImage, (width, height): (u32, u32), lines: bool) -> RgbaImage {
+    let shades = shades(pixels);
+    let colors = &shades.colors;
     let (source_width, source_height) = pixels.dimensions();
     let span = |at: u32, of: u32, from: u32| {
         let start = u64::from(at) * u64::from(from) / u64::from(of);
@@ -910,31 +1055,40 @@ fn majority(pixels: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
         (start as u32)..(end as u32).max(start as u32 + 1).min(from)
     };
     RgbaImage::from_fn(width, height, |x, y| {
-        let mut counts: Vec<(Option<[u8; 3]>, u64, [u64; 3])> = Vec::new();
+        let mut counts: Vec<(Option<usize>, u64)> = Vec::new();
+        let mut all = 0;
         for sy in span(y, height, source_height) {
             for sx in span(x, width, source_width) {
                 let pixel = pixels.get_pixel(sx, sy);
-                let key = (pixel[3] >= SOLID).then(|| [0, 1, 2].map(|c| pixel[c] / ART_BUCKET));
-                let rgb = [0, 1, 2].map(|c| u64::from(pixel[c]));
-                match counts.iter_mut().find(|(known, _, _)| *known == key) {
-                    Some((_, count, sum)) => {
-                        *count += 1;
-                        for (total, channel) in sum.iter_mut().zip(rgb) {
-                            *total += channel;
-                        }
-                    }
-                    None => counts.push((key, 1, rgb)),
+                let shade = (pixel[3] >= SOLID).then(|| shades.of[&bucket(pixel)]);
+                all += 1;
+                match counts.iter_mut().find(|(known, _)| *known == shade) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((shade, 1)),
                 }
             }
         }
-        let won = counts.iter().max_by_key(|(_, count, _)| *count);
-        match won {
-            Some((Some(_), count, sum)) => {
-                let [r, g, b] = sum.map(|total| (total / count) as u8);
-                Rgba([r, g, b, 255])
-            }
-            _ => Rgba([0, 0, 0, 0]),
-        }
+        let won = counts
+            .iter()
+            .max_by_key(|(_, count)| *count)
+            .and_then(|(shade, _)| *shade);
+        let Some(won) = won else {
+            return Rgba([0, 0, 0, 0]);
+        };
+        let darker = |shade: usize| luma(colors[won]) - luma(colors[shade]);
+        let stands_out = |shade: usize, count: u64| match darker(shade) {
+            dark if dark >= LINE_CONTRAST => count * LINE_SHARE >= all,
+            light if -light >= LINE_CONTRAST => count * LIGHT_SHARE >= all,
+            _ => false,
+        };
+        let line = counts
+            .iter()
+            .filter(|_| lines && won == shades.surface)
+            .filter_map(|&(shade, count)| Some((shade?, count)))
+            .filter(|&(shade, count)| stands_out(shade, count))
+            .max_by_key(|&(shade, count)| darker(shade).abs() * count as i64);
+        let [r, g, b] = colors[line.map_or(won, |(shade, _)| shade)];
+        Rgba([r, g, b, 255])
     })
 }
 
@@ -958,7 +1112,7 @@ fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
         false => (width, height),
     };
     let resized = match spec.pixel_art {
-        true => majority(pixels, (fit_width, fit_height)),
+        true => majority(pixels, (fit_width, fit_height), !spec.alpha),
         false => image::imageops::resize(pixels, fit_width, fit_height, FilterType::Lanczos3),
     };
     let mut canvas = RgbaImage::new(width, height);

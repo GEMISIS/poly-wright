@@ -108,6 +108,7 @@ pub(crate) fn media_fallbacks(
             direction: Direction::Write,
             purpose: Some(purpose.to_string()),
             needs_tools: false,
+            family: None,
         };
         let Answer::Candidates { candidates, .. } =
             find_models(&query, catalog, &unfit.unfit, registry)

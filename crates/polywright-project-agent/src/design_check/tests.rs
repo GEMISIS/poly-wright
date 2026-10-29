@@ -10,7 +10,11 @@ use crate::tests::support::*;
 
 fn asked() -> DesignAsk {
     let args = serde_json::from_value(creating(true, Vec::new())).unwrap();
-    (args, None)
+    DesignAsk {
+        args,
+        id: None,
+        said: "Check my meshes".to_owned(),
+    }
 }
 
 fn validated(rig: &Rig) -> usize {
@@ -83,18 +87,54 @@ fn a_definition_followed_by_stray_text_passes_and_a_broken_one_is_still_refused(
             .check_design(&asked(), &format!("{design}{after}"));
         assert_eq!(verdict, json!({"ok": true}), "{after:?}");
     }
-    let (args, id) = asked();
+    let asked = asked();
     let drafted = unit
         .service
-        .drafted(&args, id.as_deref(), &format!("{design}}}"));
+        .drafted(&asked.args, None, &format!("{design}}}"), &asked.said);
     assert!(drafted.is_ok());
     // A value cut short is broken, whatever follows.
     let cut: String = design.chars().take(design.len() / 2).collect();
-    let verdict = unit.service.check_design(&asked(), &format!("{cut}\n```"));
+    let verdict = unit.service.check_design(&asked, &format!("{cut}\n```"));
     let reason = verdict["reason"].as_str().unwrap();
     assert!(
         reason.contains("is not a specialist definition"),
         "{reason}"
+    );
+}
+
+#[test]
+fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
+    // Live run 10: the Project Creator's reason for the Composer named
+    // lyria-3-clip-preview, and the design kept it "because you asked for
+    // it". The user never named a model.
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig
+        .backend
+        .inner
+        .on_models(Ok(vec![crate::tests::kinds::muse()]));
+    let mut design: serde_json::Value =
+        serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
+    design["graph"]["stages"][0]["model"] =
+        json!({"models": [{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]});
+    let design = design.to_string();
+    let mut asked = asked();
+    asked.args.purpose = "Check the game's meshes for holes, on gpt-5.5".to_owned();
+    let verdict = unit.service.check_design(&asked, &design);
+    assert_eq!(verdict["ok"], false, "{verdict}");
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(reason.contains("Stage 'inspect' names gpt-5.5"), "{reason}");
+    // The user's own words do.
+    asked.said = "Check my meshes, on GPT-5.5 please".to_owned();
+    let verdict = unit.service.check_design(&asked, &design);
+    assert_eq!(verdict, json!({"ok": true}));
+    let drafted = unit
+        .service
+        .drafted(&asked.args, None, &design, &asked.said)
+        .map(Design::by_creator)
+        .unwrap_or_else(|_| panic!("the design is read"));
+    assert_eq!(
+        drafted.specialist.model_reason,
+        "PolyWright kept gpt-5.5 on the inspect stage: you asked for it."
     );
 }
 
@@ -191,10 +231,10 @@ fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
         "produces": agent.produces,
         "graph": agent.graph,
     });
-    let (args, id) = asked();
+    let asked = asked();
     let drafted = unit
         .service
-        .drafted(&args, id.as_deref(), &design.to_string())
+        .drafted(&asked.args, None, &design.to_string(), &asked.said)
         .unwrap_or_else(|_| panic!("the design is read"));
     let edges = drafted.specialist.graph["edges"]
         .as_array()

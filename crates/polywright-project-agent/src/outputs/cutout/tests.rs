@@ -610,3 +610,118 @@ fn a_pocket_of_background_is_cleared_and_a_speck_of_its_color_stays() {
         "the speck is the subject's"
     );
 }
+
+/// A wall of grey stones mottled in shades a little apart, drawn ten
+/// times its 16 pixels: dark mortar four of its pixels wide runs along
+/// row 1 and down column 5 of the 16 (the 40% of each that a pixel of
+/// the 16 holds), as live run 10's stone tile was drawn.
+fn brick_wall() -> RgbaImage {
+    RgbaImage::from_fn(160, 160, |x, y| {
+        let mortar = (12..16).contains(&y) || (52..56).contains(&x);
+        let shade = ((x * 7 + y * 13) % 19) as u8;
+        match mortar {
+            true => Rgba([30, 28, 20, 255]),
+            false => Rgba([100 + shade, 96 + shade, 90 + shade, 255]),
+        }
+    })
+}
+
+#[test]
+fn pixel_art_scaled_down_keeps_its_dark_lines_and_one_color_per_shade() {
+    // Live run 10's stone came out flat grey in seven near-identical
+    // colors: each pixel was what most of its square was, so mortar a
+    // third or more of a square never won one, and each kept the mean of
+    // its own square's bucket.
+    let scaled = majority(&brick_wall(), (16, 16), true);
+    let dark = Rgba([30, 28, 20, 255]);
+    for x in 0..16 {
+        assert_eq!(scaled.get_pixel(x, 1), &dark, "mortar along row 1 at {x}");
+    }
+    for y in 0..16 {
+        assert_eq!(scaled.get_pixel(5, y), &dark, "mortar down column 5 at {y}");
+    }
+    assert_ne!(scaled.get_pixel(0, 0), &dark, "a stone stays a stone");
+    assert_eq!(scaled.get_pixel(0, 2), scaled.get_pixel(0, 0));
+    let colors: std::collections::HashSet<[u8; 4]> = scaled.pixels().map(|p| p.0).collect();
+    assert_eq!(colors.len(), 2, "stone and mortar: {colors:?}");
+    // A cut-out subject keeps what most of each square is: an outline
+    // round a small light feature would swallow it.
+    let subject = majority(&brick_wall(), (16, 16), false);
+    assert_ne!(subject.get_pixel(0, 1), &dark);
+    assert_eq!(
+        subject.get_pixel(5, 1),
+        &dark,
+        "where it is most of a square"
+    );
+}
+
+#[test]
+fn a_light_band_on_a_surface_is_kept_when_broad_and_a_thin_one_is_not() {
+    // Live run 10's water-top: foam along its top, a third and more of
+    // the pixels of the top row. A highlight a fifth of a square is not.
+    let foam = Rgba([240, 235, 200, 255]);
+    let water = RgbaImage::from_fn(160, 160, |x, y| match (y < 4, (40..42).contains(&x)) {
+        (true, _) | (_, true) => foam,
+        _ => Rgba([20, 140, 170, 255]),
+    });
+    let scaled = majority(&water, (16, 16), true);
+    assert_eq!(scaled.get_pixel(0, 0), &foam, "the band along the top");
+    assert_ne!(
+        scaled.get_pixel(4, 8),
+        &foam,
+        "the thin line down the middle"
+    );
+    // A shade too near the surface's is no line, however broad.
+    let mut near = water.clone();
+    for (x, y) in (60..64).flat_map(|x| (60..70).map(move |y| (x, y))) {
+        near.put_pixel(x, y, Rgba([60, 150, 150, 255]));
+    }
+    assert_eq!(
+        majority(&near, (16, 16), true).get_pixel(6, 6).0,
+        [20, 140, 170, 255]
+    );
+}
+
+#[test]
+fn a_fill_whose_pattern_runs_to_its_border_keeps_it() {
+    // Live run 10's stone: mortar ran along its top and left as it ran
+    // between its stones, so it was taken for an outline round the tile,
+    // cleared from the border in (the whole network of it), and the holes
+    // filled with stone: a flat grey tile.
+    let mortar = Rgba([30, 28, 20, 255]);
+    let wall = RgbaImage::from_fn(160, 160, |x, y| match x % 40 < 4 || y % 40 < 4 {
+        true => mortar,
+        false => Rgba([110, 100, 95, 255]),
+    });
+    let fitted = fit_piece(
+        &DynamicImage::ImageRgba8(wall),
+        &spec(Some("16x16"), false, true),
+        (Some(PieceShape::Fill), true),
+    )
+    .unwrap()
+    .to_rgba8();
+    for at in 0..16 {
+        assert_eq!(fitted.get_pixel(at, 4), &mortar, "along row 4 at {at}");
+        assert_eq!(fitted.get_pixel(8, at), &mortar, "down column 8 at {at}");
+    }
+    assert_ne!(fitted.get_pixel(6, 6), &mortar, "a stone stays a stone");
+    // A frame drawn round a tile is still cut away: it runs round the
+    // border, never through the middle.
+    let framed = RgbaImage::from_fn(160, 160, |x, y| {
+        match x.min(y).min(159 - x).min(159 - y) < 8 {
+            true => mortar,
+            false => Rgba([110, 100, 95, 255]),
+        }
+    });
+    let fitted = fit_piece(
+        &DynamicImage::ImageRgba8(framed),
+        &spec(Some("16x16"), false, true),
+        (Some(PieceShape::Fill), true),
+    )
+    .unwrap()
+    .to_rgba8();
+    assert!(
+        fitted.pixels().all(|pixel| pixel != &mortar),
+        "the frame is gone"
+    );
+}

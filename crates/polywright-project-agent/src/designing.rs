@@ -22,6 +22,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
+use polywright_core::ConversationId;
 use polywright_core::capability::resolve::{
     Catalog, Scope, StageNeed, StagePick, bare_id, resolve, stand_ins,
 };
@@ -112,7 +113,8 @@ impl Service {
         result: &TaskResult,
     ) {
         let key = format!("{}#{}", caller.call, id.unwrap_or_default());
-        let problems = match self.design(args, id, record, result) {
+        let said = self.said_by_user(&caller.conversation);
+        let problems = match self.design((args, id, &said), record, result) {
             Ok(design) if design.issues.is_empty() => {
                 self.state().design_rounds.remove(&key);
                 self.offer_waiting(caller, &design);
@@ -148,6 +150,14 @@ impl Service {
             _ => format!("The new agent couldn't be set up: {why}"),
         };
         self.answer_design(caller, text, true);
+    }
+
+    /// The user's own latest words in the conversation `id`
+    /// ([`context::latest_requests`]); none when it is gone.
+    pub(crate) fn said_by_user(&self, id: &ConversationId) -> String {
+        let state = self.state();
+        let records = state.conversations.get(id).map(|found| &found.records);
+        records.map_or_else(String::new, |records| context::latest_requests(records))
     }
 
     /// Send the design back to the agent creator with `problems`, as a new
@@ -236,8 +246,7 @@ impl Service {
     /// for, repaired and checked.
     pub(crate) fn design(
         &self,
-        args: &CreateSpecialistArgs,
-        id: Option<&str>,
+        (args, id, said): (&CreateSpecialistArgs, Option<&str>, &str),
         record: &TaskRecord,
         result: &TaskResult,
     ) -> Result<Design, Unusable> {
@@ -247,19 +256,25 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             )));
         }
-        self.drafted(args, id, &result.summary)
+        self.drafted(args, id, &result.summary, said)
             .map(Design::by_creator)
     }
 
     /// The design the agent creator `answer`ed, under the id `id` when one
     /// was asked for, repaired and checked: the check a finished run's
     /// design gets, and the one each submission gets while the run goes
-    /// on ([`crate::design_check`]).
+    /// on ([`crate::design_check`]). `user_words` are the user's own words in
+    /// the conversation that asked for it ([`Service::said_by_user`]):
+    /// only they count as asking for a model, never the request's purpose,
+    /// which the Project Agent or a proposal wrote (live run 10's Composer
+    /// kept lyria-3-clip-preview "because you asked for it" when only the
+    /// proposal's reason named it).
     pub(crate) fn drafted(
         &self,
         args: &CreateSpecialistArgs,
         id: Option<&str>,
         answer: &str,
+        user_words: &str,
     ) -> Result<Design, Unusable> {
         let mut draft: SpecialistDraft = first_value(answer).map_err(|error| {
             Unusable::Design(format!(
@@ -341,7 +356,7 @@ impl Service {
             );
             model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
-        let muse = crate::muse_first::check(&graph, &needs, (&snapshot.0, &args.purpose));
+        let muse = crate::muse_first::check(&graph, &needs, (&snapshot.0, user_words));
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let mut model_issues = Vec::new();

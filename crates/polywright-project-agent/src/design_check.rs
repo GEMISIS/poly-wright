@@ -28,9 +28,18 @@ use crate::specialists::RETRY;
 /// next through to the check after the run.
 pub(crate) const MOST_REFUSALS: u32 = 3;
 
-/// What an agent creator run was asked to design, and the id its design
-/// must have when one was proposed for it.
-pub(crate) type DesignAsk = (CreateSpecialistArgs, Option<String>);
+/// What an agent creator run was asked to design.
+#[derive(Debug, Clone)]
+pub(crate) struct DesignAsk {
+    /// The request, as the Project Agent or a proposal wrote it.
+    pub(crate) args: CreateSpecialistArgs,
+    /// The id its design must have, when one was proposed for it.
+    pub(crate) id: Option<String>,
+    /// The user's own latest words in the conversation that asked for it:
+    /// what alone counts as the user asking for a model
+    /// ([`crate::muse_first`]).
+    pub(crate) said: String,
+}
 
 /// What a refusal starts with.
 pub(crate) const REFUSED: &str = "PolyWright can't use this design yet. Fix every problem \
@@ -76,7 +85,7 @@ impl Service {
     }
 
     /// The verdict on `submission`, a design of what `asked` asked for.
-    pub(crate) fn check_design(&self, (args, id): &DesignAsk, submission: &str) -> Value {
+    pub(crate) fn check_design(&self, asked: &DesignAsk, submission: &str) -> Value {
         if let Err(error) = first_value::<SpecialistDraft>(submission) {
             return refused(&[format!(
                 "The answer is not a specialist definition ({error}). Submit one JSON object, as \
@@ -84,7 +93,7 @@ impl Service {
             )]);
         }
         match self
-            .drafted(args, id.as_deref(), submission)
+            .drafted(&asked.args, asked.id.as_deref(), submission, &asked.said)
             .map(Design::by_creator)
         {
             Ok(design) if design.issues.is_empty() => passes(),
