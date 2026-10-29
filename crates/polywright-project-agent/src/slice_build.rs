@@ -229,13 +229,30 @@ pub(crate) const LOADS_LANDED: &str = "Every file the code loads that an agent m
 
 /// What the slice's code task is held to when its items have values.
 pub(crate) const READS_VALUES: &str = "Each item value the code uses is bound to it, through \
-    the item's values file or a marked constant, and no code reads `.polywright/`";
+    the item's values file or a marked constant, and used in its listed unit (a height in px is \
+    how high, never a speed), and no code reads `.polywright/`";
+
+/// What the slice's code task is held to of the project's own docs: live
+/// run 8's README still called the scripts placeholders once their code
+/// had landed.
+pub(crate) const KEEPS_DOCS: &str = "The project's README, and any doc of its own that says \
+    what its files are, describes them as this task leaves them: nothing it made is still \
+    called a placeholder or missing";
 
 /// What the slice's code task is told of its items' parts no other agent
 /// makes, before the list of them and their paths.
 pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by no other \
     agent. When the code makes or needs one, write it exactly at its path, so it lands on \
     its item, and load it from there:";
+
+/// What a line of [`LAID_OUT`] says of a layout beyond its path, when it
+/// says something ([`crate::layouts`]): its tile set or its planned size.
+pub(crate) const LAYOUT_SAID: &str = " It is ";
+
+/// What the slice's code task is held to when a layout it writes is drawn
+/// from a tile set or planned at a size.
+pub(crate) const LAYOUT_HELD: &str = "Each layout listed names only the tiles its tile set \
+    has, exactly as listed (or by their places from 0), and is the size listed";
 
 /// The slice's one code task for `plan`: its task, with each piece of code
 /// a goal (and the files it makes), the wiring, what its media agents
@@ -285,7 +302,11 @@ pub(crate) fn code_brief(
              listed path: a grid such as a tile map with every cell filled, never only its size"
                 .to_string(),
         );
+        if laid_out.iter().any(|line| line.contains(LAYOUT_SAID)) {
+            acceptance.push(LAYOUT_HELD.to_string());
+        }
     }
+    acceptance.push(KEEPS_DOCS.to_string());
     if !commands.is_empty() {
         task.push_str(&format!(
             "\n\nIn verifying it, run each of these once; when one fails, make the smallest \
@@ -513,8 +534,15 @@ impl Service {
                     .find_map(|mime| registry.info(&mime).extensions.first().cloned());
                 let path =
                     ext.and_then(|ext| layout.path_for(&planned.item, &slot.name, 1, &ext).ok());
+                let grid =
+                    crate::data_parts::is_json(&slot.accepts) && crate::data_parts::is_grid(slot);
+                let words = held
+                    .as_ref()
+                    .filter(|_| grid)
+                    .map(|item| self.layout_words(item))
+                    .unwrap_or_default();
                 if let Some(path) = path {
-                    lines.push(format!("- {key}'s {}: {path}", slot.name));
+                    lines.push(format!("- {key}'s {}: {path}{words}", slot.name));
                 }
             }
         }

@@ -82,6 +82,11 @@ fn rows(doc: &Value) -> Option<(&[Value], Option<u64>)> {
         .find_map(|layer| member(layer).map(|rows| (rows, size(layer).or(size(doc)))))
 }
 
+/// The rows of cells in `doc`, as [`check`] finds them.
+pub(crate) fn grid_rows(doc: &Value) -> Option<&[Value]> {
+    rows(doc).map(|(rows, _)| rows)
+}
+
 /// The first of [`GRID_MEMBERS`] (or `data`) of `of` that is a list.
 fn member(of: &Value) -> Option<&[Value]> {
     let mut names = GRID_MEMBERS.iter().chain(&["data"]);

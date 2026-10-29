@@ -253,6 +253,7 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
             "Goal 1 is done: The level and its spawn point. (in src/level.js)",
             "The goals are wired together: Load the slime's sprite in the level.",
             crate::slice_build::READS_VALUES,
+            crate::slice_build::KEEPS_DOCS,
             "This runs and passes: node src/level.js",
         ]
     );

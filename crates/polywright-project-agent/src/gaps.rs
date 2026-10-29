@@ -47,6 +47,12 @@
 //!   on a speed the code keeps a constant of its own for changes nothing
 //!   ([`crate::tuning`]).
 //!
+//! - every layout is drawn from its tile set and is the size planned: a
+//!   legend naming a tile the linked set hasn't (which the level editor
+//!   shows as a tile with no picture), a place past its last tile, or a
+//!   map wider or higher than its level says, is a gap
+//!   ([`crate::layouts`]).
+//!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
 //! only for new panels that close them. Only a job no panel was planned
@@ -200,6 +206,9 @@ pub(crate) struct Subjects {
     pub(crate) unread: BTreeMap<String, BTreeSet<String>>,
     /// The gaps in how the values are bound ([`Service::binding_gaps`]).
     pub(crate) bindings: Vec<String>,
+    /// The gaps in the layouts: a legend naming tiles its tile set hasn't,
+    /// a size other than the planned one ([`Service::layout_gaps`]).
+    pub(crate) layouts: Vec<String>,
 }
 
 /// The pack of a Run button.
@@ -564,6 +573,7 @@ pub(crate) fn gaps(
     lines.extend(subjects.missing.iter().cloned());
     lines.extend(crate::tuning::untuned(subjects, specs));
     lines.extend(subjects.bindings.iter().cloned());
+    lines.extend(subjects.layouts.iter().cloned());
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -777,6 +787,7 @@ impl Service {
         Subjects {
             unread: self.unread_fields(),
             bindings: self.binding_gaps(),
+            layouts: self.layout_gaps(),
             kinds,
             missing: missing
                 .iter()

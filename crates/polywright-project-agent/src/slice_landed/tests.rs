@@ -20,7 +20,37 @@ fn what_landed_is_told_a_section_each_and_nothing_when_nothing_did() {
 fn only_numbers_and_switches_are_values_a_panel_tunes() {
     let fields = json!({"title": "Frog", "move_speed": 90, "loop": true, "tags": [1]});
     let fields = fields.as_object().unwrap();
-    assert_eq!(tuned(fields), ["loop = true", "move_speed = 90"]);
+    assert_eq!(tuned(fields, None), ["loop = true", "move_speed = 90"]);
+}
+
+#[test]
+fn each_value_carries_its_unit_and_the_code_is_told_to_honour_it() {
+    // Live run 8's coder used a hop height of 260 px as the jump's speed.
+    let fields = json!({"hop_height": 260, "move_speed": 120, "lives": 3, "odd": 1});
+    let schema = json!({"properties": {
+        "hop_height": {"type": "number", "format": "unit:px"},
+        "move_speed": {"type": "number", "format": "unit: px per second "},
+        "lives": {"type": "integer", "format": "unit:"},
+        "odd": {"type": "integer", "format": "slider"}
+    }});
+    assert_eq!(
+        tuned(fields.as_object().unwrap(), Some(&schema)),
+        [
+            "hop_height = 260 px",
+            "lives = 3",
+            "move_speed = 120 px per second",
+            "odd = 1"
+        ]
+    );
+    assert!(VALUES.contains("a height in px is how high"), "{VALUES}");
+}
+
+#[test]
+fn a_tile_set_s_picture_is_told_by_its_name_and_place() {
+    let names = ["grass-top".to_string(), String::new()];
+    assert_eq!(tile_named(&names, 0), ", tile 0: grass-top");
+    assert_eq!(tile_named(&names, 1), "");
+    assert_eq!(tile_named(&names, 2), "");
 }
 
 #[test]

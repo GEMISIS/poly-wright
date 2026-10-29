@@ -145,6 +145,7 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
             "The goals are wired together: Join them.",
             LOADS_LANDED,
             READS_VALUES,
+            KEEPS_DOCS,
             "This runs and passes: npm test",
             "This runs and passes: node src/level.js",
         ]
@@ -157,7 +158,7 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
     let none = crate::slice_landed::Landed::default();
     let (task, acceptance) = code_brief(&alone, &[], &[], &none);
     assert_eq!(task, format!("{CODE_TASK}\n\nGoal 1: The level."));
-    assert_eq!(acceptance, ["Goal 1 is done: The level."]);
+    assert_eq!(acceptance, ["Goal 1 is done: The level.", KEEPS_DOCS]);
 }
 
 #[test]

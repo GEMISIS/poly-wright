@@ -20,7 +20,13 @@
 //!   ([`polywright_context::bound`]). The code never reads PolyWright's own
 //!   `.polywright/` folder: live run 7's coder, told to read the values
 //!   "from the item's record", parsed `.polywright/items/*.yaml` at run time
-//!   with a YAML reader of its own.
+//!   with a YAML reader of its own. Each value carries its field's unit
+//!   (its schema's `unit:` format), and the code uses it as that: live run
+//!   8's coder used a hop height of 260 px as the jump's speed, so the frog
+//!   rose 38 px.
+//! - a tile set's pictures with their tiles' names (its `tile_names`, in
+//!   order, from 0), so a layout the code writes names its tiles as the
+//!   set does ([`crate::layouts`]).
 
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::creation::CreationRecord;
@@ -51,7 +57,8 @@ pub(crate) const VALUES: &str = "The items' values, which the user tunes in Poly
     constant with a plain literal, and end its line with a comment `polywright: \
     <item>.<field>` (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`); \
     PolyWright rewrites that literal when a panel changes the value. Either way, never keep a \
-    value of your own for one:";
+    value of your own for one. A value with a unit means what its unit says: a height in px \
+    is how high, so a jump's speed is worked out from it, never the number used as a speed:";
 
 /// The longest index the code task is shown whole, in bytes.
 pub(crate) const MAX_INDEX: usize = 3_000;
@@ -85,13 +92,33 @@ impl Landed {
 }
 
 /// The values among `fields` a panel tunes: numbers and switches, in
-/// `name = value` form, in the record's order.
-pub(crate) fn tuned(fields: &serde_json::Map<String, Value>) -> Vec<String> {
+/// `name = value` form, in the record's order, each followed by its unit
+/// when its kind's fields `schema` gives one (`hop_height = 260 px`).
+pub(crate) fn tuned(
+    fields: &serde_json::Map<String, Value>,
+    schema: Option<&Value>,
+) -> Vec<String> {
+    let unit = |name: &str| {
+        let format = schema?["properties"][name]["format"].as_str()?;
+        let unit = format.strip_prefix("unit:")?.trim();
+        (!unit.is_empty()).then(|| format!(" {unit}"))
+    };
     fields
         .iter()
         .filter(|(_, value)| value.is_number() || value.is_boolean())
-        .map(|(name, value)| format!("{name} = {value}"))
+        .map(|(name, value)| format!("{name} = {value}{}", unit(name).unwrap_or_default()))
         .collect()
+}
+
+/// What a tile set's picture at `place` (from 0) among its pictures is
+/// called, by its `names` (its `tile_names`): `, tile 0: grass-top`; empty
+/// when it names none there.
+pub(crate) fn tile_named(names: &[String], place: usize) -> String {
+    names
+        .get(place)
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(", tile {place}: {name}"))
+        .unwrap_or_default()
 }
 
 /// Where the values file of the item `key` (`kind/id`) goes: the one its
@@ -153,12 +180,26 @@ impl Service {
                     .and_then(|(catalog, kind)| catalog.slot(kind, part))
                     .is_some_and(|slot| slot.animation.is_some())
             };
+            let names = item
+                .as_ref()
+                .and_then(crate::layouts::TileSetOf::of)
+                .map(|set| set.names)
+                .unwrap_or_default();
+            let pictures: Vec<&str> = parts
+                .iter()
+                .filter(|part| part.blob.mime_type.as_str().starts_with("image/"))
+                .map(|part| part.path.as_str())
+                .collect();
             let files: Vec<String> = parts
                 .iter()
                 .map(|part| {
                     let mut file = format!("{} ({}", part.path, part.blob.mime_type);
                     if let Some((width, height)) = part.blob.dims() {
                         file.push_str(&format!(", {width}x{height}"));
+                    }
+                    let place = pictures.iter().position(|at| *at == part.path.as_str());
+                    if let Some(place) = place.filter(|_| pictures.len() > 1) {
+                        file.push_str(&tile_named(&names, place));
                     }
                     file.push(')');
                     let json = part.blob.mime_type.as_str() == "application/json";
@@ -184,7 +225,11 @@ impl Service {
                 .ok()
                 .and_then(|key| self.store.load_item(&key).ok().flatten());
             let fields = item.as_ref().map(|item| item.fields.clone());
-            let values = tuned(&fields.unwrap_or_default());
+            let schema = catalog
+                .as_ref()
+                .and_then(|catalog| catalog.get(&planned.kind))
+                .and_then(|kind| kind.fields.clone());
+            let values = tuned(&fields.unwrap_or_default(), schema.as_ref());
             if !values.is_empty() {
                 let file = values_file(item.as_ref(), &key);
                 landed.values.push(format!(

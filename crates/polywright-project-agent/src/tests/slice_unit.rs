@@ -1327,3 +1327,177 @@ states = [{ name = "idle", frames = 4 }]
         ["- character/frog (values file: data/character/frog.json): move_speed = 90"]
     );
 }
+
+/// Live run 8's pond: a tile set of seven named tiles, and a level that
+/// links to it, planned up to column 15, whose map no agent makes.
+fn pond() -> (Rig, CreationRecord) {
+    let rig = Rig::new(Vec::new());
+    for text in [
+        r#"
+id = "tile-set"
+name = "Tile Set"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+many = true
+[layout]
+folder = "art/tiles"
+"#,
+        r#"
+id = "level"
+name = "Level"
+[fields.properties.fly_count]
+type = "integer"
+format = "unit:flies"
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+description = "Tile map layout for this level."
+[[refs]]
+name = "tileset"
+kind = "tile-set"
+[layout]
+folder = "levels"
+"#,
+    ] {
+        let kind: polywright_core::kind::KindDef = toml::from_str(text).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let names = [
+        "grass-top",
+        "dirt-fill",
+        "stone-block",
+        "water-surface",
+        "water-fill",
+        "lily-pad",
+        "sandy-shore",
+    ];
+    let mut tiles = super::kinds::item("tile-set/pond");
+    tiles.fields.insert("tile_names".to_string(), json!(names));
+    let mut png = Vec::new();
+    image::RgbaImage::new(16, 16)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    for n in 1..=7 {
+        let path = format!("art/tiles/pond-tiles-{n}.png");
+        tiles
+            .parts
+            .push(super::kinds::part("tiles", &path, "image/png", &png));
+    }
+    rig.store.inner.save_item(&tiles).unwrap();
+    let mut level = super::kinds::item("level/one");
+    level.fields.insert(
+        "description".to_string(),
+        json!("Frog starts col 1; platforms cols 3-4, 11-12; goal col 15."),
+    );
+    level.fields.insert("fly_count".to_string(), json!(3));
+    level
+        .refs
+        .push(super::kinds::link("tileset", "tile-set/pond"));
+    rig.store.inner.save_item(&level).unwrap();
+    let record = approved(json!({
+        "summary": "s",
+        "items": [{"kind": "tile-set", "item": "pond"}, {"kind": "level", "item": "one"}],
+        "media": [{"item": "tile-set/pond", "slot": "tiles", "agent": "artist",
+                   "what": "Seven tiles.", "units": 7}],
+        "code": [{"what": "Load the level."}]
+    }));
+    (rig, record)
+}
+
+#[test]
+fn the_code_writing_a_layout_is_told_its_tile_set_s_names_and_its_planned_size() {
+    // Live run 8's coder was told only the map's path: its legend named
+    // tiles of its own, and its map was 40 wide for a level up to column 15.
+    let (rig, record) = pond();
+    let unit = unit(rig, Some(record.clone()));
+    let plan: SlicePlanned = serde_json::from_value(record.slice.clone().unwrap()).unwrap();
+    let laid = unit.service.laid_out_parts(&plan);
+    assert_eq!(laid.len(), 1, "{laid:?}");
+    for said in [
+        "- level/one's map: levels/one-map.json It is drawn from tile-set/pond: its legend names \
+         each tile exactly as tile-set/pond does (or by its place from 0)",
+        "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
+        "6 sandy-shore (art/tiles/pond-tiles-7.png).",
+        "It is 16 cells wide (its description places things up to column 15, counting from 0).",
+    ] {
+        assert!(laid[0].contains(said), "{said}\n{}", laid[0]);
+    }
+    let landed = unit.service.slice_landed(&plan, &record);
+    assert!(
+        landed.parts[0].starts_with(
+            "- tile-set/pond's tiles: art/tiles/pond-tiles-1.png (image/png, 16x16, tile 0: \
+             grass-top); art/tiles/pond-tiles-2.png (image/png, 16x16, tile 1: dirt-fill)"
+        ),
+        "{:?}",
+        landed.parts
+    );
+    assert_eq!(
+        landed.values,
+        ["- level/one (values file: data/level/one.json): fly_count = 3 flies"]
+    );
+    let commands: Vec<String> = Vec::new();
+    let (task, acceptance) = crate::slice_build::code_brief(&plan, &commands, &laid, &landed);
+    assert!(task.contains(&laid[0]));
+    assert!(acceptance.contains(&crate::slice_build::LAYOUT_HELD.to_string()));
+    // A layout told nothing of its tiles or size isn't held to them.
+    let (_, plain) = crate::slice_build::code_brief(
+        &plan,
+        &commands,
+        &["- level/one's map: levels/one-map.json".to_string()],
+        &landed,
+    );
+    assert!(!plain.contains(&crate::slice_build::LAYOUT_HELD.to_string()));
+}
+
+#[test]
+fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
+    let (rig, record) = pond();
+    let root = rig.project.root.clone();
+    let unit = unit(rig, Some(record));
+    assert!(unit.service.layout_gaps().is_empty(), "no map yet");
+    let mut level = unit
+        .service
+        .store
+        .load_item(&polywright_core::item::ItemKey::parse("level/one").unwrap())
+        .unwrap()
+        .unwrap();
+    let map = json!({
+        "width": 40, "height": 1,
+        "legend": {"0": "empty", "1": "grass (solid)", "2": "dirt-fill"},
+        "tiles": [vec![1; 40]]
+    });
+    let bytes = serde_json::to_vec(&map).unwrap();
+    std::fs::create_dir_all(root.join("levels")).unwrap();
+    std::fs::write(root.join("levels/one-map.json"), &bytes).unwrap();
+    level.parts.push(super::kinds::part(
+        "map",
+        "levels/one-map.json",
+        "application/json",
+        &bytes,
+    ));
+    unit.service.store.save_item(&level).unwrap();
+    let gaps = unit.service.layout_gaps();
+    assert_eq!(gaps.len(), 2, "{gaps:?}");
+    assert!(
+        gaps[0].starts_with(
+            "level/one's map's legend names tiles tile-set/pond hasn't: \"grass (solid)\"."
+        ),
+        "{gaps:?}"
+    );
+    assert_eq!(
+        gaps[1],
+        "level/one's map is 40 cells wide, but it is planned 16 wide: its description places \
+         things up to column 15."
+    );
+    // The gap review says them.
+    let subjects = unit.service.subjects(None);
+    assert_eq!(subjects.layouts, gaps);
+    let lines = crate::gaps::gaps(&subjects, &[], &std::collections::BTreeMap::new());
+    assert!(lines.contains(&gaps[1]), "{lines:?}");
+    // A map that isn't JSON is no layout to check; no kinds, no gaps.
+    std::fs::write(root.join("levels/one-map.json"), "not json").unwrap();
+    assert!(unit.service.layout_gaps().is_empty());
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.layout_gaps().is_empty());
+}

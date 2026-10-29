@@ -79,6 +79,7 @@ mod json_error;
 mod known_agents;
 mod laid_out;
 mod land;
+mod layouts;
 mod live_gpu;
 mod live_view;
 mod look_desk;
