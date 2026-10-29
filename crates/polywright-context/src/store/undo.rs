@@ -18,6 +18,9 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::kind::{KindDef, KindId};
 use crate::log::{Entry, LandingUndo, LandingUndoneEntry, Log, MutationEntry, Prior};
 use crate::working::WorkingCopy;
+use since::Since;
+
+mod since;
 
 /// Undo the entry `seq` of `log` as `actor` (see [`super::Store::undo`]).
 /// A change is undone under the write lock; a landing is undone by
@@ -52,7 +55,7 @@ pub(super) fn undo(
         }
         Entry::Mutation(entry) => {
             let _writing = super::write_lock();
-            let (mutation, plan) = restore(backend, &entry, force)?;
+            let (mutation, plan) = restore(backend, log, &entry, force)?;
             commit(backend, log, plan, &mutation, actor, &Origin::Undo { seq })
         }
         Entry::Landed(landed) => {
@@ -134,13 +137,16 @@ impl Drop for Claim<'_> {
     }
 }
 
-/// The plan that puts back what `entry` changed, and the mutation it is
-/// logged as. Held when an item it changed changed again, unless `force`.
+/// The plan that puts back what `entry` (of `log`) changed, and the
+/// mutation it is logged as. Held when an item it changed changed again
+/// and is not back as it left it (see [`Since`]), unless `force`.
 fn restore(
     backend: &dyn ItemStore,
+    log: &Log,
     entry: &MutationEntry,
     force: bool,
 ) -> Result<(Mutation, Plan), Refusal> {
+    let mut since = Since::new(log, entry.seq);
     let mut writes = Vec::new();
     for prior in entry.inverse.iter().rev() {
         match prior {
@@ -148,9 +154,10 @@ fn restore(
                 let parsed = ItemKey::parse(key).map_err(|message| {
                     Refusal::rejected(ErrorCode::BindingUnresolvable, message)
                 })?;
-                let now = backend.load_item(&parsed)?.map(|r| r.version);
+                let record_now = backend.load_item(&parsed)?;
+                let now = record_now.as_ref().map(|r| r.version);
                 let after = entry.after_versions.get(key).copied();
-                if !force && now != after {
+                if !force && now != after && !since.item_as_left(key, after, record_now.as_ref())? {
                     return Err(Refusal::Held {
                         item: key.clone(),
                         base: after.unwrap_or(0),
@@ -177,7 +184,9 @@ fn restore(
                 slot,
                 copy,
                 after_rev,
-            } => writes.push(working_back(backend, key, slot, copy, *after_rev, force)?),
+            } => writes.push(working_back(
+                backend, &mut since, key, slot, copy, *after_rev, force,
+            )?),
             Prior::File {
                 path,
                 sha256,
@@ -320,9 +329,11 @@ fn orphans(backend: &dyn ItemStore, writes: &[Write]) -> Result<(), Refusal> {
 
 /// The write that puts `key`'s working copy of `slot` back to `copy`, one
 /// revision past whatever it is at now. Held when it changed since the
-/// entry left it at `after_rev`, unless `force`.
+/// entry left it at `after_rev` and is not back as it left it (see
+/// [`Since`]), unless `force`.
 fn working_back(
     backend: &dyn ItemStore,
+    since: &mut Since<'_>,
     key: &str,
     slot: &str,
     copy: &Option<Box<WorkingCopy>>,
@@ -331,8 +342,9 @@ fn working_back(
 ) -> Result<Write, Refusal> {
     let parsed = ItemKey::parse(key)
         .map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
-    let now = backend.load_working(&parsed, slot)?.map(|copy| copy.rev);
-    if !force && now != after_rev {
+    let copy_now = backend.load_working(&parsed, slot)?;
+    let now = copy_now.as_ref().map(|copy| copy.rev);
+    if !force && now != after_rev && !since.copy_as_left(key, slot, after_rev, copy_now.as_ref())? {
         return Err(Refusal::Held {
             item: key.to_owned(),
             base: after_rev.unwrap_or(0),
@@ -453,3 +465,6 @@ fn undoing(entry: &MutationEntry, writes: &[Write]) -> Mutation {
         other => other.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests;
