@@ -170,11 +170,12 @@ pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> 
 }
 
 /// Whether landing leaves a file at `path` under `root` out, whether or
-/// not one is there: the rule [`project_files`] walks by, read for one
-/// path. It is [`excluded`]; or, outside the [`PANEL_FOLDERS`], a folder
-/// on its way is a tool's tagged cache ([`CACHE_TAG`]), or the ignore files
-/// of the folders on its way (`.ignore` over `.gitignore`, a deeper folder's
-/// over its parent's) leave it or a folder on its way out. So a reference
+/// not one is there: the rule the walk of a project's files goes by, read
+/// for one path. It is in `.git` or PolyWright's own state; or, outside
+/// PolyWright's panel folders, a folder on its way is a tool's cache (it
+/// holds a `CACHEDIR.TAG`), or the ignore files of the folders on its way
+/// (`.ignore` over `.gitignore`, a deeper folder's over its parent's) leave
+/// it or a folder on its way out. So a reference
 /// into an engine's cache (`res://.godot/imported/a.ctex`, under a
 /// `.gitignore`d `/.godot/`) names a file that is never the project's own.
 #[must_use]

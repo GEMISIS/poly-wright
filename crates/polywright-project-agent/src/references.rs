@@ -238,7 +238,10 @@ fn words(stem: &str) -> Vec<String> {
 /// (`image`, `audio`) when `registry` knows its extension, else the
 /// extension itself.
 fn type_of(name: &Path, registry: &MimeRegistry) -> Option<String> {
-    let file = name.file_name()?.to_str()?;
+    let file = name
+        .file_name()
+        .and_then(|file| file.to_str())
+        .unwrap_or_default();
     let known = registry.from_name(file).map(|mime| mime.kind().to_owned());
     let ext = || {
         name.extension()
