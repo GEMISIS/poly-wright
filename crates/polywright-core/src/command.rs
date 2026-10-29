@@ -266,12 +266,81 @@ pub fn tail(text: &str) -> String {
     format!("[earlier output cut]\n{kept}")
 }
 
+/// The most error lines a command keeps of its last run.
+pub const MAX_ERROR_LINES: usize = 20;
+
+/// The most characters of one error line a command keeps.
+pub const MAX_ERROR_CHARS: usize = 300;
+
+/// The error lines of what a run said on its error stream, `stderr`, in
+/// order: each line that says it is an error (`ERROR: ...`, `SCRIPT
+/// ERROR: ...`, `error[E0425]: ...`, `fatal: ...`, a panic), never the
+/// trace lines under it. A run that `failed` saying none of those gives
+/// its last line, which is where a failure says why. At most
+/// [`MAX_ERROR_LINES`], each cut to [`MAX_ERROR_CHARS`] characters.
+pub fn error_lines(stderr: &str, failed: bool) -> Vec<String> {
+    let says_error = |line: &str| {
+        let lower = line.to_lowercase();
+        ["error", "fatal", "panic"]
+            .iter()
+            .any(|word| lower.starts_with(word))
+            || [" error:", " error[", "panicked at"]
+                .iter()
+                .any(|said| lower.contains(said))
+    };
+    let mut lines = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let mut errors: Vec<&str> = lines.clone().filter(|line| says_error(line)).collect();
+    if errors.is_empty() && failed {
+        errors.extend(lines.next_back());
+    }
+    errors
+        .into_iter()
+        .take(MAX_ERROR_LINES)
+        .map(|line| line.chars().take(MAX_ERROR_CHARS).collect())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn fields(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_runs_error_lines_are_those_that_say_so() {
+        let godot = "ERROR: No loader found for resource: res://a.png\n   at: _load \
+                     (core/io/resource_loader.cpp:358)\n\nSCRIPT ERROR: Invalid call.\n";
+        assert_eq!(
+            error_lines(godot, false),
+            [
+                "ERROR: No loader found for resource: res://a.png",
+                "SCRIPT ERROR: Invalid call."
+            ]
+        );
+        let rust =
+            "   Compiling x\nerror[E0425]: cannot find value\nthread 'main' panicked at x.rs\n";
+        assert_eq!(
+            error_lines(rust, true),
+            [
+                "error[E0425]: cannot find value",
+                "thread 'main' panicked at x.rs"
+            ]
+        );
+        assert_eq!(
+            error_lines("warming up\nno such file\n\n", true),
+            ["no such file"]
+        );
+        assert!(error_lines("warming up\n", false).is_empty());
+        let many = "error: x\n".repeat(MAX_ERROR_LINES + 5) + &"error: ".repeat(100);
+        let kept = error_lines(&many, true);
+        assert_eq!(kept.len(), MAX_ERROR_LINES);
+        let long = error_lines(&format!("fatal: {}", "y".repeat(1000)), true);
+        assert_eq!(long[0].chars().count(), MAX_ERROR_CHARS);
     }
 
     #[test]

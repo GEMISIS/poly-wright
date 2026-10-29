@@ -228,6 +228,39 @@ fn every_mutation_reads_in_words() {
             },
             "edited scripts/hop.gd",
         ),
+        // A command's run, as its log (the check-runner's) lists it.
+        (
+            Mutation::SetField {
+                item: "command/check".into(),
+                path: "/last_run".into(),
+                value: serde_json::json!({"status": "failed", "exit": 1, "errors": ["a", "b"]}),
+            },
+            "ran command/check: failed, exit 1, 2 errors",
+        ),
+        (
+            Mutation::SetField {
+                item: "command/check".into(),
+                path: "/last_run".into(),
+                value: serde_json::json!({"status": "succeeded", "exit": 0, "errors": []}),
+            },
+            "ran command/check: succeeded, exit 0",
+        ),
+        (
+            Mutation::SetField {
+                item: "command/check".into(),
+                path: "/last_run".into(),
+                value: serde_json::json!({"status": "failed", "errors": ["could not start"]}),
+            },
+            "ran command/check: failed, 1 error",
+        ),
+        (
+            Mutation::SetField {
+                item: "command/check".into(),
+                path: "/last_run".into(),
+                value: serde_json::json!({}),
+            },
+            "ran command/check: ended",
+        ),
     ];
     for (mutation, words) in cases {
         assert_eq!(describe(&mutation), words);

@@ -485,3 +485,70 @@ fn how_a_run_ended_is_said_in_a_line() {
         failed("It was ended by a signal.")
     );
 }
+
+/// The `command` item `command/<id>`'s last run, once it says one ended.
+fn last_run(unit: &Unit, id: &str) -> Value {
+    let key = ItemKey::parse(&format!("command/{id}")).unwrap();
+    let mut found = None;
+    wait_until("the command to say how it last ran", &mut || {
+        let record = unit.service.model().backend().load_item(&key).unwrap();
+        found = record.and_then(|record| record.fields.get("last_run").cloned());
+        found.as_ref().is_some_and(|run| run.get("ended").is_some())
+    });
+    found.unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_keeps_how_it_last_ran_with_its_error_lines() {
+    // Live run 13: Godot exited 0 having said a dozen errors, the run
+    // item kept them, and the command's card said "Never run": the card
+    // reads the command, which never heard of its runs.
+    let script = "echo 'Godot Engine v4.5' ; \
+                  echo 'ERROR: No loader found for resource: res://a.png' >&2; \
+                  echo '   at: _load (core/io/resource_loader.cpp:358)' >&2; \
+                  echo 'SCRIPT ERROR: Cannot call method on a null value.' >&2; \
+                  exit 0";
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("check", &["sh", "-c", script], "check")],
+    );
+    press(&unit, "check");
+    let run = ended_run(&unit);
+    let last = last_run(&unit, "check");
+    assert_eq!(last["status"], "succeeded");
+    assert_eq!(last["exit"], 0);
+    assert_eq!(last["ended"], run["ended"]);
+    assert_eq!(
+        last["errors"],
+        json!([
+            "ERROR: No loader found for resource: res://a.png",
+            "SCRIPT ERROR: Cannot call method on a null value."
+        ])
+    );
+    let item = last["run"].as_str().unwrap_or_default();
+    assert!(item.starts_with("run/check-"), "{item}");
+    // What it last did is not what it runs: it runs as it did.
+    let key = ItemKey::parse("command/check").unwrap();
+    let record = unit.service.model().backend().load_item(&key).unwrap();
+    let spec = CommandSpec::from_fields(&record.unwrap().fields).unwrap();
+    assert_eq!(spec.argv[0], "sh");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_fails_quietly_keeps_its_last_line_as_its_error() {
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[(
+            "bad",
+            &["sh", "-c", "echo 'no such file' >&2; exit 3"],
+            "check",
+        )],
+    );
+    press(&unit, "bad");
+    let last = last_run(&unit, "bad");
+    assert_eq!(last["status"], "failed");
+    assert_eq!(last["exit"], 3);
+    assert_eq!(last["errors"], json!(["no such file"]));
+}

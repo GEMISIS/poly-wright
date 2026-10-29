@@ -600,7 +600,8 @@ fn core_defs() -> Vec<KindDef> {
             COMMAND,
             "Command",
             "Something a panel can run on the user's say: a program and its arguments, never \
-             a shell.",
+             a shell; `last_run` says how its newest run went (its `run` item, how it ended, \
+             its exit code, when, and the error lines it said).",
             Some(
                 json!({"type": "object", "required": ["argv"], "properties": {
                     "title": string(),
@@ -611,6 +612,13 @@ fn core_defs() -> Vec<KindDef> {
                     "category": {"enum": ["check", "make", "edit", "run", "external", "spending",
                                           "destructive"]},
                     "timeout_s": {"type": "integer", "minimum": 1},
+                    "last_run": {"type": "object", "properties": {
+                        "run": string(),
+                        "status": {"enum": ["succeeded", "failed", "cancelled", "timed_out"]},
+                        "exit": {"type": "integer"},
+                        "ended": string(),
+                        "errors": {"type": "array", "items": string()},
+                    }},
                 }}),
             ),
             vec![],

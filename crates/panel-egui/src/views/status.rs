@@ -6,7 +6,6 @@ use panel_spec::action::{self, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::Value;
 
-use crate::fit;
 use crate::states;
 use crate::theme::Theme;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
@@ -210,16 +209,23 @@ impl ViewComponent for Command {
                 .size(theme.heading_size)
                 .color(theme.text),
         );
+        // What it runs, whole: wrapped in the card, never cut at its edge
+        // (live run 13's two Godot checks read alike, cut).
         let argv = argv_summary(item);
         if !argv.is_empty() {
-            let (galley, _) = fit::line(ui, &argv, theme.mono(), ui.available_width());
-            let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-            ui.painter().galley(rect.min, galley, theme.text_secondary);
+            let text = egui::RichText::new(argv)
+                .font(theme.mono())
+                .color(theme.text_secondary);
+            ui.add(egui::Label::new(text).wrap());
         }
         let actions = cx.host.actions();
         let reported = action::find(&actions, &ActionKey::command(&item.key));
+        let last = item.fields.get("last_run").filter(|run| run.is_object());
         match (reported.map(|action| &action.state), last_status(item)) {
-            (Some(state), _) if state.is_live() => live_line(ui, theme, state),
+            (Some(state), _) if state.is_live() => {
+                live_line(ui, theme, state);
+                return ViewResponse::default();
+            }
             // Ended a moment ago: how, with why it failed on hover.
             (Some(state), _) => {
                 let why = match state {
@@ -235,7 +241,62 @@ impl ViewComponent for Command {
                 ui.label(egui::RichText::new(NEVER_RUN).color(theme.text_tertiary));
             }
         }
+        if let Some(last) = last {
+            last_run(ui, theme, last);
+        }
         ViewResponse::default()
+    }
+}
+
+/// How many of a run's error lines a command's card shows; the rest are
+/// on hover.
+pub const SHOWN_ERRORS: usize = 3;
+
+/// What a command's `last_run` says under its status: its exit code, when
+/// it ended and how many errors it said, then the first
+/// [`SHOWN_ERRORS`] of them (each whole, wrapped) and how many more,
+/// every one on hover.
+fn last_run(ui: &mut Ui, theme: &Theme, last: &Value) {
+    let errors: Vec<&str> = last
+        .get("errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut said = Vec::new();
+    if let Some(code) = last.get("exit").and_then(Value::as_i64) {
+        said.push(format!("exit {code}"));
+    }
+    if let Some(ended) = last.get("ended").and_then(Value::as_str) {
+        said.push(crate::views::log::when(ended));
+    }
+    match errors.len() {
+        0 => {}
+        1 => said.push("1 error".to_owned()),
+        n => said.push(format!("{n} errors")),
+    }
+    if !said.is_empty() {
+        ui.label(
+            egui::RichText::new(said.join(" · "))
+                .size(theme.caption_size)
+                .color(theme.text_secondary),
+        );
+    }
+    for line in errors.iter().take(SHOWN_ERRORS) {
+        let text = egui::RichText::new(*line)
+            .font(theme.mono())
+            .color(theme.error);
+        ui.add(egui::Label::new(text).wrap());
+    }
+    let more = errors.len().saturating_sub(SHOWN_ERRORS);
+    if more > 0 {
+        ui.label(
+            egui::RichText::new(format!("{more} more on hover"))
+                .size(theme.caption_size)
+                .color(theme.text_tertiary),
+        )
+        .on_hover_text(errors.join("\n"));
     }
 }
 

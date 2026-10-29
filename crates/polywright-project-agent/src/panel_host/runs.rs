@@ -29,7 +29,7 @@ use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{CommandSpec, RunStatus, tail};
+use polywright_core::command::{CommandSpec, RunStatus, error_lines, tail};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
@@ -402,7 +402,13 @@ impl Service {
                 drop(going);
                 runs.free(panel, command);
                 self.close_preview(run);
-                self.record_run(&origin, &item, RunStatus::Failed, None, "", &why);
+                let ran = Ran {
+                    command,
+                    item: &item,
+                    status: RunStatus::Failed,
+                    exit: None,
+                };
+                self.record_run(&origin, &ran, "", &why);
                 self.finish_activity(
                     activity,
                     ActivityOutcome::Failed {
@@ -433,8 +439,13 @@ impl Service {
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
-        let (out, err) = (&output.stdout, &output.stderr);
-        self.record_run(&origin, &ended.item, exit.status(), exit.code, out, err);
+        let run = Ran {
+            command: &ended.command,
+            item: &ended.item,
+            status: exit.status(),
+            exit: exit.code,
+        };
+        self.record_run(&origin, &run, &output.stdout, &output.stderr);
         self.finish_activity(ended.activity, runner::outcome(exit));
         self.emit(Event::Panel(PanelEvent::Running {
             panel: ended.panel.clone(),
@@ -446,30 +457,42 @@ impl Service {
         self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
     }
 
-    /// Record how the run `item` ended.
-    fn record_run(
-        &self,
-        origin: &Origin,
-        item: &str,
-        status: RunStatus,
-        exit: Option<i32>,
-        stdout: &str,
-        stderr: &str,
-    ) {
+    /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
+    /// and as its command's `last_run` (how it ended, its exit code, when,
+    /// and its error lines), which the command's card shows, after a
+    /// restart too (live run 13's card said "Never run" over a run whose
+    /// errors were kept only in its item).
+    fn record_run(&self, origin: &Origin, run: &Ran<'_>, stdout: &str, stderr: &str) {
+        let ended = Utc::now().to_rfc3339();
         let mut set = vec![
-            ("/status", json!(status.as_str())),
+            ("/status", json!(run.status.as_str())),
             ("/stdout", json!(tail(stdout))),
             ("/stderr", json!(tail(stderr))),
         ];
-        if let Some(code) = exit {
+        if let Some(code) = run.exit {
             set.push(("/exit", json!(code)));
         }
         // When it ended goes last: a record with an end is a whole one.
-        set.push(("/ended", json!(Utc::now().to_rfc3339())));
-        let changes = set.into_iter().map(|(path, value)| {
+        set.push(("/ended", json!(ended)));
+        let mut changes: Vec<(&str, String, serde_json::Value)> = set
+            .into_iter()
+            .map(|(path, value)| (run.item, path.to_owned(), value))
+            .collect();
+        let failed = run.status != RunStatus::Succeeded;
+        let mut last = json!({
+            "run": run.item,
+            "status": run.status.as_str(),
+            "ended": ended,
+            "errors": error_lines(stderr, failed),
+        });
+        if let Some(code) = run.exit {
+            last["exit"] = json!(code);
+        }
+        changes.push((run.command, "/last_run".to_owned(), last));
+        let changes = changes.into_iter().map(|(item, path, value)| {
             let change = Mutation::SetField {
                 item: item.to_owned(),
-                path: path.to_owned(),
+                path,
                 value,
             };
             Envelope::new(change, Actor::User, origin.clone())
@@ -480,7 +503,7 @@ impl Service {
             .into_iter()
             .filter_map(Result::err)
             .collect();
-        tracing::debug!(?refused, %item, "a run's record");
+        tracing::debug!(?refused, item = %run.item, "a run's record");
     }
 
     /// End the activity `activity` as `outcome`.
@@ -491,6 +514,18 @@ impl Service {
             outcome,
         });
     }
+}
+
+/// How a run ended, as its record needs it.
+struct Ran<'a> {
+    /// The `command` item it ran.
+    command: &'a str,
+    /// Its `run` item's key.
+    item: &'a str,
+    /// How it ended.
+    status: RunStatus,
+    /// Its exit code, when it exited.
+    exit: Option<i32>,
 }
 
 /// A run that started, as its end needs it.
