@@ -10,7 +10,7 @@
 //! as the servers describe them) and one stand-in model. A launch refused
 //! here is one Leviath would refuse, for the same reasons, in its words.
 //!
-//! The request is built from [`spawn_request`]'s own rules
+//! The request is built from `spawn_request`'s own rules
 //! ([`offline_request`]), so the offline check and the daemon path never
 //! disagree on what a task sends.
 
@@ -274,9 +274,9 @@ impl ResolveEnv for OfflineEnv {
 }
 
 /// `request`, launching `graph`, as Leviath's resolver takes it: the
-/// variables [`spawn_request`] would send under `window` and `key`, read
+/// variables `spawn_request` would send under `window` and `key`, read
 /// into Leviath's own request type. Refused, before anything is resolved,
-/// for what [`spawn_request`] refuses (an input the graph does not
+/// for what `spawn_request` refuses (an input the graph does not
 /// declare), for a graph Leviath's reader does not take, for a tool
 /// `allow` names that no tool can be called, and for an attachment by path
 /// that is not in the workdir, as Leviath refuses it.

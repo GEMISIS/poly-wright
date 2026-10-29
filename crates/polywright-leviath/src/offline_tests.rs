@@ -317,6 +317,11 @@ fn tool_specs_no_model_could_be_offered_are_left_out() {
         .err()
         .unwrap();
     assert!(refused.contains("no good"), "{refused}");
+    let refused = OfflineEnv::new("/work")
+        .with_installed_tools(&["web search"])
+        .err()
+        .unwrap();
+    assert!(refused.contains("web search"), "{refused}");
 }
 
 /// The machine's plain answers: no blueprint is installed, the workdir is

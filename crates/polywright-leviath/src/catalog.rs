@@ -43,8 +43,6 @@ use polywright_core::capability::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::inputs::declared_inputs;
-
 use crate::catalog_ops::{
     AuthKind, BUNDLED_TOOLS, BundledToolsData, CATALOG, CONFIG, CatalogData, CatalogRow,
     ConfigData, ConfigShape, DELETE_SCRIPT, INSTALL_TOOL, InstallToolData, KIND_PROVIDER,
@@ -54,6 +52,7 @@ use crate::catalog_ops::{
     UpsertMimeRowData, VALIDATE, ValidateData, ValidateOutcome,
 };
 use crate::gql::{Client, backend_error, decode};
+use crate::inputs::declared_inputs;
 use crate::ops::Issue;
 
 /// The most pages of models read: past it, a server whose cursor never ends

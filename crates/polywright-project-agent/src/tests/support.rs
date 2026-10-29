@@ -509,9 +509,8 @@ fn shipped_graph(id: &str) -> Option<Value> {
 /// `shipped`, a built-in agent's graph, with what the dispatch added to
 /// the stub the rig gave the agent instead (`sent`): the context tools
 /// under the access the stub's grants spell, and the model tools, each
-/// declared the way the dispatch declares them. Grants that spell no one
-/// access are a dispatch bug, refused.
-fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Result<Value, String> {
+/// declared the way the dispatch declares them.
+fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
     use crate::context_mcp::{Access, ContextSite, tool_name, tool_names, with_context_tools};
     let granted: BTreeSet<String> = sent["tool_permissions"]
         .as_object()
@@ -532,9 +531,7 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Result<Value, St
         let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
             .into_iter()
             .find(|access| spells(*access) == items)
-            .ok_or_else(|| {
-                format!("the dispatch granted context tools of no one access: {items:?}")
-            })?;
+            .expect("a dispatch grants the context tools of one access");
         let site = ContextSite {
             project: PathBuf::new(),
             run: String::new(),
@@ -546,7 +543,7 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Result<Value, St
         polywright_agents::model_tools::with_model_tools(&mut shipped, program, &[]);
     }
     crate::context_mcp::unmark(&mut shipped);
-    Ok(shipped)
+    shipped
 }
 
 /// What Leviath would refuse `request` for at spawn, resolved offline on
@@ -560,7 +557,7 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
     use polywright_leviath::offline::{OfflineEnv, check_launch};
     let graph = match shipped_graph(&request.specialist) {
         _ if request.graph.get("entry").is_some() => request.graph.clone(),
-        Some(shipped) => with_dispatch_additions(shipped, &request.graph)?,
+        Some(shipped) => with_dispatch_additions(shipped, &request.graph),
         None => return Ok(()),
     };
     let mut request = request.clone();
@@ -585,7 +582,8 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
                 polywright_agents::model_tools::MODEL_SERVER,
                 &polywright_agents::model_tools::tool_specs(),
             )
-        })?;
+        })
+        .expect("PolyWright's own servers and the web tools have names Leviath takes");
     check_launch(&request, &graph, &env).await
 }
 
