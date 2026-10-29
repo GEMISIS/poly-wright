@@ -165,6 +165,47 @@ fn a_whole_number_slider_shows_no_decimals() {
 }
 
 #[test]
+fn a_slider_with_a_long_unit_fits_a_narrow_column() {
+    // Live run 11's SFX Duration, "0.40 seconds" in a column 280 wide:
+    // the number ran past the card's edge.
+    let width = 240.0;
+    let harness = ui_harness(State::default(), egui::vec2(600.0, 200.0), move |ui, _| {
+        // The app's spacing: its values are wider than egui's own.
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 4.0);
+        ui.allocate_ui(egui::vec2(width, 100.0), |ui| {
+            ui.set_width(width);
+            let mut seconds = 0.4;
+            let spec = NumberSpec {
+                label: "Duration",
+                min: Some(0.05),
+                max: Some(10.0),
+                step: Some(0.01),
+                slider: true,
+                integer: false,
+                unit: Some("seconds"),
+            };
+            number(ui, &spec, &mut seconds);
+        });
+    });
+    let right = harness
+        .get_all_by_role(Role::SpinButton)
+        .chain(harness.get_all_by_role(Role::Slider))
+        .map(|node| node.rect().right())
+        .fold(0.0_f32, f32::max);
+    // The harness's own margin is where the column starts.
+    let left = harness
+        .get_by_role_and_label(Role::Label, "Duration")
+        .rect()
+        .left();
+    assert!(
+        right <= left + width + 0.5,
+        "the number ends at {right}, past its column's {}",
+        left + width
+    );
+}
+
+#[test]
 fn text_fields_are_single_or_multiline_and_labelled_or_not() {
     let mut harness = ui_harness(State::default(), size(), |ui, s| {
         let one = text_field(ui, Id::unique("one"), "Title", "", false, &mut s.text);

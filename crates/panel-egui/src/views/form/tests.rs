@@ -618,8 +618,10 @@ fn a_card_shows_a_picture_only_when_its_item_has_one() {
 
 #[test]
 fn fields_sit_side_by_side_when_wide() {
-    assert_eq!(field_columns(1000.0, 16.0, 4), 2);
+    assert_eq!(field_columns(1000.0, 16.0, 4), 3);
     assert_eq!(field_columns(1000.0, 16.0, 1), 1);
     assert_eq!(field_columns(500.0, 16.0, 4), 1);
+    // Live run 11's Music & SFX fields, 608 points wide: two columns.
+    assert_eq!(field_columns(608.0, 16.0, 4), 2);
     assert_eq!(field_columns(3000.0, 16.0, 6), MAX_FIELD_COLUMNS);
 }

@@ -218,10 +218,12 @@ fn draw_fields(
     out
 }
 
-/// The narrowest a column of fields gets.
-pub const MIN_FIELD_COLUMN: f32 = 320.0;
+/// The narrowest a column of fields gets: a label, a slider and its
+/// number side by side still fit (live run 11's Music & SFX fields, 600
+/// points wide, took one column of 320 and left Duration below the fold).
+pub const MIN_FIELD_COLUMN: f32 = 280.0;
 /// The most columns fields are laid out in.
-pub const MAX_FIELD_COLUMNS: usize = 2;
+pub const MAX_FIELD_COLUMNS: usize = 3;
 
 /// How many columns `count` fields take `width` wide with `gap` between:
 /// side by side when each column keeps [`MIN_FIELD_COLUMN`], so a wide,

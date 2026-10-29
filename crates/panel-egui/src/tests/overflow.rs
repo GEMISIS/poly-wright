@@ -640,6 +640,81 @@ components:
     controllers: [ctl.transport]
 "#;
 
+/// Live run 11's Music tab: a list beside a player over four fields (a
+/// title, a description, two numbers).
+const LIST_BESIDE_PLAYER_AND_FIELDS: &str = r#"
+panel_id: music
+title: "Music"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  tabs:
+    - title: Music
+      content:
+        split:
+          direction: horizontal
+          ratio: 0.45
+          a: assets
+          b: { split: { direction: vertical, ratio: 0.4, a: music, b: details } }
+    - title: Other
+      content: { single: assets }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+#[test]
+fn a_player_over_fields_shows_every_field_at_1200_by_800() {
+    // Live run 11's Music & SFX: the fields beside the list were one
+    // column, Duration under the fold.
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        // Each field with a line of help under it, as a live kind's are.
+        let mut host = music_host();
+        let mut schema = crate::tests::brand_schema();
+        let properties = schema["properties"].as_object_mut().unwrap();
+        for (name, field) in properties.iter_mut() {
+            field["description"] = json!(format!("What the {name} is."));
+        }
+        host.schemas.insert("brand_asset".into(), schema);
+        let mut harness = panel_harness(view_of(LIST_BESIDE_PLAYER_AND_FIELDS, None), host, size);
+        harness.ctx.all_styles_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 4.0);
+            style.spacing.interact_size.y = 28.0;
+        });
+        harness.run_ok();
+        let last = harness
+            .get_by_role_and_label(egui::Role::Slider, "Weight")
+            .rect();
+        let card = cards(&harness)
+            .into_iter()
+            .filter(|card| card.contains(last.center()))
+            .min_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the fields' card");
+        assert!(
+            last.bottom() < card.bottom() - 8.0,
+            "at {size:?} the last field ends at {}, past its card at {}",
+            last.bottom(),
+            card.bottom()
+        );
+    }
+}
+
 /// Three agents' statuses over a button and a list.
 const STATUSES: &str = r#"
 panel_id: review
@@ -768,7 +843,7 @@ fn a_scrolled_pane_keeps_its_card_and_scrolls_inside_it() {
     // Live run 11's Level Editor at 1200 x 800: its fields' pane scrolled
     // card and all, so the card's top edge left and the fields ran up to
     // the pane's edge with nothing round them.
-    let size = egui::vec2(1200.0, 420.0);
+    let size = egui::vec2(700.0, 420.0);
     let mut harness = panel_harness(view_of(TOP_AND_BOTTOM, None), FakeHost::brand(), size);
     let lowest = |harness: &Harness<'static, Bench>| {
         cards(harness)
