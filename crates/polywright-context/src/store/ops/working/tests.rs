@@ -879,3 +879,65 @@ fn each_file_of_a_slot_that_holds_many_is_edited_on_its_own() {
         .unwrap();
     assert_eq!(std::fs::read(p.root().join("art/b.png")).unwrap(), before_b);
 }
+
+/// Mira's `extras` slot as live run 9's sprites keep it: the frame index
+/// first, naming the sheet, then the sheet, a white 4 by 4 picture.
+fn indexed() -> Project {
+    use crate::item::PartRef;
+    use crate::testing::Seed;
+    use panel_spec::path::ProjectPath;
+
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let key = ItemKey::parse(MIRA).unwrap();
+    let mut record = p.store.backend().load_item(&key).unwrap().unwrap();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let index = br#"{"sheet": "mira.png", "frames": 1}"#.to_vec();
+    for (path, bytes) in [("art/mira.json", index), ("art/mira.png", png(4, 4, WHITE))] {
+        p.file(path, &bytes);
+        let path = ProjectPath::new(path).unwrap();
+        record
+            .parts
+            .push(PartRef::detect("extras", path, bytes, &registry));
+    }
+    p.store.backend().save_item(&record).unwrap();
+    p
+}
+
+#[test]
+fn undoing_a_save_of_a_sheet_behind_its_index_leaves_the_copy_current() {
+    let p = indexed();
+    let strokes = Mutation::AddEditLayer {
+        item: MIRA.into(),
+        slot: "extras".into(),
+        layer: EditLayer {
+            id: "s1".into(),
+            kind: LayerKind::Strokes,
+            payload: dot([0, 0], "#ff0000"),
+            visible: true,
+        },
+    };
+    p.store.apply(env(strokes)).unwrap();
+    // Neither the watcher nor the conflict check calls the copy stale: its
+    // base is the sheet, not the index before it.
+    assert!(!p.store.mark_stale_if_changed(MIRA, "extras").unwrap());
+    assert!(p.store.stale_conflict(MIRA, "extras").is_none());
+    let saved = p
+        .store
+        .apply(env(Mutation::CommitAsset {
+            item: MIRA.into(),
+            slot: "extras".into(),
+        }))
+        .unwrap();
+    p.store
+        .undo(saved.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    let copy = p.store.working_copy(MIRA, "extras").unwrap().unwrap();
+    assert_eq!(copy.layers.len(), 1, "the strokes are back");
+    assert!(
+        !copy.stale,
+        "the file is the copy's base again, so Save is not held"
+    );
+    assert!(p.store.stale_conflict(MIRA, "extras").is_none());
+    assert!(!p.store.mark_stale_if_changed(MIRA, "extras").unwrap());
+}

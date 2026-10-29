@@ -41,7 +41,7 @@ use serde_json::Value;
 
 use crate::backend::{StoreError, ignore_local, invalid, io, is_record_id};
 use crate::files;
-use crate::item::ItemKey;
+use crate::item::{ItemKey, ItemRecord, PartRef};
 
 /// The working copies' directory in `.polywright/`, on this machine only.
 pub const WORKING_DIR: &str = "local/working";
@@ -106,6 +106,15 @@ impl WorkingCopy {
 /// The SHA-256 an image layer's payload names its picture by.
 pub fn picture_sha256(layer: &LayerInfo) -> Option<&str> {
     layer.payload.get("blob").and_then(Value::as_str)
+}
+
+/// The file a working copy of `record`'s `slot` sits on: its picture, as
+/// a commit finds it ([`crate::kind::animation::files::picture_part`]),
+/// so a slot whose first file is a frame index (live run 9's sprites) is
+/// judged by its sheet, never the index. `root` is the project's.
+pub fn copy_file(root: Option<&Path>, record: &ItemRecord, slot: &str) -> Option<PartRef> {
+    let at = crate::kind::animation::files::picture_part(root, record, slot, "image/")?;
+    record.parts.get(at).cloned()
 }
 
 /// `bytes`, decoded as a picture.

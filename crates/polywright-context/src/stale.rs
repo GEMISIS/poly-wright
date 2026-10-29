@@ -49,13 +49,11 @@ impl Store {
     /// when it has no copy, or the copy is not stale.
     pub fn stale_conflict(&self, item: &str, slot: &str) -> Option<StaleWorkingCopy> {
         let copy = self.working_copy(item, slot).ok().flatten()?;
+        let root = self.backend().project_root();
         let part = ItemKey::parse(item)
             .ok()
             .and_then(|key| self.backend().load_item(&key).ok().flatten())
-            .and_then(|record| {
-                let at = record.part_at(slot)?;
-                record.parts.into_iter().nth(at)
-            })?;
+            .and_then(|record| working::copy_file(root.as_deref(), &record, slot))?;
         let new_sha256 = self
             .backend()
             .read_file(&part.path)
