@@ -38,15 +38,29 @@ pub(crate) struct Gated {
     pub(crate) to: String,
 }
 
-/// Every edge of `graph` from one stage into another that is an output
+/// Every edge of `graph` from one stage into another that is a media
 /// stage, once for each region its gate requires (updated, or present).
+/// A media stage is an output stage that makes files: it declares the
+/// artifacts it hands back, or routes them. An output stage that only
+/// reports is none: live run 10's Level Designer handed off to its report
+/// once its checks were in its notes, and the notes, taken for a brief,
+/// were seeded with PolyWright's draft, so every gate on them was met
+/// before any stage wrote them.
 pub(crate) fn gated(graph: &Value) -> Vec<Gated> {
+    let filled = |value: &Value| {
+        value.as_array().is_some_and(|list| !list.is_empty())
+            || value.as_object().is_some_and(|map| !map.is_empty())
+    };
     let output = |name: &str| {
         graph["stages"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|stage| stage["name"] == name && stage["mode"] == "output")
+            .any(|stage| {
+                stage["name"] == name
+                    && stage["mode"] == "output"
+                    && (filled(&stage["output"]["artifacts"]) || filled(&stage["output_routing"]))
+            })
     };
     graph["edges"]
         .as_array()
