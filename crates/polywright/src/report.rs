@@ -41,7 +41,7 @@ use polywright_core::Secret;
 use polywright_core::diagnostics::{
     BundleItem, BundleItemKind, BundleRequest, BundleResult, CrashReport, Redactor,
 };
-use polywright_core::item::projected::conversation_title;
+use polywright_core::item::projected::{conversation_title, cut};
 use polywright_core::profile::Profile;
 use polywright_core::settings::CredentialSource;
 use polywright_core::store::FsStateStore;
@@ -263,7 +263,7 @@ pub fn list_items(parts: &ReportParts, project: Option<&Path>) -> Vec<BundleItem
     for report in crashes.iter().take(MAX_CRASHES) {
         let when = report.at.with_timezone(&Local).format("%b %-d at %-H:%M");
         let message = report.message.lines().next().unwrap_or_default();
-        let message = redactor.redact(&truncate(message, MAX_TITLE));
+        let message = redactor.redact(&cut(message, MAX_TITLE));
         details.push((report.id.clone(), format!("{when} — {message}")));
         kinds.push(BundleItemKind::CrashReport(report.id.clone()));
     }
@@ -346,14 +346,6 @@ fn capitalized(text: &str) -> String {
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_default();
     format!("{first}{}.", chars.as_str())
-}
-
-/// `text` cut to `max` characters, with an ellipsis when it was cut.
-fn truncate(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", text.get(..at).unwrap_or_default().trim_end()),
-        None => text.to_string(),
-    }
 }
 
 /// The newest tasks that ran on the task runner, newest first.

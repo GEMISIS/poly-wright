@@ -350,7 +350,7 @@ fn a_long_first_message_is_cut_short() {
     let title = conversation_title(&records, MAX_TITLE);
     assert!(title.ends_with("…”"), "{title}");
     assert!(title.chars().count() <= MAX_TITLE + 3);
-    assert_eq!(truncate("short", 9), "short");
+    assert_eq!(cut("short", 9), "short");
     assert_eq!(capitalized(""), ".");
 }
 
