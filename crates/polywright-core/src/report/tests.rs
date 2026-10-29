@@ -180,3 +180,15 @@ fn a_fail_says_what_its_findings_found() {
     let report = TaskReport::Checked(checked(Verdict::Pass, Vec::new()));
     assert_eq!(report.beyond_focus()[0].path, "a.txt");
 }
+
+#[test]
+fn a_task_s_result_says_what_its_report_changed_beyond_its_focus() {
+    let mut result = crate::task::TaskResult::default();
+    assert!(result.beyond_focus().is_empty());
+    result.report = Some(TaskReport::Code(Box::new(code())));
+    assert_eq!(result.beyond_focus()[0].path, "src/core.rs");
+    // A result saved when the section was prose still reads, without it.
+    let older = json!({"summary": "Done.", "beyond_focus": "the docs"});
+    let read: crate::task::TaskResult = serde_json::from_value(older).unwrap();
+    assert_eq!((read.summary.as_str(), read.report), ("Done.", None));
+}

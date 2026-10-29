@@ -142,7 +142,7 @@ impl Service {
                 })
                 .map(|(task, _)| task.clone())
         };
-        tracing::warn!(design = %asked.key(), "the agent creator's design was refused too often");
+        tracing::warn!("the agent creator's design was refused too often: its run is stopped");
         if let Some(task) = task {
             self.stop_task(&task, Subject::Task(task.clone()));
         }

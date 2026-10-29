@@ -53,7 +53,8 @@ fn every_task_is_told_how_a_shell_here_calls_the_projects_programs() {
     let conversation = h.open();
     h.say(&conversation, "Do it");
     h.task_started();
-    let started = h.rig.backend.started();
+    // The task is said to start before its run is sent: wait for the run.
+    let started = h.rig.backend.wait_started(1);
     let project = &started[0]
         .context
         .iter()

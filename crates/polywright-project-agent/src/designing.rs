@@ -129,11 +129,7 @@ impl Service {
         // with what was still wrong, never with a design nothing checked.
         if let Some(why) = self.refused_design(&key) {
             self.state().design_rounds.remove(&key);
-            let text = match &caller.after {
-                After::Starting(_) => why,
-                _ => format!("The new agent couldn't be set up: {why}"),
-            };
-            return self.answer_design(caller, text, true);
+            return self.design_failed(caller, why);
         }
         let said = self.said_by_user(&caller.conversation);
         let problems = match self.design((args, id, &said), record, result) {
@@ -166,7 +162,12 @@ impl Service {
              design it again, saying what it should do differently.",
             problems.join("; ")
         );
-        // An agent the project starts with is named by its notice.
+        self.design_failed(caller, why);
+    }
+
+    /// Say that the design `caller` asked for failed, for `why`: an agent
+    /// the project starts with is named by its notice.
+    fn design_failed(self: &Arc<Self>, caller: &Caller, why: String) {
         let text = match &caller.after {
             After::Starting(_) => why,
             _ => format!("The new agent couldn't be set up: {why}"),
