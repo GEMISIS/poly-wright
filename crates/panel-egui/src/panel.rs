@@ -110,6 +110,9 @@ pub struct PanelView {
     /// has produced nothing yet: these show a spinner, the others a calm
     /// "not computed yet" with the button.
     refreshing: BTreeSet<String>,
+    /// While a pane is drawn, the least height it needs: an editor's
+    /// pinned controls and the least of its view (see `draw::pane_in`).
+    pane_least: f32,
     theme: Arc<Theme>,
     resolves: usize,
 }
@@ -176,6 +179,7 @@ impl PanelView {
             kind_items: BTreeMap::new(),
             pending: Vec::new(),
             refreshing: BTreeSet::new(),
+            pane_least: 0.0,
             theme: Arc::new(Theme::default()),
             resolves: 0,
         }

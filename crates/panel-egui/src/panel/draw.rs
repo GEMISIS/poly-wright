@@ -55,15 +55,28 @@ pub const MIN_HALF_HEIGHT: f32 = 180.0;
 /// The heights of a vertical split's two panes in `room` with `gap`
 /// between, `ratio` going to the first, each at least
 /// [`MIN_HALF_HEIGHT`]; none when the room has no finite height or too
-/// little for two.
-pub fn pane_heights(room: f32, gap: f32, ratio: f32) -> Option<(f32, f32)> {
+/// little for two. A pane that needs more than its share (`least`, each
+/// pane's: an editor's pinned controls over the least of its view) takes
+/// it from the other, as far as the other keeps its own least; when both
+/// can't, the second (under, and so the one to fall out of view) wins.
+pub fn pane_heights(room: f32, gap: f32, ratio: f32, least: [f32; 2]) -> Option<(f32, f32)> {
     let left = room - gap;
     if !left.is_finite() || left < MIN_HALF_HEIGHT * 2.0 {
         return None;
     }
-    let first = (left * ratio.clamp(0.1, 0.9)).clamp(MIN_HALF_HEIGHT, left - MIN_HALF_HEIGHT);
+    let most = left - MIN_HALF_HEIGHT;
+    let [a, b] = least.map(|least| least.clamp(MIN_HALF_HEIGHT, most));
+    let share = left * ratio.clamp(0.1, 0.9);
+    let first = share.max(a).min(left - b).clamp(MIN_HALF_HEIGHT, most);
     Some((first, left - first))
 }
+
+/// The least height a view keeps in a pane over its pinned controls when
+/// the pane is sized: a row over its picture, the least picture and the
+/// row under it.
+pub const LEAST_VIEW: f32 = 200.0;
+/// What a pane's card takes around what it holds.
+pub const CARD_CHROME: f32 = 40.0;
 
 /// The widths of a horizontal split's two panes in `total` with `gap`
 /// between, `ratio` going to the first: a pane short of
@@ -312,7 +325,13 @@ impl PanelView {
                 let (first, second) = pane_widths(total, gap, ratio);
                 (first >= MIN_PANE && second >= MIN_PANE).then_some((first, second))
             }
-            Direction::Vertical => pane_heights(room, gap, ratio),
+            Direction::Vertical => {
+                let least = ["a", "b"].map(|half| {
+                    let id = least_id(&self.spec.panel_id, &format!("{path}/{half}"));
+                    ui.data(|data| data.get_temp(id)).unwrap_or(0.0)
+                });
+                pane_heights(room, gap, ratio, least)
+            }
         };
         let Some((first, second)) = panes else {
             self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
@@ -395,6 +414,9 @@ impl PanelView {
             clip.y_range(),
         ));
         child.set_width(rect.width());
+        // What the pane needs at least, for the split to size it next
+        // frame; a pane in it counts towards its own and this one's.
+        let outer = std::mem::take(&mut self.pane_least);
         match scroll {
             Some(height) => {
                 egui::ScrollArea::vertical()
@@ -408,6 +430,9 @@ impl PanelView {
             }
             None => self.pane(&mut child, host, layout, &path, theme, out),
         }
+        let least = std::mem::replace(&mut self.pane_least, 0.0);
+        self.pane_least = outer.max(least);
+        remember_height(ui, least_id(&self.spec.panel_id, &path), least);
         child.min_rect().bottom()
     }
 
@@ -707,10 +732,14 @@ impl PanelView {
                 })
                 .map(|(at, _)| at)
                 .collect();
-            // A view filling its pane leaves the packs' controls under it
-            // in view: with any, it takes what it needs instead.
+            // A view alone in a pane with its own height fills it; its
+            // packs' controls are pinned under it, so they never scroll
+            // out of the pane: the view gets what they leave (their
+            // height, from the last frame) and fits itself to that.
             let alone = fill;
-            let fill = fill && wanted.is_empty();
+            let under = id.with("controls under");
+            let pinned = pinned_room(ui, theme, alone && !wanted.is_empty(), under);
+            let fill = (fill && wanted.is_empty()) || pinned.is_some();
             let mut response = ViewResponse::default();
             // A heavy transform with nothing yet waits on a person: only
             // their press starts it, and until then nothing runs, so it
@@ -761,7 +790,21 @@ impl PanelView {
                     view.insert((*lent).to_owned(), value.clone());
                     state = Value::Object(view);
                 }
-                response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
+                let props = Props::new(&instance.props);
+                response = match pinned {
+                    Some(height) => {
+                        let room = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            vec2(ui.available_width(), height),
+                        );
+                        let builder = egui::UiBuilder::new().max_rect(room);
+                        let inner = ui.scope_builder(builder, |ui| {
+                            view.render(ui, &cx, &slice, &props, &mut state)
+                        });
+                        inner.inner
+                    }
+                    None => view.render(ui, &cx, &slice, &props, &mut state),
+                };
                 for ((kept, lent), before) in SHARED.iter().zip(&shared) {
                     let now = state.as_object_mut().and_then(|view| view.remove(*lent));
                     if let Some(now) = now.filter(|now| Some(now) != before.as_ref()) {
@@ -804,7 +847,7 @@ impl PanelView {
                 if !(instance.header && instance.component.is_none()) {
                     ui.add_space(theme.gap);
                 }
-                ui.vertical(|ui| {
+                let controls = ui.vertical(|ui| {
                     for at in wanted {
                         let attached = &instance.packs[at];
                         let cx = PackCx {
@@ -828,6 +871,11 @@ impl PanelView {
                         outputs.push((at, output));
                     }
                 });
+                if alone {
+                    let height = controls.response.rect.height() + theme.gap;
+                    remember_height(ui, under, height);
+                    self.pane_least = self.pane_least.max(height + LEAST_VIEW + CARD_CHROME);
+                }
             }
             let bound = Bound {
                 slice: &slice,
@@ -909,6 +957,38 @@ impl PanelView {
 
 /// The agent a header entry shows the status of (`view.agent_status`
 /// bound to `agent/<id>`), by id.
+/// The least height a view keeps over its pinned controls: in less, the
+/// view takes its natural height and the pane scrolls.
+pub const MIN_PINNED_VIEW: f32 = 120.0;
+
+/// The height a view alone in a pane gets over its packs' controls, when
+/// it has `controls` and the room has an end: the room less what the
+/// controls took last frame (kept at `under`), when that leaves at least
+/// [`MIN_PINNED_VIEW`].
+fn pinned_room(ui: &Ui, theme: &Theme, controls: bool, under: Id) -> Option<f32> {
+    let room = ui.available_height();
+    if !controls || !room.is_finite() {
+        return None;
+    }
+    let below: f32 = ui.data(|data| data.get_temp(under)).unwrap_or(0.0);
+    let left = room - below - theme.gap;
+    (left >= MIN_PINNED_VIEW).then_some(left)
+}
+
+/// Where the least height of the pane at `path` of `panel` is kept.
+fn least_id(panel: &str, path: &str) -> Id {
+    Id::unique(("pane least", panel, path))
+}
+
+/// Keep `height` at `id` for the next frame, drawing again when it moved.
+fn remember_height(ui: &Ui, id: Id, height: f32) {
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    if known.is_none_or(|known| (known - height).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, height));
+        ui.ctx().request_repaint();
+    }
+}
+
 fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
     if entry.component.as_deref() != Some("view.agent_status") {
         return None;

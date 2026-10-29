@@ -204,3 +204,158 @@ fn a_lone_card_in_a_pane_runs_to_the_bottom_of_the_room() {
         );
     }
 }
+
+/// Live run 10's Pixel Art shape: a list beside a picture with its tools
+/// and an animation with its transport on top, a strip and fields under.
+const STUDIO: &str = r#"
+panel_id: studio
+title: "Studio"
+layout:
+  tabs:
+    - title: Characters
+      content:
+        split:
+          direction: horizontal
+          ratio: 0.25
+          a: assets
+          b:
+            split:
+              direction: vertical
+              ratio: 0.7
+              a: { split: { direction: horizontal, ratio: 0.5, a: preview, b: play } }
+              b: { split: { direction: horizontal, ratio: 0.6, a: strip, b: details } }
+    - title: Other
+      content: { single: strip }
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one }]
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+  - slot: play
+    component: view.animation
+    bind: { linked: ["sprite/hero", frames] }
+    controllers:
+      - ctl.transport
+      - { pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: "Change it" }
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The brand host with Honolulu's picture, as wide as a sprite sheet and
+/// with a stroke not yet saved, and the hero's frames.
+fn studio_host() -> FakeHost {
+    let mut host = media_panels::media_host();
+    host.sizes.insert("brand_asset/honolulu".into(), [128, 64]);
+    let honolulu = host.items.get_mut("brand_asset/honolulu").unwrap();
+    honolulu.parts[0].working = Some(panel_spec::slice::WorkingInfo {
+        base_sha256: None,
+        layers: vec![panel_spec::slice::LayerInfo {
+            id: "user-1".into(),
+            kind: panel_spec::slice::LayerKind::Strokes,
+            actor: panel_spec::Actor::User,
+            visible: true,
+            payload: serde_json::json!({"ops": []}),
+        }],
+        stale: false,
+    });
+    let sprites = media_panels::sprite_host();
+    host.items.extend(sprites.items);
+    host.images.extend(sprites.images);
+    host
+}
+
+#[test]
+fn an_editors_controls_stay_in_its_pane_whatever_the_window() {
+    // The fake's views are a little shorter than a live project's (no
+    // file picker, no states): the shortest window stands for 1200 x 800.
+    let sizes = [(1200.0, 640.0), (1200.0, 800.0), (1400.0, 900.0)];
+    for size in sizes.map(|(w, h)| egui::vec2(w, h)) {
+        let harness = panel_harness(view_of(STUDIO, None), studio_host(), size);
+        // The bottom half starts at the fields.
+        let fields = harness
+            .get_text_input("Honolulu shoreline reference")
+            .rect();
+        for label in [
+            crate::packs::pixel::SAVE,
+            "Pencil",
+            crate::packs::transport::PLAY,
+            "Change it",
+        ] {
+            let control = harness.get_by_label(label).rect();
+            assert!(
+                control.bottom() < fields.top() - 20.0,
+                "at {size:?} {label} ends at {} but its pane ends by {}",
+                control.bottom(),
+                fields.top()
+            );
+        }
+    }
+}
+
+/// Live run 10's Tileset tab: a list filling the top half of a vertical
+/// split, a picture with its tools under it.
+const OVER_AND_UNDER: &str = r#"
+panel_id: tiles
+title: "Tiles"
+layout:
+  split:
+    direction: vertical
+    ratio: 0.6
+    a: assets
+    b: preview
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+"#;
+
+#[test]
+fn an_editor_under_a_list_takes_the_height_its_controls_need() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(OVER_AND_UNDER, None), studio_host(), size);
+        let picture = canvas(&harness);
+        for label in [crate::packs::pixel::SAVE, "Pencil"] {
+            let control = harness.get_by_label(label).rect();
+            assert!(
+                control.bottom() < size.y - 8.0,
+                "at {size:?} {label} ends at {}, past the room",
+                control.bottom()
+            );
+        }
+        // The picture keeps a useful size.
+        assert!(picture.height() >= 96.0, "{picture:?}");
+    }
+}
+
+/// The canvas's picture.
+fn canvas(harness: &Harness<'static, Bench>) -> egui::Rect {
+    harness
+        .get_by_role_and_label(
+            egui::Role::Image,
+            "Honolulu shoreline reference (honolulu.png)",
+        )
+        .rect()
+}
