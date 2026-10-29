@@ -672,7 +672,13 @@ impl Service {
             .into_iter()
             .map(|workflow| (workflow.stage, workflow.command))
             .collect();
-        smoke_commands(&map, &plan.checks)
+        let commands = smoke_commands(&map, &plan.checks);
+        // Each called the way a shell here runs it: by its full path when
+        // its program is installed off PATH.
+        commands
+            .iter()
+            .map(|command| self.callable(command))
+            .collect()
     }
 
     /// Start what building the slice needs next, or say it is over.

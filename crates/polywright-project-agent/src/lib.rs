@@ -75,6 +75,8 @@ mod fence;
 mod focus;
 mod gaps;
 mod generate;
+mod inputs;
+mod installed;
 mod item_tools;
 mod items;
 mod job_graph;
