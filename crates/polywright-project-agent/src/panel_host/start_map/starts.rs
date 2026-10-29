@@ -28,10 +28,9 @@ fn bare_level(unit: &Unit, id: &str, fields: Value) {
 /// What the level `level/<id>`'s slice starts its map from.
 fn start_of(unit: &Unit, id: &str) -> Option<Value> {
     let item = SliceItem::new("level", id);
-    match unit.service.with_starts(ModelSlice::Item { item }) {
-        ModelSlice::Item { item } => item.starts.get("layout").cloned(),
-        _ => None,
-    }
+    let slice = unit.service.with_starts(ModelSlice::Item { item });
+    let slice = serde_json::to_value(slice).unwrap();
+    slice.pointer("/item/starts/layout").cloned()
 }
 
 /// `start`'s size, `[width, height]`, from its rows.
@@ -166,6 +165,27 @@ fn a_size_is_said_as_wide_by_high() {
     assert_eq!(said_size("40 × 20"), Some([40, 20]));
     assert_eq!(said_size("two mossy platforms, 8 flies"), None);
     assert_eq!(said_size("0 by 3"), None);
+    assert_eq!(said_size("60 by many"), None);
+}
+
+#[test]
+fn a_setup_with_no_plan_or_one_that_does_not_read_says_no_size() {
+    let unit = ponds_edge();
+    apply(
+        &unit,
+        Mutation::DeleteItem {
+            item: "level/ponds-edge".to_owned(),
+        },
+    );
+    bare_level(&unit, "plain", json!({}));
+    for slice in [None, Some(json!({"not": "a plan"}))] {
+        unit.service.begin_record(CreationRecord {
+            slice,
+            ..CreationRecord::default()
+        });
+        let start = start_of(&unit, "plain").unwrap();
+        assert_eq!(size_of(&start), UNPLANNED_SIZE.map(|side| side as usize));
+    }
 }
 
 #[test]

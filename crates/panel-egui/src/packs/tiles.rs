@@ -226,7 +226,7 @@ fn unmade<'a>(slice: &'a ModelSlice, props: &Props<'a>) -> Option<Unmade<'a>> {
 }
 
 /// The size of the map `start` holds, `[width, height]` in cells.
-fn size_of(start: &Value) -> [usize; 2] {
+pub fn size_of(start: &Value) -> [usize; 2] {
     let rows = rows_of(start).map_or(&[][..], Vec::as_slice);
     let width = |row: &Value| {
         let text = || row.as_str().map(|text| text.chars().count());
@@ -241,7 +241,7 @@ fn rows_of(doc: &Value) -> Option<&Vec<Value>> {
     doc.as_array().or_else(|| {
         crate::media::GRID_MEMBERS
             .iter()
-            .find_map(|name| doc.get(*name)?.as_array())
+            .find_map(|name| doc.get(*name).and_then(Value::as_array))
     })
 }
 
@@ -257,7 +257,7 @@ pub fn resized(start: &Value, [width, height]: [usize; 2]) -> Value {
             let member = crate::media::GRID_MEMBERS
                 .iter()
                 .find(|name| out.get(**name).is_some_and(Value::is_array));
-            member.and_then(|name| out.get_mut(*name)?.as_array_mut())
+            member.and_then(|name| out.get_mut(*name).and_then(Value::as_array_mut))
         }
     };
     let Some(rows) = rows else {

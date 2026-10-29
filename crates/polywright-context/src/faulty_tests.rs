@@ -362,6 +362,26 @@ fn changes() -> Vec<(&'static str, Change)> {
                 },
             )
         }),
+        ("start a part", |s| {
+            applies(
+                s,
+                Mutation::StartPart {
+                    item: "character/mira".into(),
+                    slot: "extras".into(),
+                    value: json!({"cells": [[null]]}),
+                },
+            )
+        }),
+        ("start a missing item's part", |s| {
+            applies(
+                s,
+                Mutation::StartPart {
+                    item: "character/zed".into(),
+                    slot: "extras".into(),
+                    value: json!({}),
+                },
+            )
+        }),
         ("link", |s| {
             applies(
                 s,

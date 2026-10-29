@@ -8,7 +8,6 @@ use serde_json::json;
 use crate::fixture_tests::{Project, create, env, project};
 use crate::item::ItemKey;
 use crate::kind::KindDef;
-use crate::store::Refusal;
 
 /// A level kind whose map is a JSON part laid out under `levels/`, and a
 /// picture part, with the level `level/one`.
@@ -46,11 +45,9 @@ fn start(slot: &str, value: serde_json::Value) -> Mutation {
 }
 
 /// The code a refusal of `mutation` in `p` gives.
-fn refused(p: &Project, mutation: Mutation) -> ErrorCode {
-    match p.store.apply(env(mutation)) {
-        Err(Refusal::Rejected(error)) => error.code,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+fn refused(p: &Project, mutation: Mutation) -> Option<ErrorCode> {
+    let refusal = p.store.apply(env(mutation)).err();
+    refusal.map(|refusal| refusal.panel_error().code)
 }
 
 #[test]
@@ -72,7 +69,7 @@ fn a_started_part_is_written_where_its_kind_lays_it_out_and_undone_away() {
     // Started once: again is refused, the part being made.
     assert_eq!(
         refused(&p, start("tile_map", map)),
-        ErrorCode::MutationNotPermitted
+        Some(ErrorCode::MutationNotPermitted)
     );
     p.store
         .undo(applied.seq.unwrap(), Actor::User, false)
@@ -110,17 +107,17 @@ fn only_a_json_part_not_made_whose_file_is_not_there_starts() {
     let p = levels();
     assert_eq!(
         refused(&p, start("shot", json!({}))),
-        ErrorCode::SchemaViolation
+        Some(ErrorCode::SchemaViolation)
     );
     assert_eq!(
         refused(&p, start("nothing", json!({}))),
-        ErrorCode::SchemaViolation
+        Some(ErrorCode::SchemaViolation)
     );
     // A file there is someone's: never written over.
     p.file("levels/one-tile_map.json", b"{\"mine\": true}");
     assert_eq!(
         refused(&p, start("tile_map", json!({}))),
-        ErrorCode::MutationNotPermitted
+        Some(ErrorCode::MutationNotPermitted)
     );
     let kept = std::fs::read(p.root().join("levels/one-tile_map.json")).unwrap();
     assert_eq!(kept, b"{\"mine\": true}");

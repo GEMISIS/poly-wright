@@ -630,6 +630,26 @@ fn a_step_before_that_cant_start_ends_the_run_saying_why() {
 
 #[cfg(unix)]
 #[test]
+fn a_later_step_that_cant_start_ends_the_run_saying_why() {
+    let unit = declaring(
+        "play",
+        json!({"before": [["sh", "-c", "echo first"], ["./missing.sh"]]}),
+    );
+    press(&unit, "play");
+    let run = ended_run(&unit);
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["stdout"], "first\n");
+    let errors = last_run(&unit, "play")["errors"].clone();
+    assert!(
+        errors[0]
+            .as_str()
+            .is_some_and(|line| line.starts_with("error: ") && line.contains("missing.sh")),
+        "{errors}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn output_a_command_declares_a_failure_fails_it_whatever_its_exit_code() {
     let unit = declaring(
         "play",

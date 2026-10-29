@@ -21,6 +21,7 @@ use super::super::commit::{Plan, Write};
 use super::Ctx;
 use super::working::{file_bytes, part_of};
 use crate::item::PartRef;
+use panel_spec::path::ProjectPath;
 
 /// Set the value at `path` in the JSON file of `item`'s part `slot`.
 pub(super) fn set_part_value(
@@ -77,10 +78,10 @@ pub(super) fn start_part(
         .catalog
         .slot(kind, slot)
         .ok_or_else(|| rejected(format!("a {kind} has no part {slot:?}")))?;
-    let json = def
-        .accepts
-        .iter()
-        .any(|mime| mime == "application/json" || mime.ends_with("+json"));
+    let json = def.accepts.iter().any(|mime| {
+        matches!(mime.as_str(), "application/json" | "application/*" | "*/*")
+            || mime.ends_with("+json")
+    });
     if !json {
         return Err(rejected(format!("{slot} of a {kind} does not keep JSON")));
     }
@@ -95,15 +96,19 @@ pub(super) fn start_part(
         .get(kind)
         .and_then(|def| def.layout.clone())
         .unwrap_or_else(|| crate::kind::Layout::new(kind, crate::kind::DEFAULT_LAYOUT_FILE));
-    let path = layout
-        .path_for(&before.id.0, slot, 1, "json")
-        .map_err(|why| Refusal::rejected(ErrorCode::AssetUnavailable, why))?;
-    if ctx.backend.read_file(&path)?.is_some() {
+    // Where it goes, when nothing is there (a file there, or one that
+    // can't be read, is someone's).
+    let free = |path: &ProjectPath| matches!(ctx.backend.read_file(path), Ok(None));
+    let placed = layout.path_for(&before.id.0, slot, 1, "json").ok();
+    let Some(path) = placed.filter(free) else {
         return Err(Refusal::rejected(
             ErrorCode::MutationNotPermitted,
-            format!("{path} is there already; point the {slot} of {item} at it instead"),
+            format!(
+                "the {slot} of {item} has a file where it goes already; point the {slot} at it \
+                 instead"
+            ),
         ));
-    }
+    };
     let mut bytes = serde_json::to_vec_pretty(value).unwrap_or_default();
     bytes.push(b'\n');
     let mut record = ctx.touched(&before);
@@ -113,7 +118,6 @@ pub(super) fn start_part(
         bytes.clone(),
         &ctx.registry()?,
     ));
-    ctx.fits(&record)?;
     Ok(Plan::new(vec![
         Write::File { path, bytes },
         Write::Item(Box::new(record)),

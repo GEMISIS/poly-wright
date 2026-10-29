@@ -9,7 +9,7 @@ use panel_spec::slice::{Mutation, SlicePart};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::packs::tiles::{START_EMPTY, resized};
+use crate::packs::tiles::{START_EMPTY, resized, size_of};
 
 /// A level whose map is its `layout` part, painted.
 const LEVEL: &str = r#"
@@ -100,6 +100,8 @@ fn a_start_is_resized_with_its_empty_cell_whatever_its_rows() {
     assert_eq!(resized(&json!([[-1, -1]]), [1, 2]), json!([[-1], [-1]]));
     // Rows that are neither are kept as they are, as many as asked.
     assert_eq!(resized(&json!([1, 2]), [5, 1]), json!([1]));
+    assert_eq!(size_of(&json!({"tiles": ["..", "..."]})), [3, 2]);
+    assert_eq!(size_of(&json!([[1, 2]])), [2, 1]);
     // Nothing that reads as rows is left as it is.
     assert_eq!(resized(&json!({"a": 1}), [2, 2]), json!({"a": 1}));
     assert_eq!(resized(&json!({"cells": []}), [2, 2]), json!({"cells": []}));
