@@ -648,6 +648,80 @@ components:
     bind: { item: $asset }
 ";
 
+/// A panel with one agent's buttons in its header and in a view, and
+/// another agent's: live run 8's Make clip, for a Sound Designer no model
+/// could run.
+const AGENT_BUTTONS: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { split: { direction: horizontal, a: assets, b: details } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+header:
+  - component: view.agent_status
+    bind: { item: agent/painter }
+  - controllers: [{ pack: ctl.invoke, agent: painter, item: $asset, slot: content, label: Make clip, prompt: Make it }]
+  - controllers: [{ pack: ctl.invoke, agent: writer, item: $asset, label: Describe, prompt: Describe it }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [{ pack: ctl.invoke, agent: painter, label: Remake, prompt: Again }]
+";
+
+#[test]
+fn every_button_of_an_agent_that_can_t_run_is_off_in_the_header_and_in_its_view() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(AGENT_BUTTONS).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, AGENT_BUTTONS);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    let disabled = |rig: &Rig, label: &str| rig.control(label).accesskit_node().is_disabled();
+    // While both can run, every button is on.
+    for label in ["Make clip", "Remake", "Describe"] {
+        assert!(!disabled(&rig, label), "{label}");
+    }
+    // The worker says the painter can't run: its buttons are off, in the
+    // header and in its view, each saying why; the writer's stays on.
+    let mut snapshot = rig.project_screen().model.panels.model.as_ref().clone();
+    snapshot
+        .unavailable
+        .insert("painter".to_owned(), "no model paints".to_owned());
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot.clone()))));
+    settle(&mut rig);
+    assert!(disabled(&rig, "Make clip"));
+    assert!(disabled(&rig, "Remake"));
+    assert!(!disabled(&rig, "Describe"));
+    assert!(rig.has_label_containing("no model paints"));
+    // A press of an off button asks nothing of the worker.
+    panel_commands(&rig);
+    rig.control("Make clip").click();
+    settle(&mut rig);
+    let sent = panel_commands(&rig);
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, PanelCommand::Invoke { .. })),
+        "{sent:?}"
+    );
+    // Once it can run again, they are on again.
+    snapshot.unavailable.clear();
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+    settle(&mut rig);
+    assert!(!disabled(&rig, "Make clip"));
+    assert!(!disabled(&rig, "Remake"));
+}
+
 #[test]
 fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
     let _trace = tracing_guard();
