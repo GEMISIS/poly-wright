@@ -52,6 +52,25 @@ fn play_pause_step_and_scrub_move_only_the_playhead() {
 }
 
 #[test]
+fn the_time_is_one_line_however_narrow_the_pane() {
+    // Live run 12's Character Sprites at 1200 wide broke "0:00.0 /
+    // 0:00.5" over two lines beside its buttons.
+    for width in (260..=520).step_by(10) {
+        let harness = panel_harness(
+            view_of(STRIP, None),
+            sprite_host(),
+            egui::vec2(width as f32, 500.0),
+        );
+        let time = harness.get_by_label_contains(" / ").rect();
+        let play = harness.get_by_label(PLAY).rect();
+        assert!(
+            time.height() < play.height(),
+            "at {width}: the time is {time:?}"
+        );
+    }
+}
+
+#[test]
 fn with_nothing_to_play_the_controls_are_off() {
     let mut host = FakeHost::default();
     host.items.insert(

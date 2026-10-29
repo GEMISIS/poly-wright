@@ -97,11 +97,12 @@ impl ControllerPack for Transport {
                     },
                 );
             }
-            ui.label(
-                egui::RichText::new(format!("{} / {}", clock(now), clock(duration)))
-                    .size(cx.theme.caption_size)
-                    .color(cx.theme.text_secondary),
-            );
+            // One line, on the next row when the row has no room for it
+            // (live run 12's broke over two beside the buttons).
+            let time = egui::RichText::new(format!("{} / {}", clock(now), clock(duration)))
+                .size(cx.theme.caption_size)
+                .color(cx.theme.text_secondary);
+            ui.add(egui::Label::new(time).extend());
         });
         let mut at = now as f64;
         // Nothing to play yet: the playhead rests at the start, not mid-rail.
