@@ -219,3 +219,25 @@ fn a_tree_nothing_picks_from_has_items_that_do_not_look_clickable() {
     let file = harness.get_by_role_and_label(Role::TreeItem, "main.rs");
     assert!(file.accesskit_node().data().supports_action(click));
 }
+
+#[test]
+fn a_tree_filling_its_pane_runs_to_its_bottom() {
+    // Live run 9's Open in Godot file tree stopped at 480 px in a pane
+    // that ran on below it.
+    let many: Vec<SliceItem> = (0..60)
+        .map(|n| item("file", &format!("scripts/f{n:02}.gd"), json!({})))
+        .collect();
+    let lowest = |fill: bool| {
+        let mut bench = ViewBench::new(ModelSlice::Collection {
+            items: many.clone(),
+        });
+        bench.fill = fill;
+        let harness = view_harness(Tree, bench, egui::vec2(420.0, 900.0));
+        harness
+            .query_all_by_role(Role::TreeItem)
+            .map(|node| node.rect().bottom())
+            .fold(0.0_f32, f32::max)
+    };
+    assert!(lowest(true) > 850.0, "{}", lowest(true));
+    assert!(lowest(false) < MAX_HEIGHT + 100.0, "{}", lowest(false));
+}

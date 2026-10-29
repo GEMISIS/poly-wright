@@ -165,10 +165,19 @@ impl ViewComponent for Tree {
         let list = rows(&build(&items, props.str("path")), &closed);
         let mut out = ViewResponse::default();
         let mut toggled = None;
+        // Like a table's rows: filling its pane it runs to the bottom,
+        // else it stops at its rows, at most [`MAX_HEIGHT`].
+        let (most, least) = match cx.fill && ui.available_height().is_finite() {
+            true => (
+                ui.available_height().max(ROW),
+                ui.available_height().max(ROW),
+            ),
+            false => (MAX_HEIGHT, (list.len() as f32 * ROW).min(MAX_HEIGHT)),
+        };
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("rows"))
-            .max_height(MAX_HEIGHT)
-            .min_scrolled_height((list.len() as f32 * ROW).min(MAX_HEIGHT))
+            .max_height(most)
+            .min_scrolled_height(least)
             .auto_shrink([false, true])
             .show_rows(ui, ROW, list.len(), |ui, shown| {
                 for at in shown {
