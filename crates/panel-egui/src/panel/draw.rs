@@ -40,6 +40,31 @@ pub const PANE_INSET: f32 = 4.0;
 /// in less, the panes take their natural height in the panel's scroll.
 pub const MIN_PANE_HEIGHT: f32 = 240.0;
 
+/// One pane of a split: where it goes, how high it scrolls (none: it
+/// takes its natural height), what it shows and its path in the layout.
+struct Pane<'l> {
+    rect: egui::Rect,
+    scroll: Option<f32>,
+    layout: &'l Layout,
+    path: String,
+}
+
+/// The least height of each half of a vertical split before it stacks.
+pub const MIN_HALF_HEIGHT: f32 = 180.0;
+
+/// The heights of a vertical split's two panes in `room` with `gap`
+/// between, `ratio` going to the first, each at least
+/// [`MIN_HALF_HEIGHT`]; none when the room has no finite height or too
+/// little for two.
+pub fn pane_heights(room: f32, gap: f32, ratio: f32) -> Option<(f32, f32)> {
+    let left = room - gap;
+    if !left.is_finite() || left < MIN_HALF_HEIGHT * 2.0 {
+        return None;
+    }
+    let first = (left * ratio.clamp(0.1, 0.9)).clamp(MIN_HALF_HEIGHT, left - MIN_HALF_HEIGHT);
+    Some((first, left - first))
+}
+
 /// The widths of a horizontal split's two panes in `total` with `gap`
 /// between, `ratio` going to the first: a pane short of
 /// [`COMFORTABLE_PANE`] takes it from the other while that one keeps as
@@ -255,7 +280,18 @@ impl PanelView {
         }
     }
 
-    /// Two layouts side by side (or, when narrow, stacked).
+    /// Two layouts side by side, or one over the other, each in its own
+    /// pane; stacked at their natural heights when the room is too
+    /// narrow (side by side) or too short (one over the other).
+    ///
+    /// Side by side, each pane gets the room's height, as a single slot
+    /// would: a pane given none squeezes its scrolling views (a text
+    /// editor, a long table) to their least. One over the other, the first
+    /// gets up to its share and the second what is left, so the second is
+    /// on screen however long the first is (live run 9's Pixel Art strip
+    /// and fields started below the fold). With room enough, each pane
+    /// scrolls on its own, so a long detail never pushes the list (or its
+    /// own controls) out of the window.
     fn split(
         &mut self,
         ui: &mut Ui,
@@ -266,67 +302,113 @@ impl PanelView {
         out: &mut FrameOutput,
     ) {
         let gap = theme.group_gap;
-        let total = ui.available_width();
-        let (first, second) = pane_widths(total, gap, split.ratio as f32);
-        let side_by_side =
-            split.direction == Direction::Horizontal && first >= MIN_PANE && second >= MIN_PANE;
-        if !side_by_side {
-            self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
-            self.layout(ui, host, &split.b, &format!("{path}/b"), theme, out);
-            return;
-        }
-        // Each pane gets the room's height, as a single slot would: a
-        // pane given none squeezes its scrolling views (a text editor, a
-        // long table) to their least. With room enough, each pane scrolls
-        // on its own, so a long detail never pushes the list (or its own
-        // controls) out of the window.
         // A hair is left under the panes so their cards' bottom edges
         // show inside the panel's own scroll.
         let room = ui.available_height() - PANE_INSET;
-        let own_scroll = room.is_finite() && room >= MIN_PANE_HEIGHT;
-        // Each pane is placed at its own left edge and clipped to its own
-        // width: a pane whose content can't shrink to fit (a strip of
-        // frames, a row of buttons) is cut at its edge, never pushing the
-        // other pane past the room.
-        let top = ui.cursor().min;
-        let mut bottom = top.y;
-        let panes = [
-            (top.x, first, &split.a, "a"),
-            (top.x + first + gap, second, &split.b, "b"),
-        ];
-        for (left, width, layout, step) in panes {
-            let rect = egui::Rect::from_min_size(egui::pos2(left, top.y), vec2(width, room));
-            let mut pane = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt(step)
-                    .max_rect(rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            let clip = ui.clip_rect();
-            pane.set_clip_rect(egui::Rect::from_x_y_ranges(
-                left.max(clip.left())..=(left + width).min(clip.right()),
-                clip.y_range(),
-            ));
-            pane.set_width(width);
-            let here = format!("{path}/{step}");
-            if own_scroll {
-                egui::ScrollArea::vertical()
-                    .id_salt(("pane", &here))
-                    .max_height(room)
-                    .auto_shrink([false, true])
-                    .show(&mut pane, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.pane(ui, host, layout, &here, theme, out);
-                    });
-            } else {
-                self.pane(&mut pane, host, layout, &here, theme, out);
+        let total = ui.available_width();
+        let ratio = split.ratio as f32;
+        let panes = match split.direction {
+            Direction::Horizontal => {
+                let (first, second) = pane_widths(total, gap, ratio);
+                (first >= MIN_PANE && second >= MIN_PANE).then_some((first, second))
             }
-            bottom = bottom.max(pane.min_rect().bottom());
-        }
+            Direction::Vertical => pane_heights(room, gap, ratio),
+        };
+        let Some((first, second)) = panes else {
+            self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
+            self.layout(ui, host, &split.b, &format!("{path}/b"), theme, out);
+            return;
+        };
+        let top = ui.cursor().min;
+        let bottom = match split.direction {
+            Direction::Horizontal => {
+                let scroll = (room.is_finite() && room >= MIN_PANE_HEIGHT).then_some(room);
+                let a = Pane {
+                    rect: egui::Rect::from_min_size(top, vec2(first, room)),
+                    scroll,
+                    layout: &split.a,
+                    path: format!("{path}/a"),
+                };
+                let left = top.x + first + gap;
+                let b = Pane {
+                    rect: egui::Rect::from_min_size(egui::pos2(left, top.y), vec2(second, room)),
+                    scroll,
+                    layout: &split.b,
+                    path: format!("{path}/b"),
+                };
+                let a = self.pane_in(ui, host, a, theme, out);
+                a.max(self.pane_in(ui, host, b, theme, out))
+            }
+            Direction::Vertical => {
+                let a = Pane {
+                    rect: egui::Rect::from_min_size(top, vec2(total, first)),
+                    scroll: Some(first),
+                    layout: &split.a,
+                    path: format!("{path}/a"),
+                };
+                // What the first pane didn't use goes to the second.
+                let below = self.pane_in(ui, host, a, theme, out) + gap;
+                let height = top.y + room - below;
+                let b = Pane {
+                    rect: egui::Rect::from_min_size(egui::pos2(top.x, below), vec2(total, height)),
+                    scroll: Some(height),
+                    layout: &split.b,
+                    path: format!("{path}/b"),
+                };
+                self.pane_in(ui, host, b, theme, out)
+            }
+        };
         ui.advance_cursor_after_rect(egui::Rect::from_min_max(
             top,
             egui::pos2(top.x + total, bottom),
         ));
+    }
+
+    /// Draw a pane of a split, clipped to its width (a pane whose content
+    /// can't shrink to fit, such as a strip of frames or a row of buttons,
+    /// is cut at its edge, never pushing the other pane past the room)
+    /// and, given a scroll height, scrolling on its own within it; the
+    /// bottom of what it drew.
+    fn pane_in(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        pane: Pane<'_>,
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) -> f32 {
+        let Pane {
+            rect,
+            scroll,
+            layout,
+            path,
+        } = pane;
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(&path)
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let clip = ui.clip_rect();
+        child.set_clip_rect(egui::Rect::from_x_y_ranges(
+            rect.left().max(clip.left())..=rect.right().min(clip.right()),
+            clip.y_range(),
+        ));
+        child.set_width(rect.width());
+        match scroll {
+            Some(height) => {
+                egui::ScrollArea::vertical()
+                    .id_salt(("pane", &path))
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(&mut child, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.pane(ui, host, layout, &path, theme, out);
+                    });
+            }
+            None => self.pane(&mut child, host, layout, &path, theme, out),
+        }
+        child.min_rect().bottom()
     }
 
     /// One pane of a side-by-side split: a lone component in it fills the
@@ -536,9 +618,9 @@ impl PanelView {
     ) {
         card(ui, theme, |ui| {
             if fill {
-                // What is left of the room, inside the card's padding.
-                let left = ui.available_height() - theme.card_padding * 2.0 - 2.0;
-                ui.set_min_height(left.max(0.0));
+                // What is left of the room: inside the card, which already
+                // stands its padding and outline off the room's edges.
+                ui.set_min_height(ui.available_height().max(0.0));
             }
             self.instance_body(ui, host, instance, theme, fill, out);
         });
@@ -627,6 +709,7 @@ impl PanelView {
                 .collect();
             // A view filling its pane leaves the packs' controls under it
             // in view: with any, it takes what it needs instead.
+            let alone = fill;
             let fill = fill && wanted.is_empty();
             let mut response = ViewResponse::default();
             // A heavy transform with nothing yet waits on a person: only
@@ -664,6 +747,7 @@ impl PanelView {
                     playback,
                     linked,
                     fill,
+                    alone,
                 };
                 // The panel's picked tiles and frames, handed in for the
                 // frame.

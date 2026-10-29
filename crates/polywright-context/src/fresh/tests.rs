@@ -39,6 +39,83 @@ fn a_new_level_beside_level_1_is_level_2_numbered_2() {
 }
 
 #[test]
+fn an_ordinal_with_no_numbered_name_beside_it_moves_on_alone() {
+    let schema = level_schema();
+    let pond = map(json!({"title": "Pondside Hop", "level_number": 1}));
+    // A name of its own keeps it; the ordinal takes the first free, and
+    // stays when it is free.
+    let mut swamp = map(json!({"title": "Swamp", "level_number": 1}));
+    assert!(fresh_fields(&schema, &mut swamp.clone(), &[]).is_empty());
+    assert_eq!(
+        fresh_fields(&schema, &mut swamp, &[&pond]),
+        ["level_number"]
+    );
+    assert_eq!(
+        (&swamp["title"], &swamp["level_number"]),
+        (&json!("Swamp"), &json!(2))
+    );
+    // No number free for both, and the name free: the name stays, as
+    // does the ordinal with every number taken.
+    let taken: Vec<Map<String, Value>> = (1..=3)
+        .map(|n| map(json!({"title": format!("Stage {n}"), "level_number": n})))
+        .collect();
+    let others: Vec<&Map<String, Value>> = taken.iter().collect();
+    let mut five = map(json!({"title": "Level 5", "level_number": 1}));
+    assert!(fresh_fields(&schema, &mut five, &others).is_empty());
+    // A name's number too far from the ordinal's default to pair is
+    // renumbered on its own.
+    let low = json!({"type": "object", "properties": {
+        "index": {"type": "integer", "default": -1},
+    }});
+    let far = format!("Scene {}", i64::MAX);
+    let mut fields = map(json!({"title": far, "index": -1}));
+    let first = map(json!({"title": far, "index": -1}));
+    assert_eq!(
+        fresh_fields(&low, &mut fields, &[&first]),
+        ["title", "index"]
+    );
+    assert_eq!(
+        (&fields["title"], &fields["index"]),
+        (&json!("Scene 1"), &json!(0))
+    );
+}
+
+#[test]
+fn a_new_level_beside_one_named_otherwise_is_named_by_its_number() {
+    let schema = level_schema();
+    // Live run 9: the first level was called `Pondside Hop`, so `Level 1`
+    // was free, but its number was not: the new one was `Level 1`, level
+    // number 2.
+    let pond = map(json!({"title": "Pondside Hop", "level_number": 1}));
+    let mut fields = map(json!({"title": "Level 1", "level_number": 1}));
+    let changed = fresh_fields(&schema, &mut fields, &[&pond]);
+    assert_eq!(changed, ["title", "level_number"]);
+    assert_eq!(fields["title"], "Level 2");
+    assert_eq!(fields["level_number"], 2);
+    // A number free for one but not the other goes on to one free for
+    // both.
+    let unbounded = json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "level_number": {"type": "integer", "default": 1, "minimum": 1},
+    }});
+    let two = map(json!({"title": "Level 2", "level_number": 3}));
+    let mut fields = map(json!({"title": "Level 1", "level_number": 1}));
+    fresh_fields(&unbounded, &mut fields, &[&pond, &two]);
+    assert_eq!(fields["title"], "Level 4");
+    assert_eq!(fields["level_number"], 4);
+    // An ordinal counted from 0 keeps the name's offset from it.
+    let indexed = json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "index": {"type": "integer", "default": 0},
+    }});
+    let first = map(json!({"title": "Opening", "index": 0}));
+    let mut fields = map(json!({"title": "Scene 1", "index": 0}));
+    fresh_fields(&indexed, &mut fields, &[&first]);
+    assert_eq!(fields["title"], "Scene 2");
+    assert_eq!(fields["index"], 1);
+}
+
+#[test]
 fn a_chosen_name_or_ordinal_is_kept_and_a_full_range_keeps_the_default() {
     let schema = level_schema();
     let taken: Vec<Map<String, Value>> = (1..=3)
@@ -76,7 +153,7 @@ fn a_numbered_name_is_taken_by_itself_or_by_it_and_more_after_a_mark() {
     assert!(name_taken("Level 1", &labels(&["Level 1 - Intro"])));
     assert!(!name_taken("Level 1", &labels(&["Level 10", "Level"])));
     assert!(!name_taken("Level 1", &[]));
-    assert_eq!(numbered("Level 12"), Some("Level"));
+    assert_eq!(numbered("Level 12"), Some(("Level", 12)));
     assert_eq!(numbered("Level x"), None);
     assert_eq!(numbered(" 3"), None);
     assert_eq!(numbered("Level "), None);

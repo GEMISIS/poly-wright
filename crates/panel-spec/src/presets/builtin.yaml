@@ -21,7 +21,7 @@ templates:
     slots:
       list: { required: true }
       detail: { stack: vertical }
-    tree: { split: { direction: horizontal, ratio: 0.42, a: list, b: detail } }
+    tree: { split: { direction: horizontal, ratio: 0.3, a: list, b: detail } }
   dashboard:
     summary: "Cards in a near-square grid"
     slots:

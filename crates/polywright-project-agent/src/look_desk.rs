@@ -173,6 +173,36 @@ impl LookVerdict {
     }
 }
 
+/// How the looks leave a panel as it was finally written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// Nothing they found blocking is left, or none looked.
+    Clear,
+    /// A look at it as it was finally written found these blocking.
+    Unrepaired(Vec<String>),
+    /// Written again after its last look found these blocking, or the look
+    /// after its repair couldn't judge it: not looked at again after its
+    /// last change, so not known either way (live run 9's designer fixed
+    /// its panels in a last write, after its looks ran out).
+    Unlooked(Vec<String>),
+}
+
+/// How the looks at panel `id` in the workspace at `work` leave it as
+/// finally written, `text`: unrepaired only when a look at that very file
+/// found it blocked.
+pub(crate) fn standing(work: &Path, id: &str, text: &str) -> Standing {
+    let Some(verdict) = read_verdict(work, id) else {
+        return Standing::Clear;
+    };
+    match verdict.left() {
+        None => Standing::Clear,
+        Some(left) if verdict.judged == Judged::Repair && verdict.hash == panel_hash(text) => {
+            Standing::Unrepaired(left)
+        }
+        Some(left) => Standing::Unlooked(left),
+    }
+}
+
 /// What a waiting check learned about its panel's look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Looked {

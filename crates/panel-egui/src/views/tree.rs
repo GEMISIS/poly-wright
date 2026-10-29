@@ -3,7 +3,8 @@
 //! Each item sits at a slash-separated path: the field the `path` prop
 //! names, else the id half of its key (`file/src/main.rs` is at
 //! `src/main.rs`). Folders fold and unfold, remembered in the view state;
-//! a click on an item is reported, the selected ones are highlighted.
+//! a click on an item is reported when a pack picks from it (else its
+//! items are plain rows), the selected ones are highlighted.
 
 use std::collections::BTreeMap;
 
@@ -164,16 +165,30 @@ impl ViewComponent for Tree {
         let list = rows(&build(&items, props.str("path")), &closed);
         let mut out = ViewResponse::default();
         let mut toggled = None;
+        // Like a table's rows: filling its pane it runs to the bottom,
+        // else it stops at its rows, at most [`MAX_HEIGHT`].
+        let (most, least) = match cx.fill && ui.available_height().is_finite() {
+            true => (
+                ui.available_height().max(ROW),
+                ui.available_height().max(ROW),
+            ),
+            false => (MAX_HEIGHT, (list.len() as f32 * ROW).min(MAX_HEIGHT)),
+        };
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("rows"))
-            .max_height(MAX_HEIGHT)
-            .min_scrolled_height((list.len() as f32 * ROW).min(MAX_HEIGHT))
+            .max_height(most)
+            .min_scrolled_height(least)
             .auto_shrink([false, true])
             .show_rows(ui, ROW, list.len(), |ui, shown| {
                 for at in shown {
                     let row = &list[at];
+                    // A folder folds; an item is clicked only when a pack
+                    // picks it (live run 9's file tree with no ctl.select
+                    // lit up and did nothing).
+                    let live = row.folder || cx.needs.pick;
+                    let sense = if live { Sense::click() } else { Sense::hover() };
                     let (rect, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                        ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
                     let picked = row
                         .key
                         .as_ref()
@@ -181,7 +196,7 @@ impl ViewComponent for Tree {
                     if picked {
                         ui.painter()
                             .rect_filled(rect, 6.0, theme.accent.gamma_multiply(0.22));
-                    } else if response.hovered() {
+                    } else if live && response.hovered() {
                         ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
                     }
                     let left = rect.left() + 6.0 + INDENT * row.depth as f32;
@@ -222,7 +237,7 @@ impl ViewComponent for Tree {
                             out.clicked = Some(key.clone());
                         }
                     }
-                    if response.hovered() {
+                    if live && response.hovered() {
                         out.hovered = row.key.clone();
                     }
                 }

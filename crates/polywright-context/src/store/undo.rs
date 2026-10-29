@@ -236,11 +236,9 @@ fn stale_after(backend: &dyn ItemStore, writes: &[Write], write: &Write) -> Opti
         _ => None,
     });
     let record = record.or_else(|| backend.load_item(key).ok().flatten());
+    let root = backend.project_root();
     let now = record
-        .and_then(|record| {
-            let at = record.part_at(slot)?;
-            record.parts.into_iter().nth(at)
-        })
+        .and_then(|record| crate::working::copy_file(root.as_deref(), &record, slot))
         .and_then(|part| file_after(backend, writes, &part.path));
     Some(now.as_deref() != Some(copy.base_sha256.as_str()))
 }

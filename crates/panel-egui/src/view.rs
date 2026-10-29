@@ -196,6 +196,8 @@ pub struct ViewNeeds {
     pub cells: bool,
     /// The playhead can be moved (a click on the timeline seeks).
     pub transport: bool,
+    /// A click on an item is taken (it is picked): items look clickable.
+    pub pick: bool,
 }
 
 /// What a view is given besides the slice.
@@ -226,6 +228,10 @@ pub struct ViewCx<'a> {
     /// room's height (a list running to the pane's bottom); else it takes
     /// what it needs and shares the room with what is beside it.
     pub fill: bool,
+    /// Whether it is alone in a pane with an end, its packs' controls (if
+    /// any) under it: a view that sizes itself to the room (a tile map)
+    /// fits the pane, leaving them room under it.
+    pub alone: bool,
 }
 
 /// Where a view's own state holds the panel's picked tiles: item key ->

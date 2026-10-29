@@ -22,7 +22,7 @@ use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2,
 use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
 use serde_json::{Map, Value, json};
 
-use crate::media::canvas::{controls_row, navigate, tool};
+use crate::media::canvas::{UNDER, controls_row, navigate, tool};
 use crate::media::tileset::{
     CONTENT, Legend, TileSet, is_empty_name, tile_size, typed, value_text,
 };
@@ -52,6 +52,28 @@ pub const MIN_MARKED: f32 = 12.0;
 /// How long a painted cell is drawn painted while the map does not show
 /// the change yet, in seconds: past that, the change was not made.
 pub const PAINTED_FOR: f64 = 3.0;
+
+/// The shortest the grid's well gets.
+pub const MIN_WELL: f32 = 60.0;
+
+/// A square cell's side at zoom 1 for a map `[rows, cols]` big in a room
+/// `room` big, and the tallest its well gets. Alone in a pane with an end
+/// (`alone`), the map fits the pane, as big as its width and height allow,
+/// leaving [`UNDER`] for the zoom row and the tiles to paint with (live
+/// run 9's level was a strip of 6 px cells); otherwise its cells are the
+/// `natural` size, or less to fit the width.
+pub fn fitted_cell(
+    [rows, cols]: [f32; 2],
+    room: egui::Vec2,
+    natural: f32,
+    alone: bool,
+) -> (f32, f32) {
+    if alone && room.y.is_finite() {
+        let most = (room.y - UNDER).max(MIN_WELL);
+        return ((room.x / cols).min(most / rows), most);
+    }
+    (natural.min(room.x / cols), MAX_HEIGHT)
+}
 
 /// `view.tile_grid`.
 pub struct TileGrid;
@@ -200,28 +222,83 @@ fn in_part<'a>(doc: &'a Value, props: &Props<'_>) -> (String, Option<&'a Value>)
 }
 
 /// The names a part gives its tiles, in order: the first of
-/// [`ORDER_MEMBERS`] it has.
+/// [`ORDER_MEMBERS`] it has, else the ids of a legend that lists its
+/// tiles ([`listed_legend`]), in its order.
 fn tile_order(doc: Option<&Value>) -> Vec<String> {
-    doc.and_then(|doc| {
-        ORDER_MEMBERS
-            .into_iter()
-            .find_map(|name| doc.get(name).and_then(Value::as_array))
-    })
-    .map(|names| {
-        names
+    let Some(doc) = doc else {
+        return Vec::new();
+    };
+    let names = ORDER_MEMBERS
+        .into_iter()
+        .find_map(|name| doc.get(name).and_then(Value::as_array));
+    if let Some(names) = names {
+        return names
             .iter()
             .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect()
-    })
-    .unwrap_or_default()
+            .collect();
+    }
+    let listed = LEGEND_MEMBERS
+        .into_iter()
+        .find_map(|name| doc.get(name).and_then(Value::as_array));
+    listed
+        .and_then(|entries| listed_legend(entries))
+        .map(|legend| {
+            legend
+                .order
+                .into_iter()
+                .filter(|id| {
+                    legend
+                        .map
+                        .get(id)
+                        .is_some_and(|means| !is_empty_name(means))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The legend `member` finds: the first of [`LEGEND_MEMBERS`] that is a
-/// map.
-fn legend_in<'a>(member: &dyn Fn(&str) -> Option<&'a Value>) -> Option<&'a Map<String, Value>> {
+/// map, or a list of tiles by id ([`listed_legend`]).
+fn legend_in<'a>(member: &dyn Fn(&str) -> Option<&'a Value>) -> Option<Map<String, Value>> {
     LEGEND_MEMBERS
         .into_iter()
-        .find_map(|name| member(name).and_then(Value::as_object))
+        .find_map(|name| match member(name)? {
+            Value::Object(map) => Some(map.clone()),
+            Value::Array(entries) => listed_legend(entries).map(|legend| legend.map),
+            _ => None,
+        })
+}
+
+/// A legend kept as a list of tiles, each an object with its `id` (else
+/// `name`), the value a cell holds for it (live run 9's levels): each id
+/// is the tile of that name, and one whose `kind` is `empty` (or whose id
+/// is an empty name) is an empty cell, so erasing writes its id. `None`
+/// when no entry has an id.
+fn listed_legend(entries: &[Value]) -> Option<Listed> {
+    let mut legend = Map::new();
+    let mut order = Vec::new();
+    for entry in entries {
+        let Some(id) = ["id", "name"]
+            .into_iter()
+            .find_map(|key| entry.get(key)?.as_str())
+        else {
+            continue;
+        };
+        let empty = entry.get("kind").and_then(Value::as_str) == Some("empty");
+        let means = match empty {
+            true => Value::Null,
+            false => json!(id),
+        };
+        legend.insert(id.to_owned(), means);
+        order.push(id.to_owned());
+    }
+    (!legend.is_empty()).then_some(Listed { map: legend, order })
+}
+
+/// A legend kept as a list: as a legend map, and its ids in its order.
+struct Listed {
+    map: Map<String, Value>,
+    order: Vec<String>,
 }
 
 /// The items `linked` holds (a tile map's tile set).
@@ -305,12 +382,12 @@ pub fn grid_of<'a>(
     let (legend, numeric) = match &rows {
         Rows::Text(text) => {
             let mut cells = text.iter().flatten().map(char::to_string);
-            (Legend::of(given, &order, &mut cells, true), false)
+            (Legend::of(given.as_ref(), &order, &mut cells, true), false)
         }
         Rows::Cells(cells) => {
             let all = || cells.iter().flat_map(|row| row.iter());
             let numeric = all().any(Value::is_number) || !all().any(Value::is_string);
-            let legend = Legend::of(given, &order, &mut std::iter::empty(), false);
+            let legend = Legend::of(given.as_ref(), &order, &mut std::iter::empty(), false);
             (legend, numeric)
         }
     };
@@ -794,12 +871,24 @@ impl ViewComponent for TileGrid {
         let width = ui.available_width();
         let (pan, zoom) = flow::view_of(state);
         let natural = props.f64("cell_size").map_or(CELL, |side| side as f32);
-        let cell = (natural.min(width / size[1] as f32) * zoom).max(2.0);
-        let height = (size[0] as f32 * cell).clamp(60.0, MAX_HEIGHT);
+        let (cell, most) = fitted_cell(
+            [size[0] as f32, size[1] as f32],
+            vec2(width, ui.available_height()),
+            natural,
+            cx.alone,
+        );
+        let cell = (cell * zoom).max(2.0);
+        let height = (size[0] as f32 * cell).clamp(MIN_WELL, most);
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
         well(ui, theme, rect);
+        // A map fitted to its pane but narrower than it (its height bound
+        // it) sits in the middle of its well.
+        let spare = match cx.alone {
+            true => (width - size[1] as f32 * cell).max(0.0) / 2.0,
+            false => 0.0,
+        };
         let layout = Layout {
-            origin: rect.min + vec2(pan[0], pan[1]),
+            origin: rect.min + vec2(spare + pan[0], pan[1]),
             cell,
             size,
         };

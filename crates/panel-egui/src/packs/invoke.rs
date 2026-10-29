@@ -339,8 +339,12 @@ impl ControllerPack for Invoke {
             .to_owned();
         let mut send = None;
         let mut asking_now = asking;
+        // The question opens where the button was, in a pane that may
+        // scroll on its own: the frame it opens, it is scrolled into view.
+        let reveal = draft.get("reveal").and_then(Value::as_bool) == Some(true);
+        let mut reveal_now = false;
         if asking && missing.is_none() {
-            ui.vertical(|ui| {
+            let block = ui.vertical(|ui| {
                 let hint = cx.attached.param_str("hint").unwrap_or(WHAT);
                 controls::text_field(ui, cx.id.with("prompt"), "", hint, true, &mut typed);
                 ui.horizontal(|ui| {
@@ -355,13 +359,19 @@ impl ControllerPack for Invoke {
                     }
                 });
             });
+            if reveal {
+                block.response.scroll_to_me(None);
+            }
         } else {
             let shown = (label.as_str(), missing.as_deref());
             let drawn = live_button(ui, cx, shown, live.as_ref(), Whose::Agent);
             if drawn.pressed {
                 match preset {
                     Some(prompt) => send = Some(prompt.to_owned()),
-                    None => asking_now = true,
+                    None => {
+                        asking_now = true;
+                        reveal_now = true;
+                    }
                 }
             }
             if drawn.stop {
@@ -377,6 +387,7 @@ impl ControllerPack for Invoke {
         let draft = pack_state(state, cx);
         draft["prompt"] = json!(typed);
         draft["asking"] = json!(asking_now);
+        draft["reveal"] = json!(reveal_now);
         if let Some(prompt) = send {
             pressed(cx, state, &key);
             out.invoke = Some(InvokeRequest { prompt, ..request });

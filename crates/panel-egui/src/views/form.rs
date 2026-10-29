@@ -19,7 +19,7 @@ use crate::fields::{
 };
 use crate::states;
 use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{item_title, thumbnail};
+use crate::views::{TITLE_FIELDS, item_title, thumbnail};
 
 /// What an unset item reference says.
 pub const NONE: &str = "None";
@@ -65,7 +65,21 @@ impl ViewComponent for FieldGrid {
             return ViewResponse::default();
         };
         let mut fields = fields_of(cx, item);
-        pick(&mut fields, &props.strings("fields"));
+        let asked = props.strings("fields");
+        pick(&mut fields, &asked);
+        // Picked fields that leave the item's name out say whose they are
+        // (live run 9's Tuning tab: the hero's and the enemy's speeds in
+        // two cards that looked the same).
+        let named = fields
+            .iter()
+            .any(|field| TITLE_FIELDS.contains(&field.key.as_str()));
+        if !asked.is_empty() && !named {
+            ui.label(
+                egui::RichText::new(item_title(item))
+                    .size(cx.theme.heading_size)
+                    .color(cx.theme.text),
+            );
+        }
         draw_fields(ui, cx, item, &fields, state)
     }
 }

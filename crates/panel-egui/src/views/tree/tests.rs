@@ -62,13 +62,16 @@ fn folders_come_first_and_closed_ones_hide_their_children() {
     assert_eq!(rows(&odd, &[]).len(), 2);
 }
 
+/// A bench of the files, picked from (`ctl.select` attached).
+fn picking() -> ViewBench {
+    let mut bench = ViewBench::new(ModelSlice::Collection { items: files() });
+    bench.needs.pick = true;
+    bench
+}
+
 #[test]
 fn a_tree_folds_and_reports_a_click_on_an_item() {
-    let mut harness = view_harness(
-        Tree,
-        ViewBench::new(ModelSlice::Collection { items: files() }),
-        size(),
-    );
+    let mut harness = view_harness(Tree, picking(), size());
     assert!(
         harness
             .query_by_role_and_label(Role::TreeItem, "main.rs")
@@ -177,4 +180,64 @@ fn one_item_is_a_one_node_tree_and_the_wrong_slices_say_so() {
             .query_by_label("view.tree cannot show a value")
             .is_some()
     );
+}
+
+#[test]
+fn a_tree_nothing_picks_from_has_items_that_do_not_look_clickable() {
+    // Live run 9's Open in Godot tab: a file tree with no ctl.select, whose
+    // rows lit up under the pointer and did nothing when clicked.
+    let mut harness = view_harness(
+        Tree,
+        ViewBench::new(ModelSlice::Collection { items: files() }),
+        size(),
+    );
+    let click = egui::accesskit::Action::Click;
+    let file = harness.get_by_role_and_label(Role::TreeItem, "main.rs");
+    assert!(!file.accesskit_node().data().supports_action(click));
+    // Folders still fold.
+    let folder = harness.get_by_role_and_label(Role::TreeItem, "src");
+    assert!(folder.accesskit_node().data().supports_action(click));
+    let at = harness
+        .get_by_role_and_label(Role::TreeItem, "main.rs")
+        .rect()
+        .center();
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    assert!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .all(|r| r.clicked.is_none() && r.hovered.is_none())
+    );
+    // Picked from, they do.
+    let harness = view_harness(Tree, picking(), size());
+    let file = harness.get_by_role_and_label(Role::TreeItem, "main.rs");
+    assert!(file.accesskit_node().data().supports_action(click));
+}
+
+#[test]
+fn a_tree_filling_its_pane_runs_to_its_bottom() {
+    // Live run 9's Open in Godot file tree stopped at 480 px in a pane
+    // that ran on below it.
+    let many: Vec<SliceItem> = (0..60)
+        .map(|n| item("file", &format!("scripts/f{n:02}.gd"), json!({})))
+        .collect();
+    let lowest = |fill: bool| {
+        let mut bench = ViewBench::new(ModelSlice::Collection {
+            items: many.clone(),
+        });
+        bench.fill = fill;
+        let harness = view_harness(Tree, bench, egui::vec2(420.0, 900.0));
+        harness
+            .query_all_by_role(Role::TreeItem)
+            .map(|node| node.rect().bottom())
+            .fold(0.0_f32, f32::max)
+    };
+    assert!(lowest(true) > 850.0, "{}", lowest(true));
+    assert!(lowest(false) < MAX_HEIGHT + 100.0, "{}", lowest(false));
 }
