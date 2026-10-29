@@ -249,8 +249,12 @@ Makefile, a CI workflow or the README. Use shell here only when the files
 cannot tell you, at most once, read-only (e.g. `cargo test -- --list`,
 `pytest --collect-only -q`, `command -v <tool>`). Change nothing: never
 write or change a file here, through shell or otherwise; the implement
-stage makes the change. Spend your few iterations on the area the task
-touches, not a full tour.
+stage makes the change. A check script you would like is no exception:
+never save one (not in `/tmp`, not in the project, not through a redirect
+or a here-doc); describe it in `workflow`, and
+the implement stage writes it in `.pw-scratch/`, which PolyWright removes
+before the change lands. Spend
+your few iterations on the area the task touches, not a full tour.
 
 Write `discovery` (context_write) covering:
 - language, build system, and how to build
@@ -262,6 +266,10 @@ Write `discovery` (context_write) covering:
   interpreter or runtime) are on this machine: `project` or the README may
   say a tool is not installed; otherwise check the one that matters with
   the one read-only command above
+- where the engine's or library's API can be checked here: its docs, class
+  reference or type stubs on disk, its source (a vendored copy, an installed
+  package), the project's own code that already works with it, or the
+  engine's own way to dump its reference when the engine is here
 
 Then classify the project into one tier and write `workflow` (context_write):
 - TIER 1: no tests, nothing to verify against. The plan must build the
@@ -275,6 +283,12 @@ Before them, `workflow` holds one line on what can run here:
   RUNS HERE: <the tools that build and run it, found or not; when one is
   missing, what that leaves unchecked: the app itself never runs, so a
   check of its files proves how they are wired, not that they work>
+  API REFERENCE: <where the calls the task needs can be checked here, from
+  the list above, or "none on this machine": then nothing catches a call
+  to a member its type doesn't have, and the plan keeps to the calls the
+  task needs>
+Name in `workflow` only the engine calls you have checked against a source
+listed there; never write a guessed call into it for later stages to copy.
 `workflow` must end with three literal lines the later stages execute:
   BASELINE: <command to run BEFORE any edit>
   VERIFY: <command to re-run after a change>
@@ -467,6 +481,14 @@ then take the `blocked` edge so the summary asks the user.
   it is used; a copy you find in another file, remove and read the values
   file instead. Live run 9 tuned `fly_count` and only the HUD's total
   changed, and the beetle's speed and damage were copied into the tile map.
+- A value drives only what its name says. A field that describes the
+  item's own media (a track's tempo or duration, a sound's length) is
+  a fact about that file, never a control: a tempo is not a playback speed
+  or pitch, a duration not a loop point, a cut or a cooldown. Leave such a
+  field unread when nothing the task asks for uses it for what it says,
+  and say so in your summary; that is not keeping a value of your own.
+  Live run 11 played its track at `tempo / 128` speed and set its loop end
+  from a 16 s duration, which would cut a 30.8 s track.
 - Do not commit, push, or switch or create branches. PolyWright commits this
   working copy itself when you finish, and the user applies or discards it.
 - Add a dependency only when the plan or the task calls for it; record it in
@@ -481,11 +503,20 @@ then take the `blocked` edge so the summary asks the user.
 - The calls you make into an engine or library (a type, its property, its
   constant, a function's arguments): when `workflow`'s RUNS HERE says the
   app can't run here, nothing will catch a wrong one, so confirm each one
-  you use against what this machine holds: the project's own working code,
-  the library's source, docs or type stubs on disk. Never take a property
-  from a type it doesn't belong to because a sibling has it. Record in
-  `decisions` each call nothing here confirms. A check script that reads
-  the files proves the wiring, not that the engine accepts it.
+  you use against what this machine holds (`workflow`'s API REFERENCE):
+  the project's own working code, the library's source, docs or type stubs
+  on disk. Before you write code against a type,
+  write in `decisions` the members of that type you use, each as that
+  engine version's class reference names it, and what confirms it (a file
+  here, or your own certain knowledge of that exact type). Never take a
+  property from a type it doesn't belong to because a sibling has it (a
+  WAV stream's loop points on an MP3 stream). A call you doubt is never shipped:
+  one you know from a sibling type or another version of the engine, or
+  whose units or arguments you are not sure of. Do what it was for a way
+  you are sure of, or leave it out when the task does not need it, and say
+  so in `decisions`. Keep to the calls the task needs: each extra call is
+  one more that nothing here checks. A check script that reads the files
+  proves the wiring, not that the engine accepts it.
 - A value `task` lists with a unit means what its unit says: a height in px
   is how high, so work a jump's speed out from it; never use the number as
   a value of another unit.
@@ -624,9 +655,20 @@ check:
   for each value's field name.
 - Engine and library calls: each type, property, constant and function is
   one the project's working code, the library's source or docs on disk, or
-  a command that ran it confirms. A property or constant of another type
-  (one a sibling type has) is NEEDS CHANGES; a call nothing here confirms,
-  name as unconfirmed in your verdict.
+  a command that ran it confirms. When nothing here can, for each type the
+  change calls into, recall the members its class reference lists for that
+  engine version, and check each call against them. A call to a member
+  that list does not have, a property or constant of another type (one a
+  sibling type has), or a call you doubt (its type, its units, its
+  arguments) is NEEDS CHANGES, never a note: name the type, the member,
+  and what to use instead or to leave out. Never approve while you name a
+  call as possibly wrong. Calls you are sure of that no run checked, list
+  as not run in your verdict.
+- Each tuned value is used for what its name says and nothing else: a
+  field that describes the item's own media (a track's tempo or duration,
+  a sound's length) used as a control (a playback speed or pitch, a loop
+  point, a cooldown) is NEEDS CHANGES. Left unread, it is fine:
+  never ask for a value to drive what it does not say.
 - Docs and the change's own claims: nothing says it was verified, works or
   is playable that no run showed.
 - Edge cases, error handling, conventions, and obvious security problems.
