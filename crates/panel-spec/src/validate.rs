@@ -101,6 +101,7 @@ pub fn validate_all(
         check.instance(&label, instance);
     }
     check.header_notes();
+    check.twice_shown();
     check.out
 }
 

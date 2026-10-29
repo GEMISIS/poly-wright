@@ -253,3 +253,34 @@ fn a_frames_view_on_a_bare_file_an_item_owns_is_noted_with_the_item() {
     );
     assert!(frames[0].message.contains("game.sprite/hero's frames part"));
 }
+
+#[test]
+fn two_views_that_show_the_same_thing_are_noted() {
+    // Live run 7's Tileset panel: its tile sets, and a strip of the same.
+    let gallery = |slot: &str, props: &str| {
+        format!(
+            "  - slot: {slot}\n    component: view.gallery\n    bind: {{items: [tile]}}\n    \
+             props: {{caption: {props}}}\n"
+        )
+    };
+    let yaml = |second: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: {{split: {{direction: horizontal, a: sets, b: strip}}}}\n\
+             components:\n{}{}",
+            gallery("sets", "title"),
+            second
+        )
+    };
+    let found = notes(&yaml(&gallery("strip", "title")));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, ErrorCode::PossibleDuplicate);
+    assert!(
+        found[0]
+            .1
+            .starts_with("strip shows exactly what sets shows (view.gallery"),
+        "{}",
+        found[0].1
+    );
+    // Set apart, they show two things.
+    assert!(notes(&yaml(&gallery("strip", "name"))).is_empty());
+}

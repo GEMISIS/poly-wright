@@ -15,6 +15,8 @@
 //! - A frames view (an animation, a sprite sheet) bound to a bare project
 //!   file that is an item's part: the file is one picture, while the item
 //!   knows its frames ([`Check::bare_frames`]).
+//! - Two views that show the same thing, bound and set the same
+//!   ([`Check::twice_shown`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -215,6 +217,47 @@ impl Check<'_> {
                 .expected("a label each that says what it works on")
                 .note(),
                 self.here().component("header"),
+            );
+        }
+    }
+
+    /// Two views that show the same thing: the same component, bound the
+    /// same way, with the same props. Live run 7's Tileset panel had a
+    /// gallery of the tile sets beside a second one, its "strip", bound
+    /// and set the same, so the same six cards showed twice.
+    pub(super) fn twice_shown(&mut self) {
+        let views: Vec<&ComponentInstance> = self
+            .spec
+            .components
+            .iter()
+            .filter(|view| view.component.is_some() && view.bind.is_some())
+            .collect();
+        for (at, view) in views.iter().enumerate() {
+            let same = |other: &&&ComponentInstance| {
+                other.component == view.component
+                    && other.bind == view.bind
+                    && other.props == view.props
+            };
+            let Some(first) = views[..at].iter().find(same) else {
+                continue;
+            };
+            let (slot, first) = (view.slot.as_deref(), first.slot.as_deref());
+            let (slot, first) = (slot.unwrap_or_default(), first.unwrap_or_default());
+            let component = view.component.as_deref().unwrap_or_default();
+            self.push(
+                PanelError::new(
+                    ErrorCode::PossibleDuplicate,
+                    format!(
+                        "{slot} shows exactly what {first} shows ({component}, bound and set \
+                         the same): the user sees it twice"
+                    ),
+                )
+                .expected(format!(
+                    "{slot} showing something {first} doesn't (the selected item's own \
+                     pictures: `bind: {{item: $selection, asset: <part>}}`), or no {slot}"
+                ))
+                .note(),
+                self.here().component(slot),
             );
         }
     }
