@@ -10,7 +10,7 @@ use polywright_core::conversation::MessageContent;
 use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::KindDef;
-use polywright_core::kind::animation::job::{AnimationAsk, Budget, STAGING};
+use polywright_core::kind::animation::job::{AnimationAsk, STAGING};
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
 use polywright_core::task::{ItemPlan, TaskLanding, TaskResult, TaskStatus};
@@ -22,8 +22,7 @@ use crate::tests::designer::running_in;
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 
-/// A fighter whose sprite idles, walks and attacks, two frames each on a
-/// cheap budget.
+/// A fighter whose sprite idles, walks and attacks, two frames each.
 const FIGHTER: &str = r#"
 id = "fighter"
 name = "Fighter"
@@ -251,7 +250,6 @@ fn job(state: Option<&str>, redraw: Option<Redraw>) -> AnimationJob {
     let spec = fighter.parts[0].animation().unwrap();
     let ask = AnimationAsk {
         state: state.map(str::to_owned),
-        budget: Budget::Cheap,
         redraw,
         ..AnimationAsk::default()
     };

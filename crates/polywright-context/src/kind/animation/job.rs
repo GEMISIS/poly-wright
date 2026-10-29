@@ -7,9 +7,9 @@
 //! or one frame of one, or only the frames its states lack, keeping the
 //! frames they have ([`AnimationAsk`]); one that names no state remakes
 //! the states the part has, or, when it has none yet, every state its kind
-//! declares, at a budget: [`Budget::Cheap`] draws a few frames a
-//! state (a first, working version), [`Budget::Full`] as many as the part
-//! declares. Each frame's pose comes from the state's name when it is a
+//! declares, each with exactly the frames its spec declares: the part's
+//! contract holds a state to that count, so a state drawn with fewer is
+//! one no view can play. Each frame's pose comes from the state's name when it is a
 //! common one (a walk's contact, passing and up poses); a state named
 //! otherwise leaves its poses to the planning model, which then runs as
 //! open work ([`AnimationJob::ambiguous`]).
@@ -43,36 +43,6 @@ pub const KEY: &str = "key.png";
 /// from.
 pub const PREVIOUS: &str = "previous.png";
 
-/// The fewest frames a state gets on [`Budget::Cheap`], when it declares
-/// at least as many.
-pub const CHEAP_FEWEST: u32 = 2;
-
-/// The most frames a state gets on [`Budget::Cheap`].
-pub const CHEAP_MOST: u32 = 4;
-
-/// How much making an animation spends.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Budget {
-    /// A few frames a state ([`CHEAP_FEWEST`] to [`CHEAP_MOST`]): a first,
-    /// working version.
-    Cheap,
-    /// As many frames as each state declares.
-    #[default]
-    Full,
-}
-
-impl Budget {
-    /// How many frames a state that declares `declared` gets.
-    #[must_use]
-    pub fn frames(self, declared: u32) -> u32 {
-        match self {
-            Self::Cheap => declared.clamp(CHEAP_FEWEST.min(declared), CHEAP_MOST),
-            Self::Full => declared,
-        }
-    }
-}
-
 /// What a dispatch asks of an animated part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnimationAsk {
@@ -93,9 +63,6 @@ pub struct AnimationAsk {
     /// Only this frame of the state, counting from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u32>,
-    /// How much it spends.
-    #[serde(default)]
-    pub budget: Budget,
     /// Set by PolyWright alone, never by a dispatch: this asks for a state
     /// another task's run left out, drawn again once.
     #[serde(skip)]
@@ -164,8 +131,6 @@ pub struct AnimationJob {
     /// Whether the poses are the planning model's to work out: a state
     /// with a name whose motion isn't a common one.
     pub ambiguous: bool,
-    /// How much it spends.
-    pub budget: Budget,
     /// What the part's pictures must look like, in words (`pixel art,
     /// transparent background`); empty when it says nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -335,10 +300,7 @@ impl AnimationJob {
         let mut states = Vec::new();
         for name in names {
             let declared = spec.state(&name).map(|state| state.frames);
-            let count = declared.map_or_else(
-                || had(&name).unwrap_or(1).max(1),
-                |declared| ask.budget.frames(declared),
-            );
+            let count = declared.unwrap_or_else(|| had(&name).unwrap_or(1).max(1));
             // Only what the state lacks: the frames past those it has.
             let first = match ask.missing {
                 true => had(&name).unwrap_or(0) + 1,
@@ -394,7 +356,6 @@ impl AnimationJob {
             key,
             states,
             ambiguous,
-            budget: ask.budget,
             rules: String::new(),
             key_missing: narrowed && !kept,
             redraw: ask.redraw.clone(),

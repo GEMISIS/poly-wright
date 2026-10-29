@@ -45,17 +45,15 @@ impl Service {
     }
 
     /// Each of the items of `kind` with an animated part whose index lists
-    /// a state with fewer frames than even a first, cheap version draws of
-    /// it ([`Budget::Cheap`]): by key and part, with what it has. A state
-    /// the index leaves out is not counted: an item may have only some of
-    /// its kind's states (a beetle that only walks).
-    ///
-    /// [`Budget::Cheap`]: polywright_core::kind::animation::job::Budget::Cheap
+    /// a state with fewer frames than its spec declares: by key and part,
+    /// with what it has. A state the index leaves out is not counted: an
+    /// item may have only some of its kind's states (a beetle that only
+    /// walks).
     pub(crate) fn short_frames_of(
         &self,
         kind: &polywright_core::kind::KindDef,
     ) -> Vec<(String, String, String)> {
-        use polywright_core::kind::animation::{files, job::Budget};
+        use polywright_core::kind::animation::files;
         let items = self.model().backend().load_items(&kind.id);
         let items = items.unwrap_or_default().into_iter();
         let live = items.filter(|item| item.tombstone.is_none());
@@ -77,7 +75,7 @@ impl Service {
                     let Some(declared) = spec.state(&state.name) else {
                         continue;
                     };
-                    let (has, wants) = (state.frames.len(), Budget::Cheap.frames(declared.frames));
+                    let (has, wants) = (state.frames.len(), declared.frames);
                     if has < wants as usize {
                         let what = format!("has {has} of {wants} {} frames", state.name);
                         short.push((item.key().to_string(), part.name.clone(), what));

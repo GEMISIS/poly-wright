@@ -894,7 +894,9 @@ folder = "levels"
 }
 
 #[test]
-fn slice_media_plans_its_animation_at_the_cheap_budget_it_asks_for() {
+fn slice_media_draws_each_state_with_the_frames_its_spec_declares() {
+    // Live run 15: a cheap slice drew 4 of a hop's 6 declared frames, and
+    // the sprite's contract then held it unplayable.
     let rig = Rig::new(Vec::new());
     let bat: polywright_core::kind::KindDef = toml::from_str(
         r#"
@@ -932,7 +934,7 @@ states = [{ name = "flap", frames = 8 }]
         .find(|(name, _)| name == "animation")
         .map(|(_, text)| text.clone())
         .unwrap_or_default();
-    assert!(brief.contains("State flap: frames 1-4 of 4."), "{brief}");
+    assert!(brief.contains("State flap: frames 1-8 of 8."), "{brief}");
 }
 
 #[test]

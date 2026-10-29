@@ -44,7 +44,7 @@ use polywright_core::capability::{ModelInfo, ModelRoute};
 use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::item::ItemKey;
 use polywright_core::kind::PartSlot;
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::kind::{DEFAULT_LAYOUT_FILE, Layout};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
@@ -58,8 +58,8 @@ use crate::slice_landed::Landed;
 /// The hint every piece of the slice's media carries: low effort, for the
 /// first slice. The media agents read it in their constraints.
 pub(crate) const CHEAP: &str = "quality: cheap. This is the project's first working slice: \
-    make a low-effort version, the smallest that shows the idea (2-4 frames per animation \
-    state, short loops, small sizes, one take). Never make media as code or text.";
+    make a low-effort version in one take, at exactly what the part's contract specifies (its \
+    sizes, frames and lengths). Never make media as code or text.";
 
 /// What every coder task of the slice is held to.
 pub(crate) const SLICE_SCOPE: &str = "This is the project's first working slice: keep it \
@@ -871,11 +871,9 @@ impl Service {
             }
             false => args.constraints.push(CHEAP.to_string()),
         }
-        // An animated part is planned at the same cheap budget the hint
-        // asks for, so the frames planned are the frames drawn; and for
-        // the states the plan lists for its item, when it lists some.
+        // An animated part is drawn for the states the plan lists for its
+        // item, when it lists some, each with the frames its spec declares.
         args.animation = Some(AnimationAsk {
-            budget: Budget::Cheap,
             states: self.asked_states(media),
             ..AnimationAsk::default()
         });

@@ -238,7 +238,6 @@ impl Service {
         args.animation = Some(AnimationAsk {
             state: Some(state.to_string()),
             missing: true,
-            budget: job.budget,
             redraw: Some(redraw),
             ..AnimationAsk::default()
         });

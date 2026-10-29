@@ -266,7 +266,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "new_panels": [],
             "focus": "the todo list's UI",
             "ambiguous": true,
-            "animation": {"state": "walk", "frame": 2, "budget": "cheap"},
+            "animation": {"state": "walk", "frame": 2},
             "slot": "frame",
             "count": 6,
             "missing": true

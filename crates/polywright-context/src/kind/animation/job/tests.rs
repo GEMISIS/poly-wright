@@ -48,15 +48,6 @@ fn index(frames: usize, key: bool) -> Index {
 }
 
 #[test]
-fn a_budget_says_how_many_frames_a_state_gets() {
-    assert_eq!(Budget::Full.frames(6), 6);
-    assert_eq!(Budget::Cheap.frames(6), 4);
-    assert_eq!(Budget::Cheap.frames(3), 3);
-    assert_eq!(Budget::Cheap.frames(1), 1);
-    assert_eq!(Budget::default(), Budget::Full);
-}
-
-#[test]
 fn common_states_have_their_poses() {
     let walk = |n, count| pose("walk", n, count).unwrap();
     assert!(walk(1, 2).starts_with("contact"));
@@ -68,27 +59,25 @@ fn common_states_have_their_poses() {
 
 #[test]
 fn a_whole_animation_draws_every_state_from_a_new_key_pose() {
-    let ask = AnimationAsk {
-        budget: Budget::Cheap,
-        ..AnimationAsk::default()
-    };
-    let job = plan(&ask, None).unwrap();
+    let job = plan(&AnimationAsk::default(), None).unwrap();
     assert_eq!(job.key, KeyPose::Draw);
     let counts: Vec<(u32, usize)> = job
         .states
         .iter()
         .map(|s| (s.count, s.frames.len()))
         .collect();
-    assert_eq!(counts, [(4, 4), (3, 3), (1, 1)]);
+    // Each state with exactly the frames its spec declares: live run 15's
+    // slice drew 4 of a hop's 6, and its contract held the sprite unplayable.
+    assert_eq!(counts, [(6, 6), (3, 3), (1, 1)]);
     assert!(job.states.iter().all(StatePlan::whole));
     // wave is no common motion: its poses are the plan's.
     assert!(job.states[2].poses.is_empty());
     assert!(job.ambiguous);
-    assert_eq!(job.pictures(), 9);
+    assert_eq!(job.pictures(), 11);
     let brief = job.brief();
     assert!(brief.contains("every frame is 32x32 pixels.\n"));
     assert!(brief.contains("Key pose: draw it first"));
-    assert!(brief.contains("State idle: frames 1-4 of 4."));
+    assert!(brief.contains("State idle: frames 1-6 of 6."));
     assert!(brief.contains(
         "- frame 1: your pose for this point of the motion; save it as .pw-animation/wave-1.png"
     ));
@@ -203,7 +192,6 @@ fn one_frame_is_redrawn_between_its_neighbours() {
     let ask = AnimationAsk {
         state: Some("walk".to_owned()),
         frame: Some(2),
-        budget: Budget::Cheap,
         redraw: None,
         ..AnimationAsk::default()
     };
@@ -225,7 +213,6 @@ fn an_ask_that_names_nothing_there_is_refused() {
     let named = |state: &str, frame| AnimationAsk {
         state: Some(state.to_owned()),
         frame,
-        budget: Budget::Full,
         redraw: None,
         ..AnimationAsk::default()
     };
@@ -289,7 +276,6 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
     let ask = |frame| AnimationAsk {
         state: Some("walk".to_owned()),
         frame,
-        budget: Budget::Full,
         redraw: None,
         ..AnimationAsk::default()
     };

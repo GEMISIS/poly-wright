@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use polywright_core::TaskId;
 use polywright_core::kind::KindCatalog;
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::landing::Lander;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{
@@ -105,7 +105,6 @@ fn keep(unit: &Unit, record: &TaskRecord) -> TaskResult {
 
 fn whole() -> AnimationAsk {
     AnimationAsk {
-        budget: Budget::Cheap,
         ..AnimationAsk::default()
     }
 }
@@ -449,7 +448,6 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let ask = AnimationAsk {
         state: Some("wiggle".to_string()),
         frame: Some(2),
-        budget: Budget::Full,
         redraw: None,
         ..AnimationAsk::default()
     };

@@ -1668,7 +1668,6 @@ mod tests {
             animation: Some(polywright_core::kind::animation::job::AnimationAsk {
                 state: Some("walk".to_string()),
                 frame: Some(2),
-                budget: polywright_core::kind::animation::job::Budget::Cheap,
                 redraw: None,
                 ..polywright_core::kind::animation::job::AnimationAsk::default()
             }),

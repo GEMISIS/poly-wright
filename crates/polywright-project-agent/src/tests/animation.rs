@@ -192,7 +192,7 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
 
 #[test]
 fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
-    use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+    use polywright_core::kind::animation::job::AnimationAsk;
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     for kind in animated_kinds() {
@@ -232,7 +232,6 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     args.animation = Some(AnimationAsk {
         state: Some("walk".to_owned()),
         frame: Some(1),
-        budget: Budget::Cheap,
         redraw: None,
         ..AnimationAsk::default()
     });
@@ -258,7 +257,6 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     wrong.animation = Some(AnimationAsk {
         state: Some("fly".to_owned()),
         frame: None,
-        budget: Budget::Full,
         redraw: None,
         ..AnimationAsk::default()
     });

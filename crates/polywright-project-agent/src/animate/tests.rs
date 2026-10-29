@@ -2,7 +2,7 @@ use image::RgbaImage;
 use leviath_core::mime::MimeRegistry;
 use polywright_core::kind::Layout;
 use polywright_core::kind::animation::files::{Animation, Strip};
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::animation::job::AnimationAsk;
 
 use super::*;
 use crate::tests::animation::{animated_kinds, animator};
@@ -23,7 +23,6 @@ fn walk() -> AnimationAsk {
     AnimationAsk {
         state: Some("walk".to_owned()),
         frame: None,
-        budget: Budget::Cheap,
         redraw: None,
         ..AnimationAsk::default()
     }
@@ -100,7 +99,7 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!((whole.key, whole.budget), (KeyPose::Draw, Budget::Full));
+    assert_eq!(whole.key, KeyPose::Draw);
     // A kind that names no rules of its own keeps the contract's: frames of
     // their size on a transparent background.
     let slime = prepare(
