@@ -71,7 +71,7 @@ pub(super) fn follow(
             let on = [cell[0] as usize, cell[1] as usize];
             let entity = grid.entities.iter().rev().find(|one| one.cell == on)?;
             Some(Held {
-                pointer: entity.placed.pointer.clone(),
+                pointer: entity.pointer(),
                 from: cell,
                 over: at.unwrap_or(cell),
                 ended: None,
@@ -135,7 +135,7 @@ fn draw(
         let mut entities = grid.entities.iter();
         Some((
             held,
-            entities.find(|one| one.placed.pointer == held.pointer)?,
+            entities.find(|one| one.pointer() == held.pointer)?,
         ))
     });
     let Some((held, entity)) = found else {

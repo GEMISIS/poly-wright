@@ -10,8 +10,10 @@
 //! `ctl.navigate`, it pans.
 //!
 //! An animated part's sheet (the picture its JSON index names) is drawn
-//! raw, with its frames' cells outlined from the index (the `grid` prop,
-//! on by default), the state picked of the part on the panel ringed and
+//! raw, with its frames' cells outlined from the index read by its
+//! `sprite_animation@1` spec (the `grid` prop, on by default; an index
+//! that doesn't hold to it shows as invalid over the picture, its cells
+//! unmarked), the state picked of the part on the panel ringed and
 //! its picked frame outlined wider ([`crate::view::FRAMES`]). Clicking a cell,
 //! with no painting tool in hand, picks its state and frame for every view
 //! of the part: `view.animation` plays that state and goes to the frame. A secondary drag always pans and a pinch (or
@@ -26,8 +28,8 @@ use panel_spec::slice::{ModelSlice, Region, SliceItem, SlicePart, split_slot};
 use serde_json::Value;
 
 use crate::controls::{self, ButtonStyle};
-use crate::media::frames::{SheetState, states_of};
-use crate::media::tileset::{atlas_cells, item_tile_size};
+use crate::media::frames::{SheetState, sprite_states};
+use crate::media::tileset::{Picture, Sheet};
 use crate::media::{
     NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made, note,
     picture_size, well,
@@ -440,6 +442,22 @@ impl ViewComponent for ImageCanvas {
         let size = made
             .then(|| picture_size(ui, cx, &item.key, &part.slot, texture))
             .flatten();
+        let frames = (props.value("grid") != Some(&Value::Bool(false)))
+            .then(|| sheet_cells(item, part, size))
+            .flatten();
+        let frames = match frames {
+            Some(Err(errors)) => {
+                let invalid = states::Invalid {
+                    title: crate::media::frames::INVALID_SPRITE,
+                    errors: &errors,
+                    fix: None,
+                };
+                states::invalid(ui, cx.theme, &invalid);
+                None
+            }
+            Some(Ok(frames)) => Some(frames),
+            None => None,
+        };
         let missing = if made { LOADING } else { NO_PICTURE };
         let label = format!("{} ({})", crate::views::item_title(item), file_name(part));
         let (response, viewport) = show_picture(
@@ -450,14 +468,11 @@ impl ViewComponent for ImageCanvas {
             &label,
             missing,
         );
-        let cut = size.and_then(|size| {
-            let tile = item_tile_size(item)?;
-            let cells = atlas_cells(size, tile);
-            (!cells.is_empty()).then_some((tile, cells))
-        });
-        let frames = (props.value("grid") != Some(&Value::Bool(false)))
-            .then(|| sheet_cells(item, part))
-            .flatten();
+        let sized = |item: &str, slot: &str| cx.host.image_size(item, slot).or(size);
+        let sheet = Sheet::of(item, &sized)
+            .and_then(Result::ok)
+            .filter(|sheet| sheet.slot == part.slot);
+        let cut = sheet.as_ref().and_then(tile_cells);
         if let Some(viewport) = &viewport {
             if let Some((key, states)) = &frames {
                 draw_frames(ui, cx, viewport, states, state, key);
@@ -496,6 +511,10 @@ impl ViewComponent for ImageCanvas {
             let mut readout = format!("{w} x {h} px");
             if let Some(([tw, th], cells)) = &cut {
                 readout.push_str(&format!(", {} tiles of {tw} x {th}", cells.len()));
+            }
+            if let Some(Picture::NotItsGrid(_)) = sheet.as_ref().map(|sheet| &sheet.picture) {
+                let (gw, gh) = sheet.as_ref().map_or((0, 0), |sheet| sheet.spec.size());
+                readout.push_str(&format!(", not its spec's {gw} x {gh} grid"));
             }
             if let Some((n, of)) = place {
                 readout.push_str(&format!(", {n} of {of}"));
@@ -588,18 +607,33 @@ fn files(
     Some((at + 1, pictures.len()))
 }
 
-/// When `part` of `item` is the sheet its slot's JSON index names, the
-/// key its picks are shared by ([`crate::view::frame_key`]) and the
-/// states the index cuts it into ([`states_of`]).
-fn sheet_cells(item: &SliceItem, part: &SlicePart) -> Option<(String, Vec<SheetState>)> {
+/// When `part` of `item`, `size` big, is the sheet its slot's JSON index
+/// names, the key its picks are shared by ([`crate::view::frame_key`])
+/// and the states its index cuts it into, read by its spec
+/// ([`sprite_states`]); the index's problems when it doesn't hold to it.
+type Cells = Result<(String, Vec<SheetState>), Vec<panel_spec::contract::ContractError>>;
+
+fn sheet_cells(item: &SliceItem, part: &SlicePart, size: Option<[u32; 2]>) -> Option<Cells> {
     let (slot, _) = split_slot(&part.slot);
-    let index = item.index(slot)?;
     let sheet = item.sheet(slot)?;
     if sheet.path != part.path {
         return None;
     }
-    let states = states_of(index);
-    (!states.is_empty()).then(|| (crate::view::frame_key(&item.key, slot), states))
+    let key = crate::view::frame_key(&item.key, slot);
+    let states = sprite_states(item, slot, size)?;
+    Some(states.map(|states| (key, states)))
+}
+
+/// A tile sheet's tile size and its tiles' cells, as fractions of the
+/// picture (`[left, top, right, bottom]`); none when the picture is not
+/// exactly its spec's grid, so not cut.
+fn tile_cells(sheet: &Sheet) -> Option<([u32; 2], Vec<[f32; 4]>)> {
+    let cells: Vec<[f32; 4]> = (0..sheet.spec.tiles.len())
+        .filter_map(|at| sheet.uv(at))
+        .map(|uv| [uv.min.x, uv.min.y, uv.max.x, uv.max.y])
+        .collect();
+    let side = sheet.spec.tile_size;
+    (!cells.is_empty()).then_some(([side, side], cells))
 }
 
 /// The state and frame whose cell holds `pixel`, the first that does.

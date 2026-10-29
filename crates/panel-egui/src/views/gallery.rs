@@ -2,8 +2,9 @@
 //!
 //! The host supplies each picture ([`crate::ViewHost::image`]); until it
 //! has one a tile shows a placeholder with the item's initial. An item
-//! whose `asset` slot holds several pictures (a tile set's tiles) shows
-//! one tile for each, numbered in its caption (an animated part's say
+//! whose `asset` slot holds several pictures shows one tile for each,
+//! numbered in its caption, and one whose slot holds to `tile_sheet@1`
+//! shows each tile its spec cuts the sheet into, by name (an animated part's say
 //! which is its key pose and which its sheet). Tiles reflow to the width,
 //! never past it. The selected tiles are highlighted, a click is reported
 //! (the item's key), and with `ctl.arrange` a tile drags to a new place.
@@ -11,7 +12,7 @@
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem, SlicePart};
 
-use crate::media::{Tile, TileSet};
+use crate::media::{Tile, tiles_of};
 use crate::view::{pick, picked};
 use serde_json::Value;
 
@@ -101,18 +102,17 @@ impl ViewComponent for Gallery {
         let slot = props.str("asset").unwrap_or_default();
         let caption_height = theme.caption_size + 10.0;
         let row_height = side + caption_height + gap;
-        // Each item, or each of its tiles (its pictures, or its atlas
-        // sheet's cells): the item, the tile, and its number among them.
+        // Each item, or each of its tiles (its pictures, or its tile
+        // sheet's tiles): the item, the tile, and its number among them.
         let size = |item: &str, slot: &str| cx.host.image_size(item, slot);
         // An animated part's pictures are its key pose and sheet, called
         // so (live run 11's hero picker said "Hop 1", "Hop 2").
         let cards: Vec<Card<'_>> = items
             .iter()
             .flat_map(|item| {
-                let keys = [item.key.clone()];
-                let set = match slot.is_empty() {
-                    true => TileSet::default(),
-                    false => TileSet::of(&keys, &[item], Some(slot), None, &size),
+                let tiles = match slot.is_empty() {
+                    true => Vec::new(),
+                    false => tiles_of(item, slot, &size),
                 };
                 let pictures = item.pictures(slot);
                 let role = |tile: &Tile| {
@@ -123,10 +123,9 @@ impl ViewComponent for Gallery {
                 };
                 // One card for an item with no pictures, however many
                 // tiles its set names.
-                match (set.tiles.len(), pictures.is_empty()) {
+                match (tiles.len(), pictures.is_empty()) {
                     (0 | 1, _) | (_, true) => vec![(item, None, None, None)],
-                    _ => set
-                        .tiles
+                    _ => tiles
                         .into_iter()
                         .enumerate()
                         .map(|(n, tile)| {
@@ -239,7 +238,7 @@ impl ViewComponent for Gallery {
 }
 
 /// One tile of an item's set as a card's picture, `side` points square:
-/// its file, or its cell of the atlas sheet; a quiet well until the host
+/// its file, or its cell of the tile sheet; a quiet well until the host
 /// has the picture.
 fn tile_card(ui: &mut Ui, cx: &ViewCx<'_>, tile: &Tile, side: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
@@ -247,7 +246,7 @@ fn tile_card(ui: &mut Ui, cx: &ViewCx<'_>, tile: &Tile, side: f32) -> egui::Resp
     ui.painter().rect_filled(rect, rounding, cx.theme.inset);
     if let Some(texture) = cx.host.image(&tile.item, &tile.slot, (side * 2.0) as u32) {
         ui.painter()
-            .image(texture, rect, tile.uv(), egui::Color32::WHITE);
+            .image(texture, rect, tile.uv, egui::Color32::WHITE);
     }
     response
 }
