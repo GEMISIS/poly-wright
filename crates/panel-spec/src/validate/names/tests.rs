@@ -5,8 +5,88 @@
 use crate::catalog::Catalog;
 use crate::error::{ErrorCode, PanelError};
 use crate::fixture_tests::model;
+use crate::model::{KindInfo, MemoryModel};
+use crate::shape::Shape;
 use crate::validate::validate;
 use crate::yaml::parse_panel;
+
+/// Every error of the panel `yaml` against `model`.
+fn against(model: &MemoryModel, yaml: &str) -> Vec<PanelError> {
+    validate(&parse_panel(yaml).unwrap(), &Catalog::builtin(), model)
+}
+
+#[test]
+fn a_text_field_a_near_one_of_the_sort_and_a_kind_of_no_record() {
+    let model = MemoryModel::new()
+        .with_kind(
+            "run",
+            KindInfo::new(Shape::record([
+                ("speed", Shape::Text),
+                ("speeds", Shape::Number),
+                ("note", Shape::Document),
+            ])),
+        )
+        .with_kind(
+            "odd",
+            KindInfo::new(Shape::any_record()).part("pic", "image/*"),
+        )
+        .with_item("run/one")
+        .with_item("odd/one");
+    let panel = |component: &str| {
+        format!("panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n{component}")
+    };
+    // A number shown as text: refused, with the text fields there are.
+    let text = against(
+        &model,
+        &panel(
+            "    component: view.text_doc\n    bind: { item: \"run/one\" }\n    props: { field: speeds }\n",
+        ),
+    );
+    assert_eq!(text.len(), 1, "{text:#?}");
+    assert_eq!(text[0].suggestions, ["speed"]);
+    assert_eq!(
+        text[0].expected.as_deref(),
+        Some("one of run's: note, speed")
+    );
+    // Text plotted, with a number field of a name near it.
+    let near = against(
+        &model,
+        &panel(
+            "    component: view.chart\n    bind: { items: [run] }\n    props: { y: [speed] }\n",
+        ),
+    );
+    assert_eq!(near[0].suggestions, ["speeds"]);
+    // Pictures bound are no items: a caption names nothing of them here.
+    let pictures = against(
+        &model,
+        &panel(
+            "    component: view.gallery\n    bind: { items: [odd], asset: pic }\n    props: { caption: x }\n",
+        ),
+    );
+    assert_eq!(pictures, vec![]);
+}
+
+#[test]
+fn a_selection_of_a_kind_there_is_not_is_said_once() {
+    // Its kind is refused where it is declared; nothing it is bound to is
+    // checked against a kind there is not.
+    let yaml = "panel_id: p\ntitle: P\nlayout: { split: { direction: horizontal, a: a, b: b } }\n\
+                selections:\n  pick: { kind: ghost }\ncomponents:\n  - slot: a\n    \
+                component: view.field_grid\n    bind: { item: $pick }\n    props: { fields: [x] }\n  \
+                - slot: b\n    component: view.gallery\n    bind: { linked: [$pick, frames] }\n";
+    let found = against(&model(), yaml);
+    let messages: Vec<&str> = found.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(messages, ["there is no kind \"ghost\""], "{found:#?}");
+    // A picture asked of a transform's grid: no part of a kind to suggest.
+    let grid = against(
+        &model(),
+        "panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n    \
+         component: view.image_canvas\n    bind: { items: [task], transform: [tf.tabulate] }\n",
+    );
+    assert_eq!(grid.len(), 1, "{grid:#?}");
+    assert_eq!(grid[0].code, ErrorCode::ShapeMismatch);
+    assert_eq!(grid[0].suggestions, Vec::<String>::new());
+}
 
 /// Every error of a one-component panel around `component` (YAML of one
 /// list entry, indented by four spaces).

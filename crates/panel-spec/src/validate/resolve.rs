@@ -178,10 +178,7 @@ impl Check<'_> {
                     return None;
                 }
                 let kind = self.item(item, at)?;
-                let record = match kind.as_deref() {
-                    Some(kind) => self.record(Some(kind)),
-                    None => Shape::Any,
-                };
+                let record = self.record(kind.as_deref());
                 let Some(shape) = record.field(path) else {
                     let names = record.field_names();
                     let first = path.split('/').nth(1).unwrap_or_default();

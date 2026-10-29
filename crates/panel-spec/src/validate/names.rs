@@ -8,6 +8,8 @@
 //! are its record shape, which holds the spec fields its parts' contracts
 //! add too (an item's own `tile_size`), so those are names like any other.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 
 use super::Check;
@@ -30,12 +32,14 @@ impl Check<'_> {
         what: &str,
         at: &Where,
     ) {
-        let Some((kind, info)) = resolved.and_then(|resolved| self.bound_kind(resolved)) else {
+        let Some((kind, info, fields)) = resolved.and_then(|resolved| self.bound_kind(resolved))
+        else {
             return;
         };
         let bound = Bound {
             kind: &kind,
             info: &info,
+            fields: &fields,
         };
         for (key, value) in values {
             let Some(names) = Names::of(&schema["properties"][key]) else {
@@ -62,18 +66,25 @@ impl Check<'_> {
 
     /// The kind whose items `resolved` binds, when it binds items (one or
     /// many) of a kind the model has: a grid, a series or a transform's
-    /// output names its own columns.
-    fn bound_kind(&self, resolved: &Resolved) -> Option<(String, KindInfo)> {
-        let items = match &resolved.shape {
-            Shape::Record(_) => true,
-            Shape::Collection(inner) => matches!(**inner, Shape::Record(_)),
-            _ => false,
+    /// output names its own columns. With the items' fields, as their
+    /// record shape has them.
+    fn bound_kind(&self, resolved: &Resolved) -> Option<(String, KindInfo, Fields)> {
+        let fields = match &resolved.shape {
+            Shape::Record(fields) => fields,
+            Shape::Collection(inner) => match &**inner {
+                Shape::Record(fields) => fields,
+                _ => return None,
+            },
+            _ => return None,
         };
-        let kind = resolved.kind.clone().filter(|_| items)?;
+        let kind = resolved.kind.clone()?;
         let info = self.model.kind(&kind)?;
-        Some((kind, info))
+        Some((kind, info, fields.clone()))
     }
 }
+
+/// A record's fields, by name.
+type Fields = BTreeMap<String, Shape>;
 
 /// The kind names are resolved against.
 struct Bound<'a> {
@@ -81,6 +92,8 @@ struct Bound<'a> {
     kind: &'a str,
     /// What it has.
     info: &'a KindInfo,
+    /// Its items' fields.
+    fields: &'a Fields,
 }
 
 impl Bound<'_> {
@@ -108,9 +121,7 @@ impl Bound<'_> {
     /// What is wrong with `name` as a field of `sort`: none there, or one
     /// of another sort; either way, with the nearest fields of the sort.
     fn field(&self, sort: Option<FieldSort>, name: &str, place: &str) -> Option<PanelError> {
-        let Shape::Record(fields) = &self.info.record else {
-            return None;
-        };
+        let fields = self.fields;
         // A kind that declares no fields says nothing of its items' fields.
         if fields.is_empty() {
             return None;
